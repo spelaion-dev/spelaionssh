@@ -1,7 +1,8 @@
 # ADR-010: Built-in SFTP with an SCP fallback
 
-- **Status:** Proposed, conditional on phase 0 (experiment 2)
+- **Status:** Accepted, conditional on phase 0 (experiment 2)
 - **Date:** 2026-12-01
+- **Accepted by the owner:** 2026-12-01
 
 ## Context
 WinSSHTerm hands file transfer to WinSCP, a separate Windows program. The product must do it

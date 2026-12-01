@@ -1,7 +1,8 @@
 # ADR-013: Local SQLite for the audit, the workspace and recents
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
+- **Accepted by the owner:** 2026-12-01
 
 ## Context
 Some state is local to a machine, grows over time and is written by more than one process:

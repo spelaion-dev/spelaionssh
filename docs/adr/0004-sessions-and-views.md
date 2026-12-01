@@ -1,7 +1,8 @@
 # ADR-004: Sessions live in the core; windows, tabs and panes are views
 
-- **Status:** Proposed, conditional on phase 0 (experiment 3)
+- **Status:** Accepted, conditional on phase 0 (experiment 3)
 - **Date:** 2026-12-01
+- **Accepted by the owner:** 2026-12-01
 
 ## Context
 The product needs several windows, split panes, and tabs that move between windows without

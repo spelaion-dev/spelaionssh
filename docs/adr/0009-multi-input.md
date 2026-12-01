@@ -1,7 +1,8 @@
 # ADR-009: Multi-input: input groups owned by the core
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
+- **Accepted by the owner:** 2026-12-01
 
 ## Context
 Typing the same thing into several sessions at once is a main reason to use this kind of tool

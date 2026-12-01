@@ -1,7 +1,8 @@
 # ADR-012: Telnet as a second session kind
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
+- **Accepted by the owner:** 2026-12-01
 
 ## Context
 Network equipment and old systems still speak Telnet, often reachable only through an SSH

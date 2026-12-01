@@ -1,7 +1,8 @@
 # ADR-005: Terminal: xterm.js fed raw bytes with backpressure
 
-- **Status:** Proposed, conditional on phase 0 (experiment 1)
+- **Status:** Accepted, conditional on phase 0 (experiment 1)
 - **Date:** 2026-12-01
+- **Accepted by the owner:** 2026-12-01
 
 ## Context
 The terminal is where people spend their time and where "fast" is judged. Inside a webview the

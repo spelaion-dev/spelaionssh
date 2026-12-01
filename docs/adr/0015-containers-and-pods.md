@@ -1,7 +1,8 @@
 # ADR-015: Containers and pods are sessions, reached with the platform's own command
 
-- **Status:** Proposed, conditional on its own experiment (SSH-91)
+- **Status:** Accepted, conditional on its own experiment (SSH-91)
 - **Date:** 2026-12-01
+- **Accepted by the owner:** 2026-12-01
 - **Builds on:** ADR-004 (sessions and views), ADR-008 and ADR-014 (team folders), ADR-011 (MCP)
 
 ## Context

@@ -1,7 +1,8 @@
 # ADR-002: Desktop shell: Tauri 2 + React
 
-- **Status:** Proposed, conditional on phase 0 (experiments 1 and 3)
+- **Status:** Accepted, conditional on phase 0 (experiments 1 and 3)
 - **Date:** 2026-12-01
+- **Accepted by the owner:** 2026-12-01
 
 ## Context
 The app must be light and fast on Windows, Linux and macOS, look like SpelaionDB, and be
