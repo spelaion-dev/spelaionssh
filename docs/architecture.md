@@ -3,8 +3,8 @@
 How the pieces fit together. What the product must do is in `product-spec.md`; the reasons
 behind each decision are in `adr/`.
 
-Status (2026-12-01): nothing here is built yet. Which decisions are accepted and which are
-still proposed is in `adr/README.md`.
+Status (2026-12-01): nothing here is built yet. The decisions are accepted, some conditional
+on an experiment: see `adr/README.md`.
 
 ```
    ┌───────────────────────────┐          ┌──────────────────────┐

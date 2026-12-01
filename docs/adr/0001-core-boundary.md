@@ -1,7 +1,8 @@
 # ADR-001: Core in Rust, independent of the shell
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
+- **Accepted by the owner:** 2026-12-01
 
 ## Context
 The same behavior is reached from three places: the desktop app, the MCP server and, later, a

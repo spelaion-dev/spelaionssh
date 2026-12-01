@@ -5,8 +5,8 @@ What SpelaionSSH is, who it is for and what it must do. Each requirement has an 
 was made is in `adr/`.
 
 Status (2026-12-01): nothing here is built yet. The decisions behind it are in
-`adr/README.md`, some accepted and some still proposed. Numbers under "Performance budgets"
-are targets that phase 0 confirms or corrects.
+`adr/README.md`, all accepted, some conditional on an experiment. Numbers under "Performance
+budgets" are targets that phase 0 confirms or corrects.
 
 ## What it is
 
