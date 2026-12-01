@@ -11,14 +11,42 @@ Part of the [Spelaion](https://spelaion.dev) family, with
 
 ## Status
 
-**Nothing is built yet.** This repository holds the design:
+**Nothing works yet.** This repository holds the design and an empty Cargo workspace:
 
 - [`docs/product-spec.md`](docs/product-spec.md): what it must do, as numbered requirements.
 - [`docs/architecture.md`](docs/architecture.md): how the pieces fit together.
 - [`docs/adr/`](docs/adr/README.md): each decision, why it was made and whether it is accepted.
+- `crates/` and `apps/`: the crates the architecture names, each with its name and its purpose
+  and no code yet.
 
 Work is tracked in the team's Plane project (`SSH`); GitHub issues are for reports from people
 outside the team.
+
+## Build and test
+
+With a stable [Rust](https://www.rust-lang.org/tools/install) toolchain (edition 2024, so 1.85
+or later), from the repository's root:
+
+```bash
+cargo build --workspace
+```
+
+```bash
+cargo test --workspace
+```
+
+The checks a pull request must pass besides the tests:
+
+```bash
+cargo fmt --all --check
+```
+
+```bash
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+The `spelaionssh` binary is built from `apps/cli`. The desktop app (`apps/desktop`) has no Tauri
+project or page yet, so it needs neither Node nor the Tauri prerequisites for now.
 
 ## License
 

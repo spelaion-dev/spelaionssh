@@ -1,0 +1,11 @@
+[package]
+name = "spelaionssh-core"
+description = "SpelaionSSH core: sessions, input groups, files and transfers, forwards, agent access and the audit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
