@@ -1,0 +1,15 @@
+[package]
+name = "spelaionssh-cli"
+description = "SpelaionSSH CLI: `check` for a team repository's CI, and the MCP server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "spelaionssh"
+path = "src/main.rs"
+
+[lints]
+workspace = true
