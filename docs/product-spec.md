@@ -1,0 +1,259 @@
+# SpelaionSSH product specification
+
+What SpelaionSSH is, who it is for and what it must do. Each requirement has an identifier
+(`TERM-3`) that work items cite. How the pieces fit is in `architecture.md`; why each decision
+was made is in `adr/`.
+
+Status (2026-12-01): nothing here is built yet. The decisions behind it are in
+`adr/README.md`, some accepted and some still proposed. Numbers under "Performance budgets"
+are targets that phase 0 confirms or corrects.
+
+## What it is
+
+A desktop manager of SSH and Telnet connections for Windows, Linux and macOS, in the Spelaion
+family: SpelaionDB's look, conventions and security rules, applied to terminals. It covers what
+WinSSHTerm does on Windows, without wrapping PuTTY, WinSCP or any other external program, and
+adds three things of its own: connections a team shares through git, shells in the containers
+and Kubernetes pods behind those servers, and an MCP server so an AI agent can use the
+connections the user configured.
+
+It is for teams that keep tens or hundreds of servers behind bastions and proxies: they share
+the list of servers in a git repository, open many sessions at once, type the same command
+into several of them, and move files between their machines and the servers.
+
+## Principles
+
+1. **Made for teams.** The servers, folders and bastions are files in a git repository the
+   team reviews and changes together. What differs per person, a user name or a password, is
+   named there and kept by each person, never in the repository.
+2. **Fast.** A window is usable right after launch, typing never lags, and a flood of output
+   never freezes the app.
+3. **Light.** A small installer, the system's webview, memory that grows with open sessions and
+   not with configured connections.
+4. **Self-contained.** SSH, Telnet, file transfer and port forwarding are in the app. Nothing
+   to install beside it.
+5. **Safe by default.** Secrets never reach files, logs or agents. A changed host key blocks.
+   A change pulled from the team's repository is shown before it is used. Agents get nothing
+   until the user grants it per connection.
+6. **Same on the three systems.** One code base, one feature set; a difference between systems
+   is written down, never silent.
+
+## Non-goals
+
+- RDP, VNC and serial consoles.
+- A cloud account or a synchronisation service: sharing goes through files and git.
+- Secrets inside a repository, in clear or encrypted (ADR-008): no team vault in git.
+- Mobile apps.
+- Managing a cluster: editing manifests, deploying, Helm, metrics (ADR-015). The app opens
+  sessions in containers and pods and moves files; it is not a cluster manager.
+- WinRM (PowerShell Remoting) sessions for Windows servers in the first releases: SSH covers
+  Windows through OpenSSH Server. Whether to add them is decided in SSH-90.
+- Classifying shell commands as "read-only" for agents: it cannot be done reliably (MCP-6).
+
+## Requirements
+
+### Connections (CONN)
+- **CONN-1** A connection has a name, a protocol (SSH or Telnet), a host, a port, a user, an
+  authentication method, a route (ROUTE) and terminal options.
+- **CONN-2** Connections live in a tree of folders. A folder sets defaults (user, key, route,
+  terminal options, tone) that its connections and subfolders inherit and can override.
+- **CONN-3** A connection or folder has a tone from a fixed palette (neutral, green, blue,
+  amber, red); red means production and is written as text wherever it shows.
+- **CONN-4** Find a connection by typing part of its name, host or folder; open it with Enter.
+- **CONN-5** Quick connect: `user@host:port`, `ssh://…` or `telnet://…` opens a session
+  without saving a connection; it can be saved afterwards.
+- **CONN-6** Duplicate, move, rename and delete connections and folders; deleting one that
+  others use as a hop is refused, naming them.
+- **CONN-7** Import from OpenSSH `config`, PuTTY sessions and WinSSHTerm's connections file.
+  Anything not imported is reported, never dropped silently.
+
+### Routes (ROUTE)
+- **ROUTE-1** A route is an ordered list of SSH hops, any number of them, then the target.
+  Each hop is reached through the previous one.
+- **ROUTE-2** A route may start with one proxy, SOCKS5 or HTTP CONNECT, with optional
+  credentials; with no hops the proxy reaches the target directly.
+- **ROUTE-3** A hop can be an external command whose standard input and output are the
+  transport (OpenSSH's `ProxyCommand`), for bastions the app does not speak to natively.
+- **ROUTE-4** Hops are connections or named network profiles, defined once and reused.
+- **ROUTE-5** A failure names the hop that failed and why. "Test connection" shows each hop's
+  result in order.
+- **ROUTE-6** Telnet targets can be reached through SSH hops and proxies too.
+
+### Authentication (AUTH)
+- **AUTH-1** Password; private key (OpenSSH and PuTTY `.ppk` formats, with passphrase); SSH
+  agent (OpenSSH's socket or named pipe, and Pageant on Windows); certificates;
+  keyboard-interactive, including one-time codes.
+- **AUTH-2** With an agent, the key to offer can be pinned per hop, so a server's attempt limit
+  is not spent on other keys.
+- **AUTH-3** Every hop has its own user and authentication.
+- **AUTH-4** A host key seen for the first time is shown with its fingerprint and must be
+  accepted. A host key that changed is a blocking error with the file and line that hold the
+  old one; it cannot be accepted with one click.
+- **AUTH-5** The user's `known_hosts` is read; keys accepted in the app go to the app's own
+  file.
+
+### Terminal (TERM)
+- **TERM-1** A full terminal: 256 and true colour, mouse reporting, alternate screen, Unicode
+  and wide characters, bracketed paste, resizing.
+- **TERM-2** Scrollback with a configurable limit, and search in it.
+- **TERM-3** Copy and paste with the system's shortcuts and with select-to-copy and
+  right-click-to-paste as options. Pasting several lines asks first.
+- **TERM-4** Font, size, colour scheme and cursor are set globally and overridden per folder or
+  connection.
+- **TERM-5** A session shows its state as text: connecting (with the hop it is on), connected,
+  disconnected (with the reason), failed.
+- **TERM-6** Keepalive, detection of a dead connection, and reconnect on request. Nothing the
+  user typed or ran is ever sent again automatically.
+- **TERM-7** Optional per-connection: environment variables, a command to start instead of the
+  shell, agent forwarding (off by default), X11 forwarding, terminal type.
+- **TERM-8** Optional session log to a file, off by default, never holding what was typed at
+  a password prompt.
+- **TERM-9** Telnet: option negotiation (echo, suppress go-ahead, window size, terminal type)
+  and a configurable character encoding. Telnet's lack of encryption is stated in the editor.
+
+### Workspace (WORK)
+- **WORK-1** Sessions open in tabs; tabs are reordered, renamed, duplicated and closed.
+  Closing a tab or window with live sessions asks first.
+- **WORK-2** A tab splits into panes, horizontally and vertically, each with its own session.
+- **WORK-3** Several windows. A tab or pane moves to another window, or to a new one, and its
+  session keeps running without reconnecting.
+- **WORK-4** Multi-input: sessions join an input group; what is typed or pasted in one member
+  goes to all of them, in any window. Every member shows that it is in a group, as text and
+  with a marker. Leaving the group is one action.
+- **WORK-5** A command bar sends one line to the chosen sessions without joining them.
+- **WORK-6** Windows, tabs and panes come back at the next start. Sessions reconnect only if
+  the user asked for that; never on their own after a crash.
+- **WORK-7** Everything is reachable from the keyboard: a command palette and a documented
+  shortcut map that the user can change.
+- **WORK-8** A shell of the user's own machine (PowerShell, bash, the user's choice) opens as
+  a session like any other.
+
+### Files (FILE)
+- **FILE-1** A file explorer for any SSH connection, built in: SFTP over a channel of the
+  session's own connection, so opening it asks for nothing again.
+- **FILE-2** Browse, sort, create folders, rename, delete, change permissions, and show hidden
+  files.
+- **FILE-3** Upload and download files and folders, by drag and drop (from and to the system's
+  file manager too), by menu and between a local pane and a remote pane.
+- **FILE-4** Transfers run in a queue with progress, speed, cancel, retry and resume, and a
+  choice when a file already exists (overwrite, skip, rename, newer only).
+- **FILE-5** Edit a remote file in the user's local editor: it is downloaded, watched and
+  uploaded on each save, with a notice of every upload.
+- **FILE-6** Where a server has no SFTP subsystem, fall back to SCP with listings through the
+  shell, saying what is not available in that mode.
+- **FILE-7** Optionally follow the terminal's directory, where the shell reports it.
+- **FILE-8** Optionally browse as another user through `sudo`, where the server allows it.
+
+### Containers and Kubernetes (CONT)
+- **CONT-1** For any SSH connection, a panel lists the host's containers (name, image,
+  state), using the host's own `docker` or `podman` through the same connection. Nothing is
+  installed on the server.
+- **CONT-2** A shell in a container opens as a session: a tab or pane like any other, with
+  the same input groups, log and windows.
+- **CONT-3** A container's logs open as a view that follows them, with search.
+- **CONT-4** Start, stop and restart a container, asked first; twice on production.
+- **CONT-5** The file explorer browses a container's files and copies to and from it.
+- **CONT-6** A container can be saved as a connection, by name or label on a host, and shared
+  in a team folder.
+- **CONT-7** Kubernetes clusters come from the user's kubeconfig. A browser shows contexts,
+  namespaces, workloads, pods and their containers, with a filter.
+- **CONT-8** A shell in a pod's container, and its logs, open as sessions. Every pod of a
+  workload opens at once, each in a pane, in one input group.
+- **CONT-9** Port-forward to a pod or a service, as a forward with its state (FWD-2).
+- **CONT-10** A cluster with no address reachable from the user's machine is used through an
+  SSH connection that has `kubectl`.
+- **CONT-11** A team folder defines clusters and saved pods without credentials: the context
+  is a per-person variable and the kubeconfig stays with each person.
+- **CONT-12** Agents use containers and pods under the same capabilities and audit as
+  servers, off by default (MCP-2).
+- **CONT-13** Docker on the user's own machine is listed like a host's.
+
+### Port forwarding (FWD)
+- **FWD-1** Local, remote and dynamic (SOCKS) forwards, per connection.
+- **FWD-2** A forward starts with its session or on its own, without a terminal, and shows its
+  state and its errors.
+- **FWD-3** A local forward listens on `127.0.0.1` unless the user says otherwise.
+
+### Agents: the MCP server (MCP)
+- **MCP-1** `spelaionssh mcp` serves the Model Context Protocol over standard input and
+  output, so any MCP client can start it. It uses the connections configured in the app.
+- **MCP-2** A connection is invisible to agents until the user turns agent access on for it.
+  Access is granted per capability: run commands, read files, write files.
+- **MCP-3** Tools: list the connections it may use; run a command and get its output, error
+  output and exit status; list a directory; read a file; write a file.
+- **MCP-4** It never prompts. A host key it does not know, or an authentication that needs the
+  user, is a refusal that says what to do in the app.
+- **MCP-5** Secrets never appear in a tool's result, and every call is recorded in an audit
+  log the app shows: time, connection, tool, command or path, exit status, bytes.
+- **MCP-6** The server's own permissions are the boundary: the guidance and the editor
+  recommend a dedicated, restricted account for agent access. An optional list of allowed
+  commands is a convenience and is described as one, not as a security barrier.
+- **MCP-7** Output is bounded (size and time) and returned as data from the server, marked as
+  such, never as instructions.
+- **MCP-8** A production connection (red tone) needs a second, explicit confirmation to enable
+  agent access.
+
+### Teams (TEAM)
+- **TEAM-1** A team keeps its connections, folders, network profiles and host keys in a
+  folder of a git repository. The app opens that folder; several can be open at once, each a
+  group in the tree, beside the personal connections.
+- **TEAM-2** Variables: a shared file names what differs per person (`${user.name}`, the path
+  of a key) and each person gives their value once; it is kept in their own directory.
+- **TEAM-3** Named secrets: a shared file names a secret (the directory password, the
+  password of the network equipment) that any number of connections use. Each person types
+  theirs once, it is kept in their system's keychain, and changing it once changes it for
+  every connection that names it.
+- **TEAM-4** Passwords the whole team shares are read from the team's secret manager by
+  reference (1Password, a command), or typed at a prompt.
+- **TEAM-5** Nothing secret is ever written to the repository, in clear or encrypted: no
+  passwords, no private keys.
+- **TEAM-6** Nothing from a team folder is used until the user trusts it. After that, an item
+  that changed or is new (after a pull) is shown field by field, before and after, and must
+  be accepted before any of the user's secrets is read or any command run.
+- **TEAM-7** A reviewed list of host keys in the team folder verifies a newcomer's first
+  connection; a different key still blocks.
+- **TEAM-8** A newcomer clones the repository, opens the folder, trusts it and is asked for
+  every value they have not given, together, once.
+- **TEAM-9** `spelaionssh check` validates a team folder in the repository's CI and before a
+  commit, and refuses passwords, private keys and agent access in it.
+- **TEAM-10** Saving a connection asks where it goes: the personal directory or one of the
+  open team folders. A change made in the editor is a small, readable diff.
+
+### Configuration and secrets (CFG, SEC)
+- **CFG-1** Connections are TOML files a person can read, diff and share through git: one
+  file per connection and per network profile, folders as directories.
+- **CFG-2** Layers: any number of team folders that must be trusted before use, then the
+  personal directory, then environment variables.
+- **CFG-3** Files are written atomically; a file from a newer version is refused, not
+  rewritten.
+- **SEC-1** Passwords and passphrases are references in the configuration (the system's
+  keychain, a prompt, an environment variable, a secret manager), never values written to it.
+- **SEC-2** Secrets never reach logs, the session log, audit entries, error messages or MCP
+  results.
+- **SEC-3** Personal connections can be exported to an encrypted file with their secrets, and
+  imported from it. Team folders move with their repository.
+
+### Platforms (PLAT)
+- **PLAT-1** Windows 10 and 11 (WebView2), macOS 12 or later, and Linux with WebKitGTK 4.1.
+- **PLAT-2** Signed installers and signed automatic updates.
+- **PLAT-3** English and Spanish, from the first screen: every text has both, and the build
+  fails when one is missing.
+- **PLAT-4** macOS is built and tested on CI runners only; what no one could try there by
+  hand is said in each release (ADR-016).
+
+## Performance budgets (PERF)
+
+Proposed targets on the reference machine (a mid-range laptop, release build). Phase 0
+measures them and the ADRs record what was found; a budget that cannot be met is changed
+there, in writing.
+
+| | Budget |
+|---|---|
+| **PERF-1** Launch to a usable window | under 1.5 s |
+| **PERF-2** Installer size | under 20 MB |
+| **PERF-3** Memory, one window and no sessions | under 150 MB, webview included |
+| **PERF-4** Memory per extra idle session | under 15 MB at the default scrollback |
+| **PERF-5** Added latency from key press to the byte on the wire | under 5 ms |
+| **PERF-6** `cat` of a 100 MB file | the window keeps answering; other sessions keep their latency |
+| **PERF-7** A tree of 2,000 connections | filtering answers within one frame |
+| **PERF-8** Multi-input to 50 sessions | each receives the input within 10 ms of the first |

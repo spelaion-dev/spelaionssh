@@ -1,0 +1,32 @@
+# Architecture decision records (ADR)
+
+Each ADR records a decision, why it was made and what would make us revisit it. The format and
+the rules are SpelaionDB's.
+
+- **Accepted**: decided by the owner; it overrides any other note or conversation.
+- **Conditional**: accepted, and depending on an experiment (the four of phase 0 in
+  `../architecture.md`, or the one the ADR names); the ADR records the result as its evidence.
+- **Proposed**: written, waiting for the owner's yes. Work that depends on it does not start.
+
+To change a decision the old ADR is not edited: a new one is written that supersedes it, and
+the old one is marked **Superseded by ADR-XXX**. An agent may write an ADR; the owner accepts
+it by approving its pull request (ADR-016).
+
+| ADR | Decision | Status |
+|---|---|---|
+| [001](0001-core-boundary.md) | Core in Rust, independent of the shell; security lives in the core | Proposed |
+| [002](0002-desktop-shell.md) | Desktop shell: Tauri 2 + React, with SpelaionDB's interface rules; translated from the first screen | Proposed, conditional (phase 0: 1 and 3) |
+| [003](0003-in-process-ssh.md) | In-process SSH with `russh`, in a transport crate of our own started from SpelaionDB's | Accepted, conditional (phase 0: 2) |
+| [004](0004-sessions-and-views.md) | Sessions live in the core; windows, tabs and panes are views | Proposed, conditional (phase 0: 3) |
+| [005](0005-terminal.md) | Terminal: xterm.js fed raw bytes with backpressure; replay buffer in the core | Proposed, conditional (phase 0: 1) |
+| [006](0006-routes.md) | Routes: ordered hops, one proxy, an external command as escape hatch | Accepted |
+| [007](0007-host-keys-and-prompts.md) | Host keys and prompts: `known_hosts`, first-use confirmation, a changed key blocks | Proposed |
+| [008](0008-configuration-and-secrets.md) | Configuration shared through git in SpelaionDB's `.spelaion/` folder: per-person variables, secrets by reference, nothing secret in a repository | Accepted (schema: SSH-6) |
+| [009](0009-multi-input.md) | Multi-input: input groups owned by the core | Proposed |
+| [010](0010-file-transfer.md) | Built-in SFTP with an SCP fallback; transfers are jobs in the core | Proposed, conditional (phase 0: 2) |
+| [011](0011-mcp.md) | MCP: standalone `spelaionssh mcp` over stdio, access per connection and capability, audit | Accepted, conditional (phase 0: 4) |
+| [012](0012-telnet.md) | Telnet as a second session kind over the same routes | Proposed |
+| [013](0013-local-storage.md) | Local SQLite for the audit, the workspace and recents | Proposed |
+| [014](0014-team-folders.md) | Team folders: trust pinned to content, shared host keys, onboarding, `spelaionssh check` | Proposed |
+| [015](0015-containers-and-pods.md) | Containers and pods are sessions, reached with `docker`, `podman` and `kubectl`; a local shell too | Proposed, conditional (SSH-91) |
+| [016](0016-license-repository-and-process.md) | Apache-2.0, public repository, CI as the reviewer, owner's approval for security files and ADRs, Plane | Accepted |
