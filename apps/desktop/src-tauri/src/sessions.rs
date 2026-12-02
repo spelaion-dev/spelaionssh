@@ -421,6 +421,20 @@ pub async fn focus_view(view: ViewIdItem, state: State<'_, Option<Sessions>>) ->
     Ok(())
 }
 
+/// The window's title, built by the page from the tab in front and the settings' pattern
+/// (SSH-23): from the server's own configuration only, never from what a server sent.
+#[command]
+pub async fn set_window_title(title: String, window: tauri::WebviewWindow) -> CmdResult<()> {
+    let title: String = title
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(200)
+        .collect();
+    // A window that cannot take a title keeps its own.
+    let _ = window.set_title(&title);
+    Ok(())
+}
+
 /// The view is this size now.
 #[command]
 pub async fn resize_view(

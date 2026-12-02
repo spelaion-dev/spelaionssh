@@ -112,6 +112,25 @@ export function refusedKey(state: SessionStateItem): {
   }
 }
 
+/** The state in a word or two, for a tab beside its name; `null` while connected. */
+export function shortState(state: SessionStateItem): { readonly key: string } | null {
+  switch (state.state) {
+    case "connecting":
+      return { key: "session.short.connecting" };
+    case "connected":
+    case "closed":
+      return null;
+    case "disconnected":
+      return { key: state.reason.kind === "lost" ? "session.short.lost" : "session.short.ended" };
+    case "failed":
+      return { key: "session.short.failed" };
+    default: {
+      const unknown: never = state;
+      return unknown;
+    }
+  }
+}
+
 /** Whether the state is a problem to show as one (red), beside its text. */
 export function isTrouble(state: SessionStateItem): boolean {
   return state.state === "failed" || (state.state === "disconnected" && state.reason.kind === "lost");

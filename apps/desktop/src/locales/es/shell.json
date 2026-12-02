@@ -90,7 +90,16 @@
   "tabs": {
     "label": "Sesiones abiertas",
     "close": "Cerrar {{name}}",
-    "withState": "{{name}}: {{state}}"
+    "withState": "{{name}}: {{state}}",
+    "rename": "Renombrar…",
+    "duplicate": "Duplicar",
+    "closeOthers": "Cerrar las demás pestañas",
+    "closeTab": "Cerrar",
+    "actions": "Acciones de {{name}}",
+    "renameTitle": "Renombrar la pestaña",
+    "renameLabel": "Nombre",
+    "renameHelp": "Si está vacío, la pestaña vuelve a tomar el nombre de su conexión.",
+    "renameConfirm": "Renombrar la pestaña"
   },
   "settings": {
     "title": "Ajustes",
@@ -208,7 +217,14 @@
       "where": "Revocada en: {{file}}, línea {{line}}",
       "todo": "Consulta a quien administra el servidor: la sesión no puede conectar con esta clave."
     },
-    "cancelled": "No conectada: se canceló una pregunta."
+    "cancelled": "No conectada: se canceló una pregunta.",
+    "short": {
+      "opening": "Abriendo…",
+      "connecting": "Conectando…",
+      "ended": "Terminada",
+      "lost": "Perdida",
+      "failed": "Fallida"
+    }
   },
   "prompts": {
     "unknownHost": {
@@ -247,5 +263,14 @@
       "body": "{{connection}}: {{host}} no abre ninguna sesión más en la conexión que tiene ({{limit}} abiertas). Otra conexión vuelve a iniciar sesión como {{user}} en {{host}}, puerto {{port}}.",
       "open": "Abrir otra conexión"
     }
-  }
+  },
+  "closeSessions": {
+    "titleOne": "¿Cerrar la sesión?",
+    "titleMany": "¿Cerrar {{count}} sesiones?",
+    "bodyOne": "La sesión de {{name}} sigue activa: cerrar su pestaña la termina, y lo que se esté ejecutando en ella se detiene.",
+    "bodyMany": "{{count}} de estas sesiones siguen activas: cerrar sus pestañas las termina, y lo que se esté ejecutando en ellas se detiene.",
+    "confirmOne": "Cerrar la sesión",
+    "confirmMany": "Cerrar las sesiones"
+  },
+  "appName": "SpelaionSSH"
 }

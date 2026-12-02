@@ -24,9 +24,12 @@ configuration in `ssh/settings.toml`; saving broadcasts `SettingsChanged` to eve
 applies the theme and the side panel's side, and sets every window's zoom to the interface
 size. The terminal's, mouse's, tabs' and connections' settings are stored for SSH-20, SSH-23,
 SSH-24 and SSH-37 to read; applying them to open sessions and other windows is SSH-149's (a
-terminal already takes a new font, size, cursor, scrollback and renderer at once). The rest of
-the tabs arrive with SSH-23 (closing a live session does not ask yet),
-the smoke test with SSH-26.
+terminal already takes a new font, size, cursor, scrollback and renderer at once). The tabs
+(SSH-23): reordered by dragging or Shift+arrows, renamed, duplicated, closed with the question
+the settings choose; the session's state written in the tab and in the status line under the
+terminal; the two options (a clean exit closes the tab; a server's title names it, made a short
+plain label); the window's title from the settings' pattern, set by `set_window_title` from the
+server's own configuration. Reconnecting from a tab is SSH-37's, the smoke test SSH-26's.
 
 ## Where things are
 - `src-tauri/`: the Tauri crate (`spelaionssh-desktop`). `lib.rs` builds the app and its
@@ -75,6 +78,9 @@ the smoke test with SSH-26.
   (`scripts/terminal.test.mjs`): batches parsed, handed to xterm.js 32 KiB per task, and only
   what it has drawn acknowledged, one acknowledgement in flight at a time. `src/sessionState.ts`
   is a state's text.
+- `src/tabs.ts`: the tabs' logic, tested (`scripts/tabs.test.mjs`): labels, a server's title made
+  safe (`remoteLabel`: no control characters, 60 characters at most), the window's title,
+  moves, and when closing asks first.
 - `src/tree.ts`: the tree's logic, tested with `node --test` (`scripts/tree.test.mjs`): the
   folders the ids name, the filter's terms, the rows on screen. Each server's text is lowercased
   once when the tree is built, so filtering 2,000 servers stays within a frame (PERF-7, a test
