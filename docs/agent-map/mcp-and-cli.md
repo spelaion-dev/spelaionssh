@@ -23,6 +23,10 @@ tools with SSH-63, the threat model with SSH-65.
   for it: run commands, read files, write files. Each is checked alone, in the core.
 - A command an agent runs has its own channel, no PTY and no view. Its input is
   `InputOrigin::Agent`: it never reaches an input group.
+- A server that refuses one more session (`MaxSessions`) gives the agent a refusal at once
+  (ADR-021). It says the server's limit, that the agent's other calls hold the sessions, and
+  that it can call again when one ends. It never opens a second connection and never waits
+  for a slot.
 - Results are bounded in size and in time, hold no secret, and are marked as data returned by
   a server, never as instructions.
 - Every call is audited before its result is returned.

@@ -54,7 +54,9 @@ what was changed.
 - **OpenSSH's `MaxSessions`** (10 by default, some servers 1) counts shells, SFTP and
   commands of a connection together. One more is refused as
   `ChannelOpenFailure(ConnectFailed)` and the connection stays usable; `direct-tcpip`
-  channels are not counted. Report it as its own error. What to do then is SSH-111.
+  channels are not counted. Report it as its own error (`SessionRefused`). What to do then
+  is ADR-021: the core asks the person before a second connection of the same route. The
+  transport never opens one on its own, and `NonInteractive` answers no.
 - **A session channel's first output takes about 45 ms** through a hop, and so does the first
   channel right after authenticating; the cause is not known (SSH-110). Do not build on it
   being fast, and do not paper over it.
