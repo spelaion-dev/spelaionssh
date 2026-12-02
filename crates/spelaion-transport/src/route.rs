@@ -1272,6 +1272,10 @@ mod tests {
 
     /// Work that takes `before` of network time, then asks the person for `answer`, then
     /// takes `after` more.
+    ///
+    /// The tests of `within_network_time` run on tokio's paused clock (`start_paused`): time
+    /// moves only when every task waits, straight to the next timer, so what they measure is
+    /// the exact sum of the sleeps, never the wall clock's granularity or a slow machine.
     async fn work(asking: &Asking, before: Duration, answer: Duration, after: Duration) {
         tokio::time::sleep(before).await;
         {
@@ -1281,7 +1285,7 @@ mod tests {
         tokio::time::sleep(after).await;
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_time_a_person_takes_to_answer_is_not_counted() {
         let asking = Asking::new();
         let limit = Duration::from_millis(300);
@@ -1293,7 +1297,7 @@ mod tests {
         assert_eq!(*asking.0.borrow(), 0);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn network_time_still_runs_out_around_an_answer() {
         let asking = Asking::new();
         let limit = Duration::from_millis(300);
@@ -1303,13 +1307,16 @@ mod tests {
         let done =
             within_network_time(limit, &asking, work(&asking, ms(200), ms(500), ms(200))).await;
         assert!(done.is_none());
-        // It ran out after the answer: the question's time was not counted, the rest was.
+        // It ran out after the answer: the question's time was not counted, the rest was. The
+        // 100 ms left at the question run out 100 ms after the answer, at 800 ms; counting the
+        // question would have ended it at 300 ms, and not counting what follows would have let
+        // the work finish at 900 ms.
         let elapsed = started.elapsed();
         assert!(elapsed >= ms(800), "{elapsed:?}");
-        assert!(elapsed < ms(1500), "{elapsed:?}");
+        assert!(elapsed < ms(900), "{elapsed:?}");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn work_that_never_ends_times_out_when_nobody_is_asked() {
         let asking = Asking::new();
         let started = tokio::time::Instant::now();
@@ -1320,10 +1327,12 @@ mod tests {
         )
         .await;
         assert!(done.is_none());
-        assert!(started.elapsed() < Duration::from_millis(1000));
+        let elapsed = started.elapsed();
+        assert!(elapsed >= Duration::from_millis(200), "{elapsed:?}");
+        assert!(elapsed < Duration::from_millis(1000), "{elapsed:?}");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_abandoned_question_does_not_stop_the_clock_for_good() {
         let asking = Asking::new();
         // A handshake given up while asking drops its question with it.
