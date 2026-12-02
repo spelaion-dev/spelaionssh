@@ -184,9 +184,17 @@ export type Tab = {
   readonly kind: "connection";
   readonly id: number;
   readonly key: ConnectionKey;
+  /** The connection's name, from its file. */
   readonly name: string;
   readonly host: string;
+  /** The user the connection logs in as, from its file or folders; `null` when none says. */
+  readonly user: string | null;
   readonly session: TabSession;
+  /** A name the person gave the tab: it always wins. */
+  readonly customName: string | null;
+  /** The title the server last set (the terminal's title sequence), already made a plain,
+   *  short label; shown only when the settings say so. */
+  readonly remoteTitle: string | null;
 };
 
 export type Tabs = { readonly tabs: readonly Tab[]; readonly active: number | null };
@@ -197,14 +205,16 @@ export const NO_TABS: Tabs = { tabs: [], active: null };
  *  opening it again opens another, with a session of its own. */
 export function opened(tabs: Tabs, connection: Connection, id: number): Tabs {
   const listing = connection.listing;
-  const host = listing.kind === "server" ? listing.host : "";
   const tab: Tab = {
     kind: "connection",
     id,
     key: connection.key,
     name: displayName(connection),
-    host,
+    host: listing.kind === "server" ? listing.host : "",
+    user: listing.kind === "server" ? (listing.user ?? null) : null,
     session: { kind: "opening" },
+    customName: null,
+    remoteTitle: null,
   };
   return { tabs: [...tabs.tabs, tab], active: id };
 }

@@ -10,16 +10,21 @@ export function TerminalView({
   visible,
   settings,
   label,
+  onTitle,
 }: {
   session: number;
   visible: boolean;
   settings: Settings;
   /** What assistive technology calls it: the session's name. */
   label: string;
+  /** The program set the terminal's title: text from the server, as it came. */
+  onTitle: (title: string) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const controller = useRef<TerminalController | null>(null);
   const initial = useRef(settings);
+  const titleHandler = useRef(onTitle);
+  titleHandler.current = onTitle;
 
   useEffect(() => {
     const element = host.current;
@@ -28,6 +33,7 @@ export function TerminalView({
       // The core's state reaches the tab through `sessionEvent`; this view does not keep it.
       onState: () => undefined,
       onGone: () => undefined,
+      onTitle: (title) => titleHandler.current(title),
     });
     controller.current = terminal;
     return () => {

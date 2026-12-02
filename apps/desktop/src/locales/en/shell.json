@@ -91,7 +91,16 @@
   "tabs": {
     "label": "Open sessions",
     "close": "Close {{name}}",
-    "withState": "{{name}}: {{state}}"
+    "withState": "{{name}}: {{state}}",
+    "rename": "Rename…",
+    "duplicate": "Duplicate",
+    "closeOthers": "Close other tabs",
+    "closeTab": "Close",
+    "actions": "Actions for {{name}}",
+    "renameTitle": "Rename tab",
+    "renameLabel": "Name",
+    "renameHelp": "Empty, the tab takes its connection's name again.",
+    "renameConfirm": "Rename tab"
   },
   "settings": {
     "title": "Settings",
@@ -209,7 +218,14 @@
       "where": "Revoked in: {{file}}, line {{line}}",
       "todo": "Ask the server's administrator: the session cannot connect with this key."
     },
-    "cancelled": "Not connected: a question was cancelled."
+    "cancelled": "Not connected: a question was cancelled.",
+    "short": {
+      "opening": "Opening…",
+      "connecting": "Connecting…",
+      "ended": "Ended",
+      "lost": "Lost",
+      "failed": "Failed"
+    }
   },
   "prompts": {
     "unknownHost": {
@@ -248,5 +264,14 @@
       "body": "{{connection}}: {{host}} will not open one more session on the connection it has ({{limit}} open). Another connection logs in again as {{user}} at {{host}}, port {{port}}.",
       "open": "Open another connection"
     }
-  }
+  },
+  "closeSessions": {
+    "titleOne": "Close the session?",
+    "titleMany": "Close {{count}} sessions?",
+    "bodyOne": "The session of {{name}} is still live: closing its tab ends it, and anything running in it stops.",
+    "bodyMany": "{{count}} of these sessions are still live: closing their tabs ends them, and anything running in them stops.",
+    "confirmOne": "Close session",
+    "confirmMany": "Close sessions"
+  },
+  "appName": "SpelaionSSH"
 }

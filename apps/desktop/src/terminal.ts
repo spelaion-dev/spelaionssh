@@ -44,6 +44,8 @@ export type TerminalEvents = {
   readonly onState: (state: SessionStateItem) => void;
   /** Attaching failed: the session is not there any more. */
   readonly onGone: () => void;
+  /** The program set the terminal's title (OSC 0 or 2): text from the server, as it came. */
+  readonly onTitle: (title: string) => void;
 };
 
 export class TerminalController {
@@ -84,6 +86,7 @@ export class TerminalController {
     });
     this.term.onData((data) => this.send(encoder.encode(data)));
     this.term.onBinary((data) => this.send(Uint8Array.from(data, (c) => c.charCodeAt(0))));
+    this.term.onTitleChange((title) => this.events.onTitle(title));
     this.term.textarea?.addEventListener("focus", () => {
       if (this.view !== null) void commands.focusView(this.view);
     });

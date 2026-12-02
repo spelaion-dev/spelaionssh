@@ -36,6 +36,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             sessions::resize_view,
             prompts::answer_prompt,
             prompts::pending_prompts,
+            sessions::set_window_title,
             settings::get_settings,
             settings::settings_limits,
             settings::save_settings,

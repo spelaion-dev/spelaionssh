@@ -56,6 +56,11 @@ export const commands = {
 	 *  (reloaded) while a session waits for an answer.
 	 */
 	pendingPrompts: () => typedError<PromptItem[], CommandError>(__TAURI_INVOKE("pending_prompts")),
+	/**
+	 *  The window's title, built by the page from the tab in front and the settings' pattern
+	 *  (SSH-23): from the server's own configuration only, never from what a server sent.
+	 */
+	setWindowTitle: (title: string) => typedError<null, CommandError>(__TAURI_INVOKE("set_window_title", { title })),
 	getSettings: () => typedError<SettingsState_Serialize, CommandError>(__TAURI_INVOKE("get_settings")),
 	settingsLimits: () => typedError<SettingsLimits, CommandError>(__TAURI_INVOKE("settings_limits")),
 	/**

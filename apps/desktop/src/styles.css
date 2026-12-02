@@ -63,6 +63,7 @@
   /* A 2px accent edge, drawn as an inset shadow. */
   --shadow-active-tab: inset 0 calc(-1 * var(--edge)) var(--accent);
   --shadow-active-side: inset var(--edge) 0 var(--accent);
+  --shadow-drop-after: inset calc(-1 * var(--edge)) 0 var(--accent);
   /* Scrollbars: a transparent track and a thumb inset in it that widens on hover. */
   --scrollbar-size: 10px;
   --scrollbar-thumb-inset: 3px;
@@ -921,6 +922,26 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* The session's state beside its name while it is not connected. */
+.tab-state {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+}
+.tab-state-trouble {
+  color: var(--danger-fg);
+}
+/* Where a dragged tab would land. */
+.tab[data-drop="before"] {
+  box-shadow: var(--shadow-active-side);
+}
+.tab[data-drop="after"] {
+  box-shadow: var(--shadow-drop-after);
+}
+.tab-strip[data-dragging] {
+  cursor: grabbing;
 }
 .tab-close {
   visibility: hidden;

@@ -1,39 +1,144 @@
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { SessionStateItem } from "../bindings";
-import { sessionOf, type Tabs } from "../connections";
-import { isTrouble, stateText } from "../sessionState";
+import { sessionOf, type Tab, type Tabs } from "../connections";
+import { isTrouble, shortState, stateText } from "../sessionState";
+import { tabLabel } from "../tabs";
 import { Icon } from "./Icons";
+import { Menu, type MenuItem } from "./Menu";
 
-/** The strip of tabs, one per connection opened (SSH-21, SSH-20; their sessions arrive with SSH-17 and
- *  the rest of the tabs with SSH-23). It draws no tablist while there is no tab: an empty one is
- *  a list of nothing to assistive technology. */
+/** How far the pointer moves before a press on a tab becomes a drag, in CSS pixels. */
+const DRAG_DISTANCE = 4;
+
+type Drag = { readonly id: number; readonly x: number; readonly moving: boolean; readonly to: number | null };
+
+/** The strip of tabs, one per session (SSH-20, SSH-23, WORK-1): each named by the person's name
+ *  for it, else the server's title when the settings allow it, else its connection's; the
+ *  session's state written beside the name while it is not connected. A middle click closes a
+ *  tab; dragging one reorders it; its menu (right click, the menu key or Shift+F10) renames,
+ *  duplicates and closes. The arrows move between tabs; with Shift they move the tab. It draws
+ *  no tablist while there is no tab: an empty one is a list of nothing to assistive technology. */
 export function TabStrip({
   tabs,
   states,
+  remoteTitles,
   onActivate,
   onClose,
+  onCloseOthers,
+  onRename,
+  onDuplicate,
+  onMove,
 }: {
   tabs: Tabs;
-  /** Each session's state, as the core announced it: its text is the tab's tooltip, and a
-   *  failed or lost one shows a marker beside the name (the state's text is in the pane). */
+  /** Each session's state, as the core announced it. */
   states: ReadonlyMap<number, SessionStateItem>;
+  /** The settings let a server's title name its tab. */
+  remoteTitles: boolean;
   onActivate: (id: number) => void;
   onClose: (id: number) => void;
+  onCloseOthers: (id: number) => void;
+  onRename: (id: number) => void;
+  onDuplicate: (id: number) => void;
+  onMove: (id: number, to: number) => void;
 }) {
   const { t } = useTranslation("shell");
+  const [menu, setMenu] = useState<{ readonly tab: Tab; readonly x: number; readonly y: number } | null>(null);
+  const [drag, setDrag] = useState<Drag | null>(null);
+
+  // Dragging a tab moves it to where the pointer is over the strip.
+  useEffect(() => {
+    if (!drag) return;
+    const onMovePointer = (event: PointerEvent) => {
+      const moving = drag.moving || Math.abs(event.clientX - drag.x) > DRAG_DISTANCE;
+      let to: number | null = null;
+      if (moving) {
+        const over = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-tab-index]");
+        if (over) {
+          const index = Number(over.dataset.tabIndex);
+          const box = over.getBoundingClientRect();
+          to = event.clientX < box.left + box.width / 2 ? index : index + 1;
+        }
+      }
+      if (moving !== drag.moving || to !== drag.to) setDrag({ ...drag, moving, to });
+    };
+    const onUp = () => {
+      if (drag.moving && drag.to !== null) {
+        const from = tabs.tabs.findIndex((tab) => tab.id === drag.id);
+        onMove(drag.id, drag.to > from ? drag.to - 1 : drag.to);
+      }
+      setDrag(null);
+    };
+    window.addEventListener("pointermove", onMovePointer);
+    window.addEventListener("pointerup", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMovePointer);
+      window.removeEventListener("pointerup", onUp);
+    };
+  });
+
   if (tabs.tabs.length === 0) return <div className="tab-strip" />;
+
+  const menuItems = (tab: Tab): MenuItem[] => [
+    { id: "rename", label: t("tabs.rename"), onSelect: () => onRename(tab.id) },
+    { id: "duplicate", label: t("tabs.duplicate"), onSelect: () => onDuplicate(tab.id) },
+    { id: "closeOthers", label: t("tabs.closeOthers"), disabled: tabs.tabs.length < 2, onSelect: () => onCloseOthers(tab.id) },
+    { id: "close", label: t("tabs.closeTab"), onSelect: () => onClose(tab.id) },
+  ];
+  const focusTab = (id: number) => document.getElementById(`tab-${id}`)?.focus();
+
+  const onKey = (event: React.KeyboardEvent, tab: Tab, index: number) => {
+    const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+    if (step !== 0) {
+      event.preventDefault();
+      if (event.shiftKey) {
+        onMove(tab.id, index + step);
+        requestAnimationFrame(() => focusTab(tab.id));
+      } else {
+        const next = tabs.tabs[(index + step + tabs.tabs.length) % tabs.tabs.length];
+        if (next) {
+          onActivate(next.id);
+          requestAnimationFrame(() => focusTab(next.id));
+        }
+      }
+    } else if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      const next = event.key === "Home" ? tabs.tabs[0] : tabs.tabs[tabs.tabs.length - 1];
+      if (next) {
+        onActivate(next.id);
+        requestAnimationFrame(() => focusTab(next.id));
+      }
+    } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+      event.preventDefault();
+      const box = event.currentTarget.getBoundingClientRect();
+      setMenu({ tab, x: box.left, y: box.bottom });
+    }
+  };
+
   return (
-    <div className="tab-strip" role="tablist" aria-label={t("tabs.label")}>
-      {tabs.tabs.map((tab) => {
+    <div className="tab-strip" role="tablist" aria-label={t("tabs.label")} data-dragging={drag?.moving || undefined}>
+      {tabs.tabs.map((tab, index) => {
         const active = tab.id === tabs.active;
-        const name = tab.name;
+        const name = tabLabel(tab, remoteTitles);
         const close = t("tabs.close", { name });
         const session = sessionOf(tab);
         const state = session === null ? undefined : states.get(session);
         const stateLine = state ? stateText(state) : null;
+        const short = state ? shortState(state) : tab.session.kind === "opening" ? { key: "session.short.opening" } : null;
         const title = stateLine ? t("tabs.withState", { name, state: t(stateLine.key, { ...stateLine.values }) }) : name;
+        const dropBefore = drag?.moving && drag.to === index;
+        const dropAfter = drag?.moving && drag.to === index + 1 && index === tabs.tabs.length - 1;
         return (
-          <div key={tab.id} className="tab" data-active={active}>
+          <div
+            key={tab.id}
+            className="tab"
+            data-active={active}
+            data-tab-index={index}
+            data-drop={dropBefore ? "before" : dropAfter ? "after" : undefined}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              setMenu({ tab, x: event.clientX, y: event.clientY });
+            }}
+          >
             <button
               type="button"
               role="tab"
@@ -44,12 +149,17 @@ export function TabStrip({
               tabIndex={active ? 0 : -1}
               title={title}
               onClick={() => onActivate(tab.id)}
+              onKeyDown={(event) => onKey(event, tab, index)}
+              onPointerDown={(event) => {
+                if (event.button === 0) setDrag({ id: tab.id, x: event.clientX, moving: false, to: null });
+              }}
               onAuxClick={(event) => {
                 if (event.button === 1) onClose(tab.id);
               }}
             >
               <Icon name={state && isTrouble(state) ? "error" : "session"} />
               <span className="tab-name">{name}</span>
+              {short && <span className={state && isTrouble(state) ? "tab-state tab-state-trouble" : "tab-state"}>{t(short.key)}</span>}
             </button>
             <button
               type="button"
@@ -63,6 +173,15 @@ export function TabStrip({
           </div>
         );
       })}
+      {menu && (
+        <Menu
+          x={menu.x}
+          y={menu.y}
+          label={t("tabs.actions", { name: tabLabel(menu.tab, remoteTitles) })}
+          items={menuItems(menu.tab)}
+          onClose={() => setMenu(null)}
+        />
+      )}
     </div>
   );
 }

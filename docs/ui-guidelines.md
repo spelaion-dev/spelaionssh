@@ -228,7 +228,8 @@ in. A new action is added to this table in the same change.
 | A connection's menu (right click, the menu key, Shift+F10, or its row's "…") | what acts on that connection | Open, Edit…, Duplicate, Move to…, Delete… |
 | A folder's menu in the tree | the folder | Expand or Collapse |
 | The tree itself | moving a server | drag a server onto a folder, or onto the tree's empty space for the top (the same as Move to…) |
-| Tab strip | sessions and their tabs | Close (SSH-21; the rest with SSH-23) |
+| Tab strip | sessions and their tabs: a middle click closes, dragging reorders | Close |
+| A tab's menu (right click, the menu key, Shift+F10) | what acts on that tab | Rename…, Duplicate, Close other tabs, Close |
 
 - An option of one connection belongs in its form, one of one session in that session's tab,
   one of the whole app in Settings.
@@ -250,6 +251,8 @@ in. A new action is added to this table in the same change.
 |---|---|
 | Anywhere (except a focused terminal) | Ctrl+B hide the side panel, or bring it back; Ctrl+, open Settings |
 | The Settings dialog | Escape or Ctrl+W close it; the app's other shortcuts do nothing while it is open |
+| Anywhere but a focused terminal | Ctrl+W close the tab in front (asking first when its session is live); Ctrl+PageDown and Ctrl+PageUp the next and previous tab |
+| The tab strip, focused | ← → the next and previous tab; Shift+← → move the tab; Home End the first and last |
 | The connection tree, focused | ↑ ↓ Home End select; → opens a folder, then goes into it; ← closes it, or goes to the folder above; Enter (or a double click) opens a server, or opens and closes a folder; F2 edit; Delete delete, after its confirmation; the menu key or Shift+F10 the row's menu; Escape cancels a drag |
 | The tree's filter | Enter opens the selected match, else the first; ↓ goes into the tree; Escape clears it |
 

@@ -23,6 +23,18 @@ import {
 import { errorText } from "./errorText";
 import { applyLanguage } from "./i18n";
 import { isTrouble, refusedKey, stateText } from "./sessionState";
+import {
+  asksBeforeClosing,
+  cycled,
+  duplicated,
+  endedCleanly,
+  moved,
+  renamed,
+  tabLabel,
+  tabOfSession,
+  windowTitle,
+  withRemoteTitle,
+} from "./tabs";
 import type { Settings, SettingsCategory } from "./settings";
 import { matches, SHORTCUTS } from "./shortcuts";
 import { CONNECTIONS, HIDDEN, type SidePanel, toggled } from "./sidePanel";
@@ -53,17 +65,39 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     lastCategory.current = category;
     setSettingsOpen(category);
   };
+  /** Tabs waiting for the person to confirm closing their live sessions. */
+  const [confirmClose, setConfirmClose] = useState<{ readonly ids: readonly number[]; readonly live: number; readonly name: string } | null>(null);
+  /** The tab being renamed. */
+  const [renaming, setRenaming] = useState<number | null>(null);
+  // What the listeners below read without being made again.
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+  const statesRef = useRef(states);
+  statesRef.current = states;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       // While Settings is open, the app's shortcuts do not act behind it.
       if (event.defaultPrevented || settingsOpenRef.current !== null) return;
-      if (matches(event, SHORTCUTS.toggleSidePanel)) {
+      // A focused terminal keeps every key it can send (docs/ui-guidelines.md).
+      const inTerminal = event.target instanceof Element && event.target.closest(".xterm") !== null;
+      if (matches(event, SHORTCUTS.toggleSidePanel) && !inTerminal) {
         event.preventDefault();
         setPanel(toggled);
       } else if (matches(event, SHORTCUTS.openSettings)) {
         event.preventDefault();
         openSettings();
+      } else if (matches(event, SHORTCUTS.closeTab) && !inTerminal) {
+        const active = tabsRef.current.active;
+        if (active !== null) {
+          event.preventDefault();
+          requestClose([active]);
+        }
+      } else if ((matches(event, SHORTCUTS.nextTab) || matches(event, SHORTCUTS.previousTab)) && !inTerminal) {
+        event.preventDefault();
+        setTabs((current) => cycled(current, matches(event, SHORTCUTS.nextTab) ? 1 : -1));
       }
     };
     window.addEventListener("keydown", onKey);
@@ -94,6 +128,16 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             break;
           case "changed":
             next.set(payload.session, payload.state);
+            // An option, off by default: a session that ends on its own with a clean exit
+            // closes its tab. After a failure or a lost connection the tab always stays.
+            if (endedCleanly(payload.state) && settingsRef.current?.closeOnCleanExit) {
+              const session = payload.session;
+              void commands.closeSession(session);
+              setTabs((tabs) => {
+                const tab = tabOfSession(tabs, session);
+                return tab ? closed(tabs, tab.id) : tabs;
+              });
+            }
             break;
           case "removed":
             next.delete(payload.session);
@@ -125,7 +169,12 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const openConnection = (connection: Connection) => {
     const id = newTabId();
     setTabs((current) => opened(current, connection, id));
-    void commands.openSession(connection.key, OPENING_SIZE).then((result) => {
+    startSession(id, connection.key);
+  };
+
+  /** Opens the session of tab `id`, and gives the tab its session or the refusal. */
+  const startSession = (id: number, key: Connection["key"]) => {
+    void commands.openSession(key, OPENING_SIZE).then((result) => {
       setTabs((current) =>
         withSession(
           current,
@@ -138,15 +187,44 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     });
   };
 
-  // Closing a tab ends its session (asking first when it is live arrives with SSH-23).
-  const closeTab = (id: number) => {
-    const tab = tabs.tabs.find((candidate) => candidate.id === id);
-    const session = tab ? sessionOf(tab) : null;
-    if (session !== null) void commands.closeSession(session);
-    setTabs((current) => closed(current, id));
+  const duplicateTab = (id: number) => {
+    const tab = tabsRef.current.tabs.find((candidate) => candidate.id === id);
+    if (!tab) return;
+    const copy = newTabId();
+    setTabs((current) => duplicated(current, tab, copy));
+    startSession(copy, tab.key);
+  };
+
+  /** Closing tabs ends their sessions, asking first as the settings say (WORK-1). */
+  const requestClose = (ids: readonly number[]) => {
+    const closing = tabsRef.current.tabs.filter((tab) => ids.includes(tab.id));
+    if (closing.length === 0) return;
+    const question = settingsRef.current?.closeQuestion ?? "liveSession";
+    const { ask, live } = asksBeforeClosing(question, closing, statesRef.current);
+    const first = closing[0];
+    if (ask && first) {
+      setConfirmClose({ ids: closing.map((tab) => tab.id), live, name: tabLabel(first, settingsRef.current?.remoteTitle ?? false) });
+    } else {
+      closeNow(closing.map((tab) => tab.id));
+    }
+  };
+  const closeNow = (ids: readonly number[]) => {
+    for (const tab of tabsRef.current.tabs) {
+      if (!ids.includes(tab.id)) continue;
+      const session = sessionOf(tab);
+      if (session !== null) void commands.closeSession(session);
+    }
+    setTabs((current) => ids.reduce((acc, id) => closed(acc, id), current));
   };
 
   const active = tabs.tabs.find((tab) => tab.id === tabs.active);
+  const remoteTitles = settings?.remoteTitle ?? false;
+
+  // The window's title follows the tab in front, by the settings' pattern (SSH-23).
+  const title = windowTitle(settings?.windowTitle ?? "{name}", active, t("appName"));
+  useEffect(() => {
+    void commands.setWindowTitle(title);
+  }, [title]);
   return (
     <div className="app" data-side-panel={panel.kind} data-sidebar-side={settings?.sidebar ?? "left"}>
       <ActivityBar
@@ -167,8 +245,13 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         <TabStrip
           tabs={tabs}
           states={states}
+          remoteTitles={remoteTitles}
           onActivate={(id) => setTabs((current) => ({ ...current, active: id }))}
-          onClose={closeTab}
+          onClose={(id) => requestClose([id])}
+          onCloseOthers={(id) => requestClose(tabsRef.current.tabs.filter((tab) => tab.id !== id).map((tab) => tab.id))}
+          onRename={setRenaming}
+          onDuplicate={duplicateTab}
+          onMove={(id, to) => setTabs((current) => moved(current, id, to))}
         />
         <div className="workspace">
           {tabs.tabs.map((tab) => (
@@ -180,7 +263,13 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
               className="tab-panel"
               hidden={tab.id !== tabs.active}
             >
-              <TabContent tab={tab} visible={tab.id === tabs.active} states={states} settings={settings} />
+              <TabContent
+                tab={tab}
+                visible={tab.id === tabs.active}
+                states={states}
+                settings={settings}
+                onTitle={(session, text) => setTabs((current) => withRemoteTitle(current, session, text))}
+              />
             </div>
           ))}
           {!active && <EmptyState icon="session" title={t("sessions.emptyTitle")} text={t("sessions.emptyText")} />}
@@ -199,7 +288,104 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         ) : (
           <SettingsUnavailable onClose={() => setSettingsOpen(null)} />
         ))}
+      {confirmClose && (
+        <CloseSessions
+          live={confirmClose.live}
+          name={confirmClose.name}
+          onCancel={() => setConfirmClose(null)}
+          onClose={() => {
+            closeNow(confirmClose.ids);
+            setConfirmClose(null);
+          }}
+        />
+      )}
+      {renaming !== null && (
+        <RenameTab
+          initial={tabs.tabs.find((tab) => tab.id === renaming)?.customName ?? ""}
+          placeholder={tabs.tabs.find((tab) => tab.id === renaming)?.name ?? ""}
+          onCancel={() => setRenaming(null)}
+          onRename={(name) => {
+            setTabs((current) => renamed(current, renaming, name));
+            setRenaming(null);
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+/** "Close the session?" before closing live sessions: Cancel has the focus. */
+function CloseSessions({ live, name, onCancel, onClose }: { live: number; name: string; onCancel: () => void; onClose: () => void }) {
+  const { t } = useTranslation("shell");
+  const many = live > 1;
+  return (
+    <Dialog
+      title={many ? t("closeSessions.titleMany", { count: String(live) }) : t("closeSessions.titleOne")}
+      size="sm"
+      onCancel={onCancel}
+    >
+      <p className="dialog-text">
+        {many ? t("closeSessions.bodyMany", { count: String(live) }) : t("closeSessions.bodyOne", { name })}
+      </p>
+      <div className="dialog-actions">
+        <button type="button" className="button" data-autofocus onClick={onCancel}>
+          {t("dialog.cancel")}
+        </button>
+        <button type="button" className="button button-danger" onClick={onClose}>
+          {many ? t("closeSessions.confirmMany") : t("closeSessions.confirmOne")}
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Renaming a tab: the person's name for it wins over every other; empty gives it back. */
+function RenameTab({
+  initial,
+  placeholder,
+  onCancel,
+  onRename,
+}: {
+  initial: string;
+  placeholder: string;
+  onCancel: () => void;
+  onRename: (name: string) => void;
+}) {
+  const { t } = useTranslation("shell");
+  const [name, setName] = useState(initial);
+  return (
+    <Dialog title={t("tabs.renameTitle")} size="sm" onCancel={onCancel}>
+      <form
+        className="form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          onRename(name);
+        }}
+      >
+        <div className="field">
+          <label htmlFor="rename-tab">{t("tabs.renameLabel")}</label>
+          <input
+            id="rename-tab"
+            className="input"
+            data-autofocus
+            autoComplete="off"
+            spellCheck={false}
+            value={name}
+            placeholder={placeholder}
+            onChange={(event) => setName(event.target.value)}
+          />
+          <p className="field-help">{t("tabs.renameHelp")}</p>
+        </div>
+        <div className="dialog-actions">
+          <button type="button" className="button" onClick={onCancel}>
+            {t("dialog.cancel")}
+          </button>
+          <button type="submit" className="button button-primary">
+            {t("tabs.renameConfirm")}
+          </button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 
@@ -223,11 +409,14 @@ function TabContent({
   visible,
   states,
   settings,
+  onTitle,
 }: {
   tab: Tab;
   visible: boolean;
   states: ReadonlyMap<number, SessionStateItem>;
   settings: Settings | null;
+  /** The program of session `session` set its terminal's title. */
+  onTitle: (session: number, title: string) => void;
 }) {
   const { t } = useTranslation("shell");
   const session = tab.session;
@@ -260,7 +449,13 @@ function TabContent({
           )}
           {/* A refused key never connected: there is no terminal to show under it. */}
           {settings && !refused && (
-            <TerminalView session={session.session} visible={visible} settings={settings} label={tab.name} />
+            <TerminalView
+              session={session.session}
+              visible={visible}
+              settings={settings}
+              label={tab.name}
+              onTitle={(title) => onTitle(session.session, title)}
+            />
           )}
           {state && text && (
             <p className={isTrouble(state) ? "session-status session-trouble" : "session-status"} role="status">

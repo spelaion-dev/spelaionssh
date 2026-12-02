@@ -9,8 +9,12 @@ export const SHORTCUTS = {
   toggleSidePanel: { key: "B" },
   /** Open the settings. */
   openSettings: { key: "," },
-  /** Close the tab in front; in the Settings dialog, close it. */
+  /** Close the tab in front (asking first when its session is live); in the Settings dialog,
+   *  close it. */
   closeTab: { key: "W" },
+  /** The next tab, and the one before. */
+  nextTab: { key: "PageDown" },
+  previousTab: { key: "PageUp" },
 } as const satisfies Record<string, Shortcut>;
 
 /** The keys of a focused list of the side panel (the connections), by `e.key`, with no Ctrl. */
