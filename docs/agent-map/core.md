@@ -8,8 +8,10 @@ The session manager is there (SSH-17): `Core` (`src/core.rs`), a directory of se
 a lock never held across an `.await`; each session an actor (`src/actor.rs`) with an SSH
 shell and a PTY on a connection of its own; its recent output (`src/output.rs`), its copy
 of the screen (`src/screen.rs`, SSH-143) and its attached views (`src/views.rs`). Around it the contract: `session` (identity and lifecycle),
-`view` (output and backpressure), `event`, and `route` (a resolved connection as the
-transport takes it). Telnet arrives with SSH-25, reconnecting with SSH-37, input groups with
+`view` (output and backpressure), `event`, `route` (a resolved connection as the
+transport takes it) and `prompt` (SSH-22: the questions a session asks, as data a window shows,
+and the check of each answer against its question; `tests/prompts.rs` tries to get around it
+against the containers). Telnet arrives with SSH-25, reconnecting with SSH-37, input groups with
 SSH-42, the file client with SSH-51 and the transfer queue with SSH-52, forwards with
 SSH-67.
 

@@ -4,6 +4,7 @@ import { commands, events, type SessionStateItem, type SettingsState_Serialize }
 import { ActivityBar } from "./components/ActivityBar";
 import { EmptyState } from "./components/EmptyState";
 import { Icon } from "./components/Icons";
+import { Prompts } from "./components/PromptDialog";
 import { SettingsPage } from "./components/SettingsPage";
 import { Sidebar } from "./components/Sidebar";
 import { TabStrip } from "./components/TabStrip";
@@ -21,7 +22,7 @@ import {
 } from "./connections";
 import { errorText } from "./errorText";
 import { applyLanguage } from "./i18n";
-import { isTrouble, stateText } from "./sessionState";
+import { isTrouble, refusedKey, stateText } from "./sessionState";
 import type { Settings } from "./settings";
 import { matches, SHORTCUTS } from "./shortcuts";
 import { CONNECTIONS, HIDDEN, type SidePanel, toggled } from "./sidePanel";
@@ -184,6 +185,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           {!active && <EmptyState icon="session" title={t("sessions.emptyTitle")} text={t("sessions.emptyText")} />}
         </div>
       </main>
+      <Prompts />
     </div>
   );
 }
@@ -218,9 +220,24 @@ function TabContent({
         case "open": {
           const state = states.get(session.session);
           const text = state ? stateText(state) : null;
+          const refused = state ? refusedKey(state) : null;
           return (
             <>
-              {settings && <TerminalView session={session.session} visible={visible} settings={settings} label={tab.name} />}
+              {refused && (
+                <section className="key-refused" role="alert" aria-labelledby={`key-refused-${tab.id}`}>
+                  <h2 id={`key-refused-${tab.id}`} className="key-refused-title">
+                    <Icon name="keyRefused" />
+                    <span>{t(refused.title.key, { ...refused.title.values })}</span>
+                  </h2>
+                  <p className="key-refused-text">{t(refused.body.key, { ...refused.body.values })}</p>
+                  <p className="key-refused-where">{t(refused.where.key, { ...refused.where.values })}</p>
+                  <p className="key-refused-text">{t(refused.todo.key, { ...refused.todo.values })}</p>
+                </section>
+              )}
+              {/* A refused key never connected: there is no terminal to show under it. */}
+              {settings && !refused && (
+                <TerminalView session={session.session} visible={visible} settings={settings} label={tab.name} />
+              )}
               {state && text && (
                 <p className={isTrouble(state) ? "session-status session-trouble" : "session-status"} role="status">
                   {isTrouble(state) && <Icon name="error" />}

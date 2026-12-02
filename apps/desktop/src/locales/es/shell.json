@@ -70,14 +70,17 @@
       "readSettings": "leer los ajustes",
       "saveSettings": "guardar los ajustes",
       "move": "mover la conexión",
-      "open": "abrir la conexión"
+      "open": "abrir la conexión",
+      "answer": "responder a la pregunta"
     },
     "internal": "un error interno en {{command}}. Vuelve a intentarlo; si se repite, avísanos.",
     "noPersonalFolder": "no se encontró la carpeta personal. Indica en SPELAION_USER_DIR qué carpeta usar.",
     "notFound": "ya no está. Puede que se haya eliminado o renombrado fuera de la aplicación.",
     "notPersonal": "pertenece a una carpeta de equipo, cuyos ficheros se cambian en su repositorio.",
     "unreadable": "su fichero no se carga: {{detail}}",
-    "asGiven": "{{detail}}"
+    "asGiven": "{{detail}}",
+    "promptGone": "la pregunta ya no espera respuesta: su sesión se cerró o se respondió en otro sitio.",
+    "promptCancelled": "la respuesta no correspondía a la pregunta, así que se canceló."
   },
   "sessions": {
     "label": "Sesiones",
@@ -187,6 +190,59 @@
     "endedWithStatus": "La sesión ha terminado con el estado {{status}}.",
     "lost": "Conexión perdida: {{detail}}",
     "failed": "No se pudo conectar: {{detail}}",
-    "closed": "Cerrada"
+    "closed": "Cerrada",
+    "hostKeyChanged": {
+      "status": "No conectada: la clave del servidor ha cambiado.",
+      "title": "La clave de {{host}} ha cambiado",
+      "body": "El servidor del salto {{hop}} ha mostrado una clave distinta de la guardada. Puede ser un ataque, o que el servidor se haya reinstalado. No se le ha enviado nada, y la clave nueva no se puede aceptar desde aquí.",
+      "where": "Clave guardada: {{file}}, línea {{line}}",
+      "todo": "Comprueba la clave nueva con quien administra el servidor. Solo entonces borra tú esa línea y vuelve a abrir la sesión."
+    },
+    "hostKeyRevoked": {
+      "status": "No conectada: la clave del servidor está revocada.",
+      "title": "La clave de {{host}} está revocada",
+      "body": "El servidor del salto {{hop}} ha mostrado una clave marcada como revocada. Se rechaza, y no se puede aceptar desde aquí.",
+      "where": "Revocada en: {{file}}, línea {{line}}",
+      "todo": "Consulta a quien administra el servidor: la sesión no puede conectar con esta clave."
+    },
+    "cancelled": "No conectada: se canceló una pregunta."
+  },
+  "prompts": {
+    "unknownHost": {
+      "title": "¿Confiar en la clave de este servidor?",
+      "body": "{{connection}}: {{host}}, puerto {{port}} (salto {{hop}}), no se había visto antes. Compara su huella con la que te dé quien lo administra antes de confiar en ella.",
+      "fingerprint": "{{algorithm}} {{fingerprint}}",
+      "accept": "Confiar y conectar"
+    },
+    "keyPassphrase": {
+      "title": "Desbloquear la clave privada",
+      "body": "{{connection}} inicia sesión en el salto {{hop}} con esta clave, protegida con una frase de paso.",
+      "file": "{{file}}",
+      "field": "Frase de paso",
+      "retry": "Esa frase de paso no ha desbloqueado la clave. Vuelve a intentarlo.",
+      "unlock": "Desbloquear la clave"
+    },
+    "password": {
+      "title": "Contraseña",
+      "body": "{{connection}}: la contraseña de {{user}} en {{host}} (salto {{hop}}).",
+      "field": "Contraseña",
+      "logIn": "Iniciar sesión"
+    },
+    "proxyPassword": {
+      "title": "Contraseña del proxy",
+      "body": "{{connection}}: la contraseña de {{user}} en el proxy {{host}}.",
+      "connect": "Conectar"
+    },
+    "challenge": {
+      "title": "El servidor pregunta",
+      "body": "{{connection}}: {{host}} (salto {{hop}}) pregunta lo siguiente.",
+      "field": "Respuesta",
+      "answer": "Enviar respuesta"
+    },
+    "anotherConnection": {
+      "title": "¿Abrir otra conexión?",
+      "body": "{{connection}}: {{host}} no abre ninguna sesión más en la conexión que tiene ({{limit}} abiertas). Otra conexión vuelve a iniciar sesión como {{user}} en {{host}}, puerto {{port}}.",
+      "open": "Abrir otra conexión"
+    }
   }
 }

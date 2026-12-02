@@ -184,8 +184,9 @@ Rules:
 
 In code: `spelaionssh_core::{Core, Subscription, SessionSummary}` (SSH-17: SSH sessions with
 a shell and a PTY, each an actor), `session` (identity and lifecycle), `view` (output and
-backpressure), `event` (what the core announces) and `route` (a resolved connection as the
-transport takes it). What is in code:
+backpressure), `event` (what the core announces), `route` (a resolved connection as the
+transport takes it) and `prompt` (SSH-22: a session's questions as data for a window). What
+is in code:
 
 ```rust
 impl Core {
@@ -279,6 +280,18 @@ Rules:
   an answer means for input groups is not settled (SSH-145).
 - **Prompts** belong to whoever asked: the `Interaction` given to `open` or `reconnect` is
   the window's, so a prompt appears there. The MCP server gives `NonInteractive`.
+- **A window asks through `prompt::Prompts`**, never with an `Interaction` of its own:
+  `Prompts::interaction(owner, connection, asker)` turns each question into a `Prompt` (its
+  id, the connection's name, a `Question`) that the adapter's `Asker` only shows, and
+  `Prompts::answer(owner, id, Answer)` takes the person's answer. The core checks it there:
+  only an unknown server's key or a second connection takes `Answer::Accept`, only a question
+  for a secret takes `Answer::Secret`, and an answer that does not fit cancels its question;
+  only its owner answers a question; a question nobody can see is cancelled; one whose
+  session stops waiting is withdrawn (`Asker::withdraw`); `cancel_owner` cancels a closed
+  window's. A changed or revoked key is never a `Question`: it is the session's failure.
+- **A refused key names its file and line**: `FailureKind::HostKeyChanged` and
+  `HostKeyRevoked` carry a `StoredKey` (the host, the `known_hosts` file and its line,
+  counted from 1), for the window's blocking error (AUTH-4).
 - **A session belongs to no window.** `close` ends it; closing a window only detaches its
   views. Asking the person before closing the last view of a live session is the window's
   job, not the core's.

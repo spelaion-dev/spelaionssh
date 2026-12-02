@@ -17,6 +17,7 @@ import {
   Search,
   Server,
   Settings,
+  ShieldAlert,
   SquareTerminal,
   X,
 } from "lucide-react";
@@ -33,6 +34,7 @@ const ICONS = {
   folder: Folder,
   folderOpen: FolderOpen,
   hideSidePanel: PanelLeftClose,
+  keyRefused: ShieldAlert,
   more: Ellipsis,
   search: Search,
   session: SquareTerminal,

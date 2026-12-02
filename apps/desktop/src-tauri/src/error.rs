@@ -49,4 +49,10 @@ pub enum CommandError {
     /// The configuration did not delete the connection; its file is as it was.
     #[error("not deleted: {detail}")]
     NotDeleted { detail: String },
+    /// The question is no longer waiting: answered already, or its session was closed.
+    #[error("the question is no longer waiting")]
+    PromptGone,
+    /// The answer did not fit the question, which the core cancelled.
+    #[error("the answer did not fit the question, which was cancelled")]
+    PromptCancelled,
 }

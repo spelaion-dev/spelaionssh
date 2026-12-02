@@ -260,6 +260,10 @@ export function errorDetail(
       return { key: "errors.notPersonal", values: {} };
     case "unreadable":
       return { key: "errors.unreadable", values: { detail: error.detail } };
+    case "promptGone":
+      return { key: "errors.promptGone", values: {} };
+    case "promptCancelled":
+      return { key: "errors.promptCancelled", values: {} };
     case "notSaved":
     case "notDeleted":
     case "notMoved":

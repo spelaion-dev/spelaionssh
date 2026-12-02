@@ -8,6 +8,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# `Interaction` is an async trait: the adapter of `prompt` implements it.
+async-trait.workspace = true
 spelaion-transport.workspace = true
 spelaionssh-config.workspace = true
 serde.workspace = true

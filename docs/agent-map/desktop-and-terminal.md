@@ -15,15 +15,17 @@ moves by dragging onto a folder or with "Move to…", and the option to follow t
 added, edited, duplicated, moved and deleted through `spelaionssh-config`. Opening one opens a
 session in the core and a terminal in a tab (SSH-20): xterm.js, a view of the session over two
 Tauri channels, WebGL while on screen and the DOM renderer otherwise or by the settings, its
-state as text under it. Until the prompts arrive (SSH-22) a session opens with
-`NonInteractive`: an unknown server's key, a password or a passphrase makes it fail, saying
-so. The settings (SSH-48): a page in a tab of its own, saved by the
+state as text under it. Its questions while it connects (SSH-22): an unknown server's key with
+its fingerprint, a key's passphrase (saying when the one before was wrong), a password, a
+proxy's password, a keyboard-interactive question and ADR-021's second connection, each a
+dialog in the window that opened it; a changed or revoked key is a blocking error in the tab,
+naming the file and line of the stored key, with nothing that accepts it. The settings (SSH-48): a page in a tab of its own, saved by the
 configuration in `ssh/settings.toml`; saving broadcasts `SettingsChanged` to every window, which
 applies the theme and the side panel's side, and sets every window's zoom to the interface
 size. The terminal's, mouse's, tabs' and connections' settings are stored for SSH-20, SSH-23,
 SSH-24 and SSH-37 to read; applying them to open sessions and other windows is SSH-149's (a
-terminal already takes a new font, size, cursor, scrollback and renderer at once). The prompts
-arrive with SSH-22, the rest of the tabs with SSH-23 (closing a live session does not ask yet),
+terminal already takes a new font, size, cursor, scrollback and renderer at once). The rest of
+the tabs arrive with SSH-23 (closing a live session does not ask yet),
 the smoke test with SSH-26.
 
 ## Where things are
@@ -55,6 +57,18 @@ the smoke test with SSH-26.
   `terminal_input` are `#[command(raw)]` (a channel of raw bytes, a raw request body, which
   tauri-specta cannot type); their wrappers are `src/terminalIpc.ts`. `open_session` reloads
   the files first (`Core::reload`), so a connection just added opens.
+- `src-tauri/src/prompts.rs` (SSH-22): the window's side of the core's `Prompts`.
+  `WindowAsker` emits `PromptEvent` to the window that opened the session and to no other
+  (`emit_to` its label); `answer_prompt` and `pending_prompts` take the window from the call,
+  so only that window answers; a window destroyed cancels its questions (`lib.rs`,
+  `on_window_event`). A typed secret arrives as `SecretText`, a `Secret` as soon as the request
+  is read: it prints as `***` and cannot be serialized. Which answer fits which question is the
+  core's to check, never this module's.
+- `src/prompts.ts` and `components/PromptDialog.tsx`: the queue of this window's questions,
+  one dialog at a time, and what each says (`scripts/prompts.test.mjs`). The page listens with
+  `events.promptEvent(getCurrentWebviewWindow())`: a global `listen` hears events emitted to
+  every window. A secret is read from its field when the person answers, the field emptied, and
+  it never enters React state. `src/sessionState.ts`'s `refusedKey` is the changed-key error.
 - `src/terminal.ts` (`TerminalController`) and `components/TerminalView.tsx`: one terminal,
   mounted while its tab is open. `src/terminalFeed.ts` is what phase 0 measured, as tested code
   (`scripts/terminal.test.mjs`): batches parsed, handed to xterm.js 32 KiB per task, and only

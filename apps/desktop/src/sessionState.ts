@@ -1,9 +1,12 @@
 // A session's state as text (TERM-5, docs/ui-guidelines.md: state is written as text, never
 // shown by color alone). The state is the core's, read as its generated type.
-import type { SessionStateItem } from "./bindings";
+import type { SessionStateItem, StoredKeyItem } from "./bindings";
+
+/** A translation key and its values, in the `shell` namespace. */
+export type StateText = { readonly key: string; readonly values: Readonly<Record<string, string>> };
 
 /** The translation key and values of a state's text, in the `shell` namespace. */
-export function stateText(state: SessionStateItem): { readonly key: string; readonly values: Readonly<Record<string, string>> } {
+export function stateText(state: SessionStateItem): StateText {
   switch (state.state) {
     case "connecting": {
       const stage = state.stage;
@@ -40,11 +43,70 @@ export function stateText(state: SessionStateItem): { readonly key: string; read
       }
     }
     case "failed":
-      return { key: "session.failed", values: { detail: state.failure.message } };
+      switch (state.failure.kind.kind) {
+        case "hostKeyChanged":
+          return { key: "session.hostKeyChanged.status", values: {} };
+        case "hostKeyRevoked":
+          return { key: "session.hostKeyRevoked.status", values: {} };
+        // The person said no in a dialog, or closed the session while it connected.
+        case "cancelled":
+          return { key: "session.cancelled", values: {} };
+        case "hostKeyRejected":
+        case "authentication":
+        case "unreachable":
+        case "timeout":
+        case "proxy":
+        case "sessionRefused":
+        case "other":
+          return { key: "session.failed", values: { detail: state.failure.message } };
+        default: {
+          const unknown: never = state.failure.kind;
+          return unknown;
+        }
+      }
     case "closed":
       return { key: "session.closed", values: {} };
     default: {
       const unknown: never = state;
+      return unknown;
+    }
+  }
+}
+
+/** A server's key refused because it changed or is revoked (AUTH-4, ADR-007): the blocking
+ *  error its tab shows, naming the file and line of the stored key. There is no way to accept
+ *  it from the window: the person removes the old key deliberately. `null` for anything else. */
+export function refusedKey(state: SessionStateItem): {
+  readonly title: StateText;
+  readonly body: StateText;
+  readonly where: StateText;
+  readonly todo: StateText;
+} | null {
+  if (state.state !== "failed") return null;
+  const failure = state.failure;
+  const hop = failure.stage.kind === "hop" ? String(failure.stage.index + 1) : "1";
+  const texts = (prefix: string, stored: StoredKeyItem) => ({
+    title: { key: `${prefix}.title`, values: { host: stored.host } },
+    body: { key: `${prefix}.body`, values: { hop } },
+    where: { key: `${prefix}.where`, values: { file: stored.file, line: String(stored.line) } },
+    todo: { key: `${prefix}.todo`, values: {} },
+  });
+  switch (failure.kind.kind) {
+    case "hostKeyChanged":
+      return texts("session.hostKeyChanged", failure.kind.stored);
+    case "hostKeyRevoked":
+      return texts("session.hostKeyRevoked", failure.kind.stored);
+    case "hostKeyRejected":
+    case "authentication":
+    case "unreachable":
+    case "timeout":
+    case "proxy":
+    case "sessionRefused":
+    case "cancelled":
+    case "other":
+      return null;
+    default: {
+      const unknown: never = failure.kind;
       return unknown;
     }
   }

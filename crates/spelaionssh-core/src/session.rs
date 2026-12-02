@@ -1,5 +1,7 @@
 //! A session's identity and its lifecycle (ADR-004).
 
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 use spelaionssh_config::ConnectionKey;
 
@@ -58,14 +60,19 @@ pub enum DisconnectReason {
 }
 
 /// What kind of failure stopped a session from connecting, for the hints the window gives.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FailureKind {
-    /// A server's key is not the one stored. Never offered for acceptance.
-    HostKeyChanged,
+    /// A server's key is not the one stored. Never offered for acceptance: the person removes
+    /// the old key from `stored` deliberately (AUTH-4).
+    HostKeyChanged {
+        stored: StoredKey,
+    },
     /// A server's key, or the authority that signed its certificate, is marked `@revoked` in a
     /// `known_hosts`. Refused like a changed key: never offered for acceptance.
-    HostKeyRevoked,
+    HostKeyRevoked {
+        stored: StoredKey,
+    },
     /// An unknown server's key was not confirmed.
     HostKeyRejected,
     Authentication,
@@ -78,6 +85,15 @@ pub enum FailureKind {
     /// The person cancelled a prompt, or closed the session while it connected.
     Cancelled,
     Other,
+}
+
+/// Where a `known_hosts` holds the key a server's key was refused for: its file and line
+/// (counted from 1), and the server as that hop names it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct StoredKey {
+    pub host: String,
+    pub file: PathBuf,
+    pub line: usize,
 }
 
 /// Why a session never connected. `message` names the hop and holds no secret.

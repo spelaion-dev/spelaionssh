@@ -70,14 +70,17 @@
       "readSettings": "read the settings",
       "saveSettings": "save the settings",
       "move": "move the connection",
-      "open": "open the connection"
+      "open": "open the connection",
+      "answer": "answer the question"
     },
     "internal": "an internal error in {{command}}. Try again; if it happens again, please report it.",
     "noPersonalFolder": "the personal folder was not found. Set SPELAION_USER_DIR to the folder to use.",
     "notFound": "it is not there any more. It may have been deleted or renamed outside the app.",
     "notPersonal": "it belongs to a team folder, whose files are changed in its repository.",
     "unreadable": "its file does not load: {{detail}}",
-    "asGiven": "{{detail}}"
+    "asGiven": "{{detail}}",
+    "promptGone": "the question is no longer waiting: its session was closed or answered elsewhere.",
+    "promptCancelled": "the answer did not fit the question, so it was cancelled."
   },
   "sessions": {
     "label": "Sessions",
@@ -187,6 +190,59 @@
     "endedWithStatus": "The session ended with status {{status}}.",
     "lost": "Connection lost: {{detail}}",
     "failed": "Could not connect: {{detail}}",
-    "closed": "Closed"
+    "closed": "Closed",
+    "hostKeyChanged": {
+      "status": "Not connected: the server's key has changed.",
+      "title": "The key of {{host}} has changed",
+      "body": "The server at hop {{hop}} showed a key other than the one stored for it. This could be an attack, or the server was reinstalled. Nothing was sent to it, and the new key cannot be accepted from here.",
+      "where": "Stored key: {{file}}, line {{line}}",
+      "todo": "Check the server's new key with its administrator. Only then remove that line yourself, and open the session again."
+    },
+    "hostKeyRevoked": {
+      "status": "Not connected: the server's key is revoked.",
+      "title": "The key of {{host}} is revoked",
+      "body": "The server at hop {{hop}} showed a key marked as revoked. It is refused, and cannot be accepted from here.",
+      "where": "Revoked in: {{file}}, line {{line}}",
+      "todo": "Ask the server's administrator: the session cannot connect with this key."
+    },
+    "cancelled": "Not connected: a question was cancelled."
+  },
+  "prompts": {
+    "unknownHost": {
+      "title": "Trust this server's key?",
+      "body": "{{connection}}: {{host}}, port {{port}} (hop {{hop}}), has not been seen before. Compare its fingerprint with the one its administrator gives you before trusting it.",
+      "fingerprint": "{{algorithm}} {{fingerprint}}",
+      "accept": "Trust and connect"
+    },
+    "keyPassphrase": {
+      "title": "Unlock private key",
+      "body": "{{connection}} logs in at hop {{hop}} with this key, which is protected by a passphrase.",
+      "file": "{{file}}",
+      "field": "Passphrase",
+      "retry": "That passphrase did not unlock the key. Try again.",
+      "unlock": "Unlock key"
+    },
+    "password": {
+      "title": "Password",
+      "body": "{{connection}}: the password of {{user}} at {{host}} (hop {{hop}}).",
+      "field": "Password",
+      "logIn": "Log in"
+    },
+    "proxyPassword": {
+      "title": "Proxy password",
+      "body": "{{connection}}: the password of {{user}} at the proxy {{host}}.",
+      "connect": "Connect"
+    },
+    "challenge": {
+      "title": "The server asks",
+      "body": "{{connection}}: {{host}} (hop {{hop}}) asks the following.",
+      "field": "Answer",
+      "answer": "Send answer"
+    },
+    "anotherConnection": {
+      "title": "Open another connection?",
+      "body": "{{connection}}: {{host}} will not open one more session on the connection it has ({{limit}} open). Another connection logs in again as {{user}} at {{host}}, port {{port}}.",
+      "open": "Open another connection"
+    }
   }
 }

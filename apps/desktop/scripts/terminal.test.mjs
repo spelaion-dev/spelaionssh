@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 import { flatten, LOCALES } from "./check-i18n.mjs";
 import { Feed, parseBatch, SLICE_BYTES } from "../src/terminalFeed.ts";
-import { isTrouble, stateText } from "../src/sessionState.ts";
+import { isTrouble, refusedKey, stateText } from "../src/sessionState.ts";
 
 function message(offset, bytes) {
   const out = new Uint8Array(8 + bytes.length);
@@ -119,6 +119,10 @@ test("nothing is acknowledged until the core's drawing of the screen is drawn (A
   assert.deepEqual(parseBatch(all), { offset: null, bytes: all.subarray(8) });
 });
 
+const stored = { host: "web-1", file: "/home/ops/.ssh/known_hosts", line: 7 };
+const changed = { kind: "hostKeyChanged", stored };
+const revoked = { kind: "hostKeyRevoked", stored };
+
 test("every state has a text in English and Spanish, and trouble is failed or lost", () => {
   const states = [
     { state: "connecting", stage: { kind: "proxy" } },
@@ -129,8 +133,11 @@ test("every state has a text in English and Spanish, and trouble is failed or lo
     { state: "disconnected", reason: { kind: "ended", exit_status: null } },
     { state: "disconnected", reason: { kind: "ended", exit_status: 1 } },
     { state: "disconnected", reason: { kind: "lost", message: "m" } },
-    { state: "failed", failure: { stage: { kind: "opening" }, kind: "authentication", message: "m" } },
+    { state: "failed", failure: { stage: { kind: "opening" }, kind: { kind: "authentication" }, message: "m" } },
     { state: "closed" },
+    { state: "failed", failure: { stage: { kind: "hop", index: 0, total: 1 }, kind: { kind: "cancelled" }, message: "cancelled" } },
+    { state: "failed", failure: { stage: { kind: "hop", index: 1, total: 2 }, kind: changed, message: "m" } },
+    { state: "failed", failure: { stage: { kind: "hop", index: 0, total: 1 }, kind: revoked, message: "m" } },
   ];
   for (const locale of LOCALES) {
     const texts = flatten(JSON.parse(readFileSync(resolve(import.meta.dirname, `../src/locales/${locale}/shell.json`), "utf8")));
@@ -143,6 +150,28 @@ test("every state has a text in English and Spanish, and trouble is failed or lo
   assert.deepEqual(stateText(states[2]).values, { hop: "2", total: "3" }, "hops counted from 1");
   assert.deepEqual(
     states.filter(isTrouble).map((s) => s.state),
-    ["disconnected", "failed"],
+    ["disconnected", "failed", "failed", "failed", "failed"],
   );
+});
+
+test("a changed or revoked key is a blocking error naming its file and line, in both languages", () => {
+  const failed = (kind) => ({ state: "failed", failure: { stage: { kind: "hop", index: 1, total: 2 }, kind, message: "m" } });
+  for (const locale of LOCALES) {
+    const texts = flatten(JSON.parse(readFileSync(resolve(import.meta.dirname, `../src/locales/${locale}/shell.json`), "utf8")));
+    for (const kind of [changed, revoked]) {
+      const refused = refusedKey(failed(kind));
+      assert.ok(refused);
+      for (const { key, values } of [refused.title, refused.body, refused.where, refused.todo]) {
+        assert.ok(texts[key], `${locale}: ${key}`);
+        for (const name of Object.keys(values)) assert.ok(texts[key].includes(`{{${name}}}`), `${locale}: ${key} {{${name}}}`);
+      }
+      assert.deepEqual(refused.where.values, { file: stored.file, line: "7" });
+      assert.deepEqual(refused.title.values, { host: "web-1" });
+      assert.deepEqual(refused.body.values, { hop: "2" }, "hops counted from 1");
+    }
+  }
+  // Any other failure, or any other state, is not one.
+  assert.equal(refusedKey(failed({ kind: "hostKeyRejected" })), null);
+  assert.equal(refusedKey(failed({ kind: "cancelled" })), null);
+  assert.equal(refusedKey({ state: "connected" }), null);
 });

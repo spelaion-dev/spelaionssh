@@ -1090,7 +1090,12 @@ async fn a_revoked_host_key_is_refused_never_offered_and_never_retried() {
     let Some(SessionState::Failed { failure }) = announced(&seen, session).last().cloned() else {
         panic!("{seen:?}");
     };
-    assert_eq!(failure.kind, FailureKind::HostKeyRevoked);
+    let FailureKind::HostKeyRevoked { stored } = &failure.kind else {
+        panic!("{failure:?}");
+    };
+    // The file and line of the `@revoked` mark, for the person to read.
+    assert_eq!(stored.line, 2);
+    assert!(stored.file.ends_with("known_hosts"), "{stored:?}");
     assert!(failure.message.contains("hop 1"), "{}", failure.message);
     // A person who would accept any server is never asked: a revoked key is not an unknown one.
     assert_eq!(interaction.asked.load(Ordering::SeqCst), 0);

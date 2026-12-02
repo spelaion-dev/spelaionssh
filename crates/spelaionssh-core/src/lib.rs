@@ -25,6 +25,7 @@ mod actor;
 mod core;
 pub mod event;
 mod output;
+pub mod prompt;
 pub mod route;
 mod screen;
 pub mod session;
@@ -33,9 +34,10 @@ mod views;
 
 pub use crate::core::{Core, Subscription};
 pub use event::CoreEvent;
+pub use prompt::{Answer, AnswerError, Asker, AskerGone, Prompt, PromptId, Prompts, Question};
 pub use session::{
     ConnectStage, DisconnectReason, Failure, FailureKind, GroupId, SessionId, SessionKind,
-    SessionState, SessionSummary, TerminalSize, ViewId,
+    SessionState, SessionSummary, StoredKey, TerminalSize, ViewId,
 };
 pub use view::{
     BATCH_MAX_BYTES, HIGH_WATER_BYTES, InputOrigin, OutputBatch, RECENT_OUTPUT_DEFAULT_BYTES,
@@ -44,6 +46,7 @@ pub use view::{
 
 /// What an adapter needs of the crates below, so it depends on the core alone for them.
 pub use spelaion_transport::{
-    HostInfo, Interaction, KeyPassphraseAnswer, KnownHosts, NonInteractive, Secret, SecretRequest,
+    AnotherConnection, HostInfo, Interaction, KeyPassphraseAnswer, KnownHosts, NonInteractive,
+    Secret, SecretRequest,
 };
 pub use spelaionssh_config::{Config, ConnectionKey, FieldChange, ResolveError};
