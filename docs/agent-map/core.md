@@ -36,6 +36,35 @@ these: their `serde` names are the wire format.
   ends, whichever comes first (ADR-005's evidence: taken literally, "one per frame" was not
   what was measured).
 
+## Views and moves: what phase 0 found (ADR-004's evidence)
+- **Moving a view does not touch the connection**: across 19 attaches and 18 detaches and
+  the window that opened the session closed, one TCP connection, the same shell and the same
+  connection as the server sees it. A view that goes away (its window closed) is dropped
+  when sending to it fails; the session does not notice.
+- **Not everything a view sends was typed.** xterm.js answers the program's queries (cursor
+  position, device attributes, colors, modes) and reports focus through the same input as
+  keys. With two views attached both answer, and a view rebuilt from a replay answers every
+  query in the replay again: 98 such inputs in one run in which nobody typed. Delivered as
+  they came, the extra answers reached vim as keys and destroyed what had been typed in it.
+  What held in the experiment, pending SSH-142: **only one view's input reaches the program**
+  (the one the person is in), and
+  **nothing a view sends while it draws its rebuilt screen**. The core can tell when that
+  ends from the acknowledgements it already gets (ADR-005): once the view has acknowledged
+  the rebuilt bytes. The page cannot tell an answer from a key and must not try.
+- **Replaying the buffer rebuilds a screen exactly only while the buffer still holds the
+  program's start.** A shell, vim and htop just started came out identical, cell by cell.
+  Once htop had written more than the buffer (1 MiB, about two and a half minutes at ten
+  redraws a second), the replayed view was on the normal screen instead of the alternate
+  one, a quarter of its rows wrong until htop redrew them, and when htop quit the shell's
+  screen was not behind it. Making the program redraw (a PTY resize) fixed the rows, not
+  the mode.
+- **A copy of the screen kept in the core** (a terminal emulator without a window, the
+  `vt100` crate in the spike) rebuilt every case exactly in 2.5 to 4.7 KB, but carries no
+  history and only the active screen. ADR-005 says the core does not parse escape
+  sequences, so this waits for a decision (SSH-142, with whose input reaches the program);
+  do not build it before then, and never resize such a copy apart from the views it
+  mirrors.
+
 ## Input groups (ADR-009)
 The core repeats input to a group; the page never does. The same order to every member; a
 member that is not connected is skipped and does not get it later; an agent's input and the
