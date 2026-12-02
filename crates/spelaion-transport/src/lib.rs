@@ -4,16 +4,20 @@
 //!
 //! # What is here today
 //!
-//! Only the crate's contract: the types a caller builds and receives, and the [`Interaction`]
-//! a caller implements. The code that connects arrives with the items that bring it from
-//! SpelaionDB (`docs/contracts.md` says what it must offer).
+//! The crate's contract: the types a caller builds and receives, and the [`Interaction`] a
+//! caller implements. And the code SpelaionDB's `crates/spelaion-ssh` connects with: a
+//! [`Route`] opens a [`RouteSpec`] (its chain of hops with their authentication and host keys,
+//! or its proxy alone) and gives byte streams to targets behind it. What the crate must offer in
+//! the end is in `docs/contracts.md`; the connection that the core uses (`connect`,
+//! `Connection`) is built on [`Route`] next.
 //!
 //! These types are SpelaionDB's (`spelaion-dev/spelaiondb`, `crates/spelaion-ssh/src/lib.rs`
 //! at commit `ae18589`, and `Secret` from `crates/spelaion-driver-api/src/secret.rs`), both
 //! Apache-2.0, with these changes: `TunnelSpec`, `TunnelOptions` and `TunnelStage` are
 //! [`RouteSpec`], [`ConnectOptions`] and [`RouteStage`]; `SshError` is [`TransportError`];
 //! everything about AWS SSM and about the local-port tunnel is left out; and
-//! [`ConnectionState`] is new.
+//! [`ConnectionState`] is new. The code under them came later, from commit `8b0c3d4`: the
+//! crate's `README.md` says what came, what was left out and what was changed.
 //!
 //! # Rules this crate guarantees
 //!
@@ -22,6 +26,10 @@
 //! - A [`ConnectionState`] only moves forward. Nothing is ever reopened or re-run on its own.
 //! - A [`Secret`] is never printed, and no message of [`TransportError`] holds one.
 
+mod auth;
+mod hostkeys;
+mod proxy;
+mod route;
 mod secret;
 
 use std::path::{Path, PathBuf};
@@ -29,6 +37,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
+pub use hostkeys::KnownHosts;
+pub use route::{ByteStream, Route};
 pub use secret::Secret;
 
 /// A route: an optional proxy, then hops in order. Each hop is reached through the one
@@ -307,7 +317,7 @@ pub enum TransportError {
     Cancelled,
 
     /// A hop did not answer, or did not finish the SSH handshake, in time.
-    #[error("hop {} ({host}): no response in {}", hop + 1, seconds(*after))]
+    #[error("hop {} ({host}): no response in {}", hop + 1, route::seconds(*after))]
     Timeout {
         hop: usize,
         host: String,
@@ -341,10 +351,6 @@ pub enum TransportError {
     Other(String),
 }
 
-fn seconds(duration: Duration) -> String {
-    format!("{} s", duration.as_secs())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -369,6 +375,12 @@ mod tests {
             after: Duration::from_secs(15),
         };
         assert_eq!(error.to_string(), "hop 1 (bastion1): no response in 15 s");
+        let error = TransportError::Timeout {
+            hop: 0,
+            host: "bastion1".into(),
+            after: Duration::from_millis(1500),
+        };
+        assert_eq!(error.to_string(), "hop 1 (bastion1): no response in 1.5 s");
     }
 
     #[test]

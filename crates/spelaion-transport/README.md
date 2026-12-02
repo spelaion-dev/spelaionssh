@@ -1,0 +1,125 @@
+# spelaion-transport
+
+A route in (an optional SOCKS5 or HTTP proxy, then SSH hops, each with its own user,
+authentication and host key), an authenticated SSH connection to its last hop, or a byte stream
+to a target behind it, out. It depends on nothing else of SpelaionSSH, so another product can
+use it (ADR-003). What it must offer the core is in `docs/contracts.md`, "Transport → core";
+how to work in it is in `docs/agent-map/transport.md`.
+
+## Where the code came from
+
+Both projects are Apache-2.0. The code was copied from SpelaionDB:
+
+- **Repository** `spelaion-dev/spelaiondb`, branch `dev`, **commit
+  `8b0c3d4287b32f0a75d62278f5a6c50ec0762af1`** (2026-12-02), folder `crates/spelaion-ssh`. The
+  last change to that folder there is `6bca240474bb7b2cb6f6a19db79def68be9d91e4` (SpelaionDB's
+  ADR-097: what a hop offers its server).
+- The public types in `src/lib.rs` came first, from commit `ae1858964253bebd10ad850754a3e323868db78e`
+  (SSH-114); that file did not change there between the two commits. `src/lib.rs` says how
+  they were renamed.
+
+Until SpelaionDB decides whether to depend on this crate, there are two copies of this code
+(ADR-003): **a fix found in one must be taken to the other.** The table below says which file
+of ours each of theirs became, so a diff between the two finds the place.
+
+| SpelaionDB, `crates/spelaion-ssh/` | Here, `crates/spelaion-transport/` |
+|---|---|
+| `src/lib.rs` | `src/lib.rs` (types only, from SSH-114) |
+| `src/auth.rs` | `src/auth.rs` |
+| `src/hostkeys.rs` | `src/hostkeys.rs` |
+| `src/proxy.rs` | `src/proxy.rs` |
+| `src/tunnel.rs` | `src/route.rs` |
+| `tests/tunnel.rs` | `tests/route.rs` |
+| `tests/fixtures/ppk/*` | `tests/fixtures/ppk/*`, byte for byte |
+| `spelaion-driver-api/src/secret.rs` | `src/secret.rs` (from SSH-114) |
+
+## What was left out
+
+- **The local-port tunnel**: `Tunnel::open`, `forward`, `forward_on`, `local_addr`, `LocalPort`,
+  the listener and the task that copied each local connection to a channel. What each of those
+  connections got is now handed to the caller: `Route::stream` (below).
+- **AWS SSM** (`src/ssm.rs`, `SsmSpec`, `SsmFailure`, the SSM parts of `tunnel.rs`, its stand-in
+  AWS CLI `tests/support/fake_aws.rs`, `tests/ssm.rs`, and its `rustix` and `win32job`
+  dependencies).
+- **Kubernetes**: nothing of it was in this crate besides a mention in a comment.
+- **The dependency on the driver API** (`spelaion-driver-api`): `Secret` is this crate's own.
+- **`Tunnel::exec`** with `RemoteExec` and `RemoteSignals`: a command on the last hop for
+  SpelaionDB's SQLite over SSH. It is none of what SSH-107 brings (hops, proxies,
+  authentication, host keys), and the contract's `Connection::open_session` (SSH-14) replaces
+  it.
+- The test dependencies on SpelaionDB's core, configuration and PostgreSQL driver.
+
+## What was changed
+
+Everywhere: `SshError` is `TransportError`, `TunnelSpec` `RouteSpec`, `TunnelOptions`
+`ConnectOptions` and `TunnelStage` `RouteStage`, as in `src/lib.rs`. References to SpelaionDB's
+ADRs read "SpelaionDB's ADR-n", since this repository's ADRs have other numbers; its issue
+numbers (`SDB-n`) are kept as they are.
+
+- **`src/route.rs`** (was `src/tunnel.rs`):
+  - `Tunnel` is `Route`; `Tunnel::connect` and `connect_observed` keep their code, without the
+    AWS SSM branches.
+  - **Its state is the contract's `ConnectionState`** (up, down, closed) instead of
+    `TunnelState` (opening, up, down, closed). A route being opened is up until a part of it is
+    lost, and `connect` returns it only if it still is: that is what `TunnelState::open`
+    checked. Its transitions (`lose`, `close`) are methods of `ConnectionState`, in one place.
+    `TunnelState::Opening` could only be seen by the local-port forwards, which are gone.
+  - `Loss` was an enum of a hop's loss and an SSM session's end; it is the hop's alone, a
+    struct.
+  - **`Route::stream(target)` is new**: a `direct-tcpip` channel of the last session, or a
+    connection through the proxy alone, as a `ByteStream` (`AsyncRead + AsyncWrite`). It is the
+    body of the old forward's per-connection task returned instead of copied to a socket. The
+    channel's originator port is 0, as the channels between hops already used. A channel that
+    the last hop cannot open is `TransportError::Target`.
+  - `Route::probe` keeps its code without its SSM branch.
+  - Messages say "route" where they said "tunnel"; their meaning is the same.
+- **`src/lib.rs`**: declares the modules and exports `Route`, `ByteStream` and `KnownHosts`. The
+  `Timeout` error formats its duration with `route::seconds`, as SpelaionDB's did (`1.5 s`);
+  SSH-114's copy printed whole seconds only.
+- **`src/hostkeys.rs`**: comments say "the app's own file" for SpelaionDB's, and "team
+  folders" for its `.spelaion/known_hosts`. No code changed.
+- **`src/auth.rs`**, **`src/proxy.rs`**: imports and comments only. No code changed.
+- **`tests/fixtures/ppk/.gitattributes`** keeps the `.ppk` files byte for byte: two of them
+  have Windows line endings, which this repository's `* text=auto eol=lf` would rewrite.
+  SpelaionDB has the same rule in its root `.gitattributes`.
+
+### The tests
+
+The unit tests in `src/` came as they were, with these changes in `src/route.rs`: the
+`TunnelState` test is `ConnectionState`'s plus one for a route lost while it opened, and the
+case where an SSM session's end gave way to a later hop's error is a first hop's loss.
+
+`tests/route.rs` runs against `testing/docker` (its README has the variables), read through the
+`spelaionssh-testing` dev-dependency, which depends on nothing. SpelaionDB's chain was host →
+bastion1 → bastion2 → PostgreSQL, reached through a local port with its PostgreSQL driver;
+ours is host → bastion1 → bastion2 → target, and a test reads what comes through a
+`ByteStream`: an SSH server's greeting (`SSH-2.0`), or the targets' echo service. So:
+
+- Every test that queried PostgreSQL reads the target's SSH greeting instead, through the same
+  route. PostgreSQL's own cancellation (a second connection) became two streams at once.
+- `closing_marks_down_and_frees_the_port` is `closing_marks_closed_and_ends_its_streams`: an
+  open stream ends instead of hanging, and a closed route opens no more.
+- `keepalives_notice_a_session_a_firewall_dropped` checks that the open stream ends and that a
+  route that is down opens no more, where it checked that a query failed.
+- `a_remembered_passphrase_opens_the_tunnel_without_asking` uses testing/docker's OpenSSH key
+  with a passphrase instead of an encrypted PuTTY key, which our bastions do not let in yet; the
+  path it tests (a remembered passphrase through the route's timed interaction) is the same.
+- The agent test uses `id_agent`, the key testing/docker keeps for agents.
+- `first_hop_can_be_an_external_command` copies the key to a file only its owner can read,
+  since OpenSSH's client refuses testing/docker's on Windows.
+- Left out with the local port: `a_fixed_local_port_is_used_shared_and_refused_when_taken`,
+  `concurrent_fixed_port_requests_share_one_forward`,
+  `forwards_take_the_first_free_port_of_a_range`.
+- **Ignored until testing/docker has what SpelaionDB's had (SSH-118)**:
+  `putty_keys_log_in_and_ask_for_their_passphrase` (the PuTTY keys in `authorized_keys`),
+  `a_host_pinned_with_one_key_type_is_verified_without_a_dialog` and the second half of
+  `a_pinned_type_with_another_key_still_blocks`, now
+  `of_two_pinned_types_the_one_the_server_shows_must_match` (bastions with ECDSA and RSA host
+  keys), `a_server_that_offers_only_sha1_macs_is_reached` and
+  `a_server_with_no_mac_in_common_names_both_sides` (bastion2's old-server listeners). Loading
+  and decrypting the PuTTY keys is still tested, without a server, in `src/auth.rs`.
+- **New**, for rules this repository states: `a_changed_key_at_a_later_hop_blocks_too` (every
+  hop's key is checked, not only the first's), `a_route_that_skips_a_hop_fails_there`,
+  `three_hops_carry_bytes_both_ways` (64 KiB through the echo service, compared byte for byte)
+  and `probing_says_whether_the_target_is_reached`. The authentication and proxy failures also
+  check that the password is not in the error.
