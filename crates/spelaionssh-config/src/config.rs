@@ -7,6 +7,7 @@ use crate::folder::{self, SERVERS_DIR, TEAM_DIR};
 use crate::inherit::{Field, InheritedServer, inherit};
 use crate::model::{FolderFile, Protocol, ServerFile, parse_folder, parse_server};
 use crate::problem::FileProblem;
+use crate::types::{TypeRefusal, TypesLayer, load_types, resolve_type};
 use crate::vars::{self, Piece, UserVariables, load_user_variables};
 use crate::{
     AgentAccess, AuthMethod, ConnectionId, ConnectionKey, FolderRoot, NetworkOptions, ResolveError,
@@ -27,6 +28,8 @@ pub struct Config {
     problems: Vec<FileProblem>,
     /// The `[vars]` of the personal `user.toml`.
     user: UserVariables,
+    /// The personal `connection-types.toml`.
+    types: TypesLayer,
 }
 
 #[derive(Debug, Clone)]
@@ -122,6 +125,7 @@ impl Config {
             folders: Vec::new(),
             problems: Vec::new(),
             user: load_user_variables(personal),
+            types: load_types(personal, false),
         };
         config.load_layer(None, &personal.join(SERVERS_DIR));
         for root in folders {
@@ -226,8 +230,8 @@ impl Config {
             .collect()
     }
 
-    /// Every file that did not load: the broken servers and folder files, `user.toml`, and
-    /// whatever could not be read.
+    /// Every file that did not load: the broken servers and folder files, `user.toml`,
+    /// `connection-types.toml`, and whatever could not be read.
     pub fn problems(&self) -> Vec<FileProblem> {
         let servers = self.servers.iter().filter_map(|entry| match &entry.state {
             EntryState::Broken(problem) => Some(problem.clone()),
@@ -241,9 +245,14 @@ impl Config {
             UserVariables::Broken(problem) => Some(problem.clone()),
             UserVariables::Loaded(_) => None,
         };
+        let types = match &self.types {
+            TypesLayer::Broken(problem) => Some(problem.clone()),
+            TypesLayer::Absent | TypesLayer::Loaded(_) => None,
+        };
         servers
             .chain(folders)
             .chain(user)
+            .chain(types)
             .chain(self.problems.iter().cloned())
             .collect()
     }
@@ -322,11 +331,11 @@ impl Config {
     /// before refusing it: it exists; its folder is trusted; it is as it was when trusted;
     /// every per-person variable has a value; it is valid.
     ///
-    /// Today it resolves a personal server with its folders' defaults and its variables
-    /// replaced: team folders are never trusted yet (their trust is SSH-39), and a server that
-    /// needs what is not read yet (a network profile, an environment type, a password
-    /// reference) is refused as [`ResolveError::Invalid`], saying what and in which file, never
-    /// resolved in part. So is one whose own file, or a folder file above it, does not load.
+    /// Today it resolves a personal server with its folders' defaults, its variables replaced
+    /// and its environment type: team folders are never trusted yet (their trust is SSH-39),
+    /// and a server that needs what is not read yet (a network profile, a password reference)
+    /// is refused as [`ResolveError::Invalid`], saying what and in which file, never resolved
+    /// in part. So is one whose own file, or a folder file above it, does not load.
     ///
     /// `${env:…}` is read from the app's own environment.
     pub fn resolve(&self, key: &ConnectionKey) -> Result<ResolvedConnection, ResolveError> {
@@ -362,7 +371,7 @@ impl Config {
             }
             Err(Unreplaced::Invalid(problems)) => return Err(invalid(problems)),
         };
-        resolve_server(key, &inherited.with_server(replaced)).map_err(invalid)
+        resolve_server(key, &inherited.with_server(replaced), &self.types).map_err(invalid)
     }
 
     /// The person's values for `${user.<name>}`, from the `[vars]` of `user.toml`: `None` when
@@ -558,10 +567,13 @@ fn replace_variables(
     Ok(server)
 }
 
-/// A personal server with its folders' defaults applied, or every reason it is not valid.
+/// A personal server with its folders' defaults applied and its variables replaced, or every
+/// reason it is not valid. `types` is the personal layer of environment types; no team
+/// folder is trusted yet, so no team layer counts (SSH-39 adds the trusted ones).
 fn resolve_server(
     key: &ConnectionKey,
     inherited: &InheritedServer,
+    types: &TypesLayer,
 ) -> Result<ResolvedConnection, Vec<String>> {
     let server = inherited.server();
     let mut problems = Problems {
@@ -581,13 +593,35 @@ fn resolve_server(
             ),
         );
     }
-    if let Some(env) = &server.env {
-        // Environment types are read with SSH-116.
-        problems.push(
-            Field::Env,
-            format!("environment types cannot be read yet (`env = \"{env}\"`)"),
-        );
-    }
+    let environment = match server.env.as_deref() {
+        None => None,
+        Some(label) => match resolve_type(label, &[], types) {
+            Ok(environment) => environment,
+            Err(TypeRefusal::Unknown { id, known }) => {
+                problems.push(
+                    Field::Env,
+                    format!(
+                        "`env = \"{label}\"` names no environment type: `{id}` is not one of {}",
+                        known
+                            .iter()
+                            .map(|known| format!("`{known}`"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                );
+                None
+            }
+            Err(TypeRefusal::Broken(problem)) => {
+                problems.push(
+                    Field::Env,
+                    format!(
+                        "`env = \"{label}\"` needs the environment types, and {problem}; a                          server with a type waits until the file loads"
+                    ),
+                );
+                None
+            }
+        },
+    };
 
     let host = server.host.trim();
     if host.is_empty() {
@@ -667,7 +701,7 @@ fn resolve_server(
         name: display_name(&key.id, server),
         endpoint,
         route: ResolvedRoute::default(),
-        environment: None,
+        environment,
         terminal,
         session,
         network,

@@ -177,6 +177,12 @@ A type that asks before running or changing data is **guarded** in SpelaionSSH: 
 before the server joins an input group, before a paste of several lines, and twice before
 agents are given access.
 
+A server's `env` is read as SpelaionDB reads it: case does not matter, and `production` is
+`prod`. Its name and tone come from your file, then the team's, then the built-in type; a
+safeguard only adds up, so `confirm_data_changes = false` never makes `prod` unguarded. A type
+no file defines is an error that names it, and while a `connection-types.toml` does not load,
+no server with an `env` is used. A team folder's types count once you trust the folder.
+
 ### `known_hosts`
 
 OpenSSH's format, reviewed by the team. It is checked before your own, so a newcomer's first
