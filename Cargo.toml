@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/cli", "apps/desktop/src-tauri"]
+members = ["crates/*", "apps/cli", "apps/desktop/src-tauri", "testing/support"]
 
 [workspace.package]
 version = "0.0.0"
@@ -15,6 +15,7 @@ spelaion-transport = { path = "crates/spelaion-transport" }
 spelaionssh-core = { path = "crates/spelaionssh-core" }
 spelaionssh-store = { path = "crates/spelaionssh-store" }
 spelaionssh-mcp = { path = "crates/spelaionssh-mcp" }
+spelaionssh-testing = { path = "testing/support" }
 
 async-trait = "0.1"
 # Bundled: SQLite is compiled in, so no system library is needed on Windows, Linux or macOS.

@@ -19,6 +19,7 @@ Part of the [Spelaion](https://spelaion.dev) family, with
 - [`docs/configuration.md`](docs/configuration.md): the configuration files, with a complete
   example of a team folder and of the personal folder.
 - [`docs/contracts.md`](docs/contracts.md): what each crate gives the others, type by type.
+- `testing/docker`: the servers the tests run against, in containers, with its README.
 - `crates/` and `apps/`: the crates the architecture names. Three of them hold their contract
   (the types they share and the rules that can be tested); none connects to anything yet.
 

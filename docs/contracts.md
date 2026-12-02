@@ -34,12 +34,15 @@ Several agents build these crates at the same time; this is what lets their work
 | `spelaionssh-mcp` | core, config, store | the transport directly |
 | `apps/desktop` | core, config | the transport or the store directly |
 | `apps/cli` | mcp, config | the core for `check` |
+| `spelaionssh-testing` (`testing/support`) | nothing | being a normal dependency: it is only a dev-dependency |
 
 - A type two crates share lives in the lower one. The configuration and the transport do not
   know each other, so each has its own `AuthMethod` and `ProxyKind`, and the core's `route`
   module is the one place where one becomes the other, with exhaustive matches.
 - An adapter gets the transport's prompt types through the core's re-exports
   (`spelaionssh_core::Interaction` and the rest), never by depending on the transport.
+- Tests that need a real server read its address through `spelaionssh-testing`, which skips
+  them loudly when the variable is not set (`testing/docker/README.md`).
 - `spelaionssh check` uses only `spelaionssh-config`, which cannot read a secret: that is why
   it can run anywhere.
 
