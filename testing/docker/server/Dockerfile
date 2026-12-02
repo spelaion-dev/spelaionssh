@@ -11,7 +11,7 @@ RUN apk add --no-cache openssh-server openssh-keygen openssh-sftp-server busybox
  # No host keys in the image: each server gets its own from ./keys (gen-keys.sh).
  && rm -f /etc/ssh/ssh_host_*
 
-COPY sshd_bastion.conf sshd_target.conf entrypoint.sh /etc/spelaion/
+COPY sshd_bastion.conf sshd_target.conf entrypoint.sh knock.sh gate.sh /etc/spelaion/
 
-EXPOSE 22 23 2200 2201
+EXPOSE 22 23 2200 2201 24241 24242/udp 24243
 CMD ["/bin/sh", "/etc/spelaion/entrypoint.sh"]

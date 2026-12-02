@@ -56,7 +56,7 @@ pub use folder::{
 };
 pub use inherit::{Field, InheritedServer};
 pub use model::{
-    FOLDER_FILE, FOLDER_SCHEMA_URL, FolderFile, PasswordRef, Protocol, SCHEMA_VERSION,
+    FOLDER_FILE, FOLDER_SCHEMA_URL, FolderFile, KnockStep, PasswordRef, Protocol, SCHEMA_VERSION,
     SERVER_SCHEMA_URL, ServerFile, SessionSection, TerminalSection, parse_folder, parse_server,
 };
 pub use problem::{FileProblem, ProblemKind};
@@ -260,6 +260,36 @@ pub enum AuthMethod {
     KeyboardInteractive,
 }
 
+/// How a port is knocked (ROUTE-7). In a file it is written `tcp` or `udp`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum KnockProtocol {
+    Tcp,
+    Udp,
+}
+
+/// One port of a knock sequence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Knock {
+    pub port: u16,
+    pub protocol: KnockProtocol,
+}
+
+/// Ports to knock, in order, at the first address the route reaches, before connecting to it,
+/// and the pause after each one (the last included).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PortKnock {
+    pub knocks: Vec<Knock>,
+    pub pause_ms: u32,
+}
+
+impl PortKnock {
+    /// The pause when the files give none.
+    pub const DEFAULT_PAUSE_MS: u32 = 200;
+    /// The longest pause a file may give.
+    pub const MAX_PAUSE_MS: u32 = 10_000;
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ProxyKind {
     Socks5,
@@ -323,6 +353,8 @@ pub struct ResolvedConnection {
     pub terminal: TerminalOptions,
     pub session: SessionOptions,
     pub network: NetworkOptions,
+    /// Ports to knock before connecting; `None` for none.
+    pub knock: Option<PortKnock>,
     /// From the person's own `ssh/agents.toml`, never from a server's file.
     pub agent_access: AgentAccess,
 }
@@ -432,6 +464,7 @@ mod tests {
             terminal: TerminalOptions::default(),
             session: SessionOptions::default(),
             network: NetworkOptions::default(),
+            knock: None,
             agent_access: AgentAccess::default(),
         };
         assert!(connection(Some(environment(true))).guarded());

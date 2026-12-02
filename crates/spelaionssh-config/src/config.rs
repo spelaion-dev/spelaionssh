@@ -10,9 +10,9 @@ use crate::problem::FileProblem;
 use crate::types::{TypeRefusal, TypesLayer, load_types, resolve_type};
 use crate::vars::{self, Piece, UserVariables, load_user_variables};
 use crate::{
-    AgentAccess, AuthMethod, ConnectionId, ConnectionKey, FolderRoot, NetworkOptions, ResolveError,
-    ResolvedConnection, ResolvedEndpoint, ResolvedHop, ResolvedRoute, SessionOptions,
-    TerminalOptions,
+    AgentAccess, AuthMethod, ConnectionId, ConnectionKey, FolderRoot, Knock, KnockProtocol,
+    NetworkOptions, PortKnock, ResolveError, ResolvedConnection, ResolvedEndpoint, ResolvedHop,
+    ResolvedRoute, SessionOptions, TerminalOptions,
 };
 
 /// The personal folder and the open team folders, loaded. A file that does not load is a
@@ -641,6 +641,9 @@ fn resolve_server(
 
     let terminal = terminal_options(server, &mut problems);
     let network = network_options(server, &mut problems);
+    // Network profiles are SSH-33's: until then the route is always direct.
+    let route = ResolvedRoute::default();
+    let knock = port_knock(server, &route, &mut problems);
 
     let endpoint = match protocol {
         Protocol::Ssh => ssh_endpoint(server, host, port, &mut problems),
@@ -700,11 +703,12 @@ fn resolve_server(
         key: key.clone(),
         name: display_name(&key.id, server),
         endpoint,
-        route: ResolvedRoute::default(),
+        route,
         environment,
         terminal,
         session,
         network,
+        knock,
         // Only the person's `ssh/agents.toml` turns it on (SSH-60): never a server's file,
         // nor a folder's.
         agent_access: AgentAccess::default(),
@@ -806,6 +810,58 @@ fn terminal_options(server: &ServerFile, problems: &mut Problems<'_>) -> Termina
     options
 }
 
+/// The knock sequence, knocked at the first address `route` reaches. Knocking opens a port to
+/// whoever knocks, so it is done only from this machine to an address it connects to itself:
+/// a route that starts with a proxy is refused with one (through the proxy it would open the
+/// port to everyone behind it, around it it would bypass the proxy), and so is one whose first
+/// hop is an external command.
+fn port_knock(
+    server: &ServerFile,
+    route: &ResolvedRoute,
+    problems: &mut Problems<'_>,
+) -> Option<PortKnock> {
+    let steps = server.knock.as_ref().filter(|steps| !steps.is_empty())?;
+    let pause_ms = match server.knock_pause_ms {
+        Some(ms) if ms > PortKnock::MAX_PAUSE_MS => {
+            problems.push(
+                Field::KnockPauseMs,
+                format!(
+                    "`knock_pause_ms` is at most {} (ten seconds)",
+                    PortKnock::MAX_PAUSE_MS
+                ),
+            );
+            PortKnock::DEFAULT_PAUSE_MS
+        }
+        Some(ms) => ms,
+        None => PortKnock::DEFAULT_PAUSE_MS,
+    };
+    if steps.iter().any(|step| step.port == 0) {
+        problems.push(Field::Knock, "`knock` has a port 0");
+    }
+    if route.proxy.is_some() {
+        problems.push(
+            Field::Knock,
+            "`knock` cannot be used with a network profile that starts with a proxy: knocking              through it would open the port to everyone behind the proxy",
+        );
+    }
+    if route.hops.first().is_some_and(|hop| hop.command.is_some()) {
+        problems.push(
+            Field::Knock,
+            "`knock` cannot be used when the first hop is reached by an external command",
+        );
+    }
+    Some(PortKnock {
+        knocks: steps
+            .iter()
+            .map(|step| Knock {
+                port: step.port,
+                protocol: step.protocol.unwrap_or(KnockProtocol::Tcp),
+            })
+            .collect(),
+        pause_ms,
+    })
+}
+
 fn network_options(server: &ServerFile, problems: &mut Problems<'_>) -> NetworkOptions {
     let defaults = NetworkOptions::default();
     let connect_timeout = match server.connect_timeout {
@@ -833,6 +889,68 @@ fn network_options(server: &ServerFile, problems: &mut Problems<'_>) -> NetworkO
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_knock_is_refused_when_the_route_does_not_reach_its_first_address_itself() {
+        use crate::model::KnockStep;
+        use crate::{ProxyKind, ResolvedProxy};
+
+        let mut server = ServerFile::new("h");
+        server.knock = Some(vec![KnockStep {
+            port: 7000,
+            protocol: None,
+        }]);
+        let inherited = inherit(Path::new("servers/h.toml"), &server, &[]);
+        let hop = ResolvedHop {
+            host: "bastion".into(),
+            port: 22,
+            user: "u".into(),
+            auth: vec![AuthMethod::Agent],
+            identity_file: None,
+            password: None,
+            command: None,
+        };
+        let through_proxy = ResolvedRoute {
+            proxy: Some(ResolvedProxy {
+                kind: ProxyKind::Socks5,
+                host: "proxy".into(),
+                port: 1080,
+                user: None,
+                password: None,
+            }),
+            hops: vec![hop.clone()],
+        };
+        let by_command = ResolvedRoute {
+            proxy: None,
+            hops: vec![ResolvedHop {
+                command: Some("connect-somehow %h %p".into()),
+                ..hop.clone()
+            }],
+        };
+        let direct = ResolvedRoute {
+            proxy: None,
+            hops: vec![hop],
+        };
+        for (route, expected) in [
+            (&through_proxy, Some("starts with a proxy")),
+            (&by_command, Some("external command")),
+            (&direct, None),
+        ] {
+            let mut problems = Problems {
+                inherited: &inherited,
+                list: Vec::new(),
+            };
+            let knock = port_knock(inherited.server(), route, &mut problems);
+            assert!(knock.is_some());
+            match expected {
+                Some(expected) => {
+                    assert_eq!(problems.list.len(), 1, "{:?}", problems.list);
+                    assert!(problems.list[0].contains(expected), "{:?}", problems.list);
+                }
+                None => assert!(problems.list.is_empty(), "{:?}", problems.list),
+            }
+        }
+    }
 
     #[test]
     fn the_folders_above_a_server_go_from_servers_down() {

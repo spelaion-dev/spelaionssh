@@ -11,10 +11,11 @@
 use std::time::Duration;
 
 use spelaion_transport::{
-    AuthMethod, ConnectOptions, HopSpec, ProxyKind, ProxySpec, RouteSpec, Secret, Target,
+    AuthMethod, ConnectOptions, HopSpec, Knock, KnockProtocol, KnockSequence, ProxyKind, ProxySpec,
+    RouteSpec, Secret, Target,
 };
 use spelaionssh_config::{
-    NetworkOptions, ResolvedConnection, ResolvedEndpoint, ResolvedHop, ResolvedProxy,
+    NetworkOptions, PortKnock, ResolvedConnection, ResolvedEndpoint, ResolvedHop, ResolvedProxy,
 };
 
 pub fn auth_method(method: spelaionssh_config::AuthMethod) -> AuthMethod {
@@ -54,6 +55,28 @@ pub fn proxy_spec(proxy: &ResolvedProxy, password: Option<Secret>) -> ProxySpec 
         port: proxy.port,
         user: proxy.user.clone(),
         password,
+    }
+}
+
+pub fn knock_protocol(protocol: spelaionssh_config::KnockProtocol) -> KnockProtocol {
+    match protocol {
+        spelaionssh_config::KnockProtocol::Tcp => KnockProtocol::Tcp,
+        spelaionssh_config::KnockProtocol::Udp => KnockProtocol::Udp,
+    }
+}
+
+/// The configuration counts the pause in milliseconds; the transport takes a duration.
+pub fn knock_sequence(knock: &PortKnock) -> KnockSequence {
+    KnockSequence {
+        knocks: knock
+            .knocks
+            .iter()
+            .map(|step| Knock {
+                port: step.port,
+                protocol: knock_protocol(step.protocol),
+            })
+            .collect(),
+        pause: Duration::from_millis(knock.pause_ms.into()),
     }
 }
 
@@ -106,6 +129,9 @@ pub fn plan(connection: &ResolvedConnection, secrets: RouteSecrets) -> Plan {
         .as_ref()
         .map(|proxy| proxy_spec(proxy, secrets.proxy));
     let options = connect_options(connection.network);
+    // Knocked by the transport at the route's first hop. A Telnet server with no jump server
+    // is reached by a plain stream, which knocks it itself when it arrives (`open_stream`).
+    let knock = connection.knock.as_ref().map(knock_sequence);
 
     match &connection.endpoint {
         ResolvedEndpoint::Ssh { server } => {
@@ -115,6 +141,7 @@ pub fn plan(connection: &ResolvedConnection, secrets: RouteSecrets) -> Plan {
                     proxy,
                     hops,
                     options,
+                    knock,
                 },
             }
         }
@@ -123,6 +150,7 @@ pub fn plan(connection: &ResolvedConnection, secrets: RouteSecrets) -> Plan {
                 proxy,
                 hops,
                 options,
+                knock,
             },
             target: Target {
                 host: host.clone(),
@@ -174,6 +202,7 @@ mod tests {
                 hops: vec![hop("bastion1"), hop("bastion2")],
             },
             environment: None,
+            knock: None,
             terminal: TerminalOptions::default(),
             session: SessionOptions::default(),
             network: NetworkOptions {
@@ -292,6 +321,52 @@ mod tests {
         assert_eq!(
             connect_options(NetworkOptions::default()),
             ConnectOptions::default()
+        );
+        assert_eq!(route.knock, None);
+    }
+
+    #[test]
+    fn the_knock_sequence_reaches_the_transport_in_order() {
+        let mut connection = connection(ResolvedEndpoint::Telnet {
+            host: "10.0.0.1".into(),
+            port: 23,
+        });
+        connection.knock = Some(PortKnock {
+            knocks: vec![
+                spelaionssh_config::Knock {
+                    port: 7000,
+                    protocol: spelaionssh_config::KnockProtocol::Tcp,
+                },
+                spelaionssh_config::Knock {
+                    port: 8000,
+                    protocol: spelaionssh_config::KnockProtocol::Udp,
+                },
+            ],
+            pause_ms: 350,
+        });
+        let Plan::Stream { route, .. } = plan(&connection, RouteSecrets::default()) else {
+            panic!("a Telnet server is a stream");
+        };
+        assert_eq!(
+            route.knock,
+            Some(KnockSequence {
+                knocks: vec![
+                    Knock {
+                        port: 7000,
+                        protocol: KnockProtocol::Tcp
+                    },
+                    Knock {
+                        port: 8000,
+                        protocol: KnockProtocol::Udp
+                    },
+                ],
+                pause: Duration::from_millis(350),
+            })
+        );
+        // The same default pause on both sides.
+        assert_eq!(
+            Duration::from_millis(PortKnock::DEFAULT_PAUSE_MS.into()),
+            KnockSequence::DEFAULT_PAUSE
         );
     }
 }

@@ -12,6 +12,7 @@ host ──127.0.0.1:24221──► bastion1 ──(mid)──► bastion2 ─�
 host ──127.0.0.1:24222──► target
 host ──127.0.0.1:24223──► target-nosftp
 host ──127.0.0.1:24230──► telnet
+host ──127.0.0.1:24240──► knock (only after knocking :24241/tcp, :24242/udp, :24243/tcp)
 host ──127.0.0.1:24280──► proxy, SOCKS5 ──────┐
 host ──127.0.0.1:24281──► proxy, HTTP CONNECT ─┴─► bastion2, target, target-nosftp, telnet
 ```
@@ -45,6 +46,7 @@ turns a missing variable into a failure.
 | `SPELAION_TEST_SSH_TARGET` | `127.0.0.1:24222` | the target, directly (no hops) |
 | `SPELAION_TEST_SSH_NOSFTP` | `127.0.0.1:24223` | the target without the SFTP subsystem |
 | `SPELAION_TEST_TELNET` | `127.0.0.1:24230` | the Telnet server |
+| `SPELAION_TEST_SSH_KNOCK` | `127.0.0.1:24240` | the knock host: SSH only after the knock sequence |
 | `SPELAION_TEST_SOCKS` | `127.0.0.1:24280` | the SOCKS5 proxy |
 | `SPELAION_TEST_HTTP_PROXY` | `127.0.0.1:24281` | the HTTP `CONNECT` proxy |
 | `SPELAION_TEST_KEYS` | `testing/docker/keys` | the generated keys and `known_hosts`; relative to the repository's root |
@@ -87,6 +89,7 @@ and the Telnet server logs in.
 | `target` | `127.0.0.1:24222`; `target:22` from bastion2 or a proxy | OpenSSH with a shell and a PTY, SFTP, keys and a password, `MaxSessions` 10 (OpenSSH's default) |
 | `target-nosftp` | `127.0.0.1:24223`; `target-nosftp:22` behind | the target without the SFTP subsystem; its health check fails if sshd offers one |
 | `telnet` | `127.0.0.1:24230`; `telnet:23` behind | BusyBox `telnetd`, with option negotiation and a login prompt |
+| `knock` | `127.0.0.1:24240`, knocked at `127.0.0.1:24241`/tcp, `:24242`/udp, `:24243`/tcp | the target's sshd (same host key, password and key) behind a gate: port 22 lets one connection through after the three knocks in that order, the last less than 30 s before, and closes any other before sshd sees it. `KNOCK_SEQUENCE` in `spelaionssh-testing` |
 | `proxy` | `127.0.0.1:24280` (SOCKS5), `127.0.0.1:24281` (HTTP) | Dante and tinyproxy, both with a user and a password; they resolve names on their side |
 
 - Each hop sees only the next one: `bastion2` does not resolve from the host, and `target`

@@ -19,7 +19,7 @@
 //! Apache-2.0, with these changes: `TunnelSpec`, `TunnelOptions` and `TunnelStage` are
 //! [`RouteSpec`], [`ConnectOptions`] and [`RouteStage`]; `SshError` is [`TransportError`];
 //! everything about AWS SSM and about the local-port tunnel is left out; and
-//! [`ConnectionState`] is new. The code under them came later, from commit `8b0c3d4`: the
+//! [`ConnectionState`] and port knocking ([`RouteSpec::knock`], [`knock`]) are new. The code under them came later, from commit `8b0c3d4`: the
 //! crate's `README.md` says what came, what was left out and what was changed.
 //!
 //! # Rules this crate guarantees
@@ -34,6 +34,7 @@
 mod auth;
 mod connection;
 mod hostkeys;
+mod knock;
 mod proxy;
 mod route;
 mod secret;
@@ -45,6 +46,7 @@ use async_trait::async_trait;
 
 pub use connection::{ChannelEvent, Connection, SessionChannel, connect};
 pub use hostkeys::KnownHosts;
+pub use knock::{Knock, KnockProtocol, KnockSequence, knock};
 pub use route::{ByteStream, Route};
 pub use secret::Secret;
 
@@ -60,6 +62,10 @@ pub struct RouteSpec {
     pub proxy: Option<ProxySpec>,
     pub hops: Vec<HopSpec>,
     pub options: ConnectOptions,
+    /// Ports to knock at the first hop's address before connecting to it (ROUTE-7). A route
+    /// that starts with a proxy, or whose first hop is an external command, does not reach
+    /// that address itself, and is refused with one. New here: SpelaionDB has no such field.
+    pub knock: Option<KnockSequence>,
 }
 
 /// A SOCKS5 or HTTP proxy.

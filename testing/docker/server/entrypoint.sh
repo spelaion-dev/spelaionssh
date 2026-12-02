@@ -1,6 +1,6 @@
 #!/bin/sh
-# Starts the server ROLE names: bastion, target, target-nosftp or telnet. OLD_MACS=1 gives a
-# bastion the old server's listeners on 2200 and 2201 as well.
+# Starts the server ROLE names: bastion, target, target-nosftp, telnet or knock. OLD_MACS=1
+# gives a bastion the old server's listeners on 2200 and 2201 as well.
 set -eu
 
 ssh_server() { # sshd_config to use
@@ -46,8 +46,22 @@ case "${ROLE:-}" in
   telnet)
     exec telnetd -F -p 23 -l /bin/login
     ;;
+  knock)
+    # A host that opens its SSH port only after a knock sequence (ROUTE-7): sshd listens on
+    # its own loopback, and port 22 is a gate (gate.sh) that lets a connection through only
+    # after 24241/tcp, 24242/udp and 24243/tcp, in that order. A knock opens one connection.
+    ssh_server sshd_target.conf
+    : > /tmp/knocks
+    socat TCP-LISTEN:24241,fork,reuseaddr EXEC:'/bin/sh /etc/spelaion/knock.sh 1' &
+    socat UDP-RECVFROM:24242,fork EXEC:'/bin/sh /etc/spelaion/knock.sh 2' &
+    socat TCP-LISTEN:24243,fork,reuseaddr EXEC:'/bin/sh /etc/spelaion/knock.sh 3' &
+    socat TCP-LISTEN:22,fork,reuseaddr EXEC:'/bin/sh /etc/spelaion/gate.sh' &
+    # Every connection reaches sshd from 127.0.0.1, through the gate: one source address for
+    # every test, so OpenSSH 9.8's per-source penalties are off here.
+    exec /usr/sbin/sshd -D -e -p 2222 -o ListenAddress=127.0.0.1 -o PerSourcePenalties=no
+    ;;
   *)
-    echo "ROLE must be bastion, target, target-nosftp or telnet, not '${ROLE:-}'" >&2
+    echo "ROLE must be bastion, target, target-nosftp, telnet or knock, not '${ROLE:-}'" >&2
     exit 64
     ;;
 esac

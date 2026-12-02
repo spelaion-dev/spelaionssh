@@ -18,8 +18,8 @@ use crate::Secret;
 use crate::auth::authenticate;
 use crate::hostkeys::{self, KnownHosts};
 use crate::{
-    ConnectionState, HopSpec, HostInfo, Interaction, ProxySpec, RouteSpec, RouteStage,
-    SecretRequest, Target, TransportError,
+    ConnectionState, HopSpec, HostInfo, Interaction, KnockSequence, ProxySpec, RouteSpec,
+    RouteStage, SecretRequest, Target, TransportError,
 };
 
 /// How many questions a hop's handshake is waiting on a person to answer. The hop's connect
@@ -359,6 +359,30 @@ enum Shape {
     Proxy(Arc<ProxySpec>, Duration),
 }
 
+/// Knocks `sequence` at the first hop's address, before anything connects to it. Knocking
+/// opens a port to whoever knocks, so it is done only from this machine, to the address this
+/// machine connects to: through a proxy it would open the port to everyone behind that proxy,
+/// and around it it would bypass the proxy the person chose; a first hop that is an external
+/// command is reached by that command, not from here. Both are refused.
+async fn knock_first_hop(spec: &RouteSpec, sequence: &KnockSequence) -> Result<(), TransportError> {
+    if spec.proxy.is_some() {
+        return Err(TransportError::Other(
+            "ports cannot be knocked through a proxy: the knocks would open the port to              everyone behind it"
+                .into(),
+        ));
+    }
+    let Some(first) = spec.hops.first() else {
+        return Err(TransportError::Other("the route has no hops".into()));
+    };
+    if first.command.is_some() {
+        return Err(TransportError::Other(
+            "ports cannot be knocked before a hop reached by an external command (command)".into(),
+        ));
+    }
+    crate::knock::knock(&first.host, sequence).await;
+    Ok(())
+}
+
 /// An open route: a chain of SSH sessions, or its proxy alone. Streams to one or more targets
 /// are opened on it ([`Route::stream`]) and share the same sessions. Dropping it closes
 /// everything.
@@ -395,6 +419,9 @@ impl Route {
                 "the first hop's command already is the way to it: it cannot go through a proxy too"
                     .into(),
             ));
+        }
+        if let Some(sequence) = &spec.knock {
+            knock_first_hop(spec, sequence).await?;
         }
         if spec.hops.is_empty() {
             observe(RouteStage::Proxy);

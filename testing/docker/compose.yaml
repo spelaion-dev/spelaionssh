@@ -7,6 +7,7 @@
 #   host ──24222──► target           (directly, for a route with no hops)
 #   host ──24223──► target-nosftp
 #   host ──24230──► telnet
+#   host ──24240──► knock            (only after knocking 24241/tcp, 24242/udp, 24243/tcp)
 #   host ──24280──► proxy (SOCKS5) ──► bastion2, target, target-nosftp, telnet (by name)
 #   host ──24281──► proxy (HTTP CONNECT) ──► the same
 #
@@ -101,6 +102,26 @@ services:
     healthcheck:
       <<: *ssh-healthcheck
       test: ["CMD-SHELL", "nc -z 127.0.0.1 23"]
+
+  # A host whose SSH port opens only after a knock sequence: 24241/tcp, 24242/udp, 24243/tcp,
+  # in that order (ROUTE-7). Its port 22 is a gate that lets one connection through to sshd per
+  # sequence and closes any other before sshd sees it. The target's host key.
+  knock:
+    <<: *server
+    environment:
+      ROLE: knock
+      HOSTKEY: target
+    ports:
+      - "127.0.0.1:24240:22"
+      - "127.0.0.1:24241:24241/tcp"
+      - "127.0.0.1:24242:24242/udp"
+      - "127.0.0.1:24243:24243/tcp"
+    networks: [direct]
+    healthcheck:
+      <<: *ssh-healthcheck
+      # No connection at all: one to port 22 or a knock port would knock or use up a sequence,
+      # and one to sshd would come from 127.0.0.1, where the gate's connections come from too.
+      test: ["CMD-SHELL", "pgrep -f 'sshd -D' >/dev/null && pgrep -f gate.sh >/dev/null"]
 
   # SOCKS5 (Dante) and HTTP CONNECT (tinyproxy), both with a username and a password. They
   # resolve names on their side and reach bastion2 and everything behind it.

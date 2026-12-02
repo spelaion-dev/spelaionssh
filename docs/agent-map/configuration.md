@@ -42,6 +42,11 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   passes the trusted ones to `resolve_type`, and a trusted folder's broken file then holds
   back the typed servers it touches.
 
+- Port knocking (SSH-121): `knock` (a list of `KnockStep`) and `knock_pause_ms` in a server's
+  file or a folder's, inherited like any field; `port_knock` in `config.rs` makes the
+  connection's `PortKnock` and refuses it when the route starts with a proxy or a command
+  (`docs/configuration.md` says why). SSH-33 gives `port_knock` the real route.
+
 Still to come: SSH-33 (network profiles), SSH-34 and SSH-83 (secret references), SSH-39
 (team folders and trust), SSH-60 (`ssh/agents.toml`) and SSH-87 (`check`). A network
 profile's variables are SSH-33's: it adds the profile's text values to what

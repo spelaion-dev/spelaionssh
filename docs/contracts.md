@@ -50,7 +50,8 @@ Several agents build these crates at the same time; this is what lets their work
 
 In code: `spelaionssh_config::{ConnectionKey, ConnectionId, FolderRoot, ResolvedConnection,
 ResolvedEndpoint, ResolvedRoute, ResolvedHop, ResolvedProxy, SecretRef, Environment, Tone,
-TerminalOptions, SessionOptions, NetworkOptions, AgentAccess, ResolveError, FieldChange}`.
+TerminalOptions, SessionOptions, NetworkOptions, PortKnock, Knock, KnockProtocol, AgentAccess,
+ResolveError, FieldChange}`.
 The files they are resolved from are in `configuration.md` (ADR-017).
 
 To arrive, with the first items of the configuration (SSH-13, SSH-39, SSH-82):
@@ -95,8 +96,12 @@ Rules:
 In code: `spelaion_transport::{RouteSpec, HopSpec, ProxySpec, ProxyKind, AuthMethod,
 ConnectOptions, Target, Interaction, NonInteractive, HostInfo, SecretRequest,
 KeyPassphraseAnswer, Secret, RouteStage, ConnectionState, TransportError, ProxyFailure,
-KnownHosts, connect, Connection, SessionChannel, ChannelEvent, ByteStream}`.
-They are SpelaionDB's, so the code SSH-107 brings from there fits them.
+KnownHosts, connect, Connection, SessionChannel, ChannelEvent, ByteStream, KnockSequence, Knock,
+KnockProtocol, knock}`.
+They are SpelaionDB's, so the code SSH-107 brings from there fits them, but for port knocking
+(`RouteSpec::knock` and the rest, SSH-121), which is new here: `Route::connect` knocks at the
+first hop before connecting to it, and refuses a route that starts with a proxy or with a
+command; a plain stream with no hops (Telnet, `open_stream`) calls `knock` itself.
 
 `connect` and `Connection` are there (SSH-14), with `SessionChannel` (a PTY, a shell, a
 command or a subsystem; its output as `ChannelEvent`s) and `KnownHosts`, which `connect` takes

@@ -150,6 +150,24 @@ const INHERITABLE: &[(&str, [&str; 4])] = &[
         ],
     ),
     (
+        "knock",
+        [
+            "knock = [{ port = 7000 }]",
+            "knock = [{ port = 7001, protocol = \"udp\" }, { port = 7002 }]",
+            "knock = []",
+            "knock = [{ port = 7003, protocol = \"tcp\" }]",
+        ],
+    ),
+    (
+        "knock_pause_ms",
+        [
+            "knock_pause_ms = 100",
+            "knock_pause_ms = 0",
+            "knock_pause_ms = 300",
+            "knock_pause_ms = 400",
+        ],
+    ),
+    (
         "terminal.type",
         [
             "[terminal]\ntype = \"vt100\"",
@@ -226,6 +244,8 @@ fn field_named(name: &str) -> Field {
         "keepalive_interval" => Field::KeepaliveInterval,
         "keepalive_count" => Field::KeepaliveCount,
         "connect_timeout" => Field::ConnectTimeout,
+        "knock" => Field::Knock,
+        "knock_pause_ms" => Field::KnockPauseMs,
         "terminal.type" => Field::TerminalType,
         "terminal.encoding" => Field::TerminalEncoding,
         "session.command" => Field::SessionCommand,
