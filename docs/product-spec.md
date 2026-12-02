@@ -97,7 +97,7 @@ into several of them, and move files between their machines and the servers.
 ### Terminal (TERM)
 - **TERM-1** A full terminal: 256 and true colour, mouse reporting, alternate screen, Unicode
   and wide characters, bracketed paste, resizing.
-- **TERM-2** Scrollback with a configurable limit, and search in it.
+- **TERM-2** Scrollback with a configurable limit, 2,000 lines by default, and search in it.
 - **TERM-3** Copy and paste with the system's shortcuts and with select-to-copy and
   right-click-to-paste as options. Pasting several lines asks first.
 - **TERM-4** Font, size, colour scheme and cursor are set globally and overridden per folder or
@@ -254,8 +254,26 @@ there, in writing.
 | **PERF-1** Launch to a usable window | under 1.5 s |
 | **PERF-2** Installer size | under 20 MB |
 | **PERF-3** Memory, one window and no sessions | under 150 MB, webview included |
-| **PERF-4** Memory per extra idle session | under 15 MB at the default scrollback |
-| **PERF-5** Added latency from key press to the byte on the wire | under 5 ms |
-| **PERF-6** `cat` of a 100 MB file | the window keeps answering; other sessions keep their latency |
+| **PERF-4** Memory per extra idle session | under 15 MB at the default scrollback (2,000 lines) and 120 columns, the core's 1 MiB of recent output included |
+| **PERF-5** Added latency from a key press to its byte handed to the session | median and 95th percentile under 5 ms, 99th under 20 ms, with nothing else running in the window |
+| **PERF-6** While a session shows 100 MB of output | the window never goes 100 ms without drawing, and a key typed in another session of the same window keeps its 95th percentile under 20 ms |
 | **PERF-7** A tree of 2,000 connections | filtering answers within one frame |
 | **PERF-8** Multi-input to 50 sessions | each receives the input within 10 ms of the first |
+
+PERF-4, PERF-5 and PERF-6 were set by the owner on 2026-12-02, reading the figures of phase 0's
+first experiment (ADR-005's evidence). What stands behind them, and what does not:
+
+- Every figure comes from one desktop machine (Ryzen 9 5900X, RTX 3080 Ti), which is faster
+  than the mid-range laptop these budgets are for. Nothing has been measured on such a laptop.
+- Measured on Windows (WebView2) and, for Linux, only in WSL, where graphics are drawn in
+  software: there, colored output through WebGL left the page up to 0.45 s without drawing, so
+  PERF-6 holds in WSL only with the other renderer. A real Linux machine and macOS are not
+  measured yet (SSH-113); these three may change when they are.
+- PERF-4's 2,000 lines were not measured: about 10 MB per session on Windows is read off the
+  runs at 1,000, 5,000 and 10,000 lines (5.3, 18.7 and 31.1 MB), plus the core's 1 MiB, which
+  no run had.
+- PERF-5 was measured up to the command that hands the byte to the session, with one run of
+  200 key presses: on Windows 3.2, 4.7 and 14.8 ms at the median, the 95th and the 99th.
+- PERF-6's second part was measured at 10.8 ms (Windows) and 13.6 ms (WSL) at the 95th
+  percentile. The delay comes from what every session of a window shares with the page;
+  bringing it down is an improvement still to find (SSH-112), not a requirement.

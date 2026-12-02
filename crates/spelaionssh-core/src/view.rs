@@ -21,6 +21,10 @@ pub const BATCH_MAX_BYTES: usize = 256 * 1024;
 /// Sent and not acknowledged bytes at which a session stops reading from the network.
 pub const HIGH_WATER_BYTES: u64 = 1024 * 1024;
 
+/// How much of its most recent output a session keeps, to rebuild a view that attaches,
+/// unless the person's settings say otherwise. It counts in PERF-4's memory per session.
+pub const RECENT_OUTPUT_DEFAULT_BYTES: usize = 1024 * 1024;
+
 /// A piece of a session's output: raw bytes, never text, never re-encoded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutputBatch {
