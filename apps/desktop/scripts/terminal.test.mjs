@@ -48,10 +48,20 @@ function harness() {
   return { feed, written, pendingDraws, tasks, acks, pendingAcks };
 }
 
+/** A feed past its rebuild: the core's (empty) drawing of the screen pushed and drawn. */
+function rebuilt() {
+  const h = harness();
+  h.feed.push({ offset: null, bytes: new Uint8Array(0) });
+  h.pendingDraws.shift()();
+  h.tasks.shift()();
+  h.written.length = 0;
+  return h;
+}
+
 const flush = () => new Promise((done) => setImmediate(done));
 
 test("xterm.js gets one slice of at most 32 KiB per task, in order", () => {
-  const h = harness();
+  const h = rebuilt();
   h.feed.push({ offset: 0, bytes: new Uint8Array(SLICE_BYTES * 2 + 10) });
   assert.deepEqual(h.written, [SLICE_BYTES], "one slice before anything is drawn");
   h.pendingDraws.shift()();
@@ -64,7 +74,7 @@ test("xterm.js gets one slice of at most 32 KiB per task, in order", () => {
 });
 
 test("what is acknowledged is what was drawn, one acknowledgement in flight at a time", async () => {
-  const h = harness();
+  const h = rebuilt();
   h.feed.push({ offset: 100, bytes: new Uint8Array(10) });
   h.feed.push({ offset: 110, bytes: new Uint8Array(5) });
   assert.deepEqual(h.acks, [], "nothing drawn, nothing acknowledged");
@@ -80,7 +90,7 @@ test("what is acknowledged is what was drawn, one acknowledgement in flight at a
 });
 
 test("a stopped feed writes and acknowledges nothing more", () => {
-  const h = harness();
+  const h = rebuilt();
   h.feed.push({ offset: 0, bytes: new Uint8Array(SLICE_BYTES + 1) });
   h.feed.stop();
   h.pendingDraws.shift()();
@@ -89,6 +99,24 @@ test("a stopped feed writes and acknowledges nothing more", () => {
   assert.deepEqual(h.acks, []);
   h.feed.push({ offset: 9, bytes: new Uint8Array(1) });
   assert.deepEqual(h.written, [SLICE_BYTES]);
+});
+
+test("nothing is acknowledged until the core's drawing of the screen is drawn (ADR-020)", async () => {
+  const h = harness();
+  // The replay, then the drawing, as the core sends them on attaching.
+  h.feed.push({ offset: 0, bytes: new Uint8Array(100) });
+  h.feed.push({ offset: null, bytes: new Uint8Array(40) });
+  h.pendingDraws.shift()();
+  assert.deepEqual(h.acks, [], "the replay is drawn, the screen is not: the view must not speak yet");
+  h.tasks.shift()();
+  assert.deepEqual(h.written, [100, 40], "the drawing is written like a batch");
+  h.pendingDraws.shift()();
+  assert.deepEqual(h.acks, [100], "drawn: where the live stream starts is acknowledged");
+  assert.equal(h.feed.drawnTo, 100, "the drawing moves nothing in the stream");
+  const parsed = parseBatch(message(0, [1]));
+  assert.equal(parsed.offset, 0);
+  const all = new Uint8Array([255, 255, 255, 255, 255, 255, 255, 255, 7]);
+  assert.deepEqual(parseBatch(all), { offset: null, bytes: all.subarray(8) });
 });
 
 test("every state has a text in English and Spanish, and trouble is failed or lost", () => {

@@ -3,7 +3,12 @@
 //
 // - A batch arrives as raw bytes: its offset in the session's stream (8 bytes, little-endian),
 //   then its bytes. Tauri sends a message under 1,024 bytes as an array of numbers instead of
-//   an `ArrayBuffer`; both are read the same.
+//   an `ArrayBuffer`; both are read the same. The core's drawing of the screen (ADR-020), sent
+//   once on attaching after the replayed output, comes the same way with all ones for its
+//   offset: it is written like a batch, and is not part of the stream.
+// - Nothing is acknowledged until that drawing is drawn: the core lets a view speak to the
+//   program only once it has acknowledged where its live stream starts, so what xterm.js
+//   answers while drawing its rebuilt screen never reaches the program.
 // - xterm.js gets its input in slices of about 32 KiB, one per task, so the page answers
 //   between them (a key typed into another terminal of the window gets through).
 // - What is acknowledged is what xterm.js has drawn, never what arrived: that is what holds a
@@ -13,8 +18,8 @@
 /** Bytes handed to xterm.js per task. */
 export const SLICE_BYTES = 32 * 1024;
 
-/** A batch of a session's output. */
-export type Batch = { readonly offset: number; readonly bytes: Uint8Array };
+/** A batch of a session's output, or the core's drawing of its screen (`offset` `null`). */
+export type Batch = { readonly offset: number | null; readonly bytes: Uint8Array };
 
 /** Reads one message of the output channel. */
 export function parseBatch(message: ArrayBuffer | Uint8Array | readonly number[]): Batch {
@@ -26,8 +31,10 @@ export function parseBatch(message: ArrayBuffer | Uint8Array | readonly number[]
         : Uint8Array.from(message);
   if (all.length < 8) throw new Error("an output message shorter than its offset");
   const view = new DataView(all.buffer, all.byteOffset, 8);
-  const offset = view.getUint32(0, true) + view.getUint32(4, true) * 2 ** 32;
-  return { offset, bytes: all.subarray(8) };
+  const low = view.getUint32(0, true);
+  const high = view.getUint32(4, true);
+  if (low === 0xffffffff && high === 0xffffffff) return { offset: null, bytes: all.subarray(8) };
+  return { offset: low + high * 2 ** 32, bytes: all.subarray(8) };
 }
 
 /** What a feed needs of its surroundings: xterm.js's `write`, a way to run something in a new
@@ -49,17 +56,25 @@ export class Feed {
   private acknowledged = 0;
   private acknowledging = false;
   private stopped = false;
+  /** Until the core's drawing of the screen has been drawn, nothing is acknowledged. */
+  private rebuilding = true;
   private readonly ports: FeedPorts;
 
   constructor(ports: FeedPorts) {
     this.ports = ports;
   }
 
-  /** A batch, in the order the core sent them. */
+  /** A batch or the screen's drawing, in the order the core sent them. */
   push(batch: Batch): void {
-    if (this.stopped || batch.bytes.length === 0) return;
+    // An empty batch moves nothing; an empty drawing still ends the rebuild.
+    if (this.stopped || (batch.bytes.length === 0 && batch.offset !== null)) return;
     this.queue.push(batch);
     if (!this.writing) this.writeSlice();
+  }
+
+  private rebuilt(): void {
+    this.rebuilding = false;
+    this.flushAcknowledgement();
   }
 
   /** Nothing more is written or acknowledged: the view is detached. */
@@ -81,18 +96,21 @@ export class Feed {
     }
     this.writing = true;
     const slice = head.bytes.subarray(0, SLICE_BYTES);
-    const end = head.offset + slice.length;
-    if (slice.length === head.bytes.length) this.queue.shift();
+    // The screen's drawing has no place in the stream: it moves nothing forward.
+    const end = head.offset === null ? null : head.offset + slice.length;
+    const last = slice.length === head.bytes.length;
+    if (last) this.queue.shift();
     else this.queue[0] = { offset: end, bytes: head.bytes.subarray(slice.length) };
     this.ports.write(slice, () => {
-      this.drawn = Math.max(this.drawn, end);
-      this.flushAcknowledgement();
+      if (end !== null) this.drawn = Math.max(this.drawn, end);
+      if (head.offset === null && last) this.rebuilt();
+      else this.flushAcknowledgement();
       this.ports.nextTask(() => this.writeSlice());
     });
   }
 
   private flushAcknowledgement(): void {
-    if (this.stopped || this.acknowledging || this.drawn <= this.acknowledged) return;
+    if (this.stopped || this.rebuilding || this.acknowledging || this.drawn <= this.acknowledged) return;
     const offset = this.drawn;
     this.acknowledged = offset;
     this.acknowledging = true;
