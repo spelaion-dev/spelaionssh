@@ -57,8 +57,37 @@ cargo deny check
 CI runs them on Windows, Linux and macOS for every pull request
 (`.github/workflows/ci.yml`).
 
-The `spelaionssh` binary is built from `apps/cli`. The desktop app (`apps/desktop`) has no Tauri
-project or page yet, so it needs neither Node nor the Tauri prerequisites for now.
+The `spelaionssh` binary is built from `apps/cli`.
+
+### The desktop app
+
+`apps/desktop` is a Tauri 2 app with a React page. Besides Rust it needs
+[Node.js](https://nodejs.org/) 22.18 or later and
+[Tauri's prerequisites](https://v2.tauri.app/start/prerequisites/) for your system: on Windows,
+the Microsoft C++ Build Tools and WebView2 (included in Windows 11); on Linux, WebKitGTK 4.1 and
+its development packages (on Debian and Ubuntu: `build-essential`, `libwebkit2gtk-4.1-dev`,
+`libxdo-dev`, `libssl-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`); on macOS, Xcode's
+command line tools. Because the app is a member of the Cargo workspace, `cargo build --workspace`
+needs those system packages too.
+
+From `apps/desktop`:
+
+```bash
+npm ci
+```
+
+```bash
+npm run tauri dev
+```
+
+```bash
+npm run tauri build
+```
+
+CI builds it too. `npm run build` builds the page alone, after its checks: every text in English and Spanish, no
+text written in a component, and no color or size outside the theme's tokens
+([`docs/ui-guidelines.md`](docs/ui-guidelines.md)). `npm run typecheck` and `npm test` run parts of
+it on their own, and `npm run bindings` writes the TypeScript types of the app's commands.
 
 ## License
 
