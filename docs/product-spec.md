@@ -62,7 +62,8 @@ into several of them, and move files between their machines and the servers.
   or the team's own), shared with SpelaionDB, shown as a badge with its name and a tone from a
   fixed palette. A type that asks before running things, as production does, is guarded: the
   app asks first where the requirements below say so.
-- **CONN-4** Find a connection by typing part of its name, host or folder; open it with Enter.
+- **CONN-4** Find a connection by typing part of its name, host, folder, tags or description;
+  open it with Enter.
 - **CONN-5** Quick connect: `user@host:port`, `ssh://…` or `telnet://…` opens a session
   without saving a connection; it can be saved afterwards.
 - **CONN-6** Duplicate, move, rename and delete connections and folders; deleting one that
@@ -84,6 +85,10 @@ into several of them, and move files between their machines and the servers.
 - **ROUTE-5** A failure names the hop that failed and why. "Test connection" shows each hop's
   result in order.
 - **ROUTE-6** Telnet targets can be reached through SSH hops and proxies too.
+- **ROUTE-7** Port knocking: before the first address of a route is connected to, a sequence
+  of ports can be knocked, for hosts that open their SSH port only after it.
+- **ROUTE-8** SOCKS4 and SOCKS4a proxies, once the network profile's format, shared with
+  SpelaionDB, has them.
 
 ### Authentication (AUTH)
 - **AUTH-1** Password; private key (OpenSSH and PuTTY `.ppk` formats, with passphrase); SSH
@@ -114,10 +119,18 @@ into several of them, and move files between their machines and the servers.
   user typed or ran is ever sent again automatically.
 - **TERM-7** Optional per-connection: environment variables, a command to start instead of the
   shell, agent forwarding (off by default), X11 forwarding, terminal type.
-- **TERM-8** Optional session log to a file, off by default, never holding what was typed at
-  a password prompt.
+- **TERM-8** Optional session log to a file, off by default, turned on for everything, for a
+  folder or for one server, in a file named after the server, its host, the date and the
+  time. It never holds what was typed at a password prompt.
 - **TERM-9** Telnet: option negotiation (echo, suppress go-ahead, window size, terminal type)
   and a configurable character encoding. Telnet's lack of encryption is stated in the editor.
+- **TERM-10** A server can name the directory its shell starts in; its file explorer opens
+  there too.
+- **TERM-11** Login commands: lines a server's file holds, sent once after each login the
+  person asked for and never again on their own. They hold no secret.
+- **TERM-12** A connection log, on request: what each hop negotiated, which authentication
+  methods were tried and why a connection failed, with no secret in it. It can be saved to a
+  file.
 
 ### Workspace (WORK)
 - **WORK-1** Sessions open in tabs; tabs are reordered, renamed, duplicated and closed.
@@ -135,6 +148,9 @@ into several of them, and move files between their machines and the servers.
   shortcut map that the user can change.
 - **WORK-8** A shell of the user's own machine (PowerShell, bash, the user's choice) opens as
   a session like any other.
+- **WORK-9** Snippets: saved lines, the person's own or a team folder's, sent to a session, an
+  input group or chosen sessions. A snippet can use the server's name, host, port, user and
+  tags, never a secret.
 
 ### Files (FILE)
 - **FILE-1** A file explorer for any SSH connection, built in: SFTP over a channel of the
@@ -151,6 +167,8 @@ into several of them, and move files between their machines and the servers.
   shell, saying what is not available in that mode.
 - **FILE-7** Optionally follow the terminal's directory, where the shell reports it.
 - **FILE-8** Optionally browse as another user through `sudo`, where the server allows it.
+- **FILE-9** Per server: SFTP or SCP can be forced instead of chosen by the app, and files can
+  go through another port than the shell's.
 
 ### Containers and Kubernetes (CONT)
 - **CONT-1** For any SSH connection, a panel lists the host's containers (name, image,
