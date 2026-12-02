@@ -122,12 +122,12 @@ outside the team.
   tested.
 - `cargo deny check` if dependencies change (`deny.toml`).
 - If the desktop app changes: its build with no type errors and, if the UI changes, the
-  smoke test.
+  smoke test (`npm run smoke:build` and `npm run smoke` in `apps/desktop`; CI runs it on Windows
+  and Linux).
 - A change to a security barrier (host keys, trust, agent access, redaction) has tests that
   try to get around it.
 - If something could not be tested, say so explicitly in the pull request. Checks that do not
-  exist yet (the test environment, the smoke test) are named as missing, not skipped in
-  silence.
+  exist yet are named as missing, not skipped in silence.
 
 ## What can be tested, and where
 - Windows 11 is the main machine, with Docker and WSL (Ubuntu).

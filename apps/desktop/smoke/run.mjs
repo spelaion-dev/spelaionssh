@@ -1,0 +1,262 @@
+// The smoke test of the real app (SSH-26): it starts the built app, adds a connection, accepts
+// a host key, types a command, reads its output and closes, and on the way answers and
+// cancels each question a session asks (SSH-22): an unknown server's key, a password, a key's
+// passphrase; and checks that a changed key is a blocking error with no way to accept it.
+//
+//   node smoke/run.mjs
+//
+// The app is the smoke build (`npm run smoke:build`, `smoke/build.mjs`). It
+// runs with a personal folder and a WebView2 profile of its own, so it shares nothing with
+// another copy of the app. The home folder stays the person's (WebView2 does not start
+// without it), so the user's `~/.ssh/known_hosts` is read as the app reads it: one that
+// already holds the server's key makes the test fail where it expects the question. The settings it writes force English (the test reads the interface's texts) and the
+// DOM renderer (the test reads the terminal's rows).
+//
+// Variables (defaults are testing/docker's target, `docker compose up` in testing/docker):
+//   SMOKE_APP             the built app (default: target/debug/spelaionssh-desktop[.exe])
+//   SMOKE_DRIVER          cdp or webdriver (default: cdp on Windows, webdriver elsewhere)
+//   SMOKE_TAURI_DRIVER    tauri-driver (default: tauri-driver, on PATH)
+//   SMOKE_NATIVE_DRIVER   WebKitWebDriver, when it is not on PATH
+//   SMOKE_WEBDRIVER_PORT  the port tauri-driver listens on (default 4444)
+//   SMOKE_CDP_PORT        WebView2's debugging port (default 9555)
+//   SMOKE_HOST, SMOKE_PORT the SSH server (default 127.0.0.1, 24222)
+//   SMOKE_ALIAS           another name of the same server, for the changed key (default localhost)
+//   SMOKE_USER, SMOKE_PASSWORD  (default spelaion, spelaion-test)
+//   SMOKE_KEY             a private key with a passphrase (default testing/docker/keys/id_ed25519_pass)
+//   SMOKE_PASSPHRASE      its passphrase (default spelaion-test)
+//   SMOKE_COMMAND, SMOKE_EXPECT  a command whose output holds what its line does not
+//                         (default `echo smoke-$((40 + 2))`, smoke-42)
+//   SMOKE_ARTIFACTS       where screenshots and the log go (default smoke/out)
+import { generateKeyPairSync } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { cdp, webdriver } from "./drivers.mjs";
+import { Page } from "./page.mjs";
+
+const here = import.meta.dirname;
+const root = resolve(here, "../../..");
+const windows = process.platform === "win32";
+const config = {
+  app: process.env.SMOKE_APP ?? join(root, "target", "debug", windows ? "spelaionssh-desktop.exe" : "spelaionssh-desktop"),
+  driver: process.env.SMOKE_DRIVER ?? (windows ? "cdp" : "webdriver"),
+  tauriDriver: process.env.SMOKE_TAURI_DRIVER ?? "tauri-driver",
+  nativeDriver: process.env.SMOKE_NATIVE_DRIVER,
+  webdriverPort: Number(process.env.SMOKE_WEBDRIVER_PORT ?? 4444),
+  cdpPort: Number(process.env.SMOKE_CDP_PORT ?? 9555),
+  host: process.env.SMOKE_HOST ?? "127.0.0.1",
+  port: Number(process.env.SMOKE_PORT ?? 24222),
+  alias: process.env.SMOKE_ALIAS ?? "localhost",
+  user: process.env.SMOKE_USER ?? "spelaion",
+  password: process.env.SMOKE_PASSWORD ?? "spelaion-test",
+  key: process.env.SMOKE_KEY ?? join(root, "testing", "docker", "keys", "id_ed25519_pass"),
+  passphrase: process.env.SMOKE_PASSPHRASE ?? "spelaion-test",
+  command: process.env.SMOKE_COMMAND ?? "echo smoke-$((40 + 2))",
+  expect: process.env.SMOKE_EXPECT ?? "smoke-42",
+  artifacts: resolve(process.env.SMOKE_ARTIFACTS ?? join(here, "out")),
+};
+
+mkdirSync(config.artifacts, { recursive: true });
+const logLines = [];
+function log(line) {
+  const text = `[${new Date().toISOString()}] ${String(line).trimEnd()}`;
+  logLines.push(text);
+  console.log(text);
+}
+
+/** A `known_hosts` key that belongs to no server: what the changed key is checked against. */
+function strangerKey() {
+  const { publicKey } = generateKeyPairSync("ed25519");
+  const raw = Buffer.from(publicKey.export({ format: "jwk" }).x, "base64url");
+  const type = Buffer.from("ssh-ed25519");
+  const blob = Buffer.concat([u32(type.length), type, u32(raw.length), raw]);
+  return `ssh-ed25519 ${blob.toString("base64")}`;
+}
+
+function u32(n) {
+  const b = Buffer.alloc(4);
+  b.writeUInt32BE(n);
+  return b;
+}
+
+/** `known_hosts`' name for a host and port. */
+function hostName(host, port) {
+  return port === 22 ? host : `[${host}]:${port}`;
+}
+
+/** The folders the app runs with: its personal folder and WebView2's profile, empty but
+ *  for the settings, two servers written as files, and a `known_hosts` that holds a stranger's
+ *  key for the alias. */
+function folders() {
+  const top = mkdtempSync(join(tmpdir(), "spelaion-smoke-"));
+  const personal = join(top, "personal");
+  const data = join(top, "data");
+  for (const dir of [join(personal, "ssh"), join(personal, "servers"), data]) mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(personal, "ssh", "settings.toml"),
+    'schema_version = 1\n\n[appearance]\nlanguage = "en"\n\n[terminal]\nrenderer = "dom"\n',
+  );
+  const quote = (path) => `'${path}'`;
+  writeFileSync(
+    join(personal, "servers", "keyed.toml"),
+    `schema_version = 1\nname = "Smoke key"\nhost = "${config.host}"\nport = ${config.port}\nuser = "${config.user}"\n` +
+      `auth = ["key", "password"]\nidentity_file = ${quote(config.key)}\n`,
+  );
+  writeFileSync(
+    join(personal, "servers", "changed.toml"),
+    `schema_version = 1\nname = "Smoke changed"\nhost = "${config.alias}"\nport = ${config.port}\nuser = "${config.user}"\nauth = ["password"]\n`,
+  );
+  writeFileSync(join(personal, "known_hosts"), `${hostName(config.alias, config.port)} ${strangerKey()}\n`);
+  return { top, personal, data };
+}
+
+const dirs = folders();
+const env = {
+  ...process.env,
+  SPELAION_USER_DIR: dirs.personal,
+  SMOKE_SCREEN_FILE: join(config.artifacts, "screen-when-unreachable.png"),
+  // A WebView2 profile of its own: one in use by another copy of the app with other
+  // switches refuses to start ("the resource is in use").
+  WEBVIEW2_USER_DATA_FOLDER: dirs.data,
+  XDG_DATA_HOME: dirs.data,
+};
+log(`app ${config.app}, driver ${config.driver}, server ${config.user}@${config.host}:${config.port}`);
+
+let driver;
+let page;
+let step = "start";
+let failed = false;
+try {
+  driver =
+    config.driver === "cdp"
+      ? await cdp({ app: config.app, env, port: config.cdpPort, log })
+      : await webdriver({
+          app: config.app,
+          env,
+          port: config.webdriverPort,
+          tauriDriver: config.tauriDriver,
+          nativeDriver: config.nativeDriver,
+          log,
+        });
+  page = new Page(driver, log, config.artifacts);
+  log(`driving the app with ${driver.name}`);
+  await scenario(page);
+  log("SMOKE TEST PASSED");
+} catch (error) {
+  failed = true;
+  log(`SMOKE TEST FAILED at "${step}": ${error.stack ?? error}`);
+  if (page) await page.shot(`failed-${step.replace(/\W+/g, "-")}`).catch(() => {});
+  if (page) log(`page text: ${await page.text().catch(() => "(unreadable)")}`);
+} finally {
+  if (driver) await driver.quit().catch(() => {});
+  writeFileSync(join(config.artifacts, "smoke.log"), `${logLines.join("\n")}\n`);
+  try {
+    rmSync(dirs.top, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+  } catch (error) {
+    // WebView2's processes may still hold its profile for a moment: leave it to the system.
+    log(`left ${dirs.top}: ${error.code}`);
+  }
+}
+process.exit(failed ? 1 : 0);
+
+async function scenario(page) {
+  step = "start";
+  await page.waitFor("the connections", `document.querySelectorAll('[role=treeitem]').length === 2`);
+  await page.shot("01-started");
+
+  step = "add a connection";
+  await page.clickButton("New connection…", { label: true });
+  await page.waitFor("the connection dialog", `!!document.querySelector('dialog[open]')`);
+  await page.fill("Name", "Smoke password");
+  await page.fill("Host", config.host);
+  await page.fill("Port", String(config.port));
+  await page.fill("User", config.user);
+  await page.select("Authentication", "password");
+  await page.shot("02-add-connection");
+  await page.clickButton("Add connection");
+  await page.waitFor("the new connection in the tree", `document.querySelectorAll('[role=treeitem]').length === 3`);
+
+  step = "cancel the unknown host key";
+  await page.open("Smoke password");
+  let prompt = await page.waitForDialog("Trust this server's key?");
+  if (!/SHA256:/.test(prompt)) throw new Error(`no fingerprint in the dialog: ${prompt}`);
+  if (!prompt.includes("Smoke password")) throw new Error(`the dialog does not name the connection: ${prompt}`);
+  await page.shot("03-unknown-host");
+  await page.clickButton("Cancel");
+  await page.waitForStatus("unknown server and its fingerprint was not confirmed");
+  await page.closeTab("Smoke password");
+
+  step = "accept the host key, then cancel the password";
+  await page.open("Smoke password");
+  await page.waitForDialog("Trust this server's key?");
+  await page.clickButton("Trust and connect");
+  prompt = await page.waitForDialog("Password");
+  await page.shot("04-password");
+  await page.clickButton("Cancel");
+  await page.waitForStatus("Not connected: a question was cancelled.");
+  await page.closeTab("Smoke password");
+
+  step = "answer the password, type a command, read its output";
+  await page.open("Smoke password");
+  // The key is known now: the password is the only question.
+  await page.waitForDialog("Password");
+  await page.answerSecret(config.password, "Log in");
+  await page.waitForStatus("Connected");
+  await page.noSecretInPage(config.password);
+  await page.typeInTerminal(config.command);
+  await page.waitForTerminal(config.expect);
+  await page.shot("05-command");
+
+  step = "close the session";
+  // A live session asks before it closes (SSH-23, the default setting).
+  await page.shot("05b-before-close");
+  await page.closeTab("Smoke password", { asks: true });
+  await page.waitFor("no tab left", `document.querySelectorAll('[role=tab]').length === 0`);
+
+  step = "cancel the passphrase";
+  await page.open("Smoke key");
+  await page.waitForDialog("Unlock private key");
+  await page.clickButton("Cancel");
+  await page.waitForStatus("Not connected: a question was cancelled.");
+  await page.closeTab("Smoke key");
+
+  step = "a wrong passphrase, then the right one";
+  await page.open("Smoke key");
+  await page.waitForDialog("Unlock private key");
+  await page.answerSecret("not-the-passphrase", "Unlock key");
+  prompt = await page.waitForDialog("That passphrase did not unlock the key");
+  await page.shot("06-passphrase-retry");
+  await page.answerSecret(config.passphrase, "Unlock key");
+  // A server that does not take the key asks for the password next (Windows' runner).
+  const state = await page.waitFor(
+    "connected, or the password",
+    `(document.querySelector('dialog[open]')?.innerText.startsWith('Password') && 'password') ||
+     (document.querySelector('.tab-panel:not([hidden]) .session-status')?.innerText === 'Connected' && 'connected') || undefined`,
+  );
+  if (state === "password") {
+    await page.answerSecret(config.password, "Log in");
+    await page.waitForStatus("Connected");
+  }
+  await page.noSecretInPage(config.passphrase);
+  await page.closeTab("Smoke key");
+
+  step = "a changed key is a blocking error";
+  await page.open("Smoke changed");
+  const refused = await page.waitFor(
+    "the changed-key error",
+    `document.querySelector('.tab-panel:not([hidden]) .key-refused')?.innerText`,
+  );
+  if (!/has changed/.test(refused) || !/known_hosts, line 1/.test(refused)) {
+    throw new Error(`the changed-key error does not name its file and line: ${refused}`);
+  }
+  const offers = await driver.evaluate(
+    `document.querySelectorAll('dialog[open]').length + document.querySelectorAll('.tab-panel:not([hidden]) .key-refused button').length`,
+  );
+  if (offers !== 0) throw new Error("a changed key offered a dialog or a button");
+  await page.shot("07-key-changed");
+  await page.closeTab("Smoke changed");
+
+  step = "the app is still running";
+  if (!driver.alive()) throw new Error("the app ended on its own");
+}
+

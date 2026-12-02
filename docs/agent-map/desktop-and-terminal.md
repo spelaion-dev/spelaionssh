@@ -32,7 +32,7 @@ plain label); the window's title from the settings' pattern, set by `set_window_
 server's own configuration. The tab's menu reconnects a disconnected or failed session
 (SSH-37: `reconnect_session`, `canReconnect`), its questions in that window. The files are
 loaded with the settings' keepalive (`load_config` in `sessions.rs`). The smoke test is
-SSH-26's.
+there (SSH-26, below).
 Copy and paste (SSH-24): each system's keys, the terminal's menu, the mouse's buttons and
 select-to-copy as the settings say, and a paste of several lines that waits for the person,
 saying so on a guarded environment. A session on legacy algorithms names them in an amber
@@ -206,3 +206,31 @@ run in CI on Linux only: on Windows its test executable does not start. The page
 can be tested without a window is tested with `node --test`. What needs
 the window is the smoke test, driving the built app (WebView2 over CDP on Windows, WebDriver
 on Linux). On macOS nothing is tried by hand: say so in the pull request.
+
+### The smoke test (SSH-26)
+`smoke/run.mjs` (`npm run smoke`, after `npm run smoke:build`): it starts the
+built app with a personal folder and a WebView2 profile of its own, adds a connection through
+the dialog, cancels and then accepts the unknown host key, cancels and then answers the
+password, types a command and reads its output on a row of its own, closes the tab, cancels a
+key's passphrase, gives a wrong one and then the right one, and sees a changed key refused with
+its file and line and nothing to accept it. After each answer it checks that the secret is in
+no field and nowhere in the page. Screenshots and a log go to `smoke/out` (CI keeps them).
+- `smoke/build.mjs`: the debug build with the page inside; on Windows its window's
+  `additionalBrowserArgs` opens WebView2's debugging port. GitHub's Windows runners ignore
+  `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` and WebView2's per-app policy (seen in CI: neither
+  reached the browser's command line), so the port must come from the app's own configuration,
+  and only this build has it.
+- `smoke/drivers.mjs`: CDP (Windows; the environment variable too, for a workstation) or WebDriver (Linux, `tauri-driver`, started by the script with the test's environment,
+  which the app inherits); `smoke/page.mjs`: finding things as a person does (a button by its
+  text, a field by its label) and waiting for what the app shows.
+- The settings it writes force English and the DOM renderer: the test reads texts and the
+  terminal's rows.
+- `WEBVIEW2_USER_DATA_FOLDER` gives it a profile of its own: a profile in use by another copy of
+  the app with other switches makes WebView2 refuse to start ("the resource is in use"). Do not
+  change `LOCALAPPDATA` (Tauri does not read it for the profile) or `USERPROFILE` (WebView2 then
+  opens no debugging port). The person's `~/.ssh/known_hosts` is therefore read, as the app
+  reads it.
+- In CI (`smoke` in `ci.yml`): Linux against testing/docker's target under `xvfb-run`; Windows
+  against the runner's own OpenSSH server with a local user made for the run (Windows runners
+  do not run Linux containers), whose shell is `cmd.exe` (`SMOKE_COMMAND`). Its key with a
+  passphrase is unknown to that server, so the passphrase is asked and then the password.

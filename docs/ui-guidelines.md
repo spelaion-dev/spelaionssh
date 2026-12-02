@@ -381,7 +381,8 @@ For each UI change:
    text; 3:1 for icons, focus outlines and any border that alone shows a control's shape or
    state.
 4. Exercise keyboard focus, resizing, menus and dialogs.
-5. Run the smoke test after a Tauri build once it exists (SSH-26); until then, say it is missing.
+5. Run the smoke test: `npm run smoke:build`, then `npm run smoke` with testing/docker up
+   (`apps/desktop/smoke/run.mjs` says how).
 
 To see the other theme or language without changing the system's, start the app with WebView2's
 switches (Windows), for example in PowerShell:

@@ -266,13 +266,138 @@ jobs:
         working-directory: apps/desktop
         run: npm run build
 
+  # ── The smoke test of the real app (SSH-26) ──────────────────────────────────────────────
+  # Builds the app with its page inside and drives it as a person would
+  # (`apps/desktop/smoke/run.mjs`): it adds a connection, answers and cancels each question a
+  # session asks (an unknown key, a password, a passphrase), types a command and reads its
+  # output, sees a changed key refused with nothing to accept it, and closes. Windows drives
+  # WebView2 over CDP; Linux drives WebKitGTK through tauri-driver, under a virtual display.
+  # Windows runners do not run Linux containers, so the Windows job logs in to the runner's own
+  # OpenSSH server, as a local user made for the run; Linux uses testing/docker's target.
+  smoke:
+    name: Smoke test of the app · ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-latest
+          - name: Windows
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build testing/docker (Linux)
+        if: runner.os == 'Linux'
+        run: docker compose -f testing/docker/compose.yaml build
+      # The same libraries as in the "Rust" job, and the WebDriver of WebKitGTK and a virtual
+      # display to run the app in.
+      - name: Install the system libraries (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update
+          # WebKitWebDriver's package was renamed (Ubuntu 26.04): whichever this image has.
+          driver=webkitgtk-webdriver
+          apt-cache show "$driver" > /dev/null 2>&1 || driver=webkit2gtk-driver
+          sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends pkg-config \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev "$driver" xvfb
+          command -v WebKitWebDriver || ls /usr/lib/*/webkit*gtk*/WebKitWebDriver
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: 1.99.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - working-directory: apps/desktop
+        run: npm ci
+      # A debug build with the page inside it (no installer); on Windows its window opens
+      # WebView2's debugging port (`smoke/build.mjs` says why).
+      - name: Build the app
+        working-directory: apps/desktop
+        run: npm run smoke:build
+      - name: Install tauri-driver (Linux)
+        if: runner.os == 'Linux'
+        run: cargo install tauri-driver --locked
+      - name: Start testing/docker (Linux)
+        if: runner.os == 'Linux'
+        run: docker compose -f testing/docker/compose.yaml up -d --wait --wait-timeout 180
+      - name: Run the smoke test (Linux)
+        if: runner.os == 'Linux'
+        working-directory: apps/desktop
+        run: xvfb-run -a npm run smoke
+      # The runner's own OpenSSH server (installed with Windows Server 2025, added otherwise), a
+      # local user with a password made for this run, and a key with a passphrase that the
+      # server does not know: the passphrase is asked, then the password.
+      - name: Start an SSH server and make its user (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) {
+            Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0 | Out-Null
+          }
+          Start-Service sshd
+          $password = 'Sm0ke-' + [guid]::NewGuid().ToString('N').Substring(0, 16) + '!'
+          Write-Output "::add-mask::$password"
+          New-LocalUser -Name smoke -Password (ConvertTo-SecureString $password -AsPlainText -Force) -PasswordNeverExpires | Out-Null
+          # The runner's sshd_config says `AllowGroups administrators "openssh users"`.
+          if (-not (Get-LocalGroup -Name 'OpenSSH Users' -ErrorAction SilentlyContinue)) {
+            New-LocalGroup -Name 'OpenSSH Users' | Out-Null
+          }
+          Add-LocalGroupMember -Group 'OpenSSH Users' -Member smoke
+          $key = Join-Path $env:RUNNER_TEMP 'smoke_key'
+          ssh-keygen -q -t ed25519 -N 'smoke-passphrase' -f $key
+          "SMOKE_HOST=127.0.0.1" >> $env:GITHUB_ENV
+          "SMOKE_PORT=22" >> $env:GITHUB_ENV
+          "SMOKE_USER=smoke" >> $env:GITHUB_ENV
+          "SMOKE_PASSWORD=$password" >> $env:GITHUB_ENV
+          "SMOKE_KEY=$key" >> $env:GITHUB_ENV
+          "SMOKE_PASSPHRASE=smoke-passphrase" >> $env:GITHUB_ENV
+          # cmd.exe is the server's shell: `^` is its escape, so the output holds "smoke-42"
+          # and the command line does not.
+          "SMOKE_COMMAND=echo smoke-4^2" >> $env:GITHUB_ENV
+      - name: Run the smoke test (Windows)
+        if: runner.os == 'Windows'
+        working-directory: apps/desktop
+        run: npm run smoke
+      - name: Keep the screenshots and the log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-${{ matrix.name }}
+          path: apps/desktop/smoke/out
+          if-no-files-found: ignore
+      - name: The servers' state and logs (Linux)
+        if: failure() && runner.os == 'Linux'
+        run: |
+          docker compose -f testing/docker/compose.yaml ps -a
+          docker compose -f testing/docker/compose.yaml logs --no-color
+      - name: The SSH server's log and settings (Windows)
+        if: failure() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-WinEvent -LogName 'OpenSSH/Operational' -MaxEvents 40 -ErrorAction SilentlyContinue |
+            Format-Table -AutoSize -Wrap TimeCreated, Message
+          Get-Content "$env:ProgramData\ssh\sshd_config" | Where-Object { $_ -notmatch '^\s*(#|$)' }
+          net user smoke
+
   # The one check branch protection requires. It runs even when a job it needs failed or was
   # cancelled, and passes only if every one of them passed. It also fails when a job of this
   # file is missing from `needs`, so no job can be added here without being required.
   ci-passed:
     name: CI passed
     if: always()
-    needs: [fmt, rust, servers, deny, frontend]
+    needs: [fmt, rust, servers, deny, frontend, smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
