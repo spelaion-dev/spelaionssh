@@ -67,6 +67,26 @@
       "format": "uint32",
       "minimum": 0
     },
+    "knock": {
+      "description": "Ports to knock, in order, at the first address the route reaches (the server, or the\nfirst hop of its network profile) before connecting to it. `[]` for none, whatever a\nfolder says. Not with a network profile that starts with a proxy.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/KnockStep"
+      }
+    },
+    "knock_pause_ms": {
+      "description": "Milliseconds to wait after each knock, the last included. 200 when absent; at most\n10000.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint32",
+      "maximum": 10000,
+      "minimum": 0
+    },
     "name": {
       "description": "The name shown to people. The file's name when absent.",
       "type": [
@@ -174,6 +194,41 @@
         "key",
         "password",
         "keyboard-interactive"
+      ]
+    },
+    "KnockProtocol": {
+      "description": "How a port is knocked (ROUTE-7). In a file it is written `tcp` or `udp`.",
+      "type": "string",
+      "enum": [
+        "tcp",
+        "udp"
+      ]
+    },
+    "KnockStep": {
+      "description": "One port of `knock`: `{ port = 7000 }`, a TCP knock, or `{ port = 7001, protocol = \"udp\" }`.",
+      "type": "object",
+      "properties": {
+        "port": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 1
+        },
+        "protocol": {
+          "description": "`tcp` when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KnockProtocol"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "port"
       ]
     },
     "PasswordRef": {

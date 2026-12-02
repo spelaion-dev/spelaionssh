@@ -17,6 +17,11 @@ SSH-16 (authentication), SSH-28 (hops), SSH-29 (proxies), SSH-30 (a hop as a com
 (keyboard-interactive, certificates) and SSH-117 (the `known_hosts` cases phase 0 found)
 review and finish what came.
 
+Port knocking (SSH-121, `src/knock.rs`): `RouteSpec::knock`, knocked by
+`Route::connect_observed` at the first hop before connecting (`knock_first_hop` in `route.rs`),
+refused with a proxy or a first hop that is a command; `knock(host, sequence)` for a caller
+that connects on its own (Telnet's `open_stream`, when it comes). Ours alone, not SpelaionDB's.
+
 **Two copies.** Until SpelaionDB depends on this crate (ADR-003), a fix to its code here is a
 fix to take to SpelaionDB's `crates/spelaion-ssh`, and the other way round: the README's table
 maps their files to ours.
@@ -43,6 +48,8 @@ what was changed.
   handle **and every channel or stream opened on it** is dropped; a channel keeps its
   connection alive. A session channel the server refuses is `SessionRefused`, never a failure
   of the connection.
+- A knock waits for no answer and its failure is not an error; the connection after it says
+  what happened. Knocks go only from this machine to an address it connects to itself.
 - No message of `TransportError` holds a secret. Hops are counted from 1 in messages and from
   0 in fields.
 

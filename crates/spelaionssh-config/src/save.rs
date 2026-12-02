@@ -129,14 +129,14 @@ fn fresh_document(server: &ServerFile) -> Result<DocumentMut, String> {
 }
 
 /// Makes every table of `table` inline, except those named in `keep`, whose own tables are
-/// made inline.
+/// made inline; and every array of tables an inline array (`knock = [{ port = 7000 }]`).
 fn inline_below(table: &mut toml_edit::Table, keep: &[&str]) {
     let keys: Vec<String> = table.iter().map(|(key, _)| key.to_owned()).collect();
     for key in keys {
         let Some(item) = table.get_mut(&key) else {
             continue;
         };
-        if !item.is_table() {
+        if !item.is_table() && !item.is_array_of_tables() {
             continue;
         }
         if keep.contains(&key.as_str()) {

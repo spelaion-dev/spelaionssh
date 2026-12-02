@@ -60,6 +60,25 @@
       "format": "uint32",
       "minimum": 0
     },
+    "knock": {
+      "description": "Ports to knock before connecting, for every server below that does not say its own.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/KnockStep"
+      }
+    },
+    "knock_pause_ms": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint32",
+      "maximum": 10000,
+      "minimum": 0
+    },
     "name": {
       "description": "The folder's name shown to people. The directory's name when absent. Not inherited.",
       "type": [
@@ -164,6 +183,41 @@
         "key",
         "password",
         "keyboard-interactive"
+      ]
+    },
+    "KnockProtocol": {
+      "description": "How a port is knocked (ROUTE-7). In a file it is written `tcp` or `udp`.",
+      "type": "string",
+      "enum": [
+        "tcp",
+        "udp"
+      ]
+    },
+    "KnockStep": {
+      "description": "One port of `knock`: `{ port = 7000 }`, a TCP knock, or `{ port = 7001, protocol = \"udp\" }`.",
+      "type": "object",
+      "properties": {
+        "port": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 1
+        },
+        "protocol": {
+          "description": "`tcp` when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KnockProtocol"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "port"
       ]
     },
     "PasswordRef": {

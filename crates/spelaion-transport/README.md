@@ -15,6 +15,10 @@ Not from SpelaionDB, so not in the table below: nothing to take back there.
   it is dropped, and one the server refuses (`MaxSessions`) is `TransportError::SessionRefused`,
   also new. `ByteStream` can keep its connection alive (`route.rs`), and `Route` lends
   `connection.rs` its last session.
+- **`src/knock.rs`** (SSH-121): port knocking, `RouteSpec::knock` (a field SpelaionDB's
+  `TunnelSpec` does not have) and `knock`, called by `Route::connect_observed` through
+  `knock_first_hop` before the first hop is connected to. **`tests/knock.rs`**: the order and
+  pauses against local listeners, the routes refused, and testing/docker's knock host.
 - **`tests/connection.rs`**: the host keys of a direct connection (known, new and accepted,
   new and refused, changed, and the ways around a changed key), channels, `MaxSessions`, and
   closing or dropping a connection, checked on the server.

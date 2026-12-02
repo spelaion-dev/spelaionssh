@@ -7,8 +7,8 @@ use indexmap::IndexMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::AuthMethod;
 use crate::problem::{FileProblem, ProblemKind};
+use crate::{AuthMethod, KnockProtocol};
 
 /// The `schema_version` this version of SpelaionSSH reads and writes.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -86,6 +86,16 @@ pub struct ServerFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1))]
     pub connect_timeout: Option<u32>,
+    /// Ports to knock, in order, at the first address the route reaches (the server, or the
+    /// first hop of its network profile) before connecting to it. `[]` for none, whatever a
+    /// folder says. Not with a network profile that starts with a proxy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knock: Option<Vec<KnockStep>>,
+    /// Milliseconds to wait after each knock, the last included. 200 when absent; at most
+    /// 10000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(max = 10000))]
+    pub knock_pause_ms: Option<u32>,
     /// The terminal the session asks for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal: Option<TerminalSection>,
@@ -114,6 +124,8 @@ impl ServerFile {
             keepalive_interval: None,
             keepalive_count: None,
             connect_timeout: None,
+            knock: None,
+            knock_pause_ms: None,
             terminal: None,
             session: None,
         }
@@ -172,6 +184,12 @@ pub struct FolderFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1))]
     pub connect_timeout: Option<u32>,
+    /// Ports to knock before connecting, for every server below that does not say its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knock: Option<Vec<KnockStep>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(max = 10000))]
+    pub knock_pause_ms: Option<u32>,
     /// Merged field by field with the `[terminal]` of the folders below and the server's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal: Option<TerminalSection>,
@@ -197,6 +215,17 @@ pub enum Protocol {
     #[default]
     Ssh,
     Telnet,
+}
+
+/// One port of `knock`: `{ port = 7000 }`, a TCP knock, or `{ port = 7001, protocol = "udp" }`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct KnockStep {
+    #[schemars(range(min = 1))]
+    pub port: u16,
+    /// `tcp` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<KnockProtocol>,
 }
 
 /// `[terminal]`.

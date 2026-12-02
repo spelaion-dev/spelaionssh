@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use spelaionssh_config::{
     AuthMethod, Config, ConnectionId, ConnectionKey, FOLDER_SCHEMA_URL, Field, FolderListing,
-    PasswordRef, Protocol, SERVER_SCHEMA_URL, ServerFile, folder_schema, parse_folder,
-    parse_server, save_personal_server, server_schema,
+    KnockProtocol, KnockStep, PasswordRef, Protocol, SERVER_SCHEMA_URL, ServerFile, folder_schema,
+    parse_folder, parse_server, save_personal_server, server_schema,
 };
 
 fn crate_dir() -> PathBuf {
@@ -320,6 +320,44 @@ fn the_schema_refuses_what_the_reader_refuses() {
     for method in ["agent", "key", "password", "keyboard-interactive"] {
         assert!(auth.contains(&format!("\"{method}\"")), "{auth}");
     }
+}
+
+#[test]
+fn a_knock_sequence_is_written_inline_and_edited_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut server = ServerFile::new("h");
+    server.knock = Some(vec![
+        KnockStep {
+            port: 7000,
+            protocol: None,
+        },
+        KnockStep {
+            port: 7001,
+            protocol: Some(KnockProtocol::Udp),
+        },
+    ]);
+    server.knock_pause_ms = Some(300);
+    let id = ConnectionId::new("knocked");
+    let path = save_personal_server(dir.path(), &id, &server).unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(
+        text.contains(
+            "knock = [{ port = 7000 }, { port = 7001, protocol = \"udp\" }]
+"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("[[knock]]"), "{text}");
+    assert_eq!(parse_server(&path, &text).unwrap(), server);
+
+    // A changed pause is that one line.
+    server.knock_pause_ms = Some(500);
+    save_personal_server(dir.path(), &id, &server).unwrap();
+    let after = fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        after,
+        text.replace("knock_pause_ms = 300", "knock_pause_ms = 500")
+    );
 }
 
 #[test]

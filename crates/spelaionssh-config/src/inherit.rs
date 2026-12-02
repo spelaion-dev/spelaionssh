@@ -18,7 +18,7 @@ use indexmap::IndexMap;
 
 use crate::AuthMethod;
 use crate::model::{
-    FolderFile, PasswordRef, Protocol, ServerFile, SessionSection, TerminalSection,
+    FolderFile, KnockStep, PasswordRef, Protocol, ServerFile, SessionSection, TerminalSection,
 };
 
 /// One field of a server, as [`InheritedServer::origin`] names it. Written as in the file,
@@ -40,6 +40,8 @@ pub enum Field {
     KeepaliveInterval,
     KeepaliveCount,
     ConnectTimeout,
+    Knock,
+    KnockPauseMs,
     TerminalType,
     TerminalEncoding,
     SessionCommand,
@@ -67,6 +69,8 @@ impl Field {
             | Field::KeepaliveInterval
             | Field::KeepaliveCount
             | Field::ConnectTimeout
+            | Field::Knock
+            | Field::KnockPauseMs
             | Field::TerminalType
             | Field::TerminalEncoding
             | Field::SessionCommand
@@ -99,6 +103,8 @@ impl Field {
             | Field::KeepaliveInterval
             | Field::KeepaliveCount
             | Field::ConnectTimeout
+            | Field::Knock
+            | Field::KnockPauseMs
             | Field::TerminalType
             | Field::TerminalEncoding => false,
         }
@@ -123,6 +129,8 @@ impl fmt::Display for Field {
             Field::KeepaliveInterval => "keepalive_interval",
             Field::KeepaliveCount => "keepalive_count",
             Field::ConnectTimeout => "connect_timeout",
+            Field::Knock => "knock",
+            Field::KnockPauseMs => "knock_pause_ms",
             Field::TerminalType => "terminal.type",
             Field::TerminalEncoding => "terminal.encoding",
             Field::SessionCommand => "session.command",
@@ -200,6 +208,8 @@ struct Layer<'a> {
     keepalive_interval: Option<u32>,
     keepalive_count: Option<u32>,
     connect_timeout: Option<u32>,
+    knock: Option<&'a Vec<KnockStep>>,
+    knock_pause_ms: Option<u32>,
     terminal: Option<&'a TerminalSection>,
     session: Option<&'a SessionSection>,
 }
@@ -220,6 +230,8 @@ impl<'a> Layer<'a> {
             keepalive_interval: folder.keepalive_interval,
             keepalive_count: folder.keepalive_count,
             connect_timeout: folder.connect_timeout,
+            knock: folder.knock.as_ref(),
+            knock_pause_ms: folder.knock_pause_ms,
             terminal: folder.terminal.as_ref(),
             session: folder.session.as_ref(),
         }
@@ -240,6 +252,8 @@ impl<'a> Layer<'a> {
             keepalive_interval: server.keepalive_interval,
             keepalive_count: server.keepalive_count,
             connect_timeout: server.connect_timeout,
+            knock: server.knock.as_ref(),
+            knock_pause_ms: server.knock_pause_ms,
             terminal: server.terminal.as_ref(),
             session: server.session.as_ref(),
         }
@@ -340,6 +354,8 @@ pub(crate) fn inherit(
             Field::ConnectTimeout,
             layer.connect_timeout
         );
+        replace!(knock, Field::Knock, layer.knock.cloned());
+        replace!(knock_pause_ms, Field::KnockPauseMs, layer.knock_pause_ms);
 
         if let Some(terminal) = layer.terminal {
             let target = merged.terminal.get_or_insert_with(TerminalSection::default);

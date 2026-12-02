@@ -30,6 +30,9 @@ pub const SSH_TARGET: &str = "SPELAION_TEST_SSH_TARGET";
 pub const SSH_NOSFTP: &str = "SPELAION_TEST_SSH_NOSFTP";
 /// A Telnet server with a login prompt.
 pub const TELNET: &str = "SPELAION_TEST_TELNET";
+/// An SSH server (the target's key) whose port opens only after [`KNOCK_SEQUENCE`] is knocked
+/// at the same host, once per sequence.
+pub const SSH_KNOCK: &str = "SPELAION_TEST_SSH_KNOCK";
 /// SOCKS5, with [`PROXY_USER`] and [`PROXY_PASSWORD`].
 pub const SOCKS: &str = "SPELAION_TEST_SOCKS";
 /// HTTP `CONNECT`, with [`PROXY_USER`] and [`PROXY_PASSWORD`].
@@ -48,6 +51,9 @@ pub const SSH_PASSWORD: &str = "spelaion-test";
 pub const KEY_PASSPHRASE: &str = "spelaion-test";
 pub const PROXY_USER: &str = "proxyuser";
 pub const PROXY_PASSWORD: &str = "proxy-pass";
+
+/// The ports [`SSH_KNOCK`]'s host must be knocked at, in order: `true` for UDP.
+pub const KNOCK_SEQUENCE: [(u16, bool); 3] = [(24241, false), (24242, true), (24243, false)];
 
 /// Names and ports that only resolve inside the environment: from a hop, or on a proxy.
 pub mod inside {

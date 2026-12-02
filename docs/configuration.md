@@ -242,6 +242,32 @@ network profile and cluster, of `known_hosts` and of the environment types. Afte
 `git pull`, anything that differs from its snapshot is shown to you field by field, and is
 not used until you accept it. A repository cannot write this file.
 
+## Port knocking
+
+For a host whose firewall opens the SSH port only after a sequence of knocks on other ports,
+a server's file or a folder's lists them, in order. The app sends them itself, with no
+external program, then connects.
+
+```toml
+knock = [{ port = 7000 }, { port = 8000, protocol = "udp" }, { port = 9000 }]
+knock_pause_ms = 200
+```
+
+- A knock is TCP unless it says `protocol = "udp"`. The pause, in milliseconds, follows every
+  knock, the last too, so the host has time to open its port: 200 when absent, at most 10000.
+- The knocks go to the first address the route reaches: the server when it has no network
+  profile, else the first hop of its profile. A profile cannot hold the sequence itself: it is
+  SpelaionDB's file, and gets no new field.
+- **A route that starts with a proxy cannot knock**, and such a server is refused. Knocking
+  through the proxy would open the port to everyone behind that proxy, since they all reach
+  the host from its address; knocking around it would send packets from your own address,
+  bypassing the proxy you chose. Neither is what the person asked for.
+- A knock waits for no answer, and one that fails is not an error: the connection that follows
+  says what happened, naming the address that did not answer.
+- `knock` is a list: a server's own replaces a folder's whole, and `knock = []` knocks nothing
+  whatever a folder says. From a team folder, the sequence is one more field of the review of
+  its changes.
+
 ## Variables
 
 | Form | Value |
@@ -283,8 +309,8 @@ a program: from a team folder, only once you have trusted it.
 
 The nearest value wins: the server's own, then each `_folder.toml` going up to `servers/`.
 
-- A single value replaces: `user`, `port`, `env`, `tunnel`, `password`.
-- A list replaces whole: `auth`, `tags`.
+- A single value replaces: `user`, `port`, `env`, `tunnel`, `password`, `knock_pause_ms`.
+- A list replaces whole: `auth`, `tags`, `knock`.
 - A table merges field by field: `[terminal]`, `[session]`; `env` inside `[session]` merges
   variable by variable.
 - `host`, `name` and `description` are never inherited. A folder's own `name` and
