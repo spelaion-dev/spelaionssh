@@ -79,7 +79,7 @@ const suite = [
   latency('latency-during-flood-whole-batches', { 'background-flood': 1, 'slice-bytes': 0 }),
   // The flood crosses the channel and is dropped: what the channel alone costs the others.
   latency('latency-during-channel-only-flood', { 'background-flood': 1, sink: 'null' }),
-  ...[1000, 5000, 10000].map((scrollback) => ({ name: `sessions-scrollback-${scrollback}`, times: 1, timeout: 600, args: { scenario: 'sessions', sessions: 20, scrollback } })),
+  ...[1000, 2000, 5000, 10000].map((scrollback) => ({ name: `sessions-scrollback-${scrollback}`, times: 1, timeout: 600, args: { scenario: 'sessions', sessions: 20, scrollback } })),
   { name: 'webgl-max', times: 1, timeout: 120, args: { scenario: 'webgl-max', terminals: 20 } },
 ];
 const sshPort = Number(options['ssh-port'] ?? 2222);
@@ -120,8 +120,11 @@ function runScenario(entry, index) {
       const at = pair.indexOf('=');
       env[pair.slice(0, at)] = pair.slice(at + 1);
     }
-    // Injected keys travel through X11: under Wayland they would not reach the window.
-    if (process.platform === 'linux' && entry.args.scenario === 'latency' && entry.args['os-keys'] === '1' && env.DISPLAY && !env.GDK_BACKEND) {
+    // Injected keys travel through X11: under Wayland they would not reach the window. A
+    // Wayland session often exports GDK_BACKEND itself (Hyprland: "wayland,x11,*"), so only
+    // a value given with --env is kept.
+    const backendGiven = options.env.some((pair) => pair.startsWith('GDK_BACKEND='));
+    if (process.platform === 'linux' && entry.args.scenario === 'latency' && entry.args['os-keys'] === '1' && env.DISPLAY && !backendGiven) {
       env.GDK_BACKEND = 'x11';
     }
     const started = Date.now();
