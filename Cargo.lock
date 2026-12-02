@@ -3990,6 +3990,7 @@ dependencies = [
  "futures-util",
  "ring",
  "russh",
+ "serde",
  "spelaionssh-testing",
  "thiserror 2.0.21",
  "tokio",
