@@ -19,6 +19,12 @@ Not from SpelaionDB, so not in the table below: nothing to take back there.
   `TunnelSpec` does not have) and `knock`, called by `Route::connect_observed` through
   `knock_first_hop` before the first hop is connected to. **`tests/knock.rs`**: the order and
   pauses against local listeners, the routes refused, and testing/docker's knock host.
+- **`tests/agent.rs`** (SSH-16): with the agent the transport reaches (Unix: `$SSH_AUTH_SOCK`,
+  CI starts one; Windows: the OpenSSH agent or Pageant, by hand), seven refused keys put into
+  it before the right one: the named key alone is offered and logs in, from its `.pub` or
+  from the key file; a named key the agent lacks, or whose public key cannot be read, offers
+  nothing and says so; with no key named the agent's keys are offered. The test adds and
+  removes its keys through the agent protocol.
 - **`tests/auth.rs`** (SSH-15): every key format against testing/docker's target (OpenSSH
   Ed25519, RSA, ECDSA and encrypted; PKCS#1 encrypted, SEC1, PKCS#8 encrypted and not; PuTTY v2
   and v3), a wrong passphrase asked three times, a wrong password stored or asked, nobody to
@@ -147,6 +153,16 @@ numbers (`SDB-n`) are kept as they are.
   - **`TransportError::Auth`'s `tried` names each key file** (`key <path>`), or says that none
     of the default ones exists, where it said `key`: a rejection says which key was refused.
   - Three wrong passphrases say `wrong passphrase for <file> (asked 3 times)`.
+  - SSH-16, agents: **a named key whose public key cannot be read offers no agent key**,
+    where it offered every key the agent held (the filter was `None`, so nothing was
+    filtered): that spent the server's `MaxAuthTries` on keys it refuses, which is what
+    naming a key prevents (AUTH-2). The public key is now also read from an OpenSSH key's own
+    public part, which is stored unencrypted, so a key with a passphrase and no `.pub` is still
+    told apart without asking.
+  - **`tried` says what each agent did**: `agent (ssh-agent: SSH_AUTH_SOCK is not set)`,
+    `agent (OpenSSH agent: none of its 3 keys is <file>; Pageant: not running)`,
+    `agent (Pageant: 2 keys refused)`…, where it said `agent`. An agent that cannot list its
+    keys says so instead of being skipped in silence.
 - **`src/secret.rs`**: a test that `Secret` does not implement `Serialize` (serde is a
   dev-dependency for it only).
 - **`tests/fixtures/ppk/.gitattributes`** keeps the `.ppk` files byte for byte: two of them
