@@ -12,7 +12,7 @@ To change a decision the old ADR is not edited: a new one is written that supers
 the old one is marked **Superseded by ADR-XXX**. An agent may write an ADR; the owner accepts
 it by approving its pull request (ADR-016).
 
-All sixteen were accepted by the owner on 2026-12-01.
+ADR-001 to ADR-016 were accepted by the owner on 2026-12-01.
 
 | ADR | Decision | Status |
 |---|---|---|
@@ -32,3 +32,4 @@ All sixteen were accepted by the owner on 2026-12-01.
 | [014](0014-team-folders.md) | Team folders: trust pinned to content, shared host keys, onboarding, `spelaionssh check` | Accepted |
 | [015](0015-containers-and-pods.md) | Containers and pods are sessions, reached with `docker`, `podman` and `kubectl`; a local shell too | Accepted, conditional (SSH-91) |
 | [016](0016-license-repository-and-process.md) | Apache-2.0, public repository, CI as the reviewer, owner's approval for security files and ADRs, Plane | Accepted |
+| [017](0017-configuration-schema.md) | The schema of the configuration files, in the folders SpelaionDB already uses: `servers/`, shared network profiles, the brand's personal folder (amends ADR-006 and ADR-008) | Proposed |

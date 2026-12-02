@@ -46,15 +46,16 @@ Several agents build these crates at the same time; this is what lets their work
 ## Configuration → core
 
 In code: `spelaionssh_config::{ConnectionKey, ConnectionId, FolderRoot, ResolvedConnection,
-ResolvedEndpoint, ResolvedRoute, ResolvedHop, ResolvedProxy, SecretRef, ResolveError,
-FieldChange, Tone, AgentAccess}`.
+ResolvedEndpoint, ResolvedRoute, ResolvedHop, ResolvedProxy, SecretRef, Environment, Tone,
+TerminalOptions, SessionOptions, NetworkOptions, AgentAccess, ResolveError, FieldChange}`.
+The files they are resolved from are in `configuration.md` (ADR-017).
 
-To arrive, with the schema (SSH-6) and its first items (SSH-13, SSH-39, SSH-82):
+To arrive, with the first items of the configuration (SSH-13, SSH-39, SSH-82):
 
 ```rust
 impl Config {
-    /// The personal directory and the open team folders. A broken file is a problem to
-    /// show, not a failure to load the rest.
+    /// The personal folder and the open team folders. A broken file is a problem to show,
+    /// not a failure to load the rest.
     pub fn load(personal: &Path, folders: &[FolderRoot]) -> Config;
     /// Everything the tree shows, trusted or not. No variable replaced, no secret named.
     pub fn list(&self) -> Vec<ConnectionSummary>;
@@ -74,6 +75,14 @@ Rules:
   written in full (ADR-006). The core asks the configuration nothing else to open it.
 - For SSH the server is the `ResolvedEndpoint`, not a hop of `ResolvedRoute`: the route is
   only how to get near it.
+- **What asks first is `ResolvedConnection::guarded`**, never the tone: the core and the
+  window ask it before a session joins an input group, before a paste of several lines and
+  before agents get access (ADR-017).
+- **Agent access comes from the person's own file**, never from a server's: the
+  configuration reads `ssh/agents.toml` and nothing in a team folder can change the answer.
+- **Shared files keep SpelaionDB's format.** The configuration never writes a field of its
+  own to a network profile, `user.toml`, `known_hosts` or the environment types, and keeps
+  what it does not read when it edits one.
 - `ResolveError` is never a failure of the program. Each variant is something the person
   does first; the window turns `NeedsReview` and `MissingVariables` into their dialogs
   (ADR-014) and then asks again.
@@ -236,7 +245,7 @@ Rules:
 
 | What | Where it is decided |
 |---|---|
-| The terminal's and the session's options in `ResolvedConnection` | SSH-6 (the schema) |
+| The schema of forwards, of a saved container and of clusters | SSH-67, SSH-96, SSH-102 |
 | What the core does when a server refuses one more channel | SSH-111 |
 | The 45 ms a channel's first output takes through a hop | SSH-110 |
 | Typing latency of other sessions while one floods | SSH-112 |

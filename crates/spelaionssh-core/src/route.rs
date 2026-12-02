@@ -8,10 +8,14 @@
 //! Secrets cross here as values: the configuration gives a reference, the core reads it, and
 //! only then is there a [`Secret`] to put in a [`HopSpec`].
 
+use std::time::Duration;
+
 use spelaion_transport::{
     AuthMethod, ConnectOptions, HopSpec, ProxyKind, ProxySpec, RouteSpec, Secret, Target,
 };
-use spelaionssh_config::{ResolvedConnection, ResolvedEndpoint, ResolvedHop, ResolvedProxy};
+use spelaionssh_config::{
+    NetworkOptions, ResolvedConnection, ResolvedEndpoint, ResolvedHop, ResolvedProxy,
+};
 
 pub fn auth_method(method: spelaionssh_config::AuthMethod) -> AuthMethod {
     match method {
@@ -53,6 +57,17 @@ pub fn proxy_spec(proxy: &ResolvedProxy, password: Option<Secret>) -> ProxySpec 
     }
 }
 
+/// The configuration counts in seconds; the transport takes durations.
+pub fn connect_options(network: NetworkOptions) -> ConnectOptions {
+    ConnectOptions {
+        keepalive_interval: network
+            .keepalive_interval
+            .map(|seconds| Duration::from_secs(seconds.into())),
+        keepalive_count: network.keepalive_count,
+        connect_timeout: Duration::from_secs(network.connect_timeout.into()),
+    }
+}
+
 /// The secrets of a connection's route, read by the core from the configuration's
 /// references, in the route's own order.
 #[derive(Debug, Clone, Default)]
@@ -77,11 +92,7 @@ pub enum Plan {
 /// Telnet the route holds only the jump servers and the server is the stream's target.
 ///
 /// A missing entry in `secrets.hops` is a hop with no password read.
-pub fn plan(
-    connection: &ResolvedConnection,
-    secrets: RouteSecrets,
-    options: ConnectOptions,
-) -> Plan {
+pub fn plan(connection: &ResolvedConnection, secrets: RouteSecrets) -> Plan {
     let mut passwords = secrets.hops.into_iter();
     let mut hops: Vec<HopSpec> = connection
         .route
@@ -94,6 +105,7 @@ pub fn plan(
         .proxy
         .as_ref()
         .map(|proxy| proxy_spec(proxy, secrets.proxy));
+    let options = connect_options(connection.network);
 
     match &connection.endpoint {
         ResolvedEndpoint::Ssh { server } => {
@@ -106,11 +118,7 @@ pub fn plan(
                 },
             }
         }
-        ResolvedEndpoint::Telnet {
-            host,
-            port,
-            encoding: _,
-        } => Plan::Stream {
+        ResolvedEndpoint::Telnet { host, port } => Plan::Stream {
             route: RouteSpec {
                 proxy,
                 hops,
@@ -127,7 +135,8 @@ pub fn plan(
 #[cfg(test)]
 mod tests {
     use spelaionssh_config::{
-        AgentAccess, ConnectionId, ConnectionKey, ResolvedRoute, SecretRef, Tone,
+        AgentAccess, ConnectionId, ConnectionKey, ResolvedRoute, SecretRef, SessionOptions,
+        TerminalOptions,
     };
 
     use super::*;
@@ -143,7 +152,7 @@ mod tests {
             ],
             identity_file: None,
             password: Some(SecretRef::Keychain {
-                entry: format!("~/{host}/password"),
+                entry: format!("ssh~/{host}/password"),
             }),
             command: None,
         }
@@ -164,7 +173,14 @@ mod tests {
                 }),
                 hops: vec![hop("bastion1"), hop("bastion2")],
             },
-            tone: Tone::Red,
+            environment: None,
+            terminal: TerminalOptions::default(),
+            session: SessionOptions::default(),
+            network: NetworkOptions {
+                keepalive_interval: None,
+                keepalive_count: 5,
+                connect_timeout: 20,
+            },
             agent_access: AgentAccess::default(),
         }
     }
@@ -184,7 +200,6 @@ mod tests {
                 server: hop("web-1"),
             }),
             secrets(),
-            ConnectOptions::default(),
         );
         let Plan::Connection { route } = plan else {
             panic!("an SSH connection asks for a connection");
@@ -216,10 +231,8 @@ mod tests {
             &connection(ResolvedEndpoint::Telnet {
                 host: "switch-7".into(),
                 port: 23,
-                encoding: "utf-8".into(),
             }),
             secrets(),
-            ConnectOptions::default(),
         );
         let Plan::Stream { route, target } = plan else {
             panic!("a Telnet connection asks for a stream");
@@ -242,7 +255,6 @@ mod tests {
                 server: hop("web-1"),
             }),
             RouteSecrets::default(),
-            ConnectOptions::default(),
         );
         let Plan::Connection { route } = plan else {
             panic!("an SSH connection asks for a connection");
@@ -254,6 +266,32 @@ mod tests {
                 .expect("the route has a proxy")
                 .password
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn the_connection_s_own_network_options_reach_the_transport() {
+        let plan = plan(
+            &connection(ResolvedEndpoint::Ssh {
+                server: hop("web-1"),
+            }),
+            RouteSecrets::default(),
+        );
+        let Plan::Connection { route } = plan else {
+            panic!("an SSH connection asks for a connection");
+        };
+        assert_eq!(
+            route.options,
+            ConnectOptions {
+                keepalive_interval: None,
+                keepalive_count: 5,
+                connect_timeout: Duration::from_secs(20),
+            }
+        );
+        // The defaults are the same on both sides.
+        assert_eq!(
+            connect_options(NetworkOptions::default()),
+            ConnectOptions::default()
         );
     }
 }

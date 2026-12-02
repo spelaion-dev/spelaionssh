@@ -6,8 +6,8 @@
 //!
 //! Only the crate's contract with the core (`docs/contracts.md`): what identifies a connection
 //! ([`ConnectionKey`]), what resolving one gives ([`ResolvedConnection`]) and how it can be
-//! refused ([`ResolveError`]). The files' schema, and so the loading and the resolving, arrive
-//! with ADR-008's schema.
+//! refused ([`ResolveError`]). The files are described in `docs/configuration.md` and decided
+//! in ADR-017; reading and resolving them arrive with their own items.
 //!
 //! # Rules this crate guarantees
 //!
@@ -24,8 +24,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// A connection's id inside its layer: its path there without the extension, with `/` between
-/// folders (`prod/web-1`). It never holds the team folder.
+/// A connection's id inside its layer: its path under `servers/` without the extension, with
+/// `/` between folders (`prod/web-1`). It never holds the team folder.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ConnectionId(String);
@@ -99,7 +99,8 @@ impl fmt::Display for ConnectionKey {
     }
 }
 
-/// The fixed palette that tells environments apart. Red is production.
+/// The fixed palette of an environment type's badge. Only a color: what asks first is
+/// [`Environment::guarded`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Tone {
@@ -109,6 +110,69 @@ pub enum Tone {
     Blue,
     Amber,
     Red,
+}
+
+/// A connection's environment type, from the shared `connection-types.toml` (ADR-017).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Environment {
+    /// The type's id in the file: `dev`, `test`, `prod` or the team's own.
+    pub id: String,
+    /// The name shown to the person.
+    pub name: String,
+    pub tone: Tone,
+    /// The type asks before running or changing data. Here it asks before the session joins
+    /// an input group, before a paste of several lines, and twice before agents get access.
+    pub guarded: bool,
+}
+
+/// The terminal a session asks the server for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalOptions {
+    /// The terminal type announced to the server (`TERM`).
+    pub term_type: String,
+    /// The name of the character encoding of what the server sends.
+    pub encoding: String,
+}
+
+impl Default for TerminalOptions {
+    fn default() -> Self {
+        Self {
+            term_type: "xterm-256color".into(),
+            encoding: "utf-8".into(),
+        }
+    }
+}
+
+/// What a session starts with. Everything is off or empty unless the files say otherwise.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SessionOptions {
+    /// A command to run instead of the shell.
+    pub command: Option<String>,
+    /// Environment variables to ask the server to set, in the files' order.
+    pub env: Vec<(String, String)>,
+    pub agent_forwarding: bool,
+    pub x11: bool,
+}
+
+/// How the connection behaves on the network, in seconds, for a server with no network
+/// profile; a profile's own values apply to its hops.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NetworkOptions {
+    /// `None` sends no keep-alive.
+    pub keepalive_interval: Option<u32>,
+    /// Unanswered keep-alives before the connection is closed as down. 0 never gives up.
+    pub keepalive_count: u32,
+    pub connect_timeout: u32,
+}
+
+impl Default for NetworkOptions {
+    fn default() -> Self {
+        Self {
+            keepalive_interval: Some(15),
+            keepalive_count: 3,
+            connect_timeout: 15,
+        }
+    }
 }
 
 /// What an agent may do on a connection (ADR-011). Everything is off unless the personal
@@ -198,18 +262,12 @@ pub enum ResolvedEndpoint {
     /// An SSH server: the login there is one more hop for the transport, the last.
     Ssh { server: ResolvedHop },
     /// A Telnet server: a byte stream to it from the last jump server.
-    Telnet {
-        host: String,
-        port: u16,
-        /// The name of the character encoding, `utf-8` by default.
-        encoding: String,
-    },
+    Telnet { host: String, port: u16 },
 }
 
-/// A connection ready to open: what the core gets for a [`ConnectionKey`].
-///
-/// The schema (ADR-008) adds the terminal's options and the session's options here; what is
-/// below is what the crates already agree on.
+/// A connection ready to open: what the core gets for a [`ConnectionKey`]. Every field of
+/// the files' schema (ADR-017) that matters to a session is here, inherited and with its
+/// variables replaced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedConnection {
     pub key: ConnectionKey,
@@ -217,8 +275,22 @@ pub struct ResolvedConnection {
     pub name: String,
     pub endpoint: ResolvedEndpoint,
     pub route: ResolvedRoute,
-    pub tone: Tone,
+    /// `None` when the files name no environment type.
+    pub environment: Option<Environment>,
+    pub terminal: TerminalOptions,
+    pub session: SessionOptions,
+    pub network: NetworkOptions,
+    /// From the person's own `ssh/agents.toml`, never from a server's file.
     pub agent_access: AgentAccess,
+}
+
+impl ResolvedConnection {
+    /// Whether the connection's environment type asks first (ADR-017).
+    pub fn guarded(&self) -> bool {
+        self.environment
+            .as_ref()
+            .is_some_and(|environment| environment.guarded)
+    }
 }
 
 /// One field of a team folder's item that is not as it was when the folder was trusted
@@ -295,6 +367,34 @@ mod tests {
             ..AgentAccess::default()
         };
         assert!(read_only.any());
+    }
+
+    #[test]
+    fn only_a_guarded_environment_asks_first() {
+        let environment = |guarded| Environment {
+            id: "prod".into(),
+            name: "Production".into(),
+            tone: Tone::Red,
+            guarded,
+        };
+        let connection = |environment| ResolvedConnection {
+            key: ConnectionKey::personal(ConnectionId::new("web-1")),
+            name: "Web 1".into(),
+            endpoint: ResolvedEndpoint::Telnet {
+                host: "10.0.0.1".into(),
+                port: 23,
+            },
+            route: ResolvedRoute::default(),
+            environment,
+            terminal: TerminalOptions::default(),
+            session: SessionOptions::default(),
+            network: NetworkOptions::default(),
+            agent_access: AgentAccess::default(),
+        };
+        assert!(connection(Some(environment(true))).guarded());
+        // A red badge alone asks nothing: the tone is only a color.
+        assert!(!connection(Some(environment(false))).guarded());
+        assert!(!connection(None).guarded());
     }
 
     #[test]

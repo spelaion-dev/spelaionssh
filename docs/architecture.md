@@ -134,8 +134,8 @@ can hold a connection open without a terminal.
 | State | Owner |
 |---|---|
 | A team's connections, folders, routes, host keys | TOML files and `known_hosts` in the team's git repository |
-| Personal connections, per-person variables (`user.toml`) | The user's own directory |
-| Trust and the snapshots of each team folder | The user's own directory; a repository cannot write them |
+| Personal servers, per-person variables (`user.toml`), personal network profiles | The brand's personal folder, shared with SpelaionDB (ADR-017) |
+| Trust and the snapshots of each team folder, agent access | `ssh/` in the personal folder; a repository cannot write them |
 | Secrets | The system's keychain or the team's secret manager, by reference; never a repository |
 | Accepted host keys | The app's own `known_hosts`, beside the user's and the team folder's |
 | Live sessions, transfers, forwards, input groups | Actors in `spelaionssh-core` |
