@@ -57,8 +57,10 @@ into several of them, and move files between their machines and the servers.
   authentication method, a route (ROUTE) and terminal options.
 - **CONN-2** Connections live in a tree of folders. A folder sets defaults (user, key, route,
   terminal options, tone) that its connections and subfolders inherit and can override.
-- **CONN-3** A connection or folder has a tone from a fixed palette (neutral, green, blue,
-  amber, red); red means production and is written as text wherever it shows.
+- **CONN-3** A connection or folder has an environment type (development, test, production
+  or the team's own), shared with SpelaionDB, shown as a badge with its name and a tone from a
+  fixed palette. A type that asks before running things, as production does, is guarded: the
+  app asks first where the requirements below say so.
 - **CONN-4** Find a connection by typing part of its name, host or folder; open it with Enter.
 - **CONN-5** Quick connect: `user@host:port`, `ssh://…` or `telnet://…` opens a session
   without saving a connection; it can be saved afterwards.
@@ -190,8 +192,8 @@ into several of them, and move files between their machines and the servers.
   commands is a convenience and is described as one, not as a security barrier.
 - **MCP-7** Output is bounded (size and time) and returned as data from the server, marked as
   such, never as instructions.
-- **MCP-8** A production connection (red tone) needs a second, explicit confirmation to enable
-  agent access.
+- **MCP-8** A connection of a guarded environment type (production) needs a second, explicit
+  confirmation to enable agent access.
 
 ### Teams (TEAM)
 - **TEAM-1** A team keeps its connections, folders, network profiles and host keys in a
