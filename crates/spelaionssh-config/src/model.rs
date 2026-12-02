@@ -17,6 +17,13 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// app creates (editors with TOML support use it).
 pub const SERVER_SCHEMA_URL: &str = "https://spelaion.dev/schema/ssh/server.schema.json";
 
+/// The address of a folder file's JSON Schema (`_folder.toml`).
+pub const FOLDER_SCHEMA_URL: &str = "https://spelaion.dev/schema/ssh/folder.schema.json";
+
+/// The name of a folder file: in a directory of `servers/`, the defaults of every server in it
+/// and below.
+pub const FOLDER_FILE: &str = "_folder.toml";
+
 /// A SpelaionSSH server: one file under `servers/`, its id its path there.
 ///
 /// A server's file has no field for agent access: that is only the person's
@@ -109,6 +116,77 @@ impl ServerFile {
             connect_timeout: None,
             terminal: None,
             session: None,
+        }
+    }
+}
+
+/// `_folder.toml`: in a directory of `servers/`, the defaults of every server in it and below
+/// (ADR-017). Any field of a server but `host`; its `name` and `description` are the folder's
+/// own, and never a server's.
+///
+/// What a server inherits from it is [`crate::Config::inherited`]'s. Like a server's file, it
+/// has no field for agent access and holds no secret.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(title = "SpelaionSSH folder")]
+pub struct FolderFile {
+    /// The version of this file's format. A file of a newer version is refused, never
+    /// rewritten.
+    #[schemars(range(min = 1, max = 1))]
+    pub schema_version: u32,
+    /// The folder's name shown to people. The directory's name when absent. Not inherited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// For people: about the folder. Not inherited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// For every server below that does not list its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<Protocol>,
+    /// An environment type of `connection-types.toml`: `dev`, `test`, `prod` or the team's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// The user to log in as, usually `${user.name}`. Not applied to a Telnet server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    /// The ways to authenticate, tried in order. Not applied to a Telnet server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<Vec<AuthMethod>>,
+    /// A private key, outside any repository. Not applied to a Telnet server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity_file: Option<String>,
+    /// Where the password is, never the password. Not applied to a Telnet server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<PasswordRef>,
+    /// The name of a network profile of `tunnels/`; `""` for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tunnel: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keepalive_interval: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keepalive_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1))]
+    pub connect_timeout: Option<u32>,
+    /// Merged field by field with the `[terminal]` of the folders below and the server's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<TerminalSection>,
+    /// Merged field by field, and `env` variable by variable, with the `[session]` of the
+    /// folders below and the server's. Not applied to a Telnet server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionSection>,
+}
+
+impl FolderFile {
+    /// A folder file that says nothing yet.
+    pub fn new() -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            ..Self::default()
         }
     }
 }
@@ -206,6 +284,34 @@ impl TryFrom<toml::Value> for PasswordRef {
 /// The `schema_version` is read first: a newer one is [`ProblemKind::NewerVersion`] whatever
 /// else the file holds, since a newer format may have fields this version does not know.
 pub fn parse_server(file: &Path, text: &str) -> Result<ServerFile, FileProblem> {
+    check_version(file, text)?;
+    toml::from_str(text).map_err(|error| FileProblem::from_toml(file, text, &error))
+}
+
+/// Reads a folder file's text (`_folder.toml`), as [`parse_server`] reads a server's. A `host`
+/// in it is refused: a folder gives defaults, and a server's address is its own.
+pub fn parse_folder(file: &Path, text: &str) -> Result<FolderFile, FileProblem> {
+    #[derive(Deserialize)]
+    struct Host {
+        host: Option<toml::Spanned<toml::Value>>,
+    }
+    check_version(file, text)?;
+    // Before the whole file, so the refusal says why rather than "unknown field".
+    if let Ok(Host { host: Some(host) }) = toml::from_str::<Host>(text) {
+        return Err(FileProblem::at(
+            file,
+            text,
+            Some(host.span()),
+            ProblemKind::Invalid,
+            "a folder has no `host`: each server says its own",
+        ));
+    }
+    toml::from_str(text).map_err(|error| FileProblem::from_toml(file, text, &error))
+}
+
+/// The `schema_version` is read first: a newer one is [`ProblemKind::NewerVersion`] whatever
+/// else the file holds, since a newer format may have fields this version does not know.
+fn check_version(file: &Path, text: &str) -> Result<(), FileProblem> {
     #[derive(Deserialize)]
     struct Version {
         schema_version: Option<toml::Spanned<toml::Value>>,
@@ -244,7 +350,7 @@ pub fn parse_server(file: &Path, text: &str) -> Result<ServerFile, FileProblem> 
             ));
         }
     }
-    toml::from_str(text).map_err(|error| FileProblem::from_toml(file, text, &error))
+    Ok(())
 }
 
 #[cfg(test)]

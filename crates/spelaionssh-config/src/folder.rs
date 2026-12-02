@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::ConnectionId;
+use crate::model::FOLDER_FILE;
 use crate::problem::{FileProblem, ProblemKind};
 
 /// The environment variable that puts the personal folder somewhere else. SpelaionDB reads
@@ -126,25 +127,54 @@ pub(crate) struct FoundServer {
     pub text: Result<String, FileProblem>,
 }
 
-/// What `servers/` holds: every `*.toml` whose name does not start with `_`, in any folder
-/// below it (hidden folders, starting with `.`, aside), sorted by id; and the problems of
-/// what could not be read. A layer with no `servers/` has none.
-pub(crate) fn find_servers(servers: &Path) -> (Vec<FoundServer>, Vec<FileProblem>) {
-    let mut found = Vec::new();
-    let mut problems = Vec::new();
-    if fs::symlink_metadata(servers).is_err() {
-        return (found, problems);
-    }
-    walk(servers, "", &mut found, &mut problems);
-    found.sort_by(|a, b| a.id.cmp(&b.id));
-    (found, problems)
+/// A folder file found under `servers/`, read or not.
+pub(crate) struct FoundFolder {
+    /// Its directory under `servers/`, with `/` between folders: `""` for `servers/` itself,
+    /// `prod/eu` for `servers/prod/eu/_folder.toml`.
+    pub path: String,
+    pub file: PathBuf,
+    pub text: Result<String, FileProblem>,
 }
 
-fn walk(dir: &Path, prefix: &str, found: &mut Vec<FoundServer>, problems: &mut Vec<FileProblem>) {
+/// What `servers/` holds.
+#[derive(Default)]
+pub(crate) struct Found {
+    /// Every `*.toml` whose name does not start with `_`, in any folder below it (hidden
+    /// folders, starting with `.`, aside), sorted by id.
+    pub servers: Vec<FoundServer>,
+    /// Every `_folder.toml` in it and below, sorted by path.
+    pub folders: Vec<FoundFolder>,
+    /// What could not be read.
+    pub problems: Vec<FileProblem>,
+}
+
+/// What `servers/` holds. A layer with no `servers/` has nothing.
+pub(crate) fn find_servers(servers: &Path) -> Found {
+    let mut found = Found::default();
+    if fs::symlink_metadata(servers).is_err() {
+        return found;
+    }
+    walk(servers, "", &mut found);
+    found.servers.sort_by(|a, b| a.id.cmp(&b.id));
+    found.folders.sort_by(|a, b| a.path.cmp(&b.path));
+    found
+}
+
+fn read(path: &Path) -> Result<String, FileProblem> {
+    fs::read_to_string(path).map_err(|error| {
+        FileProblem::new(
+            path,
+            ProblemKind::Unreadable,
+            format!("it could not be read: {error}"),
+        )
+    })
+}
+
+fn walk(dir: &Path, prefix: &str, found: &mut Found) {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) => {
-            problems.push(FileProblem::new(
+            found.problems.push(FileProblem::new(
                 dir,
                 ProblemKind::Unreadable,
                 format!("the folder could not be read: {error}"),
@@ -156,7 +186,7 @@ fn walk(dir: &Path, prefix: &str, found: &mut Vec<FoundServer>, problems: &mut V
         let entry = match entry {
             Ok(entry) => entry,
             Err(error) => {
-                problems.push(FileProblem::new(
+                found.problems.push(FileProblem::new(
                     dir,
                     ProblemKind::Unreadable,
                     format!("the folder could not be read: {error}"),
@@ -166,7 +196,7 @@ fn walk(dir: &Path, prefix: &str, found: &mut Vec<FoundServer>, problems: &mut V
         };
         let path = entry.path();
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-            problems.push(FileProblem::new(
+            found.problems.push(FileProblem::new(
                 &path,
                 ProblemKind::Unreadable,
                 "its name is not valid text",
@@ -182,8 +212,16 @@ fn walk(dir: &Path, prefix: &str, found: &mut Vec<FoundServer>, problems: &mut V
             || (file_type.is_symlink() && fs::metadata(&path).is_ok_and(|m| m.is_file()));
         if is_dir {
             if !name.starts_with('.') {
-                walk(&path, &format!("{prefix}{name}/"), found, problems);
+                walk(&path, &format!("{prefix}{name}/"), found);
             }
+            continue;
+        }
+        if is_file && name == FOLDER_FILE {
+            found.folders.push(FoundFolder {
+                path: prefix.trim_end_matches('/').to_owned(),
+                text: read(&path),
+                file: path,
+            });
             continue;
         }
         let Some(stem) = name.strip_suffix(".toml") else {
@@ -194,24 +232,17 @@ fn walk(dir: &Path, prefix: &str, found: &mut Vec<FoundServer>, problems: &mut V
         }
         let id = format!("{prefix}{stem}");
         if let Some(reason) = invalid_id_reason(&id) {
-            problems.push(FileProblem::new(
+            found.problems.push(FileProblem::new(
                 &path,
                 ProblemKind::Invalid,
                 format!("`{id}` cannot be a server's id: {reason}"),
             ));
             continue;
         }
-        let text = fs::read_to_string(&path).map_err(|error| {
-            FileProblem::new(
-                &path,
-                ProblemKind::Unreadable,
-                format!("it could not be read: {error}"),
-            )
-        });
-        found.push(FoundServer {
+        found.servers.push(FoundServer {
             id: ConnectionId::new(id),
+            text: read(&path),
             file: path,
-            text,
         });
     }
 }

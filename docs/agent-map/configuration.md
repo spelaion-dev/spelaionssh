@@ -11,15 +11,22 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   is a `PasswordRef`, its reference kept as text and never interpreted here yet.
 - `folder.rs`: the personal folder (`SPELAION_USER_DIR`, else SpelaionDB's own default, read
   the same way as its `load.rs`), ids and the walk of `servers/`.
-- `config.rs`: `Config::load`, `list`, `problems`, `server` and `resolve`. `resolve` handles
-  a personal server on its own; a team folder's is always `Untrusted`, and whatever needs a
-  later item (a `$`, a `tunnel`, an `env`, a `password`) is `Invalid`, saying what.
+- `config.rs`: `Config::load`, `list`, `folders`, `problems`, `server`, `inherited` and
+  `resolve`. `resolve` handles a personal server with its folders' defaults; a team folder's
+  is always `Untrusted`, and whatever needs a later item (a `$`, a `tunnel`, an `env`, a
+  `password`) is `Invalid`, saying what and naming the folder file when the value is
+  inherited.
+- `inherit.rs` (SSH-32): `FolderFile` (`_folder.toml`, in `model.rs`) applied to a server:
+  `InheritedServer` is the merged `ServerFile` plus the file of each `Field`. A folder file
+  that does not load holds back every server below it (`Invalid`), never skipped: a lost
+  `env = "prod"` would make a guarded server look like any other. A folder's SSH-only
+  defaults (`Field::ssh_only`) do not reach a Telnet server.
 - `save.rs`: `save_personal_server`, which merges the new values into the file's
   `toml_edit` document, so only the changed lines change; `atomic.rs` writes it.
-- `schema/server.schema.json`, kept equal to the types by a test
-  (`SPELAIONSSH_WRITE_SCHEMA=1 cargo test -p spelaionssh-config` rewrites it).
+- `schema/server.schema.json` and `schema/folder.schema.json`, kept equal to the types by a
+  test (`SPELAIONSSH_WRITE_SCHEMA=1 cargo test -p spelaionssh-config` rewrites them).
 
-Still to come: SSH-32 (folders and inheritance), SSH-33 (network profiles), SSH-34 and SSH-83
+Still to come: SSH-33 (network profiles), SSH-34 and SSH-83
 (secret references), SSH-39 (team folders and trust), SSH-60 (`ssh/agents.toml`), SSH-82
 (variables), SSH-87 (`check`) and SSH-116 (environment types).
 

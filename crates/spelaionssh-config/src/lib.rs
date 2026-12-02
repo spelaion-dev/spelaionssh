@@ -10,11 +10,13 @@
 //! in ADR-017.
 //!
 //! The server file ([`ServerFile`]), read from and written to `servers/` of the personal
-//! folder ([`personal_folder`]); [`Config::load`], [`Config::list`] and [`Config::resolve`]
-//! for a personal server on its own; [`save_personal_server`]; and the file's JSON Schema
-//! ([`server_schema`]). Folder files, variables, network profiles, environment types, secret
-//! references, agent access and team folders' trust arrive with their own items: until then
-//! `resolve` refuses what needs them, saying what.
+//! folder ([`personal_folder`]); folder files ([`FolderFile`], `_folder.toml`), whose defaults
+//! a server inherits ([`Config::inherited`], which also says which file each value came
+//! from); [`Config::load`], [`Config::list`], [`Config::folders`] and [`Config::resolve`] for a
+//! personal server with its folders' defaults; [`save_personal_server`]; and the files' JSON
+//! Schemas ([`server_schema`], [`folder_schema`]). Variables, network profiles, environment
+//! types, secret references, agent access and team folders' trust arrive with their own
+//! items: until then `resolve` refuses what needs them, saying what.
 //!
 //! # Rules this crate guarantees
 //!
@@ -34,23 +36,27 @@ use serde::{Deserialize, Serialize};
 mod atomic;
 mod config;
 mod folder;
+mod inherit;
 mod model;
 mod problem;
 mod save;
 mod schema;
 
-pub use config::{Config, ConnectionSummary, Listing, ServerOverview};
+pub use config::{
+    Config, ConnectionSummary, FolderListing, FolderSummary, Listing, ServerOverview,
+};
 pub use folder::{
     SERVERS_DIR, TEAM_DIR, USER_DIR_VARIABLE, default_personal_folder, invalid_id_reason,
     personal_folder,
 };
+pub use inherit::{Field, InheritedServer};
 pub use model::{
-    PasswordRef, Protocol, SCHEMA_VERSION, SERVER_SCHEMA_URL, ServerFile, SessionSection,
-    TerminalSection, parse_server,
+    FOLDER_FILE, FOLDER_SCHEMA_URL, FolderFile, PasswordRef, Protocol, SCHEMA_VERSION,
+    SERVER_SCHEMA_URL, ServerFile, SessionSection, TerminalSection, parse_folder, parse_server,
 };
 pub use problem::{FileProblem, ProblemKind};
 pub use save::{SaveError, save_personal_server};
-pub use schema::server_schema;
+pub use schema::{folder_schema, server_schema};
 
 /// A connection's id inside its layer: its path under `servers/` without the extension, with
 /// `/` between folders (`prod/web-1`). It never holds the team folder.
