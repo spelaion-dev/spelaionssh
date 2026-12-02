@@ -229,6 +229,10 @@ Rules:
 
 ## Store and MCP
 
+In code: `spelaionssh_store::{Store, StoreError, ConnectionRef, RecentConnection,
+SCHEMA_VERSION, FILE_NAME}`. The workspace to restore (SSH-46) and the audit (SSH-60) add
+their functions there.
+
 - `spelaionssh-store` offers typed functions; no SQL leaves it. Audit entries are appended,
   never changed, and an agent's call is written before its result is returned.
 - `spelaionssh-mcp` drives the core like any adapter, with `NonInteractive`. A command an

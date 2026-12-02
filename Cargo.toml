@@ -17,8 +17,12 @@ spelaionssh-store = { path = "crates/spelaionssh-store" }
 spelaionssh-mcp = { path = "crates/spelaionssh-mcp" }
 
 async-trait = "0.1"
+# Bundled: SQLite is compiled in, so no system library is needed on Windows, Linux or macOS.
+rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
+tempfile = "3"
 thiserror = "2"
+tokio = "1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
