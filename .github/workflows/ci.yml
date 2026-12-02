@@ -1,0 +1,236 @@
+# CI is the code reviewer (ADR-016): nobody reads the code line by line, so nothing gets into
+# `dev` or `main` without passing through here.
+#
+# It runs on every pull request, on every entry of `dev`'s merge queue, on every push to `dev`
+# and `main` (except one that only touches documentation), and by hand on any branch. The
+# repository is public, so Actions minutes are free: everything runs on Windows, Linux and
+# macOS where the operating system can make a difference.
+#
+# Branch protection requires one check only: "CI passed", the last job. It passes only when
+# every other job of this file passed, and it fails if a job is missing from its `needs`. A
+# new job is therefore required as soon as it is added here and to that list; the protection
+# itself never changes (`.github/branch-protection/`).
+#
+# Versions: actions are pinned to a commit (the comment names the release), and Rust to a
+# version, so a run only changes when this file does. They are the ones SpelaionDB pins: bump
+# them together.
+name: CI
+
+on:
+  pull_request:
+  # An entry of `dev`'s merge queue: the pull request on top of the current `dev` and of the
+  # ones queued before it. It never takes `paths-ignore`: the required check must always report.
+  merge_group:
+  push:
+    branches: [main, dev]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request replaces a run still going; on `main`
+# every run finishes.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+# Careful with new variables here: rust-cache makes every one that starts with CARGO, RUST or
+# CC part of its key, so adding one starts the caches from scratch.
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+  # No debug information in CI builds: smaller caches and target directories. A backtrace in
+  # a failing test still names the test.
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  fmt:
+    name: Format
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: 1.99.1
+          components: rustfmt
+      - run: cargo fmt --all --check
+
+  rust:
+    name: Rust · ${{ matrix.name }} · clippy and tests
+    runs-on: ${{ matrix.os }}
+    # A hung test must not hold the runner for GitHub's default of six hours.
+    timeout-minutes: 60
+    strategy:
+      # One system failing does not hide what the others say.
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-latest
+          - name: Windows
+            os: windows-latest
+          - name: macOS
+            os: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The libraries the workspace links on Linux, installed only once a crate that needs them
+      # is in Cargo.lock: WebKitGTK and friends for the Tauri app (ADR-002), D-Bus for the
+      # keychain (Secret Service). A new system library goes here, with the crate that needs it.
+      - name: Install the system libraries (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          packages=()
+          if grep -qx 'name = "webkit2gtk-sys"' Cargo.lock; then
+            packages+=(libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev)
+          fi
+          if grep -qx 'name = "libdbus-sys"' Cargo.lock; then
+            packages+=(libdbus-1-dev)
+          fi
+          if [ "${#packages[@]}" -eq 0 ]; then
+            echo "No crate in Cargo.lock needs a system library."
+            exit 0
+          fi
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends pkg-config "${packages[@]}"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: 1.99.1
+          components: clippy
+      # The caches are saved only by pushes to `dev` and `main`; pull requests read them.
+      # GitHub keeps 10 GB per repository, and one copy per pull request pushes the useful ones
+      # out.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' }}
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+
+  # ── Tests against real servers (SSH-12) ──────────────────────────────────────────────────
+  # The Linux job that starts `testing/docker` and runs the tests with its variables goes
+  # here. Windows and macOS runners do not run Linux containers, so it is Linux only, and the
+  # same tests are skipped in the "Rust" jobs above (skipped does not count as tested). Add
+  # its id to `needs` of "CI passed" below, or that job fails and says so.
+
+  deny:
+    name: Licenses, advisories, bans and sources
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Reads deny.toml. All four checks: licenses compatible with Apache-2.0, known
+      # vulnerabilities and unmaintained crates (RustSec), banned crates, and where crates come
+      # from. A new advisory can make this fail on a pull request that changed nothing: that
+      # is on purpose, it is news about the code that ships.
+      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+        with:
+          command: check
+
+  frontend:
+    name: App · ${{ matrix.name }} · frontend build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-latest
+          - name: Windows
+            os: windows-latest
+          - name: macOS
+            os: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The desktop app's page arrives with SSH-18. Until `apps/desktop/package.json` exists
+      # there is nothing to build: the job passes and says so, as a warning on the run and in
+      # its summary. From the pull request that adds the file on, every step below runs.
+      - name: Is there a frontend to build?
+        id: app
+        shell: bash
+        run: |
+          if [ -f apps/desktop/package.json ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            message="apps/desktop/package.json does not exist yet (SSH-18): the frontend was NOT built. This job passes only because there is nothing to build."
+            echo "::warning title=Frontend not built::$message"
+            echo "**Frontend not built:** $message" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - if: steps.app.outputs.present == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      # `npm ci` fails without a lock file or with one out of date: the build uses exactly the
+      # versions committed.
+      - if: steps.app.outputs.present == 'true'
+        working-directory: apps/desktop
+        run: npm ci
+      # The build is strict TypeScript and fails on a type error or a missing translation key
+      # (AGENTS.md, "Frontend style").
+      - if: steps.app.outputs.present == 'true'
+        working-directory: apps/desktop
+        run: npm run build
+
+  # The one check branch protection requires. It runs even when a job it needs failed or was
+  # cancelled, and passes only if every one of them passed. It also fails when a job of this
+  # file is missing from `needs`, so no job can be added here without being required.
+  ci-passed:
+    name: CI passed
+    if: always()
+    needs: [fmt, rust, deny, frontend]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/workflows/ci.yml
+          sparse-checkout-cone-mode: false
+      - name: Every job is required and passed
+        shell: bash
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          # The ids of this file's jobs: the keys indented by two spaces under `jobs:`.
+          jobs=$(awk '/^jobs:/ { in_jobs = 1; next } in_jobs && /^[^ #]/ { in_jobs = 0 }
+                      in_jobs && /^  [A-Za-z0-9_-]+:/ { sub(/^  /, ""); sub(/:.*/, ""); print }' \
+                   .github/workflows/ci.yml | grep -vx 'ci-passed' | sort)
+          needed=$(jq -r 'keys[]' <<< "$NEEDS" | sort)
+          status=0
+          missing=$(comm -23 <(echo "$jobs") <(echo "$needed"))
+          if [ -n "$missing" ]; then
+            for job in $missing; do
+              echo "::error title=Job not required::'$job' is not in the needs of 'CI passed': add it, or branch protection does not require it."
+            done
+            status=1
+          fi
+          failed=$(jq -r 'to_entries[] | select(.value.result != "success") | "\(.key): \(.value.result)"' <<< "$NEEDS")
+          if [ -n "$failed" ]; then
+            while IFS= read -r line; do
+              echo "::error title=Job did not pass::$line"
+            done <<< "$failed"
+            status=1
+          fi
+          if [ "$status" -eq 0 ]; then
+            echo "Every job passed:"
+            echo "$needed"
+          fi
+          exit "$status"
