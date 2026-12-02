@@ -18,6 +18,8 @@ spelaionssh-mcp = { path = "crates/spelaionssh-mcp" }
 spelaionssh-testing = { path = "testing/support" }
 
 async-trait = "0.1"
+# The character encoding of a Telnet device (ADR-012), as the WHATWG names them.
+encoding_rs = "0.8"
 # Bundled: SQLite is compiled in, so no system library is needed on Windows, Linux or macOS.
 rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }

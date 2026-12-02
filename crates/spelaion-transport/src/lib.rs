@@ -11,8 +11,8 @@
 //!
 //! On it, the connection the core uses ([`connect`] and [`Connection`], `docs/contracts.md`):
 //! a route opened to its last hop, on which [`SessionChannel`]s (a shell, a command, SFTP) and
-//! `direct-tcpip` channels are opened. What the crate must still offer is in
-//! `docs/contracts.md` (`open_stream`).
+//! `direct-tcpip` channels are opened. And [`open_stream`]: a byte stream to a target over a
+//! route, for Telnet.
 //!
 //! These types are SpelaionDB's (`spelaion-dev/spelaiondb`, `crates/spelaion-ssh/src/lib.rs`
 //! at commit `ae18589`, and `Secret` from `crates/spelaion-driver-api/src/secret.rs`), both
@@ -39,6 +39,7 @@ mod knock;
 mod proxy;
 mod route;
 mod secret;
+mod stream;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -50,6 +51,7 @@ pub use hostkeys::KnownHosts;
 pub use knock::{Knock, KnockProtocol, KnockSequence, knock};
 pub use route::{ByteStream, Route};
 pub use secret::Secret;
+pub use stream::open_stream;
 
 /// A route: an optional proxy, then hops in order. Each hop is reached through the one
 /// before it; the first, through the proxy when there is one.

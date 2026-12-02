@@ -200,7 +200,14 @@ export function ConnectionDialog({
             </div>
           </>
         ) : (
-          <p className="dialog-note">{t("connectionDialog.telnetNote")}</p>
+          <>
+            {/* TERM-9: the editor says that Telnet is not encrypted. */}
+            <p className="dialog-warning">
+              <Icon name="unencrypted" />
+              <span>{t("connectionDialog.telnetUnencrypted")}</span>
+            </p>
+            <p className="dialog-note">{t("connectionDialog.telnetNote")}</p>
+          </>
         )}
         {failure !== null && (
           <p className="dialog-error" role="alert">

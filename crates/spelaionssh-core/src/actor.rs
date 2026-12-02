@@ -1,5 +1,6 @@
 //! A session's actor (ADR-004): one tokio task per session that owns its connection, its
-//! shell channel, its recent output and its views, and is spoken to through a channel.
+//! shell channel (or its Telnet stream, ADR-012), its recent output and its views, and is
+//! spoken to through a channel.
 //!
 //! Its life is [`SessionState`], moved only as [`SessionState::may_become`] allows. It
 //! connects once; a connection that ends leaves it disconnected, where it waits for the
@@ -11,12 +12,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use spelaion_transport::{
-    ChannelEvent, Connection, ConnectionState, Interaction, KnownHosts, RouteSpec, RouteStage,
-    Secret, SessionChannel, TransportError,
+    ByteStream, ChannelEvent, Connection, ConnectionState, Interaction, KnownHosts, RouteSpec,
+    RouteStage, Secret, SessionChannel, Target, TransportError,
 };
 use spelaionssh_config::{ResolvedConnection, ResolvedEndpoint, SecretRef};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::mpsc;
 
+use crate::charset::Charset;
 use crate::core::CoreRef;
 use crate::event::CoreEvent;
 use crate::output::RecentOutput;
@@ -26,12 +29,16 @@ use crate::session::{
     ConnectStage, DisconnectReason, Failure, FailureKind, SessionId, SessionState, StoredKey,
     TerminalSize, ViewId,
 };
+use crate::telnet::Negotiation;
 use crate::view::{InputOrigin, ViewSink};
 use crate::views::Views;
 
 /// How long a channel that closed with no exit status waits for its connection to say it
 /// went down, to tell a lost connection from a session the server ended.
 const DOWN_GRACE: Duration = Duration::from_secs(1);
+
+/// The most a Telnet session reads from its stream at once.
+const TELNET_READ_BYTES: usize = 16 * 1024;
 
 /// What the core asks of a session.
 pub(crate) enum Command {
@@ -138,19 +145,37 @@ struct Actor {
 }
 
 impl Actor {
-    /// Connects, opens the shell and runs it until it ends. Returns the state it stopped in
-    /// (failed or disconnected), or `None` if the person closed the session.
+    /// Connects, opens the shell (or the Telnet stream) and runs it until it ends. Returns the
+    /// state it stopped in (failed or disconnected), or `None` if the person closed the
+    /// session.
     async fn live(
         &mut self,
         connection: &ResolvedConnection,
         known_hosts: &KnownHosts,
         interaction: Arc<dyn Interaction>,
     ) -> Option<SessionState> {
+        match self.plan(connection) {
+            Ok(Plan::Connection { route }) => {
+                self.live_ssh(route, connection, known_hosts, interaction)
+                    .await
+            }
+            Ok(Plan::Stream { route, target }) => {
+                self.live_telnet(route, target, connection, known_hosts, interaction)
+                    .await
+            }
+            Err(failure) => Some(SessionState::Failed { failure }),
+        }
+    }
+
+    /// An SSH session: the connection to the server, then a shell with a PTY on it.
+    async fn live_ssh(
+        &mut self,
+        route: RouteSpec,
+        connection: &ResolvedConnection,
+        known_hosts: &KnownHosts,
+        interaction: Arc<dyn Interaction>,
+    ) -> Option<SessionState> {
         let total = hops(connection);
-        let route = match self.route(connection) {
-            Ok(route) => route,
-            Err(failure) => return Some(SessionState::Failed { failure }),
-        };
         let (stages_sender, mut stages) = mpsc::unbounded_channel();
         let observer = move |stage: RouteStage| {
             let _ = stages_sender.send(stage);
@@ -197,21 +222,74 @@ impl Actor {
         self.connected(&connected, channel).await
     }
 
-    /// The route for the transport, with its secrets read.
-    fn route(&self, connection: &ResolvedConnection) -> Result<RouteSpec, Failure> {
+    /// A Telnet session (ADR-012): a byte stream to the device over the route, and the
+    /// negotiation over it. Nothing is typed for the person: the device asks, and they answer
+    /// in the terminal.
+    async fn live_telnet(
+        &mut self,
+        route: RouteSpec,
+        target: Target,
+        connection: &ResolvedConnection,
+        known_hosts: &KnownHosts,
+        interaction: Arc<dyn Interaction>,
+    ) -> Option<SessionState> {
+        let charset = match Charset::for_label(&connection.terminal.encoding) {
+            Ok(charset) => charset,
+            Err(unknown) => {
+                return Some(SessionState::Failed {
+                    failure: Failure {
+                        stage: self.stage(),
+                        kind: FailureKind::Other,
+                        message: unknown.to_string(),
+                    },
+                });
+            }
+        };
+        let total = hops(connection);
+        let (stages_sender, mut stages) = mpsc::unbounded_channel();
+        let observer = move |stage: RouteStage| {
+            let _ = stages_sender.send(stage);
+        };
+        let opening =
+            spelaion_transport::open_stream(&route, known_hosts, &target, interaction, observer);
+        let opened = self
+            .while_connecting(opening, Some(&mut stages), total)
+            .await?;
+        // The route's secrets go with it, now that it is up or failed.
+        drop(route);
+        let stream = match opened {
+            Ok(stream) => stream,
+            Err(error) => return Some(self.failed(&error)),
+        };
+        let mut negotiation = Negotiation::new(&connection.terminal.term_type, self.size);
+        let first = negotiation.start();
+        let (reader, writer) = tokio::io::split(stream);
+        let mut link = TelnetLink {
+            writer,
+            negotiation,
+            charset,
+        };
+        self.set_state(SessionState::Connected);
+        if let Err(error) = link.writer.write_all(&first).await {
+            return Some(SessionState::Disconnected {
+                reason: DisconnectReason::Lost {
+                    message: error.to_string(),
+                },
+            });
+        }
+        self.telnet_connected(reader, link).await
+    }
+
+    /// The route for the transport, with its secrets read: a connection to an SSH server, or
+    /// a stream to a Telnet device.
+    fn plan(&self, connection: &ResolvedConnection) -> Result<Plan, Failure> {
         let stage = self.stage();
-        let failure = |message: String| Failure {
+        let secrets = read_secrets(connection).map_err(|message| Failure {
             stage,
             kind: FailureKind::Other,
             message,
-        };
-        let secrets = read_secrets(connection).map_err(failure)?;
-        match route::plan(connection, secrets) {
-            Plan::Connection { route } => Ok(route),
-            Plan::Stream { .. } => Err(failure(
-                "Telnet sessions are not available yet in this version".into(),
-            )),
-        }
+        })?;
+        Ok(route::plan(connection, secrets))
     }
 
     /// Waits for `work` while still answering the core: views attach, acknowledge and resize
@@ -280,6 +358,97 @@ impl Actor {
         let reason = why_it_ended(connection, exit_status).await;
         connection.close().await;
         Some(SessionState::Disconnected { reason })
+    }
+
+    /// The Telnet stream is open: what the device sends goes through the negotiation, then
+    /// to the views; input and sizes go to it. Returns the state it ended in, or `None` if the
+    /// person closed the session.
+    async fn telnet_connected(
+        &mut self,
+        mut reader: ReadHalf<ByteStream>,
+        mut link: TelnetLink,
+    ) -> Option<SessionState> {
+        let mut buffer = vec![0u8; TELNET_READ_BYTES];
+        loop {
+            // The slowest view holds the session back: nothing is read from the network.
+            let held_back = self.views.held_back(self.output.end());
+            tokio::select! {
+                biased;
+                command = self.commands.recv() => match command {
+                    None | Some(Command::Close) => {
+                        let _ = link.writer.shutdown().await;
+                        return None;
+                    }
+                    Some(command) => self.with_telnet(command, &mut link).await,
+                },
+                read = reader.read(&mut buffer), if !held_back => match read {
+                    // The device closed the connection: the person logged out.
+                    Ok(0) => {
+                        return Some(SessionState::Disconnected {
+                            reason: DisconnectReason::Ended { exit_status: None },
+                        });
+                    }
+                    Ok(read) => {
+                        let received = link.negotiation.receive(&buffer[..read]);
+                        if !received.reply.is_empty() {
+                            // A failed write is the connection ending, which the read reports.
+                            let _ = link.writer.write_all(&received.reply).await;
+                        }
+                        if !received.data.is_empty() {
+                            let text = link.charset.decode(&received.data);
+                            self.emit(&text);
+                        }
+                    }
+                    Err(error) => {
+                        return Some(SessionState::Disconnected {
+                            reason: DisconnectReason::Lost {
+                                message: error.to_string(),
+                            },
+                        });
+                    }
+                },
+            }
+        }
+    }
+
+    /// A command while a Telnet stream is open: the same rules as a shell's, with what is
+    /// typed encoded and escaped for the device, and a size told only if it agreed to hear it.
+    async fn with_telnet(&mut self, command: Command, link: &mut TelnetLink) {
+        match command {
+            Command::Write { bytes, origin } => {
+                if !self.views.may_speak(origin) {
+                    return;
+                }
+                if let InputOrigin::View(view) = origin
+                    && let Some(size) = self.views.size(view)
+                {
+                    self.take_telnet_size(size, link).await;
+                }
+                let encoded = link.charset.encode(&bytes);
+                let escaped = link.negotiation.send(&encoded);
+                let _ = link.writer.write_all(&escaped).await;
+            }
+            Command::Resize { view, size } => {
+                if self.views.set_size(view, size) {
+                    self.take_telnet_size(size, link).await;
+                }
+            }
+            Command::Attach { .. }
+            | Command::Detach { .. }
+            | Command::Acknowledge { .. }
+            | Command::Focus { .. }
+            | Command::Close => self.about_views(command),
+        }
+    }
+
+    async fn take_telnet_size(&mut self, size: TerminalSize, link: &mut TelnetLink) {
+        if size != self.size {
+            self.set_size(size);
+            let told = link.negotiation.resize(size);
+            if !told.is_empty() {
+                let _ = link.writer.write_all(&told).await;
+            }
+        }
     }
 
     /// Disconnected or failed: views still come and go, until the person closes it.
@@ -462,9 +631,9 @@ impl Actor {
             TransportError::Timeout { .. } => FailureKind::Timeout,
             TransportError::Proxy { .. } => FailureKind::Proxy,
             TransportError::SessionRefused { .. } => FailureKind::SessionRefused,
-            TransportError::Target { .. }
-            | TransportError::Hop { .. }
-            | TransportError::Other(_) => FailureKind::Other,
+            // A Telnet device the stream could not reach.
+            TransportError::Target { .. } => FailureKind::Unreachable,
+            TransportError::Hop { .. } | TransportError::Other(_) => FailureKind::Other,
         };
         SessionState::Failed {
             failure: Failure {
@@ -475,6 +644,14 @@ impl Actor {
             },
         }
     }
+}
+
+/// A Telnet session's way to its device: the stream's writing half, the negotiation, and the
+/// device's character encoding.
+struct TelnetLink {
+    writer: WriteHalf<ByteStream>,
+    negotiation: Negotiation,
+    charset: Charset,
 }
 
 /// The next stage reported, or never when there is nothing to report them.
