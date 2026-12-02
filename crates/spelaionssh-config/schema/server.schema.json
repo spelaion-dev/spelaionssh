@@ -1,0 +1,260 @@
+{
+  "$id": "https://spelaion.dev/schema/ssh/server.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SpelaionSSH server",
+  "description": "A SpelaionSSH server: one file under `servers/`, its id its path there.\n\nA server's file has no field for agent access: that is only the person's\n`ssh/agents.toml`, so a team folder has nowhere to turn it on. Nor does it hold a secret: a\npassword is a reference.",
+  "type": "object",
+  "properties": {
+    "auth": {
+      "description": "The ways to authenticate, tried in order. `[\"agent\"]` when absent. Not for Telnet.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/AuthMethod"
+      }
+    },
+    "connect_timeout": {
+      "description": "Seconds to wait for the server to answer. 15 when absent.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint32",
+      "minimum": 1
+    },
+    "description": {
+      "description": "For people.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "env": {
+      "description": "An environment type of `connection-types.toml`: `dev`, `test`, `prod` or the team's own.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "host": {
+      "description": "The server's name or address.",
+      "type": "string"
+    },
+    "identity_file": {
+      "description": "A private key, outside any repository; with an agent, the only key of it to offer.\n`~/` is the home folder. Not for Telnet.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "keepalive_count": {
+      "description": "Unanswered keep-alives before the connection is taken as down. 3 when absent; 0 never\ngives up.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint32",
+      "minimum": 0
+    },
+    "keepalive_interval": {
+      "description": "Seconds between keep-alives, for a server with no network profile. 15 when absent; 0\nsends none.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint32",
+      "minimum": 0
+    },
+    "name": {
+      "description": "The name shown to people. The file's name when absent.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "password": {
+      "description": "Where the password is, never the password. Not for Telnet: the device asks, and the\nperson answers.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PasswordRef"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "port": {
+      "description": "22 for SSH and 23 for Telnet when absent.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint16",
+      "maximum": 65535,
+      "minimum": 0
+    },
+    "protocol": {
+      "description": "`ssh` when absent.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Protocol"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "schema_version": {
+      "description": "The version of this file's format. A file of a newer version is refused, never\nrewritten.",
+      "type": "integer",
+      "format": "uint32",
+      "maximum": 1,
+      "minimum": 1
+    },
+    "session": {
+      "description": "What the session starts with. Not for Telnet.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SessionSection"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "tags": {
+      "description": "For people: to find and group servers.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "terminal": {
+      "description": "The terminal the session asks for.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TerminalSection"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "tunnel": {
+      "description": "The name of a network profile of `tunnels/`; `\"\"` for none, whatever a folder says.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "user": {
+      "description": "The user to log in as, usually `${user.name}`. Not for Telnet.",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "host"
+  ],
+  "$defs": {
+    "AuthMethod": {
+      "description": "A way to authenticate on a hop. The transport has the same list; the core translates one\ninto the other, so a method added to one fails to compile until the other has it. In a file\nit is written `agent`, `key`, `password` or `keyboard-interactive`.",
+      "type": "string",
+      "enum": [
+        "agent",
+        "key",
+        "password",
+        "keyboard-interactive"
+      ]
+    },
+    "PasswordRef": {
+      "description": "`password = { secret = \"<reference>\" }`: where a password is, never the password\n(ADR-008). The reference is kept as written; what it names is read when connecting.\n\nA password written as text is refused with a message that does not repeat it.",
+      "type": "object",
+      "properties": {
+        "secret": {
+          "description": "`keychain`, `keychain:<name>`, `prompt`, `env:<VAR>`, `op://…` or `cmd:<command>`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "secret"
+      ]
+    },
+    "Protocol": {
+      "type": "string",
+      "enum": [
+        "ssh",
+        "telnet"
+      ]
+    },
+    "SessionSection": {
+      "description": "`[session]`.",
+      "type": "object",
+      "properties": {
+        "agent_forwarding": {
+          "description": "Forward the local SSH agent to the server. Off when absent.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "command": {
+          "description": "A command to run instead of the shell.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "env": {
+          "description": "Environment variables to ask the server to set, in this order.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "x11": {
+          "description": "Forward X11. Off when absent.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "TerminalSection": {
+      "description": "`[terminal]`.",
+      "type": "object",
+      "properties": {
+        "encoding": {
+          "description": "The character encoding of what the server sends. `utf-8` when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "description": "The terminal type announced to the server (`TERM`). `xterm-256color` when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

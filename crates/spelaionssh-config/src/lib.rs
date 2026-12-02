@@ -4,10 +4,17 @@
 //!
 //! # What is here today
 //!
-//! Only the crate's contract with the core (`docs/contracts.md`): what identifies a connection
+//! The crate's contract with the core (`docs/contracts.md`): what identifies a connection
 //! ([`ConnectionKey`]), what resolving one gives ([`ResolvedConnection`]) and how it can be
 //! refused ([`ResolveError`]). The files are described in `docs/configuration.md` and decided
-//! in ADR-017; reading and resolving them arrive with their own items.
+//! in ADR-017.
+//!
+//! The server file ([`ServerFile`]), read from and written to `servers/` of the personal
+//! folder ([`personal_folder`]); [`Config::load`], [`Config::list`] and [`Config::resolve`]
+//! for a personal server on its own; [`save_personal_server`]; and the file's JSON Schema
+//! ([`server_schema`]). Folder files, variables, network profiles, environment types, secret
+//! references, agent access and team folders' trust arrive with their own items: until then
+//! `resolve` refuses what needs them, saying what.
 //!
 //! # Rules this crate guarantees
 //!
@@ -23,6 +30,27 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+mod atomic;
+mod config;
+mod folder;
+mod model;
+mod problem;
+mod save;
+mod schema;
+
+pub use config::{Config, ConnectionSummary, Listing, ServerOverview};
+pub use folder::{
+    SERVERS_DIR, TEAM_DIR, USER_DIR_VARIABLE, default_personal_folder, invalid_id_reason,
+    personal_folder,
+};
+pub use model::{
+    PasswordRef, Protocol, SCHEMA_VERSION, SERVER_SCHEMA_URL, ServerFile, SessionSection,
+    TerminalSection, parse_server,
+};
+pub use problem::{FileProblem, ProblemKind};
+pub use save::{SaveError, save_personal_server};
+pub use schema::server_schema;
 
 /// A connection's id inside its layer: its path under `servers/` without the extension, with
 /// `/` between folders (`prod/web-1`). It never holds the team folder.
@@ -208,8 +236,10 @@ pub enum SecretRef {
 }
 
 /// A way to authenticate on a hop. The transport has the same list; the core translates one
-/// into the other, so a method added to one fails to compile until the other has it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// into the other, so a method added to one fails to compile until the other has it. In a file
+/// it is written `agent`, `key`, `password` or `keyboard-interactive`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "kebab-case")]
 pub enum AuthMethod {
     Agent,
     Key,

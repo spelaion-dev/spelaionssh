@@ -4,11 +4,24 @@
 is `docs/configuration.md`. No network, and never a secret's value.
 
 ## State
-Only its contract is there (`src/lib.rs`): `ConnectionKey`, `ResolvedConnection`,
-`SecretRef`, `ResolveError`. The code arrives with SSH-13 (the model and the personal
-folder), SSH-32 (folders and inheritance), SSH-33 (network profiles), SSH-34 and SSH-83
-(secret references), SSH-39 (team folders and trust), SSH-82 (variables) and SSH-87
-(`check`).
+The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
+`ResolveError`) and, from SSH-13, the server file and the personal folder:
+
+- `model.rs`: `ServerFile`, the server of ADR-017 as written, and `parse_server`. A password
+  is a `PasswordRef`, its reference kept as text and never interpreted here yet.
+- `folder.rs`: the personal folder (`SPELAION_USER_DIR`, else SpelaionDB's own default, read
+  the same way as its `load.rs`), ids and the walk of `servers/`.
+- `config.rs`: `Config::load`, `list`, `problems`, `server` and `resolve`. `resolve` handles
+  a personal server on its own; a team folder's is always `Untrusted`, and whatever needs a
+  later item (a `$`, a `tunnel`, an `env`, a `password`) is `Invalid`, saying what.
+- `save.rs`: `save_personal_server`, which merges the new values into the file's
+  `toml_edit` document, so only the changed lines change; `atomic.rs` writes it.
+- `schema/server.schema.json`, kept equal to the types by a test
+  (`SPELAIONSSH_WRITE_SCHEMA=1 cargo test -p spelaionssh-config` rewrites it).
+
+Still to come: SSH-32 (folders and inheritance), SSH-33 (network profiles), SSH-34 and SSH-83
+(secret references), SSH-39 (team folders and trust), SSH-60 (`ssh/agents.toml`), SSH-82
+(variables), SSH-87 (`check`) and SSH-116 (environment types).
 
 ## Contract
 `docs/contracts.md`, "Configuration → core": `load`, `list`, `resolve`. `resolve` refuses in a
@@ -49,6 +62,16 @@ The shared formats are its code, not a description of it: `crates/spelaion-confi
 (`TunnelFile`, `HopConfig`, `ProxyConfig`, `ConnectionTypesFile`), `vars.rs`, `secrets.rs`,
 `trust.rs`. Read them with `gh api repos/spelaion-dev/spelaiondb/contents/<path>`. ADR-017
 was written against commit `ae18589`; if a format has changed since, that is an ADR here.
+
+## Learned building it
+- **A TOML error's display quotes the file's line**, and that line may be a password written
+  by mistake (`password = "…"`, or a misspelt `pasword = "…"`). Build a problem from the
+  error's `message()` and `span()` only (`FileProblem::from_toml`), never its `Display`.
+  `PasswordRef` reads through `toml::Value` so that every refusal of it is fixed text.
+- `toml` needs its `preserve_order` feature for a map to keep the file's order
+  (`[session] env`); without it the variables come back sorted.
+- `toml::to_string` writes a nested struct as a `[table]`: a new file's deeper tables are made
+  inline (`password = { secret = "…" }`) and their keys re-spaced (`KeyMut::fmt`).
 
 ## Tests
 Round trips that change only the edited lines; each inherited field at each level; each
