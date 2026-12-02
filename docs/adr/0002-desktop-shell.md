@@ -42,20 +42,25 @@ shell:
   adds Tauri's IPC origin and inline styles for xterm.js. Raw bytes cross in both
   directions, 100 MB are shown in 3.6 s with the window answering throughout, and a key
   reaches Rust in 3.2 ms (median) when nothing else runs.
-- **WebKitGTK 4.1 (Linux): measured only in WSL**, where it draws in software. It works:
-  WebGL 2 starts, output is complete, typing is fast. It also shows the weak point this ADR
-  expected: with software rendering, colored output through WebGL stalls the page for up to
-  0.45 s, and the DOM renderer is the faster one. A real Linux machine has **not** been
-  measured.
+- **WebKitGTK 4.1 (Linux): measured in WSL and on a real laptop.** In WSL, where it draws
+  in software, it works but shows the weak point this ADR expected: colored output through
+  WebGL stalls the page for up to 0.45 s, and the DOM renderer is the faster one. On a
+  mid-range laptop (Ryzen 7 4800H, integrated GPU, Wayland, WebKitGTK 2.54; SSH-113) that
+  weak point is not there: 100 MB are shown in 4.8 s, the page never went 100 ms without
+  drawing, WebGL is the faster renderer, and a real key press reaches Rust in 1.5 ms
+  (median; 1.9 ms at p95) when nothing else runs, 5.9 ms at p95 while another session
+  floods. Not measured: an NVIDIA card, an X11 session, native Wayland key presses.
 - **WKWebView (macOS): not measured.** The workflow that runs the measurements on a GitHub
   runner is ready and has not been run.
 - **One window, one transport.** Every session of a window shares the page's thread and
-  Tauri's IPC. While one session floods, a key typed into another takes 11 to 14 ms at p95
-  instead of under 5 ms, on both webviews measured, and the delay comes from the IPC, not
+  Tauri's IPC. While one session floods, a key typed into another takes 6 to 14 ms at p95
+  instead of under 5 ms, on every webview measured, and the delay comes from the IPC, not
   from the terminal. This follows from drawing terminals inside a webview and is not solved.
 - **A webview with no terminal** took 73 MB on Windows (private working set; 342 MB adding
-  up the resident memory of the app's seven processes) and 368 MB in WSL (proportional set size,
-  with software rendering). PERF-3 belongs to experiment 3; these are the first figures
-  for it, not its result.
-- **16 WebGL contexts per webview**, on both: terminals that are not on screen cannot keep
+  up the resident memory of the app's seven processes), 368 MB in WSL (proportional set size,
+  with software rendering) and about 305 MB on the Linux laptop with its GPU (proportional
+  set size; 638 MB adding up resident memory). PERF-3 (under 150 MB) belongs to experiment
+  3; these are the first figures for it, not its result, but on Linux they are twice the
+  budget.
+- **16 WebGL contexts per webview**, on every one measured: terminals that are not on screen cannot keep
   one.

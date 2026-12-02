@@ -34,15 +34,18 @@ SSH-23, the smoke test with SSH-26.
 - **A webview keeps 16 WebGL contexts.** Only terminals on screen hold one; the rest give it
   up, and the fallback to the DOM renderer must always work.
 - **WebGL being available does not mean it is fast.** In WSL, drawn in software, colored
-  output stalled the page for up to 0.45 s and the DOM renderer was three times faster. The
-  page cannot tell by asking, so the renderer is also a setting.
+  output stalled the page for up to 0.45 s and the DOM renderer was three times faster. On a
+  Linux laptop with a real GPU WebGL was two to two and a half times faster than the DOM
+  renderer. The page cannot tell by asking (WebKitGTK names every renderer "Apple GPU"), so
+  WebGL is the default and the renderer is also a setting.
 - **One window, one transport.** While one session floods, a key typed into another session
-  of the same window takes 11 to 14 ms at p95. It comes from the IPC every session of a
+  of the same window takes 6 to 14 ms at p95. It comes from the IPC every session of a
   window shares, not from the emulator, and it is not solved (SSH-112).
 - **Memory grows with scrollback lines times columns**: xterm.js keeps every row at full
   width.
-- Measured on Windows and, for Linux, only in WSL. A real Linux machine and macOS are not
-  measured (SSH-113).
+- Measured on Windows, in WSL and on one real Linux laptop (Wayland, integrated GPU).
+  macOS, NVIDIA on Linux, an X11 session and native Wayland key presses are not measured
+  (SSH-113).
 
 ## Tests
 The page's logic that can be tested without a window is tested with `node --test`. What needs

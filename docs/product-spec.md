@@ -263,17 +263,20 @@ there, in writing.
 PERF-4, PERF-5 and PERF-6 were set by the owner on 2026-12-02, reading the figures of phase 0's
 first experiment (ADR-005's evidence). What stands behind them, and what does not:
 
-- Every figure comes from one desktop machine (Ryzen 9 5900X, RTX 3080 Ti), which is faster
-  than the mid-range laptop these budgets are for. Nothing has been measured on such a laptop.
-- Measured on Windows (WebView2) and, for Linux, only in WSL, where graphics are drawn in
-  software: there, colored output through WebGL left the page up to 0.45 s without drawing, so
-  PERF-6 holds in WSL only with the other renderer. A real Linux machine and macOS are not
-  measured yet (SSH-113); these three may change when they are.
-- PERF-4's 2,000 lines were not measured: about 10 MB per session on Windows is read off the
-  runs at 1,000, 5,000 and 10,000 lines (5.3, 18.7 and 31.1 MB), plus the core's 1 MiB, which
-  no run had.
+- The Windows and WSL figures come from one desktop machine (Ryzen 9 5900X, RTX 3080 Ti),
+  faster than the mid-range laptop these budgets are for. The real Linux figures come from
+  such a laptop (Ryzen 7 4800H, integrated GPU, Wayland; SSH-113).
+- Measured on Windows (WebView2), in WSL and on a real Linux laptop (WebKitGTK). In WSL,
+  where graphics are drawn in software, colored output through WebGL left the page up to
+  0.45 s without drawing, so PERF-6 holds there only with the other renderer; on the laptop
+  it holds with WebGL (longest gap 82 ms). macOS is not measured yet (SSH-113); these three
+  may change when it is.
+- PERF-4's 2,000 lines were measured on the Linux laptop only: 4.1 MB per extra session,
+  about 5 MB with the core's 1 MiB, which no run had. On Windows about 10 MB is read off the
+  runs at 1,000, 5,000 and 10,000 lines (5.3, 18.7 and 31.1 MB); it was not run there.
 - PERF-5 was measured up to the command that hands the byte to the session, with one run of
-  200 key presses: on Windows 3.2, 4.7 and 14.8 ms at the median, the 95th and the 99th.
-- PERF-6's second part was measured at 10.8 ms (Windows) and 13.6 ms (WSL) at the 95th
-  percentile. The delay comes from what every session of a window shares with the page;
+  200 key presses: on Windows 3.2, 4.7 and 14.8 ms at the median, the 95th and the 99th; on
+  the Linux laptop 1.5, 1.9 and 3.1 ms, the key going through XWayland.
+- PERF-6's second part was measured at 10.8 ms (Windows), 13.6 ms (WSL) and 5.9 ms (the
+  Linux laptop) at the 95th percentile. The delay comes from what every session of a window shares with the page;
   bringing it down is an improvement still to find (SSH-112), not a requirement.
