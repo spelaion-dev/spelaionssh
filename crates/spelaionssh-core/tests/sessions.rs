@@ -197,6 +197,7 @@ impl ViewSink for Memory {
 struct View {
     core: Core,
     id: ViewId,
+    session: SessionId,
     seen: mpsc::UnboundedReceiver<Seen>,
     /// Everything, in the order it came.
     log: Vec<Seen>,
@@ -208,6 +209,11 @@ struct View {
     drawing: Option<(usize, Vec<u8>)>,
     /// Whether it acknowledges each batch as it gets it.
     acknowledging: bool,
+    /// A terminal that answers the program's queries as xterm.js does, through the view's
+    /// input, as it draws what it gets; `None` for a view that answers nothing.
+    answering: Option<Answering>,
+    /// What it answered, and whether it was drawing its rebuilt screen then.
+    answered: Vec<Answer>,
 }
 
 impl View {
@@ -219,13 +225,71 @@ impl View {
         View {
             core: core.clone(),
             id,
+            session,
             seen,
             log: Vec::new(),
             start: None,
             bytes: Vec::new(),
             drawing: None,
             acknowledging,
+            answering: None,
+            answered: Vec::new(),
         }
+    }
+
+    /// A view whose terminal answers the program's queries, as the page's does: it draws the
+    /// recent output, then the copy of the screen, and acknowledges only once it has drawn
+    /// the copy (the page's feed does the same), answering whatever it draws as it goes.
+    fn attach_answering(core: &Core, session: SessionId) -> View {
+        let mut view = View::attach(core, session, true);
+        view.answering = Some(Answering::new(SIZE));
+        view
+    }
+
+    /// Whether it is still drawing its rebuilt screen: it has not drawn the copy yet.
+    fn rebuilding(&self) -> bool {
+        self.drawing.is_none()
+    }
+
+    /// Answers what `bytes` asks, through the view's input, as xterm.js does while drawing.
+    fn answer(&mut self, bytes: &[u8], rebuilding: bool) {
+        let Some(answering) = self.answering.as_mut() else {
+            return;
+        };
+        for answer in answering.draw(bytes) {
+            self.core
+                .write(self.session, answer.clone(), InputOrigin::View(self.id));
+            self.answered.push(Answer {
+                bytes: answer,
+                rebuilding,
+            });
+        }
+    }
+
+    /// The window of this view takes the focus or loses it: a focus report, when the program
+    /// asked for them, through the view's input like a key (xterm.js does that).
+    fn report_focus(&mut self, focused: bool) {
+        let Some(answering) = self.answering.as_ref() else {
+            return;
+        };
+        if answering.focus_reports {
+            let report = if focused { b"\x1b[I" } else { b"\x1b[O" }.to_vec();
+            self.core
+                .write(self.session, report.clone(), InputOrigin::View(self.id));
+            self.answered.push(Answer {
+                bytes: report,
+                rebuilding: self.rebuilding(),
+            });
+        }
+    }
+
+    /// Keys typed in this view, as they are.
+    fn type_keys(&self, keys: &str) {
+        self.core.write(
+            self.session,
+            keys.as_bytes().to_vec(),
+            InputOrigin::View(self.id),
+        );
     }
 
     /// Where its live stream started: right after the batches before the copy of the screen.
@@ -294,9 +358,17 @@ impl View {
     fn take(&mut self, seen: Seen) {
         if let Seen::Screen(drawing) = &seen {
             assert!(self.drawing.is_none(), "the copy of the screen comes once");
+            self.answer(drawing, true);
             self.drawing = Some((self.bytes.len(), drawing.clone()));
+            // An answering view acknowledges what came before the copy only once it has drawn
+            // the copy: until then the core takes nothing it sends.
+            if self.answering.is_some() && self.acknowledging {
+                self.core.acknowledge(self.id, self.end());
+            }
         }
         if let Seen::Output(batch) = &seen {
+            let rebuilding = self.rebuilding();
+            self.answer(&batch.bytes, rebuilding);
             assert!(batch.bytes.len() <= BATCH_MAX_BYTES, "a batch too large");
             match self.start {
                 None => self.start = Some(batch.offset),
@@ -307,7 +379,7 @@ impl View {
                 ),
             }
             self.bytes.extend_from_slice(&batch.bytes);
-            if self.acknowledging {
+            if self.acknowledging && !(self.answering.is_some() && rebuilding) {
                 self.core.acknowledge(self.id, batch.end());
             }
         }
@@ -379,6 +451,131 @@ impl View {
             format!("{line}\n").into_bytes(),
             InputOrigin::View(self.id),
         );
+    }
+}
+
+/// Something a view's terminal answered: what, and whether it was drawing its rebuilt screen.
+struct Answer {
+    bytes: Vec<u8>,
+    rebuilding: bool,
+}
+
+/// The part of xterm.js that answers a program, through the same input as keys (the page
+/// forwards everything a terminal sends, ADR-020): the cursor's position (`CSI 6n`) from what
+/// it has drawn, its status (`CSI 5n`), the primary and secondary device attributes (`CSI c`,
+/// `CSI > c`), DECRQM (`CSI ? Ps $ p`), the foreground and background colors (OSC 10 and 11),
+/// and whether the program asked for focus reports (`CSI ? 1004 h`).
+struct Answering {
+    terminal: vt100::Parser,
+    /// The start of a sequence that has not ended yet, kept for the bytes that end it.
+    pending: Vec<u8>,
+    focus_reports: bool,
+}
+
+impl Answering {
+    fn new(size: TerminalSize) -> Answering {
+        Answering {
+            terminal: vt100::Parser::new(size.rows, size.cols, 0),
+            pending: Vec::new(),
+            focus_reports: false,
+        }
+    }
+
+    /// Draws `bytes` and returns what the terminal answers, in order.
+    fn draw(&mut self, bytes: &[u8]) -> Vec<Vec<u8>> {
+        let mut all = std::mem::take(&mut self.pending);
+        all.extend_from_slice(bytes);
+        let mut answers = Vec::new();
+        let mut drawn = 0;
+        let mut at = 0;
+        while at < all.len() {
+            if all[at] != 0x1b {
+                at += 1;
+                continue;
+            }
+            let Some(length) = sequence_length(&all[at..]) else {
+                self.terminal.process(&all[drawn..at]);
+                self.pending = all[at..].to_vec();
+                return answers;
+            };
+            let end = at + length;
+            self.terminal.process(&all[drawn..end]);
+            if let Some(answer) = self.answer_to(&all[at..end]) {
+                answers.push(answer);
+            }
+            drawn = end;
+            at = end;
+        }
+        self.terminal.process(&all[drawn..]);
+        answers
+    }
+
+    fn answer_to(&mut self, sequence: &[u8]) -> Option<Vec<u8>> {
+        match sequence.get(1)? {
+            b'[' => {
+                let (last, rest) = sequence[2..].split_last()?;
+                let parameters = String::from_utf8_lossy(rest);
+                match (*last, parameters.as_ref()) {
+                    (b'n', "6") => {
+                        let (row, col) = self.terminal.screen().cursor_position();
+                        Some(format!("\x1b[{};{}R", row + 1, col + 1).into_bytes())
+                    }
+                    (b'n', "5") => Some(b"\x1b[0n".to_vec()),
+                    (b'c', "" | "0") => Some(b"\x1b[?1;2c".to_vec()),
+                    (b'c', ">" | ">0") => Some(b"\x1b[>0;276;0c".to_vec()),
+                    (b'p', mode) if mode.ends_with('$') => {
+                        Some(format!("\x1b[{};2$y", mode.trim_end_matches('$')).into_bytes())
+                    }
+                    (b'h' | b'l', modes) if modes.starts_with('?') => {
+                        if modes[1..].split(';').any(|mode| mode == "1004") {
+                            self.focus_reports = *last == b'h';
+                        }
+                        None
+                    }
+                    _ => None,
+                }
+            }
+            b']' => {
+                let body = String::from_utf8_lossy(&sequence[2..]);
+                let body = body.trim_end_matches('\x07').trim_end_matches("\x1b\\");
+                match body {
+                    "10;?" => Some(b"\x1b]10;rgb:e6e6/e6e6/e6e6\x1b\\".to_vec()),
+                    "11;?" => Some(b"\x1b]11;rgb:1414/1414/1414\x1b\\".to_vec()),
+                    _ => None,
+                }
+            }
+            // DECRQSS: the cursor's style and the attributes it knows, nothing else.
+            b'P' => {
+                let body = String::from_utf8_lossy(&sequence[2..]);
+                match body.trim_end_matches("\x1b\\").strip_prefix("$q")? {
+                    " q" => Some(b"\x1bP1$r2 q\x1b\\".to_vec()),
+                    "m" => Some(b"\x1bP1$r0m\x1b\\".to_vec()),
+                    _ => Some(b"\x1bP0$r\x1b\\".to_vec()),
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
+/// How long the escape sequence at the start of `bytes` is, or `None` while it has not ended.
+fn sequence_length(bytes: &[u8]) -> Option<usize> {
+    match bytes.get(1)? {
+        b'[' => bytes[2..]
+            .iter()
+            .position(|byte| (0x40..=0x7e).contains(byte))
+            .map(|last| last + 3),
+        b']' | b'P' | b'_' | b'^' => {
+            let body = &bytes[2..];
+            body.iter()
+                .enumerate()
+                .find_map(|(index, &byte)| match byte {
+                    0x07 => Some(index + 3),
+                    0x1b if body.get(index + 1) == Some(&b'\\') => Some(index + 4),
+                    _ => None,
+                })
+        }
+        _ => Some(2),
     }
 }
 
@@ -780,6 +977,127 @@ async fn a_view_attached_to_vim_is_rebuilt_and_the_shell_is_back_when_vim_quits(
         "after vim quit",
     );
     core.close(session);
+}
+
+/// Lets a view take what has arrived and answer it, and the program take the answers.
+async fn settle(view: &mut View) {
+    for _ in 0..3 {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        view.drain();
+    }
+}
+
+/// What a file holds, as `cat` printed it between `echo BEGIN-2` and `echo END-3`.
+fn printed_between(text: &str) -> &str {
+    let begin = "BEGIN-2\r\n";
+    let from = text.rfind(begin).expect("BEGIN-2 printed") + begin.len();
+    let to = from + text[from..].find("END-3").expect("END-3 printed");
+    &text[from..to]
+}
+
+/// ADR-020's second rule against what experiment 3 lost: vim, started with its defaults so
+/// that it asks the terminal things (its version, the cursor's position, the colors, the
+/// cursor's style) and turns focus reports on, with views that answer as xterm.js does. Two
+/// views rebuilt on attaching answer every query of the replay again while they draw it, the
+/// views that do not speak report losing the focus and send keys, and vim's buffer holds
+/// exactly what was typed in the speaking view each time.
+#[tokio::test(flavor = "multi_thread")]
+async fn vim_keeps_exactly_what_the_speaking_view_typed_while_other_views_answer_and_rebuild() {
+    let Some(servers) = servers() else { return };
+    let fixture = fixture(&servers);
+    let core = &fixture.core;
+    let session = core
+        .open(&key("target"), SIZE, Arc::new(NonInteractive))
+        .await
+        .expect("the target resolves");
+    let mut first = View::attach_answering(core, session);
+    first.until_connected().await;
+    command_bar(
+        core,
+        session,
+        "rm -f /tmp/speaking.txt; echo ready-$((2+3)); vim -n -i NONE /tmp/speaking.txt",
+    );
+    first.until_text("ready-5").await;
+    first.until_text("speaking.txt").await;
+    settle(&mut first).await;
+    assert!(
+        first.answered.len() >= 2,
+        "vim asked the terminal things as it started: {:?}",
+        answered_text(&first)
+    );
+    first.type_keys("ityped in the first view\x1b");
+    first.until_text("typed in the first view").await;
+    settle(&mut first).await;
+
+    // A second view attaches in another window: it speaks now. It answers vim's queries again
+    // as it draws the replay; the first one's window loses the focus.
+    first.report_focus(false);
+    let mut second = View::attach_answering(core, session);
+    second
+        .until("its rebuilt screen", |view| view.drawing.is_some())
+        .await;
+    second.report_focus(true);
+    // Keys from a view that does not speak: they would delete the line if they reached vim.
+    first.type_keys("dd");
+    second.type_keys("otyped in the second view\x1b");
+    second.until_text("typed in the second view").await;
+    settle(&mut second).await;
+    first.drain();
+
+    // A third one, rebuilt from the replay and the copy of the screen.
+    second.report_focus(false);
+    let mut third = View::attach_answering(core, session);
+    third
+        .until("its rebuilt screen", |view| view.drawing.is_some())
+        .await;
+    third.report_focus(true);
+    first.type_keys("dd");
+    second.type_keys("ggdG");
+    third.type_keys("otyped in the third view\x1b");
+    third.until_text("typed in the third view").await;
+    settle(&mut third).await;
+
+    // Saved and printed from the command bar, which the rule does not touch.
+    core.write(session, b":wq\r".to_vec(), InputOrigin::CommandBar);
+    third.until_text("\x1b[?1049l").await;
+    command_bar(
+        core,
+        session,
+        "echo BEGIN-$((1+1)); cat /tmp/speaking.txt; echo END-$((1+2))",
+    );
+    third.until_text("END-3").await;
+    assert_eq!(
+        printed_between(&third.text()),
+        "typed in the first view\r\ntyped in the second view\r\ntyped in the third view\r\n",
+        "vim's buffer holds exactly what the speaking views typed"
+    );
+
+    // What makes the test mean something: the rebuilt views did answer while they drew.
+    for (name, view) in [("second", &second), ("third", &third)] {
+        assert!(
+            view.answered.iter().any(|answer| answer.rebuilding),
+            "the {name} view answered nothing while it drew its rebuilt screen: {:?}",
+            answered_text(view)
+        );
+    }
+    core.close(session);
+}
+
+fn answered_text(view: &View) -> Vec<String> {
+    view.answered
+        .iter()
+        .map(|answer| {
+            format!(
+                "{}{}",
+                if answer.rebuilding {
+                    "(rebuilding) "
+                } else {
+                    ""
+                },
+                String::from_utf8_lossy(&answer.bytes).escape_debug()
+            )
+        })
+        .collect()
 }
 
 #[tokio::test(flavor = "multi_thread")]

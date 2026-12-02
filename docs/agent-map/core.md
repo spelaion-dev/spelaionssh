@@ -191,3 +191,14 @@ test checks that the replay alone gets it wrong. htop left alone writes about 10
 the test makes it redraw with Ctrl-L, one at a time (each waits for the screen clear its
 redraw starts with), or the keys pile up in front of the `q` that ends it. Typing to a
 program that is quitting reaches the program: wait for `ESC[?1049l` first.
+
+The speaking view against vim (SSH-144): views that answer the program's queries as xterm.js
+does (`Answering` in `tests/sessions.rs`: cursor position, status, device attributes,
+DECRQM, DECRQSS, OSC 10 and 11, and focus reports once the program asks for them), each
+answering through its own input as it draws, and acknowledging what came before the copy of
+the screen only once the copy is drawn, as the page's feed does. vim started with its
+defaults asks the terminal several things as it starts (its version, the cursor's position, the colors,
+the cursor's style, and XTGETTCAP, which xterm.js does not answer); a view rebuilt from the
+replay answers them all again. With the rule, vim's buffer holds exactly what the speaking
+views typed. Letting every view speak, or a view speak before it has drawn its copy, makes
+vim take the replayed answers as keys and the test fail: it was tried both ways.
