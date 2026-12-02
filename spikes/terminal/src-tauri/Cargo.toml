@@ -27,7 +27,8 @@ serde_json = "1"
 tokio = { version = "1", features = ["sync", "time", "rt", "macros", "io-util", "net"] }
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 enigo = { version = "0.6", default-features = false, features = ["x11rb"] }
-russh = { version = "0.65", optional = true }
+# `ring` instead of the default `aws-lc-rs`: it builds without CMake and NASM.
+russh = { version = "0.65", optional = true, default-features = false, features = ["ring"] }
 
 [profile.release]
 opt-level = 3
