@@ -104,6 +104,8 @@ the `spelaionssh-testing` dev-dependency; without them the tests say they were s
 skipped is not tested. Its `known_hosts` pins every server's host key, for the host-key tests. Every security rule above has a test that tries to
 get around it: a changed key, an unknown key refused, a hop that fails in each position.
 Agents on Windows (OpenSSH's and Pageant) are tried by hand; say which were.
+`tests/chains.rs` is the chain itself (ROUTE-1, ROUTE-5, AUTH-3): each hop with its own
+method, four hops, and a failure at each hop in turn named by that hop.
 `tests/agent.rs` runs with `SPELAION_TEST_SSH_AGENT` (any value on Unix, where CI's servers job
 starts an `ssh-agent`; `openssh` or `pageant` on Windows) and puts its own keys into that agent.
 
