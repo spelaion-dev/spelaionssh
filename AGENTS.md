@@ -36,12 +36,16 @@ Several agents work at the same time: nobody pushes to `dev` or `main`.
 - **Commit subjects go into the release notes as they are**: write them to be read there, and
   keep the work item's identifier out of them. It goes in the pull request's description.
 - **Merging.** Once the checks below pass and the pull request agrees with these rules, its
-  author merges it into `dev` with a rebase and deletes the branch. Until CI exists (SSH-11)
-  the checks are the ones run by hand, and the pull request says which were run and where.
+  author merges it into `dev` with a rebase (through `dev`'s merge queue) and deletes the
+  branch. CI (`.github/workflows/ci.yml`) runs the checks on Windows, Linux and macOS; its
+  last job, "CI passed", is the one branch protection requires. The pull request says which
+  checks ran and where, and what CI cannot run.
+- **Never merge with `--admin`** or otherwise bypass branch protection: today the agents use
+  the owner's account, so GitHub would let them (`.github/branch-protection/README.md`).
 - **What waits for the owner (ADR-016).** A pull request is not merged by its author, and
   waits for the owner's approval, when it touches `docs/adr/` or a security file: host keys,
   secrets and their redaction, the trust of team folders, agent access and the MCP server,
-  updates, CI. Once `.github/CODEOWNERS` exists it is the list. When in doubt, it waits.
+  updates, CI. `.github/CODEOWNERS` is the list. When in doubt, it waits.
 - To release, a pull request `dev` → `main`, merged with a merge commit; nothing else goes
   into `dev` until it is tagged.
 
@@ -116,13 +120,13 @@ outside the team.
 - `cargo test --workspace`. Tests against real servers run in Docker (`testing/docker`, with
   its README). Without their variables they are skipped, and that does **not** count as
   tested.
-- `cargo deny check` if dependencies change, once `deny.toml` exists.
+- `cargo deny check` if dependencies change (`deny.toml`).
 - If the desktop app changes: its build with no type errors and, if the UI changes, the
   smoke test.
 - A change to a security barrier (host keys, trust, agent access, redaction) has tests that
   try to get around it.
 - If something could not be tested, say so explicitly in the pull request. Checks that do not
-  exist yet (CI, the test environment, the smoke test) are named as missing, not skipped in
+  exist yet (the test environment, the smoke test) are named as missing, not skipped in
   silence.
 
 ## What can be tested, and where

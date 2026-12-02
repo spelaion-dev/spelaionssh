@@ -50,6 +50,13 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
+```bash
+cargo deny check
+```
+
+CI runs them on Windows, Linux and macOS for every pull request
+(`.github/workflows/ci.yml`).
+
 The `spelaionssh` binary is built from `apps/cli`. The desktop app (`apps/desktop`) has no Tauri
 project or page yet, so it needs neither Node nor the Tauri prerequisites for now.
 

@@ -33,6 +33,13 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+```bash
+cargo deny check
+```
+
+CI runs them on Windows, Linux and macOS for every pull request, with the desktop app's
+frontend build.
+
 - Tests that need real servers will run against containers (`testing/docker`, not there yet).
   Without their variables those tests are skipped, and a skipped test does not count as
   tested.
