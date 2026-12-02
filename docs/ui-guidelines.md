@@ -219,7 +219,9 @@ in. A new action is added to this table in the same change.
 |---|---|---|
 | Activity bar | the side panel's views; Settings at the bottom, in its own tab | Connections, Settings |
 | Side panel header | the view itself | New connection…, Hide side panel |
-| A connection's menu (right click, the menu key, Shift+F10, or its row's "…") | what acts on that connection | Open, Edit…, Duplicate, Delete… |
+| A connection's menu (right click, the menu key, Shift+F10, or its row's "…") | what acts on that connection | Open, Edit…, Duplicate, Move to…, Delete… |
+| A folder's menu in the tree | the folder | Expand or Collapse |
+| The tree itself | moving a server | drag a server onto a folder, or onto the tree's empty space for the top (the same as Move to…) |
 | Tab strip | sessions and their tabs | Close (SSH-21; the rest with SSH-23) |
 
 - An option of one connection belongs in its form, one of one session in that session's tab,
@@ -241,7 +243,8 @@ in. A new action is added to this table in the same change.
 | Where | Keys |
 |---|---|
 | Anywhere (except a focused terminal) | Ctrl+B hide the side panel, or bring it back; Ctrl+, open the settings |
-| The connections, focused | ↑ ↓ Home End select; Enter (or a double click) open; F2 edit; Delete delete, after its confirmation; the menu key or Shift+F10 the connection's menu |
+| The connection tree, focused | ↑ ↓ Home End select; → opens a folder, then goes into it; ← closes it, or goes to the folder above; Enter (or a double click) opens a server, or opens and closes a folder; F2 edit; Delete delete, after its confirmation; the menu key or Shift+F10 the row's menu; Escape cancels a drag |
+| The tree's filter | Enter opens the selected match, else the first; ↓ goes into the tree; Escape clears it |
 
 ## Dialogs and confirmations
 

@@ -7,10 +7,13 @@ translates calls and events, and decides nothing.
 The app's shell is in place (SSH-18): the window, the activity bar with one view
 (Connections), the side panel and an empty tab strip, both themes following the system's and
 English and Spanish following the system's language. Commands are typed and answer when they
-panic (SSH-19), and CI fails when `src/bindings.ts` is stale. The connections (SSH-21): a flat
-list of the personal folder's servers, added, edited, duplicated and deleted in a dialog through
-`spelaionssh-config`; opening one adds a tab that says it is not connected, since sessions do not
-exist yet (SSH-17). The settings (SSH-48): a page in a tab of its own, saved by the
+panic (SSH-19), and CI fails when `src/bindings.ts` is stale. The connections (SSH-21, SSH-35): a
+tree of the personal folder's servers (the directories of `servers/` as folders, each server's
+environment type as a badge with its name), a filter over names, hosts, folders, tags and
+descriptions with `tag:`, `env:`, `user:`, `host:`, `name:` and `folder:` terms, a context menu,
+moves by dragging onto a folder or with "Move to…", and the option to follow the active tab;
+added, edited, duplicated, moved and deleted through `spelaionssh-config`. Opening one adds a tab
+that says it is not connected: the terminal view is SSH-20. The settings (SSH-48): a page in a tab of its own, saved by the
 configuration in `ssh/settings.toml`; saving broadcasts `SettingsChanged` to every window, which
 applies the theme and the side panel's side, and sets every window's zoom to the interface
 size. The terminal's, mouse's, tabs' and connections' settings are stored for SSH-20, SSH-23,
@@ -40,6 +43,11 @@ the tabs with SSH-23, the smoke test with SSH-26.
   `settings_limits`, `system_fonts`, the last listing the system's fixed-width fonts with
   `fontdb`) and the `SettingsChanged` event; `src/settings.ts`, `src/theme.ts` and
   `components/SettingsPage.tsx` the page's side.
+- `src/tree.ts`: the tree's logic, tested with `node --test` (`scripts/tree.test.mjs`): the
+  folders the ids name, the filter's terms, the rows on screen. Each server's text is lowercased
+  once when the tree is built, so filtering 2,000 servers stays within a frame (PERF-7, a test
+  measures it). Dragging uses pointer events, not HTML drag and drop, so Tauri's own file drop
+  stays available for SSH-54.
 - `src/connections.ts`: the page's side of it, tested with `node --test`
   (`scripts/connections.test.mjs`): the list's order, the dialog's form and what it saves, the
   open tabs, and which text a `CommandError` gets.

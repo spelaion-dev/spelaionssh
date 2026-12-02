@@ -36,6 +36,9 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   field defaulted, checked by `Settings::invalid` (ranges, the window title's placeholders),
   `load_settings` and `save_settings` (atomic, keeping comments, refusing to rewrite a file
   that does not load), and `settings_schema`.
+- `tree.rs` (SSH-35): `Config::environment_badge`, a server's `env` named as the tree shows it
+  (built-in and personal types until team folders are trusted), and `move_personal_server`,
+  which renames a server's file into another folder and never over another server.
 - `naming.rs`: `Config::new_personal_id`, a free id for a new server made from its name
   (characters a file cannot have become `-`, then `-2`, `-3`…, letter case aside).
 - `schema/server.schema.json` and `schema/folder.schema.json`, kept equal to the types by a

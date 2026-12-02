@@ -39,6 +39,9 @@ pub enum CommandError {
     /// The file is as it was.
     #[error("`{field}`: {detail}")]
     InvalidSetting { field: String, detail: String },
+    /// The configuration did not move the connection; its file is where it was.
+    #[error("not moved: {detail}")]
+    NotMoved { detail: String },
     /// The configuration did not delete the connection; its file is as it was.
     #[error("not deleted: {detail}")]
     NotDeleted { detail: String },

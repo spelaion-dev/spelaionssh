@@ -68,6 +68,13 @@
         "scrollbar": true,
         "type": "xterm-256color"
       }
+    },
+    "tree": {
+      "description": "The connection tree (SSH-35).",
+      "$ref": "#/$defs/TreeSettings",
+      "default": {
+        "follow_active_tab": false
+      }
     }
   },
   "additionalProperties": false,
@@ -332,6 +339,18 @@
         "light",
         "dark"
       ]
+    },
+    "TreeSettings": {
+      "description": "`[tree]`.",
+      "type": "object",
+      "properties": {
+        "follow_active_tab": {
+          "description": "The server of the session in front is the one selected in the tree, and in view.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

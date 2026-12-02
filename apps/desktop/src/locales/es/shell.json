@@ -23,7 +23,8 @@
     "duplicate": "Duplicar",
     "delete": "Eliminar…",
     "copyName": "{{name}} (copia)",
-    "broken": "No se carga"
+    "broken": "No se carga",
+    "move": "Mover a…"
   },
   "connectionDialog": {
     "addTitle": "Nueva conexión",
@@ -67,7 +68,8 @@
       "duplicate": "duplicar la conexión",
       "delete": "eliminar la conexión",
       "readSettings": "leer los ajustes",
-      "saveSettings": "guardar los ajustes"
+      "saveSettings": "guardar los ajustes",
+      "move": "mover la conexión"
     },
     "internal": "un error interno en {{command}}. Vuelve a intentarlo; si se repite, avísanos.",
     "noPersonalFolder": "no se encontró la carpeta personal. Indica en SPELAION_USER_DIR la carpeta que usar.",
@@ -145,6 +147,26 @@
     "connections": "Conexiones",
     "keepalive": "Intervalo de keepalive (segundos)",
     "keepaliveHelp": "Para los servidores que no indican ninguno. Con 0 no se envía.",
-    "numberRange": "Escribe un número entero del {{min}} al {{max}}."
+    "numberRange": "Escribe un número entero del {{min}} al {{max}}.",
+    "followActiveTab": "El árbol de conexiones sigue a la pestaña activa",
+    "followActiveTabHelp": "El servidor de la sesión que está delante se selecciona en el árbol y queda a la vista."
+  },
+  "tree": {
+    "filter": "Filtrar las conexiones",
+    "filterPlaceholder": "Filtrar: nombre, host, tag:web, env:prod…",
+    "noMatch": "Ninguna conexión coincide con el filtro.",
+    "expand": "Expandir",
+    "collapse": "Contraer",
+    "folderProblem": "El fichero de esta carpeta no se carga, así que ningún servidor suyo se abre hasta que se arregle: {{detail}}",
+    "unknownType": "Ningún tipo de entorno se llama {{label}}: este servidor no se abre hasta que su env nombre uno.",
+    "typesProblem": "Los tipos de entorno no se cargan: {{detail}}",
+    "matches": "Conexiones que coinciden: {{count}}"
+  },
+  "moveConnection": {
+    "title": "Mover {{name}}",
+    "folder": "Carpeta",
+    "top": "(la raíz)",
+    "help": "Su fichero se mueve allí y toma los valores predeterminados de esa carpeta.",
+    "confirm": "Mover la conexión"
   }
 }

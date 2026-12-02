@@ -78,6 +78,9 @@ pub struct Settings {
     /// For servers whose file and folders set none.
     #[serde(default)]
     pub connection: ConnectionDefaults,
+    /// The connection tree (SSH-35).
+    #[serde(default)]
+    pub tree: TreeSettings,
 }
 
 impl Default for Settings {
@@ -91,6 +94,7 @@ impl Default for Settings {
             tabs: TabSettings::default(),
             closing: Closing::default(),
             connection: ConnectionDefaults::default(),
+            tree: TreeSettings::default(),
         }
     }
 }
@@ -314,6 +318,14 @@ pub enum CloseQuestion {
     LiveSession,
     /// Only when two or more live sessions would close.
     Several,
+}
+
+/// `[tree]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct TreeSettings {
+    /// The server of the session in front is the one selected in the tree, and in view.
+    pub follow_active_tab: bool,
 }
 
 /// `[connection]`.

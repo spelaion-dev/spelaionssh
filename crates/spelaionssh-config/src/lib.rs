@@ -46,6 +46,7 @@ mod problem;
 mod save;
 mod schema;
 mod settings;
+mod tree;
 mod types;
 mod vars;
 
@@ -69,9 +70,10 @@ pub use settings::{
     INTERFACE_SIZES, InvalidSetting, MAX_KEEPALIVE_INTERVAL, MAX_SCROLLBACK, MAX_WINDOW_TITLE,
     MiddleButton, Mouse, OnOutput, RightButton, SETTINGS_FILE, SETTINGS_SCHEMA_URL,
     SETTINGS_SCHEMA_VERSION, Scrolling, Settings, SettingsError, SidebarSide, TabSettings,
-    TerminalSettings, Theme, WINDOW_TITLE_PLACEHOLDERS, load_settings, parse_settings,
-    save_settings, settings_path, settings_schema,
+    TerminalSettings, Theme, TreeSettings, WINDOW_TITLE_PLACEHOLDERS, load_settings,
+    parse_settings, save_settings, settings_path, settings_schema,
 };
+pub use tree::{EnvironmentBadge, MoveError, move_personal_server};
 pub use types::CONNECTION_TYPES_FILE;
 pub use vars::{USER_FILE, UserFileError, set_user_variables, valid_variable_name};
 

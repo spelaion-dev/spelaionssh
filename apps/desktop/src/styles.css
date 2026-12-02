@@ -125,6 +125,8 @@
   --field-port-w: 96px;
   /* A primary or danger button while it waits. */
   --disabled-opacity: 0.6;
+  /* The connection tree: the indent of each level. */
+  --tree-indent: 16px;
   /* The settings page's column and its fields. */
   --settings-max-w: 640px;
   --settings-field-w: 360px;
@@ -736,6 +738,125 @@ button {
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   overflow-wrap: anywhere;
+}
+
+/* ---------------------------------------------------------------- the connection tree */
+.tree-filter {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-sm);
+  margin: var(--space-md) var(--space-md) var(--space-xs);
+  padding: 0 var(--space-md);
+  height: var(--control-md);
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--radius-md);
+  color: var(--muted);
+  background: var(--panel);
+}
+.tree-filter:focus-within {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: calc(-1 * var(--hairline));
+}
+.tree-filter-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  color: var(--fg);
+  background: transparent;
+  font: inherit;
+}
+.tree-filter-input::placeholder {
+  color: var(--faint);
+}
+.tree-count {
+  flex: none;
+  margin: 0;
+  padding: var(--space-xs) var(--space-lg);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+.connection-tree {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: var(--space-xs) 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.connection-tree:focus-visible {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: calc(-1 * var(--focus-ring));
+}
+.connection-tree[data-drop-target] {
+  background: var(--accent-soft);
+}
+.connection-tree[data-dragging] {
+  cursor: grabbing;
+}
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  height: var(--row-h);
+  padding: 0 var(--space-xs) 0 calc(var(--space-sm) + var(--depth, 0) * var(--tree-indent));
+  cursor: default;
+  user-select: none;
+}
+.tree-row > .icon {
+  color: var(--muted);
+}
+.tree-row:hover {
+  background: var(--hover);
+}
+.tree-row[aria-selected="true"] {
+  background: var(--accent-soft);
+}
+.tree-row[data-drop-target] {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: calc(-1 * var(--focus-ring));
+}
+.tree-spacer {
+  flex: none;
+  width: var(--icon-md);
+}
+.tree-row:hover .row-action,
+.tree-row[aria-selected="true"] .row-action {
+  visibility: visible;
+}
+.badge {
+  flex: none;
+  align-self: center;
+  padding: 0 var(--space-sm);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: var(--leading-xs);
+  white-space: nowrap;
+}
+.tone-neutral {
+  color: var(--tone-neutral-fg);
+  background: var(--tone-neutral-soft);
+}
+.tone-green {
+  color: var(--tone-green-fg);
+  background: var(--tone-green-soft);
+}
+.tone-blue {
+  color: var(--tone-blue-fg);
+  background: var(--tone-blue-soft);
+}
+.tone-amber {
+  color: var(--tone-amber-fg);
+  background: var(--tone-amber-soft);
+}
+.tone-red {
+  color: var(--tone-red-fg);
+  background: var(--tone-red-soft);
 }
 
 /* ---------------------------------------------------------------- tabs */

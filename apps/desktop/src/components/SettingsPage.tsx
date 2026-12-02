@@ -89,6 +89,13 @@ export function SettingsPage({ settings, problem }: { settings: Settings; proble
             ]}
             onChange={(value) => change("sidebar", value)}
           />
+          <Check
+            id={`${id}-follow`}
+            label={t("settings.followActiveTab")}
+            help={t("settings.followActiveTabHelp")}
+            checked={settings.followActiveTab}
+            onChange={(value) => change("followActiveTab", value)}
+          />
         </Section>
 
         <p className="settings-note">{t("settings.laterNote")}</p>
