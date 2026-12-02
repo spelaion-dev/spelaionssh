@@ -4027,12 +4027,25 @@ dependencies = [
 name = "spelaionssh-desktop"
 version = "0.0.0"
 dependencies = [
+ "futures-util",
  "serde",
+ "serde_json",
  "specta",
  "specta-typescript",
+ "spelaionssh-desktop-macros",
  "tauri",
  "tauri-build",
  "tauri-specta",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "spelaionssh-desktop-macros"
+version = "0.0.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
