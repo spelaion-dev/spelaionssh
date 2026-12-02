@@ -18,14 +18,14 @@ All sixteen were accepted by the owner on 2026-12-01.
 |---|---|---|
 | [001](0001-core-boundary.md) | Core in Rust, independent of the shell; security lives in the core | Accepted |
 | [002](0002-desktop-shell.md) | Desktop shell: Tauri 2 + React, with SpelaionDB's interface rules; translated from the first screen | Accepted, conditional (phase 0: 1 and 3) |
-| [003](0003-in-process-ssh.md) | In-process SSH with `russh`, in a transport crate of our own started from SpelaionDB's | Accepted, conditional (phase 0: 2) |
+| [003](0003-in-process-ssh.md) | In-process SSH with `russh`, in a transport crate of our own started from SpelaionDB's | Accepted (phase 0: 2, confirmed) |
 | [004](0004-sessions-and-views.md) | Sessions live in the core; windows, tabs and panes are views | Accepted, conditional (phase 0: 3) |
 | [005](0005-terminal.md) | Terminal: xterm.js fed raw bytes with backpressure; replay buffer in the core | Accepted, conditional (phase 0: 1) |
 | [006](0006-routes.md) | Routes: ordered hops, one proxy, an external command as escape hatch | Accepted |
 | [007](0007-host-keys-and-prompts.md) | Host keys and prompts: `known_hosts`, first-use confirmation, a changed key blocks | Accepted |
 | [008](0008-configuration-and-secrets.md) | Configuration shared through git in SpelaionDB's `.spelaion/` folder: per-person variables, secrets by reference, nothing secret in a repository | Accepted (schema: SSH-6) |
 | [009](0009-multi-input.md) | Multi-input: input groups owned by the core | Accepted |
-| [010](0010-file-transfer.md) | Built-in SFTP with an SCP fallback; transfers are jobs in the core | Accepted, conditional (phase 0: 2) |
+| [010](0010-file-transfer.md) | Built-in SFTP with an SCP fallback; transfers are jobs in the core | Accepted (phase 0: 2, confirmed) |
 | [011](0011-mcp.md) | MCP: standalone `spelaionssh mcp` over stdio, access per connection and capability, audit | Accepted, conditional (phase 0: 4) |
 | [012](0012-telnet.md) | Telnet as a second session kind over the same routes | Accepted |
 | [013](0013-local-storage.md) | Local SQLite for the audit, the workspace and recents | Accepted |

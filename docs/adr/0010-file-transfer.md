@@ -1,6 +1,7 @@
 # ADR-010: Built-in SFTP with an SCP fallback
 
-- **Status:** Accepted, conditional on phase 0 (experiment 2)
+- **Status:** Accepted (phase 0's experiment 2 met its condition: see "Phase 0 evidence")
+- **Confirmed by the owner:** 2026-12-02
 - **Date:** 2026-12-01
 - **Accepted by the owner:** 2026-12-01
 
