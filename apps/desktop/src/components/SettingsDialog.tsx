@@ -241,7 +241,6 @@ export function SettingsDialog({
       case "mouse":
         return (
           <>
-            <p className="settings-note">{t("settings.laterNote")}</p>
             <Choice
               id={`${id}-right`}
               label={t("settings.rightButton")}

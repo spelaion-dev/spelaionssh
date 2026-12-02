@@ -61,6 +61,27 @@ pub fn export_bindings(path: &std::path::Path) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// The main window, as `tauri.conf.json` describes it (`"create": false` there, so it is built
+/// here): with access to the clipboard, so a paste from the terminal's menu or a mouse button
+/// reads it without the webview asking the person for permission each time (SSH-24), as
+/// SpelaionDB's windows do on Linux. The page that reads it is the app's own, under its Content
+/// Security Policy.
+fn open_main_window(app: &tauri::App) -> Result<tauri::WebviewWindow, Box<dyn std::error::Error>> {
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == "main")
+        .ok_or("tauri.conf.json has no \"main\" window")?
+        .clone();
+    Ok(
+        tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
+            .enable_clipboard_access()
+            .build()?,
+    )
+}
+
 /// Starts the app and opens its main window, as `tauri.conf.json` describes it.
 pub fn run() {
     let builder = specta_builder();
@@ -92,11 +113,10 @@ pub fn run() {
         .setup(move |app| {
             builder.mount_events(app);
             sessions::setup(app);
+            let window = open_main_window(app)?;
             // The window opens at the interface size of the settings.
-            if let Some(window) = tauri::Manager::get_webview_window(app, "main") {
-                let size = settings::current().appearance.interface_size;
-                let _ = window.set_zoom(settings::interface_scale(size));
-            }
+            let size = settings::current().appearance.interface_size;
+            let _ = window.set_zoom(settings::interface_scale(size));
             Ok(())
         })
         .run(tauri::generate_context!());

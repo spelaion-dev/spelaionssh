@@ -454,6 +454,7 @@ function TabContent({
               visible={visible}
               settings={settings}
               label={tab.name}
+              guardedType={tab.guardedType}
               onTitle={(title) => onTitle(session.session, title)}
             />
           )}

@@ -189,6 +189,9 @@ export type Tab = {
   readonly host: string;
   /** The user the connection logs in as, from its file or folders; `null` when none says. */
   readonly user: string | null;
+  /** The name of its environment type when that type is guarded (asks before a paste of
+   *  several lines, among others), else `null`. */
+  readonly guardedType: string | null;
   readonly session: TabSession;
   /** A name the person gave the tab: it always wins. */
   readonly customName: string | null;
@@ -212,6 +215,10 @@ export function opened(tabs: Tabs, connection: Connection, id: number): Tabs {
     name: displayName(connection),
     host: listing.kind === "server" ? listing.host : "",
     user: listing.kind === "server" ? (listing.user ?? null) : null,
+    guardedType:
+      listing.kind === "server" && listing.environment?.kind === "type" && listing.environment.guarded
+        ? listing.environment.name
+        : null,
     session: { kind: "opening" },
     customName: null,
     remoteTitle: null,
