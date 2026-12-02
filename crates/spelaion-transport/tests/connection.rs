@@ -8,12 +8,10 @@
 //! proxy. Each writes its own `known_hosts` from the server's host key in the keys folder,
 //! under the address it reaches the server by, so they do not depend on the published ports.
 //!
-//! OpenSSH 9.8 and later penalise a source address that opens connections and drops them
-//! before authenticating (`PerSourcePenalties`, `noauth`): past about fifteen in a short while
-//! it refuses that address for a time. Every refused or changed host key here is such a
-//! connection, so the tests that try to get around the host-key barrier go to the target
-//! without SFTP (`SPELAION_TEST_SSH_NOSFTP`), another server with its own count, and each
-//! server gets fewer than ten per run.
+//! Every refused or changed host key here is a connection dropped before authenticating, which
+//! OpenSSH 9.8 and later penalise by source address (`PerSourcePenalties`); testing/docker
+//! turns that off, so these tests can run back to back. The tests that try to get around the
+//! host-key barrier go to the target without SFTP (`SPELAION_TEST_SSH_NOSFTP`).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};

@@ -95,6 +95,12 @@ and the Telnet server logs in.
   the target reaches.
 - SSH user: `spelaion`, on every server. Password `spelaion-test`: the targets accept it, the
   bastions do not. The Telnet login is the same user and password.
+- OpenSSH's per-source penalties are off on every SSH server (`PerSourcePenalties no`, in
+  `server/sshd_*.conf`). The tests drop many connections before authenticating on purpose (a
+  refused or changed host key, a banner check), all from the same few addresses, and with
+  OpenSSH's defaults (9.8 and later) a few runs back to back made the servers refuse those
+  addresses for minutes (`Disconnected` during the handshake). Everything else keeps OpenSSH's
+  defaults.
 - Proxies: user `proxyuser`, password `proxy-pass`. Neither has an anonymous mode.
 - bastion1's three host keys: a client asking with the default order (ed25519 first, as
   OpenSSH's and `russh`'s do) is shown the ed25519 one; asking for ECDSA or RSA first shows
