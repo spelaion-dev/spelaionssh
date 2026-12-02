@@ -11,6 +11,7 @@
 #   host ──24240──► knock            (only after knocking 24241/tcp, 24242/udp, 24243/tcp)
 #   host ──24280──► proxy (SOCKS5) ──► bastion2, target, target-nosftp, telnet (by name)
 #   host ──24281──► proxy (HTTP CONNECT) ──► the same
+#   host ──24282, 24283──► the same two proxies without authentication
 #
 # Each hop only sees the next one: "bastion2" does not resolve from the host, and "target"
 # does not resolve from bastion1. The bastions give no shell, only `direct-tcpip`.
@@ -142,9 +143,11 @@ services:
     ports:
       - "127.0.0.1:24280:1080"
       - "127.0.0.1:24281:3128"
+      - "127.0.0.1:24282:1081"
+      - "127.0.0.1:24283:3129"
     networks: [public, mid, inner]
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 1080 && nc -z 127.0.0.1 3128"]
+      test: ["CMD-SHELL", "for p in 1080 1081 3128 3129; do nc -z 127.0.0.1 $$p || exit 1; done"]
       interval: 1s
       retries: 60
 

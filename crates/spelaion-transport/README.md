@@ -45,6 +45,10 @@ Not from SpelaionDB, so not in the table below: nothing to take back there.
   passphrase and the password (and the agent, where one is set up), one per hop, a command run
   on the target; four hops, to target-nosftp; and a refused user and an unreachable hop at each
   hop in turn, each named by its number and host.
+- **`tests/proxies.rs`** (SSH-29): each of testing/docker's four proxies (SOCKS5 and HTTP, with
+  a password and without), alone to the target, as the way to the target, and before two hops;
+  a missing password asked once, refused with nobody to ask, and a proxy that wants
+  credentials refusing a route without them, saying so.
 - **`tests/connection.rs`**: the host keys of a direct connection (known, new and accepted,
   new and refused, changed, and the ways around a changed key; revoked, and host certificates
   against testing/docker's target, SSH-117), channels, `MaxSessions`, and closing or dropping

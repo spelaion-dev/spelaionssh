@@ -15,6 +15,7 @@ host ──127.0.0.1:24230──► telnet
 host ──127.0.0.1:24240──► knock (only after knocking :24241/tcp, :24242/udp, :24243/tcp)
 host ──127.0.0.1:24280──► proxy, SOCKS5 ──────┐
 host ──127.0.0.1:24281──► proxy, HTTP CONNECT ─┴─► bastion2, target, target-nosftp, telnet
+host ──127.0.0.1:24282/24283──► the same two, without authentication
 ```
 
 ## Starting and stopping it
@@ -54,6 +55,8 @@ turns a missing variable into a failure.
 | `SPELAION_TEST_SSH_KNOCK` | `127.0.0.1:24240` | the knock host: SSH only after the knock sequence |
 | `SPELAION_TEST_SOCKS` | `127.0.0.1:24280` | the SOCKS5 proxy |
 | `SPELAION_TEST_HTTP_PROXY` | `127.0.0.1:24281` | the HTTP `CONNECT` proxy |
+| `SPELAION_TEST_SOCKS_OPEN` | `127.0.0.1:24282` | the SOCKS5 proxy without authentication |
+| `SPELAION_TEST_HTTP_PROXY_OPEN` | `127.0.0.1:24283` | the HTTP `CONNECT` proxy without authentication |
 | `SPELAION_TEST_KEYS` | `testing/docker/keys` | the generated keys and `known_hosts`; relative to the repository's root |
 | `SPELAION_TEST_REQUIRE` | unset | `1`: a missing variable fails the test instead of skipping it |
 | `SPELAION_TEST_SSH_AGENT` | unset (not in `test.env`) | the agent tests run, and put their keys into an agent: on Unix the one of `$SSH_AUTH_SOCK` (any value; the route test also wants `id_agent` loaded with `ssh-add`), on Windows `openssh` (the ssh-agent service) or `pageant`. CI's Linux job starts an agent and sets it |
@@ -97,7 +100,7 @@ and the Telnet server logs in.
 | `target-nosftp` | `127.0.0.1:24223`; `target-nosftp:22` behind | the target without the SFTP subsystem; its health check fails if sshd offers one |
 | `telnet` | `127.0.0.1:24230`; `telnet:23` behind | BusyBox `telnetd`, with option negotiation and a login prompt |
 | `knock` | `127.0.0.1:24240`, knocked at `127.0.0.1:24241`/tcp, `:24242`/udp, `:24243`/tcp | the target's sshd (same host key, password and key) behind a gate: port 22 lets one connection through after the three knocks in that order, the last less than 30 s before, and closes any other before sshd sees it. `KNOCK_SEQUENCE` in `spelaionssh-testing` |
-| `proxy` | `127.0.0.1:24280` (SOCKS5), `127.0.0.1:24281` (HTTP) | Dante and tinyproxy, both with a user and a password; they resolve names on their side |
+| `proxy` | `127.0.0.1:24280` (SOCKS5), `127.0.0.1:24281` (HTTP); without authentication `127.0.0.1:24282` (SOCKS5), `127.0.0.1:24283` (HTTP) | Dante and tinyproxy, with a user and a password, and each again without; they resolve names on their side |
 
 - Each hop sees only the next one: `bastion2` does not resolve from the host, and `target`
   does not resolve from bastion1 (a route that skips a hop fails).
@@ -113,7 +116,7 @@ and the Telnet server logs in.
   OpenSSH's defaults (9.8 and later) a few runs back to back made the servers refuse those
   addresses for minutes (`Disconnected` during the handshake). Everything else keeps OpenSSH's
   defaults.
-- Proxies: user `proxyuser`, password `proxy-pass`. Neither has an anonymous mode.
+- Proxies: user `proxyuser`, password `proxy-pass` on 24280 and 24281; 24282 and 24283 ask for nothing (their SOCKS5 offers only "no authentication", their HTTP proxy no `Proxy-Authorization`).
 - bastion1's three host keys: a client asking with the default order (ed25519 first, as
   OpenSSH's and `russh`'s do) is shown the ed25519 one; asking for ECDSA or RSA first shows
   that one. The server never chooses.
@@ -123,8 +126,8 @@ and the Telnet server logs in.
   and `localhost`, with no end date. A client that trusts `host_ca.pub` with a
   `@cert-authority` line is shown it; OpenSSH's client asks for certificates by default and,
   with no such line, checks the key inside against `known_hosts` as before.
-- Not here yet: keyboard-interactive authentication (Alpine's OpenSSH has no PAM), user
-  certificates, and proxies without authentication. The items that need them add them.
+- Not here yet: keyboard-interactive authentication (Alpine's OpenSSH has no PAM) and user
+  certificates. The items that need them add them.
 
 ## Keys
 
