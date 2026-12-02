@@ -36,6 +36,7 @@ mod auth;
 mod connection;
 mod hostkeys;
 mod knock;
+mod log;
 mod proxy;
 mod route;
 mod secret;
@@ -46,9 +47,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
-pub use connection::{ChannelEvent, Connection, SessionChannel, connect};
+pub use connection::{ChannelEvent, Connection, SessionChannel, connect, connect_logged};
 pub use hostkeys::KnownHosts;
 pub use knock::{Knock, KnockProtocol, KnockSequence, knock};
+pub use log::{AuthOutcome, ChannelKind, HostKeyVerdict, LogEvent, Via};
 pub use route::{ByteStream, Route};
 pub use secret::Secret;
 pub use stream::open_stream;

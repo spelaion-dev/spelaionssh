@@ -15,7 +15,8 @@ use russh::keys::ssh_key::certificate::CertType;
 use russh::keys::ssh_key::public::KeyData;
 use russh::keys::{Algorithm, Certificate, HashAlg, PublicKey, PublicKeyOrCertificate};
 
-use crate::{HostInfo, Interaction, TransportError};
+use crate::log::Log;
+use crate::{HostInfo, HostKeyVerdict, Interaction, LogEvent, TransportError};
 
 /// Where fingerprints are looked up and stored.
 #[derive(Debug, Clone)]
@@ -501,6 +502,9 @@ fn read_file(file: &Path, hop: usize, host: &str) -> Result<Option<String>, Tran
 
 /// Checks a hop's key. Returns `true` if it is accepted; otherwise leaves the reason in
 /// `outcome` (russh only accepts a boolean).
+/// Tells `log` what was decided ([`LogEvent::HostKey`]): the key, and the file and line that
+/// trusted or blocked it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn verify(
     known: &KnownHosts,
     ui: &Arc<dyn Interaction>,
@@ -509,8 +513,84 @@ pub(crate) async fn verify(
     port: u16,
     key: &PublicKeyOrCertificate,
     outcome: &Mutex<Option<TransportError>>,
+    log: &Log,
 ) -> bool {
+    let verdict = Mutex::new(None);
+    let accepted = decide_key(known, ui, hop, host, port, key, outcome, &verdict).await;
+    log.emit(|| {
+        let presented = Presented::new(key);
+        LogEvent::HostKey {
+            hop,
+            algorithm: presented.key.algorithm().to_string(),
+            fingerprint: presented.key.fingerprint(HashAlg::Sha256).to_string(),
+            verdict: verdict
+                .into_inner()
+                .expect("lock poisoned")
+                .unwrap_or_else(|| HostKeyVerdict::Refused {
+                    message: "no decision was recorded".into(),
+                }),
+        }
+    });
+    accepted
+}
+
+/// The line of `content` that trusts the key presented: the `@cert-authority` line of the
+/// authority that signed its certificate, or else a line that pins it.
+fn trusted_line(content: &str, host: &str, port: u16, presented: &Presented) -> Option<usize> {
+    let name = &host_name(host, port);
+    let matching =
+        || entries(content).filter(move |entry| host_matches(entry.patterns, name) == Ok(true));
+    let by_authority = presented.certificate.as_ref().and_then(|cert| {
+        matching()
+            .filter(|entry| entry.marker == Ok(Marker::CertAuthority))
+            .find(|entry| {
+                entry
+                    .key()
+                    .is_ok_and(|key| cert.signature_key() == key.key_data())
+            })
+    });
+    by_authority
+        .or_else(|| {
+            matching()
+                .filter(|entry| entry.marker == Ok(Marker::Pin))
+                .find(|entry| {
+                    entry
+                        .key()
+                        .is_ok_and(|key| key.key_data() == presented.key.key_data())
+                })
+        })
+        .map(|entry| entry.line)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn decide_key(
+    known: &KnownHosts,
+    ui: &Arc<dyn Interaction>,
+    hop: usize,
+    host: &str,
+    port: u16,
+    key: &PublicKeyOrCertificate,
+    outcome: &Mutex<Option<TransportError>>,
+    verdict: &Mutex<Option<HostKeyVerdict>>,
+) -> bool {
+    let say = |said: HostKeyVerdict| {
+        verdict.lock().expect("lock poisoned").get_or_insert(said);
+    };
     let stop = |error: TransportError| {
+        say(match &error {
+            TransportError::HostKeyChanged { file, line, .. } => HostKeyVerdict::Changed {
+                file: file.clone(),
+                line: *line,
+            },
+            TransportError::HostKeyRevoked { file, line, .. } => HostKeyVerdict::Revoked {
+                file: file.clone(),
+                line: *line,
+            },
+            TransportError::HostKeyRejected { .. } => HostKeyVerdict::Rejected,
+            other => HostKeyVerdict::Refused {
+                message: other.to_string(),
+            },
+        });
         *outcome.lock().expect("lock poisoned") = Some(error);
         false
     };
@@ -553,7 +633,15 @@ pub(crate) async fn verify(
             return Decision::Unknown;
         };
         match check_contents(content, host, port, &presented) {
-            HostFile::Trusted => Decision::Trusted,
+            HostFile::Trusted => {
+                if let Some(line) = trusted_line(content, host, port, &presented) {
+                    say(HostKeyVerdict::Trusted {
+                        file: file.clone(),
+                        line,
+                    });
+                }
+                Decision::Trusted
+            }
             HostFile::Unknown => Decision::Unknown,
             HostFile::Changed(line) => {
                 stop(TransportError::HostKeyChanged {
@@ -622,6 +710,9 @@ pub(crate) async fn verify(
             ),
         });
     }
+    say(HostKeyVerdict::Accepted {
+        stored_in: known.app_file.clone(),
+    });
     true
 }
 
@@ -1273,7 +1364,9 @@ mod tests {
         });
         let ui: std::sync::Arc<dyn crate::Interaction> = person.clone();
         let outcome = std::sync::Mutex::new(None);
-        let result = if super::verify(known, &ui, 0, "server", 22, presented, &outcome).await {
+        let log = crate::log::Log::default();
+        let result = if super::verify(known, &ui, 0, "server", 22, presented, &outcome, &log).await
+        {
             Ok(())
         } else {
             Err(outcome.into_inner().unwrap().expect("a refusal says why"))

@@ -9,8 +9,11 @@ use russh::keys::agent::AgentIdentity;
 use russh::keys::agent::client::{AgentClient, AgentStream};
 use russh::keys::{PrivateKey, PrivateKeyWithHashAlg, PublicKey};
 
+use crate::log::Log;
 use crate::route::HopHandler;
 use crate::{AuthMethod, HopSpec, Interaction, SecretRequest, TransportError};
+use crate::{AuthOutcome, LogEvent};
+use russh::keys::HashAlg;
 
 /// Keys tried with `AuthMethod::Key` when none is given, like OpenSSH.
 const DEFAULT_KEYS: &[&str] = &["id_ed25519", "id_ecdsa", "id_rsa"];
@@ -20,19 +23,21 @@ pub(crate) async fn authenticate(
     hop: usize,
     spec: &HopSpec,
     ui: &Arc<dyn Interaction>,
+    log: &Log,
 ) -> Result<(), TransportError> {
     let mut tried = Vec::new();
+    let said = Said { hop, log };
     for method in &spec.auth {
         let ok = match method {
-            AuthMethod::Agent => with_agent(session, hop, spec, &mut tried).await?,
-            AuthMethod::Key => with_key(session, hop, spec, ui, &mut tried).await?,
+            AuthMethod::Agent => with_agent(session, hop, spec, &mut tried, &said).await?,
+            AuthMethod::Key => with_key(session, hop, spec, ui, &mut tried, &said).await?,
             AuthMethod::Password => {
                 tried.push("password".to_string());
-                with_password(session, hop, spec, ui).await?
+                with_password(session, hop, spec, ui, &said).await?
             }
             AuthMethod::KeyboardInteractive => {
                 tried.push("keyboard-interactive".to_string());
-                with_challenge(session, hop, spec, ui).await?
+                with_challenge(session, hop, spec, ui, &said).await?
             }
         };
         if ok {
@@ -57,6 +62,45 @@ fn hop_error(hop: usize, spec: &HopSpec, message: impl std::fmt::Display) -> Tra
 
 fn accepted(result: &AuthResult) -> bool {
     result.success()
+}
+
+/// What the server offers to go on with, after it refused a method.
+fn offers(methods: &russh::MethodSet) -> Vec<String> {
+    methods
+        .iter()
+        .map(|method| <&str>::from(method).to_string())
+        .collect()
+}
+
+/// Tells the connection log how each authentication attempt ended. `method` names the method
+/// and, for a key, its path and public fingerprint: never a secret.
+struct Said<'a> {
+    hop: usize,
+    log: &'a Log,
+}
+
+impl Said<'_> {
+    fn result(&self, method: impl Fn() -> String, result: &AuthResult) {
+        self.outcome(
+            method,
+            match result {
+                AuthResult::Success => AuthOutcome::Accepted,
+                AuthResult::Failure {
+                    remaining_methods, ..
+                } => AuthOutcome::Refused {
+                    server_offers: offers(remaining_methods),
+                },
+            },
+        );
+    }
+
+    fn outcome(&self, method: impl Fn() -> String, outcome: AuthOutcome) {
+        self.log.emit(|| LogEvent::Authentication {
+            hop: self.hop,
+            method: method(),
+            outcome,
+        });
+    }
 }
 
 // ----------------------------------------------------------------------------- agent
@@ -95,8 +139,8 @@ enum AgentOutcome {
     Accepted,
     /// It could not be reached, or holds nothing to offer: why, in the person's terms.
     Nothing(String),
-    /// The server refused this many of its keys.
-    Refused(usize),
+    /// The server refused this many of its keys, and offers these methods to go on with.
+    Refused(usize, Vec<String>),
 }
 
 /// Whether `text` is a key in PuTTY's format (`.ppk`, versions 2 and 3).
@@ -166,23 +210,26 @@ async fn with_agent(
     hop: usize,
     spec: &HopSpec,
     tried: &mut Vec<String>,
+    said: &Said<'_>,
 ) -> Result<bool, TransportError> {
     let only = match spec.identity_file.as_deref() {
         None => None,
         Some(path) => match public_key_of(path) {
             Some(key) => Some((path, key)),
             None => {
-                tried.push(format!(
-                    "agent (no key offered: the public key of {} cannot be read; put its .pub \
-                     beside it)",
+                let why = format!(
+                    "no key offered: the public key of {} cannot be read; put its .pub \
+                     beside it",
                     path.display()
-                ));
+                );
+                said.outcome(|| "agent".into(), AuthOutcome::Skipped { why: why.clone() });
+                tried.push(format!("agent ({why})"));
                 return Ok(false);
             }
         },
     };
     let only = only.as_ref().map(|(path, key)| (*path, key));
-    let mut said = Vec::new();
+    let mut described = Vec::new();
 
     #[cfg(unix)]
     {
@@ -193,9 +240,10 @@ async fn with_agent(
             }
             Err(e) => AgentOutcome::Nothing(format!("could not reach it: {e}")),
         };
+        log_agent(said, "ssh-agent", &outcome);
         match outcome {
             AgentOutcome::Accepted => return Ok(true),
-            other => said.push(describe("ssh-agent", other)),
+            other => described.push(describe("ssh-agent", other)),
         }
     }
     #[cfg(windows)]
@@ -205,21 +253,38 @@ async fn with_agent(
             Ok(agent) => agent_identities(session, hop, spec, agent, only).await?,
             Err(_) => AgentOutcome::Nothing("not running".into()),
         };
+        log_agent(said, "OpenSSH agent", &outcome);
         match outcome {
             AgentOutcome::Accepted => return Ok(true),
-            other => said.push(describe("OpenSSH agent", other)),
+            other => described.push(describe("OpenSSH agent", other)),
         }
         let outcome = match AgentClient::connect_pageant().await {
             Ok(agent) => agent_identities(session, hop, spec, agent, only).await?,
             Err(_) => AgentOutcome::Nothing("not running".into()),
         };
+        log_agent(said, "Pageant", &outcome);
         match outcome {
             AgentOutcome::Accepted => return Ok(true),
-            other => said.push(describe("Pageant", other)),
+            other => described.push(describe("Pageant", other)),
         }
     }
-    tried.push(format!("agent ({})", said.join("; ")));
+    tried.push(format!("agent ({})", described.join("; ")));
     Ok(false)
+}
+
+/// What an agent did, for the connection log.
+fn log_agent(said: &Said<'_>, name: &str, outcome: &AgentOutcome) {
+    let method = || format!("agent ({name})");
+    said.outcome(
+        method,
+        match outcome {
+            AgentOutcome::Accepted => AuthOutcome::Accepted,
+            AgentOutcome::Nothing(why) => AuthOutcome::Skipped { why: why.clone() },
+            AgentOutcome::Refused(_, server_offers) => AuthOutcome::Refused {
+                server_offers: server_offers.clone(),
+            },
+        },
+    );
 }
 
 /// `name: what it did`, for `tried`.
@@ -227,8 +292,8 @@ fn describe(name: &str, outcome: AgentOutcome) -> String {
     match outcome {
         AgentOutcome::Accepted => format!("{name}: accepted"),
         AgentOutcome::Nothing(why) => format!("{name}: {why}"),
-        AgentOutcome::Refused(1) => format!("{name}: 1 key refused"),
-        AgentOutcome::Refused(n) => format!("{name}: {n} keys refused"),
+        AgentOutcome::Refused(1, _) => format!("{name}: 1 key refused"),
+        AgentOutcome::Refused(n, _) => format!("{name}: {n} keys refused"),
     }
 }
 
@@ -270,6 +335,7 @@ where
         .map_err(|e| hop_error(hop, spec, e))?
         .flatten();
     let mut refused = 0;
+    let mut server_offers = Vec::new();
     for identity in offered {
         let result = match identity {
             AgentIdentity::PublicKey { key, .. } => {
@@ -285,7 +351,13 @@ where
         };
         match result {
             Ok(r) if accepted(&r) => return Ok(AgentOutcome::Accepted),
-            Ok(_) => refused += 1,
+            Ok(AuthResult::Failure {
+                remaining_methods, ..
+            }) => {
+                refused += 1;
+                server_offers = offers(&remaining_methods);
+            }
+            Ok(AuthResult::Success) => return Ok(AgentOutcome::Accepted),
             Err(e) => {
                 return Err(hop_error(
                     hop,
@@ -295,7 +367,7 @@ where
             }
         }
     }
-    Ok(AgentOutcome::Refused(refused))
+    Ok(AgentOutcome::Refused(refused, server_offers))
 }
 
 // ------------------------------------------------------------------------------- key
@@ -396,17 +468,23 @@ async fn with_key(
     spec: &HopSpec,
     ui: &Arc<dyn Interaction>,
     tried: &mut Vec<String>,
+    said: &Said<'_>,
 ) -> Result<bool, TransportError> {
     let candidates = key_candidates(spec);
     if candidates.is_empty() {
-        tried.push(format!(
-            "key (none of {} in ~/.ssh)",
-            DEFAULT_KEYS.join(", ")
-        ));
+        let why = format!("none of {} in ~/.ssh", DEFAULT_KEYS.join(", "));
+        said.outcome(|| "key".into(), AuthOutcome::Skipped { why: why.clone() });
+        tried.push(format!("key ({why})"));
     }
     for path in candidates {
         tried.push(format!("key {}", path.display()));
         let key = Arc::new(load_key(&path, hop, spec, ui).await?);
+        // The key by its path and its public fingerprint: never more.
+        let named = format!(
+            "{} {}",
+            path.display(),
+            key.public_key().fingerprint(HashAlg::Sha256)
+        );
 
         // User certificate next to the key (`id_ed25519-cert.pub`), like OpenSSH.
         let mut cert_path = path.as_os_str().to_owned();
@@ -416,6 +494,7 @@ async fn with_key(
                 .authenticate_openssh_cert(&spec.user, key.clone(), cert)
                 .await
                 .map_err(|e| hop_error(hop, spec, e))?;
+            said.result(|| format!("certificate of key {named}"), &result);
             if accepted(&result) {
                 return Ok(true);
             }
@@ -430,6 +509,7 @@ async fn with_key(
             .authenticate_publickey(&spec.user, PrivateKeyWithHashAlg::new(key, hash))
             .await
             .map_err(|e| hop_error(hop, spec, e))?;
+        said.result(|| format!("key {named}"), &result);
         if accepted(&result) {
             return Ok(true);
         }
@@ -444,6 +524,7 @@ async fn with_password(
     hop: usize,
     spec: &HopSpec,
     ui: &Arc<dyn Interaction>,
+    said: &Said<'_>,
 ) -> Result<bool, TransportError> {
     // A password asked for may be remembered, and only once the server accepted it: a wrong
     // one is never kept.
@@ -467,6 +548,7 @@ async fn with_password(
         .authenticate_password(&spec.user, password.expose())
         .await
         .map_err(|e| hop_error(hop, spec, e))?;
+    said.result(|| "password".into(), &result);
     let ok = accepted(&result);
     if ok && remember {
         ui.remember_password(hop, &password).await;
@@ -481,6 +563,7 @@ async fn with_challenge(
     hop: usize,
     spec: &HopSpec,
     ui: &Arc<dyn Interaction>,
+    said: &Said<'_>,
 ) -> Result<bool, TransportError> {
     let mut response = session
         .authenticate_keyboard_interactive_start(&spec.user, None::<String>)
@@ -489,8 +572,21 @@ async fn with_challenge(
     // A server may chain several rounds (password and then a 2FA code).
     for _ in 0..10 {
         match response {
-            KeyboardInteractiveAuthResponse::Success => return Ok(true),
-            KeyboardInteractiveAuthResponse::Failure { .. } => return Ok(false),
+            KeyboardInteractiveAuthResponse::Success => {
+                said.outcome(|| "keyboard-interactive".into(), AuthOutcome::Accepted);
+                return Ok(true);
+            }
+            KeyboardInteractiveAuthResponse::Failure {
+                remaining_methods, ..
+            } => {
+                said.outcome(
+                    || "keyboard-interactive".into(),
+                    AuthOutcome::Refused {
+                        server_offers: offers(&remaining_methods),
+                    },
+                );
+                return Ok(false);
+            }
             KeyboardInteractiveAuthResponse::InfoRequest {
                 instructions,
                 prompts,
@@ -942,11 +1038,11 @@ mod tests {
             "Pageant: not running"
         );
         assert_eq!(
-            describe("ssh-agent", AgentOutcome::Refused(1)),
+            describe("ssh-agent", AgentOutcome::Refused(1, Vec::new())),
             "ssh-agent: 1 key refused"
         );
         assert_eq!(
-            describe("OpenSSH agent", AgentOutcome::Refused(3)),
+            describe("OpenSSH agent", AgentOutcome::Refused(3, Vec::new())),
             "OpenSSH agent: 3 keys refused"
         );
     }

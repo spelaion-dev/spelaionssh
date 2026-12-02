@@ -79,6 +79,10 @@ what was changed.
 - A hop's command never runs through a shell (SSH-30): `command_words` splits it,
   `substitute` puts `%h`/`%p` into each argument on its own, a host beginning with `-` is
   refused, and `HopProcess` kills it with everything it started (process group / job object).
+- The connection log (`src/log.rs`, `connect_logged`) is told from the transport's own
+  decisions, never packets: no type of it has a field that could hold a secret, and a key is
+  its path and public fingerprint. A new event is a new variant there, and a test that tries
+  to get a secret into it.
 - A knock waits for no answer and its failure is not an error; the connection after it says
   what happened. Knocks go only from this machine to an address it connects to itself.
 - No message of `TransportError` holds a secret. Hops are counted from 1 in messages and from

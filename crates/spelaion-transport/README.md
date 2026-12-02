@@ -27,6 +27,14 @@ Not from SpelaionDB, so not in the table below: nothing to take back there.
   would help). Russh's `des` feature for `3des-cbc`. **`tests/legacy.rs`**: testing/docker's
   legacy-only listeners. The message for nothing in common changed for every hop: a fix to
   take to SpelaionDB's copy too, where russh's own words were shown.
+- **The connection log** (SSH-124, TERM-12): `src/log.rs` (`LogEvent` and the types it is
+  made of, its one-line `Display`), `connect_logged` (`connection.rs`), and where the events
+  are told: `route.rs` (each hop reached, the key exchange in `kex_done`, the hop up or failed),
+  `hostkeys.rs` (`verify`'s verdict with the file and line that trusted or blocked the key),
+  `auth.rs` (each method tried and how it ended, with what the server offers), `connection.rs`
+  (channels opened). **`tests/connection_log.rs`**: a failed login through two hops, and a
+  password, a passphrase and a keyboard-interactive answer (against a russh server of the
+  test's own) kept out of the log and its file.
 - **`src/knock.rs`** (SSH-121): port knocking, `RouteSpec::knock` (a field SpelaionDB's
   `TunnelSpec` does not have) and `knock`, called by `Route::connect_observed` through
   `knock_first_hop` before the first hop is connected to. **`tests/knock.rs`**: the order and

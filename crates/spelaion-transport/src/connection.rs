@@ -10,11 +10,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use russh::client::Msg;
 use russh::{Channel, ChannelMsg, ChannelOpenFailure};
 
+use crate::log::Log;
 use crate::route::{ByteStream, Route};
 use crate::{
     Algorithms, AnotherConnection, ConnectionState, Interaction, KnownHosts, RouteSpec, RouteStage,
     Target, TransportError,
 };
+use crate::{ChannelKind, LogEvent};
 
 /// Opens `route` and returns the connection to its last hop, authenticated. Every hop's key
 /// is checked against `known_hosts` (ADR-007): a key that changed is
@@ -30,6 +32,28 @@ pub async fn connect(
     interaction: Arc<dyn Interaction>,
     observer: impl Fn(RouteStage) + Send + Sync + 'static,
 ) -> Result<Connection, TransportError> {
+    open(route, known_hosts, interaction, observer, Log::default()).await
+}
+
+/// [`connect`], telling `log` what each hop does as it happens, and what the connection does
+/// afterwards (its channels): the connection log (TERM-12). No [`LogEvent`] can hold a secret.
+pub async fn connect_logged(
+    route: &RouteSpec,
+    known_hosts: &KnownHosts,
+    interaction: Arc<dyn Interaction>,
+    observer: impl Fn(RouteStage) + Send + Sync + 'static,
+    log: impl Fn(LogEvent) + Send + Sync + 'static,
+) -> Result<Connection, TransportError> {
+    open(route, known_hosts, interaction, observer, Log::to(log)).await
+}
+
+async fn open(
+    route: &RouteSpec,
+    known_hosts: &KnownHosts,
+    interaction: Arc<dyn Interaction>,
+    observer: impl Fn(RouteStage) + Send + Sync + 'static,
+    log: Log,
+) -> Result<Connection, TransportError> {
     let Some(last) = route.hops.last() else {
         return Err(TransportError::Other(
             "a connection needs an SSH server, and the route has no hops".into(),
@@ -38,7 +62,8 @@ pub async fn connect(
     let hop = route.hops.len() - 1;
     let host = last.host.clone();
     let (port, user) = (last.port, last.user.clone());
-    let opened = Route::connect_observed(route, known_hosts, interaction, &observer).await?;
+    let opened =
+        Route::connect_logged(route, known_hosts, interaction, &observer, log.clone()).await?;
     Ok(Connection {
         inner: Arc::new(Shared {
             route: opened,
@@ -47,6 +72,7 @@ pub async fn connect(
             port,
             user,
             sessions: Arc::new(AtomicUsize::new(0)),
+            log,
         }),
     })
 }
@@ -63,6 +89,8 @@ struct Shared {
     user: String,
     /// Session channels open on the connection: each holds a [`SessionSlot`].
     sessions: Arc<AtomicUsize>,
+    /// Where the channels opened are told (the connection log).
+    log: Log,
 }
 
 /// One session channel counted in [`Connection::sessions_open`], from the moment the server
@@ -136,14 +164,19 @@ impl Connection {
     pub async fn open_session(&self) -> Result<SessionChannel, TransportError> {
         let session = self.session()?;
         match session.channel_open_session().await {
-            Ok(channel) => Ok(SessionChannel {
-                channel: Some(channel),
-                pending: VecDeque::new(),
-                closed: false,
-                hop: self.inner.hop,
-                host: self.inner.host.clone(),
-                slot: Some(SessionSlot::take(&self.inner.sessions)),
-                _connection: self.inner.clone(),
+            Ok(channel) => Ok({
+                self.inner.log.emit(|| LogEvent::ChannelOpened {
+                    kind: ChannelKind::Session,
+                });
+                SessionChannel {
+                    channel: Some(channel),
+                    pending: VecDeque::new(),
+                    closed: false,
+                    hop: self.inner.hop,
+                    host: self.inner.host.clone(),
+                    slot: Some(SessionSlot::take(&self.inner.sessions)),
+                    _connection: self.inner.clone(),
+                }
             }),
             Err(russh::Error::ChannelOpenFailure(failure)) => Err(TransportError::SessionRefused {
                 hop: self.inner.hop,
@@ -178,6 +211,12 @@ impl Connection {
     /// [`TransportError::Target`].
     pub async fn open_direct_tcpip(&self, target: &Target) -> Result<ByteStream, TransportError> {
         let stream = self.inner.route.stream(target).await?;
+        self.inner.log.emit(|| LogEvent::ChannelOpened {
+            kind: ChannelKind::DirectTcpip {
+                host: target.host.clone(),
+                port: target.port,
+            },
+        });
         Ok(stream.keeping(self.inner.clone()))
     }
 

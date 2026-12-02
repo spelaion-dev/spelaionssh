@@ -97,7 +97,8 @@ In code: `spelaion_transport::{RouteSpec, HopSpec, ProxySpec, ProxyKind, AuthMet
 ConnectOptions, Target, Interaction, NonInteractive, HostInfo, SecretRequest,
 KeyPassphraseAnswer, AnotherConnection, Secret, RouteStage, ConnectionState, TransportError,
 ProxyFailure, KnownHosts, connect, Connection, SessionChannel, ChannelEvent, ByteStream,
-KnockSequence, Knock, KnockProtocol, knock, Algorithms}`.
+KnockSequence, Knock, KnockProtocol, knock, Algorithms, connect_logged, LogEvent, Via,
+HostKeyVerdict, AuthOutcome, ChannelKind}`.
 They are SpelaionDB's, so the code SSH-107 brings from there fits them, but for port knocking
 (`RouteSpec::knock` and the rest, SSH-121), which is new here: `Route::connect` knocks at the
 first hop before connecting to it, and refuses a route that starts with a proxy or with a
@@ -122,6 +123,19 @@ pub async fn connect(
     known_hosts: &KnownHosts,
     interaction: Arc<dyn Interaction>,
     observer: impl Fn(RouteStage) + Send + Sync + 'static,
+) -> Result<Connection, TransportError>;
+
+/// `connect`, telling `log` what each hop does and the channels opened afterwards: the
+/// connection log (TERM-12, SSH-124). The caller keeps the events (in memory, and in a file
+/// only when the person asks); `LogEvent`'s `Display` is the line a person reads. No event
+/// can hold a secret: no field of these types is a password, a passphrase, an answer to a
+/// server's question or typed input; a key is its path and public fingerprint.
+pub async fn connect_logged(
+    route: &RouteSpec,
+    known_hosts: &KnownHosts,
+    interaction: Arc<dyn Interaction>,
+    observer: impl Fn(RouteStage) + Send + Sync + 'static,
+    log: impl Fn(LogEvent) + Send + Sync + 'static,
 ) -> Result<Connection, TransportError>;
 
 /// A byte stream to `target`: from the route's last hop; with no hops, through the proxy;
