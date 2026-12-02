@@ -26,6 +26,7 @@ mod core;
 pub mod event;
 mod output;
 pub mod route;
+mod screen;
 pub mod session;
 pub mod view;
 mod views;

@@ -48,6 +48,12 @@ impl RecentOutput {
         batches
     }
 
+    /// The bytes from `offset` to the end, if they are still kept.
+    pub(crate) fn since(&self, offset: u64) -> Option<Vec<u8>> {
+        let skip = usize::try_from(offset.checked_sub(self.start)?).ok()?;
+        (skip <= self.bytes.len()).then(|| self.bytes.iter().skip(skip).copied().collect())
+    }
+
     /// Everything kept, as batches of at most [`BATCH_MAX_BYTES`] from [`RecentOutput::start`]
     /// to [`RecentOutput::end`].
     pub(crate) fn replay(&self) -> Vec<OutputBatch> {
@@ -110,6 +116,16 @@ mod tests {
         let replay = output.replay();
         assert!(replay.iter().all(|b| b.bytes.len() <= BATCH_MAX_BYTES));
         assert_eq!(replay.last().map(OutputBatch::end), Some(output.end()));
+    }
+
+    #[test]
+    fn the_end_of_the_stream_is_there_while_it_is_kept() {
+        let mut output = RecentOutput::new(4);
+        output.push(b"abcdef");
+        assert_eq!(output.since(3).as_deref(), Some(&b"def"[..]));
+        assert_eq!(output.since(6).as_deref(), Some(&b""[..]));
+        assert_eq!(output.since(1), None);
+        assert_eq!(output.since(7), None);
     }
 
     #[test]

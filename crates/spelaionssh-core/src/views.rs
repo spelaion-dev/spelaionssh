@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use crate::output::RecentOutput;
+use crate::screen::ScreenCopy;
 use crate::session::{SessionState, TerminalSize, ViewId};
 use crate::view::{InputOrigin, OutputBatch, ViewSink, over_high_water};
 
@@ -20,21 +21,21 @@ struct AttachedView {
     size: Option<TerminalSize>,
 }
 
-/// What a view that attaches is sent before the live stream, to rebuild its screen.
-///
-/// Today it is the recent output the session still holds, replayed as it was. ADR-020 adds
-/// the core's copy of the screen drawn on top (SSH-143); it goes here, and changes neither
-/// [`Views::attach`] nor where the live stream starts.
+/// What a view that attaches is sent before the live stream, to rebuild its screen
+/// (ADR-020): the recent output the session still holds, replayed as it was, for the view's
+/// history; then the core's copy of the screen drawn on top.
 struct Rebuild {
     batches: Vec<OutputBatch>,
+    drawing: Vec<u8>,
     /// The offset of the first byte not in the rebuild: where the live stream starts.
     live_from: u64,
 }
 
 impl Rebuild {
-    fn of(output: &RecentOutput) -> Self {
+    fn of(output: &RecentOutput, screen: &ScreenCopy) -> Self {
         Self {
             batches: output.replay(),
+            drawing: screen.drawing(output),
             live_from: output.end(),
         }
     }
@@ -58,8 +59,9 @@ impl Views {
         sink: Arc<dyn ViewSink>,
         state: &SessionState,
         output: &RecentOutput,
+        screen: &ScreenCopy,
     ) -> bool {
-        let rebuild = Rebuild::of(output);
+        let rebuild = Rebuild::of(output, screen);
         if sink.state(state).is_err() {
             return false;
         }
@@ -67,6 +69,9 @@ impl Views {
             if sink.output(batch).is_err() {
                 return false;
             }
+        }
+        if sink.screen(rebuild.drawing).is_err() {
+            return false;
         }
         self.list.push(AttachedView {
             id,
@@ -197,6 +202,12 @@ mod tests {
     enum Sent {
         State(SessionState),
         Output(OutputBatch),
+        Screen(Vec<u8>),
+    }
+
+    /// The copy of a screen nothing was written to.
+    fn blank() -> ScreenCopy {
+        ScreenCopy::new(TerminalSize { cols: 80, rows: 24 })
     }
 
     #[derive(Default)]
@@ -228,6 +239,9 @@ mod tests {
         fn state(&self, state: &SessionState) -> Result<(), ViewGone> {
             self.push(Sent::State(state.clone()))
         }
+        fn screen(&self, drawing: Vec<u8>) -> Result<(), ViewGone> {
+            self.push(Sent::Screen(drawing))
+        }
     }
 
     fn view(n: u64) -> (ViewId, Arc<Memory>) {
@@ -235,12 +249,20 @@ mod tests {
     }
 
     #[test]
-    fn a_view_gets_the_state_then_the_buffer_then_the_live_stream() {
+    fn a_view_gets_the_state_then_the_buffer_then_the_screen_then_the_live_stream() {
         let mut output = RecentOutput::new(1024);
+        let mut screen = blank();
+        screen.feed(0, b"before");
         output.push(b"before");
         let mut views = Views::default();
         let (id, memory) = view(1);
-        assert!(views.attach(id, memory.clone(), &SessionState::Connected, &output));
+        assert!(views.attach(
+            id,
+            memory.clone(),
+            &SessionState::Connected,
+            &output,
+            &screen
+        ));
         for batch in output.push(b"after") {
             assert!(views.output(&batch).is_empty());
         }
@@ -252,6 +274,7 @@ mod tests {
                     offset: 0,
                     bytes: b"before".to_vec()
                 }),
+                Sent::Screen(screen.drawing(&output)),
                 Sent::Output(OutputBatch {
                     offset: 6,
                     bytes: b"after".to_vec()
@@ -268,8 +291,8 @@ mod tests {
         assert!(!views.held_back(end), "no view, keeps reading");
         let (fast, fast_sink) = view(1);
         let (slow, slow_sink) = view(2);
-        views.attach(fast, fast_sink, &SessionState::Connected, &output);
-        views.attach(slow, slow_sink, &SessionState::Connected, &output);
+        views.attach(fast, fast_sink, &SessionState::Connected, &output, &blank());
+        views.attach(slow, slow_sink, &SessionState::Connected, &output, &blank());
         output.push(&vec![b'x'; end as usize]);
         views.acknowledge(fast, end, end);
         assert!(views.held_back(end), "the slow one has drawn nothing");
@@ -285,7 +308,7 @@ mod tests {
         let mut views = Views::default();
         let output = RecentOutput::new(16);
         let (id, sink) = view(1);
-        views.attach(id, sink, &SessionState::Connected, &output);
+        views.attach(id, sink, &SessionState::Connected, &output, &blank());
         views.acknowledge(id, u64::MAX, 10);
         assert!(views.held_back(10 + HIGH_WATER_BYTES));
     }
@@ -296,20 +319,38 @@ mod tests {
         let mut views = Views::default();
         let (one, one_sink) = view(1);
         let (two, two_sink) = view(2);
-        views.attach(one, one_sink.clone(), &SessionState::Connected, &output);
-        views.attach(two, two_sink.clone(), &SessionState::Connected, &output);
+        views.attach(
+            one,
+            one_sink.clone(),
+            &SessionState::Connected,
+            &output,
+            &blank(),
+        );
+        views.attach(
+            two,
+            two_sink.clone(),
+            &SessionState::Connected,
+            &output,
+            &blank(),
+        );
         two_sink.close();
         let batch = OutputBatch {
             offset: 0,
             bytes: b"x".to_vec(),
         };
         assert_eq!(views.output(&batch), [two]);
-        assert_eq!(one_sink.sent().len(), 2);
+        assert_eq!(one_sink.sent().len(), 3);
         // The one left speaks now.
         assert!(views.may_speak(InputOrigin::View(one)));
         let (three, three_sink) = view(3);
         three_sink.close();
-        assert!(!views.attach(three, three_sink, &SessionState::Connected, &output));
+        assert!(!views.attach(
+            three,
+            three_sink,
+            &SessionState::Connected,
+            &output,
+            &blank()
+        ));
         assert!(views.may_speak(InputOrigin::View(one)));
     }
 
@@ -319,9 +360,9 @@ mod tests {
         let mut views = Views::default();
         let (one, one_sink) = view(1);
         let (two, two_sink) = view(2);
-        views.attach(one, one_sink, &SessionState::Connected, &output);
+        views.attach(one, one_sink, &SessionState::Connected, &output, &blank());
         assert!(views.may_speak(InputOrigin::View(one)));
-        views.attach(two, two_sink, &SessionState::Connected, &output);
+        views.attach(two, two_sink, &SessionState::Connected, &output, &blank());
         assert!(!views.may_speak(InputOrigin::View(one)));
         assert!(views.may_speak(InputOrigin::View(two)));
         views.focus(one);
@@ -341,7 +382,7 @@ mod tests {
         output.push(b"\x1b[6n replayed query");
         let mut views = Views::default();
         let (id, sink) = view(1);
-        views.attach(id, sink, &SessionState::Connected, &output);
+        views.attach(id, sink, &SessionState::Connected, &output, &blank());
         let live_from = output.end();
         assert!(!views.may_speak(InputOrigin::View(id)));
         views.acknowledge(id, live_from - 1, output.end());
@@ -356,7 +397,7 @@ mod tests {
         let mut views = Views::default();
         for n in 1..=3 {
             let (id, sink) = view(n);
-            views.attach(id, sink, &SessionState::Connected, &output);
+            views.attach(id, sink, &SessionState::Connected, &output, &blank());
         }
         views.focus(ViewId(1));
         views.detach(ViewId(1));
@@ -372,7 +413,7 @@ mod tests {
         let output = RecentOutput::new(16);
         let mut views = Views::default();
         let (id, sink) = view(1);
-        views.attach(id, sink, &SessionState::Connected, &output);
+        views.attach(id, sink, &SessionState::Connected, &output, &blank());
         assert_eq!(views.size(id), None);
         let size = TerminalSize {
             cols: 100,

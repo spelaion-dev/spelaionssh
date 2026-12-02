@@ -21,6 +21,7 @@ use crate::core::CoreRef;
 use crate::event::CoreEvent;
 use crate::output::RecentOutput;
 use crate::route::{self, Plan, RouteSecrets};
+use crate::screen::ScreenCopy;
 use crate::session::{
     ConnectStage, DisconnectReason, Failure, FailureKind, SessionId, SessionState, TerminalSize,
     ViewId,
@@ -111,6 +112,7 @@ pub(crate) async fn run(start: Start) {
         commands,
         state: first_state(&connection),
         output: RecentOutput::new(recent_output_bytes),
+        screen: ScreenCopy::new(size),
         views: Views::default(),
         size,
     };
@@ -127,8 +129,11 @@ struct Actor {
     commands: mpsc::UnboundedReceiver<Command>,
     state: SessionState,
     output: RecentOutput,
+    /// The copy of the screen of ADR-020, at `size`.
+    screen: ScreenCopy,
     views: Views,
-    /// The session's one size: that of the view the person last typed in or resized.
+    /// The session's one size: that of the view the person last typed in or resized. Only
+    /// [`Actor::set_size`] changes it.
     size: TerminalSize,
 }
 
@@ -294,7 +299,7 @@ impl Actor {
             Command::Write { .. } => {}
             Command::Resize { view, size } => {
                 if self.views.set_size(view, size) {
-                    self.size = size;
+                    self.set_size(size);
                 }
             }
             Command::Attach { .. }
@@ -339,7 +344,10 @@ impl Actor {
     fn about_views(&mut self, command: Command) {
         match command {
             Command::Attach { view, sink } => {
-                if !self.views.attach(view, sink, &self.state, &self.output) {
+                if !self
+                    .views
+                    .attach(view, sink, &self.state, &self.output, &self.screen)
+                {
                     self.forget(&[view]);
                 }
             }
@@ -355,13 +363,22 @@ impl Actor {
 
     async fn take_size(&mut self, size: TerminalSize, channel: &SessionChannel) {
         if size != self.size {
-            self.size = size;
+            self.set_size(size);
             let _ = channel.resize(size.cols.into(), size.rows.into()).await;
         }
     }
 
-    /// Output from the program: kept, and sent to every view.
+    /// The session's size, and its copy of the screen's with it: never one apart from the
+    /// other.
+    fn set_size(&mut self, size: TerminalSize) {
+        self.size = size;
+        self.screen.resize(size);
+    }
+
+    /// Output from the program: kept, drawn on the copy of the screen, and sent to every
+    /// view.
     fn emit(&mut self, bytes: &[u8]) {
+        self.screen.feed(self.output.end(), bytes);
         for batch in self.output.push(bytes) {
             let gone = self.views.output(&batch);
             self.forget(&gone);
