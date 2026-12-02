@@ -1,0 +1,301 @@
+//! The person's settings (SSH-48): read and saved by `spelaionssh-config` in
+//! `ssh/settings.toml`, and applied to every window at once. Saving tells every window
+//! (`SettingsChanged`), which applies what it shows: the theme and the side panel's side; the
+//! interface size is the webview's own zoom, set here on every window. The terminal's, the
+//! mouse's, the tabs' and the connections' settings are read by what uses them as it arrives
+//! (SSH-20, SSH-23, SSH-24, SSH-37).
+//!
+//! These types translate the configuration's own, generated to TypeScript.
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+use spelaionssh_config as config;
+use spelaionssh_config::personal_folder;
+use spelaionssh_desktop_macros::command;
+use tauri::Manager;
+use tauri_specta::Event;
+
+use crate::error::{CmdResult, CommandError};
+
+macro_rules! mirror_enum {
+    ($(#[$meta:meta])* $name:ident = $theirs:ident { $($variant:ident),+ $(,)? }) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+        #[serde(rename_all = "camelCase")]
+        pub enum $name { $($variant),+ }
+
+        impl From<config::$theirs> for $name {
+            fn from(value: config::$theirs) -> Self {
+                match value { $(config::$theirs::$variant => Self::$variant),+ }
+            }
+        }
+
+        impl From<$name> for config::$theirs {
+            fn from(value: $name) -> Self {
+                match value { $($name::$variant => Self::$variant),+ }
+            }
+        }
+    };
+}
+
+mirror_enum!(
+    ThemeItem = Theme {
+        System,
+        Light,
+        Dark
+    }
+);
+mirror_enum!(SidebarSideItem = SidebarSide { Left, Right });
+mirror_enum!(
+    CursorShapeItem = CursorShape {
+        Block,
+        Underline,
+        Bar
+    }
+);
+mirror_enum!(
+    BellItem = Bell {
+        Visual,
+        Sound,
+        None
+    }
+);
+mirror_enum!(OnOutputItem = OnOutput { Stay, End });
+mirror_enum!(RightButtonItem = RightButton { Menu, Paste });
+mirror_enum!(MiddleButtonItem = MiddleButton { Paste, Nothing });
+mirror_enum!(
+    CloseQuestionItem = CloseQuestion {
+        LiveSession,
+        Several
+    }
+);
+
+/// Every setting, as the settings page shows and saves it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsItem {
+    pub theme: ThemeItem,
+    /// In percent, one of `SettingsLimits::interface_sizes`.
+    pub interface_size: u16,
+    pub sidebar: SidebarSideItem,
+    /// `null` for the app's own list of monospace fonts.
+    pub font_family: Option<String>,
+    pub font_size: u16,
+    pub scrollback: u32,
+    pub scrollbar: bool,
+    pub cursor_shape: CursorShapeItem,
+    pub cursor_blink: bool,
+    pub bell: BellItem,
+    pub term_type: String,
+    pub on_output: OnOutputItem,
+    pub right_button: RightButtonItem,
+    pub middle_button: MiddleButtonItem,
+    pub select_to_copy: bool,
+    pub close_on_clean_exit: bool,
+    pub remote_title: bool,
+    pub window_title: String,
+    pub close_question: CloseQuestionItem,
+    pub keepalive_interval: u32,
+}
+
+impl From<&config::Settings> for SettingsItem {
+    fn from(s: &config::Settings) -> Self {
+        Self {
+            theme: s.appearance.theme.into(),
+            interface_size: s.appearance.interface_size,
+            sidebar: s.appearance.sidebar.into(),
+            font_family: s.terminal.font_family.clone(),
+            font_size: s.terminal.font_size,
+            scrollback: s.terminal.scrollback,
+            scrollbar: s.terminal.scrollbar,
+            cursor_shape: s.terminal.cursor_shape.into(),
+            cursor_blink: s.terminal.cursor_blink,
+            bell: s.terminal.bell.into(),
+            term_type: s.terminal.term_type.clone(),
+            on_output: s.scrolling.on_output.into(),
+            right_button: s.mouse.right_button.into(),
+            middle_button: s.mouse.middle().into(),
+            select_to_copy: s.mouse.select_to_copy,
+            close_on_clean_exit: s.tabs.close_on_clean_exit,
+            remote_title: s.tabs.remote_title,
+            window_title: s.tabs.window_title.clone(),
+            close_question: s.closing.ask.into(),
+            keepalive_interval: s.connection.keepalive_interval,
+        }
+    }
+}
+
+impl From<SettingsItem> for config::Settings {
+    fn from(s: SettingsItem) -> Self {
+        config::Settings {
+            schema_version: config::SETTINGS_SCHEMA_VERSION,
+            appearance: config::Appearance {
+                theme: s.theme.into(),
+                interface_size: s.interface_size,
+                sidebar: s.sidebar.into(),
+            },
+            terminal: config::TerminalSettings {
+                font_family: s
+                    .font_family
+                    .map(|font| font.trim().to_owned())
+                    .filter(|font| !font.is_empty()),
+                font_size: s.font_size,
+                scrollback: s.scrollback,
+                scrollbar: s.scrollbar,
+                cursor_shape: s.cursor_shape.into(),
+                cursor_blink: s.cursor_blink,
+                bell: s.bell.into(),
+                term_type: s.term_type.trim().to_owned(),
+            },
+            scrolling: config::Scrolling {
+                on_output: s.on_output.into(),
+            },
+            mouse: config::Mouse {
+                right_button: s.right_button.into(),
+                // Written as chosen: what the page shows is what the file then says.
+                middle_button: Some(s.middle_button.into()),
+                select_to_copy: s.select_to_copy,
+            },
+            tabs: config::TabSettings {
+                close_on_clean_exit: s.close_on_clean_exit,
+                remote_title: s.remote_title,
+                window_title: s.window_title,
+            },
+            closing: config::Closing {
+                ask: s.close_question.into(),
+            },
+            connection: config::ConnectionDefaults {
+                keepalive_interval: s.keepalive_interval,
+            },
+        }
+    }
+}
+
+/// The settings as the file says them, or every default and why the file is not used.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsState {
+    pub settings: SettingsItem,
+    /// The file does not load: the defaults apply, and saving is refused until it is fixed.
+    pub problem: Option<String>,
+}
+
+/// What the settings may be, as the configuration checks them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsLimits {
+    pub interface_sizes: Vec<u16>,
+    pub font_size_min: u16,
+    pub font_size_max: u16,
+    pub max_scrollback: u32,
+    pub max_keepalive_interval: u32,
+    pub max_window_title: u32,
+    pub window_title_placeholders: Vec<String>,
+}
+
+/// The settings were saved: every window applies them.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsChanged {
+    pub settings: SettingsItem,
+}
+
+/// The webview's zoom for an interface size in percent.
+pub(crate) fn interface_scale(size: u16) -> f64 {
+    f64::from(size) / 100.0
+}
+
+/// The settings now: what the file says, or every default when it does not exist or does not
+/// load.
+pub(crate) fn current() -> config::Settings {
+    personal_folder()
+        .and_then(|personal| config::load_settings(&personal).ok())
+        .unwrap_or_default()
+}
+
+#[command]
+pub async fn get_settings() -> CmdResult<SettingsState> {
+    let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
+    Ok(match config::load_settings(&personal) {
+        Ok(settings) => SettingsState {
+            settings: SettingsItem::from(&settings),
+            problem: None,
+        },
+        Err(problem) => SettingsState {
+            settings: SettingsItem::from(&config::Settings::default()),
+            problem: Some(problem.to_string()),
+        },
+    })
+}
+
+#[command]
+pub async fn settings_limits() -> CmdResult<SettingsLimits> {
+    Ok(SettingsLimits {
+        interface_sizes: config::INTERFACE_SIZES.to_vec(),
+        font_size_min: *config::FONT_SIZES.start(),
+        font_size_max: *config::FONT_SIZES.end(),
+        max_scrollback: config::MAX_SCROLLBACK,
+        max_keepalive_interval: config::MAX_KEEPALIVE_INTERVAL,
+        max_window_title: u32::try_from(config::MAX_WINDOW_TITLE).unwrap_or(u32::MAX),
+        window_title_placeholders: config::WINDOW_TITLE_PLACEHOLDERS
+            .iter()
+            .map(|p| (*p).to_owned())
+            .collect(),
+    })
+}
+
+/// Saves every setting, then applies them to every window: the interface size here, the rest
+/// in each window's page when it hears `SettingsChanged`. The configuration refuses a value it
+/// cannot have, and then nothing changes. Returns what was saved.
+#[command]
+pub async fn save_settings(
+    settings: SettingsItem,
+    app: tauri::AppHandle,
+) -> CmdResult<SettingsItem> {
+    let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
+    let settings = config::Settings::from(settings);
+    config::save_settings(&personal, &settings).map_err(|error| match error {
+        config::SettingsError::Invalid(invalid) => CommandError::InvalidSetting {
+            field: invalid.field.to_owned(),
+            detail: invalid.message,
+        },
+        error @ (config::SettingsError::Refused(_)
+        | config::SettingsError::Io { .. }
+        | config::SettingsError::WouldNotReadBack { .. }) => CommandError::NotSaved {
+            detail: error.to_string(),
+        },
+    })?;
+    let saved = SettingsItem::from(&settings);
+    for window in app.webview_windows().values() {
+        // A window that cannot zoom keeps its size; the others still change.
+        let _ = window.set_zoom(interface_scale(saved.interface_size));
+    }
+    // Every window hears it, the one that saved included. One that misses it keeps what it
+    // had until it reads the settings again.
+    let _ = SettingsChanged {
+        settings: saved.clone(),
+    }
+    .emit(&app);
+    Ok(saved)
+}
+
+/// The families of the system's fixed-width fonts, sorted: the settings page offers them, and
+/// a name can still be typed.
+#[command]
+pub async fn system_fonts() -> CmdResult<Vec<String>> {
+    let fonts = tauri::async_runtime::spawn_blocking(|| {
+        let mut database = fontdb::Database::new();
+        database.load_system_fonts();
+        let mut families: Vec<String> = database
+            .faces()
+            .filter(|face| face.monospaced)
+            .filter_map(|face| face.families.first().map(|(name, _)| name.clone()))
+            .collect();
+        families.sort_by_key(|name| name.to_lowercase());
+        families.dedup();
+        families
+    })
+    .await
+    .unwrap_or_default();
+    Ok(fonts)
+}

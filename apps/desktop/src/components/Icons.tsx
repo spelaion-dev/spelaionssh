@@ -11,6 +11,7 @@ import {
   PanelLeftClose,
   Plus,
   Server,
+  Settings,
   SquareTerminal,
   X,
 } from "lucide-react";
@@ -25,6 +26,7 @@ const ICONS = {
   hideSidePanel: PanelLeftClose,
   more: Ellipsis,
   session: SquareTerminal,
+  settings: Settings,
 } as const satisfies Record<string, LucideIcon>;
 
 export type IconName = keyof typeof ICONS;

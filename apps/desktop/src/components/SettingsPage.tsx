@@ -1,0 +1,486 @@
+import { type ReactNode, useEffect, useId, useState } from "react";
+import { useTranslation } from "react-i18next";
+import type { SettingsLimits } from "../bindings";
+import { commands } from "../bindings";
+import { errorText } from "../errorText";
+import { fieldOf, numberRange, type Settings, wholeNumber, withField } from "../settings";
+import { Icon } from "./Icons";
+
+/** The settings page (SSH-48): every change is saved at once by the configuration in
+ *  `ssh/settings.toml` and applied to every window. `settings` is what the windows last heard;
+ *  `problem` says why the file is not used, when it does not load. */
+export function SettingsPage({ settings, problem }: { settings: Settings; problem: string | null }) {
+  const { t } = useTranslation("shell");
+  const [limits, setLimits] = useState<SettingsLimits | null>(null);
+  const [fonts, setFonts] = useState<readonly string[]>([]);
+  const [failure, setFailure] = useState<{ field: keyof Settings | null; text: string } | null>(null);
+  const id = useId();
+
+  useEffect(() => {
+    void commands.settingsLimits().then((result) => {
+      if (result.status === "ok") setLimits(result.data);
+    });
+    void commands.systemFonts().then((result) => {
+      if (result.status === "ok") setFonts(result.data);
+    });
+  }, []);
+
+  const save = async (next: Settings) => {
+    setFailure(null);
+    const result = await commands.saveSettings(next);
+    if (result.status === "error") {
+      const error = result.error;
+      setFailure({
+        field: error.kind === "invalidSetting" ? fieldOf(error.field) : null,
+        text: errorText(t, "saveSettings", error),
+      });
+    }
+  };
+  const change = <K extends keyof Settings>(field: K, value: Settings[K]) => void save(withField(settings, field, value));
+  const errorFor = (field: keyof Settings) => (failure?.field === field ? failure.text : null);
+
+  return (
+    <div className="settings-page">
+      <div className="settings-content">
+        <h1 className="settings-title">{t("settings.title")}</h1>
+        <p className="settings-intro">{t("settings.intro")}</p>
+        {problem !== null && (
+          <p className="settings-banner" role="alert">
+            <Icon name="error" />
+            <span>{t("settings.fileProblem", { detail: problem })}</span>
+          </p>
+        )}
+        {failure !== null && failure.field === null && (
+          <p className="settings-banner" role="alert">
+            <Icon name="error" />
+            <span>{failure.text}</span>
+          </p>
+        )}
+
+        <Section title={t("settings.appearance")}>
+          <Choice
+            id={`${id}-theme`}
+            label={t("settings.theme")}
+            value={settings.theme}
+            options={[
+              ["system", t("settings.themeSystem")],
+              ["light", t("settings.themeLight")],
+              ["dark", t("settings.themeDark")],
+            ]}
+            onChange={(value) => change("theme", value)}
+          />
+          <Choice
+            id={`${id}-size`}
+            label={t("settings.interfaceSize")}
+            value={String(settings.interfaceSize)}
+            options={(limits?.interfaceSizes ?? [settings.interfaceSize]).map((size) => [
+              String(size),
+              t("settings.percent", { value: size }),
+            ])}
+            onChange={(value) => change("interfaceSize", Number(value))}
+          />
+          <Choice
+            id={`${id}-sidebar`}
+            label={t("settings.sidebar")}
+            value={settings.sidebar}
+            options={[
+              ["left", t("settings.sidebarLeft")],
+              ["right", t("settings.sidebarRight")],
+            ]}
+            onChange={(value) => change("sidebar", value)}
+          />
+        </Section>
+
+        <p className="settings-note">{t("settings.laterNote")}</p>
+
+        <Section title={t("settings.terminal")}>
+          <TypedText
+            id={`${id}-font`}
+            label={t("settings.font")}
+            help={t("settings.fontHelp")}
+            value={settings.fontFamily ?? ""}
+            list={fonts}
+            code={false}
+            error={errorFor("fontFamily")}
+            onCommit={(text) => change("fontFamily", text.trim() === "" ? null : text.trim())}
+          />
+          <div className="field-row">
+            <TypedNumber
+              id={`${id}-font-size`}
+              label={t("settings.fontSize")}
+              value={settings.fontSize}
+              range={limits ? numberRange("fontSize", limits) : null}
+              error={errorFor("fontSize")}
+              onCommit={(value) => change("fontSize", value)}
+            />
+            <TypedNumber
+              id={`${id}-scrollback`}
+              label={t("settings.scrollback")}
+              value={settings.scrollback}
+              range={limits ? numberRange("scrollback", limits) : null}
+              error={errorFor("scrollback")}
+              onCommit={(value) => change("scrollback", value)}
+            />
+          </div>
+          <Check
+            id={`${id}-scrollbar`}
+            label={t("settings.scrollbar")}
+            checked={settings.scrollbar}
+            onChange={(value) => change("scrollbar", value)}
+          />
+          <Choice
+            id={`${id}-cursor`}
+            label={t("settings.cursorShape")}
+            value={settings.cursorShape}
+            options={[
+              ["block", t("settings.cursorBlock")],
+              ["underline", t("settings.cursorUnderline")],
+              ["bar", t("settings.cursorBar")],
+            ]}
+            onChange={(value) => change("cursorShape", value)}
+          />
+          <Check
+            id={`${id}-blink`}
+            label={t("settings.cursorBlink")}
+            checked={settings.cursorBlink}
+            onChange={(value) => change("cursorBlink", value)}
+          />
+          <Choice
+            id={`${id}-bell`}
+            label={t("settings.bell")}
+            value={settings.bell}
+            options={[
+              ["visual", t("settings.bellVisual")],
+              ["sound", t("settings.bellSound")],
+              ["none", t("settings.bellNone")],
+            ]}
+            onChange={(value) => change("bell", value)}
+          />
+          <TypedText
+            id={`${id}-term`}
+            label={t("settings.termType")}
+            help={t("settings.termTypeHelp")}
+            value={settings.termType}
+            list={[]}
+            code
+            error={errorFor("termType")}
+            onCommit={(text) => change("termType", text.trim())}
+          />
+        </Section>
+
+        <Section title={t("settings.scrolling")}>
+          <Choice
+            id={`${id}-output`}
+            label={t("settings.onOutput")}
+            help={t("settings.onOutputHelp")}
+            value={settings.onOutput}
+            options={[
+              ["stay", t("settings.onOutputStay")],
+              ["end", t("settings.onOutputEnd")],
+            ]}
+            onChange={(value) => change("onOutput", value)}
+          />
+        </Section>
+
+        <Section title={t("settings.mouse")}>
+          <Choice
+            id={`${id}-right`}
+            label={t("settings.rightButton")}
+            value={settings.rightButton}
+            options={[
+              ["menu", t("settings.rightMenu")],
+              ["paste", t("settings.paste")],
+            ]}
+            onChange={(value) => change("rightButton", value)}
+          />
+          <Choice
+            id={`${id}-middle`}
+            label={t("settings.middleButton")}
+            value={settings.middleButton}
+            options={[
+              ["paste", t("settings.paste")],
+              ["nothing", t("settings.middleNothing")],
+            ]}
+            onChange={(value) => change("middleButton", value)}
+          />
+          <Check
+            id={`${id}-select`}
+            label={t("settings.selectToCopy")}
+            checked={settings.selectToCopy}
+            onChange={(value) => change("selectToCopy", value)}
+          />
+        </Section>
+
+        <Section title={t("settings.tabs")}>
+          <Check
+            id={`${id}-clean-exit`}
+            label={t("settings.closeOnCleanExit")}
+            help={t("settings.closeOnCleanExitHelp")}
+            checked={settings.closeOnCleanExit}
+            onChange={(value) => change("closeOnCleanExit", value)}
+          />
+          <Check
+            id={`${id}-remote-title`}
+            label={t("settings.remoteTitle")}
+            help={t("settings.remoteTitleHelp")}
+            checked={settings.remoteTitle}
+            onChange={(value) => change("remoteTitle", value)}
+          />
+          <TypedText
+            id={`${id}-title`}
+            label={t("settings.windowTitle")}
+            help={t("settings.windowTitleHelp", { placeholders: (limits?.windowTitlePlaceholders ?? []).join(" ") })}
+            value={settings.windowTitle}
+            list={[]}
+            code
+            error={errorFor("windowTitle")}
+            onCommit={(text) => change("windowTitle", text)}
+          />
+          <Choice
+            id={`${id}-close`}
+            label={t("settings.closeQuestion")}
+            value={settings.closeQuestion}
+            options={[
+              ["liveSession", t("settings.closeLiveSession")],
+              ["several", t("settings.closeSeveral")],
+            ]}
+            onChange={(value) => change("closeQuestion", value)}
+          />
+        </Section>
+
+        <Section title={t("settings.connections")}>
+          <TypedNumber
+            id={`${id}-keepalive`}
+            label={t("settings.keepalive")}
+            help={t("settings.keepaliveHelp")}
+            value={settings.keepaliveInterval}
+            range={limits ? numberRange("keepaliveInterval", limits) : null}
+            error={errorFor("keepaliveInterval")}
+            onCommit={(value) => change("keepaliveInterval", value)}
+          />
+        </Section>
+      </div>
+    </div>
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="settings-section">
+      <h2 className="settings-heading">{title}</h2>
+      <div className="form">{children}</div>
+    </section>
+  );
+}
+
+function Help({ id, text }: { id: string; text: string }) {
+  return (
+    <p id={id} className="field-help">
+      {text}
+    </p>
+  );
+}
+
+function FieldError({ id, text }: { id: string; text: string }) {
+  return (
+    <p id={id} className="field-error">
+      <Icon name="error" />
+      {text}
+    </p>
+  );
+}
+
+/** A setting chosen from a list. */
+function Choice<V extends string>({
+  id,
+  label,
+  help,
+  value,
+  options,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  help?: string;
+  value: V;
+  options: readonly (readonly [V, string])[];
+  onChange: (value: V) => void;
+}) {
+  return (
+    <div className="field settings-field">
+      <label htmlFor={id}>{label}</label>
+      <select
+        id={id}
+        className="input"
+        value={value}
+        aria-describedby={help ? `${id}-help` : undefined}
+        onChange={(event) => {
+          const chosen = options.find(([option]) => option === event.target.value);
+          if (chosen) onChange(chosen[0]);
+        }}
+      >
+        {options.map(([option, text]) => (
+          <option key={option} value={option}>
+            {text}
+          </option>
+        ))}
+      </select>
+      {help && <Help id={`${id}-help`} text={help} />}
+    </div>
+  );
+}
+
+/** A setting turned on or off. */
+function Check({
+  id,
+  label,
+  help,
+  checked,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  help?: string;
+  checked: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  return (
+    <div className="check-field">
+      <input
+        id={id}
+        type="checkbox"
+        className="checkbox"
+        checked={checked}
+        aria-describedby={help ? `${id}-help` : undefined}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+      <div className="check-text">
+        <label htmlFor={id}>{label}</label>
+        {help && <Help id={`${id}-help`} text={help} />}
+      </div>
+    </div>
+  );
+}
+
+/** A typed text, saved when the person leaves the field or presses Enter; Escape puts back
+ *  what is saved. */
+function TypedText({
+  id,
+  label,
+  help,
+  value,
+  list,
+  code,
+  error,
+  onCommit,
+}: {
+  id: string;
+  label: string;
+  help: string;
+  value: string;
+  list: readonly string[];
+  code: boolean;
+  error: string | null;
+  onCommit: (text: string) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  const commit = () => {
+    if (draft !== value) onCommit(draft);
+  };
+  const described = [`${id}-help`, error ? `${id}-error` : ""].filter(Boolean).join(" ");
+  return (
+    <div className="field settings-field">
+      <label htmlFor={id}>{label}</label>
+      <input
+        id={id}
+        className={code ? "input input-code" : "input"}
+        autoComplete="off"
+        spellCheck={false}
+        value={draft}
+        list={list.length > 0 ? `${id}-list` : undefined}
+        aria-invalid={error !== null}
+        aria-describedby={described}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") commit();
+          if (event.key === "Escape") setDraft(value);
+        }}
+      />
+      {list.length > 0 && (
+        <datalist id={`${id}-list`}>
+          {list.map((item) => (
+            <option key={item} value={item} />
+          ))}
+        </datalist>
+      )}
+      {error && <FieldError id={`${id}-error`} text={error} />}
+      <Help id={`${id}-help`} text={help} />
+    </div>
+  );
+}
+
+/** A typed whole number, checked against its range before it is saved. */
+function TypedNumber({
+  id,
+  label,
+  help,
+  value,
+  range,
+  error,
+  onCommit,
+}: {
+  id: string;
+  label: string;
+  help?: string;
+  value: number;
+  range: { min: number; max: number } | null;
+  error: string | null;
+  onCommit: (value: number) => void;
+}) {
+  const { t } = useTranslation("shell");
+  const [draft, setDraft] = useState(String(value));
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => setDraft(String(value)), [value]);
+  const commit = () => {
+    if (!range || draft.trim() === String(value)) {
+      setProblem(null);
+      return;
+    }
+    const checked = wholeNumber(draft, range.min, range.max);
+    if ("problem" in checked) {
+      setProblem(t("settings.numberRange", { min: checked.problem.min, max: checked.problem.max }));
+      return;
+    }
+    setProblem(null);
+    onCommit(checked.value);
+  };
+  const shown = problem ?? error;
+  const described = [help ? `${id}-help` : "", shown ? `${id}-error` : ""].filter(Boolean).join(" ");
+  return (
+    <div className="field settings-field settings-number">
+      <label htmlFor={id}>{label}</label>
+      <input
+        id={id}
+        className="input input-number"
+        inputMode="numeric"
+        autoComplete="off"
+        value={draft}
+        aria-invalid={shown !== null}
+        aria-describedby={described || undefined}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") commit();
+          if (event.key === "Escape") {
+            setDraft(String(value));
+            setProblem(null);
+          }
+        }}
+      />
+      {shown && <FieldError id={`${id}-error`} text={shown} />}
+      {help && <Help id={`${id}-help`} text={help} />}
+    </div>
+  );
+}

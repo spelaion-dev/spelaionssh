@@ -45,6 +45,7 @@ mod naming;
 mod problem;
 mod save;
 mod schema;
+mod settings;
 mod types;
 mod vars;
 
@@ -63,6 +64,14 @@ pub use model::{
 pub use problem::{FileProblem, ProblemKind};
 pub use save::{DeleteError, SaveError, delete_personal_server, save_personal_server};
 pub use schema::{folder_schema, server_schema};
+pub use settings::{
+    Appearance, Bell, CloseQuestion, Closing, ConnectionDefaults, CursorShape, FONT_SIZES,
+    INTERFACE_SIZES, InvalidSetting, MAX_KEEPALIVE_INTERVAL, MAX_SCROLLBACK, MAX_WINDOW_TITLE,
+    MiddleButton, Mouse, OnOutput, RightButton, SETTINGS_FILE, SETTINGS_SCHEMA_URL,
+    SETTINGS_SCHEMA_VERSION, Scrolling, Settings, SettingsError, SidebarSide, TabSettings,
+    TerminalSettings, Theme, WINDOW_TITLE_PLACEHOLDERS, load_settings, parse_settings,
+    save_settings, settings_path, settings_schema,
+};
 pub use types::CONNECTION_TYPES_FILE;
 pub use vars::{USER_FILE, UserFileError, set_user_variables, valid_variable_name};
 

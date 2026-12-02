@@ -35,6 +35,10 @@ pub enum CommandError {
     /// The configuration did not save the connection; its file is as it was.
     #[error("not saved: {detail}")]
     NotSaved { detail: String },
+    /// A setting the configuration does not take: which one (`terminal.font_size`) and why.
+    /// The file is as it was.
+    #[error("`{field}`: {detail}")]
+    InvalidSetting { field: String, detail: String },
     /// The configuration did not delete the connection; its file is as it was.
     #[error("not deleted: {detail}")]
     NotDeleted { detail: String },

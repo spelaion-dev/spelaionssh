@@ -39,6 +39,8 @@ bindings = []
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+# The system's fixed-width fonts, for the settings page (src/settings.rs).
+fontdb = "0.24"
 # Catches a panic of an async command (src/panics.rs).
 futures-util = "0.3"
 serde = { workspace = true }
