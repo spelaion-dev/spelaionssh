@@ -171,14 +171,17 @@ function authOf(choice: AuthChoice, fileAuth: readonly AuthMethodItem[] | null):
   }
 }
 
-/** One open tab. Sessions are not built yet (SSH-17): a tab holds the connection it was
- *  opened from and says it is not connected. */
-export type Tab = {
-  readonly id: number;
-  readonly key: ConnectionKey;
-  readonly name: string;
-  readonly host: string;
-};
+/** One open tab: a connection's, or the settings page. Sessions are not built yet (SSH-17): a
+ *  connection's tab holds the connection it was opened from and says it is not connected. */
+export type Tab =
+  | {
+      readonly kind: "connection";
+      readonly id: number;
+      readonly key: ConnectionKey;
+      readonly name: string;
+      readonly host: string;
+    }
+  | { readonly kind: "settings"; readonly id: number };
 
 export type Tabs = { readonly tabs: readonly Tab[]; readonly active: number | null; readonly next: number };
 
@@ -189,7 +192,16 @@ export const NO_TABS: Tabs = { tabs: [], active: null, next: 1 };
 export function opened(tabs: Tabs, connection: Connection): Tabs {
   const listing = connection.listing;
   const host = listing.kind === "server" ? listing.host : "";
-  const tab: Tab = { id: tabs.next, key: connection.key, name: displayName(connection), host };
+  const tab: Tab = { kind: "connection", id: tabs.next, key: connection.key, name: displayName(connection), host };
+  return { tabs: [...tabs.tabs, tab], active: tab.id, next: tabs.next + 1 };
+}
+
+/** Opening the settings makes their tab the active one, adding it after the others the first
+ *  time: there is one settings page per window. */
+export function openedSettings(tabs: Tabs): Tabs {
+  const existing = tabs.tabs.find((tab) => tab.kind === "settings");
+  if (existing) return { ...tabs, active: existing.id };
+  const tab: Tab = { kind: "settings", id: tabs.next };
   return { tabs: [...tabs.tabs, tab], active: tab.id, next: tabs.next + 1 };
 }
 
@@ -222,6 +234,7 @@ export function errorDetail(
       return { key: "errors.unreadable", values: { detail: error.detail } };
     case "notSaved":
     case "notDeleted":
+    case "invalidSetting":
       return { key: "errors.asGiven", values: { detail: error.detail } };
     default: {
       const unknown: never = error;

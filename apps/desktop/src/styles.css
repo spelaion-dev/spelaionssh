@@ -125,6 +125,10 @@
   --field-port-w: 96px;
   /* A primary or danger button while it waits. */
   --disabled-opacity: 0.6;
+  /* The settings page's column and its fields. */
+  --settings-max-w: 640px;
+  --settings-field-w: 360px;
+  --settings-number-w: 160px;
   /* Stacking order, lowest first. */
   --z-sticky: 1;
   --z-dropdown: 5;
@@ -284,6 +288,31 @@ button {
 }
 .app[data-side-panel="hidden"] {
   grid-template-columns: var(--activity-w) minmax(0, 1fr);
+}
+/* The side panel on the right (the settings): the activity bar goes with it, at the edge. */
+.app[data-sidebar-side="right"] {
+  grid-template-columns: minmax(0, 1fr) var(--sidebar-w) var(--activity-w);
+}
+.app[data-sidebar-side="right"][data-side-panel="hidden"] {
+  grid-template-columns: minmax(0, 1fr) var(--activity-w);
+}
+.app[data-sidebar-side="right"] > .main {
+  order: -1;
+}
+.app[data-sidebar-side="right"] > .sidebar {
+  border-right: 0;
+  border-left: var(--hairline) solid var(--line);
+}
+.app[data-sidebar-side="right"] > .activity-bar {
+  order: 1;
+  border-right: 0;
+  border-left: var(--hairline) solid var(--line);
+}
+.app[data-sidebar-side="right"] .activity-button[aria-pressed="true"]::before {
+  inset: var(--space-sm) 0 var(--space-sm) auto;
+}
+.activity-bottom {
+  margin-top: auto;
 }
 .activity-bar {
   display: flex;
@@ -771,6 +800,90 @@ button {
   color: var(--muted);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
+}
+
+/* ---------------------------------------------------------------- settings */
+.settings-page {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.settings-content {
+  max-width: var(--settings-max-w);
+  padding: var(--space-2xl) var(--space-3xl) var(--space-3xl);
+}
+.settings-title {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: 600;
+  line-height: var(--leading-xl);
+}
+.settings-intro,
+.settings-note {
+  max-width: var(--measure-prose);
+  margin: var(--space-md) 0 0;
+  color: var(--muted);
+  line-height: var(--leading-prose);
+}
+.settings-note {
+  margin-top: var(--space-2xl);
+  padding: var(--space-md) var(--space-lg);
+  border-radius: var(--radius-md);
+  color: var(--info-fg);
+  background: var(--info-soft);
+}
+.settings-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  margin: var(--space-lg) 0 0;
+  padding: var(--space-md) var(--space-lg);
+  border-radius: var(--radius-md);
+  color: var(--danger-fg);
+  background: var(--danger-soft);
+  overflow-wrap: anywhere;
+}
+.settings-section {
+  margin-top: var(--space-2xl);
+}
+.settings-heading {
+  margin: 0 0 var(--space-lg);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: var(--leading-xs);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+.settings-field {
+  max-width: var(--settings-field-w);
+}
+.settings-number .input {
+  width: var(--settings-number-w);
+}
+.input-number {
+  font-variant-numeric: tabular-nums;
+}
+.check-field {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-md);
+}
+.check-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+}
+.checkbox {
+  flex: none;
+  width: var(--icon-md);
+  height: var(--icon-md);
+  margin: var(--space-2xs) 0 0;
+  accent-color: var(--accent);
+}
+.checkbox:focus-visible {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: var(--focus-ring);
 }
 
 @media (prefers-reduced-motion: reduce) {

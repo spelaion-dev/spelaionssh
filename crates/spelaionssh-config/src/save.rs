@@ -198,7 +198,7 @@ fn inline_below(table: &mut toml_edit::Table, keep: &[&str]) {
 /// Makes `old` say what `new` says, touching only what differs: a key `new` lacks is
 /// removed, a new one is added at the end, a changed value is replaced keeping its comments,
 /// and a table is merged key by key. `inline` says whether `old` is an inline table.
-fn merge_tables(old: &mut dyn TableLike, new: &dyn TableLike, inline: bool) {
+pub(crate) fn merge_tables(old: &mut dyn TableLike, new: &dyn TableLike, inline: bool) {
     let stale: Vec<String> = old
         .iter()
         .map(|(key, _)| key.to_owned())

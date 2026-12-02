@@ -215,6 +215,54 @@ name = "ana"
 deploy_key = "~/.ssh/deploy_ed25519"
 ```
 
+### `ssh/settings.toml`
+
+Your preferences, written by the app's settings page and applied to every window at once
+(SSH-48). SpelaionSSH's own file: SpelaionDB never reads it. It holds no secret, and nothing in
+it chooses a program or turns agent access on. Every field may be left out and then has its
+default, so a missing file is every default; a file that does not load is shown, the defaults
+apply, and it is never rewritten until it is fixed. Its JSON Schema is
+`crates/spelaionssh-config/schema/settings.schema.json`.
+
+```toml
+#:schema https://spelaion.dev/schema/ssh/settings.schema.json
+schema_version = 1
+
+[appearance]
+theme = "system"                # system, light or dark
+interface_size = 100            # 90, 100, 110, 125 or 150 (percent)
+sidebar = "left"                # left or right
+
+[terminal]                      # a folder or a server may override some (TERM-4)
+font_family = "Cascadia Mono"   # absent: the app's own list of monospace fonts
+font_size = 13                  # 6 to 72
+scrollback = 2000               # lines, up to 1,000,000
+scrollbar = true
+cursor_shape = "block"          # block, underline or bar
+cursor_blink = true
+bell = "visual"                 # visual, sound or none
+type = "xterm-256color"         # TERM, for a server that says none
+
+[scrolling]
+on_output = "stay"              # stay or end, when output arrives while scrolled up
+
+[mouse]
+right_button = "menu"           # menu or paste
+middle_button = "nothing"       # paste or nothing; absent, paste on Linux, nothing elsewhere
+select_to_copy = false
+
+[tabs]
+close_on_clean_exit = false
+remote_title = false
+window_title = "{name}"         # {name}, {user} and {host}, the server's own
+
+[closing]
+ask = "live_session"            # live_session or several
+
+[connection]
+keepalive_interval = 15         # seconds, for a server that sets none; 0 sends none
+```
+
 ### `ssh/agents.toml`
 
 The only place agent access is written: never in a server's file, so a team folder cannot

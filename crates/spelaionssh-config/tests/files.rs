@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use spelaionssh_config::{
     AuthMethod, Config, ConnectionId, ConnectionKey, FOLDER_SCHEMA_URL, Field, FolderListing,
     KnockProtocol, KnockStep, PasswordRef, Protocol, SERVER_SCHEMA_URL, ServerFile, folder_schema,
-    parse_folder, parse_server, save_personal_server, server_schema,
+    parse_folder, parse_server, save_personal_server, server_schema, settings_schema,
 };
 
 fn crate_dir() -> PathBuf {
@@ -243,6 +243,7 @@ fn the_kept_json_schemas_are_the_generated_ones() {
     for (name, schema) in [
         ("server.schema.json", server_schema()),
         ("folder.schema.json", folder_schema()),
+        ("settings.schema.json", settings_schema()),
     ] {
         let generated = serde_json::to_string_pretty(&schema).unwrap() + "\n";
         let kept = crate_dir().join("schema").join(name);

@@ -1,0 +1,734 @@
+//! The person's preferences: `ssh/settings.toml` of the personal folder (SSH-48, ADR-017).
+//! SpelaionSSH's own file, never shared with SpelaionDB, written only by the app. It holds no
+//! secret, and nothing in it chooses a program or turns agent access on: those live elsewhere
+//! (`agents.toml`, a server's own file).
+//!
+//! Every field may be left out, and then has its default; a file that does not exist is every
+//! default. A file that does not load is a problem to show, and the defaults apply until it is
+//! fixed: it is never rewritten, so nothing in it is lost.
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use toml_edit::DocumentMut;
+
+use crate::atomic;
+use crate::problem::{FileProblem, ProblemKind};
+use crate::save::merge_tables;
+
+/// The `schema_version` of the settings file this version reads and writes.
+pub const SETTINGS_SCHEMA_VERSION: u32 = 1;
+
+/// The address of the settings file's JSON Schema, in its `#:schema` comment.
+pub const SETTINGS_SCHEMA_URL: &str = "https://spelaion.dev/schema/ssh/settings.schema.json";
+
+/// The settings file, under the personal folder.
+pub const SETTINGS_FILE: &str = "ssh/settings.toml";
+
+/// The interface sizes, in percent, as SpelaionDB has them.
+pub const INTERFACE_SIZES: [u16; 5] = [90, 100, 110, 125, 150];
+
+/// The terminal's font sizes, in pixels.
+pub const FONT_SIZES: std::ops::RangeInclusive<u16> = 6..=72;
+
+/// The most lines of scrollback a terminal keeps.
+pub const MAX_SCROLLBACK: u32 = 1_000_000;
+
+/// The longest keepalive interval, in seconds.
+pub const MAX_KEEPALIVE_INTERVAL: u32 = 3_600;
+
+/// The longest window title pattern, in characters.
+pub const MAX_WINDOW_TITLE: usize = 200;
+
+/// The placeholders of the window title's pattern: built only from the server's own
+/// configuration, never from what a server sends (SSH-23).
+pub const WINDOW_TITLE_PLACEHOLDERS: [&str; 3] = ["{name}", "{user}", "{host}"];
+
+/// Where the settings file of the personal folder `personal` is.
+pub fn settings_path(personal: &Path) -> PathBuf {
+    personal.join(SETTINGS_FILE)
+}
+
+/// `ssh/settings.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(title = "SpelaionSSH settings")]
+pub struct Settings {
+    /// The version of this file's format. A file of a newer version is refused, never
+    /// rewritten.
+    #[schemars(range(min = 1, max = 1))]
+    pub schema_version: u32,
+    #[serde(default)]
+    pub appearance: Appearance,
+    /// The terminal's defaults; a folder or a server may override some of them (TERM-4).
+    #[serde(default)]
+    pub terminal: TerminalSettings,
+    #[serde(default)]
+    pub scrolling: Scrolling,
+    /// What the mouse buttons do in a terminal (SSH-24).
+    #[serde(default)]
+    pub mouse: Mouse,
+    /// What tabs do, and the window's title (SSH-23).
+    #[serde(default)]
+    pub tabs: TabSettings,
+    #[serde(default)]
+    pub closing: Closing,
+    /// For servers whose file and folders set none.
+    #[serde(default)]
+    pub connection: ConnectionDefaults,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            schema_version: SETTINGS_SCHEMA_VERSION,
+            appearance: Appearance::default(),
+            terminal: TerminalSettings::default(),
+            scrolling: Scrolling::default(),
+            mouse: Mouse::default(),
+            tabs: TabSettings::default(),
+            closing: Closing::default(),
+            connection: ConnectionDefaults::default(),
+        }
+    }
+}
+
+/// `[appearance]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct Appearance {
+    /// `system` follows the system's.
+    pub theme: Theme,
+    /// In percent: 90, 100, 110, 125 or 150.
+    pub interface_size: u16,
+    /// Which side of the window the side panel is on.
+    pub sidebar: SidebarSide,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self {
+            theme: Theme::System,
+            interface_size: 100,
+            sidebar: SidebarSide::Left,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SidebarSide {
+    Left,
+    Right,
+}
+
+/// `[terminal]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct TerminalSettings {
+    /// A fixed-width font's family name; absent, the app's own list of monospace fonts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font_family: Option<String>,
+    /// In pixels, from 6 to 72.
+    #[schemars(range(min = 6, max = 72))]
+    pub font_size: u16,
+    /// Lines kept above the screen, up to 1,000,000 (TERM-2).
+    #[schemars(range(max = 1_000_000))]
+    pub scrollback: u32,
+    /// Whether the terminal shows its scrollbar.
+    pub scrollbar: bool,
+    pub cursor_shape: CursorShape,
+    pub cursor_blink: bool,
+    /// What the terminal's bell does.
+    pub bell: Bell,
+    /// The terminal type announced to servers (`TERM`) when a server says none.
+    #[serde(rename = "type")]
+    pub term_type: String,
+}
+
+impl Default for TerminalSettings {
+    fn default() -> Self {
+        Self {
+            font_family: None,
+            font_size: 13,
+            scrollback: 2_000,
+            scrollbar: true,
+            cursor_shape: CursorShape::Block,
+            cursor_blink: true,
+            bell: Bell::Visual,
+            term_type: "xterm-256color".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum CursorShape {
+    Block,
+    Underline,
+    Bar,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Bell {
+    /// The terminal flashes.
+    Visual,
+    /// The system's sound.
+    Sound,
+    /// Nothing.
+    None,
+}
+
+/// `[scrolling]`. Typing always takes the view to the end.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct Scrolling {
+    /// When new output arrives while the person has scrolled up.
+    pub on_output: OnOutput,
+}
+
+impl Default for Scrolling {
+    fn default() -> Self {
+        Self {
+            on_output: OnOutput::Stay,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum OnOutput {
+    /// The view stays where it is.
+    Stay,
+    /// The view jumps to the end.
+    End,
+}
+
+/// `[mouse]` (SSH-24). The defaults follow each system: a context menu everywhere, and the
+/// middle button pasting on Linux.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct Mouse {
+    pub right_button: RightButton,
+    /// Absent: the system's own, pasting on Linux and nothing elsewhere.
+    /// Not a default written in the type, so the file's schema is the same on every system.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub middle_button: Option<MiddleButton>,
+    /// Selecting text copies it.
+    pub select_to_copy: bool,
+}
+
+impl Default for Mouse {
+    fn default() -> Self {
+        Self {
+            right_button: RightButton::Menu,
+            middle_button: None,
+            select_to_copy: false,
+        }
+    }
+}
+
+impl Mouse {
+    /// What the middle button does: the file's choice, else the system's.
+    pub fn middle(&self) -> MiddleButton {
+        self.middle_button
+            .unwrap_or(if cfg!(all(unix, not(target_os = "macos"))) {
+                MiddleButton::Paste
+            } else {
+                MiddleButton::Nothing
+            })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum RightButton {
+    /// A context menu: copy, paste, select all, search, clear.
+    Menu,
+    Paste,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum MiddleButton {
+    Paste,
+    Nothing,
+}
+
+/// `[tabs]` (SSH-23).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct TabSettings {
+    /// A session that ends on its own with a clean exit closes its tab; after a failure or a
+    /// lost connection the tab always stays, with the reason.
+    pub close_on_clean_exit: bool,
+    /// The title a server sets becomes the tab's label (shown as plain text, cut short); a
+    /// name the person gave the tab always wins.
+    pub remote_title: bool,
+    /// The window's title for the active session: `{name}`, `{user}` and `{host}` are the
+    /// server's. At most 200 characters.
+    pub window_title: String,
+}
+
+impl Default for TabSettings {
+    fn default() -> Self {
+        Self {
+            close_on_clean_exit: false,
+            remote_title: false,
+            window_title: "{name}".into(),
+        }
+    }
+}
+
+/// `[closing]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct Closing {
+    /// When closing a tab or a window asks first.
+    pub ask: CloseQuestion,
+}
+
+impl Default for Closing {
+    fn default() -> Self {
+        Self {
+            ask: CloseQuestion::LiveSession,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CloseQuestion {
+    /// Whenever a live session would close.
+    LiveSession,
+    /// Only when two or more live sessions would close.
+    Several,
+}
+
+/// `[connection]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct ConnectionDefaults {
+    /// Seconds between keepalives for a server that sets none; 0 sends none. Up to 3,600.
+    #[schemars(range(max = 3_600))]
+    pub keepalive_interval: u32,
+}
+
+impl Default for ConnectionDefaults {
+    fn default() -> Self {
+        Self {
+            keepalive_interval: 15,
+        }
+    }
+}
+
+/// A value the settings cannot have: which one, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidSetting {
+    /// Its place in the file, `terminal.font_size`.
+    pub field: &'static str,
+    pub message: String,
+}
+
+impl Settings {
+    /// Every value it cannot have. What the types cannot say: ranges, a font's name, the
+    /// window title's pattern.
+    pub fn invalid(&self) -> Vec<InvalidSetting> {
+        let mut invalid = Vec::new();
+        let mut push =
+            |field: &'static str, message: String| invalid.push(InvalidSetting { field, message });
+        if !INTERFACE_SIZES.contains(&self.appearance.interface_size) {
+            push(
+                "appearance.interface_size",
+                format!(
+                    "{} is not an interface size: use 90, 100, 110, 125 or 150",
+                    self.appearance.interface_size
+                ),
+            );
+        }
+        if let Some(font) = &self.terminal.font_family
+            && (font.trim().is_empty() || font.chars().count() > 100 || has_control(font))
+        {
+            push(
+                "terminal.font_family",
+                "a font's name is between 1 and 100 characters, with no control characters".into(),
+            );
+        }
+        if !FONT_SIZES.contains(&self.terminal.font_size) {
+            push(
+                "terminal.font_size",
+                format!(
+                    "{} is not a font size from 6 to 72",
+                    self.terminal.font_size
+                ),
+            );
+        }
+        if self.terminal.scrollback > MAX_SCROLLBACK {
+            push(
+                "terminal.scrollback",
+                format!("{} lines is more than 1,000,000", self.terminal.scrollback),
+            );
+        }
+        let term = &self.terminal.term_type;
+        if term.is_empty()
+            || term.len() > 64
+            || !term
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-+._".contains(c))
+        {
+            push(
+                "terminal.type",
+                "a terminal type is a name like xterm-256color: letters, digits and - + . _".into(),
+            );
+        }
+        let title = &self.tabs.window_title;
+        if title.chars().count() > MAX_WINDOW_TITLE || has_control(title) {
+            push(
+                "tabs.window_title",
+                "the window title is at most 200 characters, with no control characters".into(),
+            );
+        }
+        if let Some(unknown) = unknown_placeholder(title) {
+            push(
+                "tabs.window_title",
+                format!("{unknown} is not a placeholder: use {{name}}, {{user}} or {{host}}"),
+            );
+        }
+        if self.connection.keepalive_interval > MAX_KEEPALIVE_INTERVAL {
+            push(
+                "connection.keepalive_interval",
+                format!(
+                    "{} seconds is more than 3,600",
+                    self.connection.keepalive_interval
+                ),
+            );
+        }
+        invalid
+    }
+}
+
+fn has_control(text: &str) -> bool {
+    text.chars().any(char::is_control)
+}
+
+/// The first `{…}` of a window title that is not one of its placeholders.
+fn unknown_placeholder(title: &str) -> Option<String> {
+    let mut rest = title;
+    while let Some(start) = rest.find('{') {
+        let after = &rest[start..];
+        let Some(end) = after.find('}') else {
+            return Some(after.to_owned());
+        };
+        let placeholder = &after[..=end];
+        if !WINDOW_TITLE_PLACEHOLDERS.contains(&placeholder) {
+            return Some(placeholder.to_owned());
+        }
+        rest = &after[end + 1..];
+    }
+    None
+}
+
+/// Reads the settings of the personal folder `personal`: every default when the file does not
+/// exist; the problem when it does not load or holds a value it cannot have.
+pub fn load_settings(personal: &Path) -> Result<Settings, FileProblem> {
+    let file = settings_path(personal);
+    match std::fs::read_to_string(&file) {
+        Ok(text) => parse_settings(&file, &text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Settings::default()),
+        Err(error) => Err(FileProblem::new(
+            &file,
+            ProblemKind::Unreadable,
+            format!("it could not be read: {error}"),
+        )),
+    }
+}
+
+/// Reads a settings file's text. `file` only names it in the problem.
+pub fn parse_settings(file: &Path, text: &str) -> Result<Settings, FileProblem> {
+    #[derive(Deserialize)]
+    struct Version {
+        schema_version: Option<i64>,
+    }
+    let version: Version =
+        toml::from_str(text).map_err(|error| FileProblem::from_toml(file, text, &error))?;
+    match version.schema_version {
+        None => {
+            return Err(FileProblem::new(
+                file,
+                ProblemKind::Invalid,
+                format!(
+                    "missing field `schema_version`: write `schema_version = {SETTINGS_SCHEMA_VERSION}`"
+                ),
+            ));
+        }
+        Some(found) if found > i64::from(SETTINGS_SCHEMA_VERSION) => {
+            return Err(FileProblem::new(
+                file,
+                ProblemKind::NewerVersion { found },
+                format!(
+                    "a newer version of SpelaionSSH wrote it (schema_version {found}); this one reads {SETTINGS_SCHEMA_VERSION}"
+                ),
+            ));
+        }
+        Some(_) => {}
+    }
+    let settings: Settings =
+        toml::from_str(text).map_err(|error| FileProblem::from_toml(file, text, &error))?;
+    if settings.schema_version != SETTINGS_SCHEMA_VERSION {
+        return Err(FileProblem::new(
+            file,
+            ProblemKind::Invalid,
+            format!(
+                "`schema_version` is {SETTINGS_SCHEMA_VERSION}, not {}",
+                settings.schema_version
+            ),
+        ));
+    }
+    if let Some(first) = settings.invalid().into_iter().next() {
+        return Err(FileProblem::new(
+            file,
+            ProblemKind::Invalid,
+            format!("`{}`: {}", first.field, first.message),
+        ));
+    }
+    Ok(settings)
+}
+
+/// Why the settings were not saved. The file, if there was one, is as it was.
+#[derive(Debug, thiserror::Error)]
+pub enum SettingsError {
+    #[error("`{field}`: {message}", field = .0.field, message = .0.message)]
+    Invalid(InvalidSetting),
+
+    /// The file on disk does not load: it is never rewritten, so nothing in it is lost.
+    #[error("not saved, the file as it is does not load: {0}")]
+    Refused(FileProblem),
+
+    #[error("{}: {source}", file.display())]
+    Io { file: PathBuf, source: io::Error },
+
+    /// What would be written does not read back as the settings given: a fault of this
+    /// program, refused rather than written.
+    #[error("{}: not saved, the new file would not read back as saved: {detail}", file.display())]
+    WouldNotReadBack { file: PathBuf, detail: String },
+}
+
+/// Saves `settings` to the personal folder `personal`, whole and atomically. An existing file
+/// keeps its comments, its order and the way each unchanged value is written. Returns the file.
+pub fn save_settings(personal: &Path, settings: &Settings) -> Result<PathBuf, SettingsError> {
+    if let Some(first) = settings.invalid().into_iter().next() {
+        return Err(SettingsError::Invalid(first));
+    }
+    let file = settings_path(personal);
+    let io_error = |source| SettingsError::Io {
+        file: file.clone(),
+        source,
+    };
+    let would_not_read_back = |detail: String| SettingsError::WouldNotReadBack {
+        file: file.clone(),
+        detail,
+    };
+    let body = toml::to_string(settings).map_err(|error| would_not_read_back(error.to_string()))?;
+    let fresh: DocumentMut = format!("#:schema {SETTINGS_SCHEMA_URL}\n{body}")
+        .parse()
+        .map_err(|error: toml_edit::TomlError| would_not_read_back(error.message().to_owned()))?;
+    let existing = match std::fs::read_to_string(&file) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(io_error(error)),
+    };
+    let text = match &existing {
+        Some(old) => {
+            parse_settings(&file, old).map_err(SettingsError::Refused)?;
+            let mut document: DocumentMut =
+                old.parse().map_err(|error: toml_edit::TomlError| {
+                    would_not_read_back(error.message().to_owned())
+                })?;
+            merge_tables(document.as_table_mut(), fresh.as_table(), false);
+            document.to_string()
+        }
+        None => fresh.to_string(),
+    };
+    match parse_settings(&file, &text) {
+        Ok(read_back) if read_back == *settings => {}
+        Ok(_) => return Err(would_not_read_back("a value differs".into())),
+        Err(problem) => return Err(would_not_read_back(problem.message)),
+    }
+    if existing.as_deref() == Some(text.as_str()) {
+        return Ok(file);
+    }
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent).map_err(io_error)?;
+    }
+    atomic::replace(&file, text.as_bytes()).map_err(io_error)?;
+    Ok(file)
+}
+
+/// The JSON Schema of the settings file, with its address as `$id`.
+pub fn settings_schema() -> schemars::Schema {
+    let mut schema = schemars::schema_for!(Settings);
+    schema.insert("$id".into(), SETTINGS_SCHEMA_URL.into());
+    schema
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    #[test]
+    fn no_file_is_every_default_and_an_empty_one_too() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(load_settings(dir.path()).unwrap(), Settings::default());
+        fs::create_dir_all(dir.path().join("ssh")).unwrap();
+        fs::write(settings_path(dir.path()), "schema_version = 1\n").unwrap();
+        assert_eq!(load_settings(dir.path()).unwrap(), Settings::default());
+    }
+
+    #[test]
+    fn a_saved_file_reads_back_and_keeps_its_comments() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = Settings::default();
+        settings.appearance.theme = Theme::Dark;
+        settings.terminal.font_family = Some("Cascadia Mono".into());
+        let file = save_settings(dir.path(), &settings).unwrap();
+        assert_eq!(file, dir.path().join("ssh").join("settings.toml"));
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(
+            text.starts_with("#:schema https://spelaion.dev/schema/ssh/settings.schema.json\n")
+        );
+        assert_eq!(load_settings(dir.path()).unwrap(), settings);
+
+        let commented = text.replace("[terminal]", "# Larger on the laptop.\n[terminal]");
+        fs::write(&file, &commented).unwrap();
+        settings.terminal.font_size = 15;
+        save_settings(dir.path(), &settings).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(
+            text.contains("# Larger on the laptop.\n[terminal]"),
+            "{text}"
+        );
+        assert!(text.contains("font_size = 15"), "{text}");
+        assert_eq!(load_settings(dir.path()).unwrap(), settings);
+    }
+
+    #[test]
+    fn a_value_it_cannot_have_is_refused_and_nothing_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let bad = [
+            ("appearance.interface_size", {
+                let mut s = Settings::default();
+                s.appearance.interface_size = 105;
+                s
+            }),
+            ("terminal.font_size", {
+                let mut s = Settings::default();
+                s.terminal.font_size = 5;
+                s
+            }),
+            ("terminal.font_family", {
+                let mut s = Settings::default();
+                s.terminal.font_family = Some(" ".into());
+                s
+            }),
+            ("terminal.scrollback", {
+                let mut s = Settings::default();
+                s.terminal.scrollback = 1_000_001;
+                s
+            }),
+            ("terminal.type", {
+                let mut s = Settings::default();
+                s.terminal.term_type = "xterm; rm -rf".into();
+                s
+            }),
+            ("tabs.window_title", {
+                let mut s = Settings::default();
+                s.tabs.window_title = "{name} {password}".into();
+                s
+            }),
+            ("tabs.window_title", {
+                let mut s = Settings::default();
+                s.tabs.window_title = "a\u{1b}]0;b".into();
+                s
+            }),
+            ("connection.keepalive_interval", {
+                let mut s = Settings::default();
+                s.connection.keepalive_interval = 3_601;
+                s
+            }),
+        ];
+        for (field, settings) in bad {
+            match save_settings(dir.path(), &settings) {
+                Err(SettingsError::Invalid(invalid)) => assert_eq!(invalid.field, field),
+                other => panic!("{field}: {other:?}"),
+            }
+        }
+        assert!(!settings_path(dir.path()).exists());
+    }
+
+    #[test]
+    fn the_window_title_takes_its_placeholders_and_text() {
+        let mut settings = Settings::default();
+        settings.tabs.window_title = "{user}@{host} — {name}".into();
+        assert!(settings.invalid().is_empty());
+        settings.tabs.window_title = "{name".into();
+        assert_eq!(settings.invalid().len(), 1);
+    }
+
+    #[test]
+    fn a_file_that_does_not_load_is_a_problem_and_is_never_rewritten() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("ssh")).unwrap();
+        let file = settings_path(dir.path());
+        for text in [
+            "schema_version = 2\n[future]\nx = 1\n",
+            "schema_version = 1\n[terminal]\nfont_size = \"big\"\n",
+            "schema_version = 1\nunknown = true\n",
+            "schema_version = 1\n[appearance]\ninterface_size = 7\n",
+            "[appearance]\ntheme = \"dark\"\n",
+        ] {
+            fs::write(&file, text).unwrap();
+            let problem = load_settings(dir.path()).unwrap_err();
+            assert_eq!(problem.file, file, "{text}");
+            let error = save_settings(dir.path(), &Settings::default()).unwrap_err();
+            assert!(
+                matches!(error, SettingsError::Refused(_)),
+                "{text}: {error}"
+            );
+            assert_eq!(fs::read_to_string(&file).unwrap(), text);
+        }
+        fs::write(&file, "schema_version = 2\n").unwrap();
+        assert!(matches!(
+            load_settings(dir.path()).unwrap_err().kind,
+            ProblemKind::NewerVersion { found: 2 }
+        ));
+    }
+
+    #[test]
+    fn the_middle_button_pastes_by_default_on_linux_only() {
+        let expected = if cfg!(all(unix, not(target_os = "macos"))) {
+            MiddleButton::Paste
+        } else {
+            MiddleButton::Nothing
+        };
+        assert_eq!(Mouse::default().middle(), expected);
+        let chosen = Mouse {
+            middle_button: Some(MiddleButton::Paste),
+            ..Mouse::default()
+        };
+        assert_eq!(chosen.middle(), MiddleButton::Paste);
+        assert_eq!(Mouse::default().right_button, RightButton::Menu);
+    }
+}

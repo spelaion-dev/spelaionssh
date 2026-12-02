@@ -9,6 +9,7 @@
 mod connections;
 mod error;
 mod panics;
+mod settings;
 
 pub use error::{CmdResult, CommandError};
 
@@ -23,8 +24,12 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             connections::edit_connection,
             connections::duplicate_connection,
             connections::delete_connection,
+            settings::get_settings,
+            settings::settings_limits,
+            settings::save_settings,
+            settings::system_fonts,
         ])
-        .events(tauri_specta::collect_events![])
+        .events(tauri_specta::collect_events![settings::SettingsChanged])
         .typ::<CommandError>()
 }
 
@@ -58,6 +63,11 @@ pub fn run() {
         .invoke_handler(move |invoke| panics::catch_sync(invoke, &typed))
         .setup(move |app| {
             builder.mount_events(app);
+            // The window opens at the interface size of the settings.
+            if let Some(window) = tauri::Manager::get_webview_window(app, "main") {
+                let size = settings::current().appearance.interface_size;
+                let _ = window.set_zoom(settings::interface_scale(size));
+            }
             Ok(())
         })
         .run(tauri::generate_context!());

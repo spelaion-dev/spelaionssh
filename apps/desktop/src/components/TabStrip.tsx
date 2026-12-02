@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import type { Tabs } from "../connections";
 import { Icon } from "./Icons";
 
-/** The strip of tabs, one per connection opened (SSH-21; their sessions arrive with SSH-17 and
+/** The strip of tabs, one per connection opened and one for the settings (SSH-21, SSH-48; their sessions arrive with SSH-17 and
  *  the rest of the tabs with SSH-23). It draws no tablist while there is no tab: an empty one is
  *  a list of nothing to assistive technology. */
 export function TabStrip({
@@ -20,7 +20,8 @@ export function TabStrip({
     <div className="tab-strip" role="tablist" aria-label={t("tabs.label")}>
       {tabs.tabs.map((tab) => {
         const active = tab.id === tabs.active;
-        const close = t("tabs.close", { name: tab.name });
+        const name = tab.kind === "settings" ? t("settings.title") : tab.name;
+        const close = t("tabs.close", { name });
         return (
           <div key={tab.id} className="tab" data-active={active}>
             <button
@@ -31,14 +32,14 @@ export function TabStrip({
               aria-selected={active}
               aria-controls={`tab-panel-${tab.id}`}
               tabIndex={active ? 0 : -1}
-              title={tab.name}
+              title={name}
               onClick={() => onActivate(tab.id)}
               onAuxClick={(event) => {
                 if (event.button === 1) onClose(tab.id);
               }}
             >
-              <Icon name="session" />
-              <span className="tab-name">{tab.name}</span>
+              <Icon name={tab.kind === "settings" ? "settings" : "session"} />
+              <span className="tab-name">{name}</span>
             </button>
             <button
               type="button"

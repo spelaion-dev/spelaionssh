@@ -1,0 +1,337 @@
+{
+  "$id": "https://spelaion.dev/schema/ssh/settings.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SpelaionSSH settings",
+  "description": "`ssh/settings.toml`.",
+  "type": "object",
+  "properties": {
+    "appearance": {
+      "$ref": "#/$defs/Appearance",
+      "default": {
+        "interface_size": 100,
+        "sidebar": "left",
+        "theme": "system"
+      }
+    },
+    "closing": {
+      "$ref": "#/$defs/Closing",
+      "default": {
+        "ask": "live_session"
+      }
+    },
+    "connection": {
+      "description": "For servers whose file and folders set none.",
+      "$ref": "#/$defs/ConnectionDefaults",
+      "default": {
+        "keepalive_interval": 15
+      }
+    },
+    "mouse": {
+      "description": "What the mouse buttons do in a terminal (SSH-24).",
+      "$ref": "#/$defs/Mouse",
+      "default": {
+        "right_button": "menu",
+        "select_to_copy": false
+      }
+    },
+    "schema_version": {
+      "description": "The version of this file's format. A file of a newer version is refused, never\nrewritten.",
+      "type": "integer",
+      "format": "uint32",
+      "maximum": 1,
+      "minimum": 1
+    },
+    "scrolling": {
+      "$ref": "#/$defs/Scrolling",
+      "default": {
+        "on_output": "stay"
+      }
+    },
+    "tabs": {
+      "description": "What tabs do, and the window's title (SSH-23).",
+      "$ref": "#/$defs/TabSettings",
+      "default": {
+        "close_on_clean_exit": false,
+        "remote_title": false,
+        "window_title": "{name}"
+      }
+    },
+    "terminal": {
+      "description": "The terminal's defaults; a folder or a server may override some of them (TERM-4).",
+      "$ref": "#/$defs/TerminalSettings",
+      "default": {
+        "bell": "visual",
+        "cursor_blink": true,
+        "cursor_shape": "block",
+        "font_size": 13,
+        "scrollback": 2000,
+        "scrollbar": true,
+        "type": "xterm-256color"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "schema_version"
+  ],
+  "$defs": {
+    "Appearance": {
+      "description": "`[appearance]`.",
+      "type": "object",
+      "properties": {
+        "interface_size": {
+          "description": "In percent: 90, 100, 110, 125 or 150.",
+          "type": "integer",
+          "format": "uint16",
+          "default": 100,
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "sidebar": {
+          "description": "Which side of the window the side panel is on.",
+          "$ref": "#/$defs/SidebarSide",
+          "default": "left"
+        },
+        "theme": {
+          "description": "`system` follows the system's.",
+          "$ref": "#/$defs/Theme",
+          "default": "system"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Bell": {
+      "oneOf": [
+        {
+          "description": "The terminal flashes.",
+          "type": "string",
+          "const": "visual"
+        },
+        {
+          "description": "The system's sound.",
+          "type": "string",
+          "const": "sound"
+        },
+        {
+          "description": "Nothing.",
+          "type": "string",
+          "const": "none"
+        }
+      ]
+    },
+    "CloseQuestion": {
+      "oneOf": [
+        {
+          "description": "Whenever a live session would close.",
+          "type": "string",
+          "const": "live_session"
+        },
+        {
+          "description": "Only when two or more live sessions would close.",
+          "type": "string",
+          "const": "several"
+        }
+      ]
+    },
+    "Closing": {
+      "description": "`[closing]`.",
+      "type": "object",
+      "properties": {
+        "ask": {
+          "description": "When closing a tab or a window asks first.",
+          "$ref": "#/$defs/CloseQuestion",
+          "default": "live_session"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ConnectionDefaults": {
+      "description": "`[connection]`.",
+      "type": "object",
+      "properties": {
+        "keepalive_interval": {
+          "description": "Seconds between keepalives for a server that sets none; 0 sends none. Up to 3,600.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 15,
+          "maximum": 3600,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "CursorShape": {
+      "type": "string",
+      "enum": [
+        "block",
+        "underline",
+        "bar"
+      ]
+    },
+    "MiddleButton": {
+      "type": "string",
+      "enum": [
+        "paste",
+        "nothing"
+      ]
+    },
+    "Mouse": {
+      "description": "`[mouse]` (SSH-24). The defaults follow each system: a context menu everywhere, and the\nmiddle button pasting on Linux.",
+      "type": "object",
+      "properties": {
+        "middle_button": {
+          "description": "Absent: the system's own, pasting on Linux and nothing elsewhere.\nNot a default written in the type, so the file's schema is the same on every system.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MiddleButton"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "right_button": {
+          "$ref": "#/$defs/RightButton",
+          "default": "menu"
+        },
+        "select_to_copy": {
+          "description": "Selecting text copies it.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "OnOutput": {
+      "oneOf": [
+        {
+          "description": "The view stays where it is.",
+          "type": "string",
+          "const": "stay"
+        },
+        {
+          "description": "The view jumps to the end.",
+          "type": "string",
+          "const": "end"
+        }
+      ]
+    },
+    "RightButton": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "paste"
+          ]
+        },
+        {
+          "description": "A context menu: copy, paste, select all, search, clear.",
+          "type": "string",
+          "const": "menu"
+        }
+      ]
+    },
+    "Scrolling": {
+      "description": "`[scrolling]`. Typing always takes the view to the end.",
+      "type": "object",
+      "properties": {
+        "on_output": {
+          "description": "When new output arrives while the person has scrolled up.",
+          "$ref": "#/$defs/OnOutput",
+          "default": "stay"
+        }
+      },
+      "additionalProperties": false
+    },
+    "SidebarSide": {
+      "type": "string",
+      "enum": [
+        "left",
+        "right"
+      ]
+    },
+    "TabSettings": {
+      "description": "`[tabs]` (SSH-23).",
+      "type": "object",
+      "properties": {
+        "close_on_clean_exit": {
+          "description": "A session that ends on its own with a clean exit closes its tab; after a failure or a\nlost connection the tab always stays, with the reason.",
+          "type": "boolean",
+          "default": false
+        },
+        "remote_title": {
+          "description": "The title a server sets becomes the tab's label (shown as plain text, cut short); a\nname the person gave the tab always wins.",
+          "type": "boolean",
+          "default": false
+        },
+        "window_title": {
+          "description": "The window's title for the active session: `{name}`, `{user}` and `{host}` are the\nserver's. At most 200 characters.",
+          "type": "string",
+          "default": "{name}"
+        }
+      },
+      "additionalProperties": false
+    },
+    "TerminalSettings": {
+      "description": "`[terminal]`.",
+      "type": "object",
+      "properties": {
+        "bell": {
+          "description": "What the terminal's bell does.",
+          "$ref": "#/$defs/Bell",
+          "default": "visual"
+        },
+        "cursor_blink": {
+          "type": "boolean",
+          "default": true
+        },
+        "cursor_shape": {
+          "$ref": "#/$defs/CursorShape",
+          "default": "block"
+        },
+        "font_family": {
+          "description": "A fixed-width font's family name; absent, the app's own list of monospace fonts.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "font_size": {
+          "description": "In pixels, from 6 to 72.",
+          "type": "integer",
+          "format": "uint16",
+          "default": 13,
+          "maximum": 72,
+          "minimum": 6
+        },
+        "scrollback": {
+          "description": "Lines kept above the screen, up to 1,000,000 (TERM-2).",
+          "type": "integer",
+          "format": "uint32",
+          "default": 2000,
+          "maximum": 1000000,
+          "minimum": 0
+        },
+        "scrollbar": {
+          "description": "Whether the terminal shows its scrollbar.",
+          "type": "boolean",
+          "default": true
+        },
+        "type": {
+          "description": "The terminal type announced to servers (`TERM`) when a server says none.",
+          "type": "string",
+          "default": "xterm-256color"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Theme": {
+      "type": "string",
+      "enum": [
+        "system",
+        "light",
+        "dark"
+      ]
+    }
+  }
+}

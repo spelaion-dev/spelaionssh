@@ -32,6 +32,10 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   `toml_edit` document, so only the changed lines change; `atomic.rs` writes it.
   `delete_personal_server` removes a server's file, loaded or not (SSH-21); nothing refers to
   a server by id yet, so nothing is refused (CONN-6's refusal arrives with what does).
+- `settings.rs` (SSH-48): `ssh/settings.toml`, the person's preferences: `Settings`, every
+  field defaulted, checked by `Settings::invalid` (ranges, the window title's placeholders),
+  `load_settings` and `save_settings` (atomic, keeping comments, refusing to rewrite a file
+  that does not load), and `settings_schema`.
 - `naming.rs`: `Config::new_personal_id`, a free id for a new server made from its name
   (characters a file cannot have become `-`, then `-2`, `-3`…, letter case aside).
 - `schema/server.schema.json` and `schema/folder.schema.json`, kept equal to the types by a

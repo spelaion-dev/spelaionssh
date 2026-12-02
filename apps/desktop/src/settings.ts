@@ -1,0 +1,67 @@
+// The settings' logic that needs no window (SSH-48): which control a refused setting belongs
+// to, and what a number typed in the page is. The configuration reads, checks and saves the
+// file; every window applies what it saved when it hears `settingsChanged`.
+import type { SettingsItem_Serialize, SettingsLimits } from "./bindings";
+
+export type Settings = SettingsItem_Serialize;
+
+/** The settings' fields a person types (the rest are chosen from a list or ticked). */
+export type TypedField = "fontFamily" | "fontSize" | "scrollback" | "termType" | "windowTitle" | "keepaliveInterval";
+
+/** The control of a setting the configuration refused, by its place in the file. */
+export function fieldOf(place: string): keyof Settings | null {
+  switch (place) {
+    case "appearance.theme":
+      return "theme";
+    case "appearance.interface_size":
+      return "interfaceSize";
+    case "appearance.sidebar":
+      return "sidebar";
+    case "terminal.font_family":
+      return "fontFamily";
+    case "terminal.font_size":
+      return "fontSize";
+    case "terminal.scrollback":
+      return "scrollback";
+    case "terminal.type":
+      return "termType";
+    case "tabs.window_title":
+      return "windowTitle";
+    case "connection.keepalive_interval":
+      return "keepaliveInterval";
+    default:
+      return null;
+  }
+}
+
+/** The range a typed number must be in, for its translation. */
+export type NumberProblem = { readonly min: number; readonly max: number };
+
+/** A whole number from `min` to `max`, as typed; or the range it must be in. */
+export function wholeNumber(text: string, min: number, max: number): { readonly value: number } | { readonly problem: NumberProblem } {
+  const trimmed = text.trim();
+  const value = /^\d+$/.test(trimmed) ? Number(trimmed) : Number.NaN;
+  if (!Number.isSafeInteger(value) || value < min || value > max) return { problem: { min, max } };
+  return { value };
+}
+
+/** The range of each typed number, from the configuration's limits. */
+export function numberRange(field: "fontSize" | "scrollback" | "keepaliveInterval", limits: SettingsLimits): { min: number; max: number } {
+  switch (field) {
+    case "fontSize":
+      return { min: limits.fontSizeMin, max: limits.fontSizeMax };
+    case "scrollback":
+      return { min: 0, max: limits.maxScrollback };
+    case "keepaliveInterval":
+      return { min: 0, max: limits.maxKeepaliveInterval };
+    default: {
+      const unknown: never = field;
+      return unknown;
+    }
+  }
+}
+
+/** `settings` with one field changed. */
+export function withField<K extends keyof Settings>(settings: Settings, field: K, value: Settings[K]): Settings {
+  return { ...settings, [field]: value };
+}

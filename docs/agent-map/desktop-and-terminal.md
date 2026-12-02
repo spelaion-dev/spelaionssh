@@ -10,7 +10,12 @@ English and Spanish following the system's language. Commands are typed and answ
 panic (SSH-19), and CI fails when `src/bindings.ts` is stale. The connections (SSH-21): a flat
 list of the personal folder's servers, added, edited, duplicated and deleted in a dialog through
 `spelaionssh-config`; opening one adds a tab that says it is not connected, since sessions do not
-exist yet (SSH-17). The terminal view arrives with SSH-20, the prompts with SSH-22, the rest of
+exist yet (SSH-17). The settings (SSH-48): a page in a tab of its own, saved by the
+configuration in `ssh/settings.toml`; saving broadcasts `SettingsChanged` to every window, which
+applies the theme and the side panel's side, and sets every window's zoom to the interface
+size. The terminal's, mouse's, tabs' and connections' settings are stored for SSH-20, SSH-23,
+SSH-24 and SSH-37 to read; applying them to open sessions and other windows is SSH-149's. The
+terminal view arrives with SSH-20, the prompts with SSH-22, the rest of
 the tabs with SSH-23, the smoke test with SSH-26.
 
 ## Where things are
@@ -31,6 +36,10 @@ the tabs with SSH-23, the smoke test with SSH-26.
   configuration's own; the configuration reads and writes every file and chooses a new
   server's id (`Config::new_personal_id`). Only the personal folder is loaded until team folders
   open (SSH-39).
+- `src-tauri/src/settings.rs`: the settings' commands (`get_settings`, `save_settings`,
+  `settings_limits`, `system_fonts`, the last listing the system's fixed-width fonts with
+  `fontdb`) and the `SettingsChanged` event; `src/settings.ts`, `src/theme.ts` and
+  `components/SettingsPage.tsx` the page's side.
 - `src/connections.ts`: the page's side of it, tested with `node --test`
   (`scripts/connections.test.mjs`): the list's order, the dialog's form and what it saves, the
   open tabs, and which text a `CommandError` gets.
