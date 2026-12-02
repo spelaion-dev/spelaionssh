@@ -24,10 +24,7 @@ pub(crate) async fn authenticate(
     let mut tried = Vec::new();
     for method in &spec.auth {
         let ok = match method {
-            AuthMethod::Agent => {
-                tried.push("agent".to_string());
-                with_agent(session, hop, spec).await?
-            }
+            AuthMethod::Agent => with_agent(session, hop, spec, &mut tried).await?,
             AuthMethod::Key => with_key(session, hop, spec, ui, &mut tried).await?,
             AuthMethod::Password => {
                 tried.push("password".to_string());
@@ -65,8 +62,10 @@ fn accepted(result: &AuthResult) -> bool {
 // ----------------------------------------------------------------------------- agent
 
 /// Public key of `identity_file`, to filter the agent's keys: from the `.pub` next to it, from
+/// an OpenSSH key's own public part (stored unencrypted, even in a key with a passphrase), from
 /// the key itself when it is not encrypted, or from a PuTTY key's own public lines, which are
-/// never encrypted (Pageant holds `.ppk` keys).
+/// never encrypted (Pageant holds `.ppk` keys). Nothing is asked: an encrypted PEM or PKCS#8
+/// key with no `.pub` beside it has no public key to read.
 fn public_key_of(identity: &Path) -> Option<PublicKey> {
     let mut pub_path = identity.as_os_str().to_owned();
     pub_path.push(".pub");
@@ -74,11 +73,30 @@ fn public_key_of(identity: &Path) -> Option<PublicKey> {
         .ok()
         .or_else(|| {
             let text = std::fs::read_to_string(identity).ok()?;
-            russh::keys::decode_secret_key(&text, None)
+            russh::keys::ssh_key::PrivateKey::from_openssh(&text)
                 .ok()
                 .map(|k| k.public_key().clone())
+                .or_else(|| {
+                    russh::keys::decode_secret_key(&text, None)
+                        .ok()
+                        .map(|k| k.public_key().clone())
+                })
                 .or_else(|| ppk_public_key(&text))
         })
+}
+
+/// The Windows OpenSSH agent's named pipe.
+#[cfg(windows)]
+pub(crate) const OPENSSH_AGENT_PIPE: &str = r"\\.\pipe\openssh-ssh-agent";
+
+/// What one agent said, for the error when nothing logged in.
+enum AgentOutcome {
+    /// A key of it logged in.
+    Accepted,
+    /// It could not be reached, or holds nothing to offer: why, in the person's terms.
+    Nothing(String),
+    /// The server refused this many of its keys.
+    Refused(usize),
 }
 
 /// Whether `text` is a key in PuTTY's format (`.ppk`, versions 2 and 3).
@@ -138,58 +156,121 @@ fn ppk_public_key(text: &str) -> Option<PublicKey> {
     russh::keys::parse_public_key_base64(&base64).ok()
 }
 
+/// Logs in with an agent's keys: on Unix the agent of `$SSH_AUTH_SOCK`; on Windows the OpenSSH
+/// agent's named pipe, then Pageant. When the hop names a key (`identity_file`), only that key
+/// is offered (AUTH-2): offering every key an agent holds spends the server's `MaxAuthTries`
+/// on keys it will refuse. A named key whose public key cannot be read offers none, rather
+/// than all. `tried` gets one entry that says what each agent did.
 async fn with_agent(
     session: &mut Handle<HopHandler>,
     hop: usize,
     spec: &HopSpec,
+    tried: &mut Vec<String>,
 ) -> Result<bool, TransportError> {
-    let only = spec.identity_file.as_deref().and_then(public_key_of);
+    let only = match spec.identity_file.as_deref() {
+        None => None,
+        Some(path) => match public_key_of(path) {
+            Some(key) => Some((path, key)),
+            None => {
+                tried.push(format!(
+                    "agent (no key offered: the public key of {} cannot be read; put its .pub \
+                     beside it)",
+                    path.display()
+                ));
+                return Ok(false);
+            }
+        },
+    };
+    let only = only.as_ref().map(|(path, key)| (*path, key));
+    let mut said = Vec::new();
 
     #[cfg(unix)]
     {
-        match AgentClient::connect_env().await {
-            Ok(agent) => agent_identities(session, hop, spec, agent, only.as_ref()).await,
-            // No agent is not an error: move on to the next method.
-            Err(_) => Ok(false),
+        let outcome = match AgentClient::connect_env().await {
+            Ok(agent) => agent_identities(session, hop, spec, agent, only).await?,
+            Err(russh::keys::Error::EnvVar(_)) => {
+                AgentOutcome::Nothing("SSH_AUTH_SOCK is not set".into())
+            }
+            Err(e) => AgentOutcome::Nothing(format!("could not reach it: {e}")),
+        };
+        match outcome {
+            AgentOutcome::Accepted => return Ok(true),
+            other => said.push(describe("ssh-agent", other)),
         }
     }
     #[cfg(windows)]
     {
         // First the Windows OpenSSH agent, then Pageant.
-        if let Ok(agent) = AgentClient::connect_named_pipe(r"\\.\pipe\openssh-ssh-agent").await
-            && agent_identities(session, hop, spec, agent, only.as_ref()).await?
-        {
-            return Ok(true);
+        let outcome = match AgentClient::connect_named_pipe(OPENSSH_AGENT_PIPE).await {
+            Ok(agent) => agent_identities(session, hop, spec, agent, only).await?,
+            Err(_) => AgentOutcome::Nothing("not running".into()),
+        };
+        match outcome {
+            AgentOutcome::Accepted => return Ok(true),
+            other => said.push(describe("OpenSSH agent", other)),
         }
-        match AgentClient::connect_pageant().await {
-            Ok(agent) => agent_identities(session, hop, spec, agent, only.as_ref()).await,
-            Err(_) => Ok(false),
+        let outcome = match AgentClient::connect_pageant().await {
+            Ok(agent) => agent_identities(session, hop, spec, agent, only).await?,
+            Err(_) => AgentOutcome::Nothing("not running".into()),
+        };
+        match outcome {
+            AgentOutcome::Accepted => return Ok(true),
+            other => said.push(describe("Pageant", other)),
         }
+    }
+    tried.push(format!("agent ({})", said.join("; ")));
+    Ok(false)
+}
+
+/// `name: what it did`, for `tried`.
+fn describe(name: &str, outcome: AgentOutcome) -> String {
+    match outcome {
+        AgentOutcome::Accepted => format!("{name}: accepted"),
+        AgentOutcome::Nothing(why) => format!("{name}: {why}"),
+        AgentOutcome::Refused(1) => format!("{name}: 1 key refused"),
+        AgentOutcome::Refused(n) => format!("{name}: {n} keys refused"),
     }
 }
 
+/// Offers the agent's keys (only the named one, if any) until one logs in.
 async fn agent_identities<S>(
     session: &mut Handle<HopHandler>,
     hop: usize,
     spec: &HopSpec,
     mut agent: AgentClient<S>,
-    only: Option<&PublicKey>,
-) -> Result<bool, TransportError>
+    only: Option<(&Path, &PublicKey)>,
+) -> Result<AgentOutcome, TransportError>
 where
     S: AgentStream + Unpin + Send + 'static,
 {
-    let Ok(identities) = agent.request_identities().await else {
-        return Ok(false);
+    let identities = match agent.request_identities().await {
+        Ok(identities) => identities,
+        Err(e) => {
+            return Ok(AgentOutcome::Nothing(format!(
+                "could not list its keys: {e}"
+            )));
+        }
     };
+    let held = identities.len();
+    let offered: Vec<AgentIdentity> = identities
+        .into_iter()
+        .filter(|identity| {
+            only.is_none_or(|(_, key)| identity.public_key().key_data() == key.key_data())
+        })
+        .collect();
+    if offered.is_empty() {
+        return Ok(AgentOutcome::Nothing(match only {
+            Some((path, _)) => format!("none of its {held} keys is {}", path.display()),
+            None => "it holds no key".into(),
+        }));
+    }
     let hash = session
         .best_supported_rsa_hash()
         .await
         .map_err(|e| hop_error(hop, spec, e))?
         .flatten();
-    for identity in identities {
-        if only.is_some_and(|key| identity.public_key().key_data() != key.key_data()) {
-            continue;
-        }
+    let mut refused = 0;
+    for identity in offered {
         let result = match identity {
             AgentIdentity::PublicKey { key, .. } => {
                 session
@@ -203,8 +284,8 @@ where
             }
         };
         match result {
-            Ok(r) if accepted(&r) => return Ok(true),
-            Ok(_) => {}
+            Ok(r) if accepted(&r) => return Ok(AgentOutcome::Accepted),
+            Ok(_) => refused += 1,
             Err(e) => {
                 return Err(hop_error(
                     hop,
@@ -214,7 +295,7 @@ where
             }
         }
     }
-    Ok(false)
+    Ok(AgentOutcome::Refused(refused))
 }
 
 // ------------------------------------------------------------------------------- key
@@ -822,6 +903,41 @@ mod tests {
         assert!(!is_encrypted_ppk(
             "-----BEGIN OPENSSH PRIVATE KEY-----\nEncryption: x\n"
         ));
+    }
+
+    /// An OpenSSH key with a passphrase and no `.pub` beside it: its public part is stored
+    /// unencrypted, so the agent filter knows the key without asking for the passphrase.
+    #[test]
+    fn the_agent_filter_reads_an_encrypted_openssh_keys_public_key() {
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openssh/ed25519_pass");
+        let mut beside = path.as_os_str().to_owned();
+        beside.push(".pub");
+        assert!(!PathBuf::from(beside).exists(), "the fixture has no .pub");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(matches!(
+            russh::keys::decode_secret_key(&text, None),
+            Err(russh::keys::Error::KeyIsEncrypted)
+        ));
+        let decrypted = russh::keys::decode_secret_key(&text, Some("spelaion-test")).unwrap();
+        let read = public_key_of(&path).expect("read without the passphrase");
+        assert_eq!(read.key_data(), decrypted.public_key().key_data());
+    }
+
+    #[test]
+    fn what_each_agent_did_is_said_in_the_persons_terms() {
+        assert_eq!(
+            describe("Pageant", AgentOutcome::Nothing("not running".into())),
+            "Pageant: not running"
+        );
+        assert_eq!(
+            describe("ssh-agent", AgentOutcome::Refused(1)),
+            "ssh-agent: 1 key refused"
+        );
+        assert_eq!(
+            describe("OpenSSH agent", AgentOutcome::Refused(3)),
+            "OpenSSH agent: 3 keys refused"
+        );
     }
 
     #[test]

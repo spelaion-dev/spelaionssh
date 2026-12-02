@@ -53,7 +53,9 @@ what was changed.
   read is an error that says how to rewrite the key, never a question. A rejected
   authentication names each key file it tried.
 - With an agent and an `identity_file`, only that key is offered: offering them all hits a
-  server's `MaxAuthTries`.
+  server's `MaxAuthTries`. If that key's public key cannot be read (no `.pub`, and a key file
+  that does not hold it unencrypted), no agent key is offered, never all of them. Agents: on
+  Unix `$SSH_AUTH_SOCK`; on Windows the OpenSSH agent's pipe, then Pageant.
 - A `ConnectionState` only moves forward. Nothing is reopened or re-run.
 - A `SessionChannel` closes on the server however it ends: `close`, or dropped (its close is
   sent from a task). A `Connection` is a handle: the route closes on `close`, or when every
@@ -99,6 +101,8 @@ the `spelaionssh-testing` dev-dependency; without them the tests say they were s
 skipped is not tested. Its `known_hosts` pins every server's host key, for the host-key tests. Every security rule above has a test that tries to
 get around it: a changed key, an unknown key refused, a hop that fails in each position.
 Agents on Windows (OpenSSH's and Pageant) are tried by hand; say which were.
+`tests/agent.rs` runs with `SPELAION_TEST_SSH_AGENT` (any value on Unix, where CI's servers job
+starts an `ssh-agent`; `openssh` or `pageant` on Windows) and puts its own keys into that agent.
 
 `tests/connection.rs` writes each test's own `known_hosts` from `keys/hostkeys/<server>/`
 under the address it reaches the server by, so it does not depend on the published ports. To
