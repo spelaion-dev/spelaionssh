@@ -190,6 +190,8 @@ impl Core {
     pub fn detach(&self, view: ViewId);
     /// The view has drawn the session's output up to `offset`.
     pub fn acknowledge(&self, view: ViewId, offset: u64);
+    /// The person is in this view now: it becomes its session's speaking view (ADR-020).
+    pub fn focus(&self, view: ViewId);
     pub fn resize(&self, view: ViewId, size: TerminalSize);
     pub fn write(&self, session: SessionId, bytes: Vec<u8>, origin: InputOrigin);
 
@@ -210,9 +212,16 @@ Rules:
   nothing typed or run before is sent again.
 - **Output is one stream of bytes per session**, counted from 0 and never restarted, not even
   by a reconnect. Every `OutputBatch` says where it starts.
-- **Attaching**: the view gets the session's state, then the output the core still holds
-  from wherever that starts, then the live stream. A view that attaches late starts at an
-  offset above 0 and must not assume a clean screen before it.
+- **Attaching** (ADR-020): the view gets the session's state, then its rebuilt screen, then
+  the live stream. The rebuilt screen is the output the core still holds, replayed from
+  wherever it starts (for the view's history), then the core's copy of the screen drawn on
+  top: attributes reset, the normal screen, the alternate one if a program is on it, the
+  cursor and the input modes. It is not part of the stream; the live stream starts at the
+  offset at which the copy was taken. A view that attaches late must not assume a clean
+  screen before it.
+- **The core's copy of the screen** (ADR-020): each session feeds its output to a terminal
+  parser of its own, at the session's size, resized with it and never apart. It is read to
+  rebuild views and changes nothing in the stream.
 - **Backpressure**: a view acknowledges the offset it has drawn up to. While the slowest
   attached view is `HIGH_WATER_BYTES` or more behind, the session reads nothing from the
   network. A view that is not on screen acknowledges what it receives without drawing it. A
@@ -225,6 +234,13 @@ Rules:
 - **Input** is bytes in the order `write` was called, per session. The core repeats it to the
   session's input group only when `InputOrigin::reaches_group` says so. The page never fans
   input out.
+- **One view speaks** (ADR-020). Input with `InputOrigin::View(v)` reaches the session only
+  if `v` is its speaking view (the one attached last, then the one last given to `focus`)
+  and `v` has acknowledged the offset at which its live stream starts, that is, has drawn
+  its rebuilt screen. Anything else is dropped and never sent later: it is a terminal's
+  answer to a query, or a focus report, meant for another view. The page sends every input
+  of a terminal, marked with its view, and filters nothing. What an answer means for input
+  groups is not settled (SSH-145).
 - **Prompts** belong to whoever asked: the `Interaction` given to `open` or `reconnect` is
   the window's, so a prompt appears there. The MCP server gives `NonInteractive`.
 - **A session belongs to no window.** `close` ends it; closing a window only detaches its

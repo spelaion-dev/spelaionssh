@@ -6,6 +6,9 @@
 - **Phase 0 evidence:** recorded 2026-12-02 (experiment 3, SSH-3); still conditional until a
   real Linux machine and macOS are measured (SSH-141). Owner approval: blanket approval
   given in chat to the coordinator on 2026-12-02.
+- **Superseded in part by ADR-020** (2026-12-02): a view that attaches receives the buffered
+  output, then the core's copy of the screen drawn on top, then the live stream; and of the
+  views of a session, only one speaks to the program. The text below is as it was accepted.
 
 ## Context
 The product needs several windows, split panes, and tabs that move between windows without

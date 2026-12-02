@@ -15,8 +15,9 @@ with SSH-67.
 these: their `serde` names are the wire format.
 
 ## Sessions
-- A session is an actor: a tokio task that owns its channel, its buffer of recent output and
-  its attached views, and is spoken to through a channel. No `Mutex` guard across an `.await`.
+- A session is an actor: a tokio task that owns its channel, its buffer of recent output,
+  its copy of the screen (ADR-020) and its attached views, and is spoken to through a
+  channel. No `Mutex` guard across an `.await`.
 - Its life is `SessionState`, moved only as `SessionState::may_become` allows. A lost
   connection goes to `Disconnected` and waits for the person. Nothing reconnects on its own;
   nothing typed or run is sent again.
@@ -25,10 +26,17 @@ these: their `serde` names are the wire format.
 - A session belongs to no window. Closing a window detaches its views.
 
 ## Output and views
-- One stream of bytes per session, counted from 0, never restarted. Raw bytes: the core does
-  not parse escape sequences.
-- A view attaching gets the state, then the buffered output from wherever it starts, then the
-  live stream. Late attachers start above offset 0.
+- One stream of bytes per session, counted from 0, never restarted. Raw bytes to every view.
+  The core parses them only to keep its copy of the screen (ADR-020), with a terminal parser
+  at the session's size, resized with it and never apart; the copy changes nothing in the
+  stream.
+- A view attaching gets the state, then its rebuilt screen (the buffered output replayed for
+  its history, then the copy of the screen on top), then the live stream from the offset at
+  which the copy was taken (SSH-143).
+- One view speaks: only the speaking view's input reaches the session (the one attached
+  last, then the one given to `focus`), and only once it has acknowledged the start of its
+  live stream. The rest is dropped, never sent later (SSH-144). An answer repeated to an
+  input group is not settled (SSH-145).
 - `over_high_water`: the slowest attached view holds the session back. The actor then stops
   reading from the network, which is what slows the server. A session with no view keeps
   reading and keeps only its most recent output.
@@ -46,9 +54,8 @@ these: their `serde` names are the wire format.
   keys. With two views attached both answer, and a view rebuilt from a replay answers every
   query in the replay again: 98 such inputs in one run in which nobody typed. Delivered as
   they came, the extra answers reached vim as keys and destroyed what had been typed in it.
-  What held in the experiment, pending SSH-142: **only one view's input reaches the program**
-  (the one the person is in), and
-  **nothing a view sends while it draws its rebuilt screen**. The core can tell when that
+  What held, and ADR-020 made the rule: **only one view's input reaches the program** (the
+  one the person is in), and **nothing a view sends while it draws its rebuilt screen**. The core can tell when that
   ends from the acknowledgements it already gets (ADR-005): once the view has acknowledged
   the rebuilt bytes. The page cannot tell an answer from a key and must not try.
 - **Replaying the buffer rebuilds a screen exactly only while the buffer still holds the
@@ -60,10 +67,9 @@ these: their `serde` names are the wire format.
   the mode.
 - **A copy of the screen kept in the core** (a terminal emulator without a window, the
   `vt100` crate in the spike) rebuilt every case exactly in 2.5 to 4.7 KB, but carries no
-  history and only the active screen. ADR-005 says the core does not parse escape
-  sequences, so this waits for a decision (SSH-142, with whose input reaches the program);
-  do not build it before then, and never resize such a copy apart from the views it
-  mirrors.
+  history and only the active screen. ADR-020 adopted it (SSH-143), on top of the replay
+  for the history; never resize such a copy apart from the views it mirrors (the
+  experiment's first try did and came out one row off).
 
 ## Input groups (ADR-009)
 The core repeats input to a group; the page never does. The same order to every member; a

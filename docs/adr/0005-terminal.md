@@ -3,6 +3,11 @@
 - **Status:** Accepted, conditional on phase 0 (experiment 1)
 - **Date:** 2026-12-01
 - **Accepted by the owner:** 2026-12-01
+- **Superseded in part by ADR-020** (2026-12-02): the core keeps a copy of each session's
+  screen with a terminal parser and rebuilds a view from it, so "the core never parses
+  escape sequences" no longer holds; the buffer of recent output stays, for a view's history
+  and for a session with no view, but no longer rebuilds a screen by itself. The text below
+  is as it was accepted.
 
 ## Context
 The terminal is where people spend their time and where "fast" is judged. Inside a webview the
