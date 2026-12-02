@@ -40,9 +40,9 @@ cargo deny check
 CI runs them on Windows, Linux and macOS for every pull request, with the desktop app's
 frontend build.
 
-- Tests that need real servers will run against containers (`testing/docker`, not there yet).
+- Tests that need real servers run against containers (`testing/docker`, with its README).
   Without their variables those tests are skipped, and a skipped test does not count as
-  tested.
+  tested. CI's job "Tests against real servers · Linux" runs them with nothing skipped.
 - If something could not be tested (an operating system you do not have, an SSH agent…), say
   so in the pull request.
 

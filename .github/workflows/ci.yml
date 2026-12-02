@@ -117,10 +117,60 @@ jobs:
       - run: cargo test --workspace --locked
 
   # ── Tests against real servers (SSH-12) ──────────────────────────────────────────────────
-  # The Linux job that starts `testing/docker` and runs the tests with its variables goes
-  # here. Windows and macOS runners do not run Linux containers, so it is Linux only, and the
-  # same tests are skipped in the "Rust" jobs above (skipped does not count as tested). Add
-  # its id to `needs` of "CI passed" below, or that job fails and says so.
+  # Starts `testing/docker` and runs the whole workspace's tests with its variables. Windows
+  # and macOS runners do not run Linux containers, so it is Linux only, and the same tests are
+  # skipped in the "Rust" jobs above (skipped does not count as tested). Here none may be
+  # skipped: SPELAION_TEST_REQUIRE turns a missing variable into a failing test.
+  servers:
+    name: Tests against real servers · Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Started first: the images build while Rust installs and compiles.
+      - name: Build testing/docker
+        run: docker compose -f testing/docker/compose.yaml build
+      # The same as in the "Rust" job: keep the two lists equal.
+      - name: Install the system libraries
+        shell: bash
+        run: |
+          packages=()
+          if grep -qx 'name = "webkit2gtk-sys"' Cargo.lock; then
+            packages+=(libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev)
+          fi
+          if grep -qx 'name = "libdbus-sys"' Cargo.lock; then
+            packages+=(libdbus-1-dev)
+          fi
+          if [ "${#packages[@]}" -eq 0 ]; then
+            echo "No crate in Cargo.lock needs a system library."
+            exit 0
+          fi
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends pkg-config "${packages[@]}"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: 1.99.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' }}
+      - name: Build the tests
+        run: cargo test --workspace --locked --no-run
+      - name: Start testing/docker
+        run: docker compose -f testing/docker/compose.yaml up -d --wait --wait-timeout 180
+      # Not CARGO_, RUST_ or CC_ variables, so rust-cache's key does not change.
+      - name: Load its variables, and require every test to run
+        shell: bash
+        run: |
+          cat testing/docker/test.env >> "$GITHUB_ENV"
+          echo "SPELAION_TEST_REQUIRE=1" >> "$GITHUB_ENV"
+      - run: cargo test --workspace --locked
+      - name: The servers' state and logs
+        if: failure()
+        run: |
+          docker compose -f testing/docker/compose.yaml ps -a
+          docker compose -f testing/docker/compose.yaml logs --no-color
 
   deny:
     name: Licenses, advisories, bans and sources
@@ -194,7 +244,7 @@ jobs:
   ci-passed:
     name: CI passed
     if: always()
-    needs: [fmt, rust, deny, frontend]
+    needs: [fmt, rust, servers, deny, frontend]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
