@@ -7,9 +7,15 @@ turns it on or changes it; an agent prepares the change in a pull request and as
 
 | File | What it sets |
 |---|---|
-| `dev.json` | `dev`: pull requests only, the check "CI passed" green, the code owner's approval for the files of `CODEOWNERS`, linear history (rebase merges), no force push, no deletion. |
+| `dev.json` | `dev`: pull requests only, the check "CI passed" green, linear history (rebase merges), no force push, no deletion, and administrators held to the same rules. |
 | `main.json` | `main`: the same, without linear history (a release is a merge commit from `dev`). |
 | `dev-merge-queue.json` | A ruleset with `dev`'s merge queue: each pull request is tested again on top of the current `dev` and of the ones queued before it, and rebased in only if that run is green. |
+
+**What is on (2026-12-02).** The owner turned on `dev.json` and `main.json` as they are here:
+CI is required, and no review is. The code owner's approval for the files of `CODEOWNERS` is
+not required while the owner and the agents share one GitHub account (below): requiring it
+would only force merges with `--admin`. `CODEOWNERS` still marks those pull requests for the
+owner to read. The merge queue is not on yet.
 
 The only required check is "CI passed", the last job of `.github/workflows/ci.yml`: it passes
 only when every other job of that file passed, and fails when a job is missing from its
@@ -52,24 +58,21 @@ gh api repos/spelaion-dev/spelaionssh/rulesets
 
 1. A pull request against `dev` with a failing test: "CI passed" fails, and
    `gh pr merge --rebase` refuses it ("the base branch policy prohibits the merge").
-2. A pull request against `dev` that only touches a file under `docs/adr/`: CI is green, the
-   pull request shows "Review required" from the code owner, and `gh pr merge --rebase`
-   refuses it.
-3. `git push origin dev` from any clone is rejected.
+2. `git push origin dev` from any clone is rejected, an administrator's included.
 
-Close both pull requests without merging them.
+Close the pull request without merging it. Once the code owner's review is required again
+(SSH-115), a pull request that only touches a file under `docs/adr/` shows "Review required"
+and `gh pr merge --rebase` refuses it until the owner approves.
 
 ## One account for the owner and the agents
 
 Today the agents open pull requests with the owner's own GitHub account, and GitHub never lets
 the author of a pull request approve it. So a pull request that touches a file of
-`CODEOWNERS` cannot get the code owner's approval as a review: **the owner approves it by
-merging it with administrator rights** (`gh pr merge --admin`, or "Merge without waiting for
-requirements to be met" on the page). That is why `enforce_admins` is `false`, and the merge
-queue's ruleset lets administrators bypass it.
+`CODEOWNERS` cannot get the code owner's approval as a review. That is why the review is not
+required today, and why `enforce_admins` can be `true`: nobody needs `--admin`, and GitHub
+refuses any merge whose "CI passed" is not green, from any account. The merge queue's ruleset
+still lets administrators bypass it, for when it is turned on.
 
-The same account can therefore merge anything with `--admin`. What stops an agent is the rule
-in `AGENTS.md`: an agent never merges with `--admin` or bypasses a rule. Without `--admin`,
-GitHub refuses the merge while a required check fails or the code owner's approval is
-missing. To make the approval a real review, and `enforce_admins` `true`, the agents need
-their own GitHub identity with the "write" role, not "admin".
+To require the code owner's approval as a real review, the agents need their own GitHub
+identity with the "write" role, not "admin" (SSH-115); then `require_code_owner_reviews`
+goes back to `true` here.
