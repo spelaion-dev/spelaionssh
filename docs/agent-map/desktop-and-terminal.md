@@ -44,6 +44,24 @@ SSH-23, the smoke test with SSH-26.
 - Measured on Windows and, for Linux, only in WSL. A real Linux machine and macOS are not
   measured (SSH-113).
 
+## What phase 0 found about windows (ADR-004's evidence)
+- **Each window is one more webview renderer process.** On Windows an extra window added
+  27 MB of private working set (23 to 31) and 55 MB of commit, and was usable 210 ms after
+  it was asked for; the first window, 85 MB with no session. Closing four extra windows gave
+  back all but about 13 MB. In WSL, drawing in software, a window cost 165 MB and the first
+  406 MB (proportional set size): one `WebKitWebProcess` per window. A real Linux machine and
+  macOS are not measured yet (SSH-141).
+- **Every input from a terminal goes to the core, marked with its view.** xterm.js sends
+  the answers to a program's queries (`ESC[6n` cursor reports, device attributes, OSC 10/11
+  colors, DECRQM) and focus reports through `onData`, like keys. The page forwards them
+  all and decides nothing; the core keeps only the input of the view the person is in, and
+  nothing a view sends while it draws a rebuilt screen. So the page must tell the core which
+  view has focus.
+- A window that loses focus sends `ESC[O` when the program asked for focus reports (vim
+  does): with several windows on one session, only the owner's counts.
+- The terminals in the experiment had a fixed size (120x40): moving to a window of another
+  size, which means a resize, was not measured.
+
 ## Tests
 The page's logic that can be tested without a window is tested with `node --test`. What needs
 the window is the smoke test, driving the built app (WebView2 over CDP on Windows, WebDriver
