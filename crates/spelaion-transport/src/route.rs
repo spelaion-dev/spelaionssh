@@ -91,6 +91,11 @@ impl Interaction for Timed {
     async fn forget_passphrase(&self, key: &std::path::Path) {
         self.inner.forget_passphrase(key).await;
     }
+
+    async fn confirm_another_connection(&self, request: &crate::AnotherConnection) -> bool {
+        let _open = self.asking.open();
+        self.inner.confirm_another_connection(request).await
+    }
 }
 
 /// Runs `work` with at most `limit` of the time no person is being asked anything; `None` if
@@ -1030,6 +1035,62 @@ fn shell_command(command: &str) -> tokio::process::Command {
 mod tests {
     use super::*;
     use russh::keys::{EcdsaCurve, HashAlg};
+
+    /// Answers the second-connection question as told, and records each question.
+    struct Answers {
+        yes: bool,
+        asked: std::sync::Mutex<Vec<crate::AnotherConnection>>,
+    }
+
+    #[async_trait::async_trait]
+    impl Interaction for Answers {
+        async fn confirm_unknown_host(&self, _host: &HostInfo) -> bool {
+            false
+        }
+
+        async fn ask_secret(&self, _request: &SecretRequest) -> Option<Secret> {
+            None
+        }
+
+        async fn confirm_another_connection(&self, request: &crate::AnotherConnection) -> bool {
+            self.asked.lock().unwrap().push(request.clone());
+            self.yes
+        }
+    }
+
+    /// The route's wrapper of the person forwards the second-connection question and its
+    /// answer, both ways, as it forwards the passphrase methods; while it is asked, the
+    /// network clock is stopped like for any other question.
+    #[tokio::test]
+    async fn the_timed_wrapper_forwards_the_second_connection_question() {
+        let request = crate::AnotherConnection {
+            host: "target".into(),
+            port: 2222,
+            user: "spelaion".into(),
+            limit: 1,
+        };
+        for yes in [true, false] {
+            let person = Arc::new(Answers {
+                yes,
+                asked: std::sync::Mutex::new(Vec::new()),
+            });
+            let asking = Asking::new();
+            let timed = Timed {
+                inner: person.clone(),
+                asking: asking.clone(),
+            };
+            assert_eq!(timed.confirm_another_connection(&request).await, yes);
+            assert_eq!(
+                *person.asked.lock().unwrap(),
+                std::slice::from_ref(&request)
+            );
+            assert_eq!(
+                *asking.0.borrow(),
+                0,
+                "the question is closed once answered"
+            );
+        }
+    }
 
     const P256: Algorithm = Algorithm::Ecdsa {
         curve: EcdsaCurve::NistP256,

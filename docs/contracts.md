@@ -95,8 +95,8 @@ Rules:
 
 In code: `spelaion_transport::{RouteSpec, HopSpec, ProxySpec, ProxyKind, AuthMethod,
 ConnectOptions, Target, Interaction, NonInteractive, HostInfo, SecretRequest,
-KeyPassphraseAnswer, Secret, RouteStage, ConnectionState, TransportError, ProxyFailure,
-KnownHosts, connect, Connection, SessionChannel, ChannelEvent, ByteStream, KnockSequence, Knock,
+KeyPassphraseAnswer, AnotherConnection, Secret, RouteStage, ConnectionState, TransportError,
+ProxyFailure, KnownHosts, connect, Connection, SessionChannel, ChannelEvent, ByteStream, KnockSequence, Knock,
 KnockProtocol, knock}`.
 They are SpelaionDB's, so the code SSH-107 brings from there fits them, but for port knocking
 (`RouteSpec::knock` and the rest, SSH-121), which is new here: `Route::connect` knocks at the
@@ -131,8 +131,14 @@ impl Connection {
     pub fn state(&self) -> ConnectionState;
     /// Resolves when the state is no longer `Up`.
     pub async fn ended(&self) -> ConnectionState;
-    /// A session channel: for a shell with a PTY, a command, or a subsystem (SFTP).
+    /// A session channel: for a shell with a PTY, a command, or a subsystem (SFTP). One the
+    /// server refuses is `SessionRefused { open, .. }`, `open` being `sessions_open()` then.
     pub async fn open_session(&self) -> Result<SessionChannel, TransportError>;
+    /// Session channels open now: each `SessionChannel` until it is closed (by either side)
+    /// or dropped, and each stream made from one until it is dropped. Forwards never count.
+    pub fn sessions_open(&self) -> usize;
+    /// What to ask before a second connection of this route: its last hop and `limit`.
+    pub fn another_connection(&self, limit: usize) -> AnotherConnection;
     /// A `direct-tcpip` channel from the server: a forward, or a stream to another host.
     pub async fn open_direct_tcpip(&self, target: &Target) -> Result<ByteStream, TransportError>;
     pub async fn close(&self);
@@ -157,9 +163,11 @@ Rules:
   - the transport never opens one on its own;
   - `NonInteractive` (the MCP server, the command line) answers no.
 
-  To arrive (ADR-021): `SessionRefused` says how many session channels the connection had
-  open, `Connection::sessions_open()` counts them, and `confirm_another_connection` is a new
-  `Interaction` method whose default answers no. Until then each session has a connection of
+  `SessionRefused` says how many session channels the connection had open,
+  `Connection::sessions_open()` counts them, and
+  `Interaction::confirm_another_connection(&AnotherConnection) -> bool` (host, port and user
+  of the last hop, and the limit) answers no by default; every wrapper of an `Interaction`
+  forwards it (SSH-146). Until the core asks it (SSH-147), each session has a connection of
   its own, and one whose connection refuses its shell is `Failed` with
   `FailureKind::SessionRefused`; nothing retries.
 - **Nothing is reopened or re-run.** `ConnectionState` only moves forward.

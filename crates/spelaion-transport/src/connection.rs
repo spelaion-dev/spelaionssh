@@ -5,13 +5,15 @@
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use russh::client::Msg;
 use russh::{Channel, ChannelMsg, ChannelOpenFailure};
 
 use crate::route::{ByteStream, Route};
 use crate::{
-    ConnectionState, Interaction, KnownHosts, RouteSpec, RouteStage, Target, TransportError,
+    AnotherConnection, ConnectionState, Interaction, KnownHosts, RouteSpec, RouteStage, Target,
+    TransportError,
 };
 
 /// Opens `route` and returns the connection to its last hop, authenticated. Every hop's key
@@ -35,12 +37,16 @@ pub async fn connect(
     };
     let hop = route.hops.len() - 1;
     let host = last.host.clone();
+    let (port, user) = (last.port, last.user.clone());
     let opened = Route::connect_observed(route, known_hosts, interaction, &observer).await?;
     Ok(Connection {
         inner: Arc::new(Shared {
             route: opened,
             hop,
             host,
+            port,
+            user,
+            sessions: Arc::new(AtomicUsize::new(0)),
         }),
     })
 }
@@ -52,6 +58,29 @@ struct Shared {
     /// The last hop, which channels are opened on (0-based) and its host, for messages.
     hop: usize,
     host: String,
+    /// The last hop's port and user, for [`AnotherConnection`].
+    port: u16,
+    user: String,
+    /// Session channels open on the connection: each holds a [`SessionSlot`].
+    sessions: Arc<AtomicUsize>,
+}
+
+/// One session channel counted in [`Connection::sessions_open`], from the moment the server
+/// opened it until it is closed (by us or by the server) or dropped. A stream made from the
+/// channel keeps it until the stream is dropped.
+struct SessionSlot(Arc<AtomicUsize>);
+
+impl SessionSlot {
+    fn take(sessions: &Arc<AtomicUsize>) -> Self {
+        sessions.fetch_add(1, Ordering::SeqCst);
+        Self(sessions.clone())
+    }
+}
+
+impl Drop for SessionSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// An authenticated SSH connection to a route's last hop. Cloning it gives another handle to
@@ -94,7 +123,9 @@ impl Connection {
 
     /// A session channel: for a shell with a PTY, a command, or a subsystem (SFTP). A server
     /// that will not open one more (its `MaxSessions`) is [`TransportError::SessionRefused`],
-    /// and the connection stays usable.
+    /// with how many were open, and the connection stays usable. The transport never opens
+    /// another connection for it: that is the core's, after
+    /// [`crate::Interaction::confirm_another_connection`] (ADR-021).
     pub async fn open_session(&self) -> Result<SessionChannel, TransportError> {
         let session = self.session()?;
         match session.channel_open_session().await {
@@ -104,14 +135,34 @@ impl Connection {
                 closed: false,
                 hop: self.inner.hop,
                 host: self.inner.host.clone(),
+                slot: Some(SessionSlot::take(&self.inner.sessions)),
                 _connection: self.inner.clone(),
             }),
             Err(russh::Error::ChannelOpenFailure(failure)) => Err(TransportError::SessionRefused {
                 hop: self.inner.hop,
                 host: self.inner.host.clone(),
                 reason: describe(&failure),
+                open: self.sessions_open(),
             }),
             Err(error) => Err(self.failed("could not open a session channel", &error)),
+        }
+    }
+
+    /// How many session channels are open on this connection: every [`SessionChannel`] not yet
+    /// closed (by us or by the server) or dropped, and every stream made from one not yet
+    /// dropped. `direct-tcpip` channels are not counted, as servers do not count them.
+    pub fn sessions_open(&self) -> usize {
+        self.inner.sessions.load(Ordering::SeqCst)
+    }
+
+    /// What to ask the person before a second connection of this route, when the server
+    /// refused one more session with `limit` open (ADR-021): this connection's last hop.
+    pub fn another_connection(&self, limit: usize) -> AnotherConnection {
+        AnotherConnection {
+            host: self.inner.host.clone(),
+            port: self.inner.port,
+            user: self.inner.user.clone(),
+            limit,
         }
     }
 
@@ -195,6 +246,8 @@ pub struct SessionChannel {
     closed: bool,
     hop: usize,
     host: String,
+    /// Counts the channel in [`Connection::sessions_open`] while it is open.
+    slot: Option<SessionSlot>,
     /// Declared last: the channel's close is sent before the connection can go.
     _connection: Arc<Shared>,
 }
@@ -271,7 +324,7 @@ impl SessionChannel {
             let message = self.channel.as_mut()?.wait().await;
             match message {
                 None => {
-                    self.closed = true;
+                    self.mark_closed();
                     return None;
                 }
                 Some(message) => {
@@ -296,7 +349,9 @@ impl SessionChannel {
     pub fn into_stream(mut self) -> Result<ByteStream, TransportError> {
         let channel = self.channel.take().ok_or_else(|| self.gone())?;
         let stream = ByteStream::new(channel.into_stream());
-        Ok(stream.keeping(self._connection.clone()))
+        // The stream holds the session (and the connection) until it is dropped.
+        let slot = self.slot.take();
+        Ok(stream.keeping(Arc::new((self._connection.clone(), slot))))
     }
 
     fn channel(&self) -> Result<&Channel<Msg>, TransportError> {
@@ -356,11 +411,18 @@ impl SessionChannel {
                     }
                 }
                 None => {
-                    self.closed = true;
+                    self.mark_closed();
                     return Err(self.gone());
                 }
             }
         }
+    }
+
+    /// The server closed the channel (or the connection ended): its session there is free, and
+    /// it no longer counts in [`Connection::sessions_open`].
+    fn mark_closed(&mut self) {
+        self.closed = true;
+        self.slot = None;
     }
 
     /// What a message means to the caller; `None` for what is the transport's business.
@@ -381,7 +443,7 @@ impl SessionChannel {
                 message: error_message,
             }),
             ChannelMsg::Close => {
-                self.closed = true;
+                self.mark_closed();
                 None
             }
             // Window adjustments, replies to nothing we asked, and messages of the server side

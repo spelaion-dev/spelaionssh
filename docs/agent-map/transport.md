@@ -61,7 +61,10 @@ what was changed.
   sent from a task). A `Connection` is a handle: the route closes on `close`, or when every
   handle **and every channel or stream opened on it** is dropped; a channel keeps its
   connection alive. A session channel the server refuses is `SessionRefused`, never a failure
-  of the connection.
+  of the connection, and says how many were open (`Connection::sessions_open()`). The
+  transport never opens a second connection: the core asks first through
+  `Interaction::confirm_another_connection`, whose default (and `NonInteractive`) is no, and
+  every wrapper of an `Interaction` forwards it (ADR-021).
 - A knock waits for no answer and its failure is not an error; the connection after it says
   what happened. Knocks go only from this machine to an address it connects to itself.
 - No message of `TransportError` holds a secret. Hops are counted from 1 in messages and from

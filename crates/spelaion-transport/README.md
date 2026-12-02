@@ -14,7 +14,12 @@ Not from SpelaionDB, so not in the table below: nothing to take back there.
   `Route`, `SessionChannel` and `ChannelEvent`. A session channel is closed on the server when
   it is dropped, and one the server refuses (`MaxSessions`) is `TransportError::SessionRefused`,
   also new. `ByteStream` can keep its connection alive (`route.rs`), and `Route` lends
-  `connection.rs` its last session.
+  `connection.rs` its last session. SSH-146 (ADR-021): `Connection::sessions_open()` counts
+  the session channels open (a channel until it is closed, by either side, or dropped; a
+  stream made from one until it is dropped), `SessionRefused` carries that count (`open`),
+  `Connection::another_connection(limit)` gives the `AnotherConnection` to ask about, and
+  `Interaction::confirm_another_connection` (default no; `route.rs`'s `Timed` forwards it) is
+  how the core asks before it opens a second connection. The transport never opens one.
 - **`src/knock.rs`** (SSH-121): port knocking, `RouteSpec::knock` (a field SpelaionDB's
   `TunnelSpec` does not have) and `knock`, called by `Route::connect_observed` through
   `knock_first_hop` before the first hop is connected to. **`tests/knock.rs`**: the order and

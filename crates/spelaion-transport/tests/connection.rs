@@ -20,9 +20,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use russh::keys::HashAlg;
 use spelaion_transport::{
-    AuthMethod, ChannelEvent, Connection, ConnectionState, HopSpec, HostInfo, Interaction,
-    KnownHosts, NonInteractive, RouteSpec, RouteStage, Secret, SecretRequest, SessionChannel,
-    Target, TransportError, connect,
+    AnotherConnection, AuthMethod, ChannelEvent, Connection, ConnectionState, HopSpec, HostInfo,
+    Interaction, KnownHosts, NonInteractive, RouteSpec, RouteStage, Secret, SecretRequest,
+    SessionChannel, Target, TransportError, connect,
 };
 use spelaionssh_testing as env;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -819,19 +819,36 @@ async fn one_session_too_many_is_its_own_error_and_the_connection_stays_usable()
     let (connection, _files) = connected(&server, "max-sessions").await;
 
     let mut open = Vec::new();
-    for _ in 0..10 {
+    for n in 1..=10 {
         open.push(connection.open_session().await.expect("within MaxSessions"));
+        assert_eq!(connection.sessions_open(), n);
     }
     let refused = connection
         .open_session()
         .await
         .expect_err("the eleventh session is refused");
+    // It says how many were open: the limit the core learns for this connection (ADR-021).
     assert!(
-        matches!(&refused, TransportError::SessionRefused { hop: 0, host, .. } if *host == server.host),
+        matches!(&refused, TransportError::SessionRefused { hop: 0, host, open: 10, .. } if *host == server.host),
         "{refused:?}"
     );
-    assert!(refused.to_string().contains("MaxSessions"), "{refused}");
+    let message = refused.to_string();
+    assert!(
+        message.contains("with 10 open") && message.contains("MaxSessions"),
+        "{message}"
+    );
     assert_eq!(connection.state(), ConnectionState::Up);
+    assert_eq!(connection.sessions_open(), 10, "a refusal holds nothing");
+    // What the person would be asked: the last hop, as the route reaches it, and the limit.
+    assert_eq!(
+        connection.another_connection(10),
+        AnotherConnection {
+            host: server.host.clone(),
+            port: server.port,
+            user: env::SSH_USER.into(),
+            limit: 10,
+        }
+    );
 
     // Still usable: a forward is not a session.
     let (host, port) = env::inside::ECHO.rsplit_once(':').unwrap();
@@ -846,13 +863,17 @@ async fn one_session_too_many_is_its_own_error_and_the_connection_stays_usable()
     let mut back = [0u8; 5];
     stream.read_exact(&mut back).await.unwrap();
     assert_eq!(&back, b"alive");
+    assert_eq!(connection.sessions_open(), 10, "a forward is not counted");
 
     // Dropped, not closed: the session comes back all the same.
     drop(open.pop());
+    assert_eq!(connection.sessions_open(), 9);
     let again = reopen(&connection).await;
     open.push(again);
+    assert_eq!(connection.sessions_open(), 10);
     // Closed explicitly: the same.
     open.pop().expect("one").close().await;
+    assert_eq!(connection.sessions_open(), 9);
     open.push(reopen(&connection).await);
 
     // Every one dropped: ten fit again, and the next is refused again.
@@ -866,8 +887,66 @@ async fn one_session_too_many_is_its_own_error_and_the_connection_stays_usable()
         Err(TransportError::SessionRefused { .. })
     ));
     drop(fresh);
+    assert_eq!(connection.sessions_open(), 0);
     let (out, _) = run_when_free(&connection, "echo still here").await;
     assert_eq!(out, "still here\n");
+    connection.close().await;
+}
+
+/// `sessions_open` follows every way a session channel ends: a command the server finished and
+/// closed, a channel closed or dropped here, and an SFTP stream made from a channel, which
+/// counts until the stream is dropped. Forwards never count.
+#[tokio::test]
+async fn sessions_open_follows_channels_and_streams() {
+    let Some(server) = direct() else { return };
+    let (connection, _files) = connected(&server, "sessions-open").await;
+    assert_eq!(connection.sessions_open(), 0);
+
+    // A command: counted while it runs, freed when the server closes its channel.
+    let mut command = connection.open_session().await.unwrap();
+    assert_eq!(connection.sessions_open(), 1);
+    command.exec("true").await.unwrap();
+    while command.next().await.is_some() {}
+    assert_eq!(connection.sessions_open(), 0, "the server closed it");
+    drop(command);
+    assert_eq!(
+        connection.sessions_open(),
+        0,
+        "dropping it frees nothing twice"
+    );
+
+    // A channel made into a stream: the stream holds the session until it is dropped.
+    let mut sftp = connection.open_session().await.unwrap();
+    sftp.subsystem("sftp").await.unwrap();
+    let stream = sftp.into_stream().unwrap();
+    assert_eq!(connection.sessions_open(), 1);
+    assert_eq!(
+        connection.clone().sessions_open(),
+        1,
+        "every handle counts the same channels"
+    );
+    drop(stream);
+    assert_eq!(connection.sessions_open(), 0);
+
+    // Closed, and dropped.
+    let a = connection.open_session().await.unwrap();
+    let b = connection.open_session().await.unwrap();
+    assert_eq!(connection.sessions_open(), 2);
+    a.close().await;
+    assert_eq!(connection.sessions_open(), 1);
+    drop(b);
+    assert_eq!(connection.sessions_open(), 0);
+
+    // A forward is not a session.
+    let (host, port) = env::inside::ECHO.rsplit_once(':').unwrap();
+    let _forward = connection
+        .open_direct_tcpip(&Target {
+            host: host.into(),
+            port: port.parse().unwrap(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(connection.sessions_open(), 0);
     connection.close().await;
 }
 
