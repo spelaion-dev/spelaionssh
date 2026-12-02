@@ -37,6 +37,10 @@ pub const SSH_KNOCK: &str = "SPELAION_TEST_SSH_KNOCK";
 pub const SOCKS: &str = "SPELAION_TEST_SOCKS";
 /// HTTP `CONNECT`, with [`PROXY_USER`] and [`PROXY_PASSWORD`].
 pub const HTTP_PROXY: &str = "SPELAION_TEST_HTTP_PROXY";
+/// The same SOCKS5 proxy without authentication.
+pub const SOCKS_OPEN: &str = "SPELAION_TEST_SOCKS_OPEN";
+/// The same HTTP `CONNECT` proxy without authentication.
+pub const HTTP_PROXY_OPEN: &str = "SPELAION_TEST_HTTP_PROXY_OPEN";
 /// The folder of generated keys and `known_hosts`. A relative path is taken from the
 /// repository's root.
 pub const KEYS: &str = "SPELAION_TEST_KEYS";
