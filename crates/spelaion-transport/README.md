@@ -29,6 +29,10 @@ Not from SpelaionDB, so not in the table below: nothing to take back there.
   Ed25519, RSA, ECDSA and encrypted; PKCS#1 encrypted, SEC1, PKCS#8 encrypted and not; PuTTY v2
   and v3), a wrong passphrase asked three times, a wrong password stored or asked, nobody to
   ask, and a refused key named in the error; no error holds a secret.
+- **`tests/chains.rs`** (SSH-28): host → bastion1 → bastion2 → target with a key, a key with a
+  passphrase and the password (and the agent, where one is set up), one per hop, a command run
+  on the target; four hops, to target-nosftp; and a refused user and an unreachable hop at each
+  hop in turn, each named by its number and host.
 - **`tests/connection.rs`**: the host keys of a direct connection (known, new and accepted,
   new and refused, changed, and the ways around a changed key; revoked, and host certificates
   against testing/docker's target, SSH-117), channels, `MaxSessions`, and closing or dropping
