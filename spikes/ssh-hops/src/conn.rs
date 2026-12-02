@@ -287,6 +287,7 @@ pub fn agent_key(keys_dir: &Path) -> Result<PublicKey> {
     Ok(russh::keys::load_public_key(keys_dir.join("id_agent.pub"))?)
 }
 
+#[cfg(windows)]
 pub const OPENSSH_PIPE: &str = r"\\.\pipe\openssh-ssh-agent";
 
 async fn with_agent(

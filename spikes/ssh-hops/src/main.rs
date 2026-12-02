@@ -88,11 +88,31 @@ enum Command {
         mib: u64,
         #[arg(long, default_value = "/data/upload.bin")]
         remote: String,
+        /// `exec` writes to `cat > file` on an exec channel: the channel without SFTP.
+        #[arg(long, value_enum, default_value = "sftp")]
+        mode: Mode,
+        /// russh-sftp's `max_concurrent_writes` (its default is 16).
+        #[arg(long)]
+        writes: Option<usize>,
+        /// russh-sftp's `max_write_packet_len`, in bytes (its default is 32768).
+        #[arg(long)]
+        write_len: Option<u32>,
+        /// Do not type while uploading.
+        #[arg(long)]
+        no_typing: bool,
     },
     /// Times opening more channels on a connection that is already up.
     Channels {
         #[arg(long, default_value_t = 20)]
         runs: usize,
+    },
+    /// Times the stages of a short command on a connection that is already up.
+    Stages {
+        #[arg(long, default_value_t = 20)]
+        runs: usize,
+        /// Do not ask the server to confirm the exec request.
+        #[arg(long)]
+        no_reply: bool,
     },
     /// Opens session channels until the server refuses one (OpenSSH's MaxSessions).
     Sessions,
@@ -143,8 +163,11 @@ async fn main() -> Result<()> {
             download(&spec, remote, *mode, out.clone(), *verify, !*no_typing, *reads, *second_connection)
                 .await
         }
-        Command::Upload { mib, remote } => upload(&spec, *mib, remote).await,
+        Command::Upload { mib, remote, mode, writes, write_len, no_typing } => {
+            upload(&spec, *mib, remote, *mode, *writes, *write_len, !*no_typing).await
+        }
         Command::Channels { runs } => channels(&spec, *runs).await,
+        Command::Stages { runs, no_reply } => stages(&spec, *runs, !*no_reply).await,
         Command::Sessions => sessions(&spec).await,
         Command::Probe => probe::run(&spec).await,
         Command::Agent { action } => conn::agent_admin(spec.auth, *action, &spec.keys_dir).await,
@@ -471,19 +494,47 @@ pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-async fn upload(spec: &RouteSpec, mib: u64, remote: &str) -> Result<()> {
+async fn upload(
+    spec: &RouteSpec,
+    mib: u64,
+    remote: &str,
+    mode: Mode,
+    writes: Option<usize>,
+    write_len: Option<u32>,
+    typing: bool,
+) -> Result<()> {
     let route = conn::connect(spec).await?;
     let target = route.target();
     let shell = Shell::open(target).await?;
-    let sftp = open_sftp(target, Default::default()).await?;
+    let mut config = russh_sftp::client::Config::default();
+    if let Some(writes) = writes {
+        config.max_concurrent_writes = writes;
+    }
+    if let Some(write_len) = write_len {
+        config.max_write_packet_len = write_len;
+    }
+    println!(
+        "route: {} hops, mode {mode:?}, writes {writes:?}, write packet {write_len:?}, typing {typing}",
+        route.timings.len()
+    );
+    // What the bytes are written to: an SFTP file, or `cat > file` on an exec channel.
+    let mut file: Box<dyn tokio::io::AsyncWrite + Send + Unpin> = match mode {
+        Mode::Sftp => {
+            let sftp = open_sftp(target, config).await?;
+            Box::new(sftp.create(remote.to_string()).await.map_err(|e| anyhow!("create: {e}"))?)
+        }
+        Mode::Exec => {
+            let channel = target.channel_open_session().await?;
+            channel.exec(true, format!("cat > {remote}")).await?;
+            Box::new(channel.into_stream())
+        }
+    };
 
     // Bytes that do not compress and can be checked.
     let mut block = vec![0u8; 1 << 20];
     let mut hasher = Sha256::new();
-    let remote_path = remote.to_string();
     let started = Instant::now();
     let transfer = tokio::spawn(async move {
-        let mut file = sftp.create(remote_path).await.map_err(|e| anyhow!("create: {e}"))?;
         let mut state = 0x9e3779b97f4a7c15u64;
         for _ in 0..mib {
             // xorshift64: cheap, and nothing a compressor can shrink.
@@ -503,7 +554,7 @@ async fn upload(spec: &RouteSpec, mib: u64, remote: &str) -> Result<()> {
     let mut keys = Vec::new();
     let mut commands = Vec::new();
     let mut n = 0;
-    while !transfer.is_finished() {
+    while typing && !transfer.is_finished() {
         let (k, c) = shell.type_command(n, Duration::from_millis(50)).await?;
         if transfer.is_finished() {
             break;
@@ -513,6 +564,8 @@ async fn upload(spec: &RouteSpec, mib: u64, remote: &str) -> Result<()> {
         n += 1;
     }
     let (elapsed, local_sum) = transfer.await??;
+    // `cat` may still be writing its last bytes after the channel's end of file.
+    tokio::time::sleep(Duration::from_millis(300)).await;
     println!(
         "uploaded {mib} MiB in {:.2} s: {:.1} MiB/s (the clock includes hashing the data locally)",
         elapsed.as_secs_f64(),
@@ -597,6 +650,7 @@ async fn channels(spec: &RouteSpec, runs: usize) -> Result<()> {
     let mut forwards = Vec::new();
     let mut sftps = Vec::new();
     let mut execs = Vec::new();
+    let mut execs_eof = Vec::new();
     let mut shells = Vec::new();
     for _ in 0..runs {
         let started = Instant::now();
@@ -617,6 +671,10 @@ async fn channels(spec: &RouteSpec, runs: usize) -> Result<()> {
         }
 
         let started = Instant::now();
+        uses::exec_with(target, "true", true).await?;
+        execs_eof.push(started.elapsed());
+
+        let started = Instant::now();
         let shell = Shell::open(target).await?;
         shells.push(started.elapsed());
         shell.close().await;
@@ -626,7 +684,34 @@ async fn channels(spec: &RouteSpec, runs: usize) -> Result<()> {
     show("direct-tcpip channel open", &forwards);
     show("SFTP channel + subsystem + init (and limits)", &sftps);
     show("exec `true` to its exit status", &execs);
+    show("exec `true`, sending end-of-file at once", &execs_eof);
     show("shell with a PTY to its second prompt", &shells);
+    route.close().await;
+    Ok(())
+}
+
+/// Where the time of a short command goes: channel open, output, exit status, close.
+async fn stages(spec: &RouteSpec, runs: usize, want_reply: bool) -> Result<()> {
+    let route = conn::connect(spec).await?;
+    let target = route.target();
+    // Not the first channel after authenticating: that one is slow on its own.
+    drop(open_forward(target, "127.0.0.1", 7777).await?);
+    let mut all = vec![Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+    for _ in 0..runs {
+        let stages = uses::exec_stages(target, want_reply).await?;
+        for (index, stage) in stages.into_iter().enumerate() {
+            all[index].push(stage);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    println!(
+        "exec `echo hi` (want_reply {want_reply}) on a live connection of {} hops, from before the channel opens:",
+        route.timings.len()
+    );
+    show("session channel open", &all[0]);
+    show("first output byte", &all[1]);
+    show("exit status", &all[2]);
+    show("channel closed by the server", &all[3]);
     route.close().await;
     Ok(())
 }

@@ -160,8 +160,21 @@ pub async fn open_forward(
 
 /// Runs a command without a PTY and returns its standard output and exit status.
 pub async fn exec(handle: &Handle<Spike>, command: &str) -> Result<(Vec<u8>, Option<u32>)> {
+    exec_with(handle, command, false).await
+}
+
+/// The same, optionally closing the command's standard input at once, as `ssh host cmd`
+/// does when its own input is not a terminal.
+pub async fn exec_with(
+    handle: &Handle<Spike>,
+    command: &str,
+    eof: bool,
+) -> Result<(Vec<u8>, Option<u32>)> {
     let mut channel = handle.channel_open_session().await.context("exec channel")?;
     channel.exec(true, command).await?;
+    if eof {
+        channel.eof().await?;
+    }
     let mut out = Vec::new();
     let mut status = None;
     while let Some(message) = channel.wait().await {
@@ -202,4 +215,23 @@ pub fn show(label: &str, samples: &[Duration]) {
         ),
         None => println!("  {label}: no samples"),
     }
+}
+
+/// Runs `echo hi` and returns when its output, its exit status and the channel's close
+/// arrived, each counted from before the channel was opened.
+pub async fn exec_stages(handle: &Handle<Spike>, want_reply: bool) -> Result<[Duration; 4]> {
+    let started = Instant::now();
+    let mut channel = handle.channel_open_session().await.context("exec channel")?;
+    let opened = started.elapsed();
+    channel.exec(want_reply, "echo hi").await?;
+    let (mut output, mut status) = (None, None);
+    while let Some(message) = channel.wait().await {
+        match message {
+            ChannelMsg::Data { .. } => output = output.or(Some(started.elapsed())),
+            ChannelMsg::ExitStatus { .. } => status = Some(started.elapsed()),
+            _ => {}
+        }
+    }
+    let closed = started.elapsed();
+    Ok([opened, output.unwrap_or(closed), status.unwrap_or(closed), closed])
 }
