@@ -83,9 +83,9 @@ test with SSH-26.
 - **Every input from a terminal goes to the core, marked with its view.** xterm.js sends
   the answers to a program's queries (`ESC[6n` cursor reports, device attributes, OSC 10/11
   colors, DECRQM) and focus reports through `onData`, like keys. The page forwards them
-  all and decides nothing; the core keeps only the input of the view the person is in, and
-  nothing a view sends while it draws a rebuilt screen. So the page must tell the core which
-  view has focus.
+  all and decides nothing; the core keeps only the speaking view's input and nothing a view
+  sends while it draws a rebuilt screen (ADR-020, SSH-144). So the page calls `focus` when a
+  terminal takes the focus.
 - A window that loses focus sends `ESC[O` when the program asked for focus reports (vim
   does): with several windows on one session, only the owner's counts.
 - The terminals in the experiment had a fixed size (120x40): moving to a window of another
