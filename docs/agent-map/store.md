@@ -4,8 +4,28 @@
 folder. Audit entries, the windows to restore, recent servers.
 
 ## State
-An empty crate. It arrives with SSH-45; the workspace to restore with SSH-46; the audit's
-first writer with SSH-60.
+The file, its migrations and recent connections are in (SSH-45). The workspace to restore
+arrives with SSH-46; the audit, with its first writer, with SSH-60. Each adds its tables as a
+new migration.
+
+## How it is built
+- `Store` is a handle to an actor: one thread owns the `rusqlite` connection and runs the
+  calls of every clone in order. Its methods are `async` and never block a runtime thread.
+- SQLite is `rusqlite` with `bundled`: compiled in, no system library on any platform.
+- Migrations are `MIGRATIONS` in `src/migrations.rs`, the schema version is SQLite's
+  `user_version`. **Append only**: never edit or remove a merged migration. A new one adds an
+  arm to the `seed` and `check_seed` of the migration test, so every version from the first
+  keeps being migrated with data in it.
+- All pending migrations run in one `IMMEDIATE` transaction: a file is at the latest version
+  or as it was. A newer file is refused before anything in it changes, its journal mode
+  included.
+- Every write is an `IMMEDIATE` transaction, so the other process's write makes it wait
+  (busy timeout, 10 s) instead of failing halfway. SQLite answers busy without waiting where
+  waiting could deadlock, which two processes opening a new file together meet when both
+  switch it to WAL: those steps are retried (`retry_while_busy`).
+- Keys of connections are `ConnectionRef` (folder and id), the store's own copy of the
+  configuration's `ConnectionKey`: the store depends on nothing of ours. A personal
+  connection's folder is stored as `''`, because SQLite keeps NULLs apart in a primary key.
 
 ## Rules
 - Typed functions only: no SQL leaves the crate.
@@ -18,3 +38,9 @@ first writer with SSH-60.
 
 ## Tests
 Two processes writing at once; every migration from the first version; a newer file refused.
+- `tests/two_processes.rs` re-runs its own test executable twice (`writer_process`, ignored
+  unless the parent sets its variable): two real OS processes create the same new file and
+  write it together, and the test checks that their writes overlapped in time and none was
+  lost.
+- `src/migrations.rs` builds a file at every version from 0, with that version's data, and
+  opens it; a migration that fails leaves the file at its old version.
