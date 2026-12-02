@@ -1,0 +1,367 @@
+# Desktop UI guidelines
+
+These guidelines set how SpelaionSSH's desktop app looks and behaves: its look, where actions
+and shortcuts go, and how dialogs, errors and long operations read. Read them before any UI
+change. They start from SpelaionDB's `docs/ui-guidelines.md`, as ADR-002 decides, so both
+products look and read the same, and they add only what a terminal needs. Accepted ADRs and
+`AGENTS.md` take precedence.
+
+The values live in `apps/desktop/src/styles.css`, in its `:root` and `:root[data-theme="dark"]`
+blocks; this document names their roles and says how to use them. The build enforces the parts
+a machine can check (see "Checks in the build").
+
+## Direction
+
+SpelaionSSH is a terminal workbench, not a dashboard: people spend hours in it reading output,
+host names and paths. The goal is an interface that is calm, clear, compact and current, and
+each of those words is a rule:
+
+- **Calm.** Neutral surfaces and one accent. Color only carries meaning: selection, focus, the
+  primary action and status. No decorative gradients, shadows, cards or tinted panels.
+- **Clear.** Hierarchy comes from size, weight and space, in that order, not from boxes, lines
+  or color. Each surface has one obvious primary action. State is written as text, never shown
+  by color alone: a session reads "Connected", "Connecting…" or "Connection lost".
+- **Compact.** The connections, the tabs and a terminal of 120 columns fit together at
+  1280×800. Density comes from consistent heights and spacing, not from text smaller than 11px.
+- **Quiet until needed.** Secondary actions appear on hover, focus or selection and are always
+  reachable from the keyboard and the context menu. Advanced options start collapsed. Say
+  things once.
+- **Current.** The system font, one icon set, 6px corners, thin themed scrollbars, short
+  motion, and a dark theme designed on its own terms rather than inverted.
+
+Start every change from the user's task and its consequences. Which host a terminal is
+connected to, through which hops, whether its input goes to one session or to a group, and
+whether an agent can use it must be clear at a glance.
+
+## Tokens
+
+Use tokens, never literals. Outside the two token blocks, neither `styles.css` nor a component
+contains a color, a length, a radius, a shadow, a z-index or a duration. Nor does it use
+`!important`, except in the `[hidden]` rule, which keeps a hidden element hidden whatever
+display its classes give it. A value that is missing becomes a token named by its role, defined
+for both themes in the same change (the scales are defined once, in `:root`). Percentages,
+`fr`, the viewport's units, `0`, `auto` and the CSS-wide keywords are layout, not sizes, and
+need no token.
+
+Components never size anything with a number: an icon's size is a class (`icon`, `icon-lg`,
+`icon-xl`) whose width and height are `--icon-*` tokens, and an inline `style` holds only
+tokens (`var(--x)`), for the few values the page computes.
+
+### Spacing
+
+A 4px grid: `--space-2xs` 2px, `--space-xs` 4px, `--space-sm` 6px, `--space-md` 8px,
+`--space-lg` 12px, `--space-xl` 16px, `--space-2xl` 24px, `--space-3xl` 32px. The 2px and 6px
+steps are for the inside of dense controls (an icon and its label, a badge's padding). Related
+things sit closer than unrelated ones: 4–8px inside a group, 12–16px between groups, 24px
+between the sections of a page or dialog.
+
+### Type
+
+`--font-ui` is the system font (Segoe UI Variable, SF Pro, the desktop's font on Linux), with no
+web fonts; `--font-code` is the monospace stack, the terminal's default too. Each size has a
+matching line height, `--leading-xs` to `--leading-2xl`.
+
+| Token | Size / line height | Used for |
+|---|---|---|
+| `--text-xs` | 11 / 16px | badges, captions, section labels |
+| `--text-sm` | 12 / 16px | secondary text, field labels, hints, metadata, the status bar |
+| `--text-md` | 13 / 18px | the default: controls, menus, the connections, tabs |
+| `--text-lg` | 15 / 20px | dialog and panel titles, a region's empty state |
+| `--text-xl` | 18 / 24px | page titles, such as Settings |
+| `--text-2xl` | 24 / 32px | the welcome screen's title only |
+
+- Two weights: 400 and 600. No 500, 700 or `bold`.
+- Sentence case everywhere: titles, buttons, menu items, tabs and labels. Uppercase only for
+  `--text-xs` section labels (600, `--tracking-label`).
+- Monospace for terminal output, host names and addresses shown as code, fingerprints, paths in
+  technical fields and commands; proportional for names in the connections, labels and prose.
+- `font-variant-numeric: tabular-nums` for counts, durations, sizes and transfer progress.
+- Prose (dialog descriptions, help text, empty states) uses `--leading-prose` and lines of at
+  most `--measure-prose`.
+
+### Color
+
+Each role is defined for both themes:
+
+| Role | Tokens | Rule |
+|---|---|---|
+| Surfaces | `--bg`, `--panel`, `--sidebar`, `--activity-bg` | flat; separate regions with a hairline or a change of surface, never both |
+| Text | `--fg`, `--muted`, `--faint` | `--fg` and `--muted` reach 4.5:1 on every surface they appear on; `--faint` is for placeholders and disabled text, never for information |
+| Lines | `--line`, `--line-strong` | `--line` for dividers; `--line-strong` for the borders of inputs, selects and secondary buttons, so a control is visible without hovering it |
+| Interaction | `--hover`, `--accent`, `--accent-soft`, `--accent-text` | hover is a neutral tint; a selected row or item is `--accent-soft` with `--fg` text; only the primary button is filled with the accent |
+| Status | `--success`, `--warning`, `--danger`, `--info`, each with `-soft` and `-fg` | always beside text or an icon; `-fg` text reaches 4.5:1 on `-soft` |
+| Tones | `--tone-{neutral,green,blue,amber,red}`, each with `-soft` and `-fg` | SpelaionDB's fixed palette, for the kinds of things the app marks (a connection's environment type, shared with SpelaionDB): no free colors, no stripes |
+| Terminal cursor | `--terminal-cursor` | the brand's lamp amber (ADR-002): the terminal's cursor and nothing else |
+
+- One accent, blue. Red is for destructive actions, errors and a changed host key; amber for
+  pending or risky states; green for connected and completed. Never use a status color as
+  decoration.
+- In the dark theme raised surfaces are lighter than the base, text is off-white rather than
+  pure white, and the accent and tones are lighter variants, each rechecked for contrast.
+
+### Shape, depth and size
+
+- Radius: `--radius-sm` 4px (badges, chips, checkboxes), `--radius-md` 6px (buttons, inputs,
+  tabs, list and menu items) and `--radius-lg` 10px (menus, popovers, dialogs); dots and
+  spinners are round (`--radius-round`). A control that sits flush in a list or bar has no
+  radius (`border-radius: initial`).
+- The workspace is flat. Only layers above it cast a shadow: `--shadow-popover` for menus,
+  popovers and tooltips, and `--shadow-dialog` for dialogs, with `--backdrop` behind modal
+  ones. Panels, cards and buttons have no shadow. A 2px accent edge (`--edge`) is drawn as an
+  inset shadow (`--shadow-active-tab`, `--shadow-active-side`) or a pseudo-element.
+- Lines are `--hairline` (1px); the focus ring is `--focus-ring` (2px).
+- Heights: `--control-sm` 24px (icon buttons in toolbars, inline controls), `--control-md`
+  28px (buttons, inputs and selects) and `--control-lg` 32px (welcome and empty-state
+  actions). Rows in lists, trees and menus are `--row-h` (26px). Bars (the tab strip, the side
+  panel's header, toolbars) are `--bar-h` (36px).
+- The shell: the activity bar is `--activity-w` wide with `--activity-button-h` buttons; the
+  side panel is `--sidebar-w` wide.
+- Stacking order, lowest first: `--z-sticky`, `--z-dropdown`, `--z-dialog`, `--z-popover` (a
+  menu opened from a dialog shows above it), `--z-toast`. A new layer is a token placed in this
+  order.
+
+### Icons
+
+- One outline set for the whole app: Lucide (`lucide-react`, ISC license) at 16px with its
+  default stroke, 20px in the activity bar and 24px in an empty state, in `currentColor`,
+  centered in a square target of at least 24px. An icon Lucide lacks is drawn on the same 24px
+  grid with the same stroke.
+- No text characters as icons (`+`, `×`, `⋯`, `▸`, `▾`): their size and weight change with
+  the font and the system.
+- Nothing in the interface is multicolored.
+- An icon without visible text has an accessible name and a tooltip with its name and shortcut.
+- Every icon goes through `Icon` (`components/Icons.tsx`), by a name that says what it means
+  there (`connections`, `hideSidePanel`), never an import from `lucide-react` in a component:
+  the set, its sizes and its stroke stay in one place, and only the icons listed there reach the
+  bundle.
+
+### Motion
+
+`--duration-fast` (120ms) for hover, press and color changes; `--duration-overlay` (180ms) for
+an overlay appearing (opacity, and a move of at most 4px); always with `--ease-out`. Never
+animate terminal output, layout changes or anything while the user types. Under
+`prefers-reduced-motion` only opacity changes remain. A spinner appears only after 300ms.
+
+## The shell
+
+The window is three columns: the activity bar, the side panel and the main region, whose top is
+the tab strip over the sessions.
+
+- **Activity bar.** One button per view of the side panel, a 20px icon with its name as
+  accessible name and tooltip; the active view's button is pressed (`aria-pressed`) and marked
+  by a 2px accent edge on its left. Pressing the active one hides the side panel. Settings goes
+  at the bottom when it exists.
+- **Side panel.** A header (`--bar-h`) with the view's name as an uppercase section label and
+  its actions at the right, the last of them "Hide side panel"; the view's content below.
+- **Tab strip.** One tab per session or view (SSH-23); while there is none it draws an empty bar
+  and no tablist (an empty tablist is a list of nothing to a screen reader).
+- **Empty regions** say what will be there and how to get it (see "Empty states").
+
+## What a terminal adds
+
+- A terminal's surface, text and palette are tokens like any other, defined for both themes;
+  its cursor is `--terminal-cursor`, the brand's lamp amber, and no other element uses that
+  color.
+- A session's output never goes into React state, never through a component's text, and never
+  through a translation: it goes from the core to the terminal (ADR-005).
+- While a terminal has the focus, every key it can send is the terminal's. The app's shortcuts
+  that a shell also uses (Ctrl+B, Ctrl+W, Ctrl+T…) do nothing there; a terminal's own menu and
+  the command palette reach the same actions.
+- Which session a terminal shows, its host and its state are written beside it as text. A
+  session in an input group shows, as text and with a marker, that it is in a group and how many
+  sessions the group has, in every window (ADR-009).
+- A terminal that cannot keep its WebGL context falls back to the DOM renderer without saying
+  anything is wrong; the renderer is also a setting (ADR-005).
+
+## Components
+
+- **Buttons.** *Primary* (filled with the accent; at most one per dialog, page or toolbar
+  region), *secondary* (the default: panel with a `--line-strong` border), *ghost* (no border:
+  toolbars, icon buttons, inline actions) and *danger* (filled red; only the button that
+  confirms a destructive action). A label is a verb that names the result ("Delete connection",
+  "Open session"), never "OK" or "Yes", and ends with "…" (one character) when it opens a
+  dialog that asks for more.
+- **Toolbars.** Ghost icon buttons grouped by task, groups separated by 12px or a single
+  divider, never boxed. Text buttons only for the main action or where an icon would be
+  ambiguous.
+- **Tabs.** One active indicator: the `--panel` surface and a 2px accent edge. The close button
+  shows on the active tab and on hover or focus.
+- **Lists and trees** (the connections). 26px rows, a 16px icon and the name in `--text-md`.
+  The name comes first: badges and metadata sit on the right and only take the room the name
+  leaves, each shown whole or not at all. Row actions show on hover, focus and selection, and
+  are always in the context menu.
+- **Badges.** Soft: the tone's `-soft` background and `-fg` text, `--text-xs` at 600,
+  `--radius-sm`, 2px by 6px of padding, in sentence case.
+- **Forms.** Labels above their fields in `--text-sm`; help under the field in `--muted`; an
+  error under the field in red with an icon, saying what is wrong and how to fix it, keeping
+  what was typed. A compact technical control without a visible label has an accessible name.
+  Group fields with a heading and space rather than boxes.
+- **Dialogs.** 400, 560 or 760px wide, 20–24px of padding, a `--text-lg` title and at most one
+  sentence of context before the content; the actions at the bottom right, Cancel before the
+  primary action.
+- **Menus.** `--radius-lg`, `--shadow-popover`, 4px of padding, 26px items with a
+  `--radius-md` hover, shortcuts right-aligned in `--muted`, 1px separators; destructive items
+  come last, in red. Items come in groups by task, the most used first.
+- **Empty states.** Centered in their region: an optional 24px icon in `--muted`, a one-line
+  title, one sentence and at most one primary action. No illustrations.
+- **Scrollbars.** Thin and themed in every scrolling region: a transparent track and a thumb
+  from a token that widens on hover. One global rule in `styles.css` draws them from the
+  `--scrollbar-*` tokens; a region never sets its own `scrollbar-width` or `scrollbar-color`,
+  which would turn that rule off in WebView2.
+
+## Where actions live
+
+Each action has one home, named the same wherever it appears (menu item, tooltip, button). A
+toolbar or hover button is a shortcut to an action that is also in a menu, never its only way
+in. A new action is added to this table in the same change.
+
+| Place | What goes there | Today |
+|---|---|---|
+| Activity bar | the side panel's views | Connections |
+| Side panel header | the view itself | Hide side panel |
+| Tab strip | sessions and their tabs | nothing yet (SSH-23) |
+
+- An option of one connection belongs in its form, one of one session in that session's tab,
+  one of the whole app in Settings.
+
+### Shortcuts
+
+- A shortcut goes to a frequent action, following VS Code for the shell and the tabs. A
+  destructive shortcut opens the same confirmation as its menu item.
+- The keys live in `src/shortcuts.ts`, never in a translation: a text that mentions a key
+  interpolates it (`{{shortcut}}`), written for the reader's system (`Ctrl+B`, `⌘B` on macOS).
+- Handlers accept Ctrl or Cmd (`ctrlKey || metaKey`). Ctrl+Alt is AltGr on Windows: match
+  `e.key`, so a key that AltGr turns into a character never fires the shortcut.
+- Written with modifiers in the order Ctrl, Shift, Alt and keys as printed on the keyboard.
+  Buttons show it in the tooltip, `Label (Shortcut)`.
+- A focused terminal keeps its keys (see "What a terminal adds").
+- A new shortcut is added to this map in the same change.
+
+| Where | Keys |
+|---|---|
+| Anywhere (except a focused terminal) | Ctrl+B hide the side panel, or bring it back |
+
+## Dialogs and confirmations
+
+- **A modal dialog** asks something the work cannot go on without (a password, a passphrase, a
+  host's key, a keyboard-interactive question), confirms what loses data or reaches others, or
+  holds a short form. Questions come from the core's `Interaction` and belong to the window that
+  asked (ADR-007).
+- **A changed host key is a blocking error**, never a confirmation: it names the file and line
+  of the old key and has no button that accepts the new one; the user removes the old key
+  deliberately (ADR-007).
+- **Inline feedback** reports the result of an action where it was taken. There are no toasts,
+  and no dialog only to say something worked.
+- **A banner** (`role="status"` or `alert`) holds a state of a whole region until it is resolved
+  or dismissed.
+
+A confirmation reads:
+
+- **Title:** a question that names the action and the target when it is short: "Delete
+  connection?", "Close 3 sessions?".
+- **Body:** what will happen and to what, who else is affected ("your team will lose it too when
+  you commit the change"), and what is lost and what is not.
+- **Buttons:** Cancel first, the action last, named by what it does ("Close sessions"). Never OK,
+  Yes, No or Confirm. Only the button that loses data or cannot be undone is danger.
+- **Keyboard:** the safe choice has the focus in a destructive confirmation; Escape is the safe
+  choice.
+- **Never decide a safeguard in React**: dialogs show what the core decided.
+
+## Errors, empty and disabled states
+
+Loading, empty, populated, disabled, success and error are all states to design.
+
+- **Wording:** "Could not *action*: *detail*" (`Could not connect to db-1: …`), the detail as the
+  core gave it, naming the hop counted from 1 when there are several, never reworded or dropped.
+  Then, when it is not obvious, what to do: "Reconnect: nothing you typed is sent again."
+- **Next to the cause:** under the field for validation; inside the dialog, above its buttons,
+  for a dialog's action; in the session's tab for a session. A lost connection shows "Connection
+  lost" with Reconnect; nothing reconnects on its own.
+- Never only in a tooltip, a color or the console.
+- **Disabled actions** say why when it is not obvious, in their tooltip or a note.
+- **Empty states** say what is missing and how to get it. Nothing yet and nothing matching are
+  different texts, and loading is its own state, so an empty state never shows while data is
+  coming.
+
+## Long operations
+
+Connecting through hops, transfers and listing a remote folder follow the same rules:
+
+- **Start:** a status text at once ("Connecting…", "Listing /var/log…"); a spinner, if any, only
+  after 300ms.
+- **Progress:** what is really known, never an invented percentage: the hop being reached, bytes
+  sent of the total.
+- **Cancel:** what reaches a server or writes a file can be cancelled from where it started; the
+  UI shows what the core reports, not what it assumes.
+- **Meanwhile:** the rest of the app stays usable.
+
+## Layout, keyboard and language
+
+- Test the normal desktop layout and the minimum window size (900×600), including the side
+  panel open and long names. Important controls must remain reachable.
+- Prefer native controls and semantic HTML. Interactive elements need accessible names, a
+  logical tab order and keyboard behavior matching their role.
+- Keyboard focus is a `--focus-ring` `--accent` outline with a matching offset (inset in dense
+  bars) on every focusable element. Never rely on hover alone.
+- Respect reduced motion. Do not use color as the sole indicator of status or risk.
+- **Every text of the interface has a key in English and Spanish** (PLAT-3), under
+  `apps/desktop/src/locales/{en,es}/`, one file per namespace. No text is written in a
+  component, in CSS or in a Tauri command's message meant for the page. The language follows
+  the system's (the first of its languages that the app has, or English); a setting to choose it
+  comes later. Allow for longer translations: Spanish runs about a third longer.
+
+## Checks in the build
+
+`npm run build` in `apps/desktop` runs, before the type check and the bundle:
+
+- `scripts/check-i18n.mjs`: the same namespaces, keys and `{{placeholders}}` in English and
+  Spanish, no empty text, and every literal key the code asks for (`t("a.b")`) exists. Removing
+  one Spanish key fails the build.
+- `scripts/check-ui-text.mjs`: no words between JSX tags, no string written as a JSX child and no
+  string literal in an attribute a person reads or hears (`title`, `aria-label`, `placeholder`,
+  `alt`…).
+- `scripts/check-ui-tokens.mjs`: no color, length, radius, shadow, z-index, duration, weight other
+  than 400 and 600, or `!important` outside the token blocks, and no color, length, numeric size
+  or literal inline style in a component.
+- `node --test`: the checks' own tests and the page's logic that needs no window.
+
+## App icon
+
+The icon is SpelaionSSH's mark from the brand repository (`logos/spelaionssh-light.svg`): the σ
+of σπήλαιον with its bar cut into the teeth of a key, and the caver's lamp inside its ring, on
+the limestone tile. Its single source is `apps/desktop/src-tauri/icons/icon.svg`, a copy of that
+file; change the brand's first, copy it, and run `npm run icons`, which generates every size with
+`tauri icon`. The brand has no drawings for 16px and 24px yet, where the scaled-down mark blurs;
+when it has them (SSH-27), `icon.ico` carries those two sizes, as SpelaionDB's does.
+
+## Verification
+
+For each UI change:
+
+1. Run `npm run build` in `apps/desktop` and focused tests for changed behavior.
+2. Inspect the real Tauri app, not just the source, in light and dark themes, in English and
+   Spanish, and at a normal and the minimum window size. Put screenshots of both themes in the
+   pull request.
+3. Check every color you add or change against its real backgrounds in both themes: 4.5:1 for
+   text; 3:1 for icons, focus outlines and any border that alone shows a control's shape or
+   state.
+4. Exercise keyboard focus, resizing, menus and dialogs.
+5. Run the smoke test after a Tauri build once it exists (SSH-26); until then, say it is missing.
+
+To see the other theme or language without changing the system's, start the app with WebView2's
+switches (Windows), for example in PowerShell:
+
+```powershell
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--lang=es --blink-settings=preferredColorScheme=0"
+```
+
+`preferredColorScheme=0` is dark and `1` light; `--lang` chooses the language the page sees.
+
+Before committing, check that:
+
+- each surface has at most one primary button, and no text character stands in for an icon;
+- every action shown only on hover is also reachable from the keyboard and a context menu;
+- a new action sits where "Where actions live" puts it, and a new shortcut is in the map;
+- confirmations, errors and long operations read and behave as their sections say;
+- both themes and both languages were inspected, and anything that could not be checked is
+  reported.

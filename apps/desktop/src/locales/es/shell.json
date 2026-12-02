@@ -1,0 +1,19 @@
+{
+  "activityBar": "Barra de actividades",
+  "withShortcut": "{{label}} ({{shortcut}})",
+  "views": {
+    "connections": "Conexiones"
+  },
+  "sidePanel": {
+    "hide": "Ocultar el panel lateral"
+  },
+  "connections": {
+    "emptyTitle": "Aún no hay conexiones",
+    "emptyText": "Aquí aparecerán tus conexiones y las carpetas que compartes con tu equipo."
+  },
+  "sessions": {
+    "label": "Sesiones",
+    "emptyTitle": "No hay ninguna sesión abierta",
+    "emptyText": "Cada sesión que abras desde una conexión aparece aquí, en su propia pestaña."
+  }
+}

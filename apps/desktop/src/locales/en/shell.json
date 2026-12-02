@@ -1,0 +1,19 @@
+{
+  "activityBar": "Activity bar",
+  "withShortcut": "{{label}} ({{shortcut}})",
+  "views": {
+    "connections": "Connections"
+  },
+  "sidePanel": {
+    "hide": "Hide side panel"
+  },
+  "connections": {
+    "emptyTitle": "No connections yet",
+    "emptyText": "Your connections and your team's shared folders will be listed here."
+  },
+  "sessions": {
+    "label": "Sessions",
+    "emptyTitle": "No session open",
+    "emptyText": "A session you open from a connection appears here, in a tab of its own."
+  }
+}
