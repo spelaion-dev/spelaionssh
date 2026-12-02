@@ -9,6 +9,19 @@ export const SHORTCUTS = {
   toggleSidePanel: { key: "B" },
 } as const satisfies Record<string, Shortcut>;
 
+/** The keys of a focused list of the side panel (the connections), by `e.key`, with no Ctrl. */
+export const LIST_KEYS = {
+  /** Open the selected connection in a tab. */
+  open: "Enter",
+  /** Edit the selected connection. */
+  edit: "F2",
+  /** Delete the selected connection, after its confirmation. */
+  delete: "Delete",
+  /** Open the selected connection's menu: the menu key, or Shift+F10. */
+  menu: "ContextMenu",
+  menuWithShift: "F10",
+} as const;
+
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 
 /** The keys as the reader's system writes them: `Ctrl+B`, or `⌘B` on macOS. */

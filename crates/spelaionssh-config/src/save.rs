@@ -116,6 +116,41 @@ pub(crate) fn save_server(
     Ok(file)
 }
 
+/// Why a server was not deleted. Its file, if it had one, is as it was.
+#[derive(Debug, thiserror::Error)]
+pub enum DeleteError {
+    #[error("`{id}` cannot be a server's id: {reason}")]
+    InvalidId { id: String, reason: &'static str },
+
+    #[error("{}: there is no such server", file.display())]
+    NotFound { file: PathBuf },
+
+    #[error("{}: {source}", file.display())]
+    Io { file: PathBuf, source: io::Error },
+}
+
+/// Deletes server `id` of the personal folder: its file, `servers/<id>.toml`, whether it loads
+/// or not. The folders it was in stay, with their `_folder.toml`. Returns the file.
+///
+/// Nothing refers to a server by its id yet (a route names a network profile, ADR-017): when
+/// something does, refusing to delete one that is used, naming who uses it (CONN-6), goes here.
+pub fn delete_personal_server(personal: &Path, id: &ConnectionId) -> Result<PathBuf, DeleteError> {
+    if let Some(reason) = invalid_id_reason(id.as_str()) {
+        return Err(DeleteError::InvalidId {
+            id: id.as_str().to_owned(),
+            reason,
+        });
+    }
+    let file = server_path(&personal.join(SERVERS_DIR), id);
+    match std::fs::remove_file(&file) {
+        Ok(()) => Ok(file),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Err(DeleteError::NotFound { file })
+        }
+        Err(source) => Err(DeleteError::Io { file, source }),
+    }
+}
+
 /// `server` as a new file: its `#:schema` comment, then its fields in the schema's order,
 /// `[terminal]` and `[session]` as tables and anything deeper inline
 /// (`password = { secret = "…" }`).
@@ -507,5 +542,46 @@ env = { LANG = "C.UTF-8" }
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert_eq!(names, ["web-2.toml"]);
+    }
+
+    #[test]
+    fn a_delete_removes_the_file_loaded_or_not_and_keeps_its_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, _) = commented(dir.path());
+        let folder_file = path.parent().unwrap().join(crate::FOLDER_FILE);
+        fs::write(
+            &folder_file,
+            "schema_version = 1
+",
+        )
+        .unwrap();
+        let deleted = delete_personal_server(dir.path(), &id("prod/web-2")).unwrap();
+        assert_eq!(deleted, path);
+        assert!(!path.exists());
+        assert!(folder_file.exists(), "the folder and its defaults stay");
+
+        // A file that does not load is deleted all the same.
+        let broken = dir.path().join(SERVERS_DIR).join("broken.toml");
+        fs::write(
+            &broken,
+            "schema_version = 99
+",
+        )
+        .unwrap();
+        delete_personal_server(dir.path(), &id("broken")).unwrap();
+        assert!(!broken.exists());
+    }
+
+    #[test]
+    fn a_delete_of_nothing_or_of_a_bad_id_touches_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = delete_personal_server(dir.path(), &id("gone")).unwrap_err();
+        assert!(matches!(error, DeleteError::NotFound { .. }), "{error}");
+        // `..` never reaches a file outside `servers/`.
+        let outside = dir.path().join("keep.toml");
+        fs::write(&outside, "x").unwrap();
+        let error = delete_personal_server(dir.path(), &id("../keep")).unwrap_err();
+        assert!(matches!(error, DeleteError::InvalidId { .. }), "{error}");
+        assert!(outside.exists());
     }
 }

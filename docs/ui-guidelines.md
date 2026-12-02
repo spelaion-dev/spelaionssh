@@ -218,8 +218,9 @@ in. A new action is added to this table in the same change.
 | Place | What goes there | Today |
 |---|---|---|
 | Activity bar | the side panel's views | Connections |
-| Side panel header | the view itself | Hide side panel |
-| Tab strip | sessions and their tabs | nothing yet (SSH-23) |
+| Side panel header | the view itself | New connection…, Hide side panel |
+| A connection's menu (right click, the menu key, Shift+F10, or its row's "…") | what acts on that connection | Open, Edit…, Duplicate, Delete… |
+| Tab strip | sessions and their tabs | Close (SSH-21; the rest with SSH-23) |
 
 - An option of one connection belongs in its form, one of one session in that session's tab,
   one of the whole app in Settings.
@@ -240,6 +241,7 @@ in. A new action is added to this table in the same change.
 | Where | Keys |
 |---|---|
 | Anywhere (except a focused terminal) | Ctrl+B hide the side panel, or bring it back |
+| The connections, focused | ↑ ↓ Home End select; Enter (or a double click) open; F2 edit; Delete delete, after its confirmation; the menu key or Shift+F10 the connection's menu |
 
 ## Dialogs and confirmations
 

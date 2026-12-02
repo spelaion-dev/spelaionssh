@@ -4032,6 +4032,7 @@ dependencies = [
  "serde_json",
  "specta",
  "specta-typescript",
+ "spelaionssh-config",
  "spelaionssh-desktop-macros",
  "tauri",
  "tauri-build",

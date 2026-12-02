@@ -7,13 +7,82 @@
   "sidePanel": {
     "hide": "Ocultar el panel lateral"
   },
+  "protocols": {
+    "ssh": "SSH",
+    "telnet": "Telnet"
+  },
   "connections": {
     "emptyTitle": "Aún no hay conexiones",
-    "emptyText": "Aquí aparecerán tus conexiones y las carpetas que compartes con tu equipo."
+    "emptyText": "Añade un servidor al que conectarte y ábrelo desde aquí en una pestaña.",
+    "loading": "Leyendo las conexiones…",
+    "listLabel": "Conexiones",
+    "new": "Nueva conexión…",
+    "actions": "Acciones de {{name}}",
+    "open": "Abrir",
+    "edit": "Editar…",
+    "duplicate": "Duplicar",
+    "delete": "Eliminar…",
+    "copyName": "{{name}} (copia)",
+    "broken": "No se carga"
+  },
+  "connectionDialog": {
+    "addTitle": "Nueva conexión",
+    "editTitle": "Editar la conexión",
+    "name": "Nombre",
+    "nameHelp": "Cómo la muestra la lista. Si está vacío, se usa el host.",
+    "protocol": "Protocolo",
+    "host": "Host",
+    "hostRequired": "Escribe el nombre o la dirección del servidor.",
+    "port": "Puerto",
+    "portInvalid": "Un puerto es un número entero del 1 al 65535. Si está vacío, se usa el habitual del protocolo.",
+    "user": "Usuario",
+    "userHelp": "El usuario con el que entrar. Un servidor SSH necesita uno, aquí o en una carpeta por encima.",
+    "auth": "Autenticación",
+    "authDefault": "Predeterminada (agente SSH)",
+    "authAgent": "Agente SSH",
+    "authKey": "Clave privada",
+    "authPassword": "Contraseña",
+    "authKeyboard": "Interactiva por teclado",
+    "authAsFile": "Como las enumera su fichero",
+    "identityFile": "Fichero de clave privada",
+    "identityFileHelp": "Opcional. Con el agente SSH, la única de sus claves que se ofrece. ~/ es tu carpeta personal.",
+    "telnetNote": "Telnet no tiene aquí usuario ni autenticación: el dispositivo los pide y tú respondes en la sesión.",
+    "add": "Añadir la conexión",
+    "save": "Guardar la conexión"
+  },
+  "deleteConnection": {
+    "title": "¿Eliminar la conexión?",
+    "body": "{{name}} desaparece de tus conexiones y se borra su fichero. No se puede deshacer.",
+    "confirm": "Eliminar la conexión"
+  },
+  "dialog": {
+    "cancel": "Cancelar"
+  },
+  "errors": {
+    "couldNot": "No se pudo {{action}}: {{detail}}",
+    "actions": {
+      "list": "leer las conexiones",
+      "read": "leer la conexión",
+      "save": "guardar la conexión",
+      "duplicate": "duplicar la conexión",
+      "delete": "eliminar la conexión"
+    },
+    "internal": "un error interno en {{command}}. Vuelve a intentarlo; si se repite, avísanos.",
+    "noPersonalFolder": "no se encontró la carpeta personal. Indica en SPELAION_USER_DIR la carpeta que usar.",
+    "notFound": "ya no está. Puede que se haya eliminado o renombrado fuera de la aplicación.",
+    "notPersonal": "pertenece a una carpeta de equipo, cuyos ficheros se cambian en su repositorio.",
+    "unreadable": "su fichero no se carga: {{detail}}",
+    "asGiven": "{{detail}}"
   },
   "sessions": {
     "label": "Sesiones",
     "emptyTitle": "No hay ninguna sesión abierta",
     "emptyText": "Cada sesión que abras desde una conexión aparece aquí, en su propia pestaña."
+  },
+  "tabs": {
+    "label": "Conexiones abiertas",
+    "close": "Cerrar {{name}}",
+    "notConnected": "Sin conectar",
+    "notConnectedText": "Conectarse a {{host}} llega con las sesiones de terminal en una versión posterior: esta pestaña mostrará su terminal."
   }
 }

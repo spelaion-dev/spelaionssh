@@ -42,6 +42,8 @@ tauri-build = { version = "2", features = [] }
 # Catches a panic of an async command (src/panics.rs).
 futures-util = "0.3"
 serde = { workspace = true }
+# Every file of the connections is read and written by the configuration (ADR-008, ADR-017).
+spelaionssh-config = { workspace = true }
 # `#[command]`: a Tauri command that answers even when it panics (src/panics.rs).
 spelaionssh-desktop-macros = { path = "../macros" }
 # TypeScript types generated from Rust (AGENTS.md), as SpelaionDB does. Still a release

@@ -18,13 +18,6 @@ fn internal_error(command: &str) -> CommandError {
 }
 
 /// Runs an async command's body: a panic becomes its error.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "#[command] calls it from the first async command on"
-    )
-)]
 pub(crate) async fn guard<T>(
     command: &'static str,
     body: impl Future<Output = CmdResult<T>>,
