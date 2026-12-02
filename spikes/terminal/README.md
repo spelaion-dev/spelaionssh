@@ -77,7 +77,7 @@ runner **cannot** show:
 
 | Name | What it measures |
 |---|---|
-| `flood-webgl-plain`, `-color`, `flood-dom-plain` | Time and peak memory to show 100 MB (plain ASCII lines; lines with colors and text outside ASCII; the DOM renderer). Meanwhile: gaps between frames, how late a 10 ms timer fires, how long the native event loop takes to answer, and the echo time of a second session in the same window. Checks that the last line arrived. |
+| `flood-webgl-plain`, `-color`, `flood-dom-plain`, `-color` | Time and peak memory to show 100 MB (plain ASCII lines; lines with colors and text outside ASCII; both again with the DOM renderer). Meanwhile: gaps between frames, how late a 10 ms timer fires, how long the native event loop takes to answer, and the echo time of a second session in the same window. Checks that the last line arrived. |
 | `flood-channel-only` | The same bytes over the channel with no terminal: what the channel alone can carry. |
 | `flood-webgl-plain-whole-batches` | Batches given to xterm.js whole instead of in 32 KiB slices. |
 | `flood-webgl-plain-one-batch-per-frame` | ADR-005's batching taken literally: never two batches in one frame. |
@@ -85,7 +85,7 @@ runner **cannot** show:
 | `latency-during-flood`, `-whole-batches`, `-channel-only-flood` | The same while another session of the window floods. |
 | `sessions-scrollback-N` | Memory of the window with no terminal, with one session and with 20, each with a full scrollback of N lines at 120x40. 19 of the 20 are hidden, as tabs. |
 | `webgl-max` | How many terminals keep a WebGL context when 20 draw at once. |
-| `flood-ssh` (with `--ssh`) | The flood from `cat` in a real SSH shell (russh, a PTY) against the container in `ssh-server/`. Needs Docker. |
+| `flood-ssh`, `latency-ssh` (with `--ssh`) | The flood from `cat` of a 100 MB file in a real SSH shell (russh, a PTY) against the container in `ssh-server/`, and typing into that shell, where the echo is the server's. Needs Docker; the script builds the image, publishes it on 127.0.0.1 only and removes the container when done. |
 
 Run by hand, with no scenario, the app is a terminal that echoes what is typed; F9 floods it:
 

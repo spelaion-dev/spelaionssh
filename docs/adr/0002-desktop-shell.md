@@ -32,3 +32,30 @@ is what SpelaionDB uses.
 ## Revisit if
 Experiment 1 shows that a webview cannot meet PERF-5 and PERF-6 on one of the three systems.
 The fallback keeps the shell and moves the terminal's state into Rust, drawing to a canvas.
+
+## Phase 0 evidence
+Experiment 1 (SSH-1), measured on 2026-12-02; the figures, how they were taken and what was
+left unmeasured are in ADR-005. Experiment 3 has not run. What experiment 1 says about the
+shell:
+
+- **WebView2 (Windows 11): measured.** Tauri 2.13 with a Content Security Policy that only
+  adds Tauri's IPC origin and inline styles for xterm.js. Raw bytes cross in both
+  directions, 100 MB are shown in 3.6 s with the window answering throughout, and a key
+  reaches Rust in 3.2 ms (median) when nothing else runs.
+- **WebKitGTK 4.1 (Linux): measured only in WSL**, where it draws in software. It works:
+  WebGL 2 starts, output is complete, typing is fast. It also shows the weak point this ADR
+  expected: with software rendering, colored output through WebGL stalls the page for up to
+  0.45 s, and the DOM renderer is the faster one. A real Linux machine has **not** been
+  measured.
+- **WKWebView (macOS): not measured.** The workflow that runs the measurements on a GitHub
+  runner is ready and has not been run.
+- **One window, one transport.** Every session of a window shares the page's thread and
+  Tauri's IPC. While one session floods, a key typed into another takes 11 to 14 ms at p95
+  instead of under 5 ms, on both webviews measured, and the delay comes from the IPC, not
+  from the terminal. This follows from drawing terminals inside a webview and is not solved.
+- **A webview with no terminal** took 73 MB on Windows (private working set; 342 MB adding
+  up the resident memory of the app's seven processes) and 368 MB in WSL (proportional set size,
+  with software rendering). PERF-3 belongs to experiment 3; these are the first figures
+  for it, not its result.
+- **16 WebGL contexts per webview**, on both: terminals that are not on screen cannot keep
+  one.

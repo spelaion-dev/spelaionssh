@@ -14,6 +14,7 @@
 //   --ssh              Also flood from a real SSH shell (needs Docker; see README.md).
 //   --env KEY=VALUE    Extra environment for the app (repeatable).
 //   --no-os-keys       Do not inject real key presses (they need the window in front).
+//   --summarize-only   Rewrite results/<label>.md from results/<label>.json; run nothing.
 
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -67,6 +68,7 @@ const suite = [
   flood('flood-webgl-plain', { renderer: 'webgl', pattern: 'plain' }),
   flood('flood-webgl-color', { renderer: 'webgl', pattern: 'color' }),
   flood('flood-dom-plain', { renderer: 'dom', pattern: 'plain' }),
+  flood('flood-dom-color', { renderer: 'dom', pattern: 'color' }),
   flood('flood-channel-only', { sink: 'null', pattern: 'plain' }),
   // Each batch given to xterm.js whole, instead of in 32 KiB slices, one per task.
   flood('flood-webgl-plain-whole-batches', { renderer: 'webgl', pattern: 'plain', 'slice-bytes': 0 }, 1),
@@ -155,7 +157,7 @@ function summarize(reports) {
   const host = reports.find((r) => r.host)?.host ?? {};
   const env = reports.find((r) => r.result?.env)?.result.env ?? {};
   lines.push(`# Terminal spike results: ${label}`, '');
-  lines.push(`- Date: ${new Date().toISOString()}`);
+  lines.push(`- Date: ${(options['summarize-only'] ? fs.statSync(path.join(resultsDir, `${label}.json`)).mtime : new Date()).toISOString()}`);
   lines.push(`- System: ${host.osVersion ?? os.version()} (${host.os ?? process.platform}/${host.arch ?? process.arch}), kernel ${host.kernel ?? 'n/a'}`);
   lines.push(`- CPU: ${os.cpus()[0]?.model?.trim() ?? 'n/a'}, ${os.cpus().length} threads; RAM ${fmt(os.totalmem() / 2 ** 30, 0)} GB`);
   lines.push(`- Webview: ${host.webview ?? 'n/a'}; Tauri ${host.tauri ?? 'n/a'}; release build: ${host.debugBuild === false}`);
@@ -189,7 +191,10 @@ function summarize(reports) {
     lines.push(`## Typing latency: ${name} (${load})`, '');
     lines.push('| Path | Samples | p50 ms | p95 ms | p99 ms | max ms |', '|---|---|---|---|---|---|');
     lines.push(row('Real key press -> byte in the Rust command (one way, includes the system delivering the key)', latency.osKeys?.pressToInputMs));
-    lines.push(row('Key event in the page -> xterm.js hands the bytes over', latency.osKeys?.keyEventToOnDataMs));
+    // Only Chromium stamps key events on the page's clock; WebKitGTK's stamps came out
+    // hundreds of milliseconds away from it, so the difference means nothing there.
+    if (/Chrome\//.test(latency.env?.userAgent ?? '')) lines.push(row('Key event in the page -> xterm.js hands the bytes over', latency.osKeys?.keyEventToOnDataMs));
+    else lines.push('| Key event in the page -> xterm.js hands the bytes over | not valid in this webview: its key events are not stamped on the page\'s clock | | | | |');
     lines.push(row('Page -> Rust command -> back (IPC round trip)', latency.fromPage.invokeMs));
     lines.push(row('Page -> Rust -> echo processed by the terminal', latency.fromPage.echoMs));
     lines.push('');
@@ -225,6 +230,12 @@ function summarize(reports) {
   return lines.join('\n');
 }
 
+if (options['summarize-only']) {
+  const saved = JSON.parse(fs.readFileSync(path.join(resultsDir, `${label}.json`), 'utf8'));
+  fs.writeFileSync(path.join(resultsDir, `${label}.md`), summarize(saved) + '\n');
+  console.log(`Written: results/${label}.md`);
+  process.exit(0);
+}
 if (!options['skip-build']) build();
 if (!fs.existsSync(binary)) {
   console.error(`no binary at ${binary}`);
