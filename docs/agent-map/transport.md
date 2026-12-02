@@ -49,6 +49,9 @@ what was changed.
   authority counts as the plain key in it. Certificates are asked for only when some file
   trusts an authority for the host. Only the app's own file is written, by our code.
 - Everything that needs a person goes through `Interaction`. `NonInteractive` answers no.
+- A password asked for (`ask_password`) may be remembered: only when `password_kept(hop)`
+  says the interaction keeps that hop's, the person asked, and the server **accepted** it
+  (`remember_password`, SSH-34). A wrong one is never handed back to be kept.
 - A key's passphrase is asked at most three times per key file (after a remembered one that
   no longer works, if any); a key is encrypted when `russh` says so, or when its header does
   (PuTTY's `Encryption`, PKCS#8's `BEGIN ENCRYPTED PRIVATE KEY`). A PEM cipher `russh` cannot

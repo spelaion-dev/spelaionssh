@@ -58,7 +58,12 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   connection's `PortKnock` and refuses it when the route starts with a proxy or a command
   (`docs/configuration.md` says why). SSH-33 gives `port_knock` the real route.
 
-Still to come: SSH-33 (network profiles), SSH-34 and SSH-83 (secret references), SSH-39
+- `password = { secret = "keychain" }` (SSH-34): a personal server's own entry,
+  `server_password_entry` (`ssh~/<id>/password`), as `SecretRef::Keychain`; the core reads
+  it (`spelaionssh_core::secrets`). Every other reference is refused without repeating what is
+  written (a password typed there by mistake would be shown) until SSH-83.
+
+Still to come: SSH-33 (network profiles), SSH-83 (the other secret references), SSH-39
 (team folders and trust), SSH-60 (`ssh/agents.toml`) and SSH-87 (`check`). A network
 profile's variables are SSH-33's: it adds the profile's text values to what
 `replace_variables` collects.

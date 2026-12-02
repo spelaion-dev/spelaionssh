@@ -25,6 +25,9 @@ pub enum CoreEvent {
         session: SessionId,
         state: SessionState,
     },
+    /// A password the person asked to remember was not saved in the system keychain
+    /// (`message` says why, never the password). The session goes on.
+    SecretNotSaved { session: SessionId, message: String },
     /// The session is closed and gone; its id is never used again.
     SessionRemoved { session: SessionId },
     /// An input group's members, after any change. No members: the group is gone.

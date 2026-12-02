@@ -1,0 +1,346 @@
+//! Secrets in the system keychain (SEC-1, SEC-2, ADR-008, ADR-017): the core reads a
+//! connection's `SecretRef`s into [`Secret`]s when connecting, and remembers a password the
+//! person typed, once the server accepted it, when its reference is the keychain.
+//!
+//! Nothing here keeps a secret: a value read goes into the [`RouteSecrets`] that build the
+//! route, and is dropped with it once the route is up; one written is read back and compared in
+//! memory, then dropped. No error message holds one: a [`KeychainError`] names the entry and
+//! what failed, never a value.
+//!
+//! The service of every entry is the brand's, [`KEYCHAIN_SERVICE`], shared with SpelaionDB, in
+//! the same stores it uses: the Credential Manager on Windows, the login keychain on macOS and
+//! the Secret Service on Linux.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use spelaion_transport::{
+    AnotherConnection, HostInfo, Interaction, KeyPassphraseAnswer, PasswordAnswer, Secret,
+    SecretRequest,
+};
+pub use spelaionssh_config::KEYCHAIN_SERVICE;
+use spelaionssh_config::{ResolvedConnection, ResolvedEndpoint, SecretRef};
+
+use crate::route::RouteSecrets;
+
+/// Why the keychain could not be used. No message holds a secret's value.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum KeychainError {
+    /// There is no system keychain here: the other ways to log in are named.
+    #[error(
+        "no system keychain is available here (on Linux, a Secret Service such as GNOME \
+         Keyring, KWallet or KeePassXC must be running): log in with a key or an agent \
+         instead, or write `password = {{ secret = \"prompt\" }}` to be asked each time"
+    )]
+    Unavailable,
+
+    /// The keychain answered with an error (locked, refused…).
+    #[error("the system keychain could not use the entry {entry}: {message}")]
+    Failed { entry: String, message: String },
+
+    /// The keychain accepted a write and does not hold the value afterwards: nothing is
+    /// reported as saved that was not.
+    #[error(
+        "the system keychain accepted the password for {entry} but does not have it, so \
+         nothing was saved: check the keychain (on Linux, that the Secret Service's default \
+         collection exists and is unlocked) and try again"
+    )]
+    NotKept { entry: String },
+}
+
+/// The system's keychain, or one of a test's. Entries are named in [`KEYCHAIN_SERVICE`].
+pub trait Keychain: Send + Sync {
+    /// Whether there is a keychain at all. One that exists and fails (locked, refused) is
+    /// available, and fails.
+    fn available(&self) -> bool;
+    /// `Ok(None)` when there is no such entry.
+    fn get(&self, entry: &str) -> Result<Option<Secret>, KeychainError>;
+    /// Writes an entry. Callers go through [`remember`], which reads it back.
+    fn set(&self, entry: &str, secret: &Secret) -> Result<(), KeychainError>;
+    /// Deletes an entry; one that does not exist is not an error.
+    fn delete(&self, entry: &str) -> Result<(), KeychainError>;
+}
+
+/// Writes `secret` in `entry` and reads it back: a keychain that answers a write with success
+/// and holds nothing, or something else, afterwards is [`KeychainError::NotKept`]. Every write of
+/// a secret goes through here. What is read back is only compared, then dropped.
+pub fn remember(
+    keychain: &dyn Keychain,
+    entry: &str,
+    secret: &Secret,
+) -> Result<(), KeychainError> {
+    if !keychain.available() {
+        return Err(KeychainError::Unavailable);
+    }
+    keychain.set(entry, secret)?;
+    match keychain.get(entry) {
+        Ok(Some(kept)) if kept == *secret => Ok(()),
+        Ok(Some(_) | None) | Err(_) => Err(KeychainError::NotKept {
+            entry: entry.to_owned(),
+        }),
+    }
+}
+
+/// Why a connection's secrets were not read. Each names, in the person's terms, whose password
+/// it is (`hop 2 (bastion)`, `proxy proxy.corp`), and never a value.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SecretError {
+    #[error("{whose}: {source}")]
+    Keychain {
+        whose: String,
+        source: KeychainError,
+    },
+    #[error("{whose}: the environment variable {variable} holds no password")]
+    Env { whose: String, variable: String },
+    /// A reference the core does not read yet (SSH-83). The configuration does not give one.
+    #[error("{whose}: reading a password from {place} is not available yet in this version")]
+    NotReadYet { whose: String, place: &'static str },
+}
+
+/// A connection's secrets, read: the values to build the route with, and for each hop of the
+/// route (0-based, as the transport counts them) the keychain entry a password typed for it is
+/// remembered in, when its reference is the keychain and the entry was empty.
+#[derive(Debug, Default)]
+pub struct ReadSecrets {
+    pub secrets: RouteSecrets,
+    pub remember_in: Vec<Option<String>>,
+}
+
+/// Reads the secrets `connection` references, in the order the transport counts hops: the jump
+/// servers, then the server itself for SSH. A keychain entry that is empty is left to be asked,
+/// and remembered once accepted; with no keychain at all, a connection that names one is
+/// refused, naming the other ways to log in. `env:` is read from the app's environment.
+pub fn read_secrets(
+    connection: &ResolvedConnection,
+    keychain: &dyn Keychain,
+) -> Result<ReadSecrets, SecretError> {
+    read_secrets_with(connection, keychain, &|name| std::env::var(name).ok())
+}
+
+/// [`read_secrets`], with `env:` read from `environment`.
+pub fn read_secrets_with(
+    connection: &ResolvedConnection,
+    keychain: &dyn Keychain,
+    environment: &dyn Fn(&str) -> Option<String>,
+) -> Result<ReadSecrets, SecretError> {
+    let mut read = ReadSecrets::default();
+    if let Some(proxy) = &connection.route.proxy {
+        // A proxy's password asked for is not remembered: the transport offers no way.
+        let whose = || format!("proxy {}", proxy.host);
+        read.secrets.proxy = read_one(proxy.password.as_ref(), keychain, environment, whose)?.0;
+    }
+    for (index, hop) in connection.route.hops.iter().enumerate() {
+        let whose = || format!("hop {} ({})", index + 1, hop.host);
+        let (secret, remember_in) = read_one(hop.password.as_ref(), keychain, environment, whose)?;
+        read.secrets.hops.push(secret);
+        read.remember_in.push(remember_in);
+    }
+    match &connection.endpoint {
+        ResolvedEndpoint::Ssh { server } => {
+            let whose = || format!("hop {} ({})", connection.route.hops.len() + 1, server.host);
+            let (secret, remember_in) =
+                read_one(server.password.as_ref(), keychain, environment, whose)?;
+            read.secrets.server = secret;
+            read.remember_in.push(remember_in);
+        }
+        ResolvedEndpoint::Telnet { .. } => {}
+    }
+    Ok(read)
+}
+
+/// One reference: its value, or the entry to remember an asked one in.
+fn read_one(
+    reference: Option<&SecretRef>,
+    keychain: &dyn Keychain,
+    environment: &dyn Fn(&str) -> Option<String>,
+    whose: impl Fn() -> String,
+) -> Result<(Option<Secret>, Option<String>), SecretError> {
+    let keychain_error = |source| SecretError::Keychain {
+        whose: whose(),
+        source,
+    };
+    let not_yet = |place| SecretError::NotReadYet {
+        whose: whose(),
+        place,
+    };
+    match reference {
+        // Asked every time through the session's `Interaction`, never stored.
+        None | Some(SecretRef::Prompt) => Ok((None, None)),
+        Some(SecretRef::Keychain { entry }) => {
+            if !keychain.available() {
+                return Err(keychain_error(KeychainError::Unavailable));
+            }
+            match keychain.get(entry).map_err(keychain_error)? {
+                Some(secret) => Ok((Some(secret), None)),
+                None => Ok((None, Some(entry.clone()))),
+            }
+        }
+        Some(SecretRef::Env { variable }) => match environment(variable) {
+            Some(value) => Ok((Some(Secret::new(value)), None)),
+            None => Err(SecretError::Env {
+                whose: whose(),
+                variable: variable.clone(),
+            }),
+        },
+        Some(SecretRef::OnePassword { .. }) => Err(not_yet("1Password")),
+        Some(SecretRef::Command { .. }) => Err(not_yet("a command")),
+    }
+}
+
+/// The session's [`Interaction`], with the passwords of hops whose reference is the keychain
+/// remembered there: the dialog offers to (`can_remember`), and a password the server accepted
+/// is written and read back when the person asked. A write that fails is kept for
+/// [`KeychainInteraction::failures`], for the window to say nothing was saved; the connection
+/// goes on. Everything else is the inner interaction's.
+pub struct KeychainInteraction {
+    inner: Arc<dyn Interaction>,
+    keychain: Arc<dyn Keychain>,
+    remember_in: Vec<Option<String>>,
+    failures: Mutex<Vec<KeychainError>>,
+}
+
+impl KeychainInteraction {
+    /// `remember_in` is [`ReadSecrets::remember_in`].
+    pub fn new(
+        inner: Arc<dyn Interaction>,
+        keychain: Arc<dyn Keychain>,
+        remember_in: Vec<Option<String>>,
+    ) -> Self {
+        Self {
+            inner,
+            keychain,
+            remember_in,
+            failures: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// The writes that failed so far, taken.
+    pub fn failures(&self) -> Vec<KeychainError> {
+        std::mem::take(&mut *self.failures.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    fn entry(&self, hop: usize) -> Option<&str> {
+        self.remember_in.get(hop)?.as_deref()
+    }
+}
+
+#[async_trait]
+impl Interaction for KeychainInteraction {
+    async fn confirm_unknown_host(&self, host: &HostInfo) -> bool {
+        self.inner.confirm_unknown_host(host).await
+    }
+
+    async fn ask_secret(&self, request: &SecretRequest) -> Option<Secret> {
+        self.inner.ask_secret(request).await
+    }
+
+    async fn ask_key_passphrase(&self, request: &SecretRequest) -> Option<KeyPassphraseAnswer> {
+        self.inner.ask_key_passphrase(request).await
+    }
+
+    fn passphrases_kept(&self) -> bool {
+        self.inner.passphrases_kept()
+    }
+
+    async fn remembered_passphrase(&self, key: &Path) -> Option<Secret> {
+        self.inner.remembered_passphrase(key).await
+    }
+
+    async fn remember_passphrase(&self, key: &Path, passphrase: &Secret) {
+        self.inner.remember_passphrase(key, passphrase).await;
+    }
+
+    async fn forget_passphrase(&self, key: &Path) {
+        self.inner.forget_passphrase(key).await;
+    }
+
+    async fn confirm_another_connection(&self, request: &AnotherConnection) -> bool {
+        self.inner.confirm_another_connection(request).await
+    }
+
+    async fn ask_password(&self, request: &SecretRequest) -> Option<PasswordAnswer> {
+        self.inner.ask_password(request).await
+    }
+
+    fn password_kept(&self, hop: usize) -> bool {
+        self.entry(hop).is_some() && self.keychain.available()
+    }
+
+    async fn remember_password(&self, hop: usize, password: &Secret) {
+        let Some(entry) = self.entry(hop) else {
+            return;
+        };
+        if let Err(error) = remember(self.keychain.as_ref(), entry, password) {
+            self.failures
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(error);
+        }
+    }
+}
+
+/// The system's keychain, in [`KEYCHAIN_SERVICE`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SystemKeychain;
+
+/// Picks the platform's store. Only a success is kept: a Secret Service started after the app
+/// (or unlocked later) is found on the next use, without restarting. SpelaionDB's
+/// `ensure_store`, as it is.
+fn ensure_store() -> Result<(), String> {
+    static STORE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    if STORE.get().is_some() {
+        return Ok(());
+    }
+    #[cfg(target_os = "windows")]
+    let store = windows_native_keyring_store::Store::new();
+    #[cfg(target_os = "macos")]
+    let store = apple_native_keyring_store::keychain::Store::new();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let store = dbus_secret_service_keyring_store::Store::new();
+    let store = store.map_err(|error| error.to_string())?;
+    // Two threads may both get here first: they set the same kind of store, harmlessly.
+    keyring_core::set_default_store(store);
+    let _ = STORE.set(());
+    Ok(())
+}
+
+fn system_entry(entry: &str) -> Result<keyring_core::Entry, KeychainError> {
+    ensure_store().map_err(|_| KeychainError::Unavailable)?;
+    keyring_core::Entry::new(KEYCHAIN_SERVICE, entry).map_err(|error| failed(entry, &error))
+}
+
+/// A keychain's error names what failed; `keyring_core` never puts the value in one.
+fn failed(entry: &str, error: &keyring_core::Error) -> KeychainError {
+    KeychainError::Failed {
+        entry: entry.to_owned(),
+        message: error.to_string(),
+    }
+}
+
+impl Keychain for SystemKeychain {
+    fn available(&self) -> bool {
+        ensure_store().is_ok()
+    }
+
+    fn get(&self, entry: &str) -> Result<Option<Secret>, KeychainError> {
+        match system_entry(entry)?.get_password() {
+            Ok(value) => Ok(Some(Secret::new(value))),
+            Err(keyring_core::Error::NoEntry) => Ok(None),
+            Err(error) => Err(failed(entry, &error)),
+        }
+    }
+
+    fn set(&self, entry: &str, secret: &Secret) -> Result<(), KeychainError> {
+        system_entry(entry)?
+            .set_password(secret.expose())
+            .map_err(|error| failed(entry, &error))
+    }
+
+    fn delete(&self, entry: &str) -> Result<(), KeychainError> {
+        match system_entry(entry)?.delete_credential() {
+            Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
+            Err(error) => Err(failed(entry, &error)),
+        }
+    }
+}

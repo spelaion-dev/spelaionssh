@@ -110,6 +110,26 @@ the route (`route::plan`). `Prompt` goes through the session's `Interaction`. No
 holds a secret, and it is dropped when the route is up. No log line, event, audit entry or
 error message holds one: each of those places has a test that says so.
 
+`src/secrets.rs` (SSH-34): `read_secrets` reads the references (the keychain, `env:`) in the
+transport's hop order; an empty keychain entry is left to be asked and noted in
+`ReadSecrets::remember_in`. `KeychainInteraction` wraps the session's `Interaction`: it offers
+to remember a hop's password only where the reference is the keychain (`password_kept`), and
+`remember_password` (called by the transport once the server accepted it) goes through
+`remember`, which writes and **reads back**: a keychain that answers success and keeps nothing
+is `KeychainError::NotKept`, told to the window as `CoreEvent::SecretNotSaved`. `Keychain` is
+a trait: `SystemKeychain` is SpelaionDB's stores (Credential Manager, login keychain, Secret
+Service over libdbus) in the brand's service `Spelaion`; tests use one in memory, and
+`Core::with_keychain` takes it. No keychain at all is `KeychainError::Unavailable`, whose
+message names a key, an agent and `prompt`.
+
+`tests/secrets.rs` tries every way out: `Debug`, serde, error messages, a keychain that fails,
+forgets or garbles, and every `log` record of a real login (russh logs through `log`).
+`the_system_keychain_keeps_reads_and_forgets_an_entry` uses this machine's keychain and skips,
+saying so, where there is none (CI's Linux). By hand on Linux, with a desktop session's Secret
+Service (GNOME Keyring, KWallet or KeePassXC) running and unlocked: `cargo test -p
+spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass without
+`SKIPPED`; and `secret-tool search service Spelaion` must list nothing afterwards.
+
 ## Files and transfers: what phase 0 found (ADR-010's evidence)
 - SFTP is the `russh-sftp` crate on a channel of the session's connection. Build it with its
   `raw-string` feature: names that are not UTF-8 need it.

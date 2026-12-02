@@ -445,22 +445,33 @@ async fn with_password(
     spec: &HopSpec,
     ui: &Arc<dyn Interaction>,
 ) -> Result<bool, TransportError> {
-    let password: Secret = match &spec.password {
-        Some(p) => p.clone(),
-        None => ui
-            .ask_secret(&SecretRequest::Password {
-                hop,
-                user: spec.user.clone(),
-                host: spec.host.clone(),
-            })
-            .await
-            .ok_or(TransportError::Cancelled)?,
+    // A password asked for may be remembered, and only once the server accepted it: a wrong
+    // one is never kept.
+    let can_remember = ui.password_kept(hop);
+    let (password, remember): (Secret, bool) = match &spec.password {
+        Some(p) => (p.clone(), false),
+        None => {
+            let answer = ui
+                .ask_password(&SecretRequest::Password {
+                    hop,
+                    user: spec.user.clone(),
+                    host: spec.host.clone(),
+                    can_remember,
+                })
+                .await
+                .ok_or(TransportError::Cancelled)?;
+            (answer.password, answer.remember && can_remember)
+        }
     };
     let result = session
         .authenticate_password(&spec.user, password.expose())
         .await
         .map_err(|e| hop_error(hop, spec, e))?;
-    Ok(accepted(&result))
+    let ok = accepted(&result);
+    if ok && remember {
+        ui.remember_password(hop, &password).await;
+    }
+    Ok(ok)
 }
 
 // -------------------------------------------------------------- keyboard-interactive

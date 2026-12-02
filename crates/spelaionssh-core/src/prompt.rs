@@ -26,7 +26,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use serde::Serialize;
-use spelaion_transport::{AnotherConnection, HostInfo, Interaction, Secret, SecretRequest};
+use spelaion_transport::{
+    AnotherConnection, HostInfo, Interaction, PasswordAnswer, Secret, SecretRequest,
+};
 use tokio::sync::oneshot;
 
 /// A question of this run of the core. Never reused.
@@ -68,6 +70,9 @@ pub enum Question {
         hop: usize,
         user: String,
         host: String,
+        /// The window may offer to remember it in the system keychain: the server's password
+        /// reference is the keychain. The answer is then [`Answer::SecretToRemember`].
+        can_remember: bool,
     },
     /// The password of the route's proxy.
     ProxyPassword { user: String, host: String },
@@ -110,10 +115,16 @@ impl Question {
                 key_file: path.clone(),
                 retry: *retry,
             },
-            SecretRequest::Password { hop, user, host } => Question::Password {
+            SecretRequest::Password {
+                hop,
+                user,
+                host,
+                can_remember,
+            } => Question::Password {
                 hop: *hop,
                 user: user.clone(),
                 host: host.clone(),
+                can_remember: *can_remember,
             },
             SecretRequest::ProxyPassword { user, host } => Question::ProxyPassword {
                 user: user.clone(),
@@ -144,12 +155,18 @@ impl Question {
         }
     }
 
-    /// What the question takes: a yes, or a secret.
+    /// What the question takes: a yes, or a secret, which may be to remember.
     fn takes(&self) -> Takes {
         match self {
             Question::UnknownHost { .. } | Question::AnotherConnection { .. } => Takes::Accept,
+            Question::Password {
+                can_remember: true, ..
+            } => Takes::SecretMayBeRemembered,
             Question::KeyPassphrase { .. }
-            | Question::Password { .. }
+            | Question::Password {
+                can_remember: false,
+                ..
+            }
             | Question::ProxyPassword { .. }
             | Question::Challenge { .. } => Takes::Secret,
         }
@@ -160,6 +177,7 @@ impl Question {
 enum Takes {
     Accept,
     Secret,
+    SecretMayBeRemembered,
 }
 
 /// The person's answer. Not serializable: it may hold a secret.
@@ -170,6 +188,9 @@ pub enum Answer {
     Accept,
     /// The secret asked for.
     Secret(Secret),
+    /// The password asked for, to be remembered in the system keychain once the server accepts
+    /// it: only for a question that offers it (`can_remember`).
+    SecretToRemember(Secret),
 }
 
 impl fmt::Debug for Answer {
@@ -178,6 +199,7 @@ impl fmt::Debug for Answer {
             Answer::Cancel => f.write_str("Cancel"),
             Answer::Accept => f.write_str("Accept"),
             Answer::Secret(_) => f.write_str("Secret(***)"),
+            Answer::SecretToRemember(_) => f.write_str("SecretToRemember(***)"),
         }
     }
 }
@@ -269,6 +291,10 @@ impl Prompts {
             (_, Answer::Cancel)
                 | (Takes::Accept, Answer::Accept)
                 | (Takes::Secret, Answer::Secret(_))
+                | (
+                    Takes::SecretMayBeRemembered,
+                    Answer::Secret(_) | Answer::SecretToRemember(_)
+                )
         );
         let _ = waiting
             .reply
@@ -403,7 +429,21 @@ impl Interaction for Asking {
 
     async fn ask_secret(&self, request: &SecretRequest) -> Option<Secret> {
         match self.ask(Question::secret(request)).await {
-            Answer::Secret(secret) => Some(secret),
+            Answer::Secret(secret) | Answer::SecretToRemember(secret) => Some(secret),
+            Answer::Cancel | Answer::Accept => None,
+        }
+    }
+
+    async fn ask_password(&self, request: &SecretRequest) -> Option<PasswordAnswer> {
+        match self.ask(Question::secret(request)).await {
+            Answer::Secret(password) => Some(PasswordAnswer {
+                password,
+                remember: false,
+            }),
+            Answer::SecretToRemember(password) => Some(PasswordAnswer {
+                password,
+                remember: true,
+            }),
             Answer::Cancel | Answer::Accept => None,
         }
     }
@@ -484,6 +524,7 @@ mod tests {
             hop: 0,
             user: "ops".into(),
             host: "web-1".into(),
+            can_remember: false,
         }
     }
 
@@ -627,6 +668,70 @@ mod tests {
         );
         assert_eq!(prompts.answer("main", prompt.id, Answer::Cancel), Ok(()));
         assert!(asking.await.expect("no panic").is_none());
+    }
+
+    /// "Remember it" answers only a password question that offers it; anywhere else it does
+    /// not fit, and the question is cancelled rather than a secret kept where nobody offered.
+    #[tokio::test]
+    async fn a_password_is_remembered_only_where_the_question_offers_it() {
+        let prompts = Prompts::new();
+        let (window, mut questions) = Window::new();
+        let interaction = prompts.interaction("main", "Web 1", window);
+        let offering = SecretRequest::Password {
+            hop: 0,
+            user: "ops".into(),
+            host: "web-1".into(),
+            can_remember: true,
+        };
+
+        let asking = tokio::spawn({
+            let interaction = interaction.clone();
+            let request = offering.clone();
+            async move { interaction.ask_password(&request).await }
+        });
+        let prompt = shown(&mut questions).await;
+        assert!(matches!(
+            prompt.question,
+            Question::Password {
+                can_remember: true,
+                ..
+            }
+        ));
+        assert_eq!(
+            prompts.answer(
+                "main",
+                prompt.id,
+                Answer::SecretToRemember(Secret::new("s3cret"))
+            ),
+            Ok(())
+        );
+        let answer = asking.await.expect("no panic").expect("answered");
+        assert_eq!(
+            (answer.password.expose(), answer.remember),
+            ("s3cret", true)
+        );
+
+        // Not offered: the same answer does not fit, and cancels.
+        for request in [password(), passphrase()] {
+            let asking = tokio::spawn({
+                let interaction = interaction.clone();
+                async move { interaction.ask_password(&request).await }
+            });
+            let prompt = shown(&mut questions).await;
+            assert_eq!(
+                prompts.answer(
+                    "main",
+                    prompt.id,
+                    Answer::SecretToRemember(Secret::new("s3cret"))
+                ),
+                Err(AnswerError::DoesNotFit)
+            );
+            assert!(asking.await.expect("no panic").is_none());
+        }
+        assert_eq!(
+            format!("{:?}", Answer::SecretToRemember(Secret::new("s3cret"))),
+            "SecretToRemember(***)"
+        );
     }
 
     #[tokio::test]

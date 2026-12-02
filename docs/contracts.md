@@ -313,6 +313,11 @@ Rules:
 - The configuration gives a `SecretRef`; the core reads it when connecting, into a `Secret`,
   and hands it to the transport inside the `RouteSpec` (`route::plan`). Nothing else holds
   it, and it is dropped when the route is up.
+- `SecretRef::Keychain` is the entry the configuration named (`ssh~/<id>/password` for a
+  personal server's own), in the brand's keychain service `Spelaion` (`spelaionssh_core::secrets`).
+  An empty entry is asked through `Interaction::ask_password` with `can_remember`, and the
+  transport calls `Interaction::remember_password` only once the server accepted the password;
+  the core writes it and reads it back. A write not kept is `CoreEvent::SecretNotSaved`.
 - `SecretRef::Prompt` is asked through the session's `Interaction` every time.
 - `SecretRef::Command` and `OnePassword` run a program: only for the personal layer or a
   trusted folder, which the configuration has already checked before giving the reference.

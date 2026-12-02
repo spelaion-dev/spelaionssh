@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, Weak};
 
 use spelaion_transport::{Interaction, KnownHosts};
+
+use crate::secrets::{Keychain, SystemKeychain};
 use spelaionssh_config::{Config, ConnectionKey, ResolveError, ResolvedEndpoint};
 use tokio::sync::mpsc;
 
@@ -58,6 +60,8 @@ pub(crate) struct Shared {
     /// connection they resolved.
     config: RwLock<Config>,
     known_hosts: KnownHosts,
+    /// Where `password = { secret = "keychain" }` is read, and remembered.
+    keychain: Arc<dyn Keychain>,
     next_session: AtomicU64,
     next_view: AtomicU64,
     directory: Mutex<Directory>,
@@ -79,10 +83,20 @@ impl Core {
     /// A core that resolves connections with `config` and checks every server's key against
     /// `known_hosts` (ADR-007).
     pub fn new(config: Config, known_hosts: KnownHosts) -> Self {
+        Self::with_keychain(config, known_hosts, Arc::new(SystemKeychain))
+    }
+
+    /// [`Core::new`], with the secrets of `keychain` instead of the system's.
+    pub fn with_keychain(
+        config: Config,
+        known_hosts: KnownHosts,
+        keychain: Arc<dyn Keychain>,
+    ) -> Self {
         Self {
             shared: Arc::new(Shared {
                 config: RwLock::new(config),
                 known_hosts,
+                keychain,
                 next_session: AtomicU64::new(1),
                 next_view: AtomicU64::new(1),
                 directory: Mutex::new(Directory::default()),
@@ -155,6 +169,7 @@ impl Core {
             session,
             connection,
             known_hosts: self.shared.known_hosts.clone(),
+            keychain: self.shared.keychain.clone(),
             interaction,
             size,
             recent_output_bytes: RECENT_OUTPUT_DEFAULT_BYTES,
@@ -264,7 +279,9 @@ impl Shared {
                 directory.sessions.remove(session);
                 directory.views.retain(|_, owner| owner != session);
             }
-            CoreEvent::SessionOpened { .. } | CoreEvent::GroupChanged { .. } => {}
+            CoreEvent::SessionOpened { .. }
+            | CoreEvent::GroupChanged { .. }
+            | CoreEvent::SecretNotSaved { .. } => {}
         }
         directory.announce(event);
     }

@@ -343,9 +343,11 @@ fn what_is_not_read_yet_is_refused_never_used_in_part() {
             "network profiles",
         ),
         (
+            // Only `keychain` is read today (SSH-34); the rest is SSH-83's. The message never
+            // repeats the reference: a password written there by mistake would be shown.
             "password",
-            "host = \"h\"\nuser = \"u\"\nauth = [\"password\"]\npassword = { secret = \"keychain\" }\n",
-            "password references",
+            "host = \"h\"\nuser = \"u\"\nauth = [\"password\"]\npassword = { secret = \"env:PASS_hunter2\" }\n",
+            "this kind of password reference cannot be used yet: only `password = { secret = \"keychain\" }` can",
         ),
     ];
     for (id, body, _) in &cases {
@@ -359,6 +361,7 @@ fn what_is_not_read_yet_is_refused_never_used_in_part() {
     for (id, _, expected) in cases {
         let message = invalid_message(config.resolve(&personal(id)).unwrap_err());
         assert!(message.contains(expected), "{id}: {message}");
+        assert!(!message.contains("hunter2"), "{id}: {message}");
     }
 }
 

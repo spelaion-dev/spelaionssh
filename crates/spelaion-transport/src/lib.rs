@@ -221,6 +221,9 @@ pub enum SecretRequest {
         hop: usize,
         user: String,
         host: String,
+        /// The dialog may offer to remember it in the system keychain: the interaction keeps
+        /// this hop's password ([`Interaction::password_kept`]).
+        can_remember: bool,
     },
     /// The password of the route's proxy.
     ProxyPassword { user: String, host: String },
@@ -239,6 +242,14 @@ pub enum SecretRequest {
 #[derive(Debug, Clone)]
 pub struct KeyPassphraseAnswer {
     pub passphrase: Secret,
+    pub remember: bool,
+}
+
+/// The answer to a hop's password question: the password, and whether the person asked to
+/// remember it in the system keychain.
+#[derive(Debug, Clone)]
+pub struct PasswordAnswer {
+    pub password: Secret,
     pub remember: bool,
 }
 
@@ -291,6 +302,25 @@ pub trait Interaction: Send + Sync {
     async fn confirm_another_connection(&self, _request: &AnotherConnection) -> bool {
         false
     }
+    /// Asks for a hop's password ([`SecretRequest::Password`]); `None` cancels. By default it
+    /// is [`Interaction::ask_secret`], never remembered.
+    async fn ask_password(&self, request: &SecretRequest) -> Option<PasswordAnswer> {
+        self.ask_secret(request)
+            .await
+            .map(|password| PasswordAnswer {
+                password,
+                remember: false,
+            })
+    }
+
+    /// Whether this interaction keeps hop `hop`'s password (0-based), so the dialog may offer
+    /// to remember it.
+    fn password_kept(&self, _hop: usize) -> bool {
+        false
+    }
+
+    /// Remembers `password` for hop `hop` (0-based), once the hop's server accepted it.
+    async fn remember_password(&self, _hop: usize, _password: &Secret) {}
 }
 
 /// Headless: rejects unknown hosts and answers no question.

@@ -211,6 +211,10 @@ fn a_types_file_that_does_not_load_holds_back_every_typed_server() {
         // Even a built-in type: the file may add a safeguard to it.
         let message = invalid_message(resolve(&config, "typed").unwrap_err());
         assert!(message.contains(CONNECTION_TYPES_FILE), "{text}: {message}");
+        assert!(
+            message.contains("; a server with a type waits until the file loads"),
+            "{text}: {message}"
+        );
         assert!(resolve(&config, "untyped").is_ok(), "{text}");
     }
 }

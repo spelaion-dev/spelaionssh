@@ -257,7 +257,8 @@ async fn settled(events: &mut Subscription<CoreEvent>, session: SessionId) -> Ve
                 CoreEvent::SessionOpened { .. }
                 | CoreEvent::SessionChanged { .. }
                 | CoreEvent::SessionRemoved { .. }
-                | CoreEvent::GroupChanged { .. } => continue,
+                | CoreEvent::GroupChanged { .. }
+                | CoreEvent::SecretNotSaved { .. } => continue,
             };
             let done = matches!(state, SessionState::Connected | SessionState::Failed { .. });
             states.push(state);
@@ -404,6 +405,7 @@ async fn a_password_asked_in_the_window_logs_in_and_a_cancelled_one_fails_cleanl
             hop: 0,
             user: env::SSH_USER.into(),
             host: servers.target.0.clone(),
+            can_remember: false,
         }
     );
     // No secret in any event, summary or question.
