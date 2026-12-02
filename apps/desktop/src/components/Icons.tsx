@@ -3,11 +3,27 @@
 // `lucide-react` in a component. Its size comes from the `--icon-*` tokens through a class, never
 // from a number written here; it is drawn in `currentColor` and hidden from assistive technology
 // (the control around it carries the name). Only the icons listed here reach the bundle.
-import { type LucideIcon, PanelLeftClose, Server, SquareTerminal } from "lucide-react";
+import {
+  CircleAlert,
+  Ellipsis,
+  FileWarning,
+  type LucideIcon,
+  PanelLeftClose,
+  Plus,
+  Server,
+  SquareTerminal,
+  X,
+} from "lucide-react";
 
 const ICONS = {
+  add: Plus,
+  broken: FileWarning,
+  close: X,
+  connection: Server,
   connections: Server,
+  error: CircleAlert,
   hideSidePanel: PanelLeftClose,
+  more: Ellipsis,
   session: SquareTerminal,
 } as const satisfies Record<string, LucideIcon>;
 

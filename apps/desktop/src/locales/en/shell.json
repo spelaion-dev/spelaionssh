@@ -7,13 +7,82 @@
   "sidePanel": {
     "hide": "Hide side panel"
   },
+  "protocols": {
+    "ssh": "SSH",
+    "telnet": "Telnet"
+  },
   "connections": {
     "emptyTitle": "No connections yet",
-    "emptyText": "Your connections and your team's shared folders will be listed here."
+    "emptyText": "Add a server to connect to, and open it from here in a tab.",
+    "loading": "Reading the connections…",
+    "listLabel": "Connections",
+    "new": "New connection…",
+    "actions": "Actions for {{name}}",
+    "open": "Open",
+    "edit": "Edit…",
+    "duplicate": "Duplicate",
+    "delete": "Delete…",
+    "copyName": "{{name}} (copy)",
+    "broken": "Does not load"
+  },
+  "connectionDialog": {
+    "addTitle": "New connection",
+    "editTitle": "Edit connection",
+    "name": "Name",
+    "nameHelp": "How the list shows it. Empty, the host is used.",
+    "protocol": "Protocol",
+    "host": "Host",
+    "hostRequired": "Write the server's name or address.",
+    "port": "Port",
+    "portInvalid": "A port is a whole number from 1 to 65535. Empty, the protocol's usual one is used.",
+    "user": "User",
+    "userHelp": "The user to log in as. An SSH server needs one, here or in a folder above it.",
+    "auth": "Authentication",
+    "authDefault": "Default (SSH agent)",
+    "authAgent": "SSH agent",
+    "authKey": "Private key",
+    "authPassword": "Password",
+    "authKeyboard": "Keyboard-interactive",
+    "authAsFile": "As listed in its file",
+    "identityFile": "Private key file",
+    "identityFileHelp": "Optional. With the SSH agent, the only key of it to offer. ~/ is your home folder.",
+    "telnetNote": "Telnet has no user or authentication here: the device asks, and you answer in the session.",
+    "add": "Add connection",
+    "save": "Save connection"
+  },
+  "deleteConnection": {
+    "title": "Delete connection?",
+    "body": "{{name}} is removed from your connections and its file is deleted. This cannot be undone.",
+    "confirm": "Delete connection"
+  },
+  "dialog": {
+    "cancel": "Cancel"
+  },
+  "errors": {
+    "couldNot": "Could not {{action}}: {{detail}}",
+    "actions": {
+      "list": "read the connections",
+      "read": "read the connection",
+      "save": "save the connection",
+      "duplicate": "duplicate the connection",
+      "delete": "delete the connection"
+    },
+    "internal": "an internal error in {{command}}. Try again; if it happens again, please report it.",
+    "noPersonalFolder": "the personal folder was not found. Set SPELAION_USER_DIR to the folder to use.",
+    "notFound": "it is not there any more. It may have been deleted or renamed outside the app.",
+    "notPersonal": "it belongs to a team folder, whose files are changed in its repository.",
+    "unreadable": "its file does not load: {{detail}}",
+    "asGiven": "{{detail}}"
   },
   "sessions": {
     "label": "Sessions",
     "emptyTitle": "No session open",
     "emptyText": "A session you open from a connection appears here, in a tab of its own."
+  },
+  "tabs": {
+    "label": "Open connections",
+    "close": "Close {{name}}",
+    "notConnected": "Not connected",
+    "notConnectedText": "Connecting to {{host}} arrives with terminal sessions in a later version: this tab will hold its terminal."
   }
 }

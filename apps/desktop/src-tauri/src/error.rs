@@ -1,6 +1,7 @@
 //! What a command answers when it fails, generated to TypeScript like everything else that
 //! crosses to the page. What the page must tell apart is a variant, never a message to search
-//! in (`docs/contracts.md`, "Errors"); its text comes from the page's translations.
+//! in (`docs/contracts.md`, "Errors"); its text comes from the page's translations, and a
+//! `detail` is the configuration's own message, shown as it is.
 
 use serde::Serialize;
 
@@ -18,4 +19,23 @@ pub enum CommandError {
         /// The command's name, as the page invoked it (`list_connections`).
         command: String,
     },
+    /// There is no personal folder: neither `SPELAION_USER_DIR` nor the system says where it
+    /// is (no `APPDATA` on Windows, no home folder elsewhere).
+    #[error("the personal folder could not be found")]
+    NoPersonalFolder,
+    /// The connection is not there any more (deleted or renamed outside the app).
+    #[error("the connection is not there any more")]
+    NotFound,
+    /// The connection is a team folder's: the app does not change those files.
+    #[error("a team folder's connection is not changed from here")]
+    NotPersonal,
+    /// The connection's file does not load: what is wrong, with its file and line.
+    #[error("the connection's file does not load: {detail}")]
+    Unreadable { detail: String },
+    /// The configuration did not save the connection; its file is as it was.
+    #[error("not saved: {detail}")]
+    NotSaved { detail: String },
+    /// The configuration did not delete the connection; its file is as it was.
+    #[error("not deleted: {detail}")]
+    NotDeleted { detail: String },
 }

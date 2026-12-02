@@ -41,6 +41,7 @@ mod config;
 mod folder;
 mod inherit;
 mod model;
+mod naming;
 mod problem;
 mod save;
 mod schema;
@@ -60,7 +61,7 @@ pub use model::{
     SERVER_SCHEMA_URL, ServerFile, SessionSection, TerminalSection, parse_folder, parse_server,
 };
 pub use problem::{FileProblem, ProblemKind};
-pub use save::{SaveError, save_personal_server};
+pub use save::{DeleteError, SaveError, delete_personal_server, save_personal_server};
 pub use schema::{folder_schema, server_schema};
 pub use types::CONNECTION_TYPES_FILE;
 pub use vars::{USER_FILE, UserFileError, set_user_variables, valid_variable_name};

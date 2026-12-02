@@ -6,6 +6,7 @@
 //! `#[tauri::command]`: it is typed for TypeScript and answers even when it panics (`panics`).
 //! `npm run check` fails on a command declared otherwise.
 
+mod connections;
 mod error;
 mod panics;
 
@@ -15,7 +16,14 @@ pub use error::{CmdResult, CommandError};
 /// `src/bindings.ts`. Types no command names yet but the page reads go in with `typ`.
 fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::<tauri::Wry>::new()
-        .commands(tauri_specta::collect_commands![])
+        .commands(tauri_specta::collect_commands![
+            connections::list_connections,
+            connections::connection_fields,
+            connections::add_connection,
+            connections::edit_connection,
+            connections::duplicate_connection,
+            connections::delete_connection,
+        ])
         .events(tauri_specta::collect_events![])
         .typ::<CommandError>()
 }

@@ -30,6 +30,10 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   2024 makes `set_var` unsafe, which the workspace forbids).
 - `save.rs`: `save_personal_server`, which merges the new values into the file's
   `toml_edit` document, so only the changed lines change; `atomic.rs` writes it.
+  `delete_personal_server` removes a server's file, loaded or not (SSH-21); nothing refers to
+  a server by id yet, so nothing is refused (CONN-6's refusal arrives with what does).
+- `naming.rs`: `Config::new_personal_id`, a free id for a new server made from its name
+  (characters a file cannot have become `-`, then `-2`, `-3`…, letter case aside).
 - `schema/server.schema.json` and `schema/folder.schema.json`, kept equal to the types by a
   test (`SPELAIONSSH_WRITE_SCHEMA=1 cargo test -p spelaionssh-config` rewrites them).
 
