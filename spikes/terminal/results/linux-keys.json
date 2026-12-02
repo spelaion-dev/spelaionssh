@@ -1,0 +1,614 @@
+[
+ {
+  "name": "latency-idle",
+  "run": 1,
+  "wallSeconds": 38.908,
+  "exit": 0,
+  "args": {
+   "os-keys": "1",
+   "scenario": "latency",
+   "timeout": "240"
+  },
+  "host": {
+   "arch": "x86_64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": ":1",
+    "GDK_BACKEND": "x11",
+    "GITHUB_ACTIONS": null,
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": "wayland-1",
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": "wayland"
+   },
+   "jsonInputs": 0,
+   "kernel": "7.2.14-arch1-1",
+   "os": "linux",
+   "osVersion": "Linux (Arch Linux rolling)",
+   "rawInputs": 493,
+   "tauri": "2.13.0",
+   "webview": "2.54.2"
+  },
+  "result": {
+   "backgroundFlood": null,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 8,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 1266,
+     "width": 1050
+    }
+   },
+   "fromPage": {
+    "echoMs": {
+     "max": 4,
+     "mean": 1.877,
+     "min": 1,
+     "n": 293,
+     "p50": 2,
+     "p95": 3,
+     "p99": 3
+    },
+    "invokeMs": {
+     "max": 3,
+     "mean": 1.631,
+     "min": 1,
+     "n": 293,
+     "p50": 2,
+     "p95": 2,
+     "p99": 2
+    },
+    "timeouts": 0
+   },
+   "osKeys": {
+    "keyEventToOnDataMs": {
+     "max": -2,
+     "mean": -3.745,
+     "min": -5,
+     "n": 200,
+     "p50": -4,
+     "p95": -3,
+     "p99": -2
+    },
+    "lost": 0,
+    "pageHadFocus": true,
+    "pressToInputMs": {
+     "max": 3.226,
+     "mean": 1.494,
+     "min": 0.997,
+     "n": 200,
+     "p50": 1.475,
+     "p95": 1.882,
+     "p99": 3.072
+    },
+    "stopped": null
+   },
+   "scenario": "latency",
+   "source": "echo",
+   "view": {
+    "bufferLines": 69,
+    "cols": 129,
+    "contextLosses": 0,
+    "renderer": "webgl",
+    "rows": 69,
+    "scrollback": 1000,
+    "wanted": "webgl",
+    "webglError": null
+   }
+  }
+ },
+ {
+  "name": "latency-during-flood",
+  "run": 1,
+  "wallSeconds": 39.609,
+  "exit": 0,
+  "args": {
+   "background-flood": "1",
+   "os-keys": "1",
+   "scenario": "latency",
+   "timeout": "240"
+  },
+  "host": {
+   "arch": "x86_64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": ":1",
+    "GDK_BACKEND": "x11",
+    "GITHUB_ACTIONS": null,
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": "wayland-1",
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": "wayland"
+   },
+   "jsonInputs": 0,
+   "kernel": "7.2.14-arch1-1",
+   "os": "linux",
+   "osVersion": "Linux (Arch Linux rolling)",
+   "rawInputs": 485,
+   "tauri": "2.13.0",
+   "webview": "2.54.2"
+  },
+  "result": {
+   "backgroundFlood": {
+    "megabytes": 729.3,
+    "megabytesPerSecond": 19.7,
+    "sink": "xterm",
+    "sliceBytes": 32768,
+    "view": {
+     "bufferLines": 1069,
+     "cols": 129,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 69,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    }
+   },
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 8,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 1266,
+     "width": 1050
+    }
+   },
+   "fromPage": {
+    "echoMs": {
+     "max": 12,
+     "mean": 2.863,
+     "min": 1,
+     "n": 285,
+     "p50": 2,
+     "p95": 7,
+     "p99": 9
+    },
+    "invokeMs": {
+     "max": 12,
+     "mean": 2.614,
+     "min": 1,
+     "n": 285,
+     "p50": 2,
+     "p95": 6,
+     "p99": 9
+    },
+    "timeouts": 0
+   },
+   "osKeys": {
+    "keyEventToOnDataMs": {
+     "max": 2,
+     "mean": -6.095,
+     "min": -8,
+     "n": 200,
+     "p50": -6,
+     "p95": -3,
+     "p99": 0
+    },
+    "lost": 0,
+    "pageHadFocus": true,
+    "pressToInputMs": {
+     "max": 12.528,
+     "mean": 2.429,
+     "min": 0.645,
+     "n": 200,
+     "p50": 1.407,
+     "p95": 5.876,
+     "p99": 9.88
+    },
+    "stopped": null
+   },
+   "scenario": "latency",
+   "source": "echo",
+   "view": {
+    "bufferLines": 17,
+    "cols": 129,
+    "contextLosses": 0,
+    "renderer": "webgl",
+    "rows": 17,
+    "scrollback": 1000,
+    "wanted": "webgl",
+    "webglError": null
+   }
+  }
+ },
+ {
+  "name": "latency-during-flood-whole-batches",
+  "run": 1,
+  "wallSeconds": 40.528,
+  "exit": 0,
+  "args": {
+   "background-flood": "1",
+   "os-keys": "1",
+   "scenario": "latency",
+   "slice-bytes": "0",
+   "timeout": "240"
+  },
+  "host": {
+   "arch": "x86_64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": ":1",
+    "GDK_BACKEND": "x11",
+    "GITHUB_ACTIONS": null,
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": "wayland-1",
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": "wayland"
+   },
+   "jsonInputs": 0,
+   "kernel": "7.2.14-arch1-1",
+   "os": "linux",
+   "osVersion": "Linux (Arch Linux rolling)",
+   "rawInputs": 448,
+   "tauri": "2.13.0",
+   "webview": "2.54.2"
+  },
+  "result": {
+   "backgroundFlood": {
+    "megabytes": 1250,
+    "megabytesPerSecond": 32.9,
+    "sink": "xterm",
+    "sliceBytes": 0,
+    "view": {
+     "bufferLines": 1069,
+     "cols": 129,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 69,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    }
+   },
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 8,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 1266,
+     "width": 1050
+    }
+   },
+   "fromPage": {
+    "echoMs": {
+     "max": 27,
+     "mean": 6.895,
+     "min": 1,
+     "n": 248,
+     "p50": 5,
+     "p95": 19,
+     "p99": 24
+    },
+    "invokeMs": {
+     "max": 26,
+     "mean": 5.742,
+     "min": 1,
+     "n": 248,
+     "p50": 4,
+     "p95": 16,
+     "p99": 20
+    },
+    "timeouts": 0
+   },
+   "osKeys": {
+    "keyEventToOnDataMs": {
+     "max": 12,
+     "mean": -0.38,
+     "min": -6,
+     "n": 200,
+     "p50": -1,
+     "p95": 8,
+     "p99": 11
+    },
+    "lost": 0,
+    "pageHadFocus": true,
+    "pressToInputMs": {
+     "max": 18.88,
+     "mean": 6.865,
+     "min": 0.867,
+     "n": 200,
+     "p50": 6.17,
+     "p95": 14.943,
+     "p99": 18.139
+    },
+    "stopped": null
+   },
+   "scenario": "latency",
+   "source": "echo",
+   "view": {
+    "bufferLines": 17,
+    "cols": 129,
+    "contextLosses": 0,
+    "renderer": "webgl",
+    "rows": 17,
+    "scrollback": 1000,
+    "wanted": "webgl",
+    "webglError": null
+   }
+  }
+ },
+ {
+  "name": "latency-during-channel-only-flood",
+  "run": 1,
+  "wallSeconds": 39.389,
+  "exit": 0,
+  "args": {
+   "background-flood": "1",
+   "os-keys": "1",
+   "scenario": "latency",
+   "sink": "null",
+   "timeout": "240"
+  },
+  "host": {
+   "arch": "x86_64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": ":1",
+    "GDK_BACKEND": "x11",
+    "GITHUB_ACTIONS": null,
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": "wayland-1",
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": "wayland"
+   },
+   "jsonInputs": 0,
+   "kernel": "7.2.14-arch1-1",
+   "os": "linux",
+   "osVersion": "Linux (Arch Linux rolling)",
+   "rawInputs": 491,
+   "tauri": "2.13.0",
+   "webview": "2.54.2"
+  },
+  "result": {
+   "backgroundFlood": {
+    "megabytes": 5287.1,
+    "megabytesPerSecond": 143.5,
+    "sink": "null",
+    "sliceBytes": 32768,
+    "view": {
+     "bufferLines": 69,
+     "cols": 129,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 69,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    }
+   },
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 8,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 1266,
+     "width": 1050
+    }
+   },
+   "fromPage": {
+    "echoMs": {
+     "max": 10,
+     "mean": 1.729,
+     "min": 1,
+     "n": 291,
+     "p50": 1,
+     "p95": 3,
+     "p99": 9
+    },
+    "invokeMs": {
+     "max": 10,
+     "mean": 1.615,
+     "min": 0,
+     "n": 291,
+     "p50": 1,
+     "p95": 3,
+     "p99": 9
+    },
+    "timeouts": 0
+   },
+   "osKeys": {
+    "keyEventToOnDataMs": {
+     "max": 0,
+     "mean": -5.47,
+     "min": -6,
+     "n": 200,
+     "p50": -6,
+     "p95": -4,
+     "p99": 0
+    },
+    "lost": 0,
+    "pageHadFocus": true,
+    "pressToInputMs": {
+     "max": 8.945,
+     "mean": 1.543,
+     "min": 0.749,
+     "n": 200,
+     "p50": 1.142,
+     "p95": 4.667,
+     "p99": 7.726
+    },
+    "stopped": null
+   },
+   "scenario": "latency",
+   "source": "echo",
+   "view": {
+    "bufferLines": 17,
+    "cols": 129,
+    "contextLosses": 0,
+    "renderer": "webgl",
+    "rows": 17,
+    "scrollback": 1000,
+    "wanted": "webgl",
+    "webglError": null
+   }
+  }
+ },
+ {
+  "name": "latency-ssh",
+  "run": 1,
+  "wallSeconds": 38.943,
+  "exit": 0,
+  "args": {
+   "os-keys": "1",
+   "scenario": "latency",
+   "source": "ssh",
+   "ssh-port": "2222",
+   "timeout": "240"
+  },
+  "host": {
+   "arch": "x86_64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": ":1",
+    "GDK_BACKEND": "x11",
+    "GITHUB_ACTIONS": null,
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": "wayland-1",
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": "wayland"
+   },
+   "jsonInputs": 0,
+   "kernel": "7.2.14-arch1-1",
+   "os": "linux",
+   "osVersion": "Linux (Arch Linux rolling)",
+   "rawInputs": 494,
+   "tauri": "2.13.0",
+   "webview": "2.54.2"
+  },
+  "result": {
+   "backgroundFlood": null,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 8,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 1266,
+     "width": 1050
+    }
+   },
+   "fromPage": {
+    "echoMs": {
+     "max": 3,
+     "mean": 2.328,
+     "min": 1,
+     "n": 293,
+     "p50": 2,
+     "p95": 3,
+     "p99": 3
+    },
+    "invokeMs": {
+     "max": 3,
+     "mean": 1.488,
+     "min": 1,
+     "n": 293,
+     "p50": 1,
+     "p95": 2,
+     "p99": 2
+    },
+    "timeouts": 0
+   },
+   "osKeys": {
+    "keyEventToOnDataMs": {
+     "max": 0,
+     "mean": -5.11,
+     "min": -6,
+     "n": 200,
+     "p50": -5,
+     "p95": -5,
+     "p99": -4
+    },
+    "lost": 0,
+    "pageHadFocus": true,
+    "pressToInputMs": {
+     "max": 6.453,
+     "mean": 1.54,
+     "min": 0.908,
+     "n": 200,
+     "p50": 1.499,
+     "p95": 1.942,
+     "p99": 2.486
+    },
+    "stopped": null
+   },
+   "scenario": "latency",
+   "source": "ssh",
+   "view": {
+    "bufferLines": 69,
+    "cols": 129,
+    "contextLosses": 0,
+    "renderer": "webgl",
+    "rows": 69,
+    "scrollback": 1000,
+    "wanted": "webgl",
+    "webglError": null
+   }
+  }
+ }
+]
