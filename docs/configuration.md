@@ -261,6 +261,9 @@ ask = "live_session"            # live_session or several
 
 [connection]
 keepalive_interval = 15         # seconds, for a server that sets none; 0 sends none
+
+[tree]
+follow_active_tab = false       # the tree selects the server of the tab in front
 ```
 
 ### `ssh/agents.toml`

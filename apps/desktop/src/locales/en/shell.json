@@ -23,7 +23,8 @@
     "duplicate": "Duplicate",
     "delete": "Delete…",
     "copyName": "{{name}} (copy)",
-    "broken": "Does not load"
+    "broken": "Does not load",
+    "move": "Move to…"
   },
   "connectionDialog": {
     "addTitle": "New connection",
@@ -67,7 +68,8 @@
       "duplicate": "duplicate the connection",
       "delete": "delete the connection",
       "readSettings": "read the settings",
-      "saveSettings": "save the settings"
+      "saveSettings": "save the settings",
+      "move": "move the connection"
     },
     "internal": "an internal error in {{command}}. Try again; if it happens again, please report it.",
     "noPersonalFolder": "the personal folder was not found. Set SPELAION_USER_DIR to the folder to use.",
@@ -145,6 +147,26 @@
     "connections": "Connections",
     "keepalive": "Keepalive interval (seconds)",
     "keepaliveHelp": "For servers that set none. 0 sends none.",
-    "numberRange": "Write a whole number from {{min}} to {{max}}."
+    "numberRange": "Write a whole number from {{min}} to {{max}}.",
+    "followActiveTab": "The connection tree follows the active tab",
+    "followActiveTabHelp": "The server of the session in front is selected in the tree, and in view."
+  },
+  "tree": {
+    "filter": "Filter the connections",
+    "filterPlaceholder": "Filter: name, host, tag:web, env:prod…",
+    "noMatch": "No connection matches the filter.",
+    "expand": "Expand",
+    "collapse": "Collapse",
+    "folderProblem": "This folder's file does not load, so no server in it opens until it is fixed: {{detail}}",
+    "unknownType": "No environment type is called {{label}}: this server does not open until its env names one.",
+    "typesProblem": "The environment types do not load: {{detail}}",
+    "matches": "Connections that match: {{count}}"
+  },
+  "moveConnection": {
+    "title": "Move {{name}}",
+    "folder": "Folder",
+    "top": "(the top)",
+    "help": "Its file moves there and takes that folder's defaults.",
+    "confirm": "Move connection"
   }
 }

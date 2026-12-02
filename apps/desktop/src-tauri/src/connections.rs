@@ -11,8 +11,9 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_config::{
-    AuthMethod, Config, ConnectionId, ConnectionKey, DeleteError, FolderRoot, Listing, Protocol,
-    ServerFile, delete_personal_server, personal_folder, save_personal_server,
+    AuthMethod, Config, ConnectionId, ConnectionKey, DeleteError, EnvironmentBadge, FolderListing,
+    FolderRoot, Listing, MoveError, Protocol, ServerFile, Tone, delete_personal_server,
+    move_personal_server, personal_folder, save_personal_server,
 };
 use spelaionssh_desktop_macros::command;
 
@@ -106,6 +107,84 @@ impl From<AuthMethodItem> for AuthMethod {
     }
 }
 
+/// Everything the connection tree shows: the servers, and the folders that have a
+/// `_folder.toml` (the others are only the directories the servers' ids name).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct ConnectionTree {
+    pub connections: Vec<ConnectionItem>,
+    pub folders: Vec<FolderItem>,
+}
+
+/// A directory of `servers/` with a `_folder.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct FolderItem {
+    /// Its directory under `servers/`, with `/` between folders.
+    pub path: String,
+    /// Its `name`, else its directory's.
+    pub name: String,
+    pub description: Option<String>,
+    /// Its file does not load: no server below it opens until it does.
+    pub problem: Option<String>,
+}
+
+/// The fixed palette of an environment type's badge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ToneItem {
+    Neutral,
+    Green,
+    Blue,
+    Amber,
+    Red,
+}
+
+impl From<Tone> for ToneItem {
+    fn from(tone: Tone) -> Self {
+        match tone {
+            Tone::Neutral => Self::Neutral,
+            Tone::Green => Self::Green,
+            Tone::Blue => Self::Blue,
+            Tone::Amber => Self::Amber,
+            Tone::Red => Self::Red,
+        }
+    }
+}
+
+/// A server's environment type as its badge: always its name as text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum EnvironmentItem {
+    Type {
+        id: String,
+        name: String,
+        tone: ToneItem,
+        /// It asks first before what reaches several sessions or agents.
+        guarded: bool,
+    },
+    /// No type has this id.
+    Unknown { label: String },
+    /// A file of types does not load.
+    Broken { label: String, problem: String },
+}
+
+impl EnvironmentItem {
+    fn of(label: &str, badge: EnvironmentBadge) -> Self {
+        match badge {
+            EnvironmentBadge::Type(environment) => Self::Type {
+                id: environment.id,
+                name: environment.name,
+                tone: environment.tone.into(),
+                guarded: environment.guarded,
+            },
+            EnvironmentBadge::Unknown { label } => Self::Unknown { label },
+            EnvironmentBadge::Broken(problem) => Self::Broken {
+                label: label.to_owned(),
+                problem: problem.to_string(),
+            },
+        }
+    }
+}
+
 /// One connection of the list. Nothing in it is resolved: a host may name a variable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct ConnectionItem {
@@ -116,12 +195,16 @@ pub struct ConnectionItem {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ConnectionListing {
-    /// Its name (its file's when it has none), with its folders' defaults applied.
+    /// Its name (its file's when it has none); the rest with its folders' defaults applied.
     Server {
         name: String,
         description: Option<String>,
+        tags: Vec<String>,
         protocol: ProtocolItem,
         host: String,
+        /// As written: it may name a variable. `null` when neither it nor a folder says one.
+        user: Option<String>,
+        environment: Option<EnvironmentItem>,
     },
     /// Its file does not load: why, with its file and line.
     Broken { problem: String },
@@ -220,11 +303,11 @@ fn save_new(config: &Config, name: &str, server: &ServerFile) -> CmdResult<Conne
     Ok(ConnectionKeyItem::from(&ConnectionKey::personal(id)))
 }
 
-/// Every connection, personal ones only for now, sorted by id.
+/// Every connection and named folder, personal ones only for now, sorted by id.
 #[command]
-pub async fn list_connections() -> CmdResult<Vec<ConnectionItem>> {
+pub async fn list_connections() -> CmdResult<ConnectionTree> {
     let config = load()?;
-    Ok(config
+    let connections = config
         .list()
         .iter()
         .map(|summary| ConnectionItem {
@@ -233,15 +316,83 @@ pub async fn list_connections() -> CmdResult<Vec<ConnectionItem>> {
                 Listing::Server(server) => ConnectionListing::Server {
                     name: server.name.clone(),
                     description: server.description.clone(),
+                    tags: server.tags.clone(),
                     protocol: server.protocol.into(),
                     host: server.host.clone(),
+                    user: config
+                        .inherited(&summary.key)
+                        .ok()
+                        .and_then(|inherited| inherited.server().user.clone()),
+                    environment: server.env.as_deref().and_then(|label| {
+                        config
+                            .environment_badge(label)
+                            .map(|badge| EnvironmentItem::of(label, badge))
+                    }),
                 },
                 Listing::Broken(problem) => ConnectionListing::Broken {
                     problem: problem.to_string(),
                 },
             },
         })
-        .collect())
+        .collect();
+    let folders = config
+        .folders()
+        .into_iter()
+        .filter(|folder| folder.layer.is_none() && !folder.path.is_empty())
+        .map(|folder| match folder.listing {
+            FolderListing::Folder { name, description } => FolderItem {
+                path: folder.path,
+                name,
+                description,
+                problem: None,
+            },
+            FolderListing::Broken(problem) => FolderItem {
+                name: folder
+                    .path
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned(),
+                path: folder.path,
+                description: None,
+                problem: Some(problem.to_string()),
+            },
+        })
+        .collect();
+    Ok(ConnectionTree {
+        connections,
+        folders,
+    })
+}
+
+/// Moves a personal connection's file into `folder` (a directory of `servers/`, `""` for the
+/// top), keeping its file's name; its new key. A server already there is never overwritten.
+#[command]
+pub async fn move_connection(
+    key: ConnectionKeyItem,
+    folder: String,
+) -> CmdResult<ConnectionKeyItem> {
+    let config = load()?;
+    let key = ConnectionKey::from(key);
+    if key.folder.is_some() {
+        return Err(CommandError::NotPersonal);
+    }
+    let file_name = key.id.as_str().rsplit('/').next().unwrap_or_default();
+    let folder = folder.trim_matches('/');
+    let to = ConnectionId::new(if folder.is_empty() {
+        file_name.to_owned()
+    } else {
+        format!("{folder}/{file_name}")
+    });
+    match move_personal_server(config.personal_folder(), &key.id, &to) {
+        Ok(_) => Ok(ConnectionKeyItem::from(&ConnectionKey::personal(to))),
+        Err(MoveError::NotFound { .. }) => Err(CommandError::NotFound),
+        Err(
+            error @ (MoveError::InvalidId { .. } | MoveError::Taken { .. } | MoveError::Io { .. }),
+        ) => Err(CommandError::NotMoved {
+            detail: error.to_string(),
+        }),
+    }
 }
 
 /// The values the dialog edits, from the connection's own file.

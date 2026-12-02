@@ -96,6 +96,7 @@ pub struct SettingsItem {
     pub window_title: String,
     pub close_question: CloseQuestionItem,
     pub keepalive_interval: u32,
+    pub follow_active_tab: bool,
 }
 
 impl From<&config::Settings> for SettingsItem {
@@ -121,6 +122,7 @@ impl From<&config::Settings> for SettingsItem {
             window_title: s.tabs.window_title.clone(),
             close_question: s.closing.ask.into(),
             keepalive_interval: s.connection.keepalive_interval,
+            follow_active_tab: s.tree.follow_active_tab,
         }
     }
 }
@@ -166,6 +168,9 @@ impl From<SettingsItem> for config::Settings {
             },
             connection: config::ConnectionDefaults {
                 keepalive_interval: s.keepalive_interval,
+            },
+            tree: config::TreeSettings {
+                follow_active_tab: s.follow_active_tab,
             },
         }
     }

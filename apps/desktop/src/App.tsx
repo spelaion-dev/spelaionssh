@@ -58,7 +58,12 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         onSettings={() => setTabs(openedSettings)}
       />
       {panel.kind === "connections" && (
-        <Sidebar onHide={() => setPanel(HIDDEN)} onOpen={(connection) => setTabs((current) => opened(current, connection))} />
+        <Sidebar
+          onHide={() => setPanel(HIDDEN)}
+          onOpen={(connection) => setTabs((current) => opened(current, connection))}
+          activeKey={active?.kind === "connection" ? active.key : null}
+          followActiveTab={settings?.followActiveTab ?? false}
+        />
       )}
       <main className="main" aria-label={t("sessions.label")}>
         <TabStrip

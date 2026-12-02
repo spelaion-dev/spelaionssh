@@ -7,8 +7,8 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
-	/**  Every connection, personal ones only for now, sorted by id. */
-	listConnections: () => typedError<ConnectionItem_Serialize[], CommandError>(__TAURI_INVOKE("list_connections")),
+	/**  Every connection and named folder, personal ones only for now, sorted by id. */
+	listConnections: () => typedError<ConnectionTree_Serialize, CommandError>(__TAURI_INVOKE("list_connections")),
 	/**  The values the dialog edits, from the connection's own file. */
 	connectionFields: (key: ConnectionKeyItem_Deserialize) => typedError<ConnectionFields_Serialize, CommandError>(__TAURI_INVOKE("connection_fields", { key })),
 	/**  Saves a new personal connection; its key. */
@@ -25,6 +25,11 @@ export const commands = {
 	duplicateConnection: (key: ConnectionKeyItem_Deserialize, name: string) => typedError<ConnectionKeyItem_Serialize, CommandError>(__TAURI_INVOKE("duplicate_connection", { key, name })),
 	/**  Deletes a personal connection's file, whether it loads or not. */
 	deleteConnection: (key: ConnectionKeyItem_Deserialize) => typedError<null, CommandError>(__TAURI_INVOKE("delete_connection", { key })),
+	/**
+	 *  Moves a personal connection's file into `folder` (a directory of `servers/`, `""` for the
+	 *  top), keeping its file's name; its new key. A server already there is never overwritten.
+	 */
+	moveConnection: (key: ConnectionKeyItem_Deserialize, folder: string) => typedError<ConnectionKeyItem_Serialize, CommandError>(__TAURI_INVOKE("move_connection", { key, folder })),
 	getSettings: () => typedError<SettingsState_Serialize, CommandError>(__TAURI_INVOKE("get_settings")),
 	settingsLimits: () => typedError<SettingsLimits, CommandError>(__TAURI_INVOKE("settings_limits")),
 	/**
@@ -80,6 +85,8 @@ command: string } |
  *  The file is as it was.
  */
 { kind: "invalidSetting"; field: string; detail: string } | 
+/**  The configuration did not move the connection; its file is where it was. */
+{ kind: "notMoved"; detail: string } | 
 /**  The configuration did not delete the connection; its file is as it was. */
 { kind: "notDeleted"; detail: string };
 
@@ -161,18 +168,80 @@ export type ConnectionKeyItem_Serialize = {
 export type ConnectionListing = ConnectionListing_Serialize | ConnectionListing_Deserialize;
 
 export type ConnectionListing_Deserialize = 
-/**  Its name (its file's when it has none), with its folders' defaults applied. */
-{ kind: "server"; name: string; description?: string | null; protocol: ProtocolItem; host: string } | 
+/**  Its name (its file's when it has none); the rest with its folders' defaults applied. */
+{ kind: "server"; name: string; description?: string | null; tags: string[]; protocol: ProtocolItem; host: string; 
+/**  As written: it may name a variable. `null` when neither it nor a folder says one. */
+user?: string | null; environment?: EnvironmentItem | null } | 
 /**  Its file does not load: why, with its file and line. */
 { kind: "broken"; problem: string };
 
 export type ConnectionListing_Serialize = 
-/**  Its name (its file's when it has none), with its folders' defaults applied. */
-{ kind: "server"; name: string; description: string | null; protocol: ProtocolItem; host: string } | 
+/**  Its name (its file's when it has none); the rest with its folders' defaults applied. */
+{ kind: "server"; name: string; description: string | null; tags: string[]; protocol: ProtocolItem; host: string; 
+/**  As written: it may name a variable. `null` when neither it nor a folder says one. */
+user: string | null; environment: EnvironmentItem | null } | 
 /**  Its file does not load: why, with its file and line. */
 { kind: "broken"; problem: string };
 
+/**
+ *  Everything the connection tree shows: the servers, and the folders that have a
+ *  `_folder.toml` (the others are only the directories the servers' ids name).
+ */
+export type ConnectionTree = ConnectionTree_Serialize | ConnectionTree_Deserialize;
+
+/**
+ *  Everything the connection tree shows: the servers, and the folders that have a
+ *  `_folder.toml` (the others are only the directories the servers' ids name).
+ */
+export type ConnectionTree_Deserialize = {
+	connections: ConnectionItem_Deserialize[],
+	folders: FolderItem_Deserialize[],
+};
+
+/**
+ *  Everything the connection tree shows: the servers, and the folders that have a
+ *  `_folder.toml` (the others are only the directories the servers' ids name).
+ */
+export type ConnectionTree_Serialize = {
+	connections: ConnectionItem_Serialize[],
+	folders: FolderItem_Serialize[],
+};
+
 export type CursorShapeItem = "block" | "underline" | "bar";
+
+/**  A server's environment type as its badge: always its name as text. */
+export type EnvironmentItem = { kind: "type"; id: string; name: string; tone: ToneItem; 
+/**  It asks first before what reaches several sessions or agents. */
+guarded: boolean } | 
+/**  No type has this id. */
+{ kind: "unknown"; label: string } | 
+/**  A file of types does not load. */
+{ kind: "broken"; label: string; problem: string };
+
+/**  A directory of `servers/` with a `_folder.toml`. */
+export type FolderItem = FolderItem_Serialize | FolderItem_Deserialize;
+
+/**  A directory of `servers/` with a `_folder.toml`. */
+export type FolderItem_Deserialize = {
+	/**  Its directory under `servers/`, with `/` between folders. */
+	path: string,
+	/**  Its `name`, else its directory's. */
+	name: string,
+	description?: string | null,
+	/**  Its file does not load: no server below it opens until it does. */
+	problem?: string | null,
+};
+
+/**  A directory of `servers/` with a `_folder.toml`. */
+export type FolderItem_Serialize = {
+	/**  Its directory under `servers/`, with `/` between folders. */
+	path: string,
+	/**  Its `name`, else its directory's. */
+	name: string,
+	description: string | null,
+	/**  Its file does not load: no server below it opens until it does. */
+	problem: string | null,
+};
 
 export type MiddleButtonItem = "paste" | "nothing";
 
@@ -222,6 +291,7 @@ export type SettingsItem_Deserialize = {
 	windowTitle: string,
 	closeQuestion: CloseQuestionItem,
 	keepaliveInterval: number,
+	followActiveTab: boolean,
 };
 
 /**  Every setting, as the settings page shows and saves it. */
@@ -248,6 +318,7 @@ export type SettingsItem_Serialize = {
 	windowTitle: string,
 	closeQuestion: CloseQuestionItem,
 	keepaliveInterval: number,
+	followActiveTab: boolean,
 };
 
 /**  What the settings may be, as the configuration checks them. */
@@ -281,6 +352,9 @@ export type SettingsState_Serialize = {
 export type SidebarSideItem = "left" | "right";
 
 export type ThemeItem = "system" | "light" | "dark";
+
+/**  The fixed palette of an environment type's badge. */
+export type ToneItem = "neutral" | "green" | "blue" | "amber" | "red";
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

@@ -234,6 +234,7 @@ export function errorDetail(
       return { key: "errors.unreadable", values: { detail: error.detail } };
     case "notSaved":
     case "notDeleted":
+    case "notMoved":
     case "invalidSetting":
       return { key: "errors.asGiven", values: { detail: error.detail } };
     default: {

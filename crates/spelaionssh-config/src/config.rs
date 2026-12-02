@@ -181,6 +181,11 @@ impl Config {
         &self.personal
     }
 
+    /// The personal `connection-types.toml`, as loaded (`tree.rs` names a server's type).
+    pub(crate) fn personal_types(&self) -> &TypesLayer {
+        &self.types
+    }
+
     /// Everything the tree shows, trusted or not, sorted by key. No variable replaced, no
     /// secret named.
     pub fn list(&self) -> Vec<ConnectionSummary> {

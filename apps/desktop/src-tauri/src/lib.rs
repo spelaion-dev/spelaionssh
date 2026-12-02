@@ -24,6 +24,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             connections::edit_connection,
             connections::duplicate_connection,
             connections::delete_connection,
+            connections::move_connection,
             settings::get_settings,
             settings::settings_limits,
             settings::save_settings,

@@ -4,12 +4,17 @@
 // from a number written here; it is drawn in `currentColor` and hidden from assistive technology
 // (the control around it carries the name). Only the icons listed here reach the bundle.
 import {
+  ChevronDown,
+  ChevronRight,
   CircleAlert,
   Ellipsis,
   FileWarning,
+  Folder,
+  FolderOpen,
   type LucideIcon,
   PanelLeftClose,
   Plus,
+  Search,
   Server,
   Settings,
   SquareTerminal,
@@ -19,12 +24,17 @@ import {
 const ICONS = {
   add: Plus,
   broken: FileWarning,
+  chevronClosed: ChevronRight,
+  chevronOpen: ChevronDown,
   close: X,
   connection: Server,
   connections: Server,
   error: CircleAlert,
+  folder: Folder,
+  folderOpen: FolderOpen,
   hideSidePanel: PanelLeftClose,
   more: Ellipsis,
+  search: Search,
   session: SquareTerminal,
   settings: Settings,
 } as const satisfies Record<string, LucideIcon>;
