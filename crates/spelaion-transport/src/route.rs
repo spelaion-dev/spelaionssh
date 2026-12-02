@@ -429,7 +429,8 @@ async fn knock_first_hop(spec: &RouteSpec, sequence: &KnockSequence) -> Result<(
 pub struct Route {
     lifecycle: Lifecycle,
     shape: Shape,
-    child: Mutex<Option<Child>>,
+    /// The first hop's command, if it is reached through one: killed with all it started.
+    child: Mutex<Option<HopProcess>>,
     /// What the last hop's key exchange agreed on; `None` for a proxy alone.
     algorithms: Option<Arc<Mutex<Option<Algorithms>>>>,
 }
@@ -555,7 +556,7 @@ impl Route {
                             Err(e) => {
                                 // A command that failed may have just exited: its error output
                                 // is still on its way. Stop it and wait (briefly) for the rest.
-                                let _ = process.start_kill();
+                                process.kill_tree();
                                 let said = stderr.collect(COMMAND_STDERR_WAIT).await;
                                 let e = handshake_failed(&e, switch(hop));
                                 Ok(Err(if said.is_empty() {
@@ -682,7 +683,7 @@ impl Route {
         Ok(route)
     }
 
-    fn new(lifecycle: Lifecycle, shape: Shape, child: Option<Child>) -> Route {
+    fn new(lifecycle: Lifecycle, shape: Shape, child: Option<HopProcess>) -> Route {
         Route {
             lifecycle,
             shape,
@@ -827,8 +828,8 @@ impl Route {
             }
         }
         let child = self.child.lock().expect("lock poisoned").take();
-        if let Some(mut child) = child {
-            let _ = child.kill().await;
+        if let Some(child) = child {
+            child.kill().await;
         }
     }
 }
@@ -836,7 +837,8 @@ impl Route {
 impl Drop for Route {
     fn drop(&mut self) {
         self.lifecycle.close();
-        // The external command has kill_on_drop; sessions close when their Handle is dropped.
+        // The first hop's command and all it started are killed when `child` drops
+        // (`HopProcess`); sessions close when their Handle is dropped.
     }
 }
 
@@ -1114,26 +1116,180 @@ impl CommandStderr {
 }
 
 /// Launches a hop's command (`ProxyCommand`) and uses its stdin/stdout as the connection.
+/// The words of a hop's command (ROUTE-3), as a shell splits a line, but run by no shell (the
+/// owner's decision for SSH-30): a host name never becomes part of a shell line. Words are
+/// separated by spaces or tabs; `"…"` and `'…'` keep spaces inside one word and are removed;
+/// a backslash is an ordinary character, so a Windows path needs no doubling. Nothing else of
+/// a shell exists: no variables, pipes, redirections or globbing. A command that needs them
+/// names its shell itself (`sh -c "…"`), and then `%h` is one argument of it, not text of its
+/// line.
+pub(crate) fn command_words(command: &str) -> Result<Vec<String>, String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut in_word = false;
+    let mut quote = None;
+    for c in command.chars() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), c) => word.push(c),
+            (None, '"' | '\'') => {
+                quote = Some(c);
+                in_word = true;
+            }
+            (None, ' ' | '\t') => {
+                if in_word {
+                    words.push(std::mem::take(&mut word));
+                    in_word = false;
+                }
+            }
+            (None, c) => {
+                word.push(c);
+                in_word = true;
+            }
+        }
+    }
+    if quote.is_some() {
+        return Err("a quote is not closed".into());
+    }
+    if in_word {
+        words.push(word);
+    }
+    if words.is_empty() {
+        return Err("the command is empty".into());
+    }
+    Ok(words)
+}
+
+/// `word` with `%h` the hop's host, `%p` its port and `%%` a `%`, each word on its own: a host
+/// is never split into several arguments, nor joined to another word's. A host that begins
+/// with `-` is refused where it would be substituted: a program would read it as an option
+/// (`nc -e…`), and no host name begins with one.
+pub(crate) fn substitute(word: &str, host: &str, port: u16) -> Result<String, String> {
+    let mut out = String::new();
+    let mut chars = word.chars();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('h') => {
+                if host.starts_with('-') {
+                    return Err(format!(
+                        "the host {host:?} begins with '-', which the command would read as an option"
+                    ));
+                }
+                out.push_str(host);
+            }
+            Some('p') => out.push_str(&port.to_string()),
+            Some('%') => out.push('%'),
+            Some(other) => {
+                out.push('%');
+                out.push(other);
+            }
+            None => out.push('%'),
+        }
+    }
+    Ok(out)
+}
+
+/// A hop's command and everything it starts: killed whole when the route closes or is
+/// dropped (ROUTE-3: they end with the session). On Unix the command leads its own process
+/// group, which is killed; on Windows it is in a job object that kills its processes when
+/// closed.
+pub(crate) struct HopProcess {
+    child: Child,
+    #[cfg(windows)]
+    job: Option<win32job::Job>,
+}
+
+impl HopProcess {
+    /// Kills the command and everything it started, and waits for the command.
+    async fn kill(mut self) {
+        self.kill_tree();
+        let _ = self.child.kill().await;
+    }
+
+    /// Kills everything the command started and the command itself, without waiting.
+    fn kill_tree(&mut self) {
+        #[cfg(unix)]
+        if let Some(group) = self
+            .child
+            .id()
+            .and_then(|id| i32::try_from(id).ok())
+            .and_then(rustix::process::Pid::from_raw)
+        {
+            // Gone already (all of them exited) is not an error.
+            let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+        }
+        #[cfg(windows)]
+        {
+            // Closing the job kills every process in it (`limit_kill_on_job_close`).
+            self.job.take();
+        }
+        let _ = self.child.start_kill();
+    }
+}
+
+impl Drop for HopProcess {
+    fn drop(&mut self) {
+        self.kill_tree();
+    }
+}
+
 fn spawn_command(
     command: &str,
     spec: &HopSpec,
     hop: usize,
-) -> Result<(CommandStream, Child, CommandStderr), TransportError> {
-    let command = command
-        .replace("%h", &spec.host)
-        .replace("%p", &spec.port.to_string());
-    let mut process = shell_command(&command);
+) -> Result<(CommandStream, HopProcess, CommandStderr), TransportError> {
+    let refused = |message: String| TransportError::Connect {
+        hop,
+        host: spec.host.clone(),
+        message: format!("the hop's command: {message}"),
+    };
+    let words = command_words(command)
+        .and_then(|words| {
+            words
+                .iter()
+                .map(|word| substitute(word, &spec.host, spec.port))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .map_err(refused)?;
+    let (program, args) = words.split_first().expect("command_words is never empty");
+    let mut process = tokio::process::Command::new(program);
+    process.args(args);
+    // Its own process group, so what it starts can be killed with it.
+    #[cfg(unix)]
+    process.process_group(0);
     let mut child = process
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|e| TransportError::Connect {
-            hop,
-            host: spec.host.clone(),
-            message: format!("could not launch the command: {e}"),
-        })?;
+        .map_err(|e| refused(format!("could not launch {program}: {e}")))?;
+    #[cfg(windows)]
+    let job = {
+        let tied = (|| {
+            let job = win32job::Job::create_with_limit_info(
+                win32job::ExtendedLimitInfo::new().limit_kill_on_job_close(),
+            )?;
+            let handle = child.raw_handle().ok_or(win32job::JobError::AssignFailed(
+                std::io::Error::other("the command has already exited"),
+            ))?;
+            job.assign_process(handle as isize)?;
+            Ok::<_, win32job::JobError>(job)
+        })();
+        match tied {
+            Ok(job) => Some(job),
+            Err(e) => {
+                let _ = child.start_kill();
+                return Err(refused(format!(
+                    "could not tie {program} to the session: {e}"
+                )));
+            }
+        }
+    };
     let stdout = child.stdout.take().expect("piped stdout");
     let stdin = child.stdin.take().expect("piped stdin");
     // stderr is kept to explain failures (and must be read so the command does not block).
@@ -1155,7 +1311,11 @@ fn spawn_command(
     });
     Ok((
         tokio::io::join(stdout, stdin),
-        child,
+        HopProcess {
+            child,
+            #[cfg(windows)]
+            job,
+        },
         CommandStderr {
             text: stderr_text,
             reader,
@@ -1163,27 +1323,58 @@ fn spawn_command(
     ))
 }
 
-/// `sh -c <command>` or, on Windows, `cmd /C <command>`. On Windows the command is passed
-/// without re-escaping: Rust escapes quotes as `\"`, which `cmd.exe` does not understand, and
-/// a quoted path would end up broken.
-fn shell_command(command: &str) -> tokio::process::Command {
-    #[cfg(windows)]
-    {
-        let mut process = tokio::process::Command::new("cmd");
-        process.arg("/C").raw_arg(command);
-        process
-    }
-    #[cfg(not(windows))]
-    {
-        let mut process = tokio::process::Command::new("sh");
-        process.args(["-c", command]);
-        process
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hop_command_is_split_into_words_without_a_shell() {
+        let words = |text: &str| command_words(text).unwrap();
+        assert_eq!(
+            words(r#"ssh -i "C:\Users\a b\id" -W %h:%p   user@bastion"#),
+            [
+                "ssh",
+                "-i",
+                r"C:\Users\a b\id",
+                "-W",
+                "%h:%p",
+                "user@bastion"
+            ]
+        );
+        assert_eq!(words("nc\t%h  %p"), ["nc", "%h", "%p"]);
+        // Quotes join and keep what is inside as it is, the other kind of quote included.
+        assert_eq!(
+            words(r#"sh -c 'exec nc "$1" 22' sh"#),
+            ["sh", "-c", r#"exec nc "$1" 22"#, "sh"]
+        );
+        assert_eq!(words(r#"a"b c"d ''"#), ["ab cd", ""]);
+        // Nothing of a shell: these are ordinary characters of words.
+        assert_eq!(
+            words("a;b | c > d $HOME"),
+            ["a;b", "|", "c", ">", "d", "$HOME"]
+        );
+        assert!(command_words("ssh 'unclosed").is_err());
+        assert!(command_words("   ").is_err());
+    }
+
+    /// `%h` stays one argument whatever the host holds: nothing in a host name can add an
+    /// argument, end one, or reach a shell. A host that begins with `-` is refused.
+    #[test]
+    fn a_host_is_substituted_into_one_argument_and_never_as_an_option() {
+        let sub = |word: &str, host: &str| substitute(word, host, 2222);
+        assert_eq!(sub("%h:%p", "bastion").unwrap(), "bastion:2222");
+        assert_eq!(
+            sub("%h:%p", r"x; rm -rf / & del /q c:\ $(id)").unwrap(),
+            r"x; rm -rf / & del /q c:\ $(id):2222"
+        );
+        assert_eq!(sub("100%% %h %x %", "h").unwrap(), "100% h %x %");
+        for host in ["-oProxyCommand=evil", "-e/bin/sh"] {
+            let refused = sub("%h", host).unwrap_err();
+            assert!(refused.contains("begins with '-'"), "{refused}");
+        }
+        // Only where it is substituted: a word without `%h` is left alone.
+        assert_eq!(sub("-W", "-evil").unwrap(), "-W");
+    }
     use russh::keys::{EcdsaCurve, HashAlg};
 
     /// Answers the second-connection question as told, and records each question.

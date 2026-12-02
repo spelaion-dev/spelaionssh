@@ -76,6 +76,9 @@ what was changed.
   `3des-cbc` needs russh's `des` feature). A handshake with nothing in common names both
   sides' lists and, when the server offers what the switch adds, says so.
   `Connection::algorithms()` is what the last key exchange agreed (a rekey updates it).
+- A hop's command never runs through a shell (SSH-30): `command_words` splits it,
+  `substitute` puts `%h`/`%p` into each argument on its own, a host beginning with `-` is
+  refused, and `HopProcess` kills it with everything it started (process group / job object).
 - A knock waits for no answer and its failure is not an error; the connection after it says
   what happened. Knocks go only from this machine to an address it connects to itself.
 - No message of `TransportError` holds a secret. Hops are counted from 1 in messages and from

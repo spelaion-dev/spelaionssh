@@ -17,6 +17,15 @@ russh = { version = "0.65", default-features = false, features = ["ring", "flate
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "process", "io-util", "time", "sync", "rt", "macros"] }
 
+# A hop's command and everything it starts end with the route (SSH-30): on Unix the command
+# leads its own process group, which is killed whole; on Windows it runs in a job object that
+# kills every process in it when closed.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
+
+[target.'cfg(windows)'.dependencies]
+win32job = "2"
+
 [dev-dependencies]
 futures-util = "0.3"
 # Only to check that `Secret` cannot be serialized.

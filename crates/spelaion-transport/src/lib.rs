@@ -161,8 +161,14 @@ pub struct HopSpec {
     /// trying them all hits `MaxAuthTries` on strict servers.
     pub identity_file: Option<PathBuf>,
     pub password: Option<Secret>,
-    /// External command whose stdin/stdout is the connection to this hop (like `ProxyCommand`;
-    /// `%h` and `%p` are substituted). First hop only.
+    /// External command whose stdin/stdout is the connection to this hop (like `ProxyCommand`).
+    /// First hop only. It runs without a shell (SSH-30): its words are split as a shell would
+    /// split them (spaces, `"…"` and `'…'`; a backslash is an ordinary character), then `%h`
+    /// and `%p` are substituted into each word on its own, so a host name is always one
+    /// argument and never a shell's text; a host that begins with `-` is refused. A command
+    /// that needs a shell names it (`sh -c "…" sh %h`). The command and everything it starts
+    /// end with the route. The caller passes it only from the personal layer or a trusted
+    /// folder.
     pub command: Option<String>,
 }
 

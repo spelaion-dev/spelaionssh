@@ -160,6 +160,15 @@ numbers (`SDB-n`) are kept as they are.
     `@revoked` by name, port, wildcard and hashed name, `@cert-authority` (valid, every way
     to be invalid, another authority), and hashed names.
 - **`src/proxy.rs`**: imports and comments only. No code changed.
+- **The hop's command** (`route.rs`, SSH-30, the owner's decision): SpelaionDB substituted
+  `%h` and `%p` into the text and ran it as `sh -c` / `cmd /C`, so a host name became part of a
+  shell line; and only the command was killed, not what it started. Now `command_words` splits
+  it with no shell, `substitute` puts the host and port into each word on its own (a host that
+  begins with `-` is refused), and `HopProcess` kills the command with everything it started
+  (its own process group on Unix, `rustix`; a job object on Windows, `win32job`) when the route
+  closes or is dropped. **A fix to take to SpelaionDB's copy.** `tests/hop_command.rs`: `ssh -W`
+  as the hop, run directly and by a shell, leaving no process after close or drop, and host
+  names that try to inject a command or an option.
 - **`src/auth.rs`**: imports and comments when it came. SSH-15 then changed its code; **fixes
   to take to SpelaionDB's copy**:
   - **An encrypted PKCS#8 key asks for its passphrase.** `russh` reads one without a
