@@ -55,8 +55,10 @@ moment (ADR-005's backpressure). It no longer has to rebuild the screen by itsel
 **One view at a time speaks to the program.**
 - Of the views attached to a session, one is its **speaking view**: the one attached last,
   and afterwards the one the person last focused (the page tells the core when a view takes
-  the focus). Input from any other view of the session is dropped: it can only be a
-  terminal answering a query, or a focus report, meant for someone else.
+  the focus). When the speaking view detaches, the view attached last among those still
+  attached becomes the speaking view, until the person focuses another one. Input from any
+  other view of the session is dropped: it can only be a terminal answering a query, or a
+  focus report, meant for someone else.
 - **Nothing a view sends while it draws its rebuilt screen reaches the program.** The core
   knows when the rebuild is drawn from the acknowledgements ADR-005 already has: the view
   acknowledges the offset at which its live stream starts once it has drawn everything

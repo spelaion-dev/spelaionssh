@@ -240,12 +240,13 @@ Rules:
   session's input group only when `InputOrigin::reaches_group` says so. The page never fans
   input out.
 - **One view speaks** (ADR-020). Input with `InputOrigin::View(v)` reaches the session only
-  if `v` is its speaking view (the one attached last, then the one last given to `focus`)
-  and `v` has acknowledged the offset at which its live stream starts, that is, has drawn
-  its rebuilt screen. Anything else is dropped and never sent later: it is a terminal's
-  answer to a query, or a focus report, meant for another view. The page sends every input
-  of a terminal, marked with its view, and filters nothing. What an answer means for input
-  groups is not settled (SSH-145).
+  if `v` is its speaking view (the one attached last, then the one last given to `focus`;
+  when the speaking view detaches, the one attached last among those still attached, until
+  another is given to `focus`) and `v` has acknowledged the offset at which its live stream
+  starts, that is, has drawn its rebuilt screen. Anything else is dropped and never sent
+  later: it is a terminal's answer to a query, or a focus report, meant for another view.
+  The page sends every input of a terminal, marked with its view, and filters nothing. What
+  an answer means for input groups is not settled (SSH-145).
 - **Prompts** belong to whoever asked: the `Interaction` given to `open` or `reconnect` is
   the window's, so a prompt appears there. The MCP server gives `NonInteractive`.
 - **A session belongs to no window.** `close` ends it; closing a window only detaches its

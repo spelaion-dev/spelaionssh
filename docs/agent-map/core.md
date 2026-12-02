@@ -34,8 +34,9 @@ these: their `serde` names are the wire format.
   its history, then the copy of the screen on top), then the live stream from the offset at
   which the copy was taken (SSH-143).
 - One view speaks: only the speaking view's input reaches the session (the one attached
-  last, then the one given to `focus`), and only once it has acknowledged the start of its
-  live stream. The rest is dropped, never sent later (SSH-144). An answer repeated to an
+  last, then the one given to `focus`; when it detaches, the one attached last among those
+  still attached, until another is focused), and only once it has acknowledged the start of
+  its live stream. The rest is dropped, never sent later (SSH-144). An answer repeated to an
   input group is not settled (SSH-145).
 - `over_high_water`: the slowest attached view holds the session back. The actor then stops
   reading from the network, which is what slows the server. A session with no view keeps
@@ -55,9 +56,10 @@ these: their `serde` names are the wire format.
   query in the replay again: 98 such inputs in one run in which nobody typed. Delivered as
   they came, the extra answers reached vim as keys and destroyed what had been typed in it.
   What held, and ADR-020 made the rule: **only one view's input reaches the program** (the
-  one the person is in), and **nothing a view sends while it draws its rebuilt screen**. The core can tell when that
-  ends from the acknowledgements it already gets (ADR-005): once the view has acknowledged
-  the rebuilt bytes. The page cannot tell an answer from a key and must not try.
+  one the person is in), and **nothing a view sends while it draws its rebuilt screen**. The
+  core can tell when that ends from the acknowledgements it already gets (ADR-005): once the
+  view has acknowledged the rebuilt bytes. The page cannot tell an answer from a key and
+  must not try.
 - **Replaying the buffer rebuilds a screen exactly only while the buffer still holds the
   program's start.** A shell, vim and htop just started came out identical, cell by cell.
   Once htop had written more than the buffer (1 MiB, about two and a half minutes at ten
