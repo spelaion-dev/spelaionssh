@@ -61,9 +61,10 @@ into several of them, and move files between their machines and the servers.
 - **CONN-3** A connection or folder has an environment type (development, test, production
   or the team's own), shared with SpelaionDB, shown as a badge with its name and a tone from a
   fixed palette. A type that asks before running things, as production does, is guarded: the
-  app asks first where the requirements below say so.
-- **CONN-4** Find a connection by typing part of its name, host, folder, tags or description;
-  open it with Enter.
+  app asks first where the requirements below say so. A session always shows its type's name;
+  the tone can also border its pane or tint its terminal.
+- **CONN-4** Find a connection by typing part of its name, host, folder, tags or description,
+  or a term for one field (`tag:web`, `env:prod`); open it with Enter.
 - **CONN-5** Quick connect: `user@host:port`, `ssh://…` or `telnet://…` opens a session
   without saving a connection; it can be saved afterwards.
 - **CONN-6** Duplicate, move, rename and delete connections and folders; deleting one that
@@ -73,6 +74,9 @@ into several of them, and move files between their machines and the servers.
 - **CONN-8** A server can open in another program, instead of a terminal or beside it: the
   system's RDP client, a VNC viewer, a browser or a tool of the person's own, reached through
   the server's route (ADR-018).
+- **CONN-9** Pinned and recent servers are at hand: at the top of the sidebar, in the palette,
+  in a menu, and in the system's own lists where it has them. They are the person's, never
+  written to a team folder.
 
 ### Routes (ROUTE)
 - **ROUTE-1** A route is an ordered list of SSH hops, any number of them, then the target.
@@ -104,21 +108,33 @@ into several of them, and move files between their machines and the servers.
   file.
 - **AUTH-6** A server that offers only legacy algorithms is reachable when its file says so,
   and a session that uses one says which (ADR-019).
+- **AUTH-7** A page shows the host keys accepted in the app and the certificate authorities
+  trusted for host certificates. Removing a key there, deliberately, is the only way past a
+  key that changed.
+- **AUTH-8** A key's passphrase is asked once: the answer lasts for that connection, until the
+  app closes, or is kept in the keychain, as the person chooses. Unlocked keys can be locked
+  at any time.
+- **AUTH-9** A page lists the person's keys and what the running agent holds. From it a key is
+  loaded into the agent, made, given a new passphrase, and its public half installed on a
+  server.
 
 ### Terminal (TERM)
 - **TERM-1** A full terminal: 256 and true colour, mouse reporting, alternate screen, Unicode
   and wide characters, bracketed paste, resizing.
 - **TERM-2** Scrollback with a configurable limit, 2,000 lines by default, and search in it.
-- **TERM-3** Copy and paste with the system's shortcuts and with select-to-copy and
-  right-click-to-paste as options. Pasting several lines asks first.
+- **TERM-3** Copy and paste with the system's shortcuts, select-to-copy as an option, and a
+  choice of what the right and middle mouse buttons do (paste, a context menu). Pasting
+  several lines asks first.
 - **TERM-4** Font, size, colour scheme and cursor are set globally and overridden per folder or
-  connection.
+  connection. A person can make their own colour schemes. A changed setting applies to the
+  sessions that are open, with no restart.
 - **TERM-5** A session shows its state as text: connecting (with the hop it is on), connected,
   disconnected (with the reason), failed.
 - **TERM-6** Keepalive, detection of a dead connection, and reconnect on request. Nothing the
   user typed or ran is ever sent again automatically.
 - **TERM-7** Optional per-connection: environment variables, a command to start instead of the
-  shell, agent forwarding (off by default), X11 forwarding, terminal type.
+  shell, agent forwarding (off by default), X11 forwarding (off by default, to the person's
+  own X server, which the app can start for them), terminal type.
 - **TERM-8** Optional session log to a file, off by default, turned on for everything, for a
   folder or for one server, in a file named after the server, its host, the date and the
   time. It never holds what was typed at a password prompt.
@@ -134,8 +150,10 @@ into several of them, and move files between their machines and the servers.
 
 ### Workspace (WORK)
 - **WORK-1** Sessions open in tabs; tabs are reordered, renamed, duplicated and closed.
-  Closing a tab or window with live sessions asks first.
+  Closing a tab or window with live sessions asks first. As options, a tab closes by itself
+  when its session ends cleanly, and takes the title the remote side sets.
 - **WORK-2** A tab splits into panes, horizontally and vertically, each with its own session.
+  A pane can fill the tab and go back, and a tab's panes can be laid out as an even grid.
 - **WORK-3** Several windows. A tab or pane moves to another window, or to a new one, and its
   session keeps running without reconnecting.
 - **WORK-4** Multi-input: sessions join an input group; what is typed or pasted in one member
@@ -150,11 +168,18 @@ into several of them, and move files between their machines and the servers.
   a session like any other.
 - **WORK-9** Snippets: saved lines, the person's own or a team folder's, sent to a session, an
   input group or chosen sessions. A snippet can use the server's name, host, port, user and
-  tags, never a secret.
+  tags, never a secret. It can have a shortcut and a button above the terminal.
+- **WORK-10** Several servers open with one action (a selection, a folder, what the filter
+  shows), as tabs or as a grid of panes, optionally in one input group. An input group is
+  never on by itself when the app starts.
+- **WORK-11** A command runs on several servers without a terminal for each, and its results
+  are collected: per server, its state, exit status, output and error output. The person
+  confirms the command and the servers first, and nothing is run twice on its own.
 
 ### Files (FILE)
 - **FILE-1** A file explorer for any SSH connection, built in: SFTP over a channel of the
-  session's own connection, so opening it asks for nothing again.
+  session's own connection, so opening it asks for nothing again. It also opens on its own,
+  without a terminal.
 - **FILE-2** Browse, sort, create folders, rename, delete, change permissions, and show hidden
   files.
 - **FILE-3** Upload and download files and folders, by drag and drop (from and to the system's
@@ -165,10 +190,12 @@ into several of them, and move files between their machines and the servers.
   uploaded on each save, with a notice of every upload.
 - **FILE-6** Where a server has no SFTP subsystem, fall back to SCP with listings through the
   shell, saying what is not available in that mode.
-- **FILE-7** Optionally follow the terminal's directory, where the shell reports it.
+- **FILE-7** Optionally follow the terminal's directory, where the shell reports it. A path
+  selected in the terminal opens in the explorer, and a file selected there downloads.
 - **FILE-8** Optionally browse as another user through `sudo`, where the server allows it.
-- **FILE-9** Per server: SFTP or SCP can be forced instead of chosen by the app, and files can
-  go through another port than the shell's.
+- **FILE-9** Per server: SFTP or SCP can be forced instead of chosen by the app, files can go
+  through another port than the shell's, and the encoding of file names can be set for
+  servers whose names are not UTF-8.
 
 ### Containers and Kubernetes (CONT)
 - **CONT-1** For any SSH connection, a panel lists the host's containers (name, image,
@@ -222,7 +249,8 @@ into several of them, and move files between their machines and the servers.
 ### Teams (TEAM)
 - **TEAM-1** A team keeps its connections, folders, network profiles and host keys in a
   folder of a git repository. The app opens that folder; several can be open at once, each a
-  group in the tree, beside the personal connections.
+  group in the tree, beside the personal connections. A folder outside git, on a network
+  share, opens the same way, and a folder can be opened read-only.
 - **TEAM-2** Variables: a shared file names what differs per person (`${user.name}`, the path
   of a key) and each person gives their value once; it is kept in their own directory.
 - **TEAM-3** Named secrets: a shared file names a secret (the directory password, the
@@ -235,7 +263,8 @@ into several of them, and move files between their machines and the servers.
   passwords, no private keys.
 - **TEAM-6** Nothing from a team folder is used until the user trusts it. After that, an item
   that changed or is new (after a pull) is shown field by field, before and after, and must
-  be accepted before any of the user's secrets is read or any command run.
+  be accepted before any of the user's secrets is read or any command run. The app notices
+  the change while it is open, without a restart.
 - **TEAM-7** A reviewed list of host keys in the team folder verifies a newcomer's first
   connection; a different key still blocks.
 - **TEAM-8** A newcomer clones the repository, opens the folder, trusts it and is asked for
