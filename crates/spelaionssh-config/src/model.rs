@@ -351,7 +351,7 @@ pub fn parse_folder(file: &Path, text: &str) -> Result<FolderFile, FileProblem> 
 
 /// The `schema_version` is read first: a newer one is [`ProblemKind::NewerVersion`] whatever
 /// else the file holds, since a newer format may have fields this version does not know.
-fn check_version(file: &Path, text: &str) -> Result<(), FileProblem> {
+pub(crate) fn check_version(file: &Path, text: &str) -> Result<(), FileProblem> {
     #[derive(Deserialize)]
     struct Version {
         schema_version: Option<toml::Spanned<toml::Value>>,

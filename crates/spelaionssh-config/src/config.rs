@@ -8,6 +8,7 @@ use crate::inherit::{Field, InheritedServer, inherit};
 use crate::model::PasswordRef;
 use crate::model::{FolderFile, Protocol, ServerFile, parse_folder, parse_server};
 use crate::problem::FileProblem;
+use crate::profiles::{self, ProfileError, ProfileFile, TUNNELS_DIR, find_profiles};
 use crate::types::{TypeRefusal, TypesLayer, load_types, resolve_type};
 use crate::vars::{self, Piece, UserVariables, load_user_variables};
 use crate::{
@@ -31,6 +32,17 @@ pub struct Config {
     user: UserVariables,
     /// The personal `connection-types.toml`.
     types: TypesLayer,
+    /// Every network profile of every layer, sorted by layer and name.
+    profiles: Vec<ProfileEntry>,
+}
+
+/// A network profile of `tunnels/`, read or not.
+#[derive(Debug, Clone)]
+struct ProfileEntry {
+    layer: Option<FolderRoot>,
+    name: String,
+    file: PathBuf,
+    state: Result<ProfileFile, FileProblem>,
 }
 
 #[derive(Debug, Clone)]
@@ -127,17 +139,35 @@ impl Config {
             problems: Vec::new(),
             user: load_user_variables(personal),
             types: load_types(personal, false),
+            profiles: Vec::new(),
         };
         config.load_layer(None, &personal.join(SERVERS_DIR));
+        config.load_profiles(None, &personal.join(TUNNELS_DIR));
         for root in folders {
-            let servers = root.as_path().join(TEAM_DIR).join(SERVERS_DIR);
-            config.load_layer(Some(root.clone()), &servers);
+            let team = root.as_path().join(TEAM_DIR);
+            config.load_layer(Some(root.clone()), &team.join(SERVERS_DIR));
+            config.load_profiles(Some(root.clone()), &team.join(TUNNELS_DIR));
         }
+        config
+            .profiles
+            .sort_by(|a, b| (&a.layer, &a.name).cmp(&(&b.layer, &b.name)));
         config.servers.sort_by(|a, b| a.key.cmp(&b.key));
         config
             .folders
             .sort_by(|a, b| (&a.layer, &a.path).cmp(&(&b.layer, &b.path)));
         config
+    }
+
+    fn load_profiles(&mut self, layer: Option<FolderRoot>, tunnels: &Path) {
+        let (found, problems) = find_profiles(tunnels);
+        self.problems.extend(problems);
+        self.profiles
+            .extend(found.into_iter().map(|profile| ProfileEntry {
+                layer: layer.clone(),
+                name: profile.name,
+                file: profile.file,
+                state: profile.state,
+            }));
     }
 
     fn load_layer(&mut self, folder: Option<FolderRoot>, servers: &Path) {
@@ -255,8 +285,13 @@ impl Config {
             TypesLayer::Broken(problem) => Some(problem.clone()),
             TypesLayer::Absent | TypesLayer::Loaded(_) => None,
         };
+        let profiles = self
+            .profiles
+            .iter()
+            .filter_map(|entry| entry.state.as_ref().err().cloned());
         servers
             .chain(folders)
+            .chain(profiles)
             .chain(user)
             .chain(types)
             .chain(self.problems.iter().cloned())
@@ -368,16 +403,164 @@ impl Config {
             key: key.clone(),
             message: format!("{}: {}", entry.file.display(), problems.join("; ")),
         };
-        // Every variable first, all the missing ones together, before anything else of the
-        // server is read: no secret reference is given out before the values are complete.
-        let replaced = match replace_variables(&inherited, &self.user, environment) {
-            Ok(server) => server,
-            Err(Unreplaced::Missing(names)) => {
-                return Err(ResolveError::MissingVariables { names });
-            }
-            Err(Unreplaced::Invalid(problems)) => return Err(invalid(problems)),
+        // Every variable first, the server's and its profile's, all the missing ones together,
+        // before anything else is read: no secret reference is given out before the values are
+        // complete.
+        let mut replacer = Replacer {
+            user: &self.user,
+            environment,
+            missing: Vec::new(),
+            problems: Vec::new(),
         };
-        resolve_server(key, &inherited.with_server(replaced), &self.types).map_err(invalid)
+        let (replaced, incomplete) = replace_variables(&inherited, &mut replacer);
+        // The route: the profile the server's `tunnel` names, once that name is known.
+        let mut route = None;
+        if let Some(name) = replaced.tunnel.as_deref().map(str::trim)
+            && !name.is_empty()
+            && !incomplete.contains(&Field::Tunnel)
+        {
+            match self.find_profile(key.folder.as_ref(), name) {
+                Ok(found) => {
+                    let mut profile = found.profile.clone();
+                    let label = format!("network profile `{name}`");
+                    for (field, text) in profiles::texts_mut(&mut profile) {
+                        if let Some(value) =
+                            replacer.replace(&format!("{label}, {field}"), "", text)
+                        {
+                            *text = value;
+                        }
+                    }
+                    route = Some(profiles::route_of(&profile, &found.file, &found.base));
+                }
+                Err(message) => route = Some(Err(vec![message])),
+            }
+        }
+        if !replacer.missing.is_empty() {
+            return Err(ResolveError::MissingVariables {
+                names: replacer.missing,
+            });
+        }
+        if !replacer.problems.is_empty() {
+            return Err(invalid(replacer.problems));
+        }
+        resolve_server(key, &inherited.with_server(replaced), &self.types, route).map_err(invalid)
+    }
+
+    /// The network profile `name`, for a server of `layer` (ADR-017): a team's server looks in
+    /// its own folder's `tunnels/`, then the personal one; a personal server in the personal
+    /// one, else in the one open team folder that has it. Several is a refusal, never one
+    /// picked; and a team folder's profile is not used before the folder is trusted (SSH-39).
+    fn find_profile(
+        &self,
+        layer: Option<&FolderRoot>,
+        name: &str,
+    ) -> Result<FoundRoute<'_>, String> {
+        let entry = |layer: Option<&FolderRoot>| {
+            self.profiles
+                .iter()
+                .find(|entry| entry.layer.as_ref() == layer && entry.name == name)
+        };
+        let found = match layer {
+            Some(folder) => entry(Some(folder)).or_else(|| entry(None)),
+            None => match entry(None) {
+                Some(found) => Some(found),
+                None => {
+                    let teams: Vec<&ProfileEntry> = self
+                        .profiles
+                        .iter()
+                        .filter(|entry| entry.layer.is_some() && entry.name == name)
+                        .collect();
+                    match teams.as_slice() {
+                        [] => None,
+                        [only] => Some(*only),
+                        several => {
+                            let folders: Vec<String> = several
+                                .iter()
+                                .filter_map(|entry| entry.layer.as_ref())
+                                .map(ToString::to_string)
+                                .collect();
+                            return Err(format!(
+                                "`tunnel = \"{name}\"`: several open team folders have a network \
+                                 profile of that name ({}); it is refused rather than one picked: \
+                                 copy the one you mean to your personal folder",
+                                folders.join(", ")
+                            ));
+                        }
+                    }
+                }
+            },
+        };
+        let Some(found) = found else {
+            return Err(format!(
+                "`tunnel = \"{name}\"`: there is no network profile of that name in {}",
+                self.personal.join(TUNNELS_DIR).display()
+            ));
+        };
+        if let Some(folder) = &found.layer {
+            // SSH-39 trusts team folders; until then nothing of one is used.
+            return Err(format!(
+                "`tunnel = \"{name}\"`: the network profile is in the team folder {folder}, which \
+                 is not trusted yet"
+            ));
+        }
+        match &found.state {
+            Ok(profile) => Ok(FoundRoute {
+                profile,
+                file: found.file.clone(),
+                base: self.personal.clone(),
+            }),
+            Err(problem) => Err(format!(
+                "{problem}; that network profile is the server's route, which is not used until \
+                 the file loads"
+            )),
+        }
+    }
+
+    /// The servers whose route is the personal network profile `name`: every personal server
+    /// whose `tunnel` (with its folders' defaults) is `name`, and every team server that names
+    /// it and whose own folder has no profile of that name. A `tunnel` with a variable is not
+    /// known until it is replaced, and is not counted.
+    pub fn servers_naming_profile(&self, name: &str) -> Vec<ConnectionKey> {
+        self.servers
+            .iter()
+            .filter(|entry| {
+                let Ok(inherited) = self.inherited(&entry.key) else {
+                    return false;
+                };
+                if inherited.server().tunnel.as_deref().map(str::trim) != Some(name) {
+                    return false;
+                }
+                match &entry.key.folder {
+                    None => true,
+                    Some(folder) => !self.profiles.iter().any(|profile| {
+                        profile.layer.as_ref() == Some(folder) && profile.name == name
+                    }),
+                }
+            })
+            .map(|entry| entry.key.clone())
+            .collect()
+    }
+
+    /// Deletes the personal network profile `name`, unless a server names it: then it is
+    /// refused, naming them. Returns the file deleted.
+    pub fn delete_personal_profile(&self, name: &str) -> Result<PathBuf, ProfileError> {
+        let file = profiles::profile_path(&self.personal, name)?;
+        let servers = self.servers_naming_profile(name);
+        if !servers.is_empty() {
+            return Err(ProfileError::InUse {
+                name: name.to_owned(),
+                servers: servers.iter().map(ToString::to_string).collect(),
+            });
+        }
+        match std::fs::remove_file(&file) {
+            Ok(()) => Ok(file),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Err(ProfileError::NotFound {
+                    name: name.to_owned(),
+                })
+            }
+            Err(source) => Err(ProfileError::Io { file, source }),
+        }
     }
 
     /// The person's values for `${user.<name>}`, from the `[vars]` of `user.toml`: `None` when
@@ -489,36 +672,34 @@ fn texts_mut(server: &mut ServerFile) -> Vec<(Field, &mut String)> {
     texts
 }
 
-/// Why a server's variables were not replaced.
-enum Unreplaced {
-    /// `${user.…}` names with no value, in the order the fields name them: `user.<name>`.
-    Missing(Vec<String>),
-    /// A malformed variable, an environment variable that is not set, or a `user.toml` that
-    /// does not load.
-    Invalid(Vec<String>),
+/// A network profile found for a server, with what its route needs.
+struct FoundRoute<'a> {
+    profile: &'a ProfileFile,
+    file: PathBuf,
+    /// The folder its relative paths hang from.
+    base: PathBuf,
 }
 
-/// The inherited server with every variable of [`texts_mut`] replaced, once: a value is never
-/// read again as a variable. The missing `${user.…}` come first and together; only when there
-/// are none are the other problems given.
-fn replace_variables(
-    inherited: &InheritedServer,
-    user: &UserVariables,
-    environment: &dyn Fn(&str) -> Option<String>,
-) -> Result<ServerFile, Unreplaced> {
-    let mut server = inherited.server().clone();
-    let mut texts = texts_mut(&mut server);
-    let mut missing: Vec<String> = Vec::new();
-    let mut problems = Vec::new();
-    let mut replaced: Vec<Option<String>> = Vec::with_capacity(texts.len());
-    for (field, text) in &texts {
-        let from = from(inherited, field);
+/// Replaces the variables of one text value after another, gathering the missing `${user.…}`
+/// (in order, each once) and every other problem, so they are all given together.
+struct Replacer<'a> {
+    user: &'a UserVariables,
+    environment: &'a dyn Fn(&str) -> Option<String>,
+    /// `user.<name>`.
+    missing: Vec<String>,
+    problems: Vec<String>,
+}
+
+impl Replacer<'_> {
+    /// `text` with its variables replaced, once: a value is never read again as a variable.
+    /// `None` when one is missing or the text is malformed (said in `missing` or `problems`).
+    /// `label` names the field; `from` is appended to a problem (the folder file).
+    fn replace(&mut self, label: &str, from: &str, text: &str) -> Option<String> {
         let pieces = match vars::parse(text) {
             Ok(pieces) => pieces,
             Err(error) => {
-                problems.push(format!("`{field}`: {error}{from}"));
-                replaced.push(None);
-                continue;
+                self.problems.push(format!("`{label}`: {error}{from}"));
+                return None;
             }
         };
         let mut out = String::with_capacity(text.len());
@@ -526,51 +707,58 @@ fn replace_variables(
         for piece in pieces {
             match piece {
                 Piece::Text(text) => out.push_str(text),
-                Piece::User(name) => match user {
+                Piece::User(name) => match self.user {
                     UserVariables::Loaded(vars) => match vars.get(name) {
                         Some(value) => out.push_str(value),
                         None => {
                             complete = false;
                             let name = format!("user.{name}");
-                            if !missing.contains(&name) {
-                                missing.push(name);
+                            if !self.missing.contains(&name) {
+                                self.missing.push(name);
                             }
                         }
                     },
                     UserVariables::Broken(problem) => {
                         complete = false;
-                        problems.push(format!(
-                            "`{field}` names `${{user.{name}}}`{from}, and {problem}"
+                        self.problems.push(format!(
+                            "`{label}` names `${{user.{name}}}`{from}, and {problem}"
                         ));
                     }
                 },
-                Piece::Env(name) => match environment(name).filter(|value| !value.is_empty()) {
-                    Some(value) => out.push_str(&value),
-                    None => {
-                        complete = false;
-                        problems.push(format!(
-                            "`{field}` names `${{env:{name}}}`{from}, and the app's environment \
+                Piece::Env(name) => {
+                    match (self.environment)(name).filter(|value| !value.is_empty()) {
+                        Some(value) => out.push_str(&value),
+                        None => {
+                            complete = false;
+                            self.problems.push(format!(
+                            "`{label}` names `${{env:{name}}}`{from}, and the app's environment \
                              has no {name}"
                         ));
+                        }
                     }
-                },
+                }
             }
         }
-        replaced.push(complete.then_some(out));
+        complete.then_some(out)
     }
-    if !missing.is_empty() {
-        return Err(Unreplaced::Missing(missing));
-    }
-    if !problems.is_empty() {
-        return Err(Unreplaced::Invalid(problems));
-    }
-    for ((_, text), value) in texts.iter_mut().zip(replaced) {
-        if let Some(value) = value {
-            **text = value;
+}
+
+/// The inherited server with every variable of [`texts_mut`] that could be replaced replaced,
+/// and the fields that could not (their reason is in `replacer`).
+fn replace_variables(
+    inherited: &InheritedServer,
+    replacer: &mut Replacer<'_>,
+) -> (ServerFile, Vec<Field>) {
+    let mut server = inherited.server().clone();
+    let mut incomplete = Vec::new();
+    for (field, text) in texts_mut(&mut server) {
+        let from = from(inherited, &field);
+        match replacer.replace(&field.to_string(), &from, text) {
+            Some(value) => *text = value,
+            None => incomplete.push(field),
         }
     }
-    drop(texts);
-    Ok(server)
+    (server, incomplete)
 }
 
 /// A personal server with its folders' defaults applied and its variables replaced, or every
@@ -580,6 +768,7 @@ fn resolve_server(
     key: &ConnectionKey,
     inherited: &InheritedServer,
     types: &TypesLayer,
+    route: Option<Result<(ResolvedRoute, NetworkOptions), Vec<String>>>,
 ) -> Result<ResolvedConnection, Vec<String>> {
     let server = inherited.server();
     let mut problems = Problems {
@@ -588,17 +777,6 @@ fn resolve_server(
     };
     let protocol = server.protocol.unwrap_or_default();
 
-    // What is not read yet: refused, never ignored. `tunnel = ""` is no profile, whatever a
-    // folder above says.
-    if let Some(tunnel) = server.tunnel.as_deref().filter(|t| !t.is_empty()) {
-        problems.push(
-            Field::Tunnel,
-            format!(
-                "network profiles cannot be used yet (`tunnel = \"{tunnel}\"`); \
-                 `tunnel = \"\"` or no `tunnel` connects directly"
-            ),
-        );
-    }
     let environment = match server.env.as_deref() {
         None => None,
         Some(label) => match resolve_type(label, &[], types) {
@@ -647,9 +825,20 @@ fn resolve_server(
     };
 
     let terminal = terminal_options(server, &mut problems);
-    let network = network_options(server, &mut problems);
-    // Network profiles are SSH-33's: until then the route is always direct.
-    let route = ResolvedRoute::default();
+    // A server's own keep-alive and timeout apply when it has no network profile; with one,
+    // the profile's apply to every hop (ADR-017). `tunnel = ""` is no profile, whatever a
+    // folder above says.
+    let own_network = network_options(server, &mut problems);
+    let (route, network) = match route {
+        None => (ResolvedRoute::default(), own_network),
+        Some(Ok((route, network))) => (route, network),
+        Some(Err(route_problems)) => {
+            for problem in route_problems {
+                problems.push(Field::Tunnel, problem);
+            }
+            (ResolvedRoute::default(), own_network)
+        }
+    };
     let knock = port_knock(server, &route, &mut problems);
 
     let endpoint = match protocol {

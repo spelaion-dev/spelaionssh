@@ -165,7 +165,7 @@ fn fresh_document(server: &ServerFile) -> Result<DocumentMut, String> {
 
 /// Makes every table of `table` inline, except those named in `keep`, whose own tables are
 /// made inline; and every array of tables an inline array (`knock = [{ port = 7000 }]`).
-fn inline_below(table: &mut toml_edit::Table, keep: &[&str]) {
+pub(crate) fn inline_below(table: &mut toml_edit::Table, keep: &[&str]) {
     let keys: Vec<String> = table.iter().map(|(key, _)| key.to_owned()).collect();
     for key in keys {
         let Some(item) = table.get_mut(&key) else {
@@ -226,6 +226,16 @@ pub(crate) fn merge_tables(old: &mut dyn TableLike, new: &dyn TableLike, inline:
 }
 
 fn merge_item(old: &mut Item, new: &Item) {
+    // `[[hops]]` with as many tables as before: each merged with its own, keeping its comments.
+    if let (Some(old_tables), Some(new_tables)) =
+        (old.as_array_of_tables_mut(), new.as_array_of_tables())
+        && old_tables.len() == new_tables.len()
+    {
+        for (old_table, new_table) in old_tables.iter_mut().zip(new_tables.iter()) {
+            merge_tables(old_table, new_table, false);
+        }
+        return;
+    }
     if let (true, Some(new_table)) = (old.is_table_like(), new.as_table_like()) {
         let inline = old.is_inline_table();
         if let Some(old_table) = old.as_table_like_mut() {
