@@ -1,6 +1,7 @@
 # ADR-003: In-process SSH with `russh`, in a transport crate of our own
 
-- **Status:** Accepted, conditional on phase 0 (experiment 2)
+- **Status:** Accepted (phase 0's experiment 2 met its condition: see "Phase 0 evidence")
+- **Confirmed by the owner:** 2026-12-02
 - **Date:** 2026-12-01
 - **Decided by the owner:** 2026-12-01 (in process; the transport as a crate of this
   repository, started from SpelaionDB's)
