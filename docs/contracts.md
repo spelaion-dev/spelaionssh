@@ -94,15 +94,20 @@ Rules:
 
 In code: `spelaion_transport::{RouteSpec, HopSpec, ProxySpec, ProxyKind, AuthMethod,
 ConnectOptions, Target, Interaction, NonInteractive, HostInfo, SecretRequest,
-KeyPassphraseAnswer, Secret, RouteStage, ConnectionState, TransportError, ProxyFailure}`.
+KeyPassphraseAnswer, Secret, RouteStage, ConnectionState, TransportError, ProxyFailure,
+KnownHosts, connect, Connection, SessionChannel, ChannelEvent, ByteStream}`.
 They are SpelaionDB's, so the code SSH-107 brings from there fits them.
 
-To arrive (SSH-107, then SSH-14 and SSH-28):
+`connect` and `Connection` are there (SSH-14), with `SessionChannel` (a PTY, a shell, a
+command or a subsystem; its output as `ChannelEvent`s) and `KnownHosts`, which `connect` takes
+too: the files a route's host keys are checked against (the trusted team folders', the user's,
+the app's own), resolved by the core for each connection. `open_stream` is still to arrive.
 
 ```rust
 /// Opens the route and returns the connection to its last hop, authenticated.
 pub async fn connect(
     route: &RouteSpec,
+    known_hosts: &KnownHosts,
     interaction: Arc<dyn Interaction>,
     observer: impl Fn(RouteStage) + Send + Sync + 'static,
 ) -> Result<Connection, TransportError>;
@@ -111,6 +116,7 @@ pub async fn connect(
 /// with neither, a plain TCP connection.
 pub async fn open_stream(
     route: &RouteSpec,
+    known_hosts: &KnownHosts,
     target: &Target,
     interaction: Arc<dyn Interaction>,
     observer: impl Fn(RouteStage) + Send + Sync + 'static,
