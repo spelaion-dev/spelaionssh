@@ -97,6 +97,6 @@ come back.
 (`PerSourcePenalties`, `noauth`, 1 s each; past 15 s accrued it refuses that address for a
 while, and the client sees `Disconnected` during the handshake). Every refused or changed host
 key, and every banner check, is such a connection, and all of the host's tests share one
-source address. Keep each server under ten of them per run (`tests/connection.rs` puts its
-host-key bypass tests on `target-nosftp` for that), and do not rerun such tests back to back
-against the same containers until testing/docker exempts the test client (SSH-119).
+source address. testing/docker's servers turn it off (`PerSourcePenalties no`), so the tests
+can run back to back against the same containers; a server of the product's users keeps it,
+and `Disconnected` before authentication can be that.
