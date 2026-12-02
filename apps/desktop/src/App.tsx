@@ -144,6 +144,10 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             break;
           case "groupChanged":
             break;
+          // A password not saved in the keychain: the session goes on. Showing it to the
+          // person is the session tab's notices, not yet built.
+          case "secretNotSaved":
+            break;
           default: {
             const unknown: never = payload;
             return unknown;

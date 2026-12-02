@@ -174,7 +174,11 @@ async fn a_route_that_does_not_reach_its_first_hop_itself_cannot_knock() {
         ..Default::default()
     };
     for (what, route, expected) in [
-        ("through a proxy", through_proxy, "through a proxy"),
+        (
+            "through a proxy",
+            through_proxy,
+            "the knocks would open the port to everyone behind it",
+        ),
         ("a proxy alone", proxy_alone, "through a proxy"),
         ("a command", by_command, "external command"),
     ] {

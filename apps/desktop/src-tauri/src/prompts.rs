@@ -60,6 +60,9 @@ pub enum QuestionItem {
         hop: u32,
         user: String,
         host: String,
+        /// The window may offer to remember it in the system keychain; the answer is then
+        /// `secretToRemember`.
+        can_remember: bool,
     },
     ProxyPassword {
         user: String,
@@ -106,10 +109,16 @@ impl From<&Question> for QuestionItem {
                 key_file: key_file.display().to_string(),
                 retry: *retry,
             },
-            Question::Password { hop, user, host } => Self::Password {
+            Question::Password {
+                hop,
+                user,
+                host,
+                can_remember,
+            } => Self::Password {
                 hop: small(*hop),
                 user: user.clone(),
                 host: host.clone(),
+                can_remember: *can_remember,
             },
             Question::ProxyPassword { user, host } => Self::ProxyPassword {
                 user: user.clone(),
@@ -204,6 +213,11 @@ pub enum AnswerItem {
     Secret {
         secret: SecretText,
     },
+    /// A password to remember in the system keychain once the server accepts it: only for a
+    /// question that offers it (`canRemember`).
+    SecretToRemember {
+        secret: SecretText,
+    },
 }
 
 impl From<AnswerItem> for Answer {
@@ -212,6 +226,7 @@ impl From<AnswerItem> for Answer {
             AnswerItem::Cancel => Answer::Cancel,
             AnswerItem::Accept => Answer::Accept,
             AnswerItem::Secret { secret } => Answer::Secret(secret.0),
+            AnswerItem::SecretToRemember { secret } => Answer::SecretToRemember(secret.0),
         }
     }
 }

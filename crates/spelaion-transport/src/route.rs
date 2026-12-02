@@ -96,6 +96,19 @@ impl Interaction for Timed {
         let _open = self.asking.open();
         self.inner.confirm_another_connection(request).await
     }
+
+    async fn ask_password(&self, request: &SecretRequest) -> Option<crate::PasswordAnswer> {
+        let _open = self.asking.open();
+        self.inner.ask_password(request).await
+    }
+
+    fn password_kept(&self, hop: usize) -> bool {
+        self.inner.password_kept(hop)
+    }
+
+    async fn remember_password(&self, hop: usize, password: &Secret) {
+        self.inner.remember_password(hop, password).await;
+    }
 }
 
 /// Runs `work` with at most `limit` of the time no person is being asked anything; `None` if
@@ -393,7 +406,8 @@ enum Shape {
 async fn knock_first_hop(spec: &RouteSpec, sequence: &KnockSequence) -> Result<(), TransportError> {
     if spec.proxy.is_some() {
         return Err(TransportError::Other(
-            "ports cannot be knocked through a proxy: the knocks would open the port to              everyone behind it"
+            "ports cannot be knocked through a proxy: the knocks would open the port to \
+             everyone behind it"
                 .into(),
         ));
     }

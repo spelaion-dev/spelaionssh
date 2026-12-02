@@ -13,9 +13,9 @@ use std::time::Duration;
 
 use spelaion_transport::{
     ByteStream, ChannelEvent, Connection, ConnectionState, Interaction, KnownHosts, RouteSpec,
-    RouteStage, Secret, SessionChannel, Target, TransportError,
+    RouteStage, SessionChannel, Target, TransportError,
 };
-use spelaionssh_config::{ResolvedConnection, ResolvedEndpoint, SecretRef};
+use spelaionssh_config::{ResolvedConnection, ResolvedEndpoint};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::mpsc;
 
@@ -23,8 +23,9 @@ use crate::charset::Charset;
 use crate::core::CoreRef;
 use crate::event::CoreEvent;
 use crate::output::RecentOutput;
-use crate::route::{self, Plan, RouteSecrets};
+use crate::route::{self, Plan};
 use crate::screen::ScreenCopy;
+use crate::secrets::{Keychain, KeychainInteraction, read_secrets};
 use crate::session::{
     ConnectStage, DisconnectReason, Failure, FailureKind, SessionId, SessionState, StoredKey,
     TerminalSize, ViewId,
@@ -72,6 +73,7 @@ pub(crate) struct Start {
     pub(crate) session: SessionId,
     pub(crate) connection: ResolvedConnection,
     pub(crate) known_hosts: KnownHosts,
+    pub(crate) keychain: Arc<dyn Keychain>,
     pub(crate) interaction: Arc<dyn Interaction>,
     pub(crate) size: TerminalSize,
     pub(crate) recent_output_bytes: usize,
@@ -107,6 +109,7 @@ pub(crate) async fn run(start: Start) {
         session,
         connection,
         known_hosts,
+        keychain,
         interaction,
         size,
         recent_output_bytes,
@@ -123,7 +126,10 @@ pub(crate) async fn run(start: Start) {
         views: Views::default(),
         size,
     };
-    if let Some(stopped) = actor.live(&connection, &known_hosts, interaction).await {
+    if let Some(stopped) = actor
+        .live(&connection, &known_hosts, keychain, interaction)
+        .await
+    {
         actor.set_state(stopped);
         actor.wait_for_the_person().await;
     }
@@ -152,18 +158,46 @@ impl Actor {
         &mut self,
         connection: &ResolvedConnection,
         known_hosts: &KnownHosts,
+        keychain: Arc<dyn Keychain>,
         interaction: Arc<dyn Interaction>,
     ) -> Option<SessionState> {
-        match self.plan(connection) {
-            Ok(Plan::Connection { route }) => {
-                self.live_ssh(route, connection, known_hosts, interaction)
+        let (plan, remember_in) = match self.plan(connection, keychain.as_ref()) {
+            Ok(planned) => planned,
+            Err(failure) => return Some(SessionState::Failed { failure }),
+        };
+        // A password typed for a hop whose reference is the keychain is remembered there, once
+        // the server accepted it.
+        let remembering = Arc::new(KeychainInteraction::new(interaction, keychain, remember_in));
+        let interaction: Arc<dyn Interaction> = remembering.clone();
+        match plan {
+            Plan::Connection { route } => {
+                self.live_ssh(route, connection, known_hosts, interaction, &remembering)
                     .await
             }
-            Ok(Plan::Stream { route, target }) => {
-                self.live_telnet(route, target, connection, known_hosts, interaction)
-                    .await
+            Plan::Stream { route, target } => {
+                self.live_telnet(
+                    route,
+                    target,
+                    connection,
+                    known_hosts,
+                    interaction,
+                    &remembering,
+                )
+                .await
             }
-            Err(failure) => Some(SessionState::Failed { failure }),
+        }
+    }
+
+    /// Tells the window of every password the person asked to remember that the keychain did
+    /// not keep. The session goes on.
+    fn report_not_saved(&self, remembering: &KeychainInteraction) {
+        for failure in remembering.failures() {
+            if let Some(core) = self.core.upgrade() {
+                core.changed(CoreEvent::SecretNotSaved {
+                    session: self.session,
+                    message: failure.to_string(),
+                });
+            }
         }
     }
 
@@ -174,6 +208,7 @@ impl Actor {
         connection: &ResolvedConnection,
         known_hosts: &KnownHosts,
         interaction: Arc<dyn Interaction>,
+        remembering: &KeychainInteraction,
     ) -> Option<SessionState> {
         let total = hops(connection);
         let (stages_sender, mut stages) = mpsc::unbounded_channel();
@@ -186,6 +221,7 @@ impl Actor {
             .await?;
         // The route's secrets go with it, now that it is up or failed.
         drop(route);
+        self.report_not_saved(remembering);
         let connected = match connected {
             Ok(connected) => connected,
             Err(error) => return Some(self.failed(&error)),
@@ -232,6 +268,7 @@ impl Actor {
         connection: &ResolvedConnection,
         known_hosts: &KnownHosts,
         interaction: Arc<dyn Interaction>,
+        remembering: &KeychainInteraction,
     ) -> Option<SessionState> {
         let charset = match Charset::for_label(&connection.terminal.encoding) {
             Ok(charset) => charset,
@@ -257,6 +294,7 @@ impl Actor {
             .await?;
         // The route's secrets go with it, now that it is up or failed.
         drop(route);
+        self.report_not_saved(remembering);
         let stream = match opened {
             Ok(stream) => stream,
             Err(error) => return Some(self.failed(&error)),
@@ -282,14 +320,20 @@ impl Actor {
 
     /// The route for the transport, with its secrets read: a connection to an SSH server, or
     /// a stream to a Telnet device.
-    fn plan(&self, connection: &ResolvedConnection) -> Result<Plan, Failure> {
+    /// The route for the transport, with its secrets read (`secrets::read_secrets`), and for
+    /// each hop the keychain entry a password asked for it is remembered in.
+    fn plan(
+        &self,
+        connection: &ResolvedConnection,
+        keychain: &dyn Keychain,
+    ) -> Result<(Plan, Vec<Option<String>>), Failure> {
         let stage = self.stage();
-        let secrets = read_secrets(connection).map_err(|message| Failure {
+        let read = read_secrets(connection, keychain).map_err(|error| Failure {
             stage,
             kind: FailureKind::Other,
-            message,
+            message: error.to_string(),
         })?;
-        Ok(route::plan(connection, secrets))
+        Ok((route::plan(connection, read.secrets), read.remember_in))
     }
 
     /// Waits for `work` while still answering the core: views attach, acknowledge and resize
@@ -697,57 +741,5 @@ async fn why_it_ended(connection: &Connection, exit_status: Option<u32>) -> Disc
     match state {
         ConnectionState::Down { reason } => DisconnectReason::Lost { message: reason },
         ConnectionState::Up | ConnectionState::Closed => DisconnectReason::Ended { exit_status },
-    }
-}
-
-/// The secrets of a connection's route, read from the configuration's references. A password
-/// to be asked is left out: the transport asks for it through the session's interaction.
-fn read_secrets(connection: &ResolvedConnection) -> Result<RouteSecrets, String> {
-    let proxy = match &connection.route.proxy {
-        Some(proxy) => read(proxy.password.as_ref(), || format!("proxy {}", proxy.host))?,
-        None => None,
-    };
-    let mut hops = Vec::with_capacity(connection.route.hops.len());
-    for (index, hop) in connection.route.hops.iter().enumerate() {
-        hops.push(read(hop.password.as_ref(), || {
-            format!("hop {} ({})", index + 1, hop.host)
-        })?);
-    }
-    let server = match &connection.endpoint {
-        ResolvedEndpoint::Ssh { server } => read(server.password.as_ref(), || {
-            format!("hop {} ({})", connection.route.hops.len() + 1, server.host)
-        })?,
-        ResolvedEndpoint::Telnet { .. } => None,
-    };
-    Ok(RouteSecrets {
-        proxy,
-        hops,
-        server,
-    })
-}
-
-/// One secret's value. `whose` names, in the person's terms, what it is the password of.
-fn read(
-    reference: Option<&SecretRef>,
-    whose: impl Fn() -> String,
-) -> Result<Option<Secret>, String> {
-    let not_yet = |place: &str| {
-        Err(format!(
-            "{}: reading a password from {place} is not available yet in this version",
-            whose()
-        ))
-    };
-    match reference {
-        None | Some(SecretRef::Prompt) => Ok(None),
-        Some(SecretRef::Env { variable }) => match std::env::var(variable) {
-            Ok(value) => Ok(Some(Secret::new(value))),
-            Err(_) => Err(format!(
-                "{}: the environment variable {variable} holds no password",
-                whose()
-            )),
-        },
-        Some(SecretRef::Keychain { .. }) => not_yet("the system keychain"),
-        Some(SecretRef::OnePassword { .. }) => not_yet("1Password"),
-        Some(SecretRef::Command { .. }) => not_yet("a command"),
     }
 }

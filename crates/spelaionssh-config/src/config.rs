@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::folder::{self, SERVERS_DIR, TEAM_DIR};
 use crate::inherit::{Field, InheritedServer, inherit};
+use crate::model::PasswordRef;
 use crate::model::{FolderFile, Protocol, ServerFile, parse_folder, parse_server};
 use crate::problem::FileProblem;
 use crate::types::{TypeRefusal, TypesLayer, load_types, resolve_type};
@@ -12,7 +13,7 @@ use crate::vars::{self, Piece, UserVariables, load_user_variables};
 use crate::{
     AgentAccess, AuthMethod, ConnectionId, ConnectionKey, FolderRoot, Knock, KnockProtocol,
     NetworkOptions, PortKnock, ResolveError, ResolvedConnection, ResolvedEndpoint, ResolvedHop,
-    ResolvedRoute, SessionOptions, TerminalOptions,
+    ResolvedRoute, SecretRef, SessionOptions, TerminalOptions, server_password_entry,
 };
 
 /// The personal folder and the open team folders, loaded. A file that does not load is a
@@ -620,7 +621,8 @@ fn resolve_server(
                 problems.push(
                     Field::Env,
                     format!(
-                        "`env = \"{label}\"` needs the environment types, and {problem}; a                          server with a type waits until the file loads"
+                        "`env = \"{label}\"` needs the environment types, and {problem}; a \
+                         server with a type waits until the file loads"
                     ),
                 );
                 None
@@ -651,7 +653,7 @@ fn resolve_server(
     let knock = port_knock(server, &route, &mut problems);
 
     let endpoint = match protocol {
-        Protocol::Ssh => ssh_endpoint(server, host, port, &mut problems),
+        Protocol::Ssh => ssh_endpoint(key, server, host, port, &mut problems),
         Protocol::Telnet => {
             // Only the server's own file can say these here: a folder's SSH-only defaults do
             // not reach a Telnet server.
@@ -729,6 +731,7 @@ fn resolve_server(
 }
 
 fn ssh_endpoint(
+    key: &ConnectionKey,
     server: &ServerFile,
     host: &str,
     port: u16,
@@ -762,13 +765,10 @@ fn ssh_endpoint(
                 None
             }
         });
-    if server.password.is_some() {
-        // Its reference is read with the keychain's items (SSH-34, SSH-83).
-        problems.push(
-            Field::Password,
-            "password references cannot be used yet (`password`)",
-        );
-    }
+    let password = server
+        .password
+        .as_ref()
+        .and_then(|reference| password_reference(key, reference, problems));
     ResolvedEndpoint::Ssh {
         server: ResolvedHop {
             host: host.to_owned(),
@@ -776,9 +776,40 @@ fn ssh_endpoint(
             user,
             auth,
             identity_file,
-            password: None,
+            password,
             command: None,
         },
+    }
+}
+
+/// Where a server's own password is (ADR-017). `keychain` is the server's own entry of the
+/// system's keychain; the other references (`keychain:<name>`, `prompt`, `env:`, `op://`,
+/// `cmd:`) arrive with SSH-83, and are refused until then. The message never repeats what is
+/// written: a password typed there by mistake would be shown.
+fn password_reference(
+    key: &ConnectionKey,
+    reference: &PasswordRef,
+    problems: &mut Problems<'_>,
+) -> Option<SecretRef> {
+    if reference.secret.trim() != "keychain" {
+        problems.push(
+            Field::Password,
+            "this kind of password reference cannot be used yet: only \
+             `password = { secret = \"keychain\" }` can",
+        );
+        return None;
+    }
+    match server_password_entry(key) {
+        Some(entry) => Some(SecretRef::Keychain { entry }),
+        None => {
+            // A team folder's entries carry its path (SSH-83); its servers are not resolved
+            // before it is trusted anyway.
+            problems.push(
+                Field::Password,
+                "a team folder's keychain entries cannot be used yet",
+            );
+            None
+        }
     }
 }
 
@@ -854,7 +885,8 @@ fn port_knock(
     if route.proxy.is_some() {
         problems.push(
             Field::Knock,
-            "`knock` cannot be used with a network profile that starts with a proxy: knocking              through it would open the port to everyone behind the proxy",
+            "`knock` cannot be used with a network profile that starts with a proxy: knocking \
+             through it would open the port to everyone behind the proxy",
         );
     }
     if route.hops.first().is_some_and(|hop| hop.command.is_some()) {
@@ -945,7 +977,12 @@ mod tests {
             hops: vec![hop],
         };
         for (route, expected) in [
-            (&through_proxy, Some("starts with a proxy")),
+            (
+                &through_proxy,
+                Some(
+                    "starts with a proxy: knocking through it would open the port to everyone behind the proxy",
+                ),
+            ),
             (&by_command, Some("external command")),
             (&direct, None),
         ] {

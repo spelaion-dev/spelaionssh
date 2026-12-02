@@ -352,7 +352,7 @@ async fn a_wrong_password_is_refused_and_never_shown() {
     assert!(
         matches!(
             person.asked().as_slice(),
-            [SecretRequest::Password { hop: 0, user, host }]
+            [SecretRequest::Password { hop: 0, user, host, can_remember: false }]
                 if user == env::SSH_USER && *host == target.host
         ),
         "{:?}",
@@ -440,4 +440,123 @@ async fn a_refused_key_is_named_in_the_error() {
             if message.starts_with(&format!("reading {}", missing.display()))),
         "{error:?}"
     );
+}
+
+/// Answers a password question with `password`, asking to remember it, and records what it was
+/// asked and what it was told to remember.
+struct Remembering {
+    password: &'static str,
+    kept: bool,
+    asked: Mutex<Vec<SecretRequest>>,
+    remembered: Mutex<Vec<(usize, String)>>,
+}
+
+impl Remembering {
+    fn new(password: &'static str, kept: bool) -> Arc<Self> {
+        Arc::new(Self {
+            password,
+            kept,
+            asked: Mutex::new(Vec::new()),
+            remembered: Mutex::new(Vec::new()),
+        })
+    }
+}
+
+#[async_trait]
+impl Interaction for Remembering {
+    async fn confirm_unknown_host(&self, host: &HostInfo) -> bool {
+        panic!("the target's key is pinned: {host:?}");
+    }
+
+    async fn ask_secret(&self, request: &SecretRequest) -> Option<Secret> {
+        panic!("a password is asked through ask_password: {request:?}");
+    }
+
+    async fn ask_password(
+        &self,
+        request: &SecretRequest,
+    ) -> Option<spelaion_transport::PasswordAnswer> {
+        self.asked.lock().unwrap().push(request.clone());
+        Some(spelaion_transport::PasswordAnswer {
+            password: Secret::new(self.password),
+            remember: true,
+        })
+    }
+
+    fn password_kept(&self, _hop: usize) -> bool {
+        self.kept
+    }
+
+    async fn remember_password(&self, hop: usize, password: &Secret) {
+        self.remembered
+            .lock()
+            .unwrap()
+            .push((hop, password.expose().to_owned()));
+    }
+}
+
+/// A password asked for is remembered only when the interaction keeps that hop's password,
+/// the person asked to, and the server accepted it: a wrong one is never kept.
+#[tokio::test]
+async fn an_asked_password_is_remembered_only_once_accepted() {
+    let Some(target) = Target::new("remember") else {
+        return;
+    };
+    let route = target.with_password(None);
+
+    let right = Remembering::new(env::SSH_PASSWORD, true);
+    target
+        .open(&route, right.clone())
+        .await
+        .expect("the asked password logs in")
+        .close()
+        .await;
+    assert!(matches!(
+        right.asked.lock().unwrap().as_slice(),
+        [SecretRequest::Password {
+            hop: 0,
+            can_remember: true,
+            ..
+        }]
+    ));
+    assert_eq!(
+        right.remembered.lock().unwrap().as_slice(),
+        [(0, env::SSH_PASSWORD.to_owned())]
+    );
+
+    let wrong = Remembering::new("not-the-password", true);
+    let error = target.open(&route, wrong.clone()).await.unwrap_err();
+    assert!(matches!(error, TransportError::Auth { .. }), "{error:?}");
+    assert!(wrong.remembered.lock().unwrap().is_empty());
+
+    // An interaction that does not keep it is not offered to, nor told to remember.
+    let not_kept = Remembering::new(env::SSH_PASSWORD, false);
+    target
+        .open(&route, not_kept.clone())
+        .await
+        .expect("the asked password logs in")
+        .close()
+        .await;
+    assert!(matches!(
+        not_kept.asked.lock().unwrap().as_slice(),
+        [SecretRequest::Password {
+            can_remember: false,
+            ..
+        }]
+    ));
+    assert!(not_kept.remembered.lock().unwrap().is_empty());
+
+    // A stored password is never remembered again.
+    let stored = Remembering::new("unused", true);
+    target
+        .open(
+            &target.with_password(Some(env::SSH_PASSWORD)),
+            stored.clone(),
+        )
+        .await
+        .expect("the stored password logs in")
+        .close()
+        .await;
+    assert!(stored.asked.lock().unwrap().is_empty());
+    assert!(stored.remembered.lock().unwrap().is_empty());
 }

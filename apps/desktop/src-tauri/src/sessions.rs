@@ -289,6 +289,12 @@ pub enum SessionEvent {
         group: u32,
         members: Vec<SessionIdItem>,
     },
+    /// A password the person asked to remember was not saved in the system keychain;
+    /// `message` says why, never the password. The session goes on.
+    SecretNotSaved {
+        session: SessionIdItem,
+        message: String,
+    },
 }
 
 impl From<CoreEvent> for SessionEvent {
@@ -319,6 +325,10 @@ impl From<CoreEvent> for SessionEvent {
             CoreEvent::GroupChanged { group, members } => Self::GroupChanged {
                 group: u32::try_from(group.0).unwrap_or(u32::MAX),
                 members: members.into_iter().map(|m| SessionIdItem(m.0)).collect(),
+            },
+            CoreEvent::SecretNotSaved { session, message } => Self::SecretNotSaved {
+                session: SessionIdItem(session.0),
+                message,
             },
         }
     }

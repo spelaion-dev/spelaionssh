@@ -90,7 +90,12 @@ export const events = {
  */
 export type AnswerItem = { kind: "cancel" } | 
 /**  Trust the unknown server's key, or open the second connection. */
-{ kind: "accept" } | { kind: "secret"; secret: SecretText };
+{ kind: "accept" } | { kind: "secret"; secret: SecretText } | 
+/**
+ *  A password to remember in the system keychain once the server accepts it: only for a
+ *  question that offers it (`canRemember`).
+ */
+{ kind: "secretToRemember"; secret: SecretText };
 
 /**  A way to authenticate, as a server's file writes it. */
 export type AuthMethodItem = "agent" | "key" | "password" | "keyboardInteractive";
@@ -350,7 +355,12 @@ export type QuestionItem =
  *  A server whose key no `known_hosts` holds: accepting it stores the key in the app's own
  *  file.
  */
-{ kind: "unknownHost"; hop: number; host: string; port: number; algorithm: string; fingerprint: string } | { kind: "keyPassphrase"; hop: number; keyFile: string; retry: boolean } | { kind: "password"; hop: number; user: string; host: string } | { kind: "proxyPassword"; user: string; host: string } | 
+{ kind: "unknownHost"; hop: number; host: string; port: number; algorithm: string; fingerprint: string } | { kind: "keyPassphrase"; hop: number; keyFile: string; retry: boolean } | { kind: "password"; hop: number; user: string; host: string; 
+/**
+ *  The window may offer to remember it in the system keychain; the answer is then
+ *  `secretToRemember`.
+ */
+canRemember: boolean } | { kind: "proxyPassword"; user: string; host: string } | 
 /**  A keyboard-interactive question; `echo` says whether what is typed may be shown. */
 { kind: "challenge"; hop: number; host: string; instructions: string; prompt: string; echo: boolean } | { kind: "anotherConnection"; host: string; port: number; user: string; limit: number };
 
@@ -370,12 +380,22 @@ export type SessionEvent = SessionEvent_Serialize | SessionEvent_Deserialize;
 /**  What the core announced, told to every window. */
 export type SessionEvent_Deserialize = { event: "opened"; session: SessionItem_Deserialize } | { event: "changed"; session: SessionIdItem; state: SessionStateItem_Deserialize } | { event: "removed"; session: SessionIdItem } | 
 /**  Input groups arrive with SSH-42; their changes are passed on as they are. */
-{ event: "groupChanged"; group: number; members: SessionIdItem[] };
+{ event: "groupChanged"; group: number; members: SessionIdItem[] } | 
+/**
+ *  A password the person asked to remember was not saved in the system keychain;
+ *  `message` says why, never the password. The session goes on.
+ */
+{ event: "secretNotSaved"; session: SessionIdItem; message: string };
 
 /**  What the core announced, told to every window. */
 export type SessionEvent_Serialize = { event: "opened"; session: SessionItem_Serialize } | { event: "changed"; session: SessionIdItem; state: SessionStateItem_Serialize } | { event: "removed"; session: SessionIdItem } | 
 /**  Input groups arrive with SSH-42; their changes are passed on as they are. */
-{ event: "groupChanged"; group: number; members: SessionIdItem[] };
+{ event: "groupChanged"; group: number; members: SessionIdItem[] } | 
+/**
+ *  A password the person asked to remember was not saved in the system keychain;
+ *  `message` says why, never the password. The session goes on.
+ */
+{ event: "secretNotSaved"; session: SessionIdItem; message: string };
 
 /**  A session's id on the page. Exact up to 2^53, far past any run of the app. */
 export type SessionIdItem = number;

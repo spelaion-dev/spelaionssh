@@ -29,6 +29,7 @@ mod output;
 pub mod prompt;
 pub mod route;
 mod screen;
+pub mod secrets;
 pub mod session;
 mod telnet;
 pub mod view;

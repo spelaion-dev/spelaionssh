@@ -244,6 +244,20 @@ impl AgentAccess {
     }
 }
 
+/// The keychain service of every entry: the brand's, shared with SpelaionDB (ADR-017).
+pub const KEYCHAIN_SERVICE: &str = "Spelaion";
+
+/// The name of a server's own entry in the keychain ([`KEYCHAIN_SERVICE`]), for
+/// `password = { secret = "keychain" }`: `ssh~/<id>/password` for a personal server, apart from
+/// any SpelaionDB connection's. A team folder's (`ssh-repo:<folder>/<id>/password`) is SSH-83's:
+/// `None` until then.
+pub fn server_password_entry(key: &ConnectionKey) -> Option<String> {
+    match &key.folder {
+        None => Some(format!("ssh~/{}/password", key.id)),
+        Some(_) => None,
+    }
+}
+
 /// Where a secret's value is, never the value (ADR-008).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SecretRef {

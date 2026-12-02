@@ -330,7 +330,10 @@ fn a_variable_never_chooses_what_a_secret_reference_names() {
                 .resolve_with(&personal(id), &no_environment)
                 .unwrap_err(),
         );
-        assert!(message.contains("password references"), "{id}: {message}");
+        assert!(
+            message.contains("this kind of password reference cannot be used yet"),
+            "{id}: {message}"
+        );
         assert!(!message.contains("cmd:app"), "{id}: {message}");
     }
 }

@@ -431,7 +431,9 @@ fn announced(events: &[CoreEvent], session: SessionId) -> Vec<SessionState> {
             | CoreEvent::SessionChanged { session: id, state } => {
                 (*id == session).then(|| state.clone())
             }
-            CoreEvent::SessionRemoved { .. } | CoreEvent::GroupChanged { .. } => None,
+            CoreEvent::SessionRemoved { .. }
+            | CoreEvent::GroupChanged { .. }
+            | CoreEvent::SecretNotSaved { .. } => None,
         })
         .collect()
 }
