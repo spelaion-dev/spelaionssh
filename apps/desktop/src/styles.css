@@ -137,6 +137,8 @@
   --settings-dialog-h: 600px;
   --settings-nav-w: 180px;
   --settings-max-w: 640px;
+  /* The paste question's view of the lines. */
+  --paste-preview-h: 240px;
   --settings-field-w: 360px;
   --settings-number-w: 160px;
   /* Stacking order, lowest first. */
@@ -625,6 +627,25 @@ button {
   color: var(--warning-fg);
   background: var(--warning-soft);
   line-height: var(--leading-prose);
+}
+/* In the paste question, under its sentence. */
+.paste-warning {
+  margin-top: var(--space-md);
+}
+/* The lines a paste would send, as they are. */
+.paste-preview {
+  max-height: var(--paste-preview-h);
+  margin: var(--space-lg) 0 0;
+  padding: var(--space-md) var(--space-lg);
+  overflow: auto;
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+  color: var(--terminal-fg);
+  background: var(--terminal-bg);
+  font-family: var(--font-code);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  white-space: pre;
 }
 .dialog-actions {
   display: flex;

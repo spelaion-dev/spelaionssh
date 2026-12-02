@@ -273,5 +273,21 @@
     "confirmOne": "Close session",
     "confirmMany": "Close sessions"
   },
-  "appName": "SpelaionSSH"
+  "appName": "SpelaionSSH",
+  "terminalMenu": {
+    "label": "Terminal of {{name}}",
+    "copy": "Copy",
+    "paste": "Paste",
+    "selectAll": "Select all",
+    "search": "Search…",
+    "clear": "Clear"
+  },
+  "pasteQuestion": {
+    "title": "Paste {{count}} lines?",
+    "body": "They are sent to {{name}} as they are, and a shell may run each one as it arrives.",
+    "guarded": "{{name}} is a {{type}} server: check every line before it runs there.",
+    "preview": "The lines to paste",
+    "more": "And {{count}} more lines.",
+    "confirm": "Paste {{count}} lines"
+  }
 }

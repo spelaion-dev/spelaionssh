@@ -30,6 +30,9 @@ the settings choose; the session's state written in the tab and in the status li
 terminal; the two options (a clean exit closes the tab; a server's title names it, made a short
 plain label); the window's title from the settings' pattern, set by `set_window_title` from the
 server's own configuration. Reconnecting from a tab is SSH-37's, the smoke test SSH-26's.
+Copy and paste (SSH-24): each system's keys, the terminal's menu, the mouse's buttons and
+select-to-copy as the settings say, and a paste of several lines that waits for the person,
+saying so on a guarded environment.
 
 ## Where things are
 - `src-tauri/`: the Tauri crate (`spelaionssh-desktop`). `lib.rs` builds the app and its
@@ -78,6 +81,15 @@ server's own configuration. Reconnecting from a tab is SSH-37's, the smoke test 
   (`scripts/terminal.test.mjs`): batches parsed, handed to xterm.js 32 KiB per task, and only
   what it has drawn acknowledged, one acknowledgement in flight at a time. `src/sessionState.ts`
   is a state's text.
+- `src/paste.ts`: copy and paste without a window, tested (`scripts/paste.test.mjs`): which keys
+  copy on each system, when a paste asks first, and what the question shows. Every paste goes
+  through `TerminalController.paste`, which asks for several lines; the page's paste listener
+  sits in the capture phase, ahead of xterm.js's own. The main window is built in `lib.rs`
+  (`"create": false` in `tauri.conf.json`) with `enable_clipboard_access`, so reading the
+  clipboard for the menu's Paste and the mouse does not make WebView2 ask for permission. A
+  terminal's listeners on its element hang on one `AbortController`, aborted when it is
+  disposed: React's development double mount otherwise left a second listener that swallowed
+  every paste.
 - `src/tabs.ts`: the tabs' logic, tested (`scripts/tabs.test.mjs`): labels, a server's title made
   safe (`remoteLabel`: no control characters, 60 characters at most), the window's title,
   moves, and when closing asks first.

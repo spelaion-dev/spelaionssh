@@ -273,5 +273,21 @@
     "confirmOne": "Cerrar la sesión",
     "confirmMany": "Cerrar las sesiones"
   },
-  "appName": "SpelaionSSH"
+  "appName": "SpelaionSSH",
+  "terminalMenu": {
+    "label": "Terminal de {{name}}",
+    "copy": "Copiar",
+    "paste": "Pegar",
+    "selectAll": "Seleccionar todo",
+    "search": "Buscar…",
+    "clear": "Limpiar"
+  },
+  "pasteQuestion": {
+    "title": "¿Pegar {{count}} líneas?",
+    "body": "Se envían a {{name}} tal cual, y una shell puede ejecutar cada una según llega.",
+    "guarded": "{{name}} es un servidor de {{type}}: revisa cada línea antes de que se ejecute allí.",
+    "preview": "Las líneas que pegar",
+    "more": "Y {{count}} líneas más.",
+    "confirm": "Pegar {{count}} líneas"
+  }
 }

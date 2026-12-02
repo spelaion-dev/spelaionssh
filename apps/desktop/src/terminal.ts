@@ -15,11 +15,13 @@ import "@xterm/xterm/css/xterm.css";
 import type { SessionStateItem } from "./bindings";
 import { commands } from "./bindings";
 import type { Settings } from "./settings";
+import { asksBeforePasting, copiesOnKey, platformOf } from "./paste";
 import { Feed, messageChannelTasks } from "./terminalFeed";
 import { attachView, terminalInput } from "./terminalIpc";
 
 const nextTask = messageChannelTasks();
 const encoder = new TextEncoder();
+const platform = platformOf(navigator.userAgent);
 
 /** The terminal's look from the theme's tokens (`--terminal-*` in `styles.css`). */
 function themeFromTokens(): ITheme {
@@ -46,6 +48,10 @@ export type TerminalEvents = {
   readonly onGone: () => void;
   /** The program set the terminal's title (OSC 0 or 2): text from the server, as it came. */
   readonly onTitle: (title: string) => void;
+  /** A paste of several lines waits for the person: `paste` sends it, else nothing is sent. */
+  readonly onPasteQuestion: (text: string, paste: () => void) => void;
+  /** The right button, set to open the terminal's menu, was pressed here. */
+  readonly onMenu: (x: number, y: number) => void;
 };
 
 export class TerminalController {
@@ -56,9 +62,13 @@ export class TerminalController {
   private view: number | null = null;
   private visible = false;
   private renderer: Settings["renderer"];
+  private mouse: Pick<Settings, "rightButton" | "middleButton" | "selectToCopy">;
   private readonly resizeObserver: ResizeObserver;
   private readonly themeObserver: MutationObserver;
   private lastSize = { cols: 0, rows: 0 };
+  /** Removes every listener this terminal put on the page when it is disposed: the host
+   *  element outlives it (React mounts a component twice in development). */
+  private readonly listeners = new AbortController();
   private disposed = false;
 
   constructor(
@@ -68,6 +78,7 @@ export class TerminalController {
     private readonly events: TerminalEvents,
   ) {
     this.renderer = settings.renderer;
+    this.mouse = { rightButton: settings.rightButton, middleButton: settings.middleButton, selectToCopy: settings.selectToCopy };
     this.term = new Terminal({
       allowProposedApi: false,
       fontFamily: fontFamily(settings),
@@ -87,9 +98,14 @@ export class TerminalController {
     this.term.onData((data) => this.send(encoder.encode(data)));
     this.term.onBinary((data) => this.send(Uint8Array.from(data, (c) => c.charCodeAt(0))));
     this.term.onTitleChange((title) => this.events.onTitle(title));
-    this.term.textarea?.addEventListener("focus", () => {
-      if (this.view !== null) void commands.focusView(this.view);
-    });
+    this.wireClipboard();
+    this.term.textarea?.addEventListener(
+      "focus",
+      () => {
+        if (this.view !== null) void commands.focusView(this.view);
+      },
+      { signal: this.listeners.signal },
+    );
     this.resizeObserver = new ResizeObserver(() => this.refit());
     this.resizeObserver.observe(host);
     this.themeObserver = new MutationObserver(() => {
@@ -175,13 +191,107 @@ export class TerminalController {
   }
 
   /** The settings changed: the new font, cursor, scrollback and renderer apply at once. */
+  /** The system's keys, the mouse's buttons and select-to-copy (SSH-24). Every paste, from the
+   *  keys or the mouse, goes through `paste`: several lines wait for the person's answer. */
+  private wireClipboard(): void {
+    this.term.attachCustomKeyEventHandler((event) => {
+      if (event.type === "keydown" && copiesOnKey(event, platform, this.term.hasSelection())) {
+        event.preventDefault();
+        void this.copy();
+        return false;
+      }
+      return true;
+    });
+    // The system's paste (Ctrl+V, Ctrl+Shift+V, ⌘V, the middle button on Linux) arrives as a
+    // paste event: taken before xterm.js sees it, and asked about when it holds several lines.
+    this.host.addEventListener(
+      "paste",
+      (event) => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const text = event.clipboardData?.getData("text/plain") ?? "";
+        this.paste(text);
+      },
+      { capture: true, signal: this.listeners.signal },
+    );
+    this.host.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      if (this.mouse.rightButton === "paste") void this.pasteFromClipboard();
+      else this.events.onMenu(event.clientX, event.clientY);
+    }, { signal: this.listeners.signal });
+    // The middle button pastes or does nothing, as the settings say; never the system's own
+    // primary-selection paste behind their back.
+    this.host.addEventListener(
+      "mousedown",
+      (event) => {
+        if (event.button === 1) event.preventDefault();
+      },
+      { capture: true, signal: this.listeners.signal },
+    );
+    this.host.addEventListener("auxclick", (event) => {
+      if (event.button !== 1) return;
+      event.preventDefault();
+      if (this.mouse.middleButton === "paste") void this.pasteFromClipboard();
+    }, { signal: this.listeners.signal });
+    this.term.onSelectionChange(() => {
+      if (this.mouse.selectToCopy && this.term.hasSelection()) void this.copy();
+    });
+  }
+
+  /** Sends `text` as a paste (bracketed when the program asked for it), asking first when it
+   *  holds several lines. */
+  paste(text: string): void {
+    if (text === "") return;
+    if (asksBeforePasting(text)) this.events.onPasteQuestion(text, () => this.term.paste(text));
+    else this.term.paste(text);
+  }
+
+  /** Pastes the clipboard's text: the menu's Paste, and the mouse's buttons. The window has
+   *  access to the clipboard (`open_main_window` in `src-tauri/src/lib.rs`): no prompt. */
+  async pasteFromClipboard(): Promise<void> {
+    try {
+      this.paste(await navigator.clipboard.readText());
+    } catch {
+      // The clipboard could not be read: nothing is pasted.
+    }
+    this.term.focus();
+  }
+
+  /** Copies the selection, if there is one. */
+  async copy(): Promise<void> {
+    const text = this.term.getSelection();
+    if (text === "") return;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // The clipboard could not be written: the selection stays, to try again.
+    }
+  }
+
+  hasSelection(): boolean {
+    return this.term.hasSelection();
+  }
+
+  selectAll(): void {
+    this.term.selectAll();
+    this.term.focus();
+  }
+
+  /** Clears the screen and the scrollback on this view; the program is not told. */
+  clear(): void {
+    this.term.clear();
+    this.term.focus();
+  }
+
   applySettings(settings: Settings): void {
+    this.mouse = { rightButton: settings.rightButton, middleButton: settings.middleButton, selectToCopy: settings.selectToCopy };
     this.term.options.fontFamily = fontFamily(settings);
     this.term.options.fontSize = settings.fontSize;
     this.term.options.scrollback = settings.scrollback;
     this.term.options.cursorStyle = settings.cursorShape;
     this.term.options.cursorBlink = settings.cursorBlink;
     this.renderer = settings.renderer;
+    this.mouse = { rightButton: settings.rightButton, middleButton: settings.middleButton, selectToCopy: settings.selectToCopy };
     if (this.visible) this.useWebgl(this.renderer === "webgl");
     this.refit();
   }
@@ -193,6 +303,7 @@ export class TerminalController {
   /** Detaches the view and frees the terminal. The session goes on. */
   dispose(): void {
     this.disposed = true;
+    this.listeners.abort();
     this.feed.stop();
     this.resizeObserver.disconnect();
     this.themeObserver.disconnect();
