@@ -7,8 +7,10 @@ export type Shortcut = { readonly key: string };
 export const SHORTCUTS = {
   /** Hide the side panel, or bring it back. */
   toggleSidePanel: { key: "B" },
-  /** Open the settings, in their tab. */
+  /** Open the settings. */
   openSettings: { key: "," },
+  /** Close the tab in front; in the Settings dialog, close it. */
+  closeTab: { key: "W" },
 } as const satisfies Record<string, Shortcut>;
 
 /** The keys of a focused list of the side panel (the connections), by `e.key`, with no Ctrl. */

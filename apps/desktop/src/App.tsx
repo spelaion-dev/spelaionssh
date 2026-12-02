@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { commands, events, type SessionStateItem, type SettingsState_Serialize } from "./bindings";
 import { ActivityBar } from "./components/ActivityBar";
+import { Dialog } from "./components/Dialog";
 import { EmptyState } from "./components/EmptyState";
 import { Icon } from "./components/Icons";
 import { Prompts } from "./components/PromptDialog";
-import { SettingsPage } from "./components/SettingsPage";
+import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
 import { TabStrip } from "./components/TabStrip";
 import { TerminalView } from "./components/TerminalView";
@@ -14,7 +15,6 @@ import {
   closed,
   NO_TABS,
   opened,
-  openedSettings,
   sessionOf,
   type Tab,
   type Tabs,
@@ -23,7 +23,7 @@ import {
 import { errorText } from "./errorText";
 import { applyLanguage } from "./i18n";
 import { isTrouble, refusedKey, stateText } from "./sessionState";
-import type { Settings } from "./settings";
+import type { Settings, SettingsCategory } from "./settings";
 import { matches, SHORTCUTS } from "./shortcuts";
 import { CONNECTIONS, HIDDEN, type SidePanel, toggled } from "./sidePanel";
 import { chooseTheme } from "./theme";
@@ -43,17 +43,27 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const [states, setStates] = useState<ReadonlyMap<number, SessionStateItem>>(new Map());
   const nextTab = useRef(1);
   const newTabId = () => nextTab.current++;
+  /** The Settings dialog, open on a category, or closed (`null`). */
+  const [settingsOpen, setSettingsOpen] = useState<SettingsCategory | null>(null);
+  /** The category it opens on next: the one last shown. */
+  const lastCategory = useRef<SettingsCategory>("appearance");
+  const settingsOpenRef = useRef(settingsOpen);
+  settingsOpenRef.current = settingsOpen;
+  const openSettings = (category: SettingsCategory = lastCategory.current) => {
+    lastCategory.current = category;
+    setSettingsOpen(category);
+  };
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
+      // While Settings is open, the app's shortcuts do not act behind it.
+      if (event.defaultPrevented || settingsOpenRef.current !== null) return;
       if (matches(event, SHORTCUTS.toggleSidePanel)) {
         event.preventDefault();
         setPanel(toggled);
       } else if (matches(event, SHORTCUTS.openSettings)) {
         event.preventDefault();
-        const id = newTabId();
-        setTabs((current) => openedSettings(current, id));
+        openSettings();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -141,18 +151,15 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     <div className="app" data-side-panel={panel.kind} data-sidebar-side={settings?.sidebar ?? "left"}>
       <ActivityBar
         panel={panel}
-        settingsOpen={active?.kind === "settings"}
+        settingsOpen={settingsOpen !== null}
         onToggle={() => setPanel(toggled)}
-        onSettings={() => {
-          const id = newTabId();
-          setTabs((current) => openedSettings(current, id));
-        }}
+        onSettings={() => openSettings()}
       />
       {panel.kind === "connections" && (
         <Sidebar
           onHide={() => setPanel(HIDDEN)}
           onOpen={openConnection}
-          activeKey={active?.kind === "connection" ? active.key : null}
+          activeKey={active ? active.key : null}
           followActiveTab={settings?.followActiveTab ?? false}
         />
       )}
@@ -173,20 +180,41 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
               className="tab-panel"
               hidden={tab.id !== tabs.active}
             >
-              <TabContent
-                tab={tab}
-                visible={tab.id === tabs.active}
-                states={states}
-                settings={settings}
-                settingsProblem={settingsProblem}
-              />
+              <TabContent tab={tab} visible={tab.id === tabs.active} states={states} settings={settings} />
             </div>
           ))}
           {!active && <EmptyState icon="session" title={t("sessions.emptyTitle")} text={t("sessions.emptyText")} />}
         </div>
       </main>
       <Prompts />
+      {settingsOpen !== null &&
+        (settings ? (
+          <SettingsDialog
+            settings={settings}
+            problem={settingsProblem}
+            category={settingsOpen}
+            onCategory={openSettings}
+            onClose={() => setSettingsOpen(null)}
+          />
+        ) : (
+          <SettingsUnavailable onClose={() => setSettingsOpen(null)} />
+        ))}
     </div>
+  );
+}
+
+/** Settings when there is no personal folder to read them from. */
+function SettingsUnavailable({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation("shell");
+  return (
+    <Dialog title={t("settings.title")} size="sm" onCancel={onClose}>
+      <p className="dialog-text">{t("settings.unavailable")}</p>
+      <div className="dialog-actions">
+        <button type="button" className="button button-primary" data-autofocus onClick={onClose}>
+          {t("settings.close")}
+        </button>
+      </div>
+    </Dialog>
   );
 }
 
@@ -195,72 +223,56 @@ function TabContent({
   visible,
   states,
   settings,
-  settingsProblem,
 }: {
   tab: Tab;
   visible: boolean;
   states: ReadonlyMap<number, SessionStateItem>;
   settings: Settings | null;
-  settingsProblem: string | null;
 }) {
   const { t } = useTranslation("shell");
-  switch (tab.kind) {
-    case "connection": {
-      const session = tab.session;
-      switch (session.kind) {
-        case "opening":
-          return <p className="session-status">{t("session.opening")}</p>;
-        case "refused":
-          return (
-            <p className="session-status session-trouble" role="alert">
-              <Icon name="error" />
-              <span>{session.message}</span>
-            </p>
-          );
-        case "open": {
-          const state = states.get(session.session);
-          const text = state ? stateText(state) : null;
-          const refused = state ? refusedKey(state) : null;
-          return (
-            <>
-              {refused && (
-                <section className="key-refused" role="alert" aria-labelledby={`key-refused-${tab.id}`}>
-                  <h2 id={`key-refused-${tab.id}`} className="key-refused-title">
-                    <Icon name="keyRefused" />
-                    <span>{t(refused.title.key, { ...refused.title.values })}</span>
-                  </h2>
-                  <p className="key-refused-text">{t(refused.body.key, { ...refused.body.values })}</p>
-                  <p className="key-refused-where">{t(refused.where.key, { ...refused.where.values })}</p>
-                  <p className="key-refused-text">{t(refused.todo.key, { ...refused.todo.values })}</p>
-                </section>
-              )}
-              {/* A refused key never connected: there is no terminal to show under it. */}
-              {settings && !refused && (
-                <TerminalView session={session.session} visible={visible} settings={settings} label={tab.name} />
-              )}
-              {state && text && (
-                <p className={isTrouble(state) ? "session-status session-trouble" : "session-status"} role="status">
-                  {isTrouble(state) && <Icon name="error" />}
-                  <span>{t(text.key, { ...text.values })}</span>
-                </p>
-              )}
-            </>
-          );
-        }
-        default: {
-          const unknown: never = session;
-          return unknown;
-        }
-      }
-    }
-    case "settings":
-      return settings ? (
-        <SettingsPage settings={settings} problem={settingsProblem} />
-      ) : (
-        <EmptyState icon="settings" title={t("settings.title")} text={t("settings.unavailable")} />
+  const session = tab.session;
+  switch (session.kind) {
+    case "opening":
+      return <p className="session-status">{t("session.opening")}</p>;
+    case "refused":
+      return (
+        <p className="session-status session-trouble" role="alert">
+          <Icon name="error" />
+          <span>{session.message}</span>
+        </p>
       );
+    case "open": {
+      const state = states.get(session.session);
+      const text = state ? stateText(state) : null;
+      const refused = state ? refusedKey(state) : null;
+      return (
+        <>
+          {refused && (
+            <section className="key-refused" role="alert" aria-labelledby={`key-refused-${tab.id}`}>
+              <h2 id={`key-refused-${tab.id}`} className="key-refused-title">
+                <Icon name="keyRefused" />
+                <span>{t(refused.title.key, { ...refused.title.values })}</span>
+              </h2>
+              <p className="key-refused-text">{t(refused.body.key, { ...refused.body.values })}</p>
+              <p className="key-refused-where">{t(refused.where.key, { ...refused.where.values })}</p>
+              <p className="key-refused-text">{t(refused.todo.key, { ...refused.todo.values })}</p>
+            </section>
+          )}
+          {/* A refused key never connected: there is no terminal to show under it. */}
+          {settings && !refused && (
+            <TerminalView session={session.session} visible={visible} settings={settings} label={tab.name} />
+          )}
+          {state && text && (
+            <p className={isTrouble(state) ? "session-status session-trouble" : "session-status"} role="status">
+              {isTrouble(state) && <Icon name="error" />}
+              <span>{t(text.key, { ...text.values })}</span>
+            </p>
+          )}
+        </>
+      );
+    }
     default: {
-      const unknown: never = tab;
+      const unknown: never = session;
       return unknown;
     }
   }

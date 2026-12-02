@@ -4,7 +4,7 @@ import { sessionOf, type Tabs } from "../connections";
 import { isTrouble, stateText } from "../sessionState";
 import { Icon } from "./Icons";
 
-/** The strip of tabs, one per connection opened and one for the settings (SSH-21, SSH-48; their sessions arrive with SSH-17 and
+/** The strip of tabs, one per connection opened (SSH-21, SSH-20; their sessions arrive with SSH-17 and
  *  the rest of the tabs with SSH-23). It draws no tablist while there is no tab: an empty one is
  *  a list of nothing to assistive technology. */
 export function TabStrip({
@@ -26,7 +26,7 @@ export function TabStrip({
     <div className="tab-strip" role="tablist" aria-label={t("tabs.label")}>
       {tabs.tabs.map((tab) => {
         const active = tab.id === tabs.active;
-        const name = tab.kind === "settings" ? t("settings.title") : tab.name;
+        const name = tab.name;
         const close = t("tabs.close", { name });
         const session = sessionOf(tab);
         const state = session === null ? undefined : states.get(session);
@@ -48,7 +48,7 @@ export function TabStrip({
                 if (event.button === 1) onClose(tab.id);
               }}
             >
-              <Icon name={tab.kind === "settings" ? "settings" : state && isTrouble(state) ? "error" : "session"} />
+              <Icon name={state && isTrouble(state) ? "error" : "session"} />
               <span className="tab-name">{name}</span>
             </button>
             <button

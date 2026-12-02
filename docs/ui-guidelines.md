@@ -150,8 +150,8 @@ the tab strip over the sessions.
 
 - **Activity bar.** One button per view of the side panel, a 20px icon with its name as
   accessible name and tooltip; the active view's button is pressed (`aria-pressed`) and marked
-  by a 2px accent edge on its left. Pressing the active one hides the side panel. Settings goes
-  at the bottom when it exists.
+  by a 2px accent edge on its left. Pressing the active one hides the side panel. Settings sits
+  at the bottom and opens the Settings dialog.
 - **Side panel.** A header (`--bar-h`) with the view's name as an uppercase section label and
   its actions at the right, the last of them "Hide side panel"; the view's content below.
 - **Tab strip.** One tab per session or view (SSH-23); while there is none it draws an empty bar
@@ -200,6 +200,11 @@ the tab strip over the sessions.
 - **Dialogs.** 400, 560 or 760px wide, 20–24px of padding, a `--text-lg` title and at most one
   sentence of context before the content; the actions at the bottom right, Cancel before the
   primary action.
+- **Settings** is a floating dialog, as in SpelaionDB (SSH-154): 760px wide over the backdrop, a
+  header with its title and a close button, the categories in a list on the left and the chosen
+  one on the right. Changes apply and save as they are made: there is no Save button. Escape and
+  Ctrl+W close it; while it is open the app's shortcuts do not act behind it. It opens on the
+  category last shown, or on one a command or link asks for.
 - **Menus.** `--radius-lg`, `--shadow-popover`, 4px of padding, 26px items with a
   `--radius-md` hover, shortcuts right-aligned in `--muted`, 1px separators; destructive items
   come last, in red. Items come in groups by task, the most used first.
@@ -218,7 +223,7 @@ in. A new action is added to this table in the same change.
 
 | Place | What goes there | Today |
 |---|---|---|
-| Activity bar | the side panel's views; Settings at the bottom, in its own tab | Connections, Settings |
+| Activity bar | the side panel's views; Settings at the bottom, which opens its dialog | Connections, Settings |
 | Side panel header | the view itself | New connection…, Hide side panel |
 | A connection's menu (right click, the menu key, Shift+F10, or its row's "…") | what acts on that connection | Open, Edit…, Duplicate, Move to…, Delete… |
 | A folder's menu in the tree | the folder | Expand or Collapse |
@@ -243,7 +248,8 @@ in. A new action is added to this table in the same change.
 
 | Where | Keys |
 |---|---|
-| Anywhere (except a focused terminal) | Ctrl+B hide the side panel, or bring it back; Ctrl+, open the settings |
+| Anywhere (except a focused terminal) | Ctrl+B hide the side panel, or bring it back; Ctrl+, open Settings |
+| The Settings dialog | Escape or Ctrl+W close it; the app's other shortcuts do nothing while it is open |
 | The connection tree, focused | ↑ ↓ Home End select; → opens a folder, then goes into it; ← closes it, or goes to the folder above; Enter (or a double click) opens a server, or opens and closes a folder; F2 edit; Delete delete, after its confirmation; the menu key or Shift+F10 the row's menu; Escape cancels a drag |
 | The tree's filter | Enter opens the selected match, else the first; ↓ goes into the tree; Escape clears it |
 
