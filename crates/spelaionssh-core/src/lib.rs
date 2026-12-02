@@ -4,11 +4,13 @@
 //!
 //! # What is here today
 //!
-//! Only the crate's contract with its adapters, the desktop app and the MCP server
-//! (`docs/contracts.md`): a session's identity and lifecycle ([`session`]), how its output
-//! reaches a view and how a view holds it back ([`view`]), what the core announces
-//! ([`event`]), and the translation of a resolved route into what the transport takes
-//! ([`route`]). The session manager itself arrives with its own items.
+//! The [`Core`] the adapters drive, the desktop app and the MCP server (`docs/contracts.md`):
+//! SSH sessions with a shell and a PTY, each an actor of its own, and the views attached to
+//! them. Around it, the crate's contract: a session's identity and lifecycle ([`session`]),
+//! how its output reaches a view and how a view holds it back ([`view`]), what the core
+//! announces ([`event`]), and the translation of a resolved route into what the transport
+//! takes ([`route`]). Telnet, reconnecting, input groups, files and forwards arrive with their
+//! own items.
 //!
 //! # Rules this crate guarantees
 //!
@@ -19,15 +21,20 @@
 //!   ([`SessionState::may_become`]).
 //! - Nothing the person typed or ran is ever sent again by the core.
 
+mod actor;
+mod core;
 pub mod event;
+mod output;
 pub mod route;
 pub mod session;
 pub mod view;
+mod views;
 
+pub use crate::core::{Core, Subscription};
 pub use event::CoreEvent;
 pub use session::{
     ConnectStage, DisconnectReason, Failure, FailureKind, GroupId, SessionId, SessionKind,
-    SessionState, TerminalSize, ViewId,
+    SessionState, SessionSummary, TerminalSize, ViewId,
 };
 pub use view::{
     BATCH_MAX_BYTES, HIGH_WATER_BYTES, InputOrigin, OutputBatch, RECENT_OUTPUT_DEFAULT_BYTES,
@@ -36,6 +43,6 @@ pub use view::{
 
 /// What an adapter needs of the crates below, so it depends on the core alone for them.
 pub use spelaion_transport::{
-    HostInfo, Interaction, KeyPassphraseAnswer, NonInteractive, Secret, SecretRequest,
+    HostInfo, Interaction, KeyPassphraseAnswer, KnownHosts, NonInteractive, Secret, SecretRequest,
 };
-pub use spelaionssh_config::{ConnectionKey, FieldChange, ResolveError};
+pub use spelaionssh_config::{Config, ConnectionKey, FieldChange, ResolveError};

@@ -1,0 +1,274 @@
+//! [`Core`]: what the adapters drive (`docs/contracts.md`, "Core → adapters").
+//!
+//! Each session is an actor ([`crate::actor`]): a tokio task that owns its connection, its
+//! output and its views, spoken to through a channel. The `Core` keeps only a directory of
+//! them, behind a lock that is never held across an `.await`: which sessions exist, the
+//! state each announced last, which session each view belongs to, and who subscribed.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+
+use spelaion_transport::{Interaction, KnownHosts};
+use spelaionssh_config::{Config, ConnectionKey, ResolveError, ResolvedEndpoint};
+use tokio::sync::mpsc;
+
+use crate::actor::{self, Command, Start};
+use crate::event::CoreEvent;
+use crate::session::{SessionId, SessionKind, SessionSummary, TerminalSize, ViewId};
+use crate::view::{InputOrigin, RECENT_OUTPUT_DEFAULT_BYTES, ViewSink};
+
+/// The core: every session of this run, and the views attached to them. Cloning it gives
+/// another handle to the same core. Dropping the last handle ends every session.
+#[derive(Clone)]
+pub struct Core {
+    shared: Arc<Shared>,
+}
+
+impl std::fmt::Debug for Core {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Core")
+            .field("sessions", &self.sessions().len())
+            .finish()
+    }
+}
+
+/// Every later change, in order, from the moment of subscribing. Nothing is lost: a
+/// subscriber that reads slowly gets every event late, never fewer.
+#[derive(Debug)]
+pub struct Subscription<T> {
+    events: mpsc::UnboundedReceiver<T>,
+}
+
+impl<T> Subscription<T> {
+    /// The next change; `None` once the core is gone.
+    pub async fn recv(&mut self) -> Option<T> {
+        self.events.recv().await
+    }
+
+    /// The next change if there is one already.
+    pub fn try_recv(&mut self) -> Option<T> {
+        self.events.try_recv().ok()
+    }
+}
+
+/// What every handle of the core and every session's actor share.
+pub(crate) struct Shared {
+    config: Config,
+    known_hosts: KnownHosts,
+    next_session: AtomicU64,
+    next_view: AtomicU64,
+    directory: Mutex<Directory>,
+}
+
+#[derive(Default)]
+struct Directory {
+    sessions: BTreeMap<SessionId, Entry>,
+    views: HashMap<ViewId, SessionId>,
+    subscribers: Vec<mpsc::UnboundedSender<CoreEvent>>,
+}
+
+struct Entry {
+    summary: SessionSummary,
+    commands: mpsc::UnboundedSender<Command>,
+}
+
+impl Core {
+    /// A core that resolves connections with `config` and checks every server's key against
+    /// `known_hosts` (ADR-007).
+    pub fn new(config: Config, known_hosts: KnownHosts) -> Self {
+        Self {
+            shared: Arc::new(Shared {
+                config,
+                known_hosts,
+                next_session: AtomicU64::new(1),
+                next_view: AtomicU64::new(1),
+                directory: Mutex::new(Directory::default()),
+            }),
+        }
+    }
+
+    /// Every later change, in order. Subscribe, then ask [`Core::sessions`], then follow
+    /// these: a change may then be both in the list and in an event, never in neither.
+    pub fn subscribe(&self) -> Subscription<CoreEvent> {
+        let (sender, events) = mpsc::unbounded_channel();
+        self.shared.directory().subscribers.push(sender);
+        Subscription { events }
+    }
+
+    /// Every session that exists, in the order they were opened, with its state now.
+    pub fn sessions(&self) -> Vec<SessionSummary> {
+        self.shared
+            .directory()
+            .sessions
+            .values()
+            .map(|entry| entry.summary.clone())
+            .collect()
+    }
+
+    /// Resolves the connection and starts a session at `size`. It returns as soon as the
+    /// session exists: connecting goes on behind, announced as events, and failing to
+    /// connect is the session's state [`crate::SessionState::Failed`], not an error here.
+    /// `interaction` is whoever opened it: its prompts appear there.
+    pub async fn open(
+        &self,
+        key: &ConnectionKey,
+        size: TerminalSize,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<SessionId, ResolveError> {
+        let connection = self.shared.config.resolve(key)?;
+        let kind = match connection.endpoint {
+            ResolvedEndpoint::Ssh { .. } => SessionKind::Ssh,
+            ResolvedEndpoint::Telnet { .. } => SessionKind::Telnet,
+        };
+        let session = SessionId(self.shared.next_session.fetch_add(1, Ordering::Relaxed));
+        let (commands, receiver) = mpsc::unbounded_channel();
+        let state = actor::first_state(&connection);
+        let summary = SessionSummary {
+            session,
+            kind,
+            connection: Some(key.clone()),
+            name: connection.name.clone(),
+            state: state.clone(),
+        };
+        {
+            let mut directory = self.shared.directory();
+            directory.announce(CoreEvent::SessionOpened {
+                session,
+                kind: summary.kind,
+                connection: summary.connection.clone(),
+                name: summary.name.clone(),
+                state,
+            });
+            directory
+                .sessions
+                .insert(session, Entry { summary, commands });
+        }
+        tokio::spawn(actor::run(Start {
+            session,
+            connection,
+            known_hosts: self.shared.known_hosts.clone(),
+            interaction,
+            size,
+            recent_output_bytes: RECENT_OUTPUT_DEFAULT_BYTES,
+            commands: receiver,
+            core: Arc::downgrade(&self.shared),
+        }));
+        Ok(session)
+    }
+
+    /// Ends the session, whatever its state, and removes it. Its views are detached.
+    pub fn close(&self, session: SessionId) {
+        self.shared.send(session, Command::Close);
+    }
+
+    /// Attaches a view to the session: it gets the session's state, then the output the core
+    /// still holds, then the live stream. It becomes the session's speaking view. `None` if
+    /// there is no such session.
+    pub fn attach(&self, session: SessionId, sink: Arc<dyn ViewSink>) -> Option<ViewId> {
+        let view = ViewId(self.shared.next_view.fetch_add(1, Ordering::Relaxed));
+        let mut directory = self.shared.directory();
+        let entry = directory.sessions.get(&session)?;
+        entry.commands.send(Command::Attach { view, sink }).ok()?;
+        directory.views.insert(view, session);
+        Some(view)
+    }
+
+    /// Detaches the view. The session goes on.
+    pub fn detach(&self, view: ViewId) {
+        let session = self.shared.directory().views.remove(&view);
+        if let Some(session) = session {
+            self.shared.send(session, Command::Detach { view });
+        }
+    }
+
+    /// The view has drawn the session's output up to `offset`.
+    pub fn acknowledge(&self, view: ViewId, offset: u64) {
+        self.shared
+            .send_to_view(view, Command::Acknowledge { view, offset });
+    }
+
+    /// The person is in this view now: it becomes its session's speaking view (ADR-020).
+    pub fn focus(&self, view: ViewId) {
+        self.shared.send_to_view(view, Command::Focus { view });
+    }
+
+    /// The view is this size now; the session takes it, as the view the person last used.
+    pub fn resize(&self, view: ViewId, size: TerminalSize) {
+        self.shared
+            .send_to_view(view, Command::Resize { view, size });
+    }
+
+    /// Input for the session, in the order of these calls. A view's reaches the program only
+    /// as ADR-020's rule of the speaking view allows; the rest is dropped, never sent later.
+    pub fn write(&self, session: SessionId, bytes: Vec<u8>, origin: InputOrigin) {
+        self.shared.send(session, Command::Write { bytes, origin });
+    }
+}
+
+impl Shared {
+    fn directory(&self) -> MutexGuard<'_, Directory> {
+        // A panic while holding it leaves the directory as it was before the change that
+        // panicked: every change is a single insert, remove or push.
+        self.directory
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn send(&self, session: SessionId, command: Command) {
+        if let Some(entry) = self.directory().sessions.get(&session) {
+            // An actor that has ended has removed its entry already, or is about to.
+            let _ = entry.commands.send(command);
+        }
+    }
+
+    fn send_to_view(&self, view: ViewId, command: Command) {
+        let directory = self.directory();
+        if let Some(entry) = directory
+            .views
+            .get(&view)
+            .and_then(|session| directory.sessions.get(session))
+        {
+            let _ = entry.commands.send(command);
+        }
+    }
+
+    /// The session's state changed: every subscriber is told, and the list shows it.
+    pub(crate) fn changed(&self, event: CoreEvent) {
+        let mut directory = self.directory();
+        match &event {
+            CoreEvent::SessionChanged { session, state } => {
+                if let Some(entry) = directory.sessions.get_mut(session) {
+                    entry.summary.state = state.clone();
+                }
+            }
+            CoreEvent::SessionRemoved { session } => {
+                directory.sessions.remove(session);
+                directory.views.retain(|_, owner| owner != session);
+            }
+            CoreEvent::SessionOpened { .. } | CoreEvent::GroupChanged { .. } => {}
+        }
+        directory.announce(event);
+    }
+
+    /// Views the session found gone, and detached.
+    pub(crate) fn forget_views(&self, views: &[ViewId]) {
+        if views.is_empty() {
+            return;
+        }
+        let mut directory = self.directory();
+        for view in views {
+            directory.views.remove(view);
+        }
+    }
+}
+
+impl Directory {
+    fn announce(&mut self, event: CoreEvent) {
+        self.subscribers
+            .retain(|subscriber| subscriber.send(event.clone()).is_ok());
+    }
+}
+
+/// What an actor holds of the core: nothing that keeps it alive.
+pub(crate) type CoreRef = Weak<Shared>;

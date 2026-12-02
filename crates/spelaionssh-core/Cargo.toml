@@ -12,6 +12,15 @@ spelaion-transport.workspace = true
 spelaionssh-config.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["sync", "rt", "macros", "time"] }
+
+[dev-dependencies]
+async-trait.workspace = true
+spelaionssh-config.workspace = true
+# The addresses of testing/docker, or a loud skip.
+spelaionssh-testing.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 
 [lints]
 workspace = true
