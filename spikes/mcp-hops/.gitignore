@@ -1,0 +1,6 @@
+/keys/
+/state/
+/target/
+/out/
+# The repository ignores every "target/": this one is the target server, not a build.
+!/docker/target/

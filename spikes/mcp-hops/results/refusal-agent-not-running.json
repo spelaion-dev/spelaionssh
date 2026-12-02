@@ -1,0 +1,65 @@
+{
+  "calls": [
+    {
+      "call": 0,
+      "client_ms": 1.7,
+      "is_error": true,
+      "rep": 0,
+      "server_command_ms": null,
+      "server_connect_ms": null,
+      "server_connection": null,
+      "server_total_ms": null,
+      "text_head": "Refused: connection \"target-openssh-agent\" authenticates with the Windows OpenSSH agent, which is not running or cannot be reached (El sistema no puede encontrar el archivo especificado. (os error 2)). spelaionssh mcp never asks for a passphrase or a password: start the agent and load the key into it, then call again."
+    }
+  ],
+  "summary": {
+    "calls_per_process": 1,
+    "client_ms_by_call": [
+      {
+        "max": 1.7,
+        "median": 1.7,
+        "min": 1.7,
+        "n": 1,
+        "p95": 1.7
+      }
+    ],
+    "command": "hostname",
+    "connection": "target-openssh-agent",
+    "gap_ms": 0,
+    "reps": 1,
+    "server_command_ms_by_call": [
+      {
+        "max": 0.0,
+        "median": 0.0,
+        "min": 0.0,
+        "n": 0,
+        "p95": 0.0
+      }
+    ],
+    "server_connect_ms_by_call": [
+      {
+        "max": 0.0,
+        "median": 0.0,
+        "min": 0.0,
+        "n": 0,
+        "p95": 0.0
+      }
+    ],
+    "server_total_ms_by_call": [
+      {
+        "max": 0.0,
+        "median": 0.0,
+        "min": 0.0,
+        "n": 0,
+        "p95": 0.0
+      }
+    ],
+    "spawn_and_initialize_ms": {
+      "max": 23.2,
+      "median": 23.2,
+      "min": 23.2,
+      "n": 1,
+      "p95": 23.2
+    }
+  }
+}
