@@ -79,8 +79,9 @@ pub enum FailureKind {
     Unreachable,
     Timeout,
     Proxy,
-    /// The connection is up, but the server would not open one more session on it (most
-    /// often its `MaxSessions`). Nothing reconnects to get around it (ADR-021).
+    /// The server would not open one more session on any of the route's connections (most
+    /// often its `MaxSessions`), and no second connection was opened: the person said no, or
+    /// there was nobody to ask (ADR-021).
     SessionRefused,
     /// The person cancelled a prompt, or closed the session while it connected.
     Cancelled,
@@ -114,6 +115,9 @@ pub struct SessionSummary {
     pub connection: Option<ConnectionKey>,
     pub name: String,
     pub state: SessionState,
+    /// Which connection of its route the session's channel is on (1 the first, ADR-021);
+    /// `None` until it has a channel.
+    pub connection_number: Option<u32>,
 }
 
 /// The life of a session. One enum, owned by the core; the transitions are

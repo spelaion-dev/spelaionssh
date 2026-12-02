@@ -6,9 +6,11 @@ ADR-009, ADR-010). It does not depend on Tauri; the desktop app and the MCP serv
 ## State
 The session manager is there (SSH-17): `Core` (`src/core.rs`), a directory of sessions behind
 a lock never held across an `.await`; each session an actor (`src/actor.rs`) with an SSH
-shell and a PTY on a connection of its own, or a Telnet stream (SSH-25: `src/telnet.rs` the
-negotiation, pure and tested byte by byte, `src/charset.rs` the device's encoding); its recent output (`src/output.rs`), its copy
-of the screen (`src/screen.rs`, SSH-143) and its attached views (`src/views.rs`). Around it the contract: `session` (identity and lifecycle),
+shell and a PTY on its server's shared connection (`src/routes.rs`, SSH-147), or a Telnet
+stream (SSH-25: `src/telnet.rs` the negotiation, pure and tested byte by byte,
+`src/charset.rs` the device's encoding); its recent output (`src/output.rs`), its copy of the
+screen (`src/screen.rs`, SSH-143) and its attached views (`src/views.rs`). Around it the
+contract: `session` (identity and lifecycle),
 `view` (output and backpressure), `event`, `route` (a resolved connection as the
 transport takes it) and `prompt` (SSH-22: the questions a session asks, as data a window shows,
 and the check of each answer against its question; `tests/prompts.rs` tries to get around it
@@ -19,8 +21,9 @@ SSH-67.
 Not there yet, and refused or skipped rather than half done: a password read from the
 keychain, 1Password or a command (the session fails saying so; the configuration does not
 resolve such a server yet anyway); a session's `env`, agent forwarding and X11 (the transport
-has no request for them yet: they are not asked for); one connection shared by several
-sessions of a server, and ADR-021's question before a second connection.
+has no request for them yet: they are not asked for); the app's own work that ADR-021 says
+never asks (container lists, following the folder) does not exist yet, so only the tests use
+`Asker::App`.
 
 ## Contract
 `docs/contracts.md`, "Core → adapters", and "Secrets". The types that reach the page are
@@ -154,6 +157,33 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   folder that is not empty is walking the tree ourselves. Times are whole seconds.
 - File contents never pass through the page. A cancelled upload leaves no partial file under
   the final name.
+
+## A server's connections (`src/routes.rs`, ADR-021)
+- One task per saved connection (a route actor), made on first use and kept for the run. It
+  owns the route's connections and handles one request at a time: two sessions opened
+  together share one login, and while the person is asked something (a password, a second
+  connection) the route's other requests wait. Its requests are a channel for a session
+  (`Routes::session`) and a channel released (`Lease`, dropped after the channel).
+- A request whose requester went away (the session closed while connecting) is abandoned:
+  the actor watches the reply's `closed()` while it connects or asks.
+- A connection is reused only for the same resolution of the connection (endpoint, route,
+  network options, knock): after the files change, a new session gets a connection of its
+  own.
+- The limit learned is the connection's (`SessionRefused`'s `open`), kept in memory only.
+  Connections that went down are dropped at the next request; their sessions find out from
+  the connection (`Lost`).
+- The second connection's question names the server, its user and the limit
+  (`Connection::another_connection`).
+- Each session reads its route's secrets as it opens (the keychain included, SSH-34) and hands
+  the route to the route actor with its request, which connects with it only if it must and
+  drops it, with its secrets, once the request is answered. The interaction it hands over is
+  the session's `KeychainInteraction`, so a password typed for a new connection is
+  remembered as for any other.
+- Tests: `routes.rs` against the target (two channels, one connection, closed with the last)
+  and against the server allowing one session (`SPELAION_TEST_SSH_ONE_SESSION`: the app's
+  request refused unasked, a no, a yes on connection 2, connection 2 closed with its channel,
+  the next request asking again). `tests/sessions.rs` does it with terminals and counts the
+  server's connections with its own `netstat`.
 
 ## How the actor works
 - One task per session; `Core` methods only send it a command on an unbounded channel, so

@@ -1,6 +1,7 @@
-//! A session's actor (ADR-004): one tokio task per session that owns its connection, its
-//! shell channel (or its Telnet stream, ADR-012), its recent output and its views, and is
-//! spoken to through a channel.
+//! A session's actor (ADR-004): one tokio task per session that owns its shell channel (or
+//! its Telnet stream, ADR-012), its recent output and its views, and is spoken to through a
+//! channel. The SSH connection the channel is on belongs to the route's actor
+//! ([`crate::routes`]), which shares it with the server's other sessions (ADR-021).
 //!
 //! Its life is [`SessionState`], moved only as [`SessionState::may_become`] allows. It
 //! connects once; a connection that ends leaves it disconnected, where it waits for the
@@ -12,8 +13,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use spelaion_transport::{
-    ByteStream, ChannelEvent, Connection, ConnectionState, Interaction, KnownHosts, RouteSpec,
-    RouteStage, SessionChannel, Target, TransportError,
+    ByteStream, ChannelEvent, Connection, ConnectionState, Interaction, RouteSpec, RouteStage,
+    SessionChannel, Target, TransportError,
 };
 use spelaionssh_config::{ResolvedConnection, ResolvedEndpoint};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
@@ -24,6 +25,7 @@ use crate::core::CoreRef;
 use crate::event::CoreEvent;
 use crate::output::RecentOutput;
 use crate::route::{self, Plan};
+use crate::routes::{Asker, Opened, Routes, Unavailable};
 use crate::screen::ScreenCopy;
 use crate::secrets::{Keychain, KeychainInteraction, read_secrets};
 use crate::session::{
@@ -72,7 +74,7 @@ pub(crate) enum Command {
 pub(crate) struct Start {
     pub(crate) session: SessionId,
     pub(crate) connection: ResolvedConnection,
-    pub(crate) known_hosts: KnownHosts,
+    pub(crate) routes: Routes,
     pub(crate) keychain: Arc<dyn Keychain>,
     pub(crate) interaction: Arc<dyn Interaction>,
     pub(crate) size: TerminalSize,
@@ -108,7 +110,7 @@ pub(crate) async fn run(start: Start) {
     let Start {
         session,
         connection,
-        known_hosts,
+        routes,
         keychain,
         interaction,
         size,
@@ -121,15 +123,13 @@ pub(crate) async fn run(start: Start) {
         core,
         commands,
         state: first_state(&connection),
+        routes,
         output: RecentOutput::new(recent_output_bytes),
         screen: ScreenCopy::new(size),
         views: Views::default(),
         size,
     };
-    if let Some(stopped) = actor
-        .live(&connection, &known_hosts, keychain, interaction)
-        .await
-    {
+    if let Some(stopped) = actor.live(&connection, keychain, interaction).await {
         actor.set_state(stopped);
         actor.wait_for_the_person().await;
     }
@@ -141,6 +141,8 @@ struct Actor {
     core: CoreRef,
     commands: mpsc::UnboundedReceiver<Command>,
     state: SessionState,
+    /// The server's connections, shared with its other sessions.
+    routes: Routes,
     output: RecentOutput,
     /// The copy of the screen of ADR-020, at `size`.
     screen: ScreenCopy,
@@ -157,7 +159,6 @@ impl Actor {
     async fn live(
         &mut self,
         connection: &ResolvedConnection,
-        known_hosts: &KnownHosts,
         keychain: Arc<dyn Keychain>,
         interaction: Arc<dyn Interaction>,
     ) -> Option<SessionState> {
@@ -171,19 +172,12 @@ impl Actor {
         let interaction: Arc<dyn Interaction> = remembering.clone();
         match plan {
             Plan::Connection { route } => {
-                self.live_ssh(route, connection, known_hosts, interaction, &remembering)
+                self.live_ssh(route, connection, interaction, &remembering)
                     .await
             }
             Plan::Stream { route, target } => {
-                self.live_telnet(
-                    route,
-                    target,
-                    connection,
-                    known_hosts,
-                    interaction,
-                    &remembering,
-                )
-                .await
+                self.live_telnet(route, target, connection, interaction, &remembering)
+                    .await
             }
         }
     }
@@ -201,53 +195,59 @@ impl Actor {
         }
     }
 
-    /// An SSH session: the connection to the server, then a shell with a PTY on it.
+    /// An SSH session: a channel on the server's connection (connecting with `route` if it
+    /// has none, and asking before a second one, ADR-021), then a shell with a PTY on it.
     async fn live_ssh(
         &mut self,
         route: RouteSpec,
         connection: &ResolvedConnection,
-        known_hosts: &KnownHosts,
         interaction: Arc<dyn Interaction>,
         remembering: &KeychainInteraction,
     ) -> Option<SessionState> {
         let total = hops(connection);
         let (stages_sender, mut stages) = mpsc::unbounded_channel();
-        let observer = move |stage: RouteStage| {
-            let _ = stages_sender.send(stage);
-        };
-        let connecting = spelaion_transport::connect(&route, known_hosts, interaction, observer);
-        let connected = self
-            .while_connecting(connecting, Some(&mut stages), total)
+        let routes = self.routes.clone();
+        // The route goes to the route's actor, which drops it, and its secrets, once the
+        // request is answered.
+        let request = routes.session(
+            connection,
+            route,
+            Asker::Person,
+            interaction,
+            Some(stages_sender),
+        );
+        let opened = self
+            .while_connecting(request, Some(&mut stages), total)
             .await?;
-        // The route's secrets go with it, now that it is up or failed.
-        drop(route);
         self.report_not_saved(remembering);
-        let connected = match connected {
-            Ok(connected) => connected,
-            Err(error) => return Some(self.failed(&error)),
+        let opened = match opened {
+            Ok(opened) => opened,
+            Err(unavailable) => return Some(self.unavailable(unavailable)),
         };
+        let Opened {
+            channel,
+            connection: shared,
+            number,
+            lease,
+        } = opened;
+        self.on_connection(number);
 
         self.set_state(SessionState::Connecting {
             stage: ConnectStage::Opening,
         });
         let requested = self.size;
-        let opening = open_shell(
-            &connected,
+        let starting = start_shell(
+            channel,
             &connection.terminal.term_type,
             requested,
             connection.session.command.as_deref(),
         );
-        let channel = match self.while_connecting(opening, None, total).await {
+        // A channel that does not start is dropped here, and then its lease: the connection
+        // closes if it was its last.
+        let channel = match self.while_connecting(starting, None, total).await {
             Some(Ok(channel)) => channel,
-            Some(Err(error)) => {
-                let failed = self.failed(&error);
-                connected.close().await;
-                return Some(failed);
-            }
-            None => {
-                connected.close().await;
-                return None;
-            }
+            Some(Err(error)) => return Some(self.failed(&error)),
+            None => return None,
         };
         if self.size != requested {
             let _ = channel
@@ -255,7 +255,9 @@ impl Actor {
                 .await;
         }
         self.set_state(SessionState::Connected);
-        self.connected(&connected, channel).await
+        let stopped = self.connected(&shared, channel).await;
+        drop(lease);
+        stopped
     }
 
     /// A Telnet session (ADR-012): a byte stream to the device over the route, and the
@@ -266,7 +268,6 @@ impl Actor {
         route: RouteSpec,
         target: Target,
         connection: &ResolvedConnection,
-        known_hosts: &KnownHosts,
         interaction: Arc<dyn Interaction>,
         remembering: &KeychainInteraction,
     ) -> Option<SessionState> {
@@ -287,6 +288,8 @@ impl Actor {
         let observer = move |stage: RouteStage| {
             let _ = stages_sender.send(stage);
         };
+        let routes = self.routes.clone();
+        let known_hosts = routes.known_hosts();
         let opening =
             spelaion_transport::open_stream(&route, known_hosts, &target, interaction, observer);
         let opened = self
@@ -384,7 +387,6 @@ impl Actor {
                 command = self.commands.recv() => match command {
                     None | Some(Command::Close) => {
                         channel.close().await;
-                        connection.close().await;
                         return None;
                     }
                     Some(command) => self.with_the_program(command, &channel).await,
@@ -400,7 +402,6 @@ impl Actor {
             }
         }
         let reason = why_it_ended(connection, exit_status).await;
-        connection.close().await;
         Some(SessionState::Disconnected { reason })
     }
 
@@ -679,13 +680,35 @@ impl Actor {
             TransportError::Target { .. } => FailureKind::Unreachable,
             TransportError::Hop { .. } | TransportError::Other(_) => FailureKind::Other,
         };
+        // The transport's messages name the hop and hold no secret.
+        self.failure(kind, error.to_string())
+    }
+
+    /// The failure for a channel the route could not give.
+    fn unavailable(&self, unavailable: Unavailable) -> SessionState {
+        match unavailable {
+            Unavailable::Failed(error) => self.failed(&error),
+            Unavailable::Refused(message) => self.failure(FailureKind::SessionRefused, message),
+        }
+    }
+
+    fn failure(&self, kind: FailureKind, message: String) -> SessionState {
         SessionState::Failed {
             failure: Failure {
                 stage: self.stage(),
                 kind,
-                // The transport's messages name the hop and hold no secret.
-                message: error.to_string(),
+                message,
             },
+        }
+    }
+
+    /// The session's channel is on connection `number` of its route: the core is told.
+    fn on_connection(&self, number: u32) {
+        if let Some(core) = self.core.upgrade() {
+            core.changed(CoreEvent::SessionOnConnection {
+                session: self.session,
+                number,
+            });
         }
     }
 }
@@ -708,14 +731,13 @@ async fn next_stage(
     }
 }
 
-/// A session channel with a PTY of `size`, running the shell or `command`.
-async fn open_shell(
-    connection: &Connection,
+/// On `channel`, a PTY of `size`, and the shell or `command`.
+async fn start_shell(
+    mut channel: SessionChannel,
     term: &str,
     size: TerminalSize,
     command: Option<&str>,
 ) -> Result<SessionChannel, TransportError> {
-    let mut channel = connection.open_session().await?;
     channel
         .request_pty(term, size.cols.into(), size.rows.into())
         .await?;

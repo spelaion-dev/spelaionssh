@@ -142,6 +142,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           case "removed":
             next.delete(payload.session);
             break;
+          case "onConnection":
           case "groupChanged":
             break;
           // A password not saved in the keychain: the session goes on. Showing it to the

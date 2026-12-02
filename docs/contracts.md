@@ -174,9 +174,7 @@ Rules:
   `Connection::sessions_open()` counts them, and
   `Interaction::confirm_another_connection(&AnotherConnection) -> bool` (host, port and user
   of the last hop, and the limit) answers no by default; every wrapper of an `Interaction`
-  forwards it (SSH-146). Until the core asks it (SSH-147), each session has a connection of
-  its own, and one whose connection refuses its shell is `Failed` with
-  `FailureKind::SessionRefused`; nothing retries.
+  forwards it (SSH-146). The core asks it (SSH-147): see "A server's connections" below.
 - **Nothing is reopened or re-run.** `ConnectionState` only moves forward.
 - **Prompts go through `Interaction` and nowhere else.** The transport never reads a
   terminal or an environment variable for a secret.
@@ -302,6 +300,19 @@ Rules:
 - **A refused key names its file and line**: `FailureKind::HostKeyChanged` and
   `HostKeyRevoked` carry a `StoredKey` (the host, the `known_hosts` file and its line,
   counted from 1), for the window's blocking error (AUTH-4).
+- **A server's connections** (ADR-003, ADR-021). The sessions of a saved connection share
+  one `Connection`: a session's channel goes to the first of the route's connections with a
+  free slot, and the first connection opens without asking. When every connection of the
+  route is full, the person who opened the session is asked through its `Interaction`
+  (`confirm_another_connection`, a `Question` in the window through `prompt::Prompts`); with
+  yes, a second connection of the route opens (every hop and host key checked again, with
+  the secrets that session read when it opened) and the channel opens there; with no, or with `NonInteractive`, the
+  session is `Failed` with `FailureKind::SessionRefused` and the refusal's message. The
+  answer is for that request alone. A connection closes when its last channel does, and
+  nothing reopens it; one going down does not take another.
+  `CoreEvent::SessionOnConnection` and `SessionSummary::connection_number` say which
+  connection of its route a session is on (1 the first). The core's own work (container
+  lists, following the folder, checks, when they arrive) never asks: it gets the refusal.
 - **A session belongs to no window.** `close` ends it; closing a window only detaches its
   views. Asking the person before closing the last view of a live session is the window's
   job, not the core's.

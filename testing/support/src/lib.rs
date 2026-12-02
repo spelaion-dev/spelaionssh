@@ -28,6 +28,9 @@ pub const SSH_BASTION: &str = "SPELAION_TEST_SSH_BASTION";
 pub const SSH_TARGET: &str = "SPELAION_TEST_SSH_TARGET";
 /// A target whose server has no SFTP subsystem.
 pub const SSH_NOSFTP: &str = "SPELAION_TEST_SSH_NOSFTP";
+/// The target's own server (its key, users and password) allowing one session per
+/// connection (`MaxSessions 1`).
+pub const SSH_ONE_SESSION: &str = "SPELAION_TEST_SSH_ONE_SESSION";
 /// A Telnet server with a login prompt.
 pub const TELNET: &str = "SPELAION_TEST_TELNET";
 /// An SSH server (the target's key) whose port opens only after [`KNOCK_SEQUENCE`] is knocked

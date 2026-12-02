@@ -79,6 +79,8 @@ services:
       HOSTKEY: target
     ports:
       - "127.0.0.1:24222:22"
+      # The same server with MaxSessions 1.
+      - "127.0.0.1:24224:2222"
     networks: [inner, direct]
 
   # The same server without the SFTP subsystem. Its health check fails if sshd offers one.

@@ -1,9 +1,11 @@
 //! [`Core`]: what the adapters drive (`docs/contracts.md`, "Core → adapters").
 //!
-//! Each session is an actor ([`crate::actor`]): a tokio task that owns its connection, its
-//! output and its views, spoken to through a channel. The `Core` keeps only a directory of
-//! them, behind a lock that is never held across an `.await`: which sessions exist, the
-//! state each announced last, which session each view belongs to, and who subscribed.
+//! Each session is an actor ([`crate::actor`]): a tokio task that owns its channel, its
+//! output and its views, spoken to through a channel. A server's connections belong to its
+//! route's actor ([`crate::routes`]), shared by its sessions. The `Core` keeps only a
+//! directory of the sessions, behind a lock that is never held across an `.await`: which
+//! exist, the state each announced last, which session each view belongs to, and who
+//! subscribed.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -17,6 +19,7 @@ use tokio::sync::mpsc;
 
 use crate::actor::{self, Command, Start};
 use crate::event::CoreEvent;
+use crate::routes::Routes;
 use crate::session::{SessionId, SessionKind, SessionSummary, TerminalSize, ViewId};
 use crate::view::{InputOrigin, RECENT_OUTPUT_DEFAULT_BYTES, ViewSink};
 
@@ -59,9 +62,9 @@ pub(crate) struct Shared {
     /// What `open` resolves with: the files as last loaded. Sessions already open keep the
     /// connection they resolved.
     config: RwLock<Config>,
-    known_hosts: KnownHosts,
     /// Where `password = { secret = "keychain" }` is read, and remembered.
     keychain: Arc<dyn Keychain>,
+    routes: Routes,
     next_session: AtomicU64,
     next_view: AtomicU64,
     directory: Mutex<Directory>,
@@ -95,8 +98,8 @@ impl Core {
         Self {
             shared: Arc::new(Shared {
                 config: RwLock::new(config),
-                known_hosts,
                 keychain,
+                routes: Routes::new(known_hosts),
                 next_session: AtomicU64::new(1),
                 next_view: AtomicU64::new(1),
                 directory: Mutex::new(Directory::default()),
@@ -151,6 +154,7 @@ impl Core {
             connection: Some(key.clone()),
             name: connection.name.clone(),
             state: state.clone(),
+            connection_number: None,
         };
         {
             let mut directory = self.shared.directory();
@@ -168,7 +172,7 @@ impl Core {
         tokio::spawn(actor::run(Start {
             session,
             connection,
-            known_hosts: self.shared.known_hosts.clone(),
+            routes: self.shared.routes.clone(),
             keychain: self.shared.keychain.clone(),
             interaction,
             size,
@@ -273,6 +277,11 @@ impl Shared {
             CoreEvent::SessionChanged { session, state } => {
                 if let Some(entry) = directory.sessions.get_mut(session) {
                     entry.summary.state = state.clone();
+                }
+            }
+            CoreEvent::SessionOnConnection { session, number } => {
+                if let Some(entry) = directory.sessions.get_mut(session) {
+                    entry.summary.connection_number = Some(*number);
                 }
             }
             CoreEvent::SessionRemoved { session } => {

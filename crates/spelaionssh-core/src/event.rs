@@ -28,6 +28,9 @@ pub enum CoreEvent {
     /// A password the person asked to remember was not saved in the system keychain
     /// (`message` says why, never the password). The session goes on.
     SecretNotSaved { session: SessionId, message: String },
+    /// The session's channel is on connection `number` of its route: 1 for the first, 2 for
+    /// a second one opened after asking the person (ADR-021).
+    SessionOnConnection { session: SessionId, number: u32 },
     /// The session is closed and gone; its id is never used again.
     SessionRemoved { session: SessionId },
     /// An input group's members, after any change. No members: the group is gone.
