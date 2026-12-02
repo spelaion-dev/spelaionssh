@@ -146,7 +146,15 @@ Rules:
   transport does it for it.
 - **A server may refuse one more session channel** (OpenSSH's `MaxSessions`, 10 by default).
   The transport reports it as its own error, apart from a failure of the connection, which
-  stays usable. What the core does then is SSH-111's decision.
+  stays usable. What the core does then is ADR-021:
+  - it asks the person through `Interaction::confirm_another_connection` before it opens a
+    second connection of the same route;
+  - the transport never opens one on its own;
+  - `NonInteractive` (the MCP server, the command line) answers no.
+
+  To arrive (ADR-021): `SessionRefused` says how many session channels the connection had
+  open, `Connection::sessions_open()` counts them, and `confirm_another_connection` is a new
+  `Interaction` method whose default answers no.
 - **Nothing is reopened or re-run.** `ConnectionState` only moves forward.
 - **Prompts go through `Interaction` and nowhere else.** The transport never reads a
   terminal or an environment variable for a secret.
@@ -260,7 +268,6 @@ their functions there.
 | What | Where it is decided |
 |---|---|
 | The schema of forwards, of a saved container and of clusters | SSH-67, SSH-96, SSH-102 |
-| What the core does when a server refuses one more channel | SSH-111 |
 | The 45 ms a channel's first output takes through a hop | SSH-110 |
 | Typing latency of other sessions while one floods | SSH-112 |
 | Files and transfers, forwards, containers and pods | a section here with each area's first item (SSH-51, SSH-67, SSH-93) |

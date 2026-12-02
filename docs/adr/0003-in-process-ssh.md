@@ -5,6 +5,8 @@
 - **Date:** 2026-12-01
 - **Decided by the owner:** 2026-12-01 (in process; the transport as a crate of this
   repository, started from SpelaionDB's)
+- **Amended by:** ADR-021 (one connection carries every use up to the server's limit of
+  sessions; past it, a second connection of the same route, only after asking the person)
 
 ## Context
 WinSSHTerm wraps PuTTY and WinSCP, which exist only on Windows. Wrapping the system's OpenSSH

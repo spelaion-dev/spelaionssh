@@ -82,8 +82,14 @@ error message holds one: each of those places has a test that says so.
   `raw-string` feature: names that are not UTF-8 need it.
 - **The explorer and each transfer get their own SFTP channel.** On a channel that is
   downloading, a listing takes 144 ms instead of 6: the server answers in order.
-- **Channels are counted** by the server (`MaxSessions`, with shells and commands). The
-  number of transfers at once per connection has to fit under it (SSH-111).
+- **Channels are counted** by the server (`MaxSessions`, with shells and commands). ADR-021
+  sets what follows:
+  - at most two transfers at once per connection, never above the limit learned from a
+    refusal;
+  - a transfer with no free session stays queued and says why;
+  - a second connection of the same route opens only after the person said yes, through
+    `Interaction`, and closes with its last channel;
+  - what the app does on its own never asks.
 - **Uploads need `russh-sftp`'s write settings raised**: with its defaults an upload through
   hops is two to seven times slower. Downloads need nothing.
 - **List folders on the raw session, in batches**: `read_dir` returns only when the whole

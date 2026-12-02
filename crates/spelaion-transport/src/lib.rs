@@ -350,7 +350,7 @@ pub enum TransportError {
     /// The server would not open one more session channel on a connection that is still up:
     /// most often its limit of sessions per connection (OpenSSH's `MaxSessions`, 10 by
     /// default), which counts shells, SFTP and commands together. The connection stays usable;
-    /// what to do then is the caller's decision (SSH-111).
+    /// what to do then is the caller's decision (ADR-021).
     #[error(
         "hop {} ({host}): the server refused one more session ({reason}); it may limit the sessions of one connection (MaxSessions)",
         hop + 1

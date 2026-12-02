@@ -4,6 +4,8 @@
 - **Confirmed by the owner:** 2026-12-02
 - **Date:** 2026-12-01
 - **Accepted by the owner:** 2026-12-01
+- **Amended by:** ADR-021 (at most two transfers at once per connection; a transfer with no
+  free session waits in the queue)
 
 ## Context
 WinSSHTerm hands file transfer to WinSCP, a separate Windows program. The product must do it
