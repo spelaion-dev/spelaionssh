@@ -25,7 +25,8 @@
 //! # Rules this crate guarantees
 //!
 //! - Only `direct-tcpip` is asked of a hop that is not the last one, never a shell.
-//! - A changed host key is a blocking error ([`TransportError::HostKeyChanged`]).
+//! - A changed host key is a blocking error ([`TransportError::HostKeyChanged`]), and so is a
+//!   revoked one ([`TransportError::HostKeyRevoked`]).
 //! - A [`SessionChannel`] is closed on the server, explicitly or when it is dropped. A server
 //!   that refuses one more is [`TransportError::SessionRefused`], and the connection stays up.
 //! - A [`ConnectionState`] only moves forward. Nothing is ever reopened or re-run on its own.
@@ -303,6 +304,20 @@ pub enum TransportError {
         file.display()
     )]
     HostKeyChanged {
+        hop: usize,
+        host: String,
+        file: PathBuf,
+        line: usize,
+    },
+
+    /// The key the server presented (or the authority that signed its certificate) is marked
+    /// `@revoked` for it in a `known_hosts`. Blocking like a changed key: nothing accepts it.
+    #[error(
+        "hop {} ({host}): THE SERVER KEY IS REVOKED and is refused. It is marked @revoked in {}:{line}",
+        hop + 1,
+        file.display()
+    )]
+    HostKeyRevoked {
         hop: usize,
         host: String,
         file: PathBuf,

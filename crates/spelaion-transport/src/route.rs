@@ -16,7 +16,7 @@ use tokio::task::JoinHandle;
 
 use crate::Secret;
 use crate::auth::authenticate;
-use crate::hostkeys::{self, KnownHosts};
+use crate::hostkeys::{self, HostKeyTypes, KnownHosts};
 use crate::{
     ConnectionState, HopSpec, HostInfo, Interaction, ProxySpec, RouteSpec, RouteStage,
     SecretRequest, Target, TransportError,
@@ -260,7 +260,10 @@ impl Lifecycle {
         };
         match done {
             Ok(value) => Ok(value),
-            Err(changed @ TransportError::HostKeyChanged { .. }) => Err(changed),
+            Err(
+                blocked @ (TransportError::HostKeyChanged { .. }
+                | TransportError::HostKeyRevoked { .. }),
+            ) => Err(blocked),
             Err(error) => Err(self.lost_before(hop).map_or(error, Loss::into_error)),
         }
     }
@@ -422,14 +425,15 @@ impl Route {
                 .ok_or(TransportError::Cancelled)?,
             );
         }
-        // Each hop asks its server for the key types `known_hosts` pins for it first.
+        // Each hop asks its server for the key types `known_hosts` pins for it first, and for
+        // host certificates when a file trusts an authority for it.
         let hop_config = |hop_spec: &HopSpec| {
-            let pinned = hostkeys::pinned_algorithms(known_hosts, &hop_spec.host, hop_spec.port);
+            let types = hostkeys::host_key_types(known_hosts, &hop_spec.host, hop_spec.port);
             Arc::new(client::Config {
                 keepalive_interval: spec.options.keepalive_interval,
                 keepalive_max: usize::try_from(spec.options.keepalive_count).unwrap_or(usize::MAX),
                 nodelay: true,
-                preferred: preferred(&pinned),
+                preferred: preferred(&types),
                 ..Default::default()
             })
         };
@@ -563,12 +567,15 @@ impl Route {
             let session = match lifecycle.unless_lost(hop, Box::pin(open_hop)).await {
                 Ok(session) => session,
                 Err(error) => {
-                    // A changed key the handler found is never hidden behind another reason.
-                    let changed = outcome
-                        .lock()
-                        .expect("lock poisoned")
-                        .take()
-                        .filter(|e| matches!(e, TransportError::HostKeyChanged { .. }));
+                    // A changed or revoked key the handler found is never hidden behind
+                    // another reason.
+                    let changed = outcome.lock().expect("lock poisoned").take().filter(|e| {
+                        matches!(
+                            e,
+                            TransportError::HostKeyChanged { .. }
+                                | TransportError::HostKeyRevoked { .. }
+                        )
+                    });
                     return Err(changed.unwrap_or(error));
                 }
             };
@@ -861,11 +868,19 @@ const MAC_ORDER: &[mac::Name] = &[
 ];
 
 /// What a hop offers its server (SpelaionDB's ADR-097): the algorithms above, the host key types `known_hosts`
-/// pins for it first, and russh's compression.
-fn preferred(pinned: &[Algorithm]) -> Preferred {
+/// pins for it first, and russh's compression. Host certificates are asked for only when a
+/// file trusts an authority for the host, in the same order as the keys: a server that has
+/// one then presents it ahead of a plain key, and with no such file it is never shown one.
+fn preferred(types: &HostKeyTypes) -> Preferred {
+    let key = preferred_key_types(&types.pinned, &Preferred::DEFAULT.key);
     Preferred {
         kex: KEX_ORDER.into(),
-        key: preferred_key_types(pinned, &Preferred::DEFAULT.key).into(),
+        host_key_certificates: if types.certificates {
+            key.clone().into()
+        } else {
+            Vec::new().into()
+        },
+        key: key.into(),
         cipher: CIPHER_ORDER.into(),
         mac: MAC_ORDER.into(),
         ..Preferred::DEFAULT
@@ -1092,7 +1107,7 @@ mod tests {
 
     #[test]
     fn a_hop_offers_what_openssh_offers_and_nothing_older() {
-        let offered = preferred(&[]);
+        let offered = preferred(&HostKeyTypes::default());
         let defaults = Preferred::DEFAULT;
         widens_only_with_openssh(&offered.kex, &defaults.kex, OPENSSH_KEX);
         widens_only_with_openssh(&offered.cipher, &defaults.cipher, OPENSSH_CIPHERS);

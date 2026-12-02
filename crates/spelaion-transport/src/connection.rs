@@ -16,7 +16,8 @@ use crate::{
 
 /// Opens `route` and returns the connection to its last hop, authenticated. Every hop's key
 /// is checked against `known_hosts` (ADR-007): a key that changed is
-/// [`TransportError::HostKeyChanged`], with no way to accept it; an unknown one is asked to
+/// [`TransportError::HostKeyChanged`], with no way to accept it, and a revoked one
+/// [`TransportError::HostKeyRevoked`]; an unknown one is asked to
 /// `interaction`, and learned into the app's own file if accepted. `observer` is told each part
 /// of the route as it starts, so a failure can be placed.
 ///

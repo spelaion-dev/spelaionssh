@@ -13,6 +13,11 @@
 #   hostkeys/<server>/  each SSH server's ed25519 host key, kept across containers; bastion1
 #                       also has an ECDSA P-256 and an RSA one
 #   known_hosts         those host keys under the names and ports a test uses to reach them
+#   host_ca             the authority that signs target's host certificate (host_ca.pub is what
+#                       a `@cert-authority` line trusts); no known_hosts line here names it
+#   hostkeys/target/ssh_host_ed25519_key-cert.pub
+#                       target's host certificate, for the names target, 127.0.0.1 and
+#                       localhost; sshd shows it only to a client that asks for certificates
 set -eu
 cd /work
 mkdir -p keys/hostkeys
@@ -58,6 +63,12 @@ host_key bastion2 ed25519 bastion2 "[bastion2]:2200" "[bastion2]:2201"
 host_key target ed25519 target "[127.0.0.1]:24222"
 host_key target-nosftp ed25519 target-nosftp "[127.0.0.1]:24223"
 mv known_hosts.new known_hosts
+
+# A host certificate authority and target's certificate from it, valid with no end date.
+[ -f host_ca ] || ssh-keygen -q -t ed25519 -N "" -C spelaion-test-host-ca -f host_ca
+cert=hostkeys/target/ssh_host_ed25519_key-cert.pub
+[ -f "$cert" ] || ssh-keygen -q -s host_ca -h -I target -n target,127.0.0.1,localhost \
+  -V always:forever hostkeys/target/ssh_host_ed25519_key.pub
 
 # The files belong to whoever owns this folder, not to the container's root, so the tests can
 # read them; private keys are then readable only by that owner, as OpenSSH's client wants.

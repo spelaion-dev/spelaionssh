@@ -12,10 +12,11 @@ authentication method and the host-key checks, and `Route::stream` gives a byte 
 target behind it. On it (SSH-14, `src/connection.rs`), the contract's `connect` and
 `Connection`: `open_session` gives a `SessionChannel` (a PTY, a shell, a command or a
 subsystem, its output as `ChannelEvent`s, or the channel as a `ByteStream` for SFTP), and
-`open_direct_tcpip` a `ByteStream`. Not there yet: `open_stream` (Telnet's). Then SSH-15 and
-SSH-16 (authentication), SSH-28 (hops), SSH-29 (proxies), SSH-30 (a hop as a command), SSH-31
-(keyboard-interactive, certificates) and SSH-117 (the `known_hosts` cases phase 0 found)
-review and finish what came.
+`open_direct_tcpip` a `ByteStream`. Not there yet: `open_stream` (Telnet's). `known_hosts`
+is our own parser (SSH-117): the cases phase 0 found, `@revoked` in every file, and host
+certificates from a trusted `@cert-authority`. Then SSH-15 and SSH-16 (authentication),
+SSH-28 (hops), SSH-29 (proxies), SSH-30 (a hop as a command) and SSH-31
+(keyboard-interactive, certificates) review and finish what came.
 
 **Two copies.** Until SpelaionDB depends on this crate (ADR-003), a fix to its code here is a
 fix to take to SpelaionDB's `crates/spelaion-ssh`, and the other way round: the README's table
@@ -34,6 +35,12 @@ what was changed.
   `TransportError::HostKeyChanged` with the file and line of the old one; there is no path
   that accepts it. Known hosts: the team folders' reviewed files first (a key any of them
   pins differently blocks), then the user's and the app's own.
+- A key marked `@revoked` for the host in **any** of those files is
+  `TransportError::HostKeyRevoked` (file and line), whatever the others trust: every file is
+  read before any decides. A host certificate is trusted when an authority a file trusts for
+  the host (`@cert-authority`) signed it and it is valid for the host now; one from another
+  authority counts as the plain key in it. Certificates are asked for only when some file
+  trusts an authority for the host. Only the app's own file is written, by our code.
 - Everything that needs a person goes through `Interaction`. `NonInteractive` answers no.
 - With an agent and an `identity_file`, only that key is offered: offering them all hits a
   server's `MaxAuthTries`.
@@ -66,7 +73,9 @@ what was changed.
   ignores `@revoked` and `@cert-authority` lines (a revoked key looks unknown, not refused);
   it splits fields on single spaces. `learn_known_hosts_path` begins a new file with an empty
   line. The transport needs its own parser (SpelaionDB's, if what SSH-107 brings has one),
-  with a test for each of these.
+  with a test for each of these. **Done** (SSH-117): SpelaionDB's parser came with SSH-107;
+  SSH-117 added what it lacked (`@revoked` across files, host certificates, its own writer)
+  and the tests.
 
 ## Tests
 Against the containers of `testing/docker` (its README has the servers, ports, users and

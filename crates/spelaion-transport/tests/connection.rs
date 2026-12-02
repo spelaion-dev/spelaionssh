@@ -504,7 +504,8 @@ async fn a_changed_key_cannot_be_got_around() {
 }
 
 /// Trust does not leak from another name or port, and a file that cannot be read, or a revoked
-/// key, never turns into "unknown, ask the person".
+/// key, never turns into "unknown, ask the person": a revoked key is its own blocking error,
+/// with the file and line that revoke it.
 #[tokio::test]
 async fn trust_is_not_borrowed_and_unreadable_files_do_not_ask() {
     let Some(server) = direct_nosftp() else {
@@ -541,16 +542,173 @@ async fn trust_is_not_borrowed_and_unreadable_files_do_not_ask() {
 
     // The key presented is revoked in the user's file: refused, though our file trusts it.
     let files = Files::new("revoked");
-    files.write(&files.user(), &format!("@revoked {}", server.right()));
+    files.write(
+        &files.user(),
+        &format!(
+            "# revoked
+@revoked {}",
+            server.right()
+        ),
+    );
     files.write(&files.app(), &server.right());
     let error = open(&server, &files.known(), person.clone())
         .await
         .expect_err("a revoked key is refused");
+    match &error {
+        TransportError::HostKeyRevoked {
+            hop: 0, file, line, ..
+        } => assert_eq!((file, *line), (&files.user(), 2)),
+        other => panic!("expected a revoked key, got {other:?}"),
+    }
+    assert!(error.to_string().contains("REVOKED"), "{error}");
+    assert!(person.asked().is_empty(), "asked {:?}", person.asked());
+}
+
+// --- Host certificates ------------------------------------------------------------------------
+//
+// testing/docker's target has a host certificate from `keys/host_ca`, for 127.0.0.1 among
+// other names. It shows it only to a client that asks for certificates, which ours does when a
+// `known_hosts` trusts an authority for the host.
+
+impl Server {
+    /// `ssh-ed25519 AAAA…` of the authority that signed target's host certificate.
+    fn host_authority(&self) -> String {
+        let path = self.keys.join("host_ca.pub");
+        let text =
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        text.split_whitespace()
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// A `@cert-authority` line that trusts `authority` for this server.
+    fn authority_line(&self, authority: &str) -> String {
+        format!(
+            "@cert-authority {} {authority}
+",
+            self.name()
+        )
+    }
+}
+
+/// A server whose certificate an authority trusted for it signed: connected with no question,
+/// whatever the file pins for it (an old key is not a changed key), and nothing is learned.
+/// Only a certificate gets it through: with nobody to ask, the plain key would be refused.
+#[tokio::test]
+async fn a_certificate_from_a_trusted_authority_connects_without_asking() {
+    let Some(server) = direct() else { return };
+    let person = Person::refusing();
+    let authority = server.authority_line(&server.host_authority());
+
+    for (name, user, team) in [
+        (
+            "cert-user",
+            format!(
+                "# our servers
+{authority}"
+            ),
+            None,
+        ),
+        (
+            "cert-old-pin",
+            format!("{}{authority}", server.wrong()),
+            None,
+        ),
+        ("cert-team", String::new(), Some(authority.clone())),
+    ] {
+        let files = Files::new(name);
+        files.write(&files.user(), &user);
+        let known = match &team {
+            Some(team) => {
+                files.write(&files.team(), team);
+                files.with_team()
+            }
+            None => files.known(),
+        };
+        let connection = open(&server, &known, person.clone())
+            .await
+            .unwrap_or_else(|e| panic!("{name}: a trusted certificate connects: {e:?}"));
+        let (said, status) = run(&connection, "echo certified").await;
+        assert_eq!((said.trim(), status), ("certified", Some(0)), "{name}");
+        connection.close().await;
+        assert_eq!(Files::read(&files.app()), None, "{name}: nothing to learn");
+    }
+    assert!(person.asked().is_empty(), "asked {:?}", person.asked());
+}
+
+/// An authority that did not sign the server's certificate: the certificate counts as the key
+/// in it, unknown, so it is asked (with that key's fingerprint) and, accepted, that key is
+/// learned. With nobody to ask, it is refused.
+#[tokio::test]
+async fn a_certificate_from_another_authority_is_asked_as_its_key() {
+    let Some(server) = direct() else { return };
+    let files = Files::new("cert-stranger");
+    // Another key as the authority: the client's own, which signed nothing.
+    let stranger = std::fs::read_to_string(server.keys.join("id_ed25519.pub")).unwrap();
+    let stranger = stranger
+        .split_whitespace()
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(" ");
+    files.write(&files.user(), &server.authority_line(&stranger));
+
+    let error = open(&server, &files.known(), Arc::new(NonInteractive))
+        .await
+        .expect_err("another authority's certificate is unknown");
     assert!(
-        matches!(&error, TransportError::Hop { message, .. } if message.contains("revoked")),
+        matches!(error, TransportError::HostKeyRejected { hop: 0, .. }),
         "{error:?}"
     );
+    assert_eq!(Files::read(&files.app()), None);
+
+    let person = Person::accepting();
+    let connection = open(&server, &files.known(), person.clone())
+        .await
+        .expect("accepted, it connects");
+    connection.close().await;
+    let asked = person.asked();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(
+        (asked[0].algorithm.as_str(), asked[0].fingerprint.as_str()),
+        ("ssh-ed25519", server.fingerprint().as_str())
+    );
+    let learned = Files::read(&files.app()).expect("the key is learned into our file");
+    assert_eq!(
+        learned.trim(),
+        server.right().trim(),
+        "the plain key is learned"
+    );
+}
+
+/// A certificate whose authority is revoked in another file is refused, though a team trusts
+/// the authority; with the file and line of the revocation, and nothing asked.
+#[tokio::test]
+async fn a_revoked_authority_refuses_its_certificates() {
+    let Some(server) = direct() else { return };
+    let files = Files::new("cert-revoked");
+    let authority = server.host_authority();
+    files.write(&files.team(), &server.authority_line(&authority));
+    files.write(
+        &files.user(),
+        &format!(
+            "@revoked * {authority}
+"
+        ),
+    );
+    let person = Person::accepting();
+
+    let error = open(&server, &files.with_team(), person.clone())
+        .await
+        .expect_err("a revoked authority's certificate is refused");
+    match &error {
+        TransportError::HostKeyRevoked { file, line, .. } => {
+            assert_eq!((file, *line), (&files.user(), 1));
+        }
+        other => panic!("expected a revoked key, got {other:?}"),
+    }
     assert!(person.asked().is_empty(), "asked {:?}", person.asked());
+    assert_eq!(Files::read(&files.app()), None);
 }
 
 // --- Channels ---------------------------------------------------------------------------------

@@ -84,7 +84,7 @@ and the Telnet server logs in.
 | `bastion1` | `127.0.0.1:24221` | OpenSSH, keys only, port forwarding (`direct-tcpip`) and no shell; host keys of three types (ed25519, ECDSA P-256, RSA) |
 | `bastion2` | `bastion2:22`, from bastion1 or a proxy | the same, with only an ed25519 host key |
 | `bastion2`, old MACs | `bastion2:2200` and `bastion2:2201`, from bastion1 or a proxy | the same server shaped like an old one: AES-CTR ciphers only, so a MAC must be agreed; 2200 offers only `hmac-sha1` and `hmac-md5`, 2201 only `hmac-md5` (no client of ours should agree one) |
-| `target` | `127.0.0.1:24222`; `target:22` from bastion2 or a proxy | OpenSSH with a shell and a PTY, SFTP, keys and a password, `MaxSessions` 10 (OpenSSH's default) |
+| `target` | `127.0.0.1:24222`; `target:22` from bastion2 or a proxy | OpenSSH with a shell and a PTY, SFTP, keys and a password, `MaxSessions` 10 (OpenSSH's default); a host certificate for its ed25519 key, shown only to a client that asks for certificates |
 | `target-nosftp` | `127.0.0.1:24223`; `target-nosftp:22` behind | the target without the SFTP subsystem; its health check fails if sshd offers one |
 | `telnet` | `127.0.0.1:24230`; `telnet:23` behind | BusyBox `telnetd`, with option negotiation and a login prompt |
 | `proxy` | `127.0.0.1:24280` (SOCKS5), `127.0.0.1:24281` (HTTP) | Dante and tinyproxy, both with a user and a password; they resolve names on their side |
@@ -101,7 +101,11 @@ and the Telnet server logs in.
   that one. The server never chooses.
 - bastion2's old-server listeners are the lines of SpelaionDB's `testing/docker` (its SDB-562
   and ADR-097), for a hop whose server has only SHA-1 or MD5 MACs.
-- Not here yet: keyboard-interactive authentication (Alpine's OpenSSH has no PAM),
+- target's host certificate is signed by `keys/host_ca` for the names `target`, `127.0.0.1`
+  and `localhost`, with no end date. A client that trusts `host_ca.pub` with a
+  `@cert-authority` line is shown it; OpenSSH's client asks for certificates by default and,
+  with no such line, checks the key inside against `known_hosts` as before.
+- Not here yet: keyboard-interactive authentication (Alpine's OpenSSH has no PAM), user
   certificates, and proxies without authentication. The items that need them add them.
 
 ## Keys
@@ -118,6 +122,8 @@ the next `up` makes new ones.
 | `id_agent` | for tests that load it into an agent and never read it from disk |
 | `authorized_keys` | what every SSH server accepts for `spelaion`: the four above, and the PuTTY test keys of `crates/spelaion-transport/tests/fixtures/ppk` (`ppk_rsa.pub`, `ppk_ed25519.pub`) |
 | `hostkeys/<server>/` | each SSH server's ed25519 host key, the same across containers; bastion1 also has `ssh_host_ecdsa_key` (P-256) and `ssh_host_rsa_key` (3072) |
+| `host_ca`, `host_ca.pub` | the authority of target's host certificate; no `known_hosts` line names it |
+| `hostkeys/target/ssh_host_ed25519_key-cert.pub` | target's host certificate, from `host_ca` |
 | `known_hosts` | every one of those host keys under the names a test reaches them by: `[127.0.0.1]:24221` (its three types), `bastion2`, `[bastion2]:2200`, `[bastion2]:2201`, `target`, `[127.0.0.1]:24222`, `target-nosftp`, `[127.0.0.1]:24223` |
 
 `known_hosts` holds every key every server can show, so it is complete whatever type a client
