@@ -1744,10 +1744,11 @@ async fn a_failing_hop_command_says_why() {
     let known = TempKnownHosts::new("failing-command");
     let said = "no-route-to-the-bastion-from-here";
     let mut first = hop("bastion.example", 22, "id_ed25519");
+    // The command runs without a shell (SSH-30): one that needs a shell names it.
     first.command = Some(if cfg!(windows) {
-        format!("echo {said} 1>&2 & exit 1")
+        format!("cmd /C \"echo {said} 1>&2 & exit 1\"")
     } else {
-        format!("echo {said} 1>&2; exit 1")
+        format!("sh -c \"echo {said} 1>&2; exit 1\"")
     });
     let spec = RouteSpec {
         hops: vec![first],
