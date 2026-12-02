@@ -163,6 +163,18 @@ pub struct HostInfo {
     pub fingerprint: String,
 }
 
+/// What the person is asked before the core opens a second connection of a route, because the
+/// server refused one more session channel on the first (ADR-021).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnotherConnection {
+    /// The server that refused: the route's last hop, as the person reaches it.
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    /// How many session channels the connection had open when it refused.
+    pub limit: usize,
+}
+
 /// Something to ask the person while a route opens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SecretRequest {
@@ -240,6 +252,14 @@ pub trait Interaction: Send + Sync {
 
     /// Forgets the passphrase remembered for the key file at `key` (it no longer decrypts it).
     async fn forget_passphrase(&self, _key: &Path) {}
+
+    /// The server refused one more session on a connection: `true` lets the core open a second
+    /// connection of the same route, which logs in again (ADR-021). The transport itself never
+    /// asks this nor opens one. By default it answers no, so an interaction that does not
+    /// override it (the MCP server's, the command line's) never opens a second connection.
+    async fn confirm_another_connection(&self, _request: &AnotherConnection) -> bool {
+        false
+    }
 }
 
 /// Headless: rejects unknown hosts and answers no question.
@@ -371,15 +391,19 @@ pub enum TransportError {
     /// The server would not open one more session channel on a connection that is still up:
     /// most often its limit of sessions per connection (OpenSSH's `MaxSessions`, 10 by
     /// default), which counts shells, SFTP and commands together. The connection stays usable;
-    /// what to do then is the caller's decision (ADR-021).
+    /// what to do then is the core's decision (ADR-021): it may ask the person
+    /// ([`Interaction::confirm_another_connection`]) before it opens a second connection.
     #[error(
-        "hop {} ({host}): the server refused one more session ({reason}); it may limit the sessions of one connection (MaxSessions)",
+        "hop {} ({host}): the server refused one more session ({reason}) with {open} open; it may limit the sessions of one connection (MaxSessions)",
         hop + 1
     )]
     SessionRefused {
         hop: usize,
         host: String,
         reason: String,
+        /// How many session channels the connection had open when the server refused: the
+        /// limit it learned for that connection.
+        open: usize,
     },
 
     #[error("hop {} ({host}): {message}", hop + 1)]
@@ -415,11 +439,42 @@ mod tests {
             hop: 0,
             host: "target".into(),
             reason: "open failed".into(),
+            open: 10,
         };
         assert_eq!(
             error.to_string(),
-            "hop 1 (target): the server refused one more session (open failed); it may limit the sessions of one connection (MaxSessions)"
+            "hop 1 (target): the server refused one more session (open failed) with 10 open; it may limit the sessions of one connection (MaxSessions)"
         );
+    }
+
+    /// Answers the questions every interaction must, and nothing else: it keeps the default
+    /// of everything it may override.
+    struct OnlyRequired;
+
+    #[async_trait]
+    impl Interaction for OnlyRequired {
+        async fn confirm_unknown_host(&self, _host: &HostInfo) -> bool {
+            true
+        }
+
+        async fn ask_secret(&self, _request: &SecretRequest) -> Option<Secret> {
+            Some(Secret::new("x"))
+        }
+    }
+
+    /// Nobody opens a second connection without an interaction that says yes (ADR-021): the
+    /// MCP server's and the command line's, and any that does not override the question.
+    #[tokio::test]
+    async fn a_second_connection_is_refused_unless_an_interaction_says_yes() {
+        let request = AnotherConnection {
+            host: "target".into(),
+            port: 22,
+            user: "spelaion".into(),
+            limit: 10,
+        };
+        assert!(!NonInteractive.confirm_another_connection(&request).await);
+        // Even one that accepts every host and answers every secret.
+        assert!(!OnlyRequired.confirm_another_connection(&request).await);
     }
 
     #[test]
