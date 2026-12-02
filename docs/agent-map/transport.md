@@ -9,10 +9,13 @@ The types of `src/lib.rs` and `Secret`, and SpelaionDB's code under them (SSH-10
 `crates/spelaion-ssh` at a named commit; the crate's `README.md` says what came, what was left
 out and what changed): `Route::connect` opens a chain of hops (or a proxy alone) with every
 authentication method and the host-key checks, and `Route::stream` gives a byte stream to a
-target behind it. Not there yet: the contract's `connect`, `open_stream` and `Connection`
-(SSH-14, built on `Route`). Then SSH-15 and SSH-16 (authentication), SSH-28 (hops), SSH-29
-(proxies), SSH-30 (a hop as a command) and SSH-31 (keyboard-interactive, certificates) review
-and finish what came.
+target behind it. On it (SSH-14, `src/connection.rs`), the contract's `connect` and
+`Connection`: `open_session` gives a `SessionChannel` (a PTY, a shell, a command or a
+subsystem, its output as `ChannelEvent`s, or the channel as a `ByteStream` for SFTP), and
+`open_direct_tcpip` a `ByteStream`. Not there yet: `open_stream` (Telnet's). Then SSH-15 and
+SSH-16 (authentication), SSH-28 (hops), SSH-29 (proxies), SSH-30 (a hop as a command), SSH-31
+(keyboard-interactive, certificates) and SSH-117 (the `known_hosts` cases phase 0 found)
+review and finish what came.
 
 **Two copies.** Until SpelaionDB depends on this crate (ADR-003), a fix to its code here is a
 fix to take to SpelaionDB's `crates/spelaion-ssh`, and the other way round: the README's table
@@ -35,6 +38,11 @@ what was changed.
 - With an agent and an `identity_file`, only that key is offered: offering them all hits a
   server's `MaxAuthTries`.
 - A `ConnectionState` only moves forward. Nothing is reopened or re-run.
+- A `SessionChannel` closes on the server however it ends: `close`, or dropped (its close is
+  sent from a task). A `Connection` is a handle: the route closes on `close`, or when every
+  handle **and every channel or stream opened on it** is dropped; a channel keeps its
+  connection alive. A session channel the server refuses is `SessionRefused`, never a failure
+  of the connection.
 - No message of `TransportError` holds a secret. Hops are counted from 1 in messages and from
   0 in fields.
 
@@ -68,3 +76,18 @@ the `spelaionssh-testing` dev-dependency; without them the tests say they were s
 skipped is not tested. Its `known_hosts` pins every server's host key, for the host-key tests. Every security rule above has a test that tries to
 get around it: a changed key, an unknown key refused, a hop that fails in each position.
 Agents on Windows (OpenSSH's and Pageant) are tried by hand; say which were.
+
+`tests/connection.rs` writes each test's own `known_hosts` from `keys/hostkeys/<server>/`
+under the address it reaches the server by, so it does not depend on the published ports. To
+see whether the server still holds a connection's session, a command on it prints `$PPID` (the
+connection's `sshd-session` process) and a second connection looks for it in `/proc`; to see
+that a channel was closed on the server, fill the target's `MaxSessions` (10) and watch one
+come back.
+
+**OpenSSH 9.8+ penalises a source that drops connections before authenticating**
+(`PerSourcePenalties`, `noauth`, 1 s each; past 15 s accrued it refuses that address for a
+while, and the client sees `Disconnected` during the handshake). Every refused or changed host
+key, and every banner check, is such a connection, and all of the host's tests share one
+source address. Keep each server under ten of them per run (`tests/connection.rs` puts its
+host-key bypass tests on `target-nosftp` for that), and do not rerun such tests back to back
+against the same containers until testing/docker exempts the test client (SSH-119).

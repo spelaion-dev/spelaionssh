@@ -7,9 +7,12 @@
 //! The crate's contract: the types a caller builds and receives, and the [`Interaction`] a
 //! caller implements. And the code SpelaionDB's `crates/spelaion-ssh` connects with: a
 //! [`Route`] opens a [`RouteSpec`] (its chain of hops with their authentication and host keys,
-//! or its proxy alone) and gives byte streams to targets behind it. What the crate must offer in
-//! the end is in `docs/contracts.md`; the connection that the core uses (`connect`,
-//! `Connection`) is built on [`Route`] next.
+//! or its proxy alone) and gives byte streams to targets behind it.
+//!
+//! On it, the connection the core uses ([`connect`] and [`Connection`], `docs/contracts.md`):
+//! a route opened to its last hop, on which [`SessionChannel`]s (a shell, a command, SFTP) and
+//! `direct-tcpip` channels are opened. What the crate must still offer is in
+//! `docs/contracts.md` (`open_stream`).
 //!
 //! These types are SpelaionDB's (`spelaion-dev/spelaiondb`, `crates/spelaion-ssh/src/lib.rs`
 //! at commit `ae18589`, and `Secret` from `crates/spelaion-driver-api/src/secret.rs`), both
@@ -23,10 +26,13 @@
 //!
 //! - Only `direct-tcpip` is asked of a hop that is not the last one, never a shell.
 //! - A changed host key is a blocking error ([`TransportError::HostKeyChanged`]).
+//! - A [`SessionChannel`] is closed on the server, explicitly or when it is dropped. A server
+//!   that refuses one more is [`TransportError::SessionRefused`], and the connection stays up.
 //! - A [`ConnectionState`] only moves forward. Nothing is ever reopened or re-run on its own.
 //! - A [`Secret`] is never printed, and no message of [`TransportError`] holds one.
 
 mod auth;
+mod connection;
 mod hostkeys;
 mod proxy;
 mod route;
@@ -37,6 +43,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
+pub use connection::{ChannelEvent, Connection, SessionChannel, connect};
 pub use hostkeys::KnownHosts;
 pub use route::{ByteStream, Route};
 pub use secret::Secret;
@@ -340,6 +347,20 @@ pub enum TransportError {
         timed_out: bool,
     },
 
+    /// The server would not open one more session channel on a connection that is still up:
+    /// most often its limit of sessions per connection (OpenSSH's `MaxSessions`, 10 by
+    /// default), which counts shells, SFTP and commands together. The connection stays usable;
+    /// what to do then is the caller's decision (SSH-111).
+    #[error(
+        "hop {} ({host}): the server refused one more session ({reason}); it may limit the sessions of one connection (MaxSessions)",
+        hop + 1
+    )]
+    SessionRefused {
+        hop: usize,
+        host: String,
+        reason: String,
+    },
+
     #[error("hop {} ({host}): {message}", hop + 1)]
     Hop {
         hop: usize,
@@ -364,6 +385,19 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "hop 2 (bastion2): unknown server and its fingerprint was not confirmed"
+        );
+    }
+
+    #[test]
+    fn a_refused_session_says_it_may_be_the_servers_limit() {
+        let error = TransportError::SessionRefused {
+            hop: 0,
+            host: "target".into(),
+            reason: "open failed".into(),
+        };
+        assert_eq!(
+            error.to_string(),
+            "hop 1 (target): the server refused one more session (open failed); it may limit the sessions of one connection (MaxSessions)"
         );
     }
 

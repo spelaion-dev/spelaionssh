@@ -700,6 +700,20 @@ impl Route {
         }
     }
 
+    /// The last hop's session: what a [`crate::Connection`] opens its channels on. `None` for
+    /// a route that is only a proxy.
+    pub(crate) fn last_session(&self) -> Option<&Handle<HopHandler>> {
+        match &self.shape {
+            Shape::Hops { last, .. } => Some(last),
+            Shape::Proxy(..) => None,
+        }
+    }
+
+    /// Why nothing can go through the route, if it cannot.
+    pub(crate) fn usable(&self) -> Result<(), TransportError> {
+        self.lifecycle.usable()
+    }
+
     /// Current state and change notifications.
     pub fn state(&self) -> watch::Receiver<ConnectionState> {
         self.lifecycle.state.subscribe()
@@ -737,11 +751,27 @@ impl<T: AsyncRead + AsyncWrite + Send + Unpin> Bytes for T {}
 
 /// A byte stream to a target ([`Route::stream`]). Dropping it closes it: a `direct-tcpip`
 /// channel's stream sends its close, and a proxy's connection is a TCP socket.
-pub struct ByteStream(Pin<Box<dyn Bytes>>);
+pub struct ByteStream {
+    inner: Pin<Box<dyn Bytes>>,
+    /// What must live as long as the stream (the [`crate::Connection`] it was opened on).
+    /// Declared after `inner`, so the stream closes first.
+    _keep: Option<Arc<dyn std::any::Any + Send + Sync>>,
+}
 
 impl ByteStream {
-    fn new(inner: impl AsyncRead + AsyncWrite + Send + Unpin + 'static) -> Self {
-        Self(Box::pin(inner))
+    pub(crate) fn new(inner: impl AsyncRead + AsyncWrite + Send + Unpin + 'static) -> Self {
+        Self {
+            inner: Box::pin(inner),
+            _keep: None,
+        }
+    }
+
+    /// The same stream, keeping `owner` alive until it is dropped.
+    pub(crate) fn keeping(self, owner: Arc<dyn std::any::Any + Send + Sync>) -> Self {
+        Self {
+            inner: self.inner,
+            _keep: Some(owner),
+        }
     }
 }
 
@@ -751,7 +781,7 @@ impl AsyncRead for ByteStream {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
-        self.0.as_mut().poll_read(cx, buf)
+        self.inner.as_mut().poll_read(cx, buf)
     }
 }
 
@@ -761,15 +791,15 @@ impl AsyncWrite for ByteStream {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
-        self.0.as_mut().poll_write(cx, buf)
+        self.inner.as_mut().poll_write(cx, buf)
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        self.0.as_mut().poll_flush(cx)
+        self.inner.as_mut().poll_flush(cx)
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        self.0.as_mut().poll_shutdown(cx)
+        self.inner.as_mut().poll_shutdown(cx)
     }
 }
 

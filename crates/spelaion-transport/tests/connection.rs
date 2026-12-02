@@ -1,0 +1,920 @@
+//! The connection the core uses (`connect`, `Connection`, `SessionChannel`), against the servers
+//! in `testing/docker` (its README has the servers, the variables and the keys):
+//! `docker compose -f testing/docker/compose.yaml up -d --build --wait`, then load
+//! `testing/docker/test.env`. Without its variables a test says it was skipped, and skipped is
+//! not tested.
+//!
+//! Most tests go straight to the target (`SPELAION_TEST_SSH_TARGET`): a route of one hop and no
+//! proxy. Each writes its own `known_hosts` from the server's host key in the keys folder,
+//! under the address it reaches the server by, so they do not depend on the published ports.
+//!
+//! OpenSSH 9.8 and later penalise a source address that opens connections and drops them
+//! before authenticating (`PerSourcePenalties`, `noauth`): past about fifteen in a short while
+//! it refuses that address for a time. Every refused or changed host key here is such a
+//! connection, so the tests that try to get around the host-key barrier go to the target
+//! without SFTP (`SPELAION_TEST_SSH_NOSFTP`), another server with its own count, and each
+//! server gets fewer than ten per run.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use russh::keys::HashAlg;
+use spelaion_transport::{
+    AuthMethod, ChannelEvent, Connection, ConnectionState, HopSpec, HostInfo, Interaction,
+    KnownHosts, NonInteractive, RouteSpec, RouteStage, Secret, SecretRequest, SessionChannel,
+    Target, TransportError, connect,
+};
+use spelaionssh_testing as env;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+/// How long anything a server does may take here.
+const LIMIT: Duration = Duration::from_secs(10);
+
+/// The target, reached directly, once the keys are there too; `None` (said loudly) when
+/// either is not.
+fn direct() -> Option<Server> {
+    server(env::SSH_TARGET, "target")
+}
+
+/// The target without SFTP, reached directly: the same kind of server, for the tests that
+/// leave many connections unauthenticated.
+fn direct_nosftp() -> Option<Server> {
+    server(env::SSH_NOSFTP, "target-nosftp")
+}
+
+fn server(var: &str, keys_name: &'static str) -> Option<Server> {
+    let addr = env::address(var)?;
+    let keys = env::keys()?;
+    let (host, port) = addr.rsplit_once(':').expect("host:port");
+    Some(Server {
+        host: host.to_string(),
+        port: port.parse().expect("port"),
+        keys,
+        keys_name,
+    })
+}
+
+struct Server {
+    host: String,
+    port: u16,
+    keys: PathBuf,
+    /// Its folder in the keys' `hostkeys`.
+    keys_name: &'static str,
+}
+
+impl Server {
+    /// A route of one hop, the target, with testing/docker's key.
+    fn route(&self) -> RouteSpec {
+        RouteSpec {
+            hops: vec![hop(&self.host, self.port, &self.keys)],
+            ..Default::default()
+        }
+    }
+
+    /// The name `known_hosts` gives the target as this test reaches it.
+    fn name(&self) -> String {
+        if self.port == 22 {
+            self.host.clone()
+        } else {
+            format!("[{}]:{}", self.host, self.port)
+        }
+    }
+
+    /// `ssh-ed25519 AAAA…` of `server`'s host key (`target`, `bastion1`…).
+    fn host_key(&self, server: &str) -> String {
+        let path = self
+            .keys
+            .join("hostkeys")
+            .join(server)
+            .join("ssh_host_ed25519_key.pub");
+        let text =
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let mut fields = text.split_whitespace();
+        format!(
+            "{} {}",
+            fields.next().expect("key type"),
+            fields.next().expect("key")
+        )
+    }
+
+    /// `ssh-ed25519 AAAA…` of this server's own host key.
+    fn own_key(&self) -> String {
+        self.host_key(self.keys_name)
+    }
+
+    /// A `known_hosts` line that pins the server's real key.
+    fn right(&self) -> String {
+        format!("{} {}\n", self.name(), self.own_key())
+    }
+
+    /// A `known_hosts` line that pins another server's key for this one: a changed key.
+    fn wrong(&self) -> String {
+        format!("{} {}\n", self.name(), self.host_key("bastion1"))
+    }
+
+    /// The `SHA256:…` fingerprint of the server's key, as OpenSSH shows it.
+    fn fingerprint(&self) -> String {
+        let key = self.own_key();
+        let encoded = key.split_whitespace().nth(1).expect("key");
+        russh::keys::parse_public_key_base64(encoded)
+            .expect("a public key")
+            .fingerprint(HashAlg::Sha256)
+            .to_string()
+    }
+}
+
+fn hop(host: &str, port: u16, keys: &Path) -> HopSpec {
+    HopSpec {
+        host: host.into(),
+        port,
+        user: env::SSH_USER.into(),
+        auth: vec![AuthMethod::Key],
+        identity_file: Some(keys.join("id_ed25519")),
+        password: None,
+        command: None,
+    }
+}
+
+/// A folder of `known_hosts` files for one test: the user's, the app's and a team's.
+struct Files(PathBuf);
+
+impl Files {
+    fn new(name: &str) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("spelaion-connection-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn user(&self) -> PathBuf {
+        self.0.join("user_known_hosts")
+    }
+
+    fn app(&self) -> PathBuf {
+        self.0.join("app").join("known_hosts")
+    }
+
+    fn team(&self) -> PathBuf {
+        self.0.join("team_known_hosts")
+    }
+
+    fn write(&self, path: &Path, content: &str) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(path, content).unwrap();
+    }
+
+    /// The user's file and ours, as the app passes them.
+    fn known(&self) -> KnownHosts {
+        KnownHosts {
+            team_files: Vec::new(),
+            user_file: Some(self.user()),
+            app_file: self.app(),
+        }
+    }
+
+    fn with_team(&self) -> KnownHosts {
+        KnownHosts {
+            team_files: vec![self.team()],
+            ..self.known()
+        }
+    }
+
+    fn read(path: &Path) -> Option<String> {
+        std::fs::read_to_string(path).ok()
+    }
+}
+
+impl Drop for Files {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The person: accepts unknown hosts or not, and records what they were asked. Questions of
+/// secrets are a mistake here (the key has no passphrase).
+#[derive(Default)]
+struct Person {
+    accepts: bool,
+    asked: Mutex<Vec<HostInfo>>,
+}
+
+impl Person {
+    fn accepting() -> Arc<Self> {
+        Arc::new(Self {
+            accepts: true,
+            ..Default::default()
+        })
+    }
+
+    fn refusing() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    fn asked(&self) -> Vec<HostInfo> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl Interaction for Person {
+    async fn confirm_unknown_host(&self, host: &HostInfo) -> bool {
+        self.asked.lock().unwrap().push(host.clone());
+        self.accepts
+    }
+
+    async fn ask_secret(&self, request: &SecretRequest) -> Option<Secret> {
+        panic!("nothing should be asked here: {request:?}");
+    }
+}
+
+async fn open(
+    server: &Server,
+    known: &KnownHosts,
+    person: Arc<dyn Interaction>,
+) -> Result<Connection, TransportError> {
+    tokio::time::timeout(LIMIT, connect(&server.route(), known, person, |_| {}))
+        .await
+        .expect("connects or fails in time")
+}
+
+/// What a command printed on its standard output, and its exit status.
+async fn run(connection: &Connection, command: &str) -> (String, Option<u32>) {
+    let mut channel = connection.open_session().await.expect("a session channel");
+    channel.exec(command).await.expect("the command starts");
+    let mut out = Vec::new();
+    let mut status = None;
+    tokio::time::timeout(LIMIT, async {
+        while let Some(event) = channel.next().await {
+            match event {
+                ChannelEvent::Data(data) => out.extend_from_slice(&data),
+                ChannelEvent::ExitStatus(code) => status = Some(code),
+                ChannelEvent::Stderr(_) | ChannelEvent::Eof | ChannelEvent::ExitSignal { .. } => {}
+            }
+        }
+    })
+    .await
+    .expect("the command ends in time");
+    (String::from_utf8_lossy(&out).into_owned(), status)
+}
+
+/// Reads a channel's output until it contains `needle`.
+async fn read_until(channel: &mut SessionChannel, needle: &str) -> String {
+    let mut seen = String::new();
+    tokio::time::timeout(LIMIT, async {
+        while !seen.contains(needle) {
+            match channel.next().await {
+                Some(ChannelEvent::Data(data)) => seen.push_str(&String::from_utf8_lossy(&data)),
+                Some(_) => {}
+                None => panic!("the channel closed before {needle:?}; it said {seen:?}"),
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no {needle:?} in time; it said {seen:?}"));
+    seen
+}
+
+// --- Host keys --------------------------------------------------------------------------------
+
+/// A host the user's `known_hosts` pins: connected, nothing asked, nothing written anywhere.
+#[tokio::test]
+async fn a_known_host_connects_without_asking_and_writes_nothing() {
+    let Some(server) = direct() else { return };
+    let files = Files::new("known");
+    let user = format!("# my hosts\n\n{}", server.right());
+    files.write(&files.user(), &user);
+    let person = Person::refusing();
+    let stages = Arc::new(Mutex::new(Vec::new()));
+    let seen = stages.clone();
+
+    let connection = connect(
+        &server.route(),
+        &files.known(),
+        person.clone(),
+        move |stage| {
+            seen.lock().unwrap().push(stage);
+        },
+    )
+    .await
+    .expect("a known host connects");
+
+    assert_eq!(connection.state(), ConnectionState::Up);
+    assert_eq!(*stages.lock().unwrap(), [RouteStage::Hop(0)]);
+    assert!(person.asked().is_empty(), "asked {:?}", person.asked());
+    assert_eq!(Files::read(&files.user()).as_deref(), Some(user.as_str()));
+    assert_eq!(Files::read(&files.app()), None, "nothing to learn");
+    connection.close().await;
+}
+
+/// A host no file names: its fingerprint is asked; accepted, it is learned into the app's own
+/// file (never the user's), and the next connection needs no question.
+#[tokio::test]
+async fn a_new_host_accepted_is_learned_into_our_file_only() {
+    let Some(server) = direct() else { return };
+    let files = Files::new("accepted");
+    let user = format!("elsewhere {}\n", server.own_key());
+    files.write(&files.user(), &user);
+    let person = Person::accepting();
+
+    let connection = open(&server, &files.known(), person.clone())
+        .await
+        .expect("an accepted host connects");
+    assert_eq!(connection.state(), ConnectionState::Up);
+    assert_eq!(
+        person.asked(),
+        [HostInfo {
+            hop: 0,
+            host: server.host.clone(),
+            port: server.port,
+            algorithm: "ssh-ed25519".into(),
+            fingerprint: server.fingerprint(),
+        }]
+    );
+    connection.close().await;
+
+    assert_eq!(Files::read(&files.user()).as_deref(), Some(user.as_str()));
+    let learned = Files::read(&files.app()).expect("the key is learned into our file");
+    assert!(
+        learned
+            .lines()
+            .any(|line| line.trim() == server.right().trim()),
+        "{learned:?}"
+    );
+
+    // Learned: headless, with nobody to ask, it connects.
+    let again = open(&server, &files.known(), Arc::new(NonInteractive))
+        .await
+        .expect("a learned host connects without asking");
+    again.close().await;
+}
+
+/// A host no file names, refused (or with nobody to ask): not connected, nothing learned.
+#[tokio::test]
+async fn a_new_host_refused_is_neither_connected_nor_learned() {
+    let Some(server) = direct() else { return };
+    let files = Files::new("refused");
+    let person = Person::refusing();
+
+    let error = open(&server, &files.known(), person.clone())
+        .await
+        .expect_err("a refused host is not connected");
+    assert!(
+        matches!(&error, TransportError::HostKeyRejected { hop: 0, host } if *host == server.host),
+        "{error:?}"
+    );
+    assert_eq!(person.asked().len(), 1);
+    assert_eq!(Files::read(&files.app()), None);
+
+    let error = open(&server, &files.known(), Arc::new(NonInteractive))
+        .await
+        .expect_err("headless refuses unknown hosts");
+    assert!(
+        matches!(error, TransportError::HostKeyRejected { .. }),
+        "{error:?}"
+    );
+    assert_eq!(Files::read(&files.app()), None);
+}
+
+/// A changed key: blocked, with the file and the line of the old key (comments and blank lines
+/// counted), and no question that could accept it.
+#[tokio::test]
+async fn a_changed_key_blocks_with_its_file_and_line() {
+    let Some(server) = direct() else { return };
+    let files = Files::new("changed");
+    files.write(
+        &files.user(),
+        &format!("# one\n\n# three\n{}", server.wrong()),
+    );
+    let person = Person::accepting();
+
+    let error = open(&server, &files.known(), person.clone())
+        .await
+        .expect_err("a changed key blocks");
+    match &error {
+        TransportError::HostKeyChanged {
+            hop,
+            host,
+            file,
+            line,
+        } => {
+            assert_eq!((*hop, host.as_str()), (0, server.host.as_str()));
+            assert_eq!(file, &files.user());
+            assert_eq!(*line, 4);
+        }
+        other => panic!("expected a changed key, got {other:?}"),
+    }
+    let message = error.to_string();
+    assert!(message.contains("THE SERVER KEY HAS CHANGED"), "{message}");
+    assert!(
+        message.contains(&format!("{}:4", files.user().display())),
+        "{message}"
+    );
+    assert!(person.asked().is_empty(), "a changed key is never asked");
+    assert_eq!(Files::read(&files.app()), None, "nothing learned");
+
+    // Trying again changes nothing: nothing was learned that lets it through.
+    let again = open(&server, &files.known(), person.clone()).await;
+    assert!(
+        matches!(again, Err(TransportError::HostKeyChanged { line: 4, .. })),
+        "{again:?}"
+    );
+}
+
+/// The ways around a changed key that a file layout could offer, each still blocked, and none
+/// asks the person (who would accept anything).
+#[tokio::test]
+async fn a_changed_key_cannot_be_got_around() {
+    let Some(server) = direct_nosftp() else {
+        return;
+    };
+    let person = Person::accepting();
+    let blocked_in =
+        |result: Result<Connection, TransportError>, path: &Path, at: usize| match result {
+            Err(TransportError::HostKeyChanged { file, line, .. }) => {
+                assert_eq!((file.as_path(), line), (path, at));
+            }
+            other => panic!(
+                "expected a changed key in {}:{at}, got {other:?}",
+                path.display()
+            ),
+        };
+
+    // Our own file pins the right key, the user's another: the user's comes first and blocks.
+    let files = Files::new("around-app");
+    files.write(&files.user(), &server.wrong());
+    files.write(&files.app(), &server.right());
+    blocked_in(
+        open(&server, &files.known(), person.clone()).await,
+        &files.user(),
+        1,
+    );
+
+    // Only our file names the host, with a key that has changed since it was learned.
+    let files = Files::new("around-learned");
+    files.write(&files.app(), &format!("\n{}", server.wrong()));
+    blocked_in(
+        open(&server, &files.known(), person.clone()).await,
+        &files.app(),
+        2,
+    );
+
+    // A team pins another key: the user's and our files pinning the right one do not outvote it.
+    let files = Files::new("around-team");
+    files.write(&files.team(), &server.wrong());
+    files.write(&files.user(), &server.right());
+    files.write(&files.app(), &server.right());
+    blocked_in(
+        open(&server, &files.with_team(), person.clone()).await,
+        &files.team(),
+        1,
+    );
+
+    // The right key pinned too, on a later line of the same file, does not hide the other.
+    let files = Files::new("around-two-lines");
+    files.write(
+        &files.user(),
+        &format!("{}{}", server.wrong(), server.right()),
+    );
+    let both = open(&server, &files.known(), person.clone()).await;
+    // Every pin of a file is a key the host may present: one that matches is trusted (as
+    // OpenSSH does), so this connects. What it must not do is ask, or learn.
+    both.expect("a host may have several approved keys")
+        .close()
+        .await;
+    assert_eq!(Files::read(&files.app()), None);
+
+    // A wildcard that pins another key covers the host too.
+    let files = Files::new("around-wildcard");
+    files.write(
+        &files.user(),
+        &format!("*  {}\n", server.host_key("bastion1")),
+    );
+    blocked_in(
+        open(&server, &files.known(), person.clone()).await,
+        &files.user(),
+        1,
+    );
+
+    assert!(person.asked().is_empty(), "asked {:?}", person.asked());
+}
+
+/// Trust does not leak from another name or port, and a file that cannot be read, or a revoked
+/// key, never turns into "unknown, ask the person".
+#[tokio::test]
+async fn trust_is_not_borrowed_and_unreadable_files_do_not_ask() {
+    let Some(server) = direct_nosftp() else {
+        return;
+    };
+
+    // The right key, pinned for the same host on another port: unknown here.
+    let files = Files::new("other-port");
+    let other_port = if server.port == 2222 { 2223 } else { 2222 };
+    files.write(
+        &files.user(),
+        &format!("[{}]:{other_port} {}\n", server.host, server.own_key()),
+    );
+    let error = open(&server, &files.known(), Arc::new(NonInteractive))
+        .await
+        .expect_err("another port's pin is not this one's");
+    assert!(
+        matches!(error, TransportError::HostKeyRejected { .. }),
+        "{error:?}"
+    );
+
+    // The user's known_hosts is a folder (it cannot be read): an error, no question.
+    let files = Files::new("unreadable");
+    std::fs::create_dir_all(files.user()).unwrap();
+    files.write(&files.app(), &server.right());
+    let person = Person::accepting();
+    let error = open(&server, &files.known(), person.clone())
+        .await
+        .expect_err("an unreadable known_hosts stops the connection");
+    assert!(
+        matches!(&error, TransportError::Hop { hop: 0, message, .. } if message.contains("could not read")),
+        "{error:?}"
+    );
+
+    // The key presented is revoked in the user's file: refused, though our file trusts it.
+    let files = Files::new("revoked");
+    files.write(&files.user(), &format!("@revoked {}", server.right()));
+    files.write(&files.app(), &server.right());
+    let error = open(&server, &files.known(), person.clone())
+        .await
+        .expect_err("a revoked key is refused");
+    assert!(
+        matches!(&error, TransportError::Hop { message, .. } if message.contains("revoked")),
+        "{error:?}"
+    );
+    assert!(person.asked().is_empty(), "asked {:?}", person.asked());
+}
+
+// --- Channels ---------------------------------------------------------------------------------
+
+/// A known connection for the channel tests.
+async fn connected(server: &Server, name: &str) -> (Connection, Files) {
+    let files = Files::new(name);
+    files.write(&files.user(), &server.right());
+    let connection = open(server, &files.known(), Arc::new(NonInteractive))
+        .await
+        .expect("connects");
+    (connection, files)
+}
+
+#[tokio::test]
+async fn a_command_runs_on_a_session_channel() {
+    let Some(server) = direct() else { return };
+    let (connection, _files) = connected(&server, "command").await;
+
+    let (out, status) = run(&connection, "echo hello; echo oops >&2; exit 3").await;
+    assert_eq!(out, "hello\n");
+    assert_eq!(status, Some(3));
+
+    // Several channels of one connection, one after another and at once.
+    let (a, b) = tokio::join!(run(&connection, "echo a"), run(&connection, "echo b"));
+    assert_eq!((a.0.as_str(), b.0.as_str()), ("a\n", "b\n"));
+    connection.close().await;
+}
+
+#[tokio::test]
+async fn a_shell_with_a_terminal_runs_and_resizes() {
+    let Some(server) = direct() else { return };
+    let (connection, _files) = connected(&server, "shell").await;
+
+    let mut shell = connection.open_session().await.expect("a session channel");
+    shell
+        .request_pty("xterm-256color", 80, 24)
+        .await
+        .expect("a terminal");
+    shell.shell().await.expect("a shell");
+    shell.write(b"stty size; echo do''ne\n").await.unwrap();
+    let said = read_until(&mut shell, "done").await;
+    assert!(said.contains("24 80"), "{said:?}");
+
+    shell.resize(100, 40).await.expect("resized");
+    shell.write(b"stty size; echo resi''zed\n").await.unwrap();
+    let said = read_until(&mut shell, "resized").await;
+    assert!(said.contains("40 100"), "{said:?}");
+
+    shell.write(b"exit 0\n").await.unwrap();
+    let mut status = None;
+    tokio::time::timeout(LIMIT, async {
+        while let Some(event) = shell.next().await {
+            if let ChannelEvent::ExitStatus(code) = event {
+                status = Some(code);
+            }
+        }
+    })
+    .await
+    .expect("the shell exits");
+    assert_eq!(status, Some(0));
+    connection.close().await;
+}
+
+/// A `direct-tcpip` channel to the target's own echo service, through the connection.
+#[tokio::test]
+async fn a_direct_tcpip_channel_carries_bytes_both_ways() {
+    let Some(server) = direct() else { return };
+    let (connection, _files) = connected(&server, "forward").await;
+    let (host, port) = env::inside::ECHO.rsplit_once(':').unwrap();
+    let echo = Target {
+        host: host.into(),
+        port: port.parse().unwrap(),
+    };
+    let mut stream = connection
+        .open_direct_tcpip(&echo)
+        .await
+        .expect("a forward");
+    stream.write_all(b"ping through ssh").await.unwrap();
+    let mut back = [0u8; 16];
+    tokio::time::timeout(LIMIT, stream.read_exact(&mut back))
+        .await
+        .expect("echoed in time")
+        .unwrap();
+    assert_eq!(&back, b"ping through ssh");
+
+    let nowhere = Target {
+        host: "127.0.0.1".into(),
+        port: 1,
+    };
+    let error = connection
+        .open_direct_tcpip(&nowhere)
+        .await
+        .err()
+        .expect("nothing listens there");
+    assert!(
+        matches!(error, TransportError::Target { port: 1, .. }),
+        "{error:?}"
+    );
+    assert_eq!(connection.state(), ConnectionState::Up);
+    connection.close().await;
+}
+
+/// testing/docker's target keeps OpenSSH's `MaxSessions` (10). The eleventh session channel
+/// is refused with its own error; the connection stays up and usable; and a channel dropped
+/// without being closed gives its session back (the transport closes it).
+#[tokio::test]
+async fn one_session_too_many_is_its_own_error_and_the_connection_stays_usable() {
+    let Some(server) = direct() else { return };
+    let (connection, _files) = connected(&server, "max-sessions").await;
+
+    let mut open = Vec::new();
+    for _ in 0..10 {
+        open.push(connection.open_session().await.expect("within MaxSessions"));
+    }
+    let refused = connection
+        .open_session()
+        .await
+        .expect_err("the eleventh session is refused");
+    assert!(
+        matches!(&refused, TransportError::SessionRefused { hop: 0, host, .. } if *host == server.host),
+        "{refused:?}"
+    );
+    assert!(refused.to_string().contains("MaxSessions"), "{refused}");
+    assert_eq!(connection.state(), ConnectionState::Up);
+
+    // Still usable: a forward is not a session.
+    let (host, port) = env::inside::ECHO.rsplit_once(':').unwrap();
+    let mut stream = connection
+        .open_direct_tcpip(&Target {
+            host: host.into(),
+            port: port.parse().unwrap(),
+        })
+        .await
+        .expect("a forward still opens");
+    stream.write_all(b"alive").await.unwrap();
+    let mut back = [0u8; 5];
+    stream.read_exact(&mut back).await.unwrap();
+    assert_eq!(&back, b"alive");
+
+    // Dropped, not closed: the session comes back all the same.
+    drop(open.pop());
+    let again = reopen(&connection).await;
+    open.push(again);
+    // Closed explicitly: the same.
+    open.pop().expect("one").close().await;
+    open.push(reopen(&connection).await);
+
+    // Every one dropped: ten fit again, and the next is refused again.
+    open.clear();
+    let mut fresh = Vec::new();
+    for _ in 0..10 {
+        fresh.push(reopen(&connection).await);
+    }
+    assert!(matches!(
+        connection.open_session().await,
+        Err(TransportError::SessionRefused { .. })
+    ));
+    drop(fresh);
+    let (out, _) = run_when_free(&connection, "echo still here").await;
+    assert_eq!(out, "still here\n");
+    connection.close().await;
+}
+
+/// A session channel, once the server has freed one (closing is asynchronous on its side).
+async fn reopen(connection: &Connection) -> SessionChannel {
+    let deadline = tokio::time::Instant::now() + LIMIT;
+    loop {
+        match connection.open_session().await {
+            Ok(channel) => return channel,
+            Err(TransportError::SessionRefused { .. })
+                if tokio::time::Instant::now() < deadline =>
+            {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            Err(error) => panic!("no session came back: {error:?}"),
+        }
+    }
+}
+
+async fn run_when_free(connection: &Connection, command: &str) -> (String, Option<u32>) {
+    drop(reopen(connection).await);
+    // The slot just seen free may be the one this run takes; wait for it again if needed.
+    let deadline = tokio::time::Instant::now() + LIMIT;
+    loop {
+        let mut channel = match connection.open_session().await {
+            Ok(channel) => channel,
+            Err(TransportError::SessionRefused { .. })
+                if tokio::time::Instant::now() < deadline =>
+            {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            }
+            Err(error) => panic!("{error:?}"),
+        };
+        channel.exec(command).await.expect("starts");
+        let mut out = Vec::new();
+        let mut status = None;
+        while let Some(event) = tokio::time::timeout(LIMIT, channel.next()).await.unwrap() {
+            match event {
+                ChannelEvent::Data(data) => out.extend_from_slice(&data),
+                ChannelEvent::ExitStatus(code) => status = Some(code),
+                ChannelEvent::Stderr(_) | ChannelEvent::Eof | ChannelEvent::ExitSignal { .. } => {}
+            }
+        }
+        return (String::from_utf8_lossy(&out).into_owned(), status);
+    }
+}
+
+// --- Closing ----------------------------------------------------------------------------------
+
+/// The server's process for `connection` (the parent of the shell its commands run in).
+async fn server_process(connection: &Connection) -> u32 {
+    let (out, status) = run(connection, "echo $PPID").await;
+    assert_eq!(status, Some(0));
+    out.trim().parse().expect("a process id")
+}
+
+/// Whether process `pid` still runs on the server, asked over `witness`, and what it is.
+async fn process_on_server(witness: &Connection, pid: u32) -> Option<String> {
+    let (out, _) = run(
+        witness,
+        &format!("test -d /proc/{pid} && tr '\\0' ' ' < /proc/{pid}/cmdline"),
+    )
+    .await;
+    (!out.is_empty()).then_some(out)
+}
+
+/// Waits until process `pid` is gone from the server.
+async fn gone_from_server(witness: &Connection, pid: u32) {
+    let deadline = tokio::time::Instant::now() + LIMIT;
+    while let Some(what) = process_on_server(witness, pid).await {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the server still runs the session of a closed connection: {pid} {what}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test]
+async fn closing_the_connection_leaves_no_session_on_the_server() {
+    let Some(server) = direct() else { return };
+    let (connection, _files) = connected(&server, "close").await;
+    let (witness, _witness_files) = connected(&server, "close-witness").await;
+
+    let pid = server_process(&connection).await;
+    let what = process_on_server(&witness, pid)
+        .await
+        .expect("the connection's process runs on the server");
+    assert!(what.contains("sshd"), "{pid} is {what:?}");
+    // A command left running, and a handle shared with someone else.
+    let mut cat = connection.open_session().await.unwrap();
+    cat.exec("cat").await.unwrap();
+    let shared = connection.clone();
+
+    connection.close().await;
+    assert_eq!(connection.state(), ConnectionState::Closed);
+    assert_eq!(shared.state(), ConnectionState::Closed);
+    let ended = tokio::time::timeout(LIMIT, shared.ended())
+        .await
+        .expect("ended resolves once closed");
+    assert_eq!(ended, ConnectionState::Closed);
+    let end = tokio::time::timeout(LIMIT, async { while cat.next().await.is_some() {} }).await;
+    assert!(end.is_ok(), "the channel of a closed connection ends");
+    assert!(cat.write(b"more\n").await.is_err());
+
+    gone_from_server(&witness, pid).await;
+
+    // Closed is closed: nothing opens on it, and closing again changes nothing.
+    assert!(connection.open_session().await.is_err());
+    let (host, port) = env::inside::ECHO.rsplit_once(':').unwrap();
+    let target = Target {
+        host: host.into(),
+        port: port.parse().unwrap(),
+    };
+    assert!(connection.open_direct_tcpip(&target).await.is_err());
+    connection.close().await;
+    assert_eq!(connection.state(), ConnectionState::Closed);
+    witness.close().await;
+}
+
+/// Dropping every handle and channel closes the connection too.
+#[tokio::test]
+async fn dropping_the_last_handle_leaves_no_session_on_the_server() {
+    let Some(server) = direct() else { return };
+    let (connection, _files) = connected(&server, "drop").await;
+    let (witness, _witness_files) = connected(&server, "drop-witness").await;
+
+    let pid = server_process(&connection).await;
+    let mut cat = connection.open_session().await.unwrap();
+    cat.exec("cat").await.unwrap();
+    let shared = connection.clone();
+    drop(connection);
+    // A handle and a channel left: the connection is still up.
+    assert_eq!(shared.state(), ConnectionState::Up);
+    assert!(process_on_server(&witness, pid).await.is_some());
+    drop(shared);
+    drop(cat);
+
+    gone_from_server(&witness, pid).await;
+    witness.close().await;
+}
+
+// --- Routes ------------------------------------------------------------------------------------
+
+/// A route with no SSH hop has nothing to connect to.
+#[tokio::test]
+async fn a_route_without_hops_is_not_a_connection() {
+    let error = connect(
+        &RouteSpec::default(),
+        &KnownHosts {
+            team_files: Vec::new(),
+            user_file: None,
+            app_file: std::env::temp_dir().join("spelaion-connection-never-written"),
+        },
+        Arc::new(NonInteractive),
+        |_| {},
+    )
+    .await
+    .expect_err("no hops");
+    assert!(matches!(error, TransportError::Other(_)), "{error:?}");
+}
+
+/// The connection is to the route's last hop: through the two bastions, its channels run on
+/// the target.
+#[tokio::test]
+async fn through_two_bastions_the_channels_run_on_the_target() {
+    let Some(addr) = env::address(env::SSH_BASTION) else {
+        return;
+    };
+    let Some(server) = direct() else { return };
+    let (host, port) = addr.rsplit_once(':').unwrap();
+    let (bastion2, bastion2_port) = env::inside::BASTION2.rsplit_once(':').unwrap();
+    let (target, target_port) = env::inside::TARGET.rsplit_once(':').unwrap();
+    let route = RouteSpec {
+        hops: vec![
+            hop(host, port.parse().unwrap(), &server.keys),
+            hop(bastion2, bastion2_port.parse().unwrap(), &server.keys),
+            hop(target, target_port.parse().unwrap(), &server.keys),
+        ],
+        ..Default::default()
+    };
+    let files = Files::new("chain");
+    let person = Person::accepting();
+    let stages = Arc::new(Mutex::new(Vec::new()));
+    let seen = stages.clone();
+    let connection = tokio::time::timeout(
+        LIMIT,
+        connect(&route, &files.known(), person.clone(), move |stage| {
+            seen.lock().unwrap().push(stage);
+        }),
+    )
+    .await
+    .expect("in time")
+    .expect("three hops connect");
+    assert_eq!(
+        *stages.lock().unwrap(),
+        [RouteStage::Hop(0), RouteStage::Hop(1), RouteStage::Hop(2)]
+    );
+    assert_eq!(person.asked().len(), 3, "every hop's key is checked");
+
+    // The bastions have no shell: a command that runs ran on the target.
+    let (out, status) = run(&connection, "echo on the target").await;
+    assert_eq!((out.as_str(), status), ("on the target\n", Some(0)));
+    connection.close().await;
+}
