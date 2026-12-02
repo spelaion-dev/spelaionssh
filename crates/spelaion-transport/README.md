@@ -20,8 +20,9 @@ Not from SpelaionDB, so not in the table below: nothing to take back there.
   `knock_first_hop` before the first hop is connected to. **`tests/knock.rs`**: the order and
   pauses against local listeners, the routes refused, and testing/docker's knock host.
 - **`tests/connection.rs`**: the host keys of a direct connection (known, new and accepted,
-  new and refused, changed, and the ways around a changed key), channels, `MaxSessions`, and
-  closing or dropping a connection, checked on the server.
+  new and refused, changed, and the ways around a changed key; revoked, and host certificates
+  against testing/docker's target, SSH-117), channels, `MaxSessions`, and closing or dropping
+  a connection, checked on the server.
 
 ## Where the code came from
 
@@ -94,7 +95,40 @@ numbers (`SDB-n`) are kept as they are.
   `Timeout` error formats its duration with `route::seconds`, as SpelaionDB's did (`1.5 s`);
   SSH-114's copy printed whole seconds only.
 - **`src/hostkeys.rs`**: comments say "the app's own file" for SpelaionDB's, and "team
-  folders" for its `.spelaion/known_hosts`. No code changed.
+  folders" for its `.spelaion/known_hosts`. SSH-117 then changed its code; **these are fixes to
+  take to SpelaionDB's copy**:
+  - **A revoked key is refused whichever file revokes it.** Every file (the teams', the
+    user's, the app's) is read before any decides, and a `@revoked` line for the host with the
+    key presented is `TransportError::HostKeyRevoked { file, line }` (new), blocking like a
+    changed key. Before, a revocation counted only in the file that decided: a team's pin, or
+    a user's file that pinned the key, let a key the app's own file revoked through. A file
+    that cannot be read now stops the connection even when an earlier file trusts the key
+    (fail closed), where before it was never read.
+  - **`@cert-authority` is honoured.** A host certificate signed by an authority a file
+    trusts for the host is trusted, whatever that file pins; one from a trusted authority that
+    is not valid (expired, not yet valid, not a host certificate, a signature that does not
+    verify, critical options, or no principal that matches the host) blocks, naming the
+    authority's line. A certificate no trusted authority signed counts as the key in it:
+    pinned, changed or unknown, as a plain key (OpenSSH's rule); that plain key is what is
+    learned. A certificate that names no host is refused (OpenSSH accepts it for every host).
+    A revoked authority, or a revoked key inside a certificate, refuses the certificate.
+    Before, an authority line made the host "refused, no supported host key is pinned", and
+    certificates were checked as their plain key only.
+  - **Host certificates are asked for** (`route.rs`, `Preferred::host_key_certificates`, in
+    the order of the key types) only when some file trusts an authority for the host;
+    otherwise no server is shown a request for one, as before. `pinned_algorithms` is
+    `host_key_types`, which also says that.
+  - A `@revoked` line for another key, or an authority line, no longer makes the host
+    "named" with nothing pinned (which refused it): the host is unknown in that file, as in
+    OpenSSH. A `@revoked` line that cannot be read (a broken hash, a key that does not parse)
+    still refuses.
+  - **The app's own file is written by our code**, not `russh`'s `learn_known_hosts_path`,
+    which began a new file with an empty line: a new file begins with its line, a last line
+    with no end gets one first, and the line is one append.
+  - The tests the item asked for: comments, blank lines and Windows line endings before the
+    old key (the line reported is the file's), tabs and repeated spaces in every field,
+    `@revoked` by name, port, wildcard and hashed name, `@cert-authority` (valid, every way
+    to be invalid, another authority), and hashed names.
 - **`src/auth.rs`**, **`src/proxy.rs`**: imports and comments only. No code changed.
 - **`tests/fixtures/ppk/.gitattributes`** keeps the `.ppk` files byte for byte: two of them
   have Windows line endings, which this repository's `* text=auto eol=lf` would rewrite.

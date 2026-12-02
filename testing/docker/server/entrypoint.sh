@@ -15,6 +15,11 @@ ssh_server() { # sshd_config to use
     install -m 600 "$key" "/etc/ssh/ssh_host_${type}_key"
     install -m 644 "$key.pub" "/etc/ssh/ssh_host_${type}_key.pub"
     [ "$type" = ed25519 ] || echo "HostKey /etc/ssh/ssh_host_${type}_key" >> /etc/ssh/sshd_config
+    # A host certificate beside the key (target's): shown only to a client that asks for one.
+    if [ -f "$key-cert.pub" ]; then
+      install -m 644 "$key-cert.pub" "/etc/ssh/ssh_host_${type}_key-cert.pub"
+      echo "HostCertificate /etc/ssh/ssh_host_${type}_key-cert.pub" >> /etc/ssh/sshd_config
+    fi
   done
 }
 
