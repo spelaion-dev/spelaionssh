@@ -384,21 +384,39 @@ pub async fn resize_view(
     Ok(())
 }
 
+/// What marks the core's drawing of the screen on the output channel, in place of an offset:
+/// no batch can start there.
+const SCREEN_MARK: u64 = u64::MAX;
+
 /// A view over two channels to the page: raw bytes for the output, each message the batch's
-/// offset (8 bytes, little-endian) and then its bytes, never JSON or base64; typed states.
+/// offset (8 bytes, little-endian) and then its bytes, never JSON or base64; the core's drawing
+/// of the screen the same way with [`SCREEN_MARK`] for its offset; typed states.
 struct ChannelSink {
     output: Channel<InvokeResponseBody>,
     states: Channel<SessionStateItem>,
 }
 
-impl ViewSink for ChannelSink {
-    fn output(&self, batch: OutputBatch) -> Result<(), ViewGone> {
-        let mut message = Vec::with_capacity(8 + batch.bytes.len());
-        message.extend_from_slice(&batch.offset.to_le_bytes());
-        message.extend_from_slice(&batch.bytes);
+impl ChannelSink {
+    fn send(&self, offset: u64, bytes: &[u8]) -> Result<(), ViewGone> {
+        let mut message = Vec::with_capacity(8 + bytes.len());
+        message.extend_from_slice(&offset.to_le_bytes());
+        message.extend_from_slice(bytes);
         self.output
             .send(InvokeResponseBody::Raw(message))
             .map_err(|_| ViewGone)
+    }
+}
+
+impl ViewSink for ChannelSink {
+    fn output(&self, batch: OutputBatch) -> Result<(), ViewGone> {
+        self.send(batch.offset, &batch.bytes)
+    }
+
+    /// The core's copy of the screen, drawn on top of the replayed output (ADR-020): the page
+    /// writes it like a batch and acknowledges where its live stream starts only once it has
+    /// drawn it, so nothing it sends meanwhile reaches the program.
+    fn screen(&self, drawing: Vec<u8>) -> Result<(), ViewGone> {
+        self.send(SCREEN_MARK, &drawing)
     }
 
     fn state(&self, state: &SessionState) -> Result<(), ViewGone> {
