@@ -46,8 +46,10 @@ what was changed.
   `SshKey(Crypto)`: that is how to know to ask, and to ask again.
 
 ## Tests
-Against the containers of `testing/docker` (SSH-12): a target behind two bastions, a SOCKS5
-and an HTTP proxy. Addresses come from environment variables; without them the tests say they
-were skipped, and skipped is not tested. Every security rule above has a test that tries to
+Against the containers of `testing/docker` (its README has the servers, ports, users and
+keys): a target behind two bastions, the same target directly and without SFTP, a SOCKS5 and
+an HTTP proxy, and a Telnet server. Addresses come from environment variables, read through
+the `spelaionssh-testing` dev-dependency; without them the tests say they were skipped, and
+skipped is not tested. Its `known_hosts` pins every server's host key, for the host-key tests. Every security rule above has a test that tries to
 get around it: a changed key, an unknown key refused, a hop that fails in each position.
 Agents on Windows (OpenSSH's and Pageant) are tried by hand; say which were.
