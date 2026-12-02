@@ -30,6 +30,24 @@ export const commands = {
 	 *  top), keeping its file's name; its new key. A server already there is never overwritten.
 	 */
 	moveConnection: (key: ConnectionKeyItem_Deserialize, folder: string) => typedError<ConnectionKeyItem_Serialize, CommandError>(__TAURI_INVOKE("move_connection", { key, folder })),
+	/**  Every session that exists, in the order they were opened. */
+	listSessions: () => typedError<SessionItem_Serialize[], CommandError>(__TAURI_INVOKE("list_sessions")),
+	/**
+	 *  Opens a session to a connection, reading the files again first so a connection just added
+	 *  or changed opens as it is now. Connecting goes on behind, announced as `SessionEvent`s;
+	 *  failing to connect is the session's state, not an error here.
+	 */
+	openSession: (key: ConnectionKeyItem_Deserialize, size: TerminalSizeItem) => typedError<SessionIdItem, CommandError>(__TAURI_INVOKE("open_session", { key, size })),
+	/**  Ends the session, whatever its state. */
+	closeSession: (session: SessionIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("close_session", { session })),
+	/**  Detaches a view; its session goes on. */
+	detachView: (view: ViewIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("detach_view", { view })),
+	/**  The view has drawn its session's output up to `offset`. */
+	acknowledgeView: (view: ViewIdItem, offset: OffsetItem) => typedError<null, CommandError>(__TAURI_INVOKE("acknowledge_view", { view, offset })),
+	/**  The person is in this view now (ADR-020). */
+	focusView: (view: ViewIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("focus_view", { view })),
+	/**  The view is this size now. */
+	resizeView: (view: ViewIdItem, size: TerminalSizeItem) => typedError<null, CommandError>(__TAURI_INVOKE("resize_view", { view, size })),
 	getSettings: () => typedError<SettingsState_Serialize, CommandError>(__TAURI_INVOKE("get_settings")),
 	settingsLimits: () => typedError<SettingsLimits, CommandError>(__TAURI_INVOKE("settings_limits")),
 	/**
@@ -47,6 +65,7 @@ export const commands = {
 
 /** Events */
 export const events = {
+	sessionEvent: makeEvent<SessionEvent_Serialize, SessionEvent_Deserialize>("session-event"),
 	settingsChanged: makeEvent<SettingsChanged_Serialize, SettingsChanged_Deserialize>("settings-changed"),
 };
 
@@ -85,10 +104,20 @@ command: string } |
  *  The file is as it was.
  */
 { kind: "invalidSetting"; field: string; detail: string } | 
+/**
+ *  The configuration refused to open the connection (it is not there, its folder is not
+ *  trusted, a variable has no value, it is not valid): what to do first.
+ */
+{ kind: "notOpened"; detail: string } | 
 /**  The configuration did not move the connection; its file is where it was. */
 { kind: "notMoved"; detail: string } | 
 /**  The configuration did not delete the connection; its file is as it was. */
 { kind: "notDeleted"; detail: string };
+
+/**  The part of connecting a session is on. */
+export type ConnectStageItem = { kind: "proxy" } | 
+/**  `index` from 0, `total` counting the server. */
+{ kind: "hop"; index: number; total: number } | { kind: "opening" };
 
 /**
  *  What the connection dialog shows and saves: the server's own values, as its file writes
@@ -209,6 +238,12 @@ export type ConnectionTree_Serialize = {
 
 export type CursorShapeItem = "block" | "underline" | "bar";
 
+export type DisconnectReasonItem = DisconnectReasonItem_Serialize | DisconnectReasonItem_Deserialize;
+
+export type DisconnectReasonItem_Deserialize = { kind: "ended"; exit_status?: number | null } | { kind: "lost"; message: string };
+
+export type DisconnectReasonItem_Serialize = { kind: "ended"; exit_status: number | null } | { kind: "lost"; message: string };
+
 /**  A server's environment type as its badge: always its name as text. */
 export type EnvironmentItem = { kind: "type"; id: string; name: string; tone: ToneItem; 
 /**  It asks first before what reaches several sessions or agents. */
@@ -217,6 +252,15 @@ guarded: boolean } |
 { kind: "unknown"; label: string } | 
 /**  A file of types does not load. */
 { kind: "broken"; label: string; problem: string };
+
+/**  Why a session never connected; `message` names the hop and holds no secret. */
+export type FailureItem = {
+	stage: ConnectStageItem,
+	kind: FailureKindItem,
+	message: string,
+};
+
+export type FailureKindItem = "hostKeyChanged" | "hostKeyRevoked" | "hostKeyRejected" | "authentication" | "unreachable" | "timeout" | "proxy" | "sessionRefused" | "cancelled" | "other";
 
 /**  A directory of `servers/` with a `_folder.toml`. */
 export type FolderItem = FolderItem_Serialize | FolderItem_Deserialize;
@@ -245,11 +289,64 @@ export type FolderItem_Serialize = {
 
 export type MiddleButtonItem = "paste" | "nothing";
 
+/**  An offset in a session's output stream, counted from 0. Exact up to 2^53 bytes (8 PiB). */
+export type OffsetItem = number;
+
 export type OnOutputItem = "stay" | "end";
 
 export type ProtocolItem = "ssh" | "telnet";
 
+export type RendererItem = "webgl" | "dom";
+
 export type RightButtonItem = "menu" | "paste";
+
+/**  What the core announced, told to every window. */
+export type SessionEvent = SessionEvent_Serialize | SessionEvent_Deserialize;
+
+/**  What the core announced, told to every window. */
+export type SessionEvent_Deserialize = { event: "opened"; session: SessionItem_Deserialize } | { event: "changed"; session: SessionIdItem; state: SessionStateItem_Deserialize } | { event: "removed"; session: SessionIdItem } | 
+/**  Input groups arrive with SSH-42; their changes are passed on as they are. */
+{ event: "groupChanged"; group: number; members: SessionIdItem[] };
+
+/**  What the core announced, told to every window. */
+export type SessionEvent_Serialize = { event: "opened"; session: SessionItem_Serialize } | { event: "changed"; session: SessionIdItem; state: SessionStateItem_Serialize } | { event: "removed"; session: SessionIdItem } | 
+/**  Input groups arrive with SSH-42; their changes are passed on as they are. */
+{ event: "groupChanged"; group: number; members: SessionIdItem[] };
+
+/**  A session's id on the page. Exact up to 2^53, far past any run of the app. */
+export type SessionIdItem = number;
+
+/**  A session as the core lists it. */
+export type SessionItem = SessionItem_Serialize | SessionItem_Deserialize;
+
+/**  A session as the core lists it. */
+export type SessionItem_Deserialize = {
+	session: SessionIdItem,
+	kind: SessionKindItem,
+	connection?: ConnectionKeyItem_Deserialize | null,
+	name: string,
+	state: SessionStateItem_Deserialize,
+};
+
+/**  A session as the core lists it. */
+export type SessionItem_Serialize = {
+	session: SessionIdItem,
+	kind: SessionKindItem,
+	connection: ConnectionKeyItem_Serialize | null,
+	name: string,
+	state: SessionStateItem_Serialize,
+};
+
+export type SessionKindItem = "ssh" | "telnet";
+
+/**  The life of a session, as the core owns it. */
+export type SessionStateItem = SessionStateItem_Serialize | SessionStateItem_Deserialize;
+
+/**  The life of a session, as the core owns it. */
+export type SessionStateItem_Deserialize = { state: "connecting"; stage: ConnectStageItem } | { state: "connected" } | { state: "disconnected"; reason: DisconnectReasonItem_Deserialize } | { state: "failed"; failure: FailureItem } | { state: "closed" };
+
+/**  The life of a session, as the core owns it. */
+export type SessionStateItem_Serialize = { state: "connecting"; stage: ConnectStageItem } | { state: "connected" } | { state: "disconnected"; reason: DisconnectReasonItem_Serialize } | { state: "failed"; failure: FailureItem } | { state: "closed" };
 
 /**  The settings were saved: every window applies them. */
 export type SettingsChanged = SettingsChanged_Serialize | SettingsChanged_Deserialize;
@@ -282,6 +379,7 @@ export type SettingsItem_Deserialize = {
 	cursorBlink: boolean,
 	bell: BellItem,
 	termType: string,
+	renderer: RendererItem,
 	onOutput: OnOutputItem,
 	rightButton: RightButtonItem,
 	middleButton: MiddleButtonItem,
@@ -309,6 +407,7 @@ export type SettingsItem_Serialize = {
 	cursorBlink: boolean,
 	bell: BellItem,
 	termType: string,
+	renderer: RendererItem,
 	onOutput: OnOutputItem,
 	rightButton: RightButtonItem,
 	middleButton: MiddleButtonItem,
@@ -351,10 +450,19 @@ export type SettingsState_Serialize = {
 
 export type SidebarSideItem = "left" | "right";
 
+/**  A terminal's size in cells. The core takes at least 1×1. */
+export type TerminalSizeItem = {
+	cols: number,
+	rows: number,
+};
+
 export type ThemeItem = "system" | "light" | "dark";
 
 /**  The fixed palette of an environment type's badge. */
 export type ToneItem = "neutral" | "green" | "blue" | "amber" | "red";
+
+/**  A view's id on the page. */
+export type ViewIdItem = number;
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

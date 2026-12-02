@@ -163,6 +163,17 @@ export function SettingsPage({ settings, problem }: { settings: Settings; proble
             ]}
             onChange={(value) => change("bell", value)}
           />
+          <Choice
+            id={`${id}-renderer`}
+            label={t("settings.renderer")}
+            help={t("settings.rendererHelp")}
+            value={settings.renderer}
+            options={[
+              ["webgl", t("settings.rendererWebgl")],
+              ["dom", t("settings.rendererDom")],
+            ]}
+            onChange={(value) => change("renderer", value)}
+          />
           <TypedText
             id={`${id}-term`}
             label={t("settings.termType")}

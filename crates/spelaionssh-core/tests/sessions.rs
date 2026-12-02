@@ -822,6 +822,38 @@ async fn a_connection_the_configuration_refuses_opens_no_session() {
     );
 }
 
+#[tokio::test]
+async fn a_server_added_after_the_core_started_opens_once_the_files_are_reloaded() {
+    let dir = tempfile::tempdir().expect("a temporary folder");
+    let core = Core::new(
+        Config::load(dir.path(), &[]),
+        KnownHosts {
+            team_files: Vec::new(),
+            user_file: None,
+            app_file: dir.path().join("known_hosts"),
+        },
+    );
+    write(
+        dir.path(),
+        "servers/late.toml",
+        "schema_version = 1\nhost = \"127.0.0.1\"\nport = 1\nuser = \"ana\"\n",
+    );
+    let before = core
+        .open(&key("late"), SIZE, Arc::new(NonInteractive))
+        .await;
+    assert!(
+        matches!(before, Err(ResolveError::NotFound { .. })),
+        "{before:?}"
+    );
+    core.reload(Config::load(dir.path(), &[]));
+    let session = core
+        .open(&key("late"), SIZE, Arc::new(NonInteractive))
+        .await
+        .expect("resolved from the files as they are now");
+    assert_eq!(core.sessions().len(), 1);
+    core.close(session);
+}
+
 /// Asks about an unknown server and never hears back.
 struct Stuck {
     asked: Arc<Notify>,

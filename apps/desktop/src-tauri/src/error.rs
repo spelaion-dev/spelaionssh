@@ -39,6 +39,10 @@ pub enum CommandError {
     /// The file is as it was.
     #[error("`{field}`: {detail}")]
     InvalidSetting { field: String, detail: String },
+    /// The configuration refused to open the connection (it is not there, its folder is not
+    /// trusted, a variable has no value, it is not valid): what to do first.
+    #[error("not opened: {detail}")]
+    NotOpened { detail: String },
     /// The configuration did not move the connection; its file is where it was.
     #[error("not moved: {detail}")]
     NotMoved { detail: String },

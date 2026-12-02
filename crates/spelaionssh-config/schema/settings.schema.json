@@ -64,6 +64,7 @@
         "cursor_blink": true,
         "cursor_shape": "block",
         "font_size": 13,
+        "renderer": "webgl",
         "scrollback": 2000,
         "scrollbar": true,
         "type": "xterm-256color"
@@ -223,6 +224,20 @@
         }
       ]
     },
+    "Renderer": {
+      "oneOf": [
+        {
+          "description": "WebGL while a terminal is on screen, the DOM renderer when WebGL cannot draw.",
+          "type": "string",
+          "const": "webgl"
+        },
+        {
+          "description": "The DOM renderer always.",
+          "type": "string",
+          "const": "dom"
+        }
+      ]
+    },
     "RightButton": {
       "oneOf": [
         {
@@ -310,6 +325,11 @@
           "default": 13,
           "maximum": 72,
           "minimum": 6
+        },
+        "renderer": {
+          "description": "What draws the terminals. WebGL being available does not mean it is fast: drawn in\nsoftware (as in WSL) the DOM renderer was three times faster (ADR-005's evidence).",
+          "$ref": "#/$defs/Renderer",
+          "default": "webgl"
         },
         "scrollback": {
           "description": "Lines kept above the screen, up to 1,000,000 (TERM-2).",

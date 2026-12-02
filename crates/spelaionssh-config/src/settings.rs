@@ -158,6 +158,18 @@ pub struct TerminalSettings {
     /// The terminal type announced to servers (`TERM`) when a server says none.
     #[serde(rename = "type")]
     pub term_type: String,
+    /// What draws the terminals. WebGL being available does not mean it is fast: drawn in
+    /// software (as in WSL) the DOM renderer was three times faster (ADR-005's evidence).
+    pub renderer: Renderer,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Renderer {
+    /// WebGL while a terminal is on screen, the DOM renderer when WebGL cannot draw.
+    Webgl,
+    /// The DOM renderer always.
+    Dom,
 }
 
 impl Default for TerminalSettings {
@@ -171,6 +183,7 @@ impl Default for TerminalSettings {
             cursor_blink: true,
             bell: Bell::Visual,
             term_type: "xterm-256color".into(),
+            renderer: Renderer::Webgl,
         }
     }
 }

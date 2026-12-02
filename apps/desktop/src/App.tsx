@@ -1,25 +1,46 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { events, type SettingsState_Serialize } from "./bindings";
+import { commands, events, type SessionStateItem, type SettingsState_Serialize } from "./bindings";
 import { ActivityBar } from "./components/ActivityBar";
 import { EmptyState } from "./components/EmptyState";
+import { Icon } from "./components/Icons";
 import { SettingsPage } from "./components/SettingsPage";
 import { Sidebar } from "./components/Sidebar";
 import { TabStrip } from "./components/TabStrip";
-import { closed, NO_TABS, opened, openedSettings, type Tab, type Tabs } from "./connections";
+import { TerminalView } from "./components/TerminalView";
+import {
+  type Connection,
+  closed,
+  NO_TABS,
+  opened,
+  openedSettings,
+  sessionOf,
+  type Tab,
+  type Tabs,
+  withSession,
+} from "./connections";
+import { errorText } from "./errorText";
+import { isTrouble, stateText } from "./sessionState";
 import type { Settings } from "./settings";
 import { matches, SHORTCUTS } from "./shortcuts";
 import { CONNECTIONS, HIDDEN, type SidePanel, toggled } from "./sidePanel";
 import { chooseTheme } from "./theme";
 
+/** The size a session opens at, before its terminal has fitted its pane and said its own. */
+const OPENING_SIZE = { cols: 120, rows: 32 };
+
 /** The window: the activity bar, the side panel, and the tab strip over the sessions. The
- *  settings it applies are what the configuration last saved, from any window (SSH-48). */
+ *  settings it applies are what the configuration last saved, from any window (SSH-48); the
+ *  sessions' states are the core's, as it announces them (SSH-20). */
 export default function App({ initial }: { initial: SettingsState_Serialize | null }) {
   const { t } = useTranslation("shell");
   const [panel, setPanel] = useState<SidePanel>(CONNECTIONS);
   const [tabs, setTabs] = useState<Tabs>(NO_TABS);
   const [settings, setSettings] = useState<Settings | null>(initial?.settings ?? null);
   const [settingsProblem, setSettingsProblem] = useState<string | null>(initial?.problem ?? null);
+  const [states, setStates] = useState<ReadonlyMap<number, SessionStateItem>>(new Map());
+  const nextTab = useRef(1);
+  const newTabId = () => nextTab.current++;
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -29,7 +50,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         setPanel(toggled);
       } else if (matches(event, SHORTCUTS.openSettings)) {
         event.preventDefault();
-        setTabs(openedSettings);
+        const id = newTabId();
+        setTabs((current) => openedSettings(current, id));
       }
     };
     window.addEventListener("keydown", onKey);
@@ -48,6 +70,69 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     };
   }, []);
 
+  // The core's sessions: the list once, then every change it announces.
+  useEffect(() => {
+    const listening = events.sessionEvent.listen(({ payload }) => {
+      setStates((current) => {
+        const next = new Map(current);
+        switch (payload.event) {
+          case "opened":
+            next.set(payload.session.session, payload.session.state);
+            break;
+          case "changed":
+            next.set(payload.session, payload.state);
+            break;
+          case "removed":
+            next.delete(payload.session);
+            break;
+          case "groupChanged":
+            break;
+          default: {
+            const unknown: never = payload;
+            return unknown;
+          }
+        }
+        return next;
+      });
+    });
+    void commands.listSessions().then((result) => {
+      if (result.status === "ok") {
+        setStates((current) => {
+          const next = new Map(current);
+          for (const session of result.data) if (!next.has(session.session)) next.set(session.session, session.state);
+          return next;
+        });
+      }
+    });
+    return () => {
+      void listening.then((unlisten) => unlisten());
+    };
+  }, []);
+
+  const openConnection = (connection: Connection) => {
+    const id = newTabId();
+    setTabs((current) => opened(current, connection, id));
+    void commands.openSession(connection.key, OPENING_SIZE).then((result) => {
+      setTabs((current) =>
+        withSession(
+          current,
+          id,
+          result.status === "ok"
+            ? { kind: "open", session: result.data }
+            : { kind: "refused", message: errorText(t, "open", result.error) },
+        ),
+      );
+    });
+  };
+
+  // Closing a tab ends its session (asking first when it is live arrives with SSH-23).
+  const closeTab = (id: number) => {
+    const tab = tabs.tabs.find((candidate) => candidate.id === id);
+    const session = tab ? sessionOf(tab) : null;
+    if (session !== null) void commands.closeSession(session);
+    setTabs((current) => closed(current, id));
+  };
+
   const active = tabs.tabs.find((tab) => tab.id === tabs.active);
   return (
     <div className="app" data-side-panel={panel.kind} data-sidebar-side={settings?.sidebar ?? "left"}>
@@ -55,12 +140,15 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         panel={panel}
         settingsOpen={active?.kind === "settings"}
         onToggle={() => setPanel(toggled)}
-        onSettings={() => setTabs(openedSettings)}
+        onSettings={() => {
+          const id = newTabId();
+          setTabs((current) => openedSettings(current, id));
+        }}
       />
       {panel.kind === "connections" && (
         <Sidebar
           onHide={() => setPanel(HIDDEN)}
-          onOpen={(connection) => setTabs((current) => opened(current, connection))}
+          onOpen={openConnection}
           activeKey={active?.kind === "connection" ? active.key : null}
           followActiveTab={settings?.followActiveTab ?? false}
         />
@@ -68,17 +156,30 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       <main className="main" aria-label={t("sessions.label")}>
         <TabStrip
           tabs={tabs}
+          states={states}
           onActivate={(id) => setTabs((current) => ({ ...current, active: id }))}
-          onClose={(id) => setTabs((current) => closed(current, id))}
+          onClose={closeTab}
         />
         <div className="workspace">
-          {active ? (
-            <div id={`tab-panel-${active.id}`} role="tabpanel" aria-labelledby={`tab-${active.id}`} className="tab-panel">
-              <TabContent tab={active} settings={settings} settingsProblem={settingsProblem} />
+          {tabs.tabs.map((tab) => (
+            <div
+              key={tab.id}
+              id={`tab-panel-${tab.id}`}
+              role="tabpanel"
+              aria-labelledby={`tab-${tab.id}`}
+              className="tab-panel"
+              hidden={tab.id !== tabs.active}
+            >
+              <TabContent
+                tab={tab}
+                visible={tab.id === tabs.active}
+                states={states}
+                settings={settings}
+                settingsProblem={settingsProblem}
+              />
             </div>
-          ) : (
-            <EmptyState icon="session" title={t("sessions.emptyTitle")} text={t("sessions.emptyText")} />
-          )}
+          ))}
+          {!active && <EmptyState icon="session" title={t("sessions.emptyTitle")} text={t("sessions.emptyText")} />}
         </div>
       </main>
     </div>
@@ -87,23 +188,52 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
 
 function TabContent({
   tab,
+  visible,
+  states,
   settings,
   settingsProblem,
 }: {
   tab: Tab;
+  visible: boolean;
+  states: ReadonlyMap<number, SessionStateItem>;
   settings: Settings | null;
   settingsProblem: string | null;
 }) {
   const { t } = useTranslation("shell");
   switch (tab.kind) {
-    case "connection":
-      // Sessions are not built yet (SSH-17): the tab says so, and which server it is for.
-      return (
-        <>
-          <EmptyState icon="session" title={tab.name} text={t("tabs.notConnectedText", { host: tab.host })} />
-          <p className="tab-state">{t("tabs.notConnected")}</p>
-        </>
-      );
+    case "connection": {
+      const session = tab.session;
+      switch (session.kind) {
+        case "opening":
+          return <p className="session-status">{t("session.opening")}</p>;
+        case "refused":
+          return (
+            <p className="session-status session-trouble" role="alert">
+              <Icon name="error" />
+              <span>{session.message}</span>
+            </p>
+          );
+        case "open": {
+          const state = states.get(session.session);
+          const text = state ? stateText(state) : null;
+          return (
+            <>
+              {settings && <TerminalView session={session.session} visible={visible} settings={settings} label={tab.name} />}
+              {state && text && (
+                <p className={isTrouble(state) ? "session-status session-trouble" : "session-status"} role="status">
+                  {isTrouble(state) && <Icon name="error" />}
+                  <span>{t(text.key, { ...text.values })}</span>
+                </p>
+              )}
+            </>
+          );
+        }
+        default: {
+          const unknown: never = session;
+          return unknown;
+        }
+      }
+    }
     case "settings":
       return settings ? (
         <SettingsPage settings={settings} problem={settingsProblem} />

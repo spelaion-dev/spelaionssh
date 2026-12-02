@@ -12,13 +12,16 @@
     "build": "npm run check && npm run typecheck && vite build",
     "check": "node scripts/check-i18n.mjs && node scripts/check-ui-text.mjs && node scripts/check-ui-tokens.mjs && node scripts/check-commands.mjs && npm test",
     "typecheck": "tsc --noEmit",
-    "test": "node --test scripts/checks.test.mjs scripts/shell.test.mjs scripts/ico.test.mjs scripts/connections.test.mjs scripts/settings.test.mjs scripts/tree.test.mjs",
+    "test": "node --test scripts/checks.test.mjs scripts/shell.test.mjs scripts/ico.test.mjs scripts/connections.test.mjs scripts/settings.test.mjs scripts/tree.test.mjs scripts/terminal.test.mjs",
     "bindings": "cargo run -q -p spelaionssh-desktop --features bindings --bin export-bindings",
     "icons": "node scripts/icons.mjs",
     "tauri": "tauri"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.4",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/addon-webgl": "0.19.0",
+    "@xterm/xterm": "6.0.0",
     "i18next": "^26.7.1",
     "lucide-react": "1.66.0",
     "react": "^19.3.1",

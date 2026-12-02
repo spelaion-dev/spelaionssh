@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock, Weak};
 
 use spelaion_transport::{Interaction, KnownHosts};
 use spelaionssh_config::{Config, ConnectionKey, ResolveError, ResolvedEndpoint};
@@ -54,7 +54,9 @@ impl<T> Subscription<T> {
 
 /// What every handle of the core and every session's actor share.
 pub(crate) struct Shared {
-    config: Config,
+    /// What `open` resolves with: the files as last loaded. Sessions already open keep the
+    /// connection they resolved.
+    config: RwLock<Config>,
     known_hosts: KnownHosts,
     next_session: AtomicU64,
     next_view: AtomicU64,
@@ -79,7 +81,7 @@ impl Core {
     pub fn new(config: Config, known_hosts: KnownHosts) -> Self {
         Self {
             shared: Arc::new(Shared {
-                config,
+                config: RwLock::new(config),
                 known_hosts,
                 next_session: AtomicU64::new(1),
                 next_view: AtomicU64::new(1),
@@ -116,7 +118,12 @@ impl Core {
         size: TerminalSize,
         interaction: Arc<dyn Interaction>,
     ) -> Result<SessionId, ResolveError> {
-        let connection = self.shared.config.resolve(key)?;
+        let connection = self
+            .shared
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .resolve(key)?;
         let kind = match connection.endpoint {
             ResolvedEndpoint::Ssh { .. } => SessionKind::Ssh,
             ResolvedEndpoint::Telnet { .. } => SessionKind::Telnet,
@@ -155,6 +162,17 @@ impl Core {
             core: Arc::downgrade(&self.shared),
         }));
         Ok(session)
+    }
+
+    /// The files as they are now, loaded again by the adapter (a connection was added or
+    /// changed): later calls of [`Core::open`] resolve with them. Sessions already open keep
+    /// the connection they resolved; nothing reconnects.
+    pub fn reload(&self, config: Config) {
+        *self
+            .shared
+            .config
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = config;
     }
 
     /// Ends the session, whatever its state, and removes it. Its views are detached.

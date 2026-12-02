@@ -1,5 +1,7 @@
 import { useTranslation } from "react-i18next";
-import type { Tabs } from "../connections";
+import type { SessionStateItem } from "../bindings";
+import { sessionOf, type Tabs } from "../connections";
+import { isTrouble, stateText } from "../sessionState";
 import { Icon } from "./Icons";
 
 /** The strip of tabs, one per connection opened and one for the settings (SSH-21, SSH-48; their sessions arrive with SSH-17 and
@@ -7,10 +9,14 @@ import { Icon } from "./Icons";
  *  a list of nothing to assistive technology. */
 export function TabStrip({
   tabs,
+  states,
   onActivate,
   onClose,
 }: {
   tabs: Tabs;
+  /** Each session's state, as the core announced it: its text is the tab's tooltip, and a
+   *  failed or lost one shows a marker beside the name (the state's text is in the pane). */
+  states: ReadonlyMap<number, SessionStateItem>;
   onActivate: (id: number) => void;
   onClose: (id: number) => void;
 }) {
@@ -22,6 +28,10 @@ export function TabStrip({
         const active = tab.id === tabs.active;
         const name = tab.kind === "settings" ? t("settings.title") : tab.name;
         const close = t("tabs.close", { name });
+        const session = sessionOf(tab);
+        const state = session === null ? undefined : states.get(session);
+        const stateLine = state ? stateText(state) : null;
+        const title = stateLine ? t("tabs.withState", { name, state: t(stateLine.key, { ...stateLine.values }) }) : name;
         return (
           <div key={tab.id} className="tab" data-active={active}>
             <button
@@ -32,13 +42,13 @@ export function TabStrip({
               aria-selected={active}
               aria-controls={`tab-panel-${tab.id}`}
               tabIndex={active ? 0 : -1}
-              title={name}
+              title={title}
               onClick={() => onActivate(tab.id)}
               onAuxClick={(event) => {
                 if (event.button === 1) onClose(tab.id);
               }}
             >
-              <Icon name={tab.kind === "settings" ? "settings" : "session"} />
+              <Icon name={tab.kind === "settings" ? "settings" : state && isTrouble(state) ? "error" : "session"} />
               <span className="tab-name">{name}</span>
             </button>
             <button

@@ -69,7 +69,8 @@
       "delete": "eliminar la conexión",
       "readSettings": "leer los ajustes",
       "saveSettings": "guardar los ajustes",
-      "move": "mover la conexión"
+      "move": "mover la conexión",
+      "open": "abrir la conexión"
     },
     "internal": "un error interno en {{command}}. Vuelve a intentarlo; si se repite, avísanos.",
     "noPersonalFolder": "no se encontró la carpeta personal. Indica en SPELAION_USER_DIR la carpeta que usar.",
@@ -86,8 +87,7 @@
   "tabs": {
     "label": "Conexiones abiertas",
     "close": "Cerrar {{name}}",
-    "notConnected": "Sin conectar",
-    "notConnectedText": "Conectarse a {{host}} llega con las sesiones de terminal en una versión posterior: esta pestaña mostrará su terminal."
+    "withState": "{{name}}: {{state}}"
   },
   "settings": {
     "title": "Ajustes",
@@ -149,7 +149,11 @@
     "keepaliveHelp": "Para los servidores que no indican ninguno. Con 0 no se envía.",
     "numberRange": "Escribe un número entero del {{min}} al {{max}}.",
     "followActiveTab": "El árbol de conexiones sigue a la pestaña activa",
-    "followActiveTabHelp": "El servidor de la sesión que está delante se selecciona en el árbol y queda a la vista."
+    "followActiveTabHelp": "El servidor de la sesión que está delante se selecciona en el árbol y queda a la vista.",
+    "renderer": "Renderizador",
+    "rendererHelp": "WebGL suele ser más rápido; donde se dibuja por software, el renderizador DOM puede serlo más.",
+    "rendererWebgl": "WebGL, mientras está en pantalla",
+    "rendererDom": "DOM"
   },
   "tree": {
     "filter": "Filtrar las conexiones",
@@ -168,5 +172,17 @@
     "top": "(la raíz)",
     "help": "Su fichero se mueve allí y toma los valores predeterminados de esa carpeta.",
     "confirm": "Mover la conexión"
+  },
+  "session": {
+    "opening": "Abriendo la sesión…",
+    "connecting": "Conectando…",
+    "connectingProxy": "Conectando a través del proxy…",
+    "connectingHop": "Conectando al salto {{hop}} de {{total}}…",
+    "connected": "Conectada",
+    "ended": "La sesión ha terminado.",
+    "endedWithStatus": "La sesión ha terminado con el estado {{status}}.",
+    "lost": "Conexión perdida: {{detail}}",
+    "failed": "No se pudo conectar: {{detail}}",
+    "closed": "Cerrada"
   }
 }

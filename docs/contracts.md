@@ -194,6 +194,9 @@ impl Core {
     /// Every later change, in order. Subscribe, then ask `sessions`, then follow these.
     pub fn subscribe(&self) -> Subscription<CoreEvent>;
     pub fn sessions(&self) -> Vec<SessionSummary>;
+    /// The files as they are now (a connection was added or changed): later `open`s resolve
+    /// with them; sessions already open keep what they resolved (SSH-20).
+    pub fn reload(&self, config: Config);
 
     /// Resolves the connection and starts a session. It returns as soon as the session
     /// exists: connecting goes on behind, announced as events.

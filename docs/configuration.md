@@ -242,6 +242,7 @@ cursor_shape = "block"          # block, underline or bar
 cursor_blink = true
 bell = "visual"                 # visual, sound or none
 type = "xterm-256color"         # TERM, for a server that says none
+renderer = "webgl"              # webgl or dom: what draws the terminals
 
 [scrolling]
 on_output = "stay"              # stay or end, when output arrives while scrolled up

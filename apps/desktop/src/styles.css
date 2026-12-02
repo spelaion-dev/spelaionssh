@@ -52,6 +52,10 @@
   --tone-red-fg: #a8231d;
   /* The brand's lamp amber: the terminal's cursor and nothing else (ADR-002). */
   --terminal-cursor: #f29d1d;
+  /* The terminal's surface, text and selection. */
+  --terminal-bg: #fbfbfc;
+  --terminal-fg: #1f2328;
+  --terminal-selection: rgba(59, 111, 216, 0.25);
   /* Depth: only layers above the workspace cast a shadow. */
   --shadow-popover: 0 6px 20px rgba(0, 0, 0, 0.18);
   --shadow-dialog: 0 12px 40px rgba(0, 0, 0, 0.25);
@@ -191,6 +195,9 @@
   --tone-red-soft: #3f2020;
   --tone-red-fg: #ff928a;
   --terminal-cursor: #ffb938;
+  --terminal-bg: #111317;
+  --terminal-fg: #dfe2e7;
+  --terminal-selection: rgba(108, 156, 255, 0.3);
   --shadow-popover: 0 6px 20px rgba(0, 0, 0, 0.45);
   --shadow-dialog: 0 12px 40px rgba(0, 0, 0, 0.55);
   --backdrop: rgba(0, 0, 0, 0.5);
@@ -913,14 +920,35 @@ button {
   flex: 1;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
 }
-.tab-state {
+/* A terminal fills its pane; xterm.js draws inside, at the size it fits. */
+.terminal-host {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-xs) 0 0 var(--space-sm);
+  background: var(--terminal-bg);
+}
+.terminal-host .xterm {
+  height: 100%;
+}
+.session-status {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-sm);
   margin: 0;
-  padding: var(--space-md) var(--space-lg);
+  padding: var(--space-xs) var(--space-lg);
   border-top: var(--hairline) solid var(--line);
   color: var(--muted);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
+}
+.session-trouble {
+  color: var(--danger-fg);
+  background: var(--danger-soft);
+  overflow-wrap: anywhere;
 }
 
 /* ---------------------------------------------------------------- settings */
