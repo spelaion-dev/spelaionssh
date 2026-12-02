@@ -1,0 +1,74 @@
+# Core
+
+`crates/spelaionssh-core`: everything that happens with a connection (ADR-001, ADR-004,
+ADR-009, ADR-010). It does not depend on Tauri; the desktop app and the MCP server drive it.
+
+## State
+Only its contract is there: `session` (identity and lifecycle), `view` (output and
+backpressure), `event`, and `route` (a resolved connection as the transport takes it). The
+session manager arrives with SSH-17, Telnet with SSH-25, reconnecting with SSH-37, input
+groups with SSH-42, the file client with SSH-51 and the transfer queue with SSH-52, forwards
+with SSH-67.
+
+## Contract
+`docs/contracts.md`, "Core → adapters", and "Secrets". The types that reach the page are
+these: their `serde` names are the wire format.
+
+## Sessions
+- A session is an actor: a tokio task that owns its channel, its buffer of recent output and
+  its attached views, and is spoken to through a channel. No `Mutex` guard across an `.await`.
+- Its life is `SessionState`, moved only as `SessionState::may_become` allows. A lost
+  connection goes to `Disconnected` and waits for the person. Nothing reconnects on its own;
+  nothing typed or run is sent again.
+- `open` takes a `ConnectionKey` and resolves it itself. Failing to connect is the state
+  `Failed`, not an error of `open`.
+- A session belongs to no window. Closing a window detaches its views.
+
+## Output and views
+- One stream of bytes per session, counted from 0, never restarted. Raw bytes: the core does
+  not parse escape sequences.
+- A view attaching gets the state, then the buffered output from wherever it starts, then the
+  live stream. Late attachers start above offset 0.
+- `over_high_water`: the slowest attached view holds the session back. The actor then stops
+  reading from the network, which is what slows the server. A session with no view keeps
+  reading and keeps only its most recent output.
+- A batch is at most `BATCH_MAX_BYTES` and leaves when it is full or when the view's frame
+  ends, whichever comes first (ADR-005's evidence: taken literally, "one per frame" was not
+  what was measured).
+
+## Input groups (ADR-009)
+The core repeats input to a group; the page never does. The same order to every member; a
+member that is not connected is skipped and does not get it later; an agent's input and the
+command bar's never reach a group (`InputOrigin::reaches_group`). A guarded connection asks
+before joining.
+
+## Secrets
+The core reads a `SecretRef` into a `Secret` when connecting and hands it to the transport in
+the route (`route::plan`). `Prompt` goes through the session's `Interaction`. Nothing else
+holds a secret, and it is dropped when the route is up. No log line, event, audit entry or
+error message holds one: each of those places has a test that says so.
+
+## Files and transfers: what phase 0 found (ADR-010's evidence)
+- SFTP is the `russh-sftp` crate on a channel of the session's connection. Build it with its
+  `raw-string` feature: names that are not UTF-8 need it.
+- **The explorer and each transfer get their own SFTP channel.** On a channel that is
+  downloading, a listing takes 144 ms instead of 6: the server answers in order.
+- **Channels are counted** by the server (`MaxSessions`, with shells and commands). The
+  number of transfers at once per connection has to fit under it (SSH-111).
+- **Uploads need `russh-sftp`'s write settings raised**: with its defaults an upload through
+  hops is two to seven times slower. Downloads need nothing.
+- **List folders on the raw session, in batches**: `read_dir` returns only when the whole
+  listing arrived and drops the server's long name.
+- **`symlink` takes its arguments swapped for OpenSSH servers.**
+- **Never open what is not a regular file**: opening a FIFO blocked the channel for good. A
+  channel whose request timed out is replaced, not reused.
+- Owner and group names need the `users-groups-by-id@openssh.com` extension. Deleting a
+  folder that is not empty is walking the tree ourselves. Times are whole seconds.
+- File contents never pass through the page. A cancelled upload leaves no partial file under
+  the final name.
+
+## Tests
+The views are a trait: tests implement `ViewSink` in memory. Against the containers of
+`testing/docker`: a shell, a resize, a second view that gets the buffer first, every
+transition of the lifecycle, a flood with a slow view, a group of 50 sessions with the order
+checked in each.

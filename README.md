@@ -23,7 +23,8 @@ Part of the [Spelaion](https://spelaion.dev) family, with
   (the types they share and the rules that can be tested); none connects to anything yet.
 
 Work is tracked in the team's Plane project (`SSH`); GitHub issues are for reports from people
-outside the team.
+outside the team. The rules for whoever writes code here, agents and people, are in
+[`AGENTS.md`](AGENTS.md); how to contribute is in [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Build and test
 
