@@ -12,7 +12,7 @@ To change a decision the old ADR is not edited: a new one is written that supers
 the old one is marked **Superseded by ADR-XXX**. An agent may write an ADR; the owner accepts
 it by approving its pull request (ADR-016).
 
-ADR-001 to ADR-016 were accepted by the owner on 2026-12-01.
+ADR-001 to ADR-016 were accepted by the owner on 2026-12-01, and ADR-017 on 2026-12-02.
 
 | ADR | Decision | Status |
 |---|---|---|
@@ -21,9 +21,9 @@ ADR-001 to ADR-016 were accepted by the owner on 2026-12-01.
 | [003](0003-in-process-ssh.md) | In-process SSH with `russh`, in a transport crate of our own started from SpelaionDB's | Accepted (phase 0: 2, confirmed) |
 | [004](0004-sessions-and-views.md) | Sessions live in the core; windows, tabs and panes are views | Accepted, conditional (phase 0: 3) |
 | [005](0005-terminal.md) | Terminal: xterm.js fed raw bytes with backpressure; replay buffer in the core | Accepted, conditional (phase 0: 1) |
-| [006](0006-routes.md) | Routes: ordered hops, one proxy, an external command as escape hatch | Accepted |
+| [006](0006-routes.md) | Routes: ordered hops, one proxy, an external command as escape hatch (how a connection names its route amended by ADR-017) | Accepted |
 | [007](0007-host-keys-and-prompts.md) | Host keys and prompts: `known_hosts`, first-use confirmation, a changed key blocks | Accepted |
-| [008](0008-configuration-and-secrets.md) | Configuration shared through git in SpelaionDB's `.spelaion/` folder: per-person variables, secrets by reference, nothing secret in a repository | Accepted (schema: SSH-6) |
+| [008](0008-configuration-and-secrets.md) | Configuration shared through git in SpelaionDB's `.spelaion/` folder: per-person variables, secrets by reference, nothing secret in a repository (its personal directory amended, and its schema given, by ADR-017) | Accepted |
 | [009](0009-multi-input.md) | Multi-input: input groups owned by the core | Accepted |
 | [010](0010-file-transfer.md) | Built-in SFTP with an SCP fallback; transfers are jobs in the core | Accepted (phase 0: 2, confirmed) |
 | [011](0011-mcp.md) | MCP: standalone `spelaionssh mcp` over stdio, access per connection and capability, audit | Accepted, conditional (phase 0: 4) |
@@ -32,4 +32,4 @@ ADR-001 to ADR-016 were accepted by the owner on 2026-12-01.
 | [014](0014-team-folders.md) | Team folders: trust pinned to content, shared host keys, onboarding, `spelaionssh check` | Accepted |
 | [015](0015-containers-and-pods.md) | Containers and pods are sessions, reached with `docker`, `podman` and `kubectl`; a local shell too | Accepted, conditional (SSH-91) |
 | [016](0016-license-repository-and-process.md) | Apache-2.0, public repository, CI as the reviewer, owner's approval for security files and ADRs, Plane | Accepted |
-| [017](0017-configuration-schema.md) | The schema of the configuration files, in the folders SpelaionDB already uses: `servers/`, shared network profiles, the brand's personal folder (amends ADR-006 and ADR-008) | Proposed |
+| [017](0017-configuration-schema.md) | The schema of the configuration files, in the folders SpelaionDB already uses: `servers/`, shared network profiles, the brand's personal folder (amends ADR-006 and ADR-008) | Accepted |

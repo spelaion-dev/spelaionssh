@@ -1,7 +1,8 @@
 # ADR-017: The schema of the configuration files, in the folders SpelaionDB already uses
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-02
+- **Accepted by the owner:** 2026-12-02
 - **Amends:** ADR-008 (the personal directory, and the schema it left to SSH-6), ADR-006 (how
   a connection names its route), and the wording of ADR-009, ADR-011, ADR-014 and ADR-015
   about production (what asks first)
