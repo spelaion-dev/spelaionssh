@@ -7,8 +7,11 @@
 #   id_ed25519_pass     with the passphrase "spelaion-test"
 #   id_rsa              RSA 3072 without a passphrase (the rsa-sha2 path)
 #   id_agent            for tests that load it into an agent and never read it from disk
-#   authorized_keys     what every SSH server accepts for the user "spelaion": the four above
-#   hostkeys/<server>/  each SSH server's ed25519 host key, kept across containers
+#   authorized_keys     what every SSH server accepts for the user "spelaion": the four above,
+#                       and the public halves of the transport's PuTTY test keys (committed with
+#                       their tests, mounted at /ppk)
+#   hostkeys/<server>/  each SSH server's ed25519 host key, kept across containers; bastion1
+#                       also has an ECDSA P-256 and an RSA one
 #   known_hosts         those host keys under the names and ports a test uses to reach them
 set -eu
 cd /work
@@ -24,23 +27,36 @@ client_key id_ed25519 "" spelaion-test -t ed25519
 client_key id_ed25519_pass spelaion-test spelaion-test-pass -t ed25519
 client_key id_rsa "" spelaion-test-rsa -t rsa -b 3072
 client_key id_agent "" spelaion-test-agent -t ed25519
-cat id_ed25519.pub id_ed25519_pass.pub id_rsa.pub id_agent.pub > authorized_keys
+# The PuTTY keys' private halves are fixtures of crates/spelaion-transport/tests: only their
+# public halves are read here, and they are committed with them.
+cat id_ed25519.pub id_ed25519_pass.pub id_rsa.pub id_agent.pub \
+  /ppk/ppk_rsa.pub /ppk/ppk_ed25519.pub > authorized_keys
 
 : > known_hosts.new
-host_key() { # server, names it is reached by...
-  server=$1
-  shift
+host_key() { # server, key types ("ed25519", "ecdsa", "rsa"), names it is reached by...
+  server=$1 types=$2
+  shift 2
   mkdir -p "hostkeys/$server"
-  key="hostkeys/$server/ssh_host_ed25519_key"
-  [ -f "$key" ] || ssh-keygen -q -t ed25519 -N "" -C "$server" -f "$key"
-  for name in "$@"; do
-    echo "$name $(cut -d' ' -f1,2 "$key.pub")" >> known_hosts.new
+  for type in $types; do
+    key="hostkeys/$server/ssh_host_${type}_key"
+    case $type in
+      ecdsa) bits="-b 256" ;;
+      rsa) bits="-b 3072" ;;
+      *) bits="" ;;
+    esac
+    # shellcheck disable=SC2086 # $bits is empty or two words
+    [ -f "$key" ] || ssh-keygen -q -t "$type" $bits -N "" -C "$server" -f "$key"
+    for name in "$@"; do
+      echo "$name $(cut -d' ' -f1,2 "$key.pub")" >> known_hosts.new
+    done
   done
 }
-host_key bastion1 "[127.0.0.1]:24221"
-host_key bastion2 bastion2
-host_key target target "[127.0.0.1]:24222"
-host_key target-nosftp target-nosftp "[127.0.0.1]:24223"
+# bastion1 has three types of host key, as an ordinary server does; ed25519 stays the one a
+# client that asks with the default order is shown (the server never chooses).
+host_key bastion1 "ed25519 ecdsa rsa" "[127.0.0.1]:24221"
+host_key bastion2 ed25519 bastion2 "[bastion2]:2200" "[bastion2]:2201"
+host_key target ed25519 target "[127.0.0.1]:24222"
+host_key target-nosftp ed25519 target-nosftp "[127.0.0.1]:24223"
 mv known_hosts.new known_hosts
 
 # The files belong to whoever owns this folder, not to the container's root, so the tests can

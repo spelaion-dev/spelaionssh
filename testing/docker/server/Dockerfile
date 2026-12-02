@@ -13,5 +13,5 @@ RUN apk add --no-cache openssh-server openssh-keygen openssh-sftp-server busybox
 
 COPY sshd_bastion.conf sshd_target.conf entrypoint.sh /etc/spelaion/
 
-EXPOSE 22 23
+EXPOSE 22 23 2200 2201
 CMD ["/bin/sh", "/etc/spelaion/entrypoint.sh"]
