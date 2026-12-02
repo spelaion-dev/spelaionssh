@@ -9,7 +9,19 @@ publish.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+data-encoding = "2"
+ring = "0.17"
+# ring instead of aws-lc-rs (the default), which needs CMake and NASM on Windows.
+russh = { version = "0.65", default-features = false, features = ["ring", "flate2", "rsa"] }
 thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "process", "io-util", "time", "sync", "rt", "macros"] }
+
+[dev-dependencies]
+futures-util = "0.3"
+# The addresses of testing/docker, or a loud skip. It depends on nothing, so this crate still
+# depends on nothing else of SpelaionSSH.
+spelaionssh-testing.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 
 [lints]
 workspace = true

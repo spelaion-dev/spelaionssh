@@ -5,10 +5,18 @@ or a byte stream to a target (ADR-003, ADR-006, ADR-007). It knows nothing of th
 configuration, the core or Tauri, so another product can use it.
 
 ## State
-Only its contract is there: the types of `src/lib.rs` and `Secret`. The code arrives with
-SSH-107 (brought from SpelaionDB's `crates/spelaion-ssh`), SSH-14 (a direct connection),
-SSH-15 and SSH-16 (authentication), then SSH-28 (hops), SSH-29 (proxies), SSH-30 (a hop as a
-command) and SSH-31 (keyboard-interactive, certificates).
+The types of `src/lib.rs` and `Secret`, and SpelaionDB's code under them (SSH-107, from its
+`crates/spelaion-ssh` at a named commit; the crate's `README.md` says what came, what was left
+out and what changed): `Route::connect` opens a chain of hops (or a proxy alone) with every
+authentication method and the host-key checks, and `Route::stream` gives a byte stream to a
+target behind it. Not there yet: the contract's `connect`, `open_stream` and `Connection`
+(SSH-14, built on `Route`). Then SSH-15 and SSH-16 (authentication), SSH-28 (hops), SSH-29
+(proxies), SSH-30 (a hop as a command) and SSH-31 (keyboard-interactive, certificates) review
+and finish what came.
+
+**Two copies.** Until SpelaionDB depends on this crate (ADR-003), a fix to its code here is a
+fix to take to SpelaionDB's `crates/spelaion-ssh`, and the other way round: the README's table
+maps their files to ours.
 
 ## Contract
 `docs/contracts.md`, "Transport → core": `connect` and `open_stream`, and a `Connection` that
