@@ -30,8 +30,8 @@ pub use session::{
     SessionState, TerminalSize, ViewId,
 };
 pub use view::{
-    BATCH_MAX_BYTES, HIGH_WATER_BYTES, InputOrigin, OutputBatch, ViewGone, ViewSink,
-    over_high_water,
+    BATCH_MAX_BYTES, HIGH_WATER_BYTES, InputOrigin, OutputBatch, RECENT_OUTPUT_DEFAULT_BYTES,
+    ViewGone, ViewSink, over_high_water,
 };
 
 /// What an adapter needs of the crates below, so it depends on the core alone for them.

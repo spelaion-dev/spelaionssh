@@ -199,7 +199,8 @@ Rules:
 - **Backpressure**: a view acknowledges the offset it has drawn up to. While the slowest
   attached view is `HIGH_WATER_BYTES` or more behind, the session reads nothing from the
   network. A view that is not on screen acknowledges what it receives without drawing it. A
-  session with no view keeps reading and keeps only its most recent output.
+  session with no view keeps reading and keeps only its most recent output:
+  `RECENT_OUTPUT_DEFAULT_BYTES` (1 MiB) unless the person's settings say otherwise.
 - **Batches**: at most `BATCH_MAX_BYTES`; one leaves when it is full or when the view's frame
   ends, whichever comes first. Raw bytes all the way: never text, JSON or base64.
 - **Size**: a session has one size, that of the view the person last typed in or resized.
@@ -249,7 +250,6 @@ Rules:
 | What the core does when a server refuses one more channel | SSH-111 |
 | The 45 ms a channel's first output takes through a hop | SSH-110 |
 | Typing latency of other sessions while one floods | SSH-112 |
-| How much recent output a session keeps | a setting; its default with PERF-4 |
 | Files and transfers, forwards, containers and pods | a section here with each area's first item (SSH-51, SSH-67, SSH-93) |
 
 ## Changing a contract
