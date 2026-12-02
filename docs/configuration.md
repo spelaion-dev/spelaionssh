@@ -319,6 +319,33 @@ knock_pause_ms = 200
   whatever a folder says. From a team folder, the sequence is one more field of the review of
   its changes.
 
+## Legacy algorithms
+
+Old equipment (switches, appliances, servers nobody updates) may speak only key exchanges
+and ciphers that current servers have dropped. A server's file, or a folder's, can turn them
+on for that server (ADR-019):
+
+```toml
+legacy_algorithms = true
+```
+
+- It adds, **after** every modern one, the key exchanges `diffie-hellman-group14-sha1`,
+  `diffie-hellman-group-exchange-sha1` and `diffie-hellman-group1-sha1`, and the ciphers
+  `aes256-cbc`, `aes192-cbc`, `aes128-cbc` and `3des-cbc`. A server that offers anything
+  better gets that, and nothing legacy is used.
+- **It weakens the connection**: someone on its path who can break those algorithms can read
+  or change it. Turn it on only for the equipment that needs it.
+- A session that ends up using one says so and names it. A server that has nothing in common
+  with the app is refused with what it offered, and the message says when this switch would
+  let it connect. Nothing turns it on by itself.
+- It is for the server only: the hops of its network profile (SpelaionDB's file) are never
+  offered a legacy algorithm. SSH only: a Telnet server cannot have it, and a folder's does
+  not reach one.
+- A single value, inherited from the folders above; `false` when no file says it. From a team
+  folder it is a field of the review of its changes, marked as one that weakens the
+  connection.
+- Host keys keep their rules: an unknown key is confirmed, a changed key blocks.
+
 ## Variables
 
 | Form | Value |
@@ -360,7 +387,8 @@ a program: from a team folder, only once you have trusted it.
 
 The nearest value wins: the server's own, then each `_folder.toml` going up to `servers/`.
 
-- A single value replaces: `user`, `port`, `env`, `tunnel`, `password`, `knock_pause_ms`.
+- A single value replaces: `user`, `port`, `env`, `tunnel`, `password`, `knock_pause_ms`,
+  `legacy_algorithms`.
 - A list replaces whole: `auth`, `tags`, `knock`.
 - A table merges field by field: `[terminal]`, `[session]`; `env` inside `[session]` merges
   variable by variable.

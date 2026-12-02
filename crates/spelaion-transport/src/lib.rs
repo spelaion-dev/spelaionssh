@@ -67,6 +67,35 @@ pub struct RouteSpec {
     /// that starts with a proxy, or whose first hop is an external command, does not reach
     /// that address itself, and is refused with one. New here: SpelaionDB has no such field.
     pub knock: Option<KnockSequence>,
+    /// The server's `legacy_algorithms` switch (ADR-019): the last hop is also offered the
+    /// legacy key exchanges and ciphers (SHA-1 Diffie-Hellman, CBC, 3DES), after every modern
+    /// one, so they are used only when the server offers nothing better. Never a jump server's:
+    /// the hops before the last are offered the modern lists alone. The caller sets it only
+    /// for a route whose last hop is the server itself (an SSH session, not a byte stream's
+    /// jump). New here: SpelaionDB has no such field.
+    pub legacy_algorithms: bool,
+}
+
+/// What a connection's server and this app agreed on in the key exchange.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Algorithms {
+    pub kex: String,
+    pub host_key: String,
+    pub cipher: String,
+    /// `None` with a cipher that authenticates itself (AES-GCM, ChaCha20-Poly1305).
+    pub mac: Option<String>,
+}
+
+impl Algorithms {
+    /// The ones that only the `legacy_algorithms` switch offers (ADR-019), to name them to the
+    /// person: a session using one says so. Empty for a modern connection.
+    pub fn legacy(&self) -> Vec<String> {
+        [&self.kex, &self.cipher]
+            .into_iter()
+            .filter(|name| route::is_legacy(name))
+            .cloned()
+            .collect()
+    }
 }
 
 /// A SOCKS5 or HTTP proxy.

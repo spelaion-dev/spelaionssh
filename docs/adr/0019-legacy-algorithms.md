@@ -56,6 +56,33 @@ the test confirms.
   break those algorithms; the editor says so where it is turned on.
 - `3des-cbc` needs one more feature of `russh` compiled in, for every user.
 
+## Evidence
+SSH-130, on 2026-12-02: `russh` 0.65.4 with `default-features = false` and the features
+`ring`, `flate2`, `rsa` and `des`, against OpenSSH 10.0p2 (Alpine) listeners in
+`testing/docker` that offer only legacy algorithms (bastion2's 2210 to 2217, its README),
+reached through a modern bastion, on Windows 11 and in CI's Linux job
+(`crates/spelaion-transport/tests/legacy.rs`).
+
+- **Every algorithm this ADR names can be offered on the `ring` backend**, each reached on its
+  own by a server that offers only it: the key exchanges `diffie-hellman-group14-sha1`,
+  `diffie-hellman-group-exchange-sha1` and `diffie-hellman-group1-sha1`, and the ciphers
+  `aes256-cbc`, `aes192-cbc`, `aes128-cbc` and, with the `des` feature, `3des-cbc` (each CBC
+  cipher with an HMAC). None had to be left out.
+- `3des-cbc` brings in the RustCrypto `des` crate (Apache-2.0 or MIT), which `cargo deny`
+  accepts.
+- Without the switch, a server that offers only these is refused, though it would accept
+  them, and the message names what it offered and says the switch would let it connect. With
+  the switch, the first legacy key exchange and cipher in the app's order are used
+  (`diffie-hellman-group14-sha1`, `aes256-cbc`) and the connection names them. With the switch
+  on against a modern server, nothing legacy is used.
+- A jump server is never offered them: a legacy-only server as a hop before the last is
+  refused, and the message says the switch is only for the route's server.
+- A changed host key still blocks with the switch on.
+
+Not done here: the window's notice and the review's mark need the app and the core's events
+(the transport and the configuration give them what they need: `Connection::algorithms()`,
+`Field::weakens_connection()`), and `spelaionssh check` does not exist yet to warn.
+
 ## Revisit if
 The test shows the `ring` backend cannot offer some of them: this ADR records which, and the
 decision stands for the rest. Or people need to choose single algorithms (a device that

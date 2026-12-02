@@ -20,6 +20,13 @@ Not from SpelaionDB, so not in the table below: nothing to take back there.
   `Connection::another_connection(limit)` gives the `AnotherConnection` to ask about, and
   `Interaction::confirm_another_connection` (default no; `route.rs`'s `Timed` forwards it) is
   how the core asks before it opens a second connection. The transport never opens one.
+- **The `legacy_algorithms` switch** (SSH-130, ADR-019): `RouteSpec::legacy_algorithms`,
+  `Algorithms` and `Connection::algorithms()` (`lib.rs`, `connection.rs`); in `route.rs` the
+  legacy lists, `preferred`'s switch for the last hop alone, `HopHandler::kex_done` (what was
+  agreed) and `handshake_failed` (nothing in common: both sides' lists, and when the switch
+  would help). Russh's `des` feature for `3des-cbc`. **`tests/legacy.rs`**: testing/docker's
+  legacy-only listeners. The message for nothing in common changed for every hop: a fix to
+  take to SpelaionDB's copy too, where russh's own words were shown.
 - **`src/knock.rs`** (SSH-121): port knocking, `RouteSpec::knock` (a field SpelaionDB's
   `TunnelSpec` does not have) and `knock`, called by `Route::connect_observed` through
   `knock_first_hop` before the first hop is connected to. **`tests/knock.rs`**: the order and

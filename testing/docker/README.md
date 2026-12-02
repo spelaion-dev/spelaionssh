@@ -91,6 +91,7 @@ and the Telnet server logs in.
 |---|---|---|
 | `bastion1` | `127.0.0.1:24221` | OpenSSH, keys only, port forwarding (`direct-tcpip`) and no shell; host keys of three types (ed25519, ECDSA P-256, RSA) |
 | `bastion2` | `bastion2:22`, from bastion1 or a proxy | the same, with only an ed25519 host key |
+| `bastion2`, legacy algorithms | `bastion2:2210` to `bastion2:2217`, from bastion1 or a proxy | old equipment that speaks only what the `legacy_algorithms` switch adds (ADR-019): 2210 only the legacy key exchanges (`diffie-hellman-group14-sha1`, `group-exchange-sha1`, `group1-sha1`) and only the legacy ciphers (`aes256-cbc`, `aes192-cbc`, `aes128-cbc`, `3des-cbc`); 2211 to 2213 one of those key exchanges each, in that order, with the modern ciphers; 2214 to 2217 one of those ciphers each, in that order, with the modern key exchanges |
 | `bastion2`, old MACs | `bastion2:2200` and `bastion2:2201`, from bastion1 or a proxy | the same server shaped like an old one: AES-CTR ciphers only, so a MAC must be agreed; 2200 offers only `hmac-sha1` and `hmac-md5`, 2201 only `hmac-md5` (no client of ours should agree one) |
 | `target` | `127.0.0.1:24222`; `target:22` from bastion2 or a proxy | OpenSSH with a shell and a PTY, SFTP, keys and a password, `MaxSessions` 10 (OpenSSH's default); a host certificate for its ed25519 key, shown only to a client that asks for certificates |
 | `target-nosftp` | `127.0.0.1:24223`; `target-nosftp:22` behind | the target without the SFTP subsystem; its health check fails if sshd offers one |
@@ -142,7 +143,7 @@ the next `up` makes new ones.
 | `hostkeys/<server>/` | each SSH server's ed25519 host key, the same across containers; bastion1 also has `ssh_host_ecdsa_key` (P-256) and `ssh_host_rsa_key` (3072) |
 | `host_ca`, `host_ca.pub` | the authority of target's host certificate; no `known_hosts` line names it |
 | `hostkeys/target/ssh_host_ed25519_key-cert.pub` | target's host certificate, from `host_ca` |
-| `known_hosts` | every one of those host keys under the names a test reaches them by: `[127.0.0.1]:24221` (its three types), `bastion2`, `[bastion2]:2200`, `[bastion2]:2201`, `target`, `[127.0.0.1]:24222`, `target-nosftp`, `[127.0.0.1]:24223` |
+| `known_hosts` | every one of those host keys under the names a test reaches them by: `[127.0.0.1]:24221` (its three types), `bastion2`, `[bastion2]:2200`, `[bastion2]:2201`, `[bastion2]:2210` to `[bastion2]:2217`, `target`, `[127.0.0.1]:24222`, `target-nosftp`, `[127.0.0.1]:24223` |
 
 `known_hosts` holds every key every server can show, so it is complete whatever type a client
 asks for. A test of a changed host key writes its own `known_hosts` with another key for the

@@ -367,6 +367,9 @@ pub struct ResolvedConnection {
     pub network: NetworkOptions,
     /// Ports to knock before connecting; `None` for none.
     pub knock: Option<PortKnock>,
+    /// The server's `legacy_algorithms` switch (ADR-019): the server alone is also offered the
+    /// legacy key exchanges and ciphers. Always `false` for Telnet.
+    pub legacy_algorithms: bool,
     /// From the person's own `ssh/agents.toml`, never from a server's file.
     pub agent_access: AgentAccess,
 }
@@ -477,6 +480,7 @@ mod tests {
             session: SessionOptions::default(),
             network: NetworkOptions::default(),
             knock: None,
+            legacy_algorithms: false,
             agent_access: AgentAccess::default(),
         };
         assert!(connection(Some(environment(true))).guarded());

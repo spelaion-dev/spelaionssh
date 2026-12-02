@@ -18,8 +18,8 @@ use crate::Secret;
 use crate::auth::authenticate;
 use crate::hostkeys::{self, HostKeyTypes, KnownHosts};
 use crate::{
-    ConnectionState, HopSpec, HostInfo, Interaction, KnockSequence, ProxySpec, RouteSpec,
-    RouteStage, SecretRequest, Target, TransportError,
+    Algorithms, ConnectionState, HopSpec, HostInfo, Interaction, KnockSequence, ProxySpec,
+    RouteSpec, RouteStage, SecretRequest, Target, TransportError,
 };
 
 /// How many questions a hop's handshake is waiting on a person to answer. The hop's connect
@@ -294,10 +294,28 @@ pub(crate) struct HopHandler {
     ui: Arc<dyn Interaction>,
     outcome: Arc<Mutex<Option<crate::TransportError>>>,
     lifecycle: Lifecycle,
+    /// What the last key exchange agreed on (a rekey updates it).
+    algorithms: Arc<Mutex<Option<Algorithms>>>,
 }
 
 impl client::Handler for HopHandler {
     type Error = russh::Error;
+
+    async fn kex_done(
+        &mut self,
+        _shared_secret: Option<&[u8]>,
+        names: &russh::Names,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        let mac = names.client_mac.as_ref();
+        *self.algorithms.lock().expect("lock poisoned") = Some(Algorithms {
+            kex: names.kex.as_ref().to_string(),
+            host_key: names.key.to_string(),
+            cipher: names.cipher.as_ref().to_string(),
+            mac: (mac != "none").then(|| mac.to_string()),
+        });
+        Ok(())
+    }
 
     async fn check_server_key(
         &mut self,
@@ -398,6 +416,8 @@ pub struct Route {
     lifecycle: Lifecycle,
     shape: Shape,
     child: Mutex<Option<Child>>,
+    /// What the last hop's key exchange agreed on; `None` for a proxy alone.
+    algorithms: Option<Arc<Mutex<Option<Algorithms>>>>,
 }
 
 impl Route {
@@ -459,16 +479,24 @@ impl Route {
         }
         // Each hop asks its server for the key types `known_hosts` pins for it first, and for
         // host certificates when a file trusts an authority for it.
-        let hop_config = |hop_spec: &HopSpec| {
+        // The route's server (the last hop) is also offered the legacy algorithms when its
+        // switch is on (ADR-019); a jump server never is.
+        let switch = |hop: usize| match (hop + 1 == spec.hops.len(), spec.legacy_algorithms) {
+            (true, true) => Switch::On,
+            (true, false) => Switch::Off,
+            (false, _) => Switch::NotForAHop,
+        };
+        let hop_config = |hop: usize, hop_spec: &HopSpec| {
             let types = hostkeys::host_key_types(known_hosts, &hop_spec.host, hop_spec.port);
             Arc::new(client::Config {
                 keepalive_interval: spec.options.keepalive_interval,
                 keepalive_max: usize::try_from(spec.options.keepalive_count).unwrap_or(usize::MAX),
                 nodelay: true,
-                preferred: preferred(&types),
+                preferred: preferred(&types, switch(hop) == Switch::On),
                 ..Default::default()
             })
         };
+        let mut negotiated = Vec::new();
         let known = Arc::new(known_hosts.clone());
         let lifecycle = Lifecycle::new();
         let mut sessions: Vec<Arc<Handle<HopHandler>>> = Vec::new();
@@ -479,7 +507,9 @@ impl Route {
             if hop > 0 || proxy.is_none() {
                 observe(RouteStage::Hop(hop));
             }
-            let config = hop_config(hop_spec);
+            let config = hop_config(hop, hop_spec);
+            let algorithms = Arc::new(Mutex::new(None));
+            negotiated.push(algorithms.clone());
             let outcome = Arc::new(Mutex::new(None));
             // The questions of this hop's handshake (the unknown-host one) wait for the person:
             // their time is not counted against the connect timeout (SpelaionDB's ADR-007).
@@ -496,6 +526,7 @@ impl Route {
                 ui: timed_ui.clone(),
                 outcome: outcome.clone(),
                 lifecycle: lifecycle.clone(),
+                algorithms,
             };
             let timeout = spec.options.connect_timeout;
             let handshake = async {
@@ -512,8 +543,9 @@ impl Route {
                                 // is still on its way. Stop it and wait (briefly) for the rest.
                                 let _ = process.start_kill();
                                 let said = stderr.collect(COMMAND_STDERR_WAIT).await;
+                                let e = handshake_failed(&e, switch(hop));
                                 Ok(Err(if said.is_empty() {
-                                    e.to_string()
+                                    e
                                 } else {
                                     format!("{e} — the command said: {said}")
                                 }))
@@ -534,7 +566,7 @@ impl Route {
                             observe(RouteStage::Hop(hop));
                             Ok(client::connect_stream(config.clone(), stream, handler)
                                 .await
-                                .map_err(|e| e.to_string()))
+                                .map_err(|e| handshake_failed(&e, switch(hop))))
                         }
                         None => Ok(client::connect(
                             config.clone(),
@@ -542,7 +574,7 @@ impl Route {
                             handler,
                         )
                         .await
-                        .map_err(|e| e.to_string())),
+                        .map_err(|e| handshake_failed(&e, switch(hop)))),
                     },
                     (Some(previous), _) => Ok(
                         match previous
@@ -560,7 +592,7 @@ impl Route {
                                 handler,
                             )
                             .await
-                            .map_err(|e| e.to_string()),
+                            .map_err(|e| handshake_failed(&e, switch(hop))),
                             Err(e) => {
                                 Err(format!("the previous hop could not open the channel: {e}"))
                             }
@@ -624,14 +656,16 @@ impl Route {
         let Some(last) = sessions.pop() else {
             return Err(TransportError::Other("the route has no hops".into()));
         };
-        Ok(Route::new(
+        let mut route = Route::new(
             lifecycle,
             Shape::Hops {
                 earlier: sessions,
                 last,
             },
             child,
-        ))
+        );
+        route.algorithms = negotiated.pop();
+        Ok(route)
     }
 
     fn new(lifecycle: Lifecycle, shape: Shape, child: Option<Child>) -> Route {
@@ -639,7 +673,16 @@ impl Route {
             lifecycle,
             shape,
             child: Mutex::new(child),
+            algorithms: None,
         }
+    }
+
+    /// What the last hop's key exchange agreed on (the server's, for an SSH session); `None`
+    /// for a route that is only a proxy.
+    pub fn algorithms(&self) -> Option<Algorithms> {
+        self.algorithms
+            .as_ref()
+            .and_then(|algorithms| algorithms.lock().expect("lock poisoned").clone())
     }
 
     /// A route that is only a proxy: its password is asked now (once), and the proxy is
@@ -899,24 +942,117 @@ const MAC_ORDER: &[mac::Name] = &[
     mac::HMAC_SHA1,
 ];
 
+/// The key exchanges the `legacy_algorithms` switch adds for the route's server (ADR-019), after
+/// every modern one: SHA-1 Diffie-Hellman, as old equipment still speaks it.
+const LEGACY_KEX: &[kex::Name] = &[kex::DH_G14_SHA1, kex::DH_GEX_SHA1, kex::DH_G1_SHA1];
+
+/// The ciphers the switch adds, after every modern one: AES-CBC, then 3DES (russh's `des`).
+const LEGACY_CIPHERS: &[cipher::Name] = &[
+    cipher::AES_256_CBC,
+    cipher::AES_192_CBC,
+    cipher::AES_128_CBC,
+    cipher::TRIPLE_DES_CBC,
+];
+
+/// Whether `name` is an algorithm only the switch offers.
+pub(crate) fn is_legacy(name: &str) -> bool {
+    LEGACY_KEX.iter().any(|k| k.as_ref() == name)
+        || LEGACY_CIPHERS.iter().any(|c| c.as_ref() == name)
+}
+
 /// What a hop offers its server (SpelaionDB's ADR-097): the algorithms above, the host key types `known_hosts`
 /// pins for it first, and russh's compression. Host certificates are asked for only when a
 /// file trusts an authority for the host, in the same order as the keys: a server that has
 /// one then presents it ahead of a plain key, and with no such file it is never shown one.
-fn preferred(types: &HostKeyTypes) -> Preferred {
+/// With `legacy` (the route's server with its switch on, ADR-019) the legacy key exchanges and
+/// ciphers follow the modern ones, so a server that offers anything better never gets them.
+fn preferred(types: &HostKeyTypes, legacy: bool) -> Preferred {
     let key = preferred_key_types(&types.pinned, &Preferred::DEFAULT.key);
+    let (mut kex, mut cipher) = (KEX_ORDER.to_vec(), CIPHER_ORDER.to_vec());
+    if legacy {
+        // Before the extension names, which are announcements and never chosen.
+        let modern = KEX_ORDER
+            .iter()
+            .position(|name| name.as_ref().starts_with("ext-info-"))
+            .unwrap_or(kex.len());
+        kex.splice(modern..modern, LEGACY_KEX.iter().copied());
+        cipher.extend_from_slice(LEGACY_CIPHERS);
+    }
     Preferred {
-        kex: KEX_ORDER.into(),
+        kex: kex.into(),
         host_key_certificates: if types.certificates {
             key.clone().into()
         } else {
             Vec::new().into()
         },
         key: key.into(),
-        cipher: CIPHER_ORDER.into(),
+        cipher: cipher.into(),
         mac: MAC_ORDER.into(),
         ..Preferred::DEFAULT
     }
+}
+
+/// Whether the route's switch applies to a hop: the last one is the server; the others are
+/// jump servers, which the switch never reaches (ADR-019).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Switch {
+    /// The server, with `legacy_algorithms` on.
+    On,
+    /// The server, with it off.
+    Off,
+    /// A jump server.
+    NotForAHop,
+}
+
+/// A handshake's failure in the person's terms. With nothing in common it names what the
+/// server offered and what this app offered, and says when the switch would let it connect.
+fn handshake_failed(error: &russh::Error, switch: Switch) -> String {
+    let russh::Error::NoCommonAlgo { kind, ours, theirs } = error else {
+        return error.to_string();
+    };
+    // The client's error has its own list as `ours` and the server's as `theirs`; the
+    // extension announcements are no algorithm.
+    let real = |names: &[String]| -> Vec<String> {
+        names
+            .iter()
+            .filter(|name| !name.starts_with("ext-info-") && !name.starts_with("kex-strict-"))
+            .cloned()
+            .collect()
+    };
+    let (ours, theirs) = (real(ours), real(theirs));
+    let what = match kind {
+        russh::AlgorithmKind::Kex => "key exchange",
+        russh::AlgorithmKind::Key => "host key type",
+        russh::AlgorithmKind::Cipher => "cipher",
+        russh::AlgorithmKind::Mac => "MAC",
+        russh::AlgorithmKind::Compression => "compression",
+    };
+    let mut message = format!(
+        "no {what} in common: the server offers {}; this app offers {}",
+        theirs.join(", "),
+        ours.join(", ")
+    );
+    let legacy: Vec<&str> = theirs
+        .iter()
+        .map(String::as_str)
+        .filter(|name| is_legacy(name))
+        .collect();
+    if !legacy.is_empty() {
+        match switch {
+            Switch::Off => message.push_str(&format!(
+                ". It offers legacy algorithms ({}), which `legacy_algorithms = true` in the \
+                 server's file would let this app use",
+                legacy.join(", ")
+            )),
+            Switch::NotForAHop => message.push_str(&format!(
+                ". It offers legacy algorithms ({}), but it is a jump server, and the \
+                 `legacy_algorithms` switch is only for the route's server",
+                legacy.join(", ")
+            )),
+            Switch::On => {}
+        }
+    }
+    message
 }
 
 /// The host key types a hop asks its server for: russh's defaults, with those `known_hosts`
@@ -1195,7 +1331,7 @@ mod tests {
 
     #[test]
     fn a_hop_offers_what_openssh_offers_and_nothing_older() {
-        let offered = preferred(&HostKeyTypes::default());
+        let offered = preferred(&HostKeyTypes::default(), false);
         let defaults = Preferred::DEFAULT;
         widens_only_with_openssh(&offered.kex, &defaults.kex, OPENSSH_KEX);
         widens_only_with_openssh(&offered.cipher, &defaults.cipher, OPENSSH_CIPHERS);
@@ -1265,6 +1401,131 @@ mod tests {
             strings(&offered.compression),
             strings(&defaults.compression)
         );
+    }
+
+    /// With the server's switch on (ADR-019), the legacy key exchanges and ciphers come after
+    /// every modern one, and everything else is as without it: a server that offers anything
+    /// modern is never given a legacy one. Each name exists in russh as built here.
+    #[test]
+    fn the_switch_adds_the_legacy_algorithms_after_the_modern_ones() {
+        let off = preferred(&HostKeyTypes::default(), false);
+        let on = preferred(&HostKeyTypes::default(), true);
+        let modern_kex: Vec<&str> = strings(&off.kex)
+            .into_iter()
+            .filter(|name| !name.starts_with("ext-info-") && !name.starts_with("kex-strict-"))
+            .collect();
+        let on_kex = strings(&on.kex);
+        assert_eq!(
+            &on_kex[..modern_kex.len() + 3],
+            [
+                modern_kex.as_slice(),
+                &[
+                    "diffie-hellman-group14-sha1",
+                    "diffie-hellman-group-exchange-sha1",
+                    "diffie-hellman-group1-sha1"
+                ]
+            ]
+            .concat()
+        );
+        // The announcements are still there, after them.
+        assert!(on_kex.contains(&"kex-strict-c-v00@openssh.com"));
+        assert!(on_kex.contains(&"ext-info-c"));
+        assert_eq!(
+            strings(&on.cipher),
+            [
+                strings(&off.cipher).as_slice(),
+                &["aes256-cbc", "aes192-cbc", "aes128-cbc", "3des-cbc"]
+            ]
+            .concat()
+        );
+        for name in strings(&on.kex).into_iter().filter(|n| is_legacy(n)) {
+            assert!(kex::Name::try_from(name).is_ok(), "{name}: not in russh");
+        }
+        for name in strings(&on.cipher).into_iter().filter(|n| is_legacy(n)) {
+            assert!(cipher::Name::try_from(name).is_ok(), "{name}: not in russh");
+        }
+        assert_eq!(strings(&on.mac), strings(&off.mac));
+        assert_eq!(on.key, off.key);
+    }
+
+    fn no_common(kind: russh::AlgorithmKind, ours: &[&str], theirs: &[&str]) -> russh::Error {
+        russh::Error::NoCommonAlgo {
+            kind,
+            ours: ours.iter().map(ToString::to_string).collect(),
+            theirs: theirs.iter().map(ToString::to_string).collect(),
+        }
+    }
+
+    /// Nothing in common: the message names what the server offered and what this app did,
+    /// and says the switch would help only where it would (the server, its switch off, an
+    /// algorithm the switch adds on offer).
+    #[test]
+    fn nothing_in_common_names_both_sides_and_when_the_switch_helps() {
+        let legacy_only = no_common(
+            russh::AlgorithmKind::Kex,
+            &["curve25519-sha256", "ext-info-c"],
+            &[
+                "diffie-hellman-group1-sha1",
+                "diffie-hellman-group14-sha1",
+                "ext-info-s",
+            ],
+        );
+        let off = handshake_failed(&legacy_only, Switch::Off);
+        assert!(
+            off.starts_with(
+                "no key exchange in common: the server offers diffie-hellman-group1-sha1, \
+                 diffie-hellman-group14-sha1; this app offers curve25519-sha256"
+            ),
+            "{off}"
+        );
+        assert!(
+            off.contains("`legacy_algorithms = true` in the server's file"),
+            "{off}"
+        );
+        let hop = handshake_failed(&legacy_only, Switch::NotForAHop);
+        assert!(
+            hop.contains("jump server") && !hop.contains("= true"),
+            "{hop}"
+        );
+        let on = handshake_failed(&legacy_only, Switch::On);
+        assert!(!on.contains("legacy_algorithms"), "{on}");
+        // A server whose offer the switch would not fix: no hint.
+        let md5 = no_common(
+            russh::AlgorithmKind::Mac,
+            &["hmac-sha2-256", "hmac-sha1"],
+            &["hmac-md5"],
+        );
+        let message = handshake_failed(&md5, Switch::Off);
+        assert_eq!(
+            message,
+            "no MAC in common: the server offers hmac-md5; this app offers hmac-sha2-256, hmac-sha1"
+        );
+        // Any other error is russh's own words.
+        assert_eq!(
+            handshake_failed(&russh::Error::Disconnect, Switch::Off),
+            russh::Error::Disconnect.to_string()
+        );
+    }
+
+    #[test]
+    fn only_what_the_switch_adds_is_legacy() {
+        let algorithms = Algorithms {
+            kex: "diffie-hellman-group14-sha1".into(),
+            host_key: "ssh-ed25519".into(),
+            cipher: "aes128-cbc".into(),
+            mac: Some("hmac-sha1".into()),
+        };
+        assert_eq!(
+            algorithms.legacy(),
+            ["diffie-hellman-group14-sha1", "aes128-cbc"]
+        );
+        let modern = Algorithms {
+            kex: "curve25519-sha256".into(),
+            host_key: "ssh-ed25519".into(),
+            cipher: "chacha20-poly1305@openssh.com".into(),
+            mac: None,
+        };
+        assert!(modern.legacy().is_empty());
     }
 
     #[test]

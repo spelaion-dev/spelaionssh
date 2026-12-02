@@ -87,6 +87,13 @@
       "maximum": 10000,
       "minimum": 0
     },
+    "legacy_algorithms": {
+      "description": "Also offers this server the legacy key exchanges and ciphers (SHA-1 Diffie-Hellman,\nCBC, 3DES), after the modern ones, for old equipment that speaks nothing newer\n(ADR-019). It weakens the connection: someone on its path who can break those\nalgorithms can read or change it. Only the server's own connection: never the hops of\nits network profile. SSH only. `false` when absent.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
     "name": {
       "description": "The name shown to people. The file's name when absent.",
       "type": [

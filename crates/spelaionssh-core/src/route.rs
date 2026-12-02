@@ -142,6 +142,8 @@ pub fn plan(connection: &ResolvedConnection, secrets: RouteSecrets) -> Plan {
                     hops,
                     options,
                     knock,
+                    // The server's switch, for the server alone (ADR-019).
+                    legacy_algorithms: connection.legacy_algorithms,
                 },
             }
         }
@@ -151,6 +153,8 @@ pub fn plan(connection: &ResolvedConnection, secrets: RouteSecrets) -> Plan {
                 hops,
                 options,
                 knock,
+                // The last hop is a jump server here, never the Telnet device.
+                legacy_algorithms: false,
             },
             target: Target {
                 host: host.clone(),
@@ -203,6 +207,7 @@ mod tests {
             },
             environment: None,
             knock: None,
+            legacy_algorithms: false,
             terminal: TerminalOptions::default(),
             session: SessionOptions::default(),
             network: NetworkOptions {

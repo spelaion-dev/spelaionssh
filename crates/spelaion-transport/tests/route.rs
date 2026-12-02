@@ -673,7 +673,10 @@ async fn a_server_with_no_mac_in_common_names_both_sides() {
             hop: 1, message, ..
         }) => {
             // Its MACs and ours, so the person sees what the server would need.
-            assert!(message.contains("Mac"), "{message}");
+            assert!(
+                message.starts_with("no MAC in common: the server offers"),
+                "{message}"
+            );
             assert!(message.contains("hmac-md5"), "{message}");
             assert!(message.contains("hmac-sha2-256"), "{message}");
             assert!(message.contains("hmac-sha1"), "{message}");
@@ -1675,6 +1678,7 @@ async fn proxy_password_prompt_is_not_subject_to_connect_timeout() {
             ..Default::default()
         },
         knock: None,
+        legacy_algorithms: false,
     };
     let route = Route::connect(&spec, &known.known(), Arc::new(SlowProxyPassword))
         .await
