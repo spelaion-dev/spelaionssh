@@ -9,6 +9,7 @@
 mod connections;
 mod error;
 mod panics;
+mod sessions;
 mod settings;
 
 pub use error::{CmdResult, CommandError};
@@ -25,12 +26,22 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             connections::duplicate_connection,
             connections::delete_connection,
             connections::move_connection,
+            sessions::list_sessions,
+            sessions::open_session,
+            sessions::close_session,
+            sessions::detach_view,
+            sessions::acknowledge_view,
+            sessions::focus_view,
+            sessions::resize_view,
             settings::get_settings,
             settings::settings_limits,
             settings::save_settings,
             settings::system_fonts,
         ])
-        .events(tauri_specta::collect_events![settings::SettingsChanged])
+        .events(tauri_specta::collect_events![
+            settings::SettingsChanged,
+            sessions::SessionEvent
+        ])
         .typ::<CommandError>()
 }
 
@@ -61,9 +72,15 @@ pub fn run() {
     let typed = builder.invoke_handler();
     let result = tauri::Builder::default()
         // A sync command that panics is answered with an error instead of ending the app.
-        .invoke_handler(move |invoke| panics::catch_sync(invoke, &typed))
+        .invoke_handler(move |invoke| {
+            panics::catch_sync(invoke, |invoke| match invoke.message.command() {
+                "attach_view" | "terminal_input" => sessions::raw_handler(invoke),
+                _ => typed(invoke),
+            })
+        })
         .setup(move |app| {
             builder.mount_events(app);
+            sessions::setup(app);
             // The window opens at the interface size of the settings.
             if let Some(window) = tauri::Manager::get_webview_window(app, "main") {
                 let size = settings::current().appearance.interface_size;

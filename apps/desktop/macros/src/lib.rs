@@ -9,6 +9,10 @@
 //!
 //! An async command must return a `Result` (the app's `CmdResult`): a panic needs an error to
 //! become.
+//!
+//! `#[command(raw)]` is for the few commands tauri-specta cannot type (a channel of raw bytes,
+//! a raw request body): the same, without `#[specta::specta]`. Their TypeScript wrappers are
+//! written by hand, next to the generated bindings.
 
 use proc_macro::TokenStream;
 use quote::quote;
@@ -16,14 +20,18 @@ use syn::{ItemFn, ReturnType, Type, parse_macro_input, parse_quote};
 
 #[proc_macro_attribute]
 pub fn command(attr: TokenStream, item: TokenStream) -> TokenStream {
-    if !attr.is_empty() {
-        return syn::Error::new(
-            proc_macro2::Span::call_site(),
-            "#[command] takes no arguments",
-        )
-        .to_compile_error()
-        .into();
-    }
+    let raw = match attr.to_string().as_str() {
+        "" => false,
+        "raw" => true,
+        _ => {
+            return syn::Error::new(
+                proc_macro2::Span::call_site(),
+                "#[command] takes no argument but `raw`",
+            )
+            .to_compile_error()
+            .into();
+        }
+    };
     let mut function = parse_macro_input!(item as ItemFn);
     if function.sig.asyncness.is_some() {
         if !returns_result(&function.sig.output) {
@@ -44,12 +52,20 @@ pub fn command(attr: TokenStream, item: TokenStream) -> TokenStream {
             crate::panics::guard(#name, ::std::boxed::Box::pin(async move #body)).await
         });
     }
-    quote!(
-        #[tauri::command]
-        #[specta::specta]
-        #function
-    )
-    .into()
+    if raw {
+        quote!(
+            #[tauri::command]
+            #function
+        )
+        .into()
+    } else {
+        quote!(
+            #[tauri::command]
+            #[specta::specta]
+            #function
+        )
+        .into()
+    }
 }
 
 /// Whether the return type's last path segment is `CmdResult` or `Result`.

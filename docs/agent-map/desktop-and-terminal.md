@@ -12,14 +12,19 @@ tree of the personal folder's servers (the directories of `servers/` as folders,
 environment type as a badge with its name), a filter over names, hosts, folders, tags and
 descriptions with `tag:`, `env:`, `user:`, `host:`, `name:` and `folder:` terms, a context menu,
 moves by dragging onto a folder or with "Move to…", and the option to follow the active tab;
-added, edited, duplicated, moved and deleted through `spelaionssh-config`. Opening one adds a tab
-that says it is not connected: the terminal view is SSH-20. The settings (SSH-48): a page in a tab of its own, saved by the
+added, edited, duplicated, moved and deleted through `spelaionssh-config`. Opening one opens a
+session in the core and a terminal in a tab (SSH-20): xterm.js, a view of the session over two
+Tauri channels, WebGL while on screen and the DOM renderer otherwise or by the settings, its
+state as text under it. Until the prompts arrive (SSH-22) a session opens with
+`NonInteractive`: an unknown server's key, a password or a passphrase makes it fail, saying
+so. The settings (SSH-48): a page in a tab of its own, saved by the
 configuration in `ssh/settings.toml`; saving broadcasts `SettingsChanged` to every window, which
 applies the theme and the side panel's side, and sets every window's zoom to the interface
 size. The terminal's, mouse's, tabs' and connections' settings are stored for SSH-20, SSH-23,
-SSH-24 and SSH-37 to read; applying them to open sessions and other windows is SSH-149's. The
-terminal view arrives with SSH-20, the prompts with SSH-22, the rest of
-the tabs with SSH-23, the smoke test with SSH-26.
+SSH-24 and SSH-37 to read; applying them to open sessions and other windows is SSH-149's (a
+terminal already takes a new font, size, cursor, scrollback and renderer at once). The prompts
+arrive with SSH-22, the rest of the tabs with SSH-23 (closing a live session does not ask yet),
+the smoke test with SSH-26.
 
 ## Where things are
 - `src-tauri/`: the Tauri crate (`spelaionssh-desktop`). `lib.rs` builds the app and its
@@ -43,6 +48,18 @@ the tabs with SSH-23, the smoke test with SSH-26.
   `settings_limits`, `system_fonts`, the last listing the system's fixed-width fonts with
   `fontdb`) and the `SettingsChanged` event; `src/settings.ts`, `src/theme.ts` and
   `components/SettingsPage.tsx` the page's side.
+- `src-tauri/src/sessions.rs` (SSH-20): the app's `Core`, made at start over the personal
+  folder, its events passed on to every window as `SessionEvent`, the session commands, and
+  `ChannelSink`, the `ViewSink` over two channels: raw bytes for the output (each message the
+  batch's offset, 8 bytes little-endian, then its bytes) and typed states. `attach_view` and
+  `terminal_input` are `#[command(raw)]` (a channel of raw bytes, a raw request body, which
+  tauri-specta cannot type); their wrappers are `src/terminalIpc.ts`. `open_session` reloads
+  the files first (`Core::reload`), so a connection just added opens.
+- `src/terminal.ts` (`TerminalController`) and `components/TerminalView.tsx`: one terminal,
+  mounted while its tab is open. `src/terminalFeed.ts` is what phase 0 measured, as tested code
+  (`scripts/terminal.test.mjs`): batches parsed, handed to xterm.js 32 KiB per task, and only
+  what it has drawn acknowledged, one acknowledgement in flight at a time. `src/sessionState.ts`
+  is a state's text.
 - `src/tree.ts`: the tree's logic, tested with `node --test` (`scripts/tree.test.mjs`): the
   folders the ids name, the filter's terms, the rows on screen. Each server's text is lowercased
   once when the tree is built, so filtering 2,000 servers stays within a frame (PERF-7, a test

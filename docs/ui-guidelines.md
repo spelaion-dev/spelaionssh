@@ -92,6 +92,7 @@ Each role is defined for both themes:
 | Status | `--success`, `--warning`, `--danger`, `--info`, each with `-soft` and `-fg` | always beside text or an icon; `-fg` text reaches 4.5:1 on `-soft` |
 | Tones | `--tone-{neutral,green,blue,amber,red}`, each with `-soft` and `-fg` | SpelaionDB's fixed palette, for the kinds of things the app marks (a connection's environment type, shared with SpelaionDB): no free colors, no stripes |
 | Terminal cursor | `--terminal-cursor` | the brand's lamp amber (ADR-002): the terminal's cursor and nothing else |
+| Terminal | `--terminal-bg`, `--terminal-fg`, `--terminal-selection` | the terminal's surface, text and selection; xterm.js reads them when a terminal opens and when the theme changes |
 
 - One accent, blue. Red is for destructive actions, errors and a changed host key; amber for
   pending or risky states; green for connected and completed. Never use a status color as

@@ -171,8 +171,15 @@ function authOf(choice: AuthChoice, fileAuth: readonly AuthMethodItem[] | null):
   }
 }
 
-/** One open tab: a connection's, or the settings page. Sessions are not built yet (SSH-17): a
- *  connection's tab holds the connection it was opened from and says it is not connected. */
+/** What a connection's tab holds: the session the core is opening for it, or why the
+ *  configuration refused to open it. */
+export type TabSession =
+  | { readonly kind: "opening" }
+  | { readonly kind: "open"; readonly session: number }
+  | { readonly kind: "refused"; readonly message: string };
+
+/** One open tab: a connection's session, or the settings page. Its id is the window's, given
+ *  when the tab opens and never reused. */
 export type Tab =
   | {
       readonly kind: "connection";
@@ -180,29 +187,50 @@ export type Tab =
       readonly key: ConnectionKey;
       readonly name: string;
       readonly host: string;
+      readonly session: TabSession;
     }
   | { readonly kind: "settings"; readonly id: number };
 
-export type Tabs = { readonly tabs: readonly Tab[]; readonly active: number | null; readonly next: number };
+export type Tabs = { readonly tabs: readonly Tab[]; readonly active: number | null };
 
-export const NO_TABS: Tabs = { tabs: [], active: null, next: 1 };
+export const NO_TABS: Tabs = { tabs: [], active: null };
 
-/** Opening a connection adds a tab after the others and makes it the active one; opening it
- *  again opens another, as a second session would. */
-export function opened(tabs: Tabs, connection: Connection): Tabs {
+/** Opening a connection adds a tab after the others, as tab `id`, and makes it the active one;
+ *  opening it again opens another, with a session of its own. */
+export function opened(tabs: Tabs, connection: Connection, id: number): Tabs {
   const listing = connection.listing;
   const host = listing.kind === "server" ? listing.host : "";
-  const tab: Tab = { kind: "connection", id: tabs.next, key: connection.key, name: displayName(connection), host };
-  return { tabs: [...tabs.tabs, tab], active: tab.id, next: tabs.next + 1 };
+  const tab: Tab = {
+    kind: "connection",
+    id,
+    key: connection.key,
+    name: displayName(connection),
+    host,
+    session: { kind: "opening" },
+  };
+  return { tabs: [...tabs.tabs, tab], active: id };
 }
 
-/** Opening the settings makes their tab the active one, adding it after the others the first
- *  time: there is one settings page per window. */
-export function openedSettings(tabs: Tabs): Tabs {
+/** The core opened the session of tab `id`, or the configuration refused it. */
+export function withSession(tabs: Tabs, id: number, session: TabSession): Tabs {
+  return {
+    ...tabs,
+    tabs: tabs.tabs.map((tab) => (tab.id === id && tab.kind === "connection" ? { ...tab, session } : tab)),
+  };
+}
+
+/** The session of a tab, when it has one. */
+export function sessionOf(tab: Tab): number | null {
+  return tab.kind === "connection" && tab.session.kind === "open" ? tab.session.session : null;
+}
+
+/** Opening the settings makes their tab the active one, adding it after the others as tab
+ *  `id` the first time: there is one settings page per window. */
+export function openedSettings(tabs: Tabs, id: number): Tabs {
   const existing = tabs.tabs.find((tab) => tab.kind === "settings");
   if (existing) return { ...tabs, active: existing.id };
-  const tab: Tab = { kind: "settings", id: tabs.next };
-  return { tabs: [...tabs.tabs, tab], active: tab.id, next: tabs.next + 1 };
+  const tab: Tab = { kind: "settings", id };
+  return { tabs: [...tabs.tabs, tab], active: id };
 }
 
 /** Closing a tab; when it was the active one, the tab after it becomes active, else the one
@@ -235,6 +263,7 @@ export function errorDetail(
     case "notSaved":
     case "notDeleted":
     case "notMoved":
+    case "notOpened":
     case "invalidSetting":
       return { key: "errors.asGiven", values: { detail: error.detail } };
     default: {

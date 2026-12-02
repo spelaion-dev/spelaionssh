@@ -14,7 +14,9 @@ import {
   movedSelection,
   NO_TABS,
   opened,
+  sessionOf,
   sortedForList,
+  withSession,
 } from "../src/connections.ts";
 
 const server = (id, name, host = "h") => ({
@@ -95,20 +97,29 @@ test("several methods in the file are kept until another choice is made", () => 
 });
 
 test("each open adds an active tab; closing the active one activates its neighbour", () => {
-  let tabs = opened(NO_TABS, server("a", "A", "a.example"));
-  tabs = opened(tabs, server("b", "B"));
-  tabs = opened(tabs, server("a", "A"));
+  let tabs = opened(NO_TABS, server("a", "A", "a.example"), 1);
+  tabs = opened(tabs, server("b", "B"), 2);
+  tabs = opened(tabs, server("a", "A"), 3);
   assert.deepEqual(tabs.tabs.map((t) => t.id), [1, 2, 3]);
   assert.equal(tabs.active, 3);
   assert.equal(tabs.tabs[0].host, "a.example");
+  assert.deepEqual(tabs.tabs[0].session, { kind: "opening" });
   tabs = { ...tabs, active: 2 };
   tabs = closed(tabs, 2);
   assert.equal(tabs.active, 3, "the one after it");
   tabs = closed(tabs, 3);
   assert.equal(tabs.active, 1, "the one before it");
-  tabs = opened(closed(tabs, 1), server("c", "C"));
-  assert.deepEqual(tabs.tabs.map((t) => t.id), [4], "ids are never reused");
   assert.deepEqual(closed(tabs, 99), tabs);
+});
+
+test("a tab gets its session once the core opened it, or says why it was refused", () => {
+  let tabs = opened(opened(NO_TABS, server("a", "A"), 1), server("b", "B"), 2);
+  assert.equal(sessionOf(tabs.tabs[0]), null, "still opening");
+  tabs = withSession(tabs, 1, { kind: "open", session: 7 });
+  tabs = withSession(tabs, 2, { kind: "refused", message: "no" });
+  assert.equal(sessionOf(tabs.tabs[0]), 7);
+  assert.equal(sessionOf(tabs.tabs[1]), null);
+  assert.deepEqual(tabs.tabs[1].session, { kind: "refused", message: "no" });
 });
 
 test("every error's text exists in English and Spanish, with its placeholders", () => {
@@ -120,6 +131,9 @@ test("every error's text exists in English and Spanish, with its placeholders", 
     { kind: "unreadable", detail: "d" },
     { kind: "notSaved", detail: "d" },
     { kind: "notDeleted", detail: "d" },
+    { kind: "notOpened", detail: "d" },
+    { kind: "notMoved", detail: "d" },
+    { kind: "invalidSetting", field: "f", detail: "d" },
   ];
   for (const locale of LOCALES) {
     const path = resolve(import.meta.dirname, `../src/locales/${locale}/shell.json`);

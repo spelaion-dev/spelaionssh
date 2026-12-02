@@ -40,10 +40,10 @@ test("the theme follows the system unless one is chosen", () => {
 });
 
 test("the settings open in one tab, made active again when they are opened again", () => {
-  let tabs = openedSettings(NO_TABS);
-  tabs = opened(tabs, { key: { folder: null, id: "a" }, listing: { kind: "server", name: "A", description: null, protocol: "ssh", host: "h" } });
+  let tabs = openedSettings(NO_TABS, 1);
+  tabs = opened(tabs, { key: { folder: null, id: "a" }, listing: { kind: "server", name: "A", description: null, protocol: "ssh", host: "h" } }, 2);
   assert.equal(tabs.active, 2);
-  tabs = openedSettings(tabs);
+  tabs = openedSettings(tabs, 3);
   assert.deepEqual(tabs.tabs.map((t) => t.kind), ["settings", "connection"]);
   assert.equal(tabs.active, 1);
 });

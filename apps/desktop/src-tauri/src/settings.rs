@@ -63,6 +63,7 @@ mirror_enum!(
 mirror_enum!(OnOutputItem = OnOutput { Stay, End });
 mirror_enum!(RightButtonItem = RightButton { Menu, Paste });
 mirror_enum!(MiddleButtonItem = MiddleButton { Paste, Nothing });
+mirror_enum!(RendererItem = Renderer { Webgl, Dom });
 mirror_enum!(
     CloseQuestionItem = CloseQuestion {
         LiveSession,
@@ -87,6 +88,7 @@ pub struct SettingsItem {
     pub cursor_blink: bool,
     pub bell: BellItem,
     pub term_type: String,
+    pub renderer: RendererItem,
     pub on_output: OnOutputItem,
     pub right_button: RightButtonItem,
     pub middle_button: MiddleButtonItem,
@@ -113,6 +115,7 @@ impl From<&config::Settings> for SettingsItem {
             cursor_blink: s.terminal.cursor_blink,
             bell: s.terminal.bell.into(),
             term_type: s.terminal.term_type.clone(),
+            renderer: s.terminal.renderer.into(),
             on_output: s.scrolling.on_output.into(),
             right_button: s.mouse.right_button.into(),
             middle_button: s.mouse.middle().into(),
@@ -148,6 +151,7 @@ impl From<SettingsItem> for config::Settings {
                 cursor_blink: s.cursor_blink,
                 bell: s.bell.into(),
                 term_type: s.term_type.trim().to_owned(),
+                renderer: s.renderer.into(),
             },
             scrolling: config::Scrolling {
                 on_output: s.on_output.into(),

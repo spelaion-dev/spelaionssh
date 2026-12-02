@@ -1,0 +1,471 @@
+//! Sessions and their terminal views (SSH-20, ADR-004, ADR-005, ADR-020): the core opens and
+//! owns every session; a terminal on the page is a view, attached through a [`ViewSink`] over
+//! two Tauri channels, one of raw bytes for the output and one of typed states. The page
+//! acknowledges what it has drawn, reports which view the person is in, resizes, and forwards
+//! every byte a terminal sends, marked with its view: it decides nothing, and neither does
+//! this module.
+//!
+//! Prompts arrive with SSH-22: until then a session is opened with `NonInteractive`, so an
+//! unknown server's key, a password or a passphrase makes it fail, saying so.
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+use spelaionssh_config::personal_folder;
+use spelaionssh_core::{
+    ConnectStage, Core, CoreEvent, DisconnectReason, Failure, FailureKind, InputOrigin, KnownHosts,
+    NonInteractive, OutputBatch, SessionId, SessionKind, SessionState, SessionSummary,
+    TerminalSize, ViewGone, ViewId, ViewSink,
+};
+use spelaionssh_desktop_macros::command;
+use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody};
+use tauri::{Manager, State};
+use tauri_specta::Event;
+
+use crate::connections::ConnectionKeyItem;
+use crate::error::{CmdResult, CommandError};
+
+/// The app's core, made once at start over the personal folder.
+pub struct Sessions {
+    core: Core,
+}
+
+impl Sessions {
+    /// A core over the personal folder's files and `known_hosts` (the user's own, read; the
+    /// app's, in the personal folder). `None` without a personal folder.
+    pub fn start() -> Option<Self> {
+        let personal = personal_folder()?;
+        let config = spelaionssh_config::Config::load(&personal, &[]);
+        let core = Core::new(config, KnownHosts::for_user(&personal));
+        Some(Self { core })
+    }
+
+    /// Tells every window of every change the core announces, in order.
+    pub fn announce_to(&self, app: tauri::AppHandle) {
+        let mut events = self.core.subscribe();
+        tauri::async_runtime::spawn(async move {
+            while let Some(event) = events.recv().await {
+                let _ = SessionEvent::from(event).emit(&app);
+            }
+        });
+    }
+}
+
+fn core(state: &State<'_, Option<Sessions>>) -> CmdResult<Core> {
+    state
+        .as_ref()
+        .map(|sessions| sessions.core.clone())
+        .ok_or(CommandError::NoPersonalFolder)
+}
+
+/// A session's id on the page. Exact up to 2^53, far past any run of the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(transparent)]
+pub struct SessionIdItem(#[specta(type = u32)] pub u64);
+
+/// A view's id on the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(transparent)]
+pub struct ViewIdItem(#[specta(type = u32)] pub u64);
+
+/// An offset in a session's output stream, counted from 0. Exact up to 2^53 bytes (8 PiB).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(transparent)]
+pub struct OffsetItem(#[specta(type = u32)] pub u64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum SessionKindItem {
+    Ssh,
+    Telnet,
+}
+
+impl From<SessionKind> for SessionKindItem {
+    fn from(kind: SessionKind) -> Self {
+        match kind {
+            SessionKind::Ssh => Self::Ssh,
+            SessionKind::Telnet => Self::Telnet,
+        }
+    }
+}
+
+/// The part of connecting a session is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ConnectStageItem {
+    Proxy,
+    /// `index` from 0, `total` counting the server.
+    Hop {
+        index: u32,
+        total: u32,
+    },
+    Opening,
+}
+
+fn small(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+impl From<ConnectStage> for ConnectStageItem {
+    fn from(stage: ConnectStage) -> Self {
+        match stage {
+            ConnectStage::Proxy => Self::Proxy,
+            ConnectStage::Hop { index, total } => Self::Hop {
+                index: small(index),
+                total: small(total),
+            },
+            ConnectStage::Opening => Self::Opening,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum DisconnectReasonItem {
+    Ended { exit_status: Option<u32> },
+    Lost { message: String },
+}
+
+impl From<DisconnectReason> for DisconnectReasonItem {
+    fn from(reason: DisconnectReason) -> Self {
+        match reason {
+            DisconnectReason::Ended { exit_status } => Self::Ended { exit_status },
+            DisconnectReason::Lost { message } => Self::Lost { message },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum FailureKindItem {
+    HostKeyChanged,
+    HostKeyRevoked,
+    HostKeyRejected,
+    Authentication,
+    Unreachable,
+    Timeout,
+    Proxy,
+    SessionRefused,
+    Cancelled,
+    Other,
+}
+
+impl From<FailureKind> for FailureKindItem {
+    fn from(kind: FailureKind) -> Self {
+        match kind {
+            FailureKind::HostKeyChanged => Self::HostKeyChanged,
+            FailureKind::HostKeyRevoked => Self::HostKeyRevoked,
+            FailureKind::HostKeyRejected => Self::HostKeyRejected,
+            FailureKind::Authentication => Self::Authentication,
+            FailureKind::Unreachable => Self::Unreachable,
+            FailureKind::Timeout => Self::Timeout,
+            FailureKind::Proxy => Self::Proxy,
+            FailureKind::SessionRefused => Self::SessionRefused,
+            FailureKind::Cancelled => Self::Cancelled,
+            FailureKind::Other => Self::Other,
+        }
+    }
+}
+
+/// Why a session never connected; `message` names the hop and holds no secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct FailureItem {
+    pub stage: ConnectStageItem,
+    pub kind: FailureKindItem,
+    pub message: String,
+}
+
+impl From<Failure> for FailureItem {
+    fn from(failure: Failure) -> Self {
+        Self {
+            stage: failure.stage.into(),
+            kind: failure.kind.into(),
+            message: failure.message,
+        }
+    }
+}
+
+/// The life of a session, as the core owns it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum SessionStateItem {
+    Connecting { stage: ConnectStageItem },
+    Connected,
+    Disconnected { reason: DisconnectReasonItem },
+    Failed { failure: FailureItem },
+    Closed,
+}
+
+impl From<SessionState> for SessionStateItem {
+    fn from(state: SessionState) -> Self {
+        match state {
+            SessionState::Connecting { stage } => Self::Connecting {
+                stage: stage.into(),
+            },
+            SessionState::Connected => Self::Connected,
+            SessionState::Disconnected { reason } => Self::Disconnected {
+                reason: reason.into(),
+            },
+            SessionState::Failed { failure } => Self::Failed {
+                failure: failure.into(),
+            },
+            SessionState::Closed => Self::Closed,
+        }
+    }
+}
+
+/// A session as the core lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct SessionItem {
+    pub session: SessionIdItem,
+    pub kind: SessionKindItem,
+    pub connection: Option<ConnectionKeyItem>,
+    pub name: String,
+    pub state: SessionStateItem,
+}
+
+impl From<SessionSummary> for SessionItem {
+    fn from(summary: SessionSummary) -> Self {
+        Self {
+            session: SessionIdItem(summary.session.0),
+            kind: summary.kind.into(),
+            connection: summary.connection.as_ref().map(ConnectionKeyItem::from),
+            name: summary.name,
+            state: summary.state.into(),
+        }
+    }
+}
+
+/// What the core announced, told to every window.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+#[serde(tag = "event", rename_all = "camelCase")]
+pub enum SessionEvent {
+    Opened {
+        session: SessionItem,
+    },
+    Changed {
+        session: SessionIdItem,
+        state: SessionStateItem,
+    },
+    Removed {
+        session: SessionIdItem,
+    },
+    /// Input groups arrive with SSH-42; their changes are passed on as they are.
+    GroupChanged {
+        group: u32,
+        members: Vec<SessionIdItem>,
+    },
+}
+
+impl From<CoreEvent> for SessionEvent {
+    fn from(event: CoreEvent) -> Self {
+        match event {
+            CoreEvent::SessionOpened {
+                session,
+                kind,
+                connection,
+                name,
+                state,
+            } => Self::Opened {
+                session: SessionItem {
+                    session: SessionIdItem(session.0),
+                    kind: kind.into(),
+                    connection: connection.as_ref().map(ConnectionKeyItem::from),
+                    name,
+                    state: state.into(),
+                },
+            },
+            CoreEvent::SessionChanged { session, state } => Self::Changed {
+                session: SessionIdItem(session.0),
+                state: state.into(),
+            },
+            CoreEvent::SessionRemoved { session } => Self::Removed {
+                session: SessionIdItem(session.0),
+            },
+            CoreEvent::GroupChanged { group, members } => Self::GroupChanged {
+                group: u32::try_from(group.0).unwrap_or(u32::MAX),
+                members: members.into_iter().map(|m| SessionIdItem(m.0)).collect(),
+            },
+        }
+    }
+}
+
+/// A terminal's size in cells. The core takes at least 1×1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct TerminalSizeItem {
+    pub cols: u16,
+    pub rows: u16,
+}
+
+impl From<TerminalSizeItem> for TerminalSize {
+    fn from(size: TerminalSizeItem) -> Self {
+        TerminalSize {
+            cols: size.cols.max(1),
+            rows: size.rows.max(1),
+        }
+    }
+}
+
+/// Every session that exists, in the order they were opened.
+#[command]
+pub async fn list_sessions(state: State<'_, Option<Sessions>>) -> CmdResult<Vec<SessionItem>> {
+    Ok(core(&state)?
+        .sessions()
+        .into_iter()
+        .map(SessionItem::from)
+        .collect())
+}
+
+/// Opens a session to a connection, reading the files again first so a connection just added
+/// or changed opens as it is now. Connecting goes on behind, announced as `SessionEvent`s;
+/// failing to connect is the session's state, not an error here.
+#[command]
+pub async fn open_session(
+    key: ConnectionKeyItem,
+    size: TerminalSizeItem,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<SessionIdItem> {
+    let core = core(&state)?;
+    let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
+    core.reload(spelaionssh_config::Config::load(&personal, &[]));
+    let session = core
+        .open(&key.into(), size.into(), Arc::new(NonInteractive))
+        .await
+        .map_err(|error| CommandError::NotOpened {
+            detail: error.to_string(),
+        })?;
+    Ok(SessionIdItem(session.0))
+}
+
+/// Ends the session, whatever its state.
+#[command]
+pub async fn close_session(
+    session: SessionIdItem,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<()> {
+    core(&state)?.close(SessionId(session.0));
+    Ok(())
+}
+
+/// Detaches a view; its session goes on.
+#[command]
+pub async fn detach_view(view: ViewIdItem, state: State<'_, Option<Sessions>>) -> CmdResult<()> {
+    core(&state)?.detach(ViewId(view.0));
+    Ok(())
+}
+
+/// The view has drawn its session's output up to `offset`.
+#[command]
+pub async fn acknowledge_view(
+    view: ViewIdItem,
+    offset: OffsetItem,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<()> {
+    core(&state)?.acknowledge(ViewId(view.0), offset.0);
+    Ok(())
+}
+
+/// The person is in this view now (ADR-020).
+#[command]
+pub async fn focus_view(view: ViewIdItem, state: State<'_, Option<Sessions>>) -> CmdResult<()> {
+    core(&state)?.focus(ViewId(view.0));
+    Ok(())
+}
+
+/// The view is this size now.
+#[command]
+pub async fn resize_view(
+    view: ViewIdItem,
+    size: TerminalSizeItem,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<()> {
+    core(&state)?.resize(ViewId(view.0), size.into());
+    Ok(())
+}
+
+/// A view over two channels to the page: raw bytes for the output, each message the batch's
+/// offset (8 bytes, little-endian) and then its bytes, never JSON or base64; typed states.
+struct ChannelSink {
+    output: Channel<InvokeResponseBody>,
+    states: Channel<SessionStateItem>,
+}
+
+impl ViewSink for ChannelSink {
+    fn output(&self, batch: OutputBatch) -> Result<(), ViewGone> {
+        let mut message = Vec::with_capacity(8 + batch.bytes.len());
+        message.extend_from_slice(&batch.offset.to_le_bytes());
+        message.extend_from_slice(&batch.bytes);
+        self.output
+            .send(InvokeResponseBody::Raw(message))
+            .map_err(|_| ViewGone)
+    }
+
+    fn state(&self, state: &SessionState) -> Result<(), ViewGone> {
+        self.states
+            .send(SessionStateItem::from(state.clone()))
+            .map_err(|_| ViewGone)
+    }
+}
+
+/// The commands outside tauri-specta, which types neither a channel of raw bytes nor a raw
+/// request body; their TypeScript wrappers are in `src/terminalIpc.ts`. Like every command,
+/// they answer when they panic (`panics::catch_sync` runs the whole handler).
+pub fn raw_handler(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
+    let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool =
+        tauri::generate_handler![attach_view, terminal_input];
+    handler(invoke)
+}
+
+/// Attaches a terminal to a session: it gets the session's state on `states`, then its
+/// rebuilt screen and the live stream on `output`. It becomes the session's speaking view.
+/// Its id; an error when the session is not there any more.
+#[command(raw)]
+fn attach_view(
+    session: u64,
+    output: Channel<InvokeResponseBody>,
+    states: Channel<SessionStateItem>,
+    state: State<'_, Option<Sessions>>,
+) -> Result<u64, CommandError> {
+    let core = core(&state)?;
+    core.attach(SessionId(session), Arc::new(ChannelSink { output, states }))
+        .map(|view| view.0)
+        .ok_or(CommandError::NotFound)
+}
+
+/// Bytes a terminal sent (typed, pasted, or its answer to the program), as the request's raw
+/// body; the session and view in the `x-session` and `x-view` headers. The core decides
+/// whether they reach the program (ADR-020).
+#[command(raw)]
+fn terminal_input(
+    request: tauri::ipc::Request<'_>,
+    state: State<'_, Option<Sessions>>,
+) -> Result<(), CommandError> {
+    let core = core(&state)?;
+    let header = |name: &str| -> Option<u64> {
+        request
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse().ok())
+    };
+    let (Some(session), Some(view)) = (header("x-session"), header("x-view")) else {
+        return Err(CommandError::NotFound);
+    };
+    let bytes = match request.body() {
+        InvokeBody::Raw(bytes) => bytes.clone(),
+        // Not what the page sends; nothing to write.
+        InvokeBody::Json(_) => return Ok(()),
+    };
+    core.write(SessionId(session), bytes, InputOrigin::View(ViewId(view)));
+    Ok(())
+}
+
+/// Starts the core and passes its events on to every window.
+pub fn setup(app: &tauri::App) {
+    let sessions = Sessions::start();
+    if let Some(sessions) = &sessions {
+        sessions.announce_to(app.handle().clone());
+    }
+    app.manage(sessions);
+}

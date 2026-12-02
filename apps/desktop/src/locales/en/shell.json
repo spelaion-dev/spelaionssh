@@ -69,7 +69,8 @@
       "delete": "delete the connection",
       "readSettings": "read the settings",
       "saveSettings": "save the settings",
-      "move": "move the connection"
+      "move": "move the connection",
+      "open": "open the connection"
     },
     "internal": "an internal error in {{command}}. Try again; if it happens again, please report it.",
     "noPersonalFolder": "the personal folder was not found. Set SPELAION_USER_DIR to the folder to use.",
@@ -86,8 +87,7 @@
   "tabs": {
     "label": "Open connections",
     "close": "Close {{name}}",
-    "notConnected": "Not connected",
-    "notConnectedText": "Connecting to {{host}} arrives with terminal sessions in a later version: this tab will hold its terminal."
+    "withState": "{{name}}: {{state}}"
   },
   "settings": {
     "title": "Settings",
@@ -149,7 +149,11 @@
     "keepaliveHelp": "For servers that set none. 0 sends none.",
     "numberRange": "Write a whole number from {{min}} to {{max}}.",
     "followActiveTab": "The connection tree follows the active tab",
-    "followActiveTabHelp": "The server of the session in front is selected in the tree, and in view."
+    "followActiveTabHelp": "The server of the session in front is selected in the tree, and in view.",
+    "renderer": "Renderer",
+    "rendererHelp": "WebGL is usually faster; where it is drawn in software, the DOM renderer can be faster.",
+    "rendererWebgl": "WebGL, while on screen",
+    "rendererDom": "DOM"
   },
   "tree": {
     "filter": "Filter the connections",
@@ -168,5 +172,17 @@
     "top": "(the top)",
     "help": "Its file moves there and takes that folder's defaults.",
     "confirm": "Move connection"
+  },
+  "session": {
+    "opening": "Opening the session…",
+    "connecting": "Connecting…",
+    "connectingProxy": "Connecting through the proxy…",
+    "connectingHop": "Connecting to hop {{hop}} of {{total}}…",
+    "connected": "Connected",
+    "ended": "The session ended.",
+    "endedWithStatus": "The session ended with status {{status}}.",
+    "lost": "Connection lost: {{detail}}",
+    "failed": "Could not connect: {{detail}}",
+    "closed": "Closed"
   }
 }
