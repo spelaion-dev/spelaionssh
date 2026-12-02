@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import postcss from "postcss";
+import { directCommands } from "./check-commands.mjs";
 import { localeProblems, missingKeys } from "./check-i18n.mjs";
 import { writtenTexts } from "./check-ui-text.mjs";
 import { codeViolations, cssViolations } from "./check-ui-tokens.mjs";
@@ -112,4 +113,17 @@ test("colors, lengths and literal styles in code are found", () => {
     "4 (style)",
     '"red" (style)',
   ]);
+});
+
+test("a command declared with Tauri's or specta's attribute is found, #[command] and comments pass", () => {
+  const code = [
+    "#[command]",
+    "async fn fine() -> CmdResult<()> { Ok(()) }",
+    "/// Not `#[tauri::command]`: it would not answer when it panics.",
+    "#[tauri::command]",
+    "fn direct() {}",
+    "#[ ::tauri::command(rename_all = \"snake_case\")]",
+    "#[specta::specta]",
+  ].join("\n");
+  assert.deepEqual(directCommands(code).map((f) => f.line), [4, 6, 7]);
 });

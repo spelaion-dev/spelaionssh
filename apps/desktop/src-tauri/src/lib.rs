@@ -1,11 +1,23 @@
 //! The desktop app: the window and the commands the page calls. A view over the core that
 //! translates calls and events and decides nothing (ADR-002, `docs/agent-map/desktop-and-terminal.md`).
 //! No rule about host keys, trust, secrets or agents lives here.
+//!
+//! Every command is declared with `#[command]` (`spelaionssh-desktop-macros`), never with
+//! `#[tauri::command]`: it is typed for TypeScript and answers even when it panics (`panics`).
+//! `npm run check` fails on a command declared otherwise.
 
-/// The commands and events the page may use, typed for TypeScript by tauri-specta. The shell has
-/// none yet: sessions bring the first ones.
+mod error;
+mod panics;
+
+pub use error::{CmdResult, CommandError};
+
+/// The commands and events the page may use, typed for TypeScript by tauri-specta into
+/// `src/bindings.ts`. Types no command names yet but the page reads go in with `typ`.
 fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
-    tauri_specta::Builder::<tauri::Wry>::new().commands(tauri_specta::collect_commands![])
+    tauri_specta::Builder::<tauri::Wry>::new()
+        .commands(tauri_specta::collect_commands![])
+        .events(tauri_specta::collect_events![])
+        .typ::<CommandError>()
 }
 
 /// Writes the TypeScript types of the commands and events to `path` (`src/bindings.ts`).
@@ -32,8 +44,10 @@ pub fn run() {
         eprintln!("could not write the TypeScript bindings: {e}");
     }
 
+    let typed = builder.invoke_handler();
     let result = tauri::Builder::default()
-        .invoke_handler(builder.invoke_handler())
+        // A sync command that panics is answered with an error instead of ending the app.
+        .invoke_handler(move |invoke| panics::catch_sync(invoke, &typed))
         .setup(move |app| {
             builder.mount_events(app);
             Ok(())

@@ -115,6 +115,23 @@ jobs:
           save-if: ${{ github.event_name == 'push' }}
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      # The desktop app's own tests (commands that panic, `src-tauri/src/panics.rs`): its
+      # library says `test = false` because a Tauri test executable does not start on Windows,
+      # so `--workspace` skips them. On Linux it starts: named, they run.
+      - name: The desktop app's tests (Linux)
+        if: runner.os == 'Linux'
+        run: cargo test --locked -p spelaionssh-desktop --lib
+      # The page's TypeScript types are generated from Rust (SSH-19): the committed file must be
+      # what `npm run bindings` writes now. One system is enough, the output is the same on all.
+      - name: The generated bindings are up to date (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cargo run -q --locked -p spelaionssh-desktop --features bindings --bin export-bindings
+          if ! git diff --exit-code apps/desktop/src/bindings.ts; then
+            echo "::error file=apps/desktop/src/bindings.ts::Stale: run 'npm run bindings' in apps/desktop and commit the result."
+            exit 1
+          fi
 
   # ── Tests against real servers (SSH-12) ──────────────────────────────────────────────────
   # Starts `testing/docker` and runs the whole workspace's tests with its variables. Windows
