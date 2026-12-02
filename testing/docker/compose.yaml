@@ -107,6 +107,15 @@ services:
   proxy:
     build: ./proxy
     mem_limit: 64m
+    # Dante keeps the addresses it resolved, and a recreated server (an `up --build` after a
+    # change to server/) comes back with another one, sometimes one that is now another
+    # server's. `restart: true` restarts the proxy whenever Compose recreates or restarts one
+    # of the servers behind it, so it never reaches a server at a stale address.
+    depends_on:
+      bastion2: { condition: service_healthy, restart: true }
+      target: { condition: service_healthy, restart: true }
+      target-nosftp: { condition: service_healthy, restart: true }
+      telnet: { condition: service_healthy, restart: true }
     ports:
       - "127.0.0.1:24280:1080"
       - "127.0.0.1:24281:3128"

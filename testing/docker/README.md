@@ -26,7 +26,12 @@ docker compose up -d --build --wait
 
 The first `up` builds two small Alpine images and generates the keys into `./keys`; it takes
 under a minute. `--build` matters after a change to `server/` or `proxy/`; without it an old
-image is reused. To stop it and delete the containers and networks (the keys stay):
+image is reused. A server recreated that way usually comes back at another address, sometimes
+one that was another server's, and the SOCKS proxy (Dante) keeps the addresses it resolved:
+Compose restarts the proxy whenever it recreates or restarts a server behind it
+(`depends_on` with `restart: true`), so the proxies never reach a server at a stale address.
+If one ever reports that it could not reach a server the others reach, `docker compose
+restart proxy`. To stop it and delete the containers and networks (the keys stay):
 
 ```sh
 docker compose down
