@@ -1,0 +1,53 @@
+# Transport
+
+`crates/spelaion-transport`: a route in, an authenticated SSH connection to its last hop out,
+or a byte stream to a target (ADR-003, ADR-006, ADR-007). It knows nothing of the
+configuration, the core or Tauri, so another product can use it.
+
+## State
+Only its contract is there: the types of `src/lib.rs` and `Secret`. The code arrives with
+SSH-107 (brought from SpelaionDB's `crates/spelaion-ssh`), SSH-14 (a direct connection),
+SSH-15 and SSH-16 (authentication), then SSH-28 (hops), SSH-29 (proxies), SSH-30 (a hop as a
+command) and SSH-31 (keyboard-interactive, certificates).
+
+## Contract
+`docs/contracts.md`, "Transport → core": `connect` and `open_stream`, and a `Connection` that
+opens session channels and `direct-tcpip` channels. The types are SpelaionDB's with three
+renames, so what SSH-107 brings fits them; its README must name the commit it came from and
+what was changed.
+
+## Rules
+- `russh` on the `ring` backend: `aws-lc-rs`, its default, needs CMake and NASM on Windows.
+- Only `direct-tcpip` is asked of a hop that is not the last, never a shell.
+- Every hop's key is checked, not only the server's. A changed key is
+  `TransportError::HostKeyChanged` with the file and line of the old one; there is no path
+  that accepts it. Known hosts: the team folders' reviewed files first (a key any of them
+  pins differently blocks), then the user's and the app's own.
+- Everything that needs a person goes through `Interaction`. `NonInteractive` answers no.
+- With an agent and an `identity_file`, only that key is offered: offering them all hits a
+  server's `MaxAuthTries`.
+- A `ConnectionState` only moves forward. Nothing is reopened or re-run.
+- No message of `TransportError` holds a secret. Hops are counted from 1 in messages and from
+  0 in fields.
+
+## What phase 0 found (ADR-003's evidence)
+- A shell with a PTY, SFTP and a forward share one connection through two hops, all busy at
+  once. One more channel on a live connection takes 2 to 6 ms.
+- **A dropped `russh` `Channel` is not closed**; only a `ChannelStream` closes on drop. An
+  unclosed channel keeps its session on the server. Close explicitly, or wrap it so drop does.
+- **OpenSSH's `MaxSessions`** (10 by default, some servers 1) counts shells, SFTP and
+  commands of a connection together. One more is refused as
+  `ChannelOpenFailure(ConnectFailed)` and the connection stays usable; `direct-tcpip`
+  channels are not counted. Report it as its own error. What to do then is SSH-111.
+- **A session channel's first output takes about 45 ms** through a hop, and so does the first
+  channel right after authenticating; the cause is not known (SSH-110). Do not build on it
+  being fast, and do not paper over it.
+- A key with a passphrase loaded without one fails as `KeyIsEncrypted`, with a wrong one as
+  `SshKey(Crypto)`: that is how to know to ask, and to ask again.
+
+## Tests
+Against the containers of `testing/docker` (SSH-12): a target behind two bastions, a SOCKS5
+and an HTTP proxy. Addresses come from environment variables; without them the tests say they
+were skipped, and skipped is not tested. Every security rule above has a test that tries to
+get around it: a changed key, an unknown key refused, a hop that fails in each position.
+Agents on Windows (OpenSSH's and Pageant) are tried by hand; say which were.
