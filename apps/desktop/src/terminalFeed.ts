@@ -4,6 +4,9 @@
 // - A batch arrives as raw bytes: its offset in the session's stream (8 bytes, little-endian),
 //   then its bytes. Tauri sends a message under 1,024 bytes as an array of numbers instead of
 //   an `ArrayBuffer`; both are read the same.
+// - Once, when the view attaches, the core's copy of the screen comes between the replayed
+//   batches and the live stream (ADR-020), marked with the offset 2^64 - 1. It is written like
+//   a batch, but is not part of the stream: drawing it acknowledges nothing.
 // - xterm.js gets its input in slices of about 32 KiB, one per task, so the page answers
 //   between them (a key typed into another terminal of the window gets through).
 // - What is acknowledged is what xterm.js has drawn, never what arrived: that is what holds a
@@ -13,11 +16,14 @@
 /** Bytes handed to xterm.js per task. */
 export const SLICE_BYTES = 32 * 1024;
 
-/** A batch of a session's output. */
-export type Batch = { readonly offset: number; readonly bytes: Uint8Array };
+/** A message of the output channel: a batch of the session's stream, or the core's copy of
+ *  its screen, which has no offset. */
+export type Output =
+  | { readonly kind: "batch"; readonly offset: number; readonly bytes: Uint8Array }
+  | { readonly kind: "screen"; readonly bytes: Uint8Array };
 
 /** Reads one message of the output channel. */
-export function parseBatch(message: ArrayBuffer | Uint8Array | readonly number[]): Batch {
+export function parseOutput(message: ArrayBuffer | Uint8Array | readonly number[]): Output {
   const all =
     message instanceof ArrayBuffer
       ? new Uint8Array(message)
@@ -26,8 +32,11 @@ export function parseBatch(message: ArrayBuffer | Uint8Array | readonly number[]
         : Uint8Array.from(message);
   if (all.length < 8) throw new Error("an output message shorter than its offset");
   const view = new DataView(all.buffer, all.byteOffset, 8);
-  const offset = view.getUint32(0, true) + view.getUint32(4, true) * 2 ** 32;
-  return { offset, bytes: all.subarray(8) };
+  const low = view.getUint32(0, true);
+  const high = view.getUint32(4, true);
+  const bytes = all.subarray(8);
+  if (low === 0xffffffff && high === 0xffffffff) return { kind: "screen", bytes };
+  return { kind: "batch", offset: low + high * 2 ** 32, bytes };
 }
 
 /** What a feed needs of its surroundings: xterm.js's `write`, a way to run something in a new
@@ -41,7 +50,7 @@ export type FeedPorts = {
 
 /** Feeds one terminal its session's output. */
 export class Feed {
-  private readonly queue: Batch[] = [];
+  private readonly queue: Output[] = [];
   private writing = false;
   /** Drawn up to here. */
   private drawn = 0;
@@ -55,10 +64,10 @@ export class Feed {
     this.ports = ports;
   }
 
-  /** A batch, in the order the core sent them. */
-  push(batch: Batch): void {
-    if (this.stopped || batch.bytes.length === 0) return;
-    this.queue.push(batch);
+  /** A message of the output channel, in the order the core sent them. */
+  push(output: Output): void {
+    if (this.stopped || output.bytes.length === 0) return;
+    this.queue.push(output);
     if (!this.writing) this.writeSlice();
   }
 
@@ -81,11 +90,27 @@ export class Feed {
     }
     this.writing = true;
     const slice = head.bytes.subarray(0, SLICE_BYTES);
-    const end = head.offset + slice.length;
-    if (slice.length === head.bytes.length) this.queue.shift();
-    else this.queue[0] = { offset: end, bytes: head.bytes.subarray(slice.length) };
+    const rest = head.bytes.subarray(slice.length);
+    // How far in the stream this slice draws: the copy of the screen draws nothing of it.
+    let end: number | null;
+    switch (head.kind) {
+      case "batch":
+        end = head.offset + slice.length;
+        if (rest.length === 0) this.queue.shift();
+        else this.queue[0] = { kind: "batch", offset: end, bytes: rest };
+        break;
+      case "screen":
+        end = null;
+        if (rest.length === 0) this.queue.shift();
+        else this.queue[0] = { kind: "screen", bytes: rest };
+        break;
+      default: {
+        const never: never = head;
+        throw new Error(`an output message of no kind: ${String(never)}`);
+      }
+    }
     this.ports.write(slice, () => {
-      this.drawn = Math.max(this.drawn, end);
+      if (end !== null) this.drawn = Math.max(this.drawn, end);
       this.flushAcknowledgement();
       this.ports.nextTask(() => this.writeSlice());
     });

@@ -3,16 +3,17 @@
 // type they use is a generated one.
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { CommandError, SessionStateItem } from "./bindings";
-import { type Batch, parseBatch } from "./terminalFeed";
+import { type Output, parseOutput } from "./terminalFeed";
 
-/** A view of a session: its output's batches go to `onOutput`, its states to `onState`. */
+/** A view of a session: its output (the batches and, once, the copy of the screen) goes to
+ *  `onOutput`, its states to `onState`. */
 export async function attachView(
   session: number,
-  onOutput: (batch: Batch) => void,
+  onOutput: (output: Output) => void,
   onState: (state: SessionStateItem) => void,
 ): Promise<{ readonly status: "ok"; readonly view: number } | { readonly status: "error"; readonly error: CommandError }> {
   const output = new Channel<ArrayBuffer | number[]>();
-  output.onmessage = (message) => onOutput(parseBatch(message));
+  output.onmessage = (message) => onOutput(parseOutput(message));
   const states = new Channel<SessionStateItem>();
   states.onmessage = onState;
   try {

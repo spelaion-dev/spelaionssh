@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { flatten, LOCALES } from "./check-i18n.mjs";
-import { Feed, parseBatch, SLICE_BYTES } from "../src/terminalFeed.ts";
+import { Feed, parseOutput, SLICE_BYTES } from "../src/terminalFeed.ts";
 import { isTrouble, stateText } from "../src/sessionState.ts";
 
 function message(offset, bytes) {
@@ -18,13 +18,44 @@ function message(offset, bytes) {
 
 test("a batch is its offset, little-endian, then its bytes, as a buffer or as an array", () => {
   const big = 5 * 2 ** 32 + 7;
-  const asBuffer = parseBatch(message(big, [1, 2, 3]).buffer);
+  const asBuffer = parseOutput(message(big, [1, 2, 3]).buffer);
   assert.equal(asBuffer.offset, big);
   assert.deepEqual([...asBuffer.bytes], [1, 2, 3]);
-  const asArray = parseBatch([...message(42, [9])]);
+  const asArray = parseOutput([...message(42, [9])]);
   assert.equal(asArray.offset, 42);
   assert.deepEqual([...asArray.bytes], [9]);
-  assert.throws(() => parseBatch([1, 2, 3]));
+  assert.equal(asArray.kind, "batch");
+  assert.throws(() => parseOutput([1, 2, 3]));
+});
+
+test("the copy of the screen is marked with the offset 2^64 - 1, and has none", () => {
+  const marked = new Uint8Array([255, 255, 255, 255, 255, 255, 255, 255, 27, 91, 72]);
+  const screen = parseOutput(marked.buffer);
+  assert.equal(screen.kind, "screen");
+  assert.equal("offset" in screen, false);
+  assert.deepEqual([...screen.bytes], [27, 91, 72]);
+});
+
+test("the copy of the screen is drawn in its place and acknowledges nothing", async () => {
+  const h = harness();
+  h.feed.push({ kind: "batch", offset: 0, bytes: new Uint8Array(10) });
+  h.feed.push({ kind: "screen", bytes: new Uint8Array(SLICE_BYTES + 3) });
+  h.feed.push({ kind: "batch", offset: 10, bytes: new Uint8Array(4) });
+  h.pendingDraws.shift()();
+  assert.deepEqual(h.acks, [10], "the replay acknowledged");
+  h.pendingAcks.shift()();
+  await flush();
+  for (let n = 0; n < 2; n += 1) {
+    h.tasks.shift()();
+    h.pendingDraws.shift()();
+  }
+  assert.deepEqual(h.written, [10, SLICE_BYTES, 3], "the copy after the replay, in slices");
+  assert.equal(h.feed.drawnTo, 10, "the copy moves nothing in the stream");
+  assert.deepEqual(h.acks, [10]);
+  h.tasks.shift()();
+  h.pendingDraws.shift()();
+  assert.deepEqual(h.written, [10, SLICE_BYTES, 3, 4]);
+  assert.deepEqual(h.acks, [10, 14], "the live stream goes on from where the replay ended");
 });
 
 /** A feed whose terminal draws when told to, and whose tasks run when told to. */
@@ -52,7 +83,7 @@ const flush = () => new Promise((done) => setImmediate(done));
 
 test("xterm.js gets one slice of at most 32 KiB per task, in order", () => {
   const h = harness();
-  h.feed.push({ offset: 0, bytes: new Uint8Array(SLICE_BYTES * 2 + 10) });
+  h.feed.push({ kind: "batch", offset: 0, bytes: new Uint8Array(SLICE_BYTES * 2 + 10) });
   assert.deepEqual(h.written, [SLICE_BYTES], "one slice before anything is drawn");
   h.pendingDraws.shift()();
   assert.deepEqual(h.written, [SLICE_BYTES], "the next waits for a new task");
@@ -65,8 +96,8 @@ test("xterm.js gets one slice of at most 32 KiB per task, in order", () => {
 
 test("what is acknowledged is what was drawn, one acknowledgement in flight at a time", async () => {
   const h = harness();
-  h.feed.push({ offset: 100, bytes: new Uint8Array(10) });
-  h.feed.push({ offset: 110, bytes: new Uint8Array(5) });
+  h.feed.push({ kind: "batch", offset: 100, bytes: new Uint8Array(10) });
+  h.feed.push({ kind: "batch", offset: 110, bytes: new Uint8Array(5) });
   assert.deepEqual(h.acks, [], "nothing drawn, nothing acknowledged");
   h.pendingDraws.shift()();
   assert.deepEqual(h.acks, [110]);
@@ -81,13 +112,13 @@ test("what is acknowledged is what was drawn, one acknowledgement in flight at a
 
 test("a stopped feed writes and acknowledges nothing more", () => {
   const h = harness();
-  h.feed.push({ offset: 0, bytes: new Uint8Array(SLICE_BYTES + 1) });
+  h.feed.push({ kind: "batch", offset: 0, bytes: new Uint8Array(SLICE_BYTES + 1) });
   h.feed.stop();
   h.pendingDraws.shift()();
   h.tasks.shift()?.();
   assert.deepEqual(h.written, [SLICE_BYTES]);
   assert.deepEqual(h.acks, []);
-  h.feed.push({ offset: 9, bytes: new Uint8Array(1) });
+  h.feed.push({ kind: "batch", offset: 9, bytes: new Uint8Array(1) });
   assert.deepEqual(h.written, [SLICE_BYTES]);
 });
 

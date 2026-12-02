@@ -386,19 +386,35 @@ pub async fn resize_view(
 
 /// A view over two channels to the page: raw bytes for the output, each message the batch's
 /// offset (8 bytes, little-endian) and then its bytes, never JSON or base64; typed states.
+/// The core's copy of the screen goes on the output channel too, in its place between the
+/// replay and the live stream, with [`SCREEN_COPY`] for its offset.
 struct ChannelSink {
     output: Channel<InvokeResponseBody>,
     states: Channel<SessionStateItem>,
 }
 
-impl ViewSink for ChannelSink {
-    fn output(&self, batch: OutputBatch) -> Result<(), ViewGone> {
-        let mut message = Vec::with_capacity(8 + batch.bytes.len());
-        message.extend_from_slice(&batch.offset.to_le_bytes());
-        message.extend_from_slice(&batch.bytes);
+/// The offset that marks the core's copy of the screen (ADR-020) on the output channel: it is
+/// not part of the stream, and no batch starts there.
+const SCREEN_COPY: u64 = u64::MAX;
+
+impl ChannelSink {
+    fn send(&self, offset: u64, bytes: &[u8]) -> Result<(), ViewGone> {
+        let mut message = Vec::with_capacity(8 + bytes.len());
+        message.extend_from_slice(&offset.to_le_bytes());
+        message.extend_from_slice(bytes);
         self.output
             .send(InvokeResponseBody::Raw(message))
             .map_err(|_| ViewGone)
+    }
+}
+
+impl ViewSink for ChannelSink {
+    fn output(&self, batch: OutputBatch) -> Result<(), ViewGone> {
+        self.send(batch.offset, &batch.bytes)
+    }
+
+    fn screen(&self, drawing: Vec<u8>) -> Result<(), ViewGone> {
+        self.send(SCREEN_COPY, &drawing)
     }
 
     fn state(&self, state: &SessionState) -> Result<(), ViewGone> {

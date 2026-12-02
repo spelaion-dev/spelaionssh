@@ -51,7 +51,8 @@ the smoke test with SSH-26.
 - `src-tauri/src/sessions.rs` (SSH-20): the app's `Core`, made at start over the personal
   folder, its events passed on to every window as `SessionEvent`, the session commands, and
   `ChannelSink`, the `ViewSink` over two channels: raw bytes for the output (each message the
-  batch's offset, 8 bytes little-endian, then its bytes) and typed states. `attach_view` and
+  batch's offset, 8 bytes little-endian, then its bytes; the copy of the screen once, with
+  the offset 2^64 - 1, which no batch has) and typed states. `attach_view` and
   `terminal_input` are `#[command(raw)]` (a channel of raw bytes, a raw request body, which
   tauri-specta cannot type); their wrappers are `src/terminalIpc.ts`. `open_session` reloads
   the files first (`Core::reload`), so a connection just added opens.
@@ -134,8 +135,8 @@ the smoke test with SSH-26.
   terminal takes the focus.
 - **A view that attaches gets its rebuilt screen in two parts** (ADR-020): the batches that
   replay the recent output, then `ViewSink::screen`, the core's copy drawn on top, raw bytes
-  with no offset. The page writes both to the terminal in that order, and acknowledges the
-  batches as always.
+  with no offset (on the channel, the offset 2^64 - 1). The page writes both to the terminal
+  in that order (`terminalFeed.ts`, `Output`), and acknowledges only the batches.
 - A window that loses focus sends `ESC[O` when the program asked for focus reports (vim
   does): with several windows on one session, only the owner's counts.
 - The terminals in the experiment had a fixed size (120x40): moving to a window of another

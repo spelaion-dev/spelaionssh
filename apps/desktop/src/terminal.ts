@@ -99,7 +99,7 @@ export class TerminalController {
   private async attach(): Promise<void> {
     const result = await attachView(
       this.session,
-      (batch) => this.feed.push(batch),
+      (output) => this.feed.push(output),
       (state) => this.events.onState(state),
     );
     if (this.disposed) {
