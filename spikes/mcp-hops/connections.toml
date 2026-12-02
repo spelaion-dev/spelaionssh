@@ -1,0 +1,22 @@
+# The spike's stand-in for the product's configuration: two connections, both through the
+# same two bastions. Paths are relative to this file.
+
+# The app's own file of accepted host keys (ADR-007). `spelaionssh mcp` only reads it;
+# `spelaionssh trust` (the stand-in for accepting a key in the app) writes it.
+known_hosts = "state/known_hosts"
+
+[[connection]]
+name = "target"
+user = "spike"
+# pageant | openssh (the Windows OpenSSH agent's named pipe)
+agent = "pageant"
+# Only this key is asked of the agent, at every hop.
+identity = "keys/id_agent.pub"
+hops = ["127.0.0.1:42231", "bastion2:22", "target:22"]
+
+[[connection]]
+name = "stranger"
+user = "spike"
+agent = "pageant"
+identity = "keys/id_agent.pub"
+hops = ["127.0.0.1:42231", "bastion2:22", "stranger:22"]

@@ -1,0 +1,104 @@
+{
+  "calls": [
+    {
+      "call": 0,
+      "client_ms": 3.6,
+      "is_error": true,
+      "rep": 0,
+      "server_command_ms": null,
+      "server_connect_ms": null,
+      "server_connection": null,
+      "server_total_ms": null,
+      "text_head": "Refused: connection \"target\" authenticates with the key keys/id_agent.pub, which Pageant does not hold (it holds 0 keys, none of them this one). spelaionssh mcp never reads a private key or asks for its passphrase: load the key into the agent, then call again."
+    },
+    {
+      "call": 1,
+      "client_ms": 1.2,
+      "is_error": true,
+      "rep": 0,
+      "server_command_ms": null,
+      "server_connect_ms": null,
+      "server_connection": null,
+      "server_total_ms": null,
+      "text_head": "Refused: connection \"target\" authenticates with the key keys/id_agent.pub, which Pageant does not hold (it holds 0 keys, none of them this one). spelaionssh mcp never reads a private key or asks for its passphrase: load the key into the agent, then call again."
+    }
+  ],
+  "summary": {
+    "calls_per_process": 2,
+    "client_ms_by_call": [
+      {
+        "max": 3.6,
+        "median": 3.6,
+        "min": 3.6,
+        "n": 1,
+        "p95": 3.6
+      },
+      {
+        "max": 1.2,
+        "median": 1.2,
+        "min": 1.2,
+        "n": 1,
+        "p95": 1.2
+      }
+    ],
+    "command": "hostname",
+    "connection": "target",
+    "gap_ms": 0,
+    "reps": 1,
+    "server_command_ms_by_call": [
+      {
+        "max": 0.0,
+        "median": 0.0,
+        "min": 0.0,
+        "n": 0,
+        "p95": 0.0
+      },
+      {
+        "max": 0.0,
+        "median": 0.0,
+        "min": 0.0,
+        "n": 0,
+        "p95": 0.0
+      }
+    ],
+    "server_connect_ms_by_call": [
+      {
+        "max": 0.0,
+        "median": 0.0,
+        "min": 0.0,
+        "n": 0,
+        "p95": 0.0
+      },
+      {
+        "max": 0.0,
+        "median": 0.0,
+        "min": 0.0,
+        "n": 0,
+        "p95": 0.0
+      }
+    ],
+    "server_total_ms_by_call": [
+      {
+        "max": 0.0,
+        "median": 0.0,
+        "min": 0.0,
+        "n": 0,
+        "p95": 0.0
+      },
+      {
+        "max": 0.0,
+        "median": 0.0,
+        "min": 0.0,
+        "n": 0,
+        "p95": 0.0
+      }
+    ],
+    "spawn_and_initialize_ms": {
+      "max": 26.5,
+      "median": 26.5,
+      "min": 26.5,
+      "n": 1,
+      "p95": 26.5
+    }
+  }
+}
