@@ -159,7 +159,9 @@ Rules:
 
   To arrive (ADR-021): `SessionRefused` says how many session channels the connection had
   open, `Connection::sessions_open()` counts them, and `confirm_another_connection` is a new
-  `Interaction` method whose default answers no.
+  `Interaction` method whose default answers no. Until then each session has a connection of
+  its own, and one whose connection refuses its shell is `Failed` with
+  `FailureKind::SessionRefused`; nothing retries.
 - **Nothing is reopened or re-run.** `ConnectionState` only moves forward.
 - **Prompts go through `Interaction` and nowhere else.** The transport never reads a
   terminal or an environment variable for a secret.
@@ -167,15 +169,16 @@ Rules:
 
 ## Core → adapters
 
-In code: `spelaionssh_core::session` (identity and lifecycle), `view` (output and
+In code: `spelaionssh_core::{Core, Subscription, SessionSummary}` (SSH-17: SSH sessions with
+a shell and a PTY, each an actor), `session` (identity and lifecycle), `view` (output and
 backpressure), `event` (what the core announces) and `route` (a resolved connection as the
-transport takes it).
-
-To arrive (SSH-17 the sessions, SSH-42 the groups, then each area with its first item):
+transport takes it). What is in code:
 
 ```rust
 impl Core {
-    /// Every later change, in order. Ask `sessions` first, then follow these.
+    /// Resolves with `config`; checks every server's key against `known_hosts` (ADR-007).
+    pub fn new(config: Config, known_hosts: KnownHosts) -> Core;
+    /// Every later change, in order. Subscribe, then ask `sessions`, then follow these.
     pub fn subscribe(&self) -> Subscription<CoreEvent>;
     pub fn sessions(&self) -> Vec<SessionSummary>;
 
@@ -187,8 +190,6 @@ impl Core {
         size: TerminalSize,
         interaction: Arc<dyn Interaction>,
     ) -> Result<SessionId, ResolveError>;
-    /// Only from disconnected or failed. The same session, the same id.
-    pub fn reconnect(&self, session: SessionId, interaction: Arc<dyn Interaction>);
     pub fn close(&self, session: SessionId);
 
     pub fn attach(&self, session: SessionId, sink: Arc<dyn ViewSink>) -> Option<ViewId>;
@@ -199,6 +200,16 @@ impl Core {
     pub fn focus(&self, view: ViewId);
     pub fn resize(&self, view: ViewId, size: TerminalSize);
     pub fn write(&self, session: SessionId, bytes: Vec<u8>, origin: InputOrigin);
+}
+```
+
+To arrive: reconnecting (SSH-37), input groups (SSH-42), Telnet sessions (SSH-25), then each
+area with its first item.
+
+```rust
+impl Core {
+    /// Only from disconnected or failed. The same session, the same id.
+    pub fn reconnect(&self, session: SessionId, interaction: Arc<dyn Interaction>);
 
     pub fn join(&self, group: Option<GroupId>, session: SessionId) -> GroupId;
     pub fn leave(&self, session: SessionId);
@@ -236,6 +247,8 @@ Rules:
   ends, whichever comes first. Raw bytes all the way: never text, JSON or base64.
 - **Size**: a session has one size, that of the view the person last typed in or resized.
   Other views of the same session show it at that size.
+- **Input that cannot reach a program is dropped**: while connecting, disconnected or
+  failed there is none, and nothing is kept to be sent when there is one.
 - **Input** is bytes in the order `write` was called, per session. The core repeats it to the
   session's input group only when `InputOrigin::reaches_group` says so. The page never fans
   input out.

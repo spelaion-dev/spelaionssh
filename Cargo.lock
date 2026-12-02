@@ -4017,10 +4017,14 @@ dependencies = [
 name = "spelaionssh-core"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
  "serde",
  "spelaion-transport",
  "spelaionssh-config",
+ "spelaionssh-testing",
+ "tempfile",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

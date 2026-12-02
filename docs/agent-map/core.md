@@ -4,11 +4,20 @@
 ADR-009, ADR-010). It does not depend on Tauri; the desktop app and the MCP server drive it.
 
 ## State
-Only its contract is there: `session` (identity and lifecycle), `view` (output and
-backpressure), `event`, and `route` (a resolved connection as the transport takes it). The
-session manager arrives with SSH-17, Telnet with SSH-25, reconnecting with SSH-37, input
-groups with SSH-42, the file client with SSH-51 and the transfer queue with SSH-52, forwards
-with SSH-67.
+The session manager is there (SSH-17): `Core` (`src/core.rs`), a directory of sessions behind
+a lock never held across an `.await`; each session an actor (`src/actor.rs`) with an SSH
+shell and a PTY on a connection of its own; its recent output (`src/output.rs`) and its
+attached views (`src/views.rs`). Around it the contract: `session` (identity and lifecycle),
+`view` (output and backpressure), `event`, and `route` (a resolved connection as the
+transport takes it). Telnet arrives with SSH-25, reconnecting with SSH-37, input groups with
+SSH-42, the screen copy of ADR-020 with SSH-143, the file client with SSH-51 and the transfer
+queue with SSH-52, forwards with SSH-67.
+
+Not there yet, and refused or skipped rather than half done: a password read from the
+keychain, 1Password or a command (the session fails saying so; the configuration does not
+resolve such a server yet anyway); a session's `env`, agent forwarding and X11 (the transport
+has no request for them yet: they are not asked for); one connection shared by several
+sessions of a server, and ADR-021's question before a second connection.
 
 ## Contract
 `docs/contracts.md`, "Core → adapters", and "Secrets". The types that reach the page are
@@ -110,7 +119,26 @@ error message holds one: each of those places has a test that says so.
 - File contents never pass through the page. A cancelled upload leaves no partial file under
   the final name.
 
+## How the actor works
+- One task per session; `Core` methods only send it a command on an unbounded channel, so
+  none of them waits. Commands go first (`biased`): a flood does not delay input, a resize
+  or an acknowledgement.
+- Held back, the actor does not poll the channel at all; an acknowledgement wakes it and the
+  next turn reads again.
+- What a view gets before its live stream is built in one place (`views.rs`, `Rebuild`):
+  today the replay of the recent output. The screen copy of ADR-020 goes there, without
+  changing `attach` or where the live stream starts.
+- ADR-020's speaking view is kept in `Views` (`may_speak`).
+- A channel that closes with no exit status waits up to a second for its connection to say
+  it went down, to tell `Lost` from `Ended`. `kill -9 $PPID` in the test shell is how a lost
+  connection is made against the container.
+
 ## Tests
+`tests/sessions.rs` runs against `testing/docker`'s target. A test's view in memory must take
+what it was sent from both views in turn when it acknowledges as it takes: a view whose
+batches wait unread acknowledges nothing, and holds the session back. Searching the whole
+output for a word after every batch of a flood is quadratic: search only what is new.
+
 The views are a trait: tests implement `ViewSink` in memory. Against the containers of
 `testing/docker`: a shell, a resize, a second view that gets the buffer first, every
 transition of the lifecycle, a flood with a slow view, a group of 50 sessions with the order

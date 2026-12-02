@@ -1,6 +1,7 @@
 //! A session's identity and its lifecycle (ADR-004).
 
 use serde::{Deserialize, Serialize};
+use spelaionssh_config::ConnectionKey;
 
 /// A session of this run of the core. Never reused, and it stays the same across a
 /// reconnect asked by the person.
@@ -62,12 +63,18 @@ pub enum DisconnectReason {
 pub enum FailureKind {
     /// A server's key is not the one stored. Never offered for acceptance.
     HostKeyChanged,
+    /// A server's key, or the authority that signed its certificate, is marked `@revoked` in a
+    /// `known_hosts`. Refused like a changed key: never offered for acceptance.
+    HostKeyRevoked,
     /// An unknown server's key was not confirmed.
     HostKeyRejected,
     Authentication,
     Unreachable,
     Timeout,
     Proxy,
+    /// The connection is up, but the server would not open one more session on it (most
+    /// often its `MaxSessions`). Nothing reconnects to get around it (ADR-021).
+    SessionRefused,
     /// The person cancelled a prompt, or closed the session while it connected.
     Cancelled,
     Other,
@@ -79,6 +86,18 @@ pub struct Failure {
     pub stage: ConnectStage,
     pub kind: FailureKind,
     pub message: String,
+}
+
+/// A session as [`crate::Core::sessions`] lists it: what [`crate::CoreEvent::SessionOpened`]
+/// announced, with the state it is in now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionSummary {
+    pub session: SessionId,
+    pub kind: SessionKind,
+    /// `None` for one opened without a saved connection (quick connect).
+    pub connection: Option<ConnectionKey>,
+    pub name: String,
+    pub state: SessionState,
 }
 
 /// The life of a session. One enum, owned by the core; the transitions are
