@@ -111,7 +111,9 @@ the switch offers.
 `connect` and `Connection` are there (SSH-14), with `SessionChannel` (a PTY, a shell, a
 command or a subsystem; its output as `ChannelEvent`s) and `KnownHosts`, which `connect` takes
 too: the files a route's host keys are checked against (the trusted team folders', the user's,
-the app's own), resolved by the core for each connection. `open_stream` is still to arrive.
+the app's own), resolved by the core for each connection. `open_stream` is there too
+(SSH-25, `src/stream.rs`): what a Telnet session speaks over, the route kept alive as long as
+the stream.
 
 ```rust
 /// Opens the route and returns the connection to its last hop, authenticated.
@@ -220,8 +222,9 @@ impl Core {
 }
 ```
 
-To arrive: reconnecting (SSH-37), input groups (SSH-42), Telnet sessions (SSH-25), then each
-area with its first item.
+Telnet sessions are there (SSH-25): `open` opens a Telnet connection like an SSH one, with
+the same lifecycle and views; its kind is `SessionKind::Telnet`. To arrive: reconnecting
+(SSH-37), input groups (SSH-42), then each area with its first item.
 
 ```rust
 impl Core {
@@ -278,6 +281,13 @@ Rules:
   later: it is a terminal's answer to a query, or a focus report, meant for another view.
   The page sends every input of a terminal, marked with its view, and filters nothing. What
   an answer means for input groups is not settled (SSH-145).
+- **Telnet** (ADR-012): the core negotiates over the stream `open_stream` gives (ECHO and
+  SGA from the device; SGA, NAWS and TTYPE from this side; anything else refused, a
+  subnegotiation kept to 64 bytes) and translates `terminal.encoding` both ways; what the
+  person types is escaped (`IAC` doubled, a bare CR sent as CR NUL). It types nothing for the
+  person and stores no Telnet password. An encoding it does not know fails the session,
+  naming it; a device the stream cannot reach is `FailureKind::Unreachable`. The device
+  closing the connection is `Disconnected { Ended }`.
 - **Prompts** belong to whoever asked: the `Interaction` given to `open` or `reconnect` is
   the window's, so a prompt appears there. The MCP server gives `NonInteractive`.
 - **A window asks through `prompt::Prompts`**, never with an `Interaction` of its own:

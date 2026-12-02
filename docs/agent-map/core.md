@@ -6,12 +6,13 @@ ADR-009, ADR-010). It does not depend on Tauri; the desktop app and the MCP serv
 ## State
 The session manager is there (SSH-17): `Core` (`src/core.rs`), a directory of sessions behind
 a lock never held across an `.await`; each session an actor (`src/actor.rs`) with an SSH
-shell and a PTY on a connection of its own; its recent output (`src/output.rs`), its copy
+shell and a PTY on a connection of its own, or a Telnet stream (SSH-25: `src/telnet.rs` the
+negotiation, pure and tested byte by byte, `src/charset.rs` the device's encoding); its recent output (`src/output.rs`), its copy
 of the screen (`src/screen.rs`, SSH-143) and its attached views (`src/views.rs`). Around it the contract: `session` (identity and lifecycle),
 `view` (output and backpressure), `event`, `route` (a resolved connection as the
 transport takes it) and `prompt` (SSH-22: the questions a session asks, as data a window shows,
 and the check of each answer against its question; `tests/prompts.rs` tries to get around it
-against the containers). Telnet arrives with SSH-25, reconnecting with SSH-37, input groups with
+against the containers). Reconnecting arrives with SSH-37, input groups with
 SSH-42, the file client with SSH-51 and the transfer queue with SSH-52, forwards with
 SSH-67.
 
@@ -35,6 +36,19 @@ these: their `serde` names are the wire format.
 - `open` takes a `ConnectionKey` and resolves it itself. Failing to connect is the state
   `Failed`, not an error of `open`.
 - A session belongs to no window. Closing a window detaches its views.
+
+## Telnet (ADR-012)
+- The negotiation is `telnet::Negotiation`: bytes in, bytes out, no waiting. RFC 1143 without
+  `WANTNO` (this side never turns an option off on its own): an option is answered only when
+  it changes, so two ends never loop. The opening offers `WILL NAWS`, `WILL TTYPE`, `DO SGA`,
+  `DO ECHO`; anything else the device offers or asks is refused once.
+- The encoding is applied only to Telnet: the terminal speaks UTF-8, `Charset` decodes what the
+  device sends (keeping a character split across reads) and encodes what is typed (`?` for
+  what the encoding cannot hold). UTF-8 passes through untouched. An SSH session ignores
+  `terminal.encoding` for now.
+- BusyBox's `telnetd` (testing/docker) asks for NAWS but never for TTYPE: the terminal type's
+  answer is tested in the unit tests only. Through hops and proxies the stream is tested in
+  the transport (`tests/stream.rs`): the configuration does not read network profiles yet.
 
 ## Output and views
 - One stream of bytes per session, counted from 0, never restarted. Raw bytes to every view.

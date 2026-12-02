@@ -12,7 +12,9 @@ authentication method and the host-key checks, and `Route::stream` gives a byte 
 target behind it. On it (SSH-14, `src/connection.rs`), the contract's `connect` and
 `Connection`: `open_session` gives a `SessionChannel` (a PTY, a shell, a command or a
 subsystem, its output as `ChannelEvent`s, or the channel as a `ByteStream` for SFTP), and
-`open_direct_tcpip` a `ByteStream`. Not there yet: `open_stream` (Telnet's). `known_hosts`
+`open_direct_tcpip` a `ByteStream`; and `open_stream` (SSH-25, `src/stream.rs`), Telnet's:
+from the last hop, through the proxy alone, or a plain TCP connection, knocked first when the
+route says so, the opened `Route` kept by the stream (`ByteStream::keeping`). `known_hosts`
 is our own parser (SSH-117): the cases phase 0 found, `@revoked` in every file, and host
 certificates from a trusted `@cert-authority`. Then SSH-15 and SSH-16 (authentication),
 SSH-28 (hops), SSH-29 (proxies), SSH-30 (a hop as a command) and SSH-31
@@ -21,7 +23,7 @@ SSH-28 (hops), SSH-29 (proxies), SSH-30 (a hop as a command) and SSH-31
 Port knocking (SSH-121, `src/knock.rs`): `RouteSpec::knock`, knocked by
 `Route::connect_observed` at the first hop before connecting (`knock_first_hop` in `route.rs`),
 refused with a proxy or a first hop that is a command; `knock(host, sequence)` for a caller
-that connects on its own (Telnet's `open_stream`, when it comes). Ours alone, not SpelaionDB's.
+that connects on its own (Telnet's `open_stream`, with no hops). Ours alone, not SpelaionDB's.
 
 **Two copies.** Until SpelaionDB depends on this crate (ADR-003), a fix to its code here is a
 fix to take to SpelaionDB's `crates/spelaion-ssh`, and the other way round: the README's table

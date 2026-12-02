@@ -49,7 +49,8 @@
     "identityFileHelp": "Opcional. Con el agente SSH, la única de sus claves que se ofrece. ~/ es tu carpeta personal.",
     "telnetNote": "Telnet no tiene aquí usuario ni autenticación: el dispositivo los pide y tú respondes en la sesión.",
     "add": "Añadir la conexión",
-    "save": "Guardar la conexión"
+    "save": "Guardar la conexión",
+    "telnetUnencrypted": "Telnet no va cifrado: todo lo que se escribe en la sesión, contraseñas incluidas, cruza la red tal cual. Úsalo solo en redes de confianza, o a través de saltos SSH."
   },
   "deleteConnection": {
     "title": "¿Eliminar la conexión?",

@@ -22,6 +22,7 @@
 //! - Nothing the person typed or ran is ever sent again by the core.
 
 mod actor;
+mod charset;
 mod core;
 pub mod event;
 mod output;
@@ -29,6 +30,7 @@ pub mod prompt;
 pub mod route;
 mod screen;
 pub mod session;
+mod telnet;
 pub mod view;
 mod views;
 

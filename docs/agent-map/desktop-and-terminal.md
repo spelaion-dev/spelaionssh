@@ -12,7 +12,7 @@ tree of the personal folder's servers (the directories of `servers/` as folders,
 environment type as a badge with its name), a filter over names, hosts, folders, tags and
 descriptions with `tag:`, `env:`, `user:`, `host:`, `name:` and `folder:` terms, a context menu,
 moves by dragging onto a folder or with "Move to…", and the option to follow the active tab;
-added, edited, duplicated, moved and deleted through `spelaionssh-config`. Opening one opens a
+added, edited, duplicated, moved and deleted through `spelaionssh-config`; the editor of a Telnet connection says that Telnet is not encrypted (TERM-9). Opening one opens a
 session in the core and a terminal in a tab (SSH-20): xterm.js, a view of the session over two
 Tauri channels, WebGL while on screen and the DOM renderer otherwise or by the settings, its
 state as text under it. Its questions while it connects (SSH-22): an unknown server's key with

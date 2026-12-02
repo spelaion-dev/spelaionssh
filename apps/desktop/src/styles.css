@@ -613,6 +613,18 @@ button {
 .form .dialog-error {
   margin: 0;
 }
+/* A risk to know before going on, such as Telnet's lack of encryption: amber, with its icon. */
+.dialog-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  margin: 0;
+  padding: var(--space-md) var(--space-lg);
+  border-radius: var(--radius-md);
+  color: var(--warning-fg);
+  background: var(--warning-soft);
+  line-height: var(--leading-prose);
+}
 .dialog-actions {
   display: flex;
   justify-content: flex-end;

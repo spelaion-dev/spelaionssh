@@ -19,6 +19,7 @@ import {
   Settings,
   ShieldAlert,
   SquareTerminal,
+  TriangleAlert,
   X,
 } from "lucide-react";
 
@@ -39,6 +40,7 @@ const ICONS = {
   search: Search,
   session: SquareTerminal,
   settings: Settings,
+  unencrypted: TriangleAlert,
 } as const satisfies Record<string, LucideIcon>;
 
 export type IconName = keyof typeof ICONS;

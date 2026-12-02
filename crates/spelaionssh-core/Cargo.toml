@@ -10,11 +10,13 @@ publish.workspace = true
 [dependencies]
 # `Interaction` is an async trait: the adapter of `prompt` implements it.
 async-trait.workspace = true
+# A Telnet device's character encoding (`terminal.encoding`, ADR-012).
+encoding_rs.workspace = true
 spelaion-transport.workspace = true
 spelaionssh-config.workspace = true
 serde.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["sync", "rt", "macros", "time"] }
+tokio = { workspace = true, features = ["sync", "rt", "macros", "time", "io-util"] }
 vt100.workspace = true
 
 [dev-dependencies]
