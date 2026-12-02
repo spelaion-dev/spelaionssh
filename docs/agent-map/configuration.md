@@ -21,14 +21,22 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   that does not load holds back every server below it (`Invalid`), never skipped: a lost
   `env = "prod"` would make a guarded server look like any other. A folder's SSH-only
   defaults (`Field::ssh_only`) do not reach a Telnet server.
+- `vars.rs` (SSH-82): `${user.<name>}`, `${env:<NAME>}`, `$$`, as SpelaionDB's `vars.rs` reads
+  them. `Config::load` reads only `schema_version` and `[vars]` of `user.toml`, tolerating the
+  rest (SpelaionDB's); `set_user_variables` edits only `[vars]` with `toml_edit`. `resolve`
+  replaces the variables of the inherited server (`texts_mut`) before anything else: the
+  missing `${user.…}` together (`MissingVariables`), then malformed ones and unset `${env:…}`
+  (`Invalid`). Never in `password`. `resolve_with` takes the environment, for tests (edition
+  2024 makes `set_var` unsafe, which the workspace forbids).
 - `save.rs`: `save_personal_server`, which merges the new values into the file's
   `toml_edit` document, so only the changed lines change; `atomic.rs` writes it.
 - `schema/server.schema.json` and `schema/folder.schema.json`, kept equal to the types by a
   test (`SPELAIONSSH_WRITE_SCHEMA=1 cargo test -p spelaionssh-config` rewrites them).
 
 Still to come: SSH-33 (network profiles), SSH-34 and SSH-83
-(secret references), SSH-39 (team folders and trust), SSH-60 (`ssh/agents.toml`), SSH-82
-(variables), SSH-87 (`check`) and SSH-116 (environment types).
+(secret references), SSH-39 (team folders and trust), SSH-60 (`ssh/agents.toml`), SSH-87
+(`check`) and SSH-116 (environment types). A network profile's variables are SSH-33's: it
+adds the profile's text values to what `replace_variables` collects.
 
 ## Contract
 `docs/contracts.md`, "Configuration → core": `load`, `list`, `resolve`. `resolve` refuses in a

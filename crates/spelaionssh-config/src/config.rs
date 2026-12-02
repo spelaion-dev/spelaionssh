@@ -1,11 +1,13 @@
 //! [`Config`]: the layers loaded, what the tree shows, and a connection resolved.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::folder::{self, SERVERS_DIR, TEAM_DIR};
 use crate::inherit::{Field, InheritedServer, inherit};
 use crate::model::{FolderFile, Protocol, ServerFile, parse_folder, parse_server};
 use crate::problem::FileProblem;
+use crate::vars::{self, Piece, UserVariables, load_user_variables};
 use crate::{
     AgentAccess, AuthMethod, ConnectionId, ConnectionKey, FolderRoot, NetworkOptions, ResolveError,
     ResolvedConnection, ResolvedEndpoint, ResolvedHop, ResolvedRoute, SessionOptions,
@@ -23,6 +25,8 @@ pub struct Config {
     folders: Vec<FolderEntry>,
     /// What could not be read that is not a server: a folder, a name that is not text.
     problems: Vec<FileProblem>,
+    /// The `[vars]` of the personal `user.toml`.
+    user: UserVariables,
 }
 
 #[derive(Debug, Clone)]
@@ -117,6 +121,7 @@ impl Config {
             servers: Vec::new(),
             folders: Vec::new(),
             problems: Vec::new(),
+            user: load_user_variables(personal),
         };
         config.load_layer(None, &personal.join(SERVERS_DIR));
         for root in folders {
@@ -221,8 +226,8 @@ impl Config {
             .collect()
     }
 
-    /// Every file that did not load: the broken servers and folder files, and whatever could
-    /// not be read.
+    /// Every file that did not load: the broken servers and folder files, `user.toml`, and
+    /// whatever could not be read.
     pub fn problems(&self) -> Vec<FileProblem> {
         let servers = self.servers.iter().filter_map(|entry| match &entry.state {
             EntryState::Broken(problem) => Some(problem.clone()),
@@ -232,8 +237,13 @@ impl Config {
             FolderState::Broken(problem) => Some(problem.clone()),
             FolderState::Loaded(_) => None,
         });
+        let user = match &self.user {
+            UserVariables::Broken(problem) => Some(problem.clone()),
+            UserVariables::Loaded(_) => None,
+        };
         servers
             .chain(folders)
+            .chain(user)
             .chain(self.problems.iter().cloned())
             .collect()
     }
@@ -312,12 +322,24 @@ impl Config {
     /// before refusing it: it exists; its folder is trusted; it is as it was when trusted;
     /// every per-person variable has a value; it is valid.
     ///
-    /// Today it resolves a personal server with its folders' defaults: team folders are never
-    /// trusted yet (their trust is SSH-39), and a server that needs what is not read yet (a
-    /// variable, a network profile, an environment type, a password reference) is refused as
-    /// [`ResolveError::Invalid`], saying what and in which file, never resolved in part. So is
-    /// one whose own file, or a folder file above it, does not load.
+    /// Today it resolves a personal server with its folders' defaults and its variables
+    /// replaced: team folders are never trusted yet (their trust is SSH-39), and a server that
+    /// needs what is not read yet (a network profile, an environment type, a password
+    /// reference) is refused as [`ResolveError::Invalid`], saying what and in which file, never
+    /// resolved in part. So is one whose own file, or a folder file above it, does not load.
+    ///
+    /// `${env:…}` is read from the app's own environment.
     pub fn resolve(&self, key: &ConnectionKey) -> Result<ResolvedConnection, ResolveError> {
+        self.resolve_with(key, &|name| std::env::var(name).ok())
+    }
+
+    /// [`resolve`](Self::resolve), with `${env:<NAME>}` read from `environment` instead of the
+    /// app's own environment.
+    pub fn resolve_with(
+        &self,
+        key: &ConnectionKey,
+        environment: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<ResolvedConnection, ResolveError> {
         let entry = self
             .entry(key)
             .ok_or_else(|| ResolveError::NotFound { key: key.clone() })?;
@@ -327,30 +349,29 @@ impl Config {
             });
         }
         let inherited = self.inherited(key)?;
-        let invalid = |message: String| ResolveError::Invalid {
+        let invalid = |problems: Vec<String>| ResolveError::Invalid {
             key: key.clone(),
-            message,
+            message: format!("{}: {}", entry.file.display(), problems.join("; ")),
         };
-        let variables = fields_with_variables(inherited.server());
-        if !variables.is_empty() {
-            let named: Vec<String> = variables
-                .iter()
-                .map(|field| format!("`{field}`{}", from(&inherited, field)))
-                .collect();
-            return Err(invalid(format!(
-                "{}: variables cannot be replaced yet, and {} {} one",
-                entry.file.display(),
-                named.join(", "),
-                if variables.len() == 1 {
-                    "has"
-                } else {
-                    "each have"
-                },
-            )));
+        // Every variable first, all the missing ones together, before anything else of the
+        // server is read: no secret reference is given out before the values are complete.
+        let replaced = match replace_variables(&inherited, &self.user, environment) {
+            Ok(server) => server,
+            Err(Unreplaced::Missing(names)) => {
+                return Err(ResolveError::MissingVariables { names });
+            }
+            Err(Unreplaced::Invalid(problems)) => return Err(invalid(problems)),
+        };
+        resolve_server(key, &inherited.with_server(replaced)).map_err(invalid)
+    }
+
+    /// The person's values for `${user.<name>}`, from the `[vars]` of `user.toml`: `None` when
+    /// that file does not load (its problem is in [`problems`](Self::problems)).
+    pub fn user_variables(&self) -> Option<&BTreeMap<String, String>> {
+        match &self.user {
+            UserVariables::Loaded(vars) => Some(vars),
+            UserVariables::Broken(_) => None,
         }
-        resolve_server(key, &inherited).map_err(|problems| {
-            invalid(format!("{}: {}", entry.file.display(), problems.join("; ")))
-        })
     }
 }
 
@@ -399,40 +420,142 @@ impl Problems<'_> {
     }
 }
 
-/// The fields a connection uses that hold a `$`: a variable (`${user.name}`, `${env:X}`) or
-/// its escape (`$$`), which SSH-82 replaces. Until then such a server is not resolved: a
-/// variable is never sent as it is written.
-fn fields_with_variables(server: &ServerFile) -> Vec<Field> {
-    let terminal = server.terminal.as_ref();
-    let session = server.session.as_ref();
-    let mut texts: Vec<(Field, Option<&String>)> = vec![
-        (Field::Host, Some(&server.host)),
-        (Field::Name, server.name.as_ref()),
-        (Field::Env, server.env.as_ref()),
-        (Field::User, server.user.as_ref()),
-        (Field::IdentityFile, server.identity_file.as_ref()),
-        (Field::Tunnel, server.tunnel.as_ref()),
-        (
-            Field::TerminalType,
-            terminal.and_then(|t| t.term_type.as_ref()),
-        ),
-        (
-            Field::TerminalEncoding,
-            terminal.and_then(|t| t.encoding.as_ref()),
-        ),
-        (
-            Field::SessionCommand,
-            session.and_then(|s| s.command.as_ref()),
-        ),
-    ];
-    for (name, value) in session.and_then(|s| s.env.as_ref()).into_iter().flatten() {
-        texts.push((Field::SessionEnv(name.clone()), Some(value)));
+/// The text values of a server that a connection uses, where variables are replaced. Not
+/// `password`: a secret reference is read as written (as SpelaionDB does), so a variable can
+/// never choose what it names, nor a program to run. Not `description` nor `tags` either:
+/// they are for people, and shown as written.
+fn texts_mut(server: &mut ServerFile) -> Vec<(Field, &mut String)> {
+    let ServerFile {
+        name,
+        host,
+        env,
+        user,
+        identity_file,
+        tunnel,
+        terminal,
+        session,
+        ..
+    } = server;
+    let mut texts = vec![(Field::Host, host)];
+    for (field, text) in [
+        (Field::Name, name),
+        (Field::Env, env),
+        (Field::User, user),
+        (Field::IdentityFile, identity_file),
+        (Field::Tunnel, tunnel),
+    ] {
+        texts.extend(text.as_mut().map(|text| (field, text)));
+    }
+    if let Some(terminal) = terminal {
+        texts.extend(
+            terminal
+                .term_type
+                .as_mut()
+                .map(|text| (Field::TerminalType, text)),
+        );
+        texts.extend(
+            terminal
+                .encoding
+                .as_mut()
+                .map(|text| (Field::TerminalEncoding, text)),
+        );
+    }
+    if let Some(session) = session {
+        texts.extend(
+            session
+                .command
+                .as_mut()
+                .map(|text| (Field::SessionCommand, text)),
+        );
+        for (name, value) in session.env.iter_mut().flatten() {
+            texts.push((Field::SessionEnv(name.clone()), value));
+        }
     }
     texts
-        .into_iter()
-        .filter(|(_, text)| text.is_some_and(|text| text.contains('$')))
-        .map(|(field, _)| field)
-        .collect()
+}
+
+/// Why a server's variables were not replaced.
+enum Unreplaced {
+    /// `${user.…}` names with no value, in the order the fields name them: `user.<name>`.
+    Missing(Vec<String>),
+    /// A malformed variable, an environment variable that is not set, or a `user.toml` that
+    /// does not load.
+    Invalid(Vec<String>),
+}
+
+/// The inherited server with every variable of [`texts_mut`] replaced, once: a value is never
+/// read again as a variable. The missing `${user.…}` come first and together; only when there
+/// are none are the other problems given.
+fn replace_variables(
+    inherited: &InheritedServer,
+    user: &UserVariables,
+    environment: &dyn Fn(&str) -> Option<String>,
+) -> Result<ServerFile, Unreplaced> {
+    let mut server = inherited.server().clone();
+    let mut texts = texts_mut(&mut server);
+    let mut missing: Vec<String> = Vec::new();
+    let mut problems = Vec::new();
+    let mut replaced: Vec<Option<String>> = Vec::with_capacity(texts.len());
+    for (field, text) in &texts {
+        let from = from(inherited, field);
+        let pieces = match vars::parse(text) {
+            Ok(pieces) => pieces,
+            Err(error) => {
+                problems.push(format!("`{field}`: {error}{from}"));
+                replaced.push(None);
+                continue;
+            }
+        };
+        let mut out = String::with_capacity(text.len());
+        let mut complete = true;
+        for piece in pieces {
+            match piece {
+                Piece::Text(text) => out.push_str(text),
+                Piece::User(name) => match user {
+                    UserVariables::Loaded(vars) => match vars.get(name) {
+                        Some(value) => out.push_str(value),
+                        None => {
+                            complete = false;
+                            let name = format!("user.{name}");
+                            if !missing.contains(&name) {
+                                missing.push(name);
+                            }
+                        }
+                    },
+                    UserVariables::Broken(problem) => {
+                        complete = false;
+                        problems.push(format!(
+                            "`{field}` names `${{user.{name}}}`{from}, and {problem}"
+                        ));
+                    }
+                },
+                Piece::Env(name) => match environment(name).filter(|value| !value.is_empty()) {
+                    Some(value) => out.push_str(&value),
+                    None => {
+                        complete = false;
+                        problems.push(format!(
+                            "`{field}` names `${{env:{name}}}`{from}, and the app's environment \
+                             has no {name}"
+                        ));
+                    }
+                },
+            }
+        }
+        replaced.push(complete.then_some(out));
+    }
+    if !missing.is_empty() {
+        return Err(Unreplaced::Missing(missing));
+    }
+    if !problems.is_empty() {
+        return Err(Unreplaced::Invalid(problems));
+    }
+    for ((_, text), value) in texts.iter_mut().zip(replaced) {
+        if let Some(value) = value {
+            **text = value;
+        }
+    }
+    drop(texts);
+    Ok(server)
 }
 
 /// A personal server with its folders' defaults applied, or every reason it is not valid.

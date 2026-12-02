@@ -244,7 +244,18 @@ not used until you accept it. A repository cannot write this file.
 | `${env:<NAME>}` | An environment variable of the app |
 | `$$` | A `$` |
 
-In any text value of a server, a folder file or a network profile.
+In any text value of a server, a folder file or a network profile that the connection uses:
+`host`, `name`, `env`, `user`, `identity_file`, `tunnel`, `[terminal]`, `[session] command` and
+the values of `[session] env`. Not in `password`: a secret reference is read as written, so a
+variable never chooses what it names. `description` and `tags` are shown as written.
+
+- A name is letters, digits, `_`, `-` and `.`. Anything else after `${`, or a `${` without its
+  `}`, is an error in that field.
+- Before anything else of a server is used, every `${user.…}` it needs is looked up, and the
+  missing ones are asked for together; the app writes your answers in `user.toml`, changing
+  only those lines. An empty value counts as missing.
+- An `${env:…}` that is not set, or empty, is an error: it is not yours to answer here.
+- A value is replaced once: a value that holds `${…}` is used as it is, never read again.
 
 ## Secret references
 

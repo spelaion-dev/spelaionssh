@@ -335,18 +335,8 @@ fn resolve_refuses_in_its_order() {
 #[test]
 fn what_is_not_read_yet_is_refused_never_used_in_part() {
     let dir = tempfile::tempdir().unwrap();
+    // Variables are `tests/variables.rs`'.
     let cases = [
-        (
-            "variable",
-            "host = \"h\"\nuser = \"${user.name}\"\n",
-            "`user`",
-        ),
-        ("escape", "host = \"h$$\"\nuser = \"u\"\n", "`host`"),
-        (
-            "session-variable",
-            "host = \"h\"\nuser = \"u\"\n[session]\nenv = { K = \"${env:HOME}\" }\n",
-            "`session.env.K`",
-        ),
         (
             "tunnel",
             "host = \"h\"\nuser = \"u\"\ntunnel = \"bastion-eu\"\n",
