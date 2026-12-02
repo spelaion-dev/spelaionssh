@@ -329,10 +329,14 @@ Connecting through hops, transfers and listing a remote folder follow the same r
 
 The icon is SpelaionSSH's mark from the brand repository (`logos/spelaionssh-light.svg`): the σ
 of σπήλαιον with its bar cut into the teeth of a key, and the caver's lamp inside its ring, on
-the limestone tile. Its single source is `apps/desktop/src-tauri/icons/icon.svg`, a copy of that
-file; change the brand's first, copy it, and run `npm run icons`, which generates every size with
-`tauri icon`. The brand has no drawings for 16px and 24px yet, where the scaled-down mark blurs;
-when it has them (SSH-27), `icon.ico` carries those two sizes, as SpelaionDB's does.
+the limestone tile. Its sources are copies of the brand's files in `apps/desktop/src-tauri/icons`:
+`icon.svg` (`logos/spelaionssh-light.svg`) for every size, and `icon-16.svg` and `icon-24.svg`
+(`logos/spelaionssh-16.svg` and `-24.svg`), the mark drawn again on the pixel grid for the two
+sizes where the scaled-down one blurs. Change the brand's first, copy it, and run
+`npm run icons`: it generates every size from `icon.svg` with `tauri icon`, then puts the two
+small drawings into `icon.ico` in place of the scaled-down images, as SpelaionDB's does. `icon.ico`
+is also the Windows installer's and uninstaller's icon (`bundle.windows.nsis` in
+`tauri.conf.json`). Look at the result at 100%, 125%, 150% and 200% before committing it.
 
 ## Verification
 
