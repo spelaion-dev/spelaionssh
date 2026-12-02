@@ -30,6 +30,37 @@ tools with SSH-63, the threat model with SSH-65.
   is the server account's own permissions; a list of allowed commands is a convenience and
   is described as one.
 
+## What phase 0 found (ADR-011's evidence)
+- **It works headless through two hops.** `rmcp` 3.12 over stdio, an agent key, a real
+  client (Codex CLI 0.146, MCP 2025-06-18). First call 283 ms (189 ms connecting, 94 ms
+  running the command), a call on the kept connection 48 to 51 ms, on one machine with no
+  network. MCP itself adds under 1 ms a call: the cost is SSH's (SSH-110's 45 ms first
+  output). Keep connections; do not open one per call.
+- **A refusal is a tool result marked as an error** (`CallToolResult::error`), not a
+  protocol error: the client shows a failed call and its model reads the message, which says
+  what to do in the app. Keep protocol errors for malformed calls.
+- **Clients offer elicitation; do not use it.** Codex declares the capability, so the server
+  could ask the person through the agent's client. Accepting a host key or typing a
+  passphrase there is not the person checking it in the app, and that client may run with
+  every approval off. Using it would need its own decision.
+- **Ask the agent before any network.** "Key not in the agent" and "agent not running" are
+  refused in 1 to 4 ms. An unknown host key is only seen when its hop is reached: at hop 3,
+  after 180 ms of connecting hops 1 and 2.
+- **Headless clients cancel MCP calls they cannot get approved.** `codex exec` answered
+  "user cancelled MCP tool call" to every call until the server was configured with
+  `default_tools_approval_mode = "approve"`. The guide must say, per client, how to allow
+  the tools, and that this is the person's choice.
+- **What `rmcp` gives:** `#[tool_router]` and `#[tool_handler(name, version, instructions)]`
+  with no field in the server struct; arguments as `Parameters<T>` with `schemars` 1; the
+  client's name, version, protocol and capabilities through a `Peer<RoleServer>` argument
+  (for the audit). Nothing may print to standard output: it is the MCP stream.
+- **An OS error inside a refusal comes in the system's language** ("El sistema no puede
+  encontrar el archivo especificado. (os error 2)" for a missing agent pipe). Say what failed
+  in our own words first, as the spike's messages do.
+- **A kept connection is closed only when idle and unused**: the spike's actor counts who
+  holds it, so an idle timer never cuts a running command. A connection found closed is
+  replaced on the next call, and the command that ran on it is never run again.
+
 ## Tests
 A test client over stdio: listing shows only what was granted; each capability refused on its
 own; each limit reached; a refused call in the audit. Every claim of the threat model names

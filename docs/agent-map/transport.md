@@ -44,6 +44,13 @@ what was changed.
   being fast, and do not paper over it.
 - A key with a passphrase loaded without one fails as `KeyIsEncrypted`, with a wrong one as
   `SshKey(Crypto)`: that is how to know to ask, and to ask again.
+- **Do not rely on `russh`'s `known_hosts` helpers** (read in 0.65.4 for ADR-011's
+  experiment, which used them). `check_known_hosts_path` does not count comment lines in the
+  line it reports with `KeyChanged`, so "the file and line of the old key" can be wrong; it
+  ignores `@revoked` and `@cert-authority` lines (a revoked key looks unknown, not refused);
+  it splits fields on single spaces. `learn_known_hosts_path` begins a new file with an empty
+  line. The transport needs its own parser (SpelaionDB's, if what SSH-107 brings has one),
+  with a test for each of these.
 
 ## Tests
 Against the containers of `testing/docker` (its README has the servers, ports, users and
