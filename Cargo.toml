@@ -24,6 +24,8 @@ serde = { version = "1", features = ["derive"] }
 tempfile = "3"
 thiserror = "2"
 tokio = "1"
+# The core's copy of each session's screen (ADR-020).
+vt100 = "0.16"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

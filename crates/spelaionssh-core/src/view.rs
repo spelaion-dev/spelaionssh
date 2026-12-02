@@ -2,8 +2,8 @@
 //!
 //! A session's output is one stream of bytes, counted from 0 since the session opened. The
 //! core keeps the most recent part of it. A view that attaches is sent that part first, then
-//! the live stream, always in order and with no byte twice: every [`OutputBatch`] says where
-//! in the stream it starts. A view acknowledges how far it has drawn; while the slowest
+//! the core's copy of the screen drawn on top (ADR-020), then the live stream, always in
+//! order and with no byte twice: every [`OutputBatch`] says where in the stream it starts. A view acknowledges how far it has drawn; while the slowest
 //! attached view is [`HIGH_WATER_BYTES`] or more behind, the session reads nothing more from
 //! the network, so a flood slows the server instead of growing the app.
 //!
@@ -54,6 +54,12 @@ pub struct ViewGone;
 pub trait ViewSink: Send + Sync {
     /// The next bytes for this view, in order.
     fn output(&self, batch: OutputBatch) -> Result<(), ViewGone>;
+    /// The core's copy of the session's screen, sent once on attaching, after the batches
+    /// that replay the recent output and before the live stream (ADR-020). Raw bytes to
+    /// write to the terminal like a batch, drawn on top of what the replay left. They are
+    /// not part of the stream and have no offset: the live stream goes on from where the
+    /// last batch before them ended.
+    fn screen(&self, drawing: Vec<u8>) -> Result<(), ViewGone>;
     /// The session's state changed. Also sent once on attaching, before any output.
     fn state(&self, state: &SessionState) -> Result<(), ViewGone>;
 }

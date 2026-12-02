@@ -249,8 +249,9 @@ Rules:
   wherever it starts (for the view's history), then the core's copy of the screen drawn on
   top: attributes reset, the normal screen, the alternate one if a program is on it, the
   cursor and the input modes. It is not part of the stream; the live stream starts at the
-  offset at which the copy was taken. A view that attaches late must not assume a clean
-  screen before it.
+  offset at which the copy was taken. The replay arrives as `OutputBatch`es and the copy
+  through `ViewSink::screen`, raw bytes with no offset, once, between the two. A view that
+  attaches late must not assume a clean screen before it.
 - **The core's copy of the screen** (ADR-020): each session feeds its output to a terminal
   parser of its own, at the session's size, resized with it and never apart. It is read to
   rebuild views and changes nothing in the stream.

@@ -103,6 +103,8 @@ and the Telnet server logs in.
   does not resolve from bastion1 (a route that skips a hop fails).
 - Both targets run an echo service on their own `127.0.0.1:7777`, which only a forward from
   the target reaches.
+- Every server has `vim` and `htop`, the full-screen programs the core's copy of the screen
+  is tested with.
 - SSH user: `spelaion`, on every server. Password `spelaion-test`: the targets accept it, the
   bastions do not. The Telnet login is the same user and password.
 - OpenSSH's per-source penalties are off on every SSH server (`PerSourcePenalties no`, in

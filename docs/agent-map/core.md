@@ -6,12 +6,12 @@ ADR-009, ADR-010). It does not depend on Tauri; the desktop app and the MCP serv
 ## State
 The session manager is there (SSH-17): `Core` (`src/core.rs`), a directory of sessions behind
 a lock never held across an `.await`; each session an actor (`src/actor.rs`) with an SSH
-shell and a PTY on a connection of its own; its recent output (`src/output.rs`) and its
-attached views (`src/views.rs`). Around it the contract: `session` (identity and lifecycle),
+shell and a PTY on a connection of its own; its recent output (`src/output.rs`), its copy
+of the screen (`src/screen.rs`, SSH-143) and its attached views (`src/views.rs`). Around it the contract: `session` (identity and lifecycle),
 `view` (output and backpressure), `event`, and `route` (a resolved connection as the
 transport takes it). Telnet arrives with SSH-25, reconnecting with SSH-37, input groups with
-SSH-42, the screen copy of ADR-020 with SSH-143, the file client with SSH-51 and the transfer
-queue with SSH-52, forwards with SSH-67.
+SSH-42, the file client with SSH-51 and the transfer queue with SSH-52, forwards with
+SSH-67.
 
 Not there yet, and refused or skipped rather than half done: a password read from the
 keychain, 1Password or a command (the session fails saying so; the configuration does not
@@ -126,12 +126,34 @@ error message holds one: each of those places has a test that says so.
 - Held back, the actor does not poll the channel at all; an acknowledgement wakes it and the
   next turn reads again.
 - What a view gets before its live stream is built in one place (`views.rs`, `Rebuild`):
-  today the replay of the recent output. The screen copy of ADR-020 goes there, without
-  changing `attach` or where the live stream starts.
+  the replay of the recent output, then the copy of the screen (`ViewSink::screen`), which
+  has no offset.
 - ADR-020's speaking view is kept in `Views` (`may_speak`).
 - A channel that closes with no exit status waits up to a second for its connection to say
   it went down, to tell `Lost` from `Ended`. `kill -9 $PPID` in the test shell is how a lost
   connection is made against the container.
+
+## The copy of the screen (`src/screen.rs`)
+- It is the `vt100` crate (0.16). It keeps the normal screen and the alternate one but writes
+  out only the one in use; the normal screen behind a full-screen program is written from a
+  clone of the screen switched back to it with `ESC[?47l` (which leaves the cursor alone), and
+  then `ESC[?1049h` and the alternate one are drawn on top. `alacritty_terminal` keeps both
+  screens too, but has no writer: its grid would have to be turned into escape sequences by
+  hand.
+- The output may stop in the middle of an escape sequence or a UTF-8 character when a view
+  attaches. The copy then cannot hold its effect yet, and the view's terminal must be left
+  in the same place: a small scanner (`Unfinished`) knows where that sequence started, and
+  its start is sent after the drawing, from the recent output; the live stream finishes it.
+  The drawing starts with CAN, which ends any sequence the replay stopped inside of.
+- What `vt100` does not keep, and a rebuilt view therefore lacks until the program sets it
+  again: the scroll region (DECSTBM), tab stops, the character set (`ESC ( 0`, line drawing
+  in a non-UTF-8 locale: letters instead of lines), the title, and the attributes saved with
+  the cursor. On a resize `vt100` cuts lines where xterm.js reflows them.
+- Its cost, measured with `spikes/terminal`'s 100 MB flood (the ignored test
+  `the_copy_keeps_up_with_a_100_mb_flood`, release build, Ryzen 9 5900X): 97 MB/s plain and
+  82 MB/s with colors, about three times what the window draws (29 MB/s); at most 1.1 ms for
+  a 32 KiB chunk, which is how long a command waits behind it. Drawing the copy takes under
+  0.1 ms and about 3 KB.
 
 ## Tests
 `tests/sessions.rs` runs against `testing/docker`'s target. A test's view in memory must take
@@ -143,3 +165,13 @@ The views are a trait: tests implement `ViewSink` in memory. Against the contain
 `testing/docker`: a shell, a resize, a second view that gets the buffer first, every
 transition of the lifecycle, a flood with a slow view, a group of 50 sessions with the order
 checked in each.
+
+A rebuilt view is checked by drawing what it got on a `vt100` of its own and comparing it,
+cell by cell, with one that watched from the start, at the same offset of the stream: both
+got the same live bytes, so any offset after the rebuilt view's `live_from` works and nothing
+has to wait for the program to be quiet. A shell and vim fit in the buffer and come out
+right from the replay alone; only htop after more than the buffer needs the copy, and its
+test checks that the replay alone gets it wrong. htop left alone writes about 10 KB a second:
+the test makes it redraw with Ctrl-L, one at a time (each waits for the screen clear its
+redraw starts with), or the keys pile up in front of the `q` that ends it. Typing to a
+program that is quitting reaches the program: wait for `ESC[?1049l` first.

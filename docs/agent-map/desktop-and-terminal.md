@@ -132,6 +132,10 @@ the smoke test with SSH-26.
   all and decides nothing; the core keeps only the speaking view's input and nothing a view
   sends while it draws a rebuilt screen (ADR-020, SSH-144). So the page calls `focus` when a
   terminal takes the focus.
+- **A view that attaches gets its rebuilt screen in two parts** (ADR-020): the batches that
+  replay the recent output, then `ViewSink::screen`, the core's copy drawn on top, raw bytes
+  with no offset. The page writes both to the terminal in that order, and acknowledges the
+  batches as always.
 - A window that loses focus sends `ESC[O` when the program asked for focus reports (vim
   does): with several windows on one session, only the owner's counts.
 - The terminals in the experiment had a fixed size (120x40): moving to a window of another

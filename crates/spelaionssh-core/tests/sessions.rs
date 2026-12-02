@@ -7,6 +7,8 @@
 //! testing/docker's key, and a `known_hosts` with the target's host key under the address the
 //! test reaches it by. Views are in memory: each records what it was sent, checks that every
 //! batch starts where the one before ended, and acknowledges what it got unless told not to.
+//! A view's screen is what it got drawn on a `vt100` terminal of the session's size, to
+//! compare a view rebuilt on attaching with one that watched from the start.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -168,6 +170,7 @@ fn key(id: &str) -> ConnectionKey {
 enum Seen {
     State(SessionState),
     Output(OutputBatch),
+    Screen(Vec<u8>),
 }
 
 struct Memory {
@@ -184,6 +187,10 @@ impl ViewSink for Memory {
             .send(Seen::State(state.clone()))
             .map_err(|_| ViewGone)
     }
+
+    fn screen(&self, drawing: Vec<u8>) -> Result<(), ViewGone> {
+        self.seen.send(Seen::Screen(drawing)).map_err(|_| ViewGone)
+    }
 }
 
 /// A view attached to a session, and everything it was sent.
@@ -196,6 +203,9 @@ struct View {
     /// The offset of the first byte it got.
     start: Option<u64>,
     bytes: Vec<u8>,
+    /// The core's copy of the screen it got on attaching, and how many of `bytes` came
+    /// before it.
+    drawing: Option<(usize, Vec<u8>)>,
     /// Whether it acknowledges each batch as it gets it.
     acknowledging: bool,
 }
@@ -213,8 +223,54 @@ impl View {
             log: Vec::new(),
             start: None,
             bytes: Vec::new(),
+            drawing: None,
             acknowledging,
         }
+    }
+
+    /// Where its live stream started: right after the batches before the copy of the screen.
+    fn live_from(&self) -> u64 {
+        let (before, _) = self
+            .drawing
+            .as_ref()
+            .expect("it got the copy of the screen");
+        self.start.unwrap_or(0) + *before as u64
+    }
+
+    /// Its screen, as a terminal of `size` shows it after drawing what it got up to `offset`
+    /// of the stream (the copy of the screen in its place).
+    fn screen_at(&self, offset: u64, size: TerminalSize) -> vt100::Parser {
+        self.drawn_up_to(offset, size, true)
+    }
+
+    /// The same without the copy: what the replay of the recent output alone would show.
+    fn replay_only_at(&self, offset: u64, size: TerminalSize) -> vt100::Parser {
+        self.drawn_up_to(offset, size, false)
+    }
+
+    fn drawn_up_to(&self, offset: u64, size: TerminalSize, with_copy: bool) -> vt100::Parser {
+        let upto = usize::try_from(offset - self.start.unwrap_or(0)).expect("an offset");
+        assert!(
+            upto <= self.bytes.len(),
+            "the view has not got to {offset} yet"
+        );
+        let (before, drawing) = self
+            .drawing
+            .as_ref()
+            .expect("it got the copy of the screen");
+        assert!(upto >= *before, "{offset} is before its live stream");
+        let mut terminal = vt100::Parser::new(size.rows, size.cols, 0);
+        terminal.process(&self.bytes[..*before]);
+        if with_copy {
+            terminal.process(drawing);
+        }
+        terminal.process(&self.bytes[*before..upto]);
+        terminal
+    }
+
+    async fn until_offset(&mut self, offset: u64) {
+        self.until(&format!("offset {offset}"), |view| view.end() >= offset)
+            .await;
     }
 
     fn end(&self) -> u64 {
@@ -230,12 +286,16 @@ impl View {
             .iter()
             .filter_map(|seen| match seen {
                 Seen::State(state) => Some(state.clone()),
-                Seen::Output(_) => None,
+                Seen::Output(_) | Seen::Screen(_) => None,
             })
             .collect()
     }
 
     fn take(&mut self, seen: Seen) {
+        if let Seen::Screen(drawing) = &seen {
+            assert!(self.drawing.is_none(), "the copy of the screen comes once");
+            self.drawing = Some((self.bytes.len(), drawing.clone()));
+        }
         if let Seen::Output(batch) = &seen {
             assert!(batch.bytes.len() <= BATCH_MAX_BYTES, "a batch too large");
             match self.start {
@@ -548,6 +608,265 @@ async fn a_view_that_does_not_acknowledge_holds_a_flood_back_and_no_view_holds_n
     );
     assert_eq!(late.log[0], Seen::State(SessionState::Connected));
     assert!(late.bytes.len() as u64 >= RECENT_OUTPUT_DEFAULT_BYTES as u64 - BATCH_MAX_BYTES as u64);
+    core.close(session);
+}
+
+/// The screens of a view rebuilt on attaching and of one that watched from the start, at the
+/// same point of the stream: the same text and attributes in every cell, the same cursor,
+/// the same screen in use and the same input modes.
+fn assert_same_screen(rebuilt: &vt100::Screen, watched: &vt100::Screen, when: &str) {
+    assert_eq!(
+        rebuilt.alternate_screen(),
+        watched.alternate_screen(),
+        "{when}: the screen in use"
+    );
+    let (rows, cols) = watched.size();
+    for row in 0..rows {
+        for col in 0..cols {
+            assert_eq!(
+                rebuilt.cell(row, col),
+                watched.cell(row, col),
+                "{when}: row {}, column {}\nrebuilt:\n{}\nwatched:\n{}",
+                row + 1,
+                col + 1,
+                rebuilt.contents(),
+                watched.contents()
+            );
+        }
+    }
+    assert_eq!(
+        rebuilt.cursor_position(),
+        watched.cursor_position(),
+        "{when}: the cursor"
+    );
+    assert_eq!(
+        rebuilt.hide_cursor(),
+        watched.hide_cursor(),
+        "{when}: the cursor shown"
+    );
+    assert_eq!(
+        rebuilt.input_mode_formatted(),
+        watched.input_mode_formatted(),
+        "{when}: the input modes"
+    );
+}
+
+/// Waits until both views have got the stream up to the same point, and returns it.
+async fn same_point(one: &mut View, other: &mut View) -> u64 {
+    one.drain();
+    other.drain();
+    let point = one.end().max(other.end());
+    one.until_offset(point).await;
+    other.until_offset(point).await;
+    point
+}
+
+/// Attaches a view and waits for its rebuilt screen; returns it with where its live stream
+/// starts, once `watcher` has got that far.
+async fn attach_rebuilt(core: &Core, session: SessionId, watcher: &mut View) -> (View, u64) {
+    let mut rebuilt = View::attach(core, session, true);
+    rebuilt
+        .until("the copy of the screen", |view| view.drawing.is_some())
+        .await;
+    let live_from = rebuilt.live_from();
+    watcher.until_offset(live_from).await;
+    (rebuilt, live_from)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_view_attached_to_a_shell_is_rebuilt_as_one_that_watched_from_the_start() {
+    let Some(servers) = servers() else { return };
+    let fixture = fixture(&servers);
+    let core = &fixture.core;
+    let session = core
+        .open(&key("target"), SIZE, Arc::new(NonInteractive))
+        .await
+        .expect("the target resolves");
+    let mut watcher = View::attach(core, session, true);
+    watcher.until_connected().await;
+    command_bar(
+        core,
+        session,
+        "printf '\\033[1;31mred\\033[0m \\033[4;32munderlined\\033[0m \\033[7minverse\\033[0m\\n'; \
+         ls -la /etc | head -n 30; echo shell-$((2+2))",
+    );
+    watcher.until_text("shell-4").await;
+    let (mut rebuilt, live_from) = attach_rebuilt(core, session, &mut watcher).await;
+    assert_same_screen(
+        rebuilt.screen_at(live_from, SIZE).screen(),
+        watcher.screen_at(live_from, SIZE).screen(),
+        "on attaching",
+    );
+
+    // The live stream goes on drawing both the same.
+    command_bar(
+        core,
+        session,
+        "printf '\\033[1mbold\\033[0m\\n'; echo then-$((3+3))",
+    );
+    watcher.until_text("then-6").await;
+    rebuilt.until_text("then-6").await;
+    let point = same_point(&mut watcher, &mut rebuilt).await;
+    assert_same_screen(
+        rebuilt.screen_at(point, SIZE).screen(),
+        watcher.screen_at(point, SIZE).screen(),
+        "afterwards",
+    );
+    core.close(session);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_view_attached_to_vim_is_rebuilt_and_the_shell_is_back_when_vim_quits() {
+    let Some(servers) = servers() else { return };
+    let fixture = fixture(&servers);
+    let core = &fixture.core;
+    let session = core
+        .open(&key("target"), SIZE, Arc::new(NonInteractive))
+        .await
+        .expect("the target resolves");
+    let mut watcher = View::attach(core, session, true);
+    watcher.until_connected().await;
+    command_bar(
+        core,
+        session,
+        "echo before-$((1+1)); for n in $(seq 1 40); do echo \"line $n of the file\"; done \
+         > /tmp/rebuild.txt; vim -u NONE -i NONE -N /tmp/rebuild.txt",
+    );
+    watcher.until_text("before-2").await;
+    watcher.until_text("rebuild.txt\"").await;
+    let (mut rebuilt, live_from) = attach_rebuilt(core, session, &mut watcher).await;
+    let on_attaching = rebuilt.screen_at(live_from, SIZE);
+    assert!(on_attaching.screen().alternate_screen(), "vim is on");
+    assert_same_screen(
+        on_attaching.screen(),
+        watcher.screen_at(live_from, SIZE).screen(),
+        "vim, on attaching",
+    );
+
+    // Typed into vim: both draw it the same.
+    core.write(
+        session,
+        b"ggOtyped into vim\x1b".to_vec(),
+        InputOrigin::CommandBar,
+    );
+    watcher.until_text("typed into vim").await;
+    rebuilt.until_text("typed into vim").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let point = same_point(&mut watcher, &mut rebuilt).await;
+    assert_same_screen(
+        rebuilt.screen_at(point, SIZE).screen(),
+        watcher.screen_at(point, SIZE).screen(),
+        "vim, after typing",
+    );
+
+    // vim quits: the shell's screen is behind it on the rebuilt view too.
+    core.write(session, b":q!\r".to_vec(), InputOrigin::CommandBar);
+    // Only once it has left the alternate screen: what is typed before goes to vim.
+    watcher.until_text("\x1b[?1049l").await;
+    command_bar(core, session, "echo after-$((2+1))");
+    watcher.until_text("after-3").await;
+    rebuilt.until_text("after-3").await;
+    let point = same_point(&mut watcher, &mut rebuilt).await;
+    let back = rebuilt.screen_at(point, SIZE);
+    assert!(!back.screen().alternate_screen());
+    assert!(
+        back.screen().contents().contains("before-2"),
+        "{}",
+        back.screen().contents()
+    );
+    assert_same_screen(
+        back.screen(),
+        watcher.screen_at(point, SIZE).screen(),
+        "after vim quit",
+    );
+    core.close(session);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_view_attached_to_htop_after_more_than_the_buffer_is_rebuilt_and_the_shell_is_back() {
+    let Some(servers) = servers() else { return };
+    let fixture = fixture(&servers);
+    let core = &fixture.core;
+    // A larger screen: each of htop's redraws is larger, and the buffer fills sooner.
+    let size = TerminalSize {
+        cols: 160,
+        rows: 48,
+    };
+    let session = core
+        .open(&key("target"), size, Arc::new(NonInteractive))
+        .await
+        .expect("the target resolves");
+    let mut watcher = View::attach(core, session, true);
+    watcher.until_connected().await;
+    command_bar(core, session, "echo before-$((1+1))");
+    watcher.until_text("before-2").await;
+    let htop_from = watcher.end();
+    command_bar(core, session, "htop");
+    watcher.until_text("F10").await;
+
+    // More of htop's output than the buffer holds: Ctrl-L makes it redraw the whole screen
+    // (left to itself it writes about 10 KB a second).
+    let enough = htop_from + RECENT_OUTPUT_DEFAULT_BYTES as u64 + 64 * 1024;
+    let redrawn = tokio::time::timeout(Duration::from_secs(120), async {
+        while watcher.end() < enough {
+            // One at a time: each waits for the screen clear its redraw starts with, or the
+            // keys pile up in front of the `q` that ends it.
+            let from = watcher.bytes.len();
+            core.write(session, vec![0x0c], InputOrigin::CommandBar);
+            watcher
+                .until("htop to redraw", |view| {
+                    contains(&view.bytes[from..], "\x1b[H\x1b[2J")
+                })
+                .await;
+        }
+    })
+    .await;
+    assert!(
+        redrawn.is_ok(),
+        "htop wrote {} bytes in two minutes",
+        watcher.end() - htop_from
+    );
+
+    let (mut rebuilt, live_from) = attach_rebuilt(core, session, &mut watcher).await;
+    assert!(
+        rebuilt.start.expect("it got the replay") > htop_from,
+        "the buffer no longer holds htop's start"
+    );
+    // What experiment 3 found: the replay alone leaves the view on the wrong screen.
+    assert!(
+        !rebuilt
+            .replay_only_at(live_from, size)
+            .screen()
+            .alternate_screen()
+    );
+    let on_attaching = rebuilt.screen_at(live_from, size);
+    assert!(on_attaching.screen().alternate_screen(), "htop is on");
+    assert_same_screen(
+        on_attaching.screen(),
+        watcher.screen_at(live_from, size).screen(),
+        "htop, on attaching",
+    );
+
+    // htop quits: the shell's screen is behind it on the rebuilt view too.
+    core.write(session, b"q".to_vec(), InputOrigin::CommandBar);
+    // Only once it has left the alternate screen: what is typed before goes to htop.
+    watcher.until_text("\x1b[?1049l").await;
+    command_bar(core, session, "echo after-$((2+1))");
+    watcher.until_text("after-3").await;
+    rebuilt.until_text("after-3").await;
+    let point = same_point(&mut watcher, &mut rebuilt).await;
+    let back = rebuilt.screen_at(point, size);
+    assert!(!back.screen().alternate_screen());
+    assert!(
+        back.screen().contents().contains("before-2"),
+        "{}",
+        back.screen().contents()
+    );
+    assert_same_screen(
+        back.screen(),
+        watcher.screen_at(point, size).screen(),
+        "after htop quit",
+    );
     core.close(session);
 }
 
