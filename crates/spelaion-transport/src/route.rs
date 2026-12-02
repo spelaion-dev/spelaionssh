@@ -17,9 +17,10 @@ use tokio::task::JoinHandle;
 use crate::Secret;
 use crate::auth::authenticate;
 use crate::hostkeys::{self, HostKeyTypes, KnownHosts};
+use crate::log::Log;
 use crate::{
-    Algorithms, ConnectionState, HopSpec, HostInfo, Interaction, KnockSequence, ProxySpec,
-    RouteSpec, RouteStage, SecretRequest, Target, TransportError,
+    Algorithms, ConnectionState, HopSpec, HostInfo, Interaction, KnockSequence, LogEvent,
+    ProxySpec, RouteSpec, RouteStage, SecretRequest, Target, TransportError, Via,
 };
 
 /// How many questions a hop's handshake is waiting on a person to answer. The hop's connect
@@ -309,6 +310,7 @@ pub(crate) struct HopHandler {
     lifecycle: Lifecycle,
     /// What the last key exchange agreed on (a rekey updates it).
     algorithms: Arc<Mutex<Option<Algorithms>>>,
+    log: Log,
 }
 
 impl client::Handler for HopHandler {
@@ -318,15 +320,23 @@ impl client::Handler for HopHandler {
         &mut self,
         _shared_secret: Option<&[u8]>,
         names: &russh::Names,
-        _session: &mut client::Session,
+        session: &mut client::Session,
     ) -> Result<(), Self::Error> {
         let mac = names.client_mac.as_ref();
-        *self.algorithms.lock().expect("lock poisoned") = Some(Algorithms {
+        let algorithms = Algorithms {
             kex: names.kex.as_ref().to_string(),
             host_key: names.key.to_string(),
             cipher: names.cipher.as_ref().to_string(),
             mac: (mac != "none").then(|| mac.to_string()),
+        };
+        self.log.emit(|| LogEvent::Negotiated {
+            hop: self.hop,
+            server: String::from_utf8_lossy(session.remote_sshid())
+                .trim()
+                .to_string(),
+            algorithms: algorithms.clone(),
         });
+        *self.algorithms.lock().expect("lock poisoned") = Some(algorithms);
         Ok(())
     }
 
@@ -346,6 +356,7 @@ impl client::Handler for HopHandler {
                 self.port,
                 key,
                 &self.outcome,
+                &self.log,
             ) => Ok(trusted),
             _ = self.lifecycle.wait_lost_before(self.hop) => Ok(false),
         }
@@ -454,6 +465,17 @@ impl Route {
         ui: Arc<dyn Interaction>,
         observe: &(dyn Fn(RouteStage) + Send + Sync),
     ) -> Result<Route, TransportError> {
+        Self::connect_logged(spec, known_hosts, ui, observe, Log::default()).await
+    }
+
+    /// [`Route::connect_observed`], telling `log` what each hop does (the connection log).
+    pub(crate) async fn connect_logged(
+        spec: &RouteSpec,
+        known_hosts: &KnownHosts,
+        ui: Arc<dyn Interaction>,
+        observe: &(dyn Fn(RouteStage) + Send + Sync),
+        log: Log,
+    ) -> Result<Route, TransportError> {
         if spec.hops.is_empty() && spec.proxy.is_none() {
             return Err(TransportError::Other("the route has no hops".into()));
         }
@@ -542,7 +564,28 @@ impl Route {
                 outcome: outcome.clone(),
                 lifecycle: lifecycle.clone(),
                 algorithms,
+                log: log.clone(),
             };
+            log.emit(|| LogEvent::Reaching {
+                hop,
+                host: hop_spec.host.clone(),
+                port: hop_spec.port,
+                via: match (hop, &hop_spec.command, &proxy) {
+                    (0, Some(command), _) => Via::Command {
+                        program: command_words(command)
+                            .ok()
+                            .and_then(|words| words.into_iter().next())
+                            .unwrap_or_default(),
+                    },
+                    (0, None, Some(proxy)) => Via::Proxy {
+                        kind: proxy.kind,
+                        host: proxy.host.clone(),
+                        port: proxy.port,
+                    },
+                    (0, None, None) => Via::Tcp,
+                    _ => Via::PreviousHop,
+                },
+            });
             let timeout = spec.options.connect_timeout;
             let handshake = async {
                 match (sessions.last(), &hop_spec.command) {
@@ -638,7 +681,7 @@ impl Route {
                         }));
                     }
                 };
-                authenticate(&mut session, hop, hop_spec, &ui).await?;
+                authenticate(&mut session, hop, hop_spec, &ui, &log).await?;
                 Ok(session)
             };
             // Boxed: the handshake is a large future, and callers that wait on a route deep in
@@ -655,9 +698,15 @@ impl Route {
                                 | TransportError::HostKeyRevoked { .. }
                         )
                     });
-                    return Err(changed.unwrap_or(error));
+                    let error = changed.unwrap_or(error);
+                    log.emit(|| LogEvent::HopFailed {
+                        hop,
+                        message: error.to_string(),
+                    });
+                    return Err(error);
                 }
             };
+            log.emit(|| LogEvent::HopUp { hop });
             sessions.push(Arc::new(session));
         }
 
