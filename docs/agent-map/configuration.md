@@ -62,11 +62,19 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   `server_password_entry` (`ssh~/<id>/password`), as `SecretRef::Keychain`; the core reads
   it (`spelaionssh_core::secrets`). Every other reference is refused without repeating what is
   written (a password typed there by mistake would be shown) until SSH-83.
+- `profiles.rs` (SSH-33): `ProfileFile`, a mirror of SpelaionDB's `TunnelFile` (every field,
+  its order, its defaults and what it leaves out when writing), checked as its
+  `validate_tunnel` (with `check_ssm` and `check_kubernetes_profile`). `Config` loads every
+  layer's `tunnels/`; `find_profile` applies the lookup rules (several team folders is a
+  refusal; a team folder's profile waits for trust, SSH-39); `route_of` makes the contract's
+  route, refusing SSM, Kubernetes, password references (SSH-83) and a command after the first
+  hop. The server's variables and its profile's go through one `Replacer`, so every missing
+  one is asked together. `save_personal_profile` merges into the file with `toml_edit`
+  (`[[hops]]` table by table when their number is unchanged); `delete_personal_profile`
+  refuses while `servers_naming_profile` names any.
 
-Still to come: SSH-33 (network profiles), SSH-83 (the other secret references), SSH-39
-(team folders and trust), SSH-60 (`ssh/agents.toml`) and SSH-87 (`check`). A network
-profile's variables are SSH-33's: it adds the profile's text values to what
-`replace_variables` collects.
+Still to come: SSH-83 (the other secret references, and a profile's), SSH-39 (team folders
+and trust), SSH-60 (`ssh/agents.toml`) and SSH-87 (`check`).
 
 ## Contract
 `docs/contracts.md`, "Configuration → core": `load`, `list`, `resolve`. `resolve` refuses in a

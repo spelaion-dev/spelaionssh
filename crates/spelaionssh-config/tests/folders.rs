@@ -551,7 +551,10 @@ fn an_empty_tunnel_is_no_profile_whatever_a_folder_says() {
     // Without it, the folder's profile applies, and is refused until profiles are read: never
     // dropped to connect directly.
     let message = invalid_message(config.resolve(&personal("prod/through")).unwrap_err());
-    assert!(message.contains("network profiles"), "{message}");
+    assert!(
+        message.contains("there is no network profile of that name"),
+        "{message}"
+    );
     assert!(message.contains("_folder.toml"), "{message}");
 }
 

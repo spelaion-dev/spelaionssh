@@ -43,6 +43,7 @@ mod inherit;
 mod model;
 mod naming;
 mod problem;
+mod profiles;
 mod save;
 mod schema;
 mod settings;
@@ -63,6 +64,10 @@ pub use model::{
     SERVER_SCHEMA_URL, ServerFile, SessionSection, TerminalSection, parse_folder, parse_server,
 };
 pub use problem::{FileProblem, ProblemKind};
+pub use profiles::{
+    ProfileError, ProfileFile, ProfileHop, ProfileKubernetes, ProfileProxy, ProfileProxyKind,
+    ProfileSsm, TUNNELS_DIR, parse_profile, save_personal_profile,
+};
 pub use save::{DeleteError, SaveError, delete_personal_server, save_personal_server};
 pub use schema::{folder_schema, server_schema};
 pub use settings::{

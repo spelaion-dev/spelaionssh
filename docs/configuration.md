@@ -157,6 +157,23 @@ user = "${user.name}"
 auth = ["agent", "keyboard-interactive"]
 ```
 
+A server's `tunnel` names a profile by its path under `tunnels/` without `.toml`
+(`eu/bastion` for `tunnels/eu/bastion.toml`):
+
+- A team's server looks in its own folder's `tunnels/`, then in your personal one. A personal
+  server looks in your personal one, else in the one open team folder that has it; if several
+  have it, the server is refused rather than one picked. A team folder's profile is used only
+  once you trust the folder.
+- The profile's `keepalive_interval`, `keepalive_count` and `connect_timeout` apply to the
+  whole route; a server's own apply only when it has no profile.
+- A profile that goes through AWS SSM (`[ssm]`) or Kubernetes (`[kubernetes]`) serves
+  SpelaionDB only: a server that names one is refused, saying which.
+- Variables are replaced in the profile's hosts, users and key paths, never in a `command`:
+  a variable never chooses a program to run. A relative path hangs from the folder the
+  profile is in (your personal folder, or the repository).
+- The app edits a profile keeping every line it does not change, and adds no field to it.
+  It does not delete one that a server names: it says which servers do.
+
 ### `connection-types.toml`
 
 The environment types, shared with SpelaionDB. `dev`, `test` and `prod` exist without this

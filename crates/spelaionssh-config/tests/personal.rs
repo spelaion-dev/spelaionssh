@@ -340,7 +340,7 @@ fn what_is_not_read_yet_is_refused_never_used_in_part() {
         (
             "tunnel",
             "host = \"h\"\nuser = \"u\"\ntunnel = \"bastion-eu\"\n",
-            "network profiles",
+            "there is no network profile of that name",
         ),
         (
             // Only `keychain` is read today (SSH-34); the rest is SSH-83's. The message never
