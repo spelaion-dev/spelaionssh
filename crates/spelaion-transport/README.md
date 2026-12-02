@@ -102,22 +102,22 @@ ours is host → bastion1 → bastion2 → target, and a test reads what comes t
 - `keepalives_notice_a_session_a_firewall_dropped` checks that the open stream ends and that a
   route that is down opens no more, where it checked that a query failed.
 - `a_remembered_passphrase_opens_the_tunnel_without_asking` uses testing/docker's OpenSSH key
-  with a passphrase instead of an encrypted PuTTY key, which our bastions do not let in yet; the
-  path it tests (a remembered passphrase through the route's timed interaction) is the same.
+  with a passphrase instead of an encrypted PuTTY key, which our bastions did not let in when it
+  was brought; the path it tests (a remembered passphrase through the route's timed interaction) is the same.
 - The agent test uses `id_agent`, the key testing/docker keeps for agents.
 - `first_hop_can_be_an_external_command` copies the key to a file only its owner can read,
   since OpenSSH's client refuses testing/docker's on Windows.
 - Left out with the local port: `a_fixed_local_port_is_used_shared_and_refused_when_taken`,
   `concurrent_fixed_port_requests_share_one_forward`,
   `forwards_take_the_first_free_port_of_a_range`.
-- **Ignored until testing/docker has what SpelaionDB's had (SSH-118)**:
-  `putty_keys_log_in_and_ask_for_their_passphrase` (the PuTTY keys in `authorized_keys`),
-  `a_host_pinned_with_one_key_type_is_verified_without_a_dialog` and the second half of
-  `a_pinned_type_with_another_key_still_blocks`, now
-  `of_two_pinned_types_the_one_the_server_shows_must_match` (bastions with ECDSA and RSA host
-  keys), `a_server_that_offers_only_sha1_macs_is_reached` and
-  `a_server_with_no_mac_in_common_names_both_sides` (bastion2's old-server listeners). Loading
-  and decrypting the PuTTY keys is still tested, without a server, in `src/auth.rs`.
+- What SpelaionDB's testing/docker had and ours got for these tests (SSH-118): the PuTTY keys in
+  `authorized_keys` (`putty_keys_log_in_and_ask_for_their_passphrase`), a bastion1 with ECDSA
+  and RSA host keys (`a_host_pinned_with_one_key_type_is_verified_without_a_dialog`, and the
+  second half of `a_pinned_type_with_another_key_still_blocks`, now
+  `of_two_pinned_types_the_one_the_server_shows_must_match`), and bastion2's old-server
+  listeners on 2200 and 2201 (`a_server_that_offers_only_sha1_macs_is_reached`,
+  `a_server_with_no_mac_in_common_names_both_sides`). Loading and decrypting the PuTTY keys is
+  also tested, without a server, in `src/auth.rs`.
 - **New**, for rules this repository states: `a_changed_key_at_a_later_hop_blocks_too` (every
   hop's key is checked, not only the first's), `a_route_that_skips_a_hop_fails_there`,
   `three_hops_carry_bytes_both_ways` (64 KiB through the echo service, compared byte for byte)

@@ -1,6 +1,7 @@
 # The servers the tests run against (see README.md).
 #
 #   host ──24221──► bastion1 ──(mid)──► bastion2 ──(inner)──► target:22
+#                                       bastion2:2200, :2201 (an old server's MACs)
 #                                                             target-nosftp:22
 #                                                             telnet:23
 #   host ──24222──► target           (directly, for a route with no hops)
@@ -38,8 +39,11 @@ services:
     network_mode: none
     volumes:
       - .:/work
+      # The public halves of the transport's PuTTY test keys, which authorized_keys lets in.
+      - ../../crates/spelaion-transport/tests/fixtures/ppk:/ppk:ro
     command: ["/bin/sh", "/work/gen-keys.sh"]
 
+  # Host keys of three types (ed25519, ECDSA P-256, RSA); a default client is shown ed25519.
   bastion1:
     <<: *server
     environment:
@@ -49,12 +53,18 @@ services:
       - "127.0.0.1:24221:22"
     networks: [public, mid]
 
+  # Also two listeners shaped like an old server, reached from bastion1 or the proxies: 2200
+  # offers only hmac-sha1 and hmac-md5, 2201 only hmac-md5 (AES-CTR ciphers, so a MAC is needed).
   bastion2:
     <<: *server
     environment:
       ROLE: bastion
       HOSTKEY: bastion2
+      OLD_MACS: "1"
     networks: [mid, inner]
+    healthcheck:
+      <<: *ssh-healthcheck
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 22 && nc -z 127.0.0.1 2200 && nc -z 127.0.0.1 2201"]
 
   # A server with a shell, the SFTP subsystem, password authentication and an echo service on
   # its own 127.0.0.1:7777, for forwards.

@@ -441,7 +441,6 @@ async fn encrypted_keys_ask_for_the_passphrase() {
 /// versions 2 and 3 (Argon2id), with Windows line endings too: each logs in to the bastion, and
 /// one with a passphrase asks for it as an OpenSSH key does, again after a wrong one.
 #[tokio::test]
-#[ignore = "testing/docker does not let the PuTTY test keys in yet (SSH-118)"]
 async fn putty_keys_log_in_and_ask_for_their_passphrase() {
     let Some((host, port)) = bastion() else {
         return;
@@ -638,7 +637,6 @@ fn through_bastion2_on(host: &str, port: u16, bastion2_port: u16) -> RouteSpec {
 }
 
 #[tokio::test]
-#[ignore = "testing/docker has no bastion2 listener with only SHA-1 MACs yet (SSH-118)"]
 async fn a_server_that_offers_only_sha1_macs_is_reached() {
     let Some((host, port)) = bastion() else {
         return;
@@ -657,7 +655,6 @@ async fn a_server_that_offers_only_sha1_macs_is_reached() {
 }
 
 #[tokio::test]
-#[ignore = "testing/docker has no bastion2 listener with only MD5 MACs yet (SSH-118)"]
 async fn a_server_with_no_mac_in_common_names_both_sides() {
     let Some((host, port)) = bastion() else {
         return;
@@ -1046,7 +1043,6 @@ const WRONG_RSA: &str = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCySqTyc8K7tJAp7up
 /// A `known_hosts` that pins only one of a server's keys (the one `ssh` first negotiated,
 /// or `ssh-keyscan -t rsa`) verifies it: the server is asked for the pinned type first.
 #[tokio::test]
-#[ignore = "testing/docker's bastions have only an ed25519 host key yet (SSH-118)"]
 async fn a_host_pinned_with_one_key_type_is_verified_without_a_dialog() {
     let Some((host, port)) = bastion() else {
         return;
@@ -1124,7 +1120,6 @@ async fn a_pinned_type_with_another_key_still_blocks() {
 /// The second half of SpelaionDB's `a_pinned_type_with_another_key_still_blocks`, which needs
 /// a bastion with ECDSA and RSA host keys.
 #[tokio::test]
-#[ignore = "testing/docker's bastions have only an ed25519 host key yet (SSH-118)"]
 async fn of_two_pinned_types_the_one_the_server_shows_must_match() {
     let Some((host, port)) = bastion() else {
         return;

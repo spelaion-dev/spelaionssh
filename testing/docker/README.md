@@ -1,11 +1,12 @@
 # Test environment
 
 The servers the tests run against: an SSH target, the same target without SFTP, two bastions
-in a chain, a SOCKS5 proxy, an HTTP proxy and a Telnet server. Everything listens on
-`127.0.0.1` only, on fixed ports.
+in a chain (the second also shaped like an old server on two more ports), a SOCKS5 proxy, an
+HTTP proxy and a Telnet server. Everything listens on `127.0.0.1` only, on fixed ports.
 
 ```
 host ──127.0.0.1:24221──► bastion1 ──(mid)──► bastion2 ──(inner)──► target:22
+                                              bastion2:2200, :2201
                                                                     target-nosftp:22
                                                                     telnet:23
 host ──127.0.0.1:24222──► target
@@ -80,8 +81,9 @@ and the Telnet server logs in.
 
 | Service | Reached at | What it is |
 |---|---|---|
-| `bastion1` | `127.0.0.1:24221` | OpenSSH, keys only, port forwarding (`direct-tcpip`) and no shell |
-| `bastion2` | `bastion2:22`, from bastion1 or a proxy | the same |
+| `bastion1` | `127.0.0.1:24221` | OpenSSH, keys only, port forwarding (`direct-tcpip`) and no shell; host keys of three types (ed25519, ECDSA P-256, RSA) |
+| `bastion2` | `bastion2:22`, from bastion1 or a proxy | the same, with only an ed25519 host key |
+| `bastion2`, old MACs | `bastion2:2200` and `bastion2:2201`, from bastion1 or a proxy | the same server shaped like an old one: AES-CTR ciphers only, so a MAC must be agreed; 2200 offers only `hmac-sha1` and `hmac-md5`, 2201 only `hmac-md5` (no client of ours should agree one) |
 | `target` | `127.0.0.1:24222`; `target:22` from bastion2 or a proxy | OpenSSH with a shell and a PTY, SFTP, keys and a password, `MaxSessions` 10 (OpenSSH's default) |
 | `target-nosftp` | `127.0.0.1:24223`; `target-nosftp:22` behind | the target without the SFTP subsystem; its health check fails if sshd offers one |
 | `telnet` | `127.0.0.1:24230`; `telnet:23` behind | BusyBox `telnetd`, with option negotiation and a login prompt |
@@ -94,6 +96,11 @@ and the Telnet server logs in.
 - SSH user: `spelaion`, on every server. Password `spelaion-test`: the targets accept it, the
   bastions do not. The Telnet login is the same user and password.
 - Proxies: user `proxyuser`, password `proxy-pass`. Neither has an anonymous mode.
+- bastion1's three host keys: a client asking with the default order (ed25519 first, as
+  OpenSSH's and `russh`'s do) is shown the ed25519 one; asking for ECDSA or RSA first shows
+  that one. The server never chooses.
+- bastion2's old-server listeners are the lines of SpelaionDB's `testing/docker` (its SDB-562
+  and ADR-097), for a hop whose server has only SHA-1 or MD5 MACs.
 - Not here yet: keyboard-interactive authentication (Alpine's OpenSSH has no PAM),
   certificates, and proxies without authentication. The items that need them add them.
 
@@ -109,12 +116,16 @@ the next `up` makes new ones.
 | `id_ed25519_pass` | with the passphrase `spelaion-test` |
 | `id_rsa` | RSA 3072 without a passphrase (the `rsa-sha2` path) |
 | `id_agent` | for tests that load it into an agent and never read it from disk |
-| `authorized_keys` | what every SSH server accepts for `spelaion`: the four above |
-| `hostkeys/<server>/` | each SSH server's ed25519 host key, the same across containers |
-| `known_hosts` | those host keys under the names a test reaches them by: `[127.0.0.1]:24221`, `bastion2`, `target`, `[127.0.0.1]:24222`, `target-nosftp`, `[127.0.0.1]:24223` |
+| `authorized_keys` | what every SSH server accepts for `spelaion`: the four above, and the PuTTY test keys of `crates/spelaion-transport/tests/fixtures/ppk` (`ppk_rsa.pub`, `ppk_ed25519.pub`) |
+| `hostkeys/<server>/` | each SSH server's ed25519 host key, the same across containers; bastion1 also has `ssh_host_ecdsa_key` (P-256) and `ssh_host_rsa_key` (3072) |
+| `known_hosts` | every one of those host keys under the names a test reaches them by: `[127.0.0.1]:24221` (its three types), `bastion2`, `[bastion2]:2200`, `[bastion2]:2201`, `target`, `[127.0.0.1]:24222`, `target-nosftp`, `[127.0.0.1]:24223` |
 
-The servers only offer their ed25519 host key, so `known_hosts` is complete. A test of a
-changed host key writes its own `known_hosts` with another key for the same name.
+`known_hosts` holds every key every server can show, so it is complete whatever type a client
+asks for. A test of a changed host key writes its own `known_hosts` with another key for the
+same name.
+
+The PuTTY keys' private halves are committed with the transport's tests, which are what log in
+with them; the `keys` service mounts that folder read-only and reads only the `.pub` files.
 
 On Linux the files belong to whoever owns this folder. When the folder looks like root's
 (Docker Desktop's mounts of Windows folders, which WSL then sees as root's), the private keys
