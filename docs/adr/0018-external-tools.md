@@ -1,8 +1,9 @@
 # ADR-018: External tools: a server opens in another program, which only the person chooses
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-02
-- **Direction given by the owner:** 2026-12-02 (at least what WinSSHTerm does here, and more)
+- **Accepted by the owner:** 2026-12-02 (their direction: at least what WinSSHTerm does here,
+  and more)
 - **Builds on:** ADR-006 (routes), ADR-008 and ADR-014 (team folders), ADR-017 (the schema)
 
 ## Context
