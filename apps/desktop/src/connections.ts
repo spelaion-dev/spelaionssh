@@ -178,18 +178,16 @@ export type TabSession =
   | { readonly kind: "open"; readonly session: number }
   | { readonly kind: "refused"; readonly message: string };
 
-/** One open tab: a connection's session, or the settings page. Its id is the window's, given
- *  when the tab opens and never reused. */
-export type Tab =
-  | {
-      readonly kind: "connection";
-      readonly id: number;
-      readonly key: ConnectionKey;
-      readonly name: string;
-      readonly host: string;
-      readonly session: TabSession;
-    }
-  | { readonly kind: "settings"; readonly id: number };
+/** One open tab: a connection's session. Its id is the window's, given when the tab opens and
+ *  never reused. */
+export type Tab = {
+  readonly kind: "connection";
+  readonly id: number;
+  readonly key: ConnectionKey;
+  readonly name: string;
+  readonly host: string;
+  readonly session: TabSession;
+};
 
 export type Tabs = { readonly tabs: readonly Tab[]; readonly active: number | null };
 
@@ -215,22 +213,13 @@ export function opened(tabs: Tabs, connection: Connection, id: number): Tabs {
 export function withSession(tabs: Tabs, id: number, session: TabSession): Tabs {
   return {
     ...tabs,
-    tabs: tabs.tabs.map((tab) => (tab.id === id && tab.kind === "connection" ? { ...tab, session } : tab)),
+    tabs: tabs.tabs.map((tab) => (tab.id === id ? { ...tab, session } : tab)),
   };
 }
 
 /** The session of a tab, when it has one. */
 export function sessionOf(tab: Tab): number | null {
-  return tab.kind === "connection" && tab.session.kind === "open" ? tab.session.session : null;
-}
-
-/** Opening the settings makes their tab the active one, adding it after the others as tab
- *  `id` the first time: there is one settings page per window. */
-export function openedSettings(tabs: Tabs, id: number): Tabs {
-  const existing = tabs.tabs.find((tab) => tab.kind === "settings");
-  if (existing) return { ...tabs, active: existing.id };
-  const tab: Tab = { kind: "settings", id };
-  return { tabs: [...tabs.tabs, tab], active: id };
+  return tab.session.kind === "open" ? tab.session.session : null;
 }
 
 /** Closing a tab; when it was the active one, the tab after it becomes active, else the one

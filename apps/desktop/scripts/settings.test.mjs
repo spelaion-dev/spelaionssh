@@ -1,8 +1,7 @@
 // The settings' logic that needs no window (src/settings.ts, src/theme.ts, SSH-48).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { NO_TABS, opened, openedSettings } from "../src/connections.ts";
-import { fieldOf, numberRange, wholeNumber, withField } from "../src/settings.ts";
+import { fieldOf, numberRange, SETTINGS_CATEGORIES, wholeNumber, withField } from "../src/settings.ts";
 
 // theme.ts reads the system's scheme when it loads: Node has no window.
 globalThis.window = { matchMedia: () => ({ matches: false, addEventListener() {} }) };
@@ -39,11 +38,7 @@ test("the theme follows the system unless one is chosen", () => {
   assert.equal(themeFor("dark", false), "dark");
 });
 
-test("the settings open in one tab, made active again when they are opened again", () => {
-  let tabs = openedSettings(NO_TABS, 1);
-  tabs = opened(tabs, { key: { folder: null, id: "a" }, listing: { kind: "server", name: "A", description: null, protocol: "ssh", host: "h" } }, 2);
-  assert.equal(tabs.active, 2);
-  tabs = openedSettings(tabs, 3);
-  assert.deepEqual(tabs.tabs.map((t) => t.kind), ["settings", "connection"]);
-  assert.equal(tabs.active, 1);
+
+test("the Settings dialog lists its categories in order, appearance first", () => {
+  assert.deepEqual([...SETTINGS_CATEGORIES], ["appearance", "terminal", "scrolling", "mouse", "tabs", "connections"]);
 });

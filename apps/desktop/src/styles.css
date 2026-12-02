@@ -131,7 +131,10 @@
   --disabled-opacity: 0.6;
   /* The connection tree: the indent of each level. */
   --tree-indent: 16px;
-  /* The settings page's column and its fields. */
+  /* The Settings dialog (SSH-154): its height, its list of categories, and its fields. */
+  --dialog-lg: 760px;
+  --settings-dialog-h: 600px;
+  --settings-nav-w: 180px;
   --settings-max-w: 640px;
   --settings-field-w: 360px;
   --settings-number-w: 160px;
@@ -1000,30 +1003,84 @@ button {
 }
 
 /* ---------------------------------------------------------------- settings */
-.settings-page {
+/* Settings: a panel dialog, its categories on the left and the chosen one on the right. */
+.dialog-lg {
+  width: var(--dialog-lg);
+}
+.dialog-panel {
+  padding: 0;
+  overflow: hidden;
+}
+.dialog-panel[open] {
+  display: flex;
+  flex-direction: column;
+  height: min(var(--settings-dialog-h), calc(100vh - 2 * var(--space-2xl)));
+}
+.dialog-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  padding: var(--space-lg) var(--space-lg) var(--space-lg) var(--space-2xl);
+  border-bottom: var(--hairline) solid var(--line);
+}
+.dialog-panel .dialog-title {
+  margin: 0;
+}
+.settings-body {
+  display: flex;
   flex: 1;
   min-height: 0;
+}
+.settings-nav {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  width: var(--settings-nav-w);
+  padding: var(--space-lg) var(--space-md);
   overflow-y: auto;
+  border-right: var(--hairline) solid var(--line);
+  background: var(--bg);
+}
+.settings-nav-item {
+  height: var(--row-h);
+  padding: 0 var(--space-md);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  text-align: start;
+  cursor: pointer;
+}
+.settings-nav-item:hover {
+  background: var(--hover);
+}
+.settings-nav-item[aria-current="page"] {
+  color: var(--fg);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+.settings-nav-item:focus-visible {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: calc(-1 * var(--focus-ring));
 }
 .settings-content {
+  flex: 1;
+  min-width: 0;
   max-width: var(--settings-max-w);
-  padding: var(--space-2xl) var(--space-3xl) var(--space-3xl);
-}
-.settings-title {
-  margin: 0;
-  font-size: var(--text-xl);
-  font-weight: 600;
-  line-height: var(--leading-xl);
+  padding: var(--space-xl) var(--space-2xl) var(--space-2xl);
+  overflow-y: auto;
 }
 .settings-intro,
 .settings-note {
   max-width: var(--measure-prose);
-  margin: var(--space-md) 0 0;
+  margin: 0 0 var(--space-lg);
   color: var(--muted);
   line-height: var(--leading-prose);
 }
 .settings-note {
-  margin-top: var(--space-2xl);
+  margin: 0;
   padding: var(--space-md) var(--space-lg);
   border-radius: var(--radius-md);
   color: var(--info-fg);
@@ -1033,24 +1090,18 @@ button {
   display: flex;
   align-items: flex-start;
   gap: var(--space-sm);
-  margin: var(--space-lg) 0 0;
+  margin: 0 0 var(--space-lg);
   padding: var(--space-md) var(--space-lg);
   border-radius: var(--radius-md);
   color: var(--danger-fg);
   background: var(--danger-soft);
   overflow-wrap: anywhere;
 }
-.settings-section {
-  margin-top: var(--space-2xl);
-}
 .settings-heading {
-  margin: 0 0 var(--space-lg);
-  color: var(--muted);
-  font-size: var(--text-xs);
+  margin: 0 0 var(--space-xs);
+  font-size: var(--text-lg);
   font-weight: 600;
-  line-height: var(--leading-xs);
-  letter-spacing: var(--tracking-label);
-  text-transform: uppercase;
+  line-height: var(--leading-lg);
 }
 .settings-field {
   max-width: var(--settings-field-w);
