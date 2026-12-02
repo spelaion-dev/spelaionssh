@@ -59,6 +59,17 @@ export function SettingsPage({ settings, problem }: { settings: Settings; proble
 
         <Section title={t("settings.appearance")}>
           <Choice
+            id={`${id}-language`}
+            label={t("settings.language")}
+            value={settings.language}
+            options={[
+              ["system", t("settings.languageSystem")],
+              ["en", t("settings.languageEn")],
+              ["es", t("settings.languageEs")],
+            ]}
+            onChange={(value) => change("language", value)}
+          />
+          <Choice
             id={`${id}-theme`}
             label={t("settings.theme")}
             value={settings.theme}

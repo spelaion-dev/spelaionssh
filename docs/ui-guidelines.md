@@ -312,9 +312,12 @@ Connecting through hops, transfers and listing a remote folder follow the same r
 - Respect reduced motion. Do not use color as the sole indicator of status or risk.
 - **Every text of the interface has a key in English and Spanish** (PLAT-3), under
   `apps/desktop/src/locales/{en,es}/`, one file per namespace. No text is written in a
-  component, in CSS or in a Tauri command's message meant for the page. The language follows
-  the system's (the first of its languages that the app has, or English); a setting to choose it
-  comes later. Allow for longer translations: Spanish runs about a third longer.
+  component, in CSS or in a Tauri command's message meant for the page. The language is the
+  settings' choice (Settings, Appearance): the system's by default (the first of its languages
+  that the app has, or English), English or Spanish, applied at once in every window. A
+  language's own name is written in that language in the choice ("English", "Español"). The
+  details the core and the configuration give are still in English until they are typed
+  (SSH-153). Allow for longer translations: Spanish runs about a third longer.
 
 ## Checks in the build
 

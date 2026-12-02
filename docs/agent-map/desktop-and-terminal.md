@@ -6,7 +6,7 @@ translates calls and events, and decides nothing.
 ## State
 The app's shell is in place (SSH-18): the window, the activity bar with one view
 (Connections), the side panel and an empty tab strip, both themes following the system's and
-English and Spanish following the system's language. Commands are typed and answer when they
+English and Spanish following the system's language or the settings' choice (SSH-78). Commands are typed and answer when they
 panic (SSH-19), and CI fails when `src/bindings.ts` is stale. The connections (SSH-21, SSH-35): a
 tree of the personal folder's servers (the directories of `servers/` as folders, each server's
 environment type as a badge with its name), a filter over names, hosts, folders, tags and

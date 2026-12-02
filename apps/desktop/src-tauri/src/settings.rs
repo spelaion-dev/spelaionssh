@@ -64,6 +64,7 @@ mirror_enum!(OnOutputItem = OnOutput { Stay, End });
 mirror_enum!(RightButtonItem = RightButton { Menu, Paste });
 mirror_enum!(MiddleButtonItem = MiddleButton { Paste, Nothing });
 mirror_enum!(RendererItem = Renderer { Webgl, Dom });
+mirror_enum!(LanguageItem = LanguageChoice { System, En, Es });
 mirror_enum!(
     CloseQuestionItem = CloseQuestion {
         LiveSession,
@@ -79,6 +80,7 @@ pub struct SettingsItem {
     /// In percent, one of `SettingsLimits::interface_sizes`.
     pub interface_size: u16,
     pub sidebar: SidebarSideItem,
+    pub language: LanguageItem,
     /// `null` for the app's own list of monospace fonts.
     pub font_family: Option<String>,
     pub font_size: u16,
@@ -107,6 +109,7 @@ impl From<&config::Settings> for SettingsItem {
             theme: s.appearance.theme.into(),
             interface_size: s.appearance.interface_size,
             sidebar: s.appearance.sidebar.into(),
+            language: s.appearance.language.into(),
             font_family: s.terminal.font_family.clone(),
             font_size: s.terminal.font_size,
             scrollback: s.terminal.scrollback,
@@ -138,6 +141,7 @@ impl From<SettingsItem> for config::Settings {
                 theme: s.theme.into(),
                 interface_size: s.interface_size,
                 sidebar: s.sidebar.into(),
+                language: s.language.into(),
             },
             terminal: config::TerminalSettings {
                 font_family: s

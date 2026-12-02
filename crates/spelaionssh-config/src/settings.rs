@@ -109,6 +109,16 @@ pub struct Appearance {
     pub interface_size: u16,
     /// Which side of the window the side panel is on.
     pub sidebar: SidebarSide,
+    /// The interface's language; `system` takes the first of the system's that the app has.
+    pub language: LanguageChoice,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum LanguageChoice {
+    System,
+    En,
+    Es,
 }
 
 impl Default for Appearance {
@@ -117,6 +127,7 @@ impl Default for Appearance {
             theme: Theme::System,
             interface_size: 100,
             sidebar: SidebarSide::Left,
+            language: LanguageChoice::System,
         }
     }
 }

@@ -20,6 +20,7 @@ import {
   withSession,
 } from "./connections";
 import { errorText } from "./errorText";
+import { applyLanguage } from "./i18n";
 import { isTrouble, stateText } from "./sessionState";
 import type { Settings } from "./settings";
 import { matches, SHORTCUTS } from "./shortcuts";
@@ -64,6 +65,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       setSettings(event.payload.settings);
       setSettingsProblem(null);
       chooseTheme(event.payload.settings.theme);
+      applyLanguage(event.payload.settings.language);
     });
     return () => {
       void listening.then((unlisten) => unlisten());

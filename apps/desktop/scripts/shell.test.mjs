@@ -2,7 +2,7 @@
 // Node runs the TypeScript sources directly, by stripping their types.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { systemLanguage } from "../src/language.ts";
+import { chosenLanguage, systemLanguage } from "../src/language.ts";
 import { CONNECTIONS, HIDDEN, toggled } from "../src/sidePanel.ts";
 
 test("the interface takes the first of the system's languages that it has", () => {
@@ -22,4 +22,11 @@ test("a system in neither language gets English", () => {
 test("Ctrl+B hides the side panel and brings it back", () => {
   assert.equal(toggled(CONNECTIONS), HIDDEN);
   assert.equal(toggled(HIDDEN), CONNECTIONS);
+});
+
+test("the settings choose the language, or leave it to the system", () => {
+  assert.equal(chosenLanguage("system", ["es-ES", "en"]), "es");
+  assert.equal(chosenLanguage("system", ["fr"]), "en");
+  assert.equal(chosenLanguage("en", ["es-ES"]), "en");
+  assert.equal(chosenLanguage("es", ["en-US"]), "es");
 });

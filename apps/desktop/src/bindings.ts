@@ -287,6 +287,8 @@ export type FolderItem_Serialize = {
 	problem: string | null,
 };
 
+export type LanguageItem = "system" | "en" | "es";
+
 export type MiddleButtonItem = "paste" | "nothing";
 
 /**  An offset in a session's output stream, counted from 0. Exact up to 2^53 bytes (8 PiB). */
@@ -370,6 +372,7 @@ export type SettingsItem_Deserialize = {
 	/**  In percent, one of `SettingsLimits::interface_sizes`. */
 	interfaceSize: number,
 	sidebar: SidebarSideItem,
+	language: LanguageItem,
 	/**  `null` for the app's own list of monospace fonts. */
 	fontFamily?: string | null,
 	fontSize: number,
@@ -398,6 +401,7 @@ export type SettingsItem_Serialize = {
 	/**  In percent, one of `SettingsLimits::interface_sizes`. */
 	interfaceSize: number,
 	sidebar: SidebarSideItem,
+	language: LanguageItem,
 	/**  `null` for the app's own list of monospace fonts. */
 	fontFamily: string | null,
 	fontSize: number,

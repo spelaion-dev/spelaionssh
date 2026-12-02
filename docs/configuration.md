@@ -232,6 +232,7 @@ schema_version = 1
 theme = "system"                # system, light or dark
 interface_size = 100            # 90, 100, 110, 125 or 150 (percent)
 sidebar = "left"                # left or right
+language = "system"             # system, en or es
 
 [terminal]                      # a folder or a server may override some (TERM-4)
 font_family = "Cascadia Mono"   # absent: the app's own list of monospace fonts
