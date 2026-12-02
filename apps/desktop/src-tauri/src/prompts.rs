@@ -1,0 +1,336 @@
+//! Prompts in the window (SSH-22, ADR-007): the questions a session asks while it connects
+//! (an unknown server's key, a key's passphrase, a password, a keyboard-interactive question, a
+//! second connection), shown as dialogs in the window that opened the session.
+//!
+//! The core's `Prompts` decides everything: what is asked, which answer fits which question,
+//! who may answer. This module only carries a question to its window ([`WindowAsker`], the
+//! `PromptEvent` emitted to that window alone) and the person's answer back
+//! ([`answer_prompt`]). A secret typed in a dialog arrives as [`SecretText`], which becomes a
+//! `Secret` as it is read from the request and is never printed, stored or sent anywhere but to
+//! the core. A changed host key is never a question: it is the session's failure, shown in its
+//! tab, and nothing here could accept it.
+
+use std::fmt;
+use std::sync::Arc;
+
+use serde::{Deserialize, Deserializer, Serialize};
+use specta::Type;
+use spelaionssh_core::{
+    Answer, AnswerError, Asker, AskerGone, Interaction, Prompt, PromptId, Prompts, Question, Secret,
+};
+use spelaionssh_desktop_macros::command;
+use tauri::{Manager, State, WebviewWindow};
+use tauri_specta::Event;
+
+use crate::error::{CmdResult, CommandError};
+use crate::sessions::Sessions;
+
+/// A question's id on the page. Exact up to 2^53, far past any run of the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(transparent)]
+pub struct PromptIdItem(#[specta(type = u32)] pub u64);
+
+fn small(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+/// What is asked. Every `hop` is 0-based, as the core counts it; the page shows it from 1.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum QuestionItem {
+    /// A server whose key no `known_hosts` holds: accepting it stores the key in the app's own
+    /// file.
+    UnknownHost {
+        hop: u32,
+        host: String,
+        port: u16,
+        algorithm: String,
+        fingerprint: String,
+    },
+    KeyPassphrase {
+        hop: u32,
+        key_file: String,
+        retry: bool,
+    },
+    Password {
+        hop: u32,
+        user: String,
+        host: String,
+    },
+    ProxyPassword {
+        user: String,
+        host: String,
+    },
+    /// A keyboard-interactive question; `echo` says whether what is typed may be shown.
+    Challenge {
+        hop: u32,
+        host: String,
+        instructions: String,
+        prompt: String,
+        echo: bool,
+    },
+    AnotherConnection {
+        host: String,
+        port: u16,
+        user: String,
+        limit: u32,
+    },
+}
+
+impl From<&Question> for QuestionItem {
+    fn from(question: &Question) -> Self {
+        match question {
+            Question::UnknownHost {
+                hop,
+                host,
+                port,
+                algorithm,
+                fingerprint,
+            } => Self::UnknownHost {
+                hop: small(*hop),
+                host: host.clone(),
+                port: *port,
+                algorithm: algorithm.clone(),
+                fingerprint: fingerprint.clone(),
+            },
+            Question::KeyPassphrase {
+                hop,
+                key_file,
+                retry,
+            } => Self::KeyPassphrase {
+                hop: small(*hop),
+                key_file: key_file.display().to_string(),
+                retry: *retry,
+            },
+            Question::Password { hop, user, host } => Self::Password {
+                hop: small(*hop),
+                user: user.clone(),
+                host: host.clone(),
+            },
+            Question::ProxyPassword { user, host } => Self::ProxyPassword {
+                user: user.clone(),
+                host: host.clone(),
+            },
+            Question::Challenge {
+                hop,
+                host,
+                instructions,
+                prompt,
+                echo,
+            } => Self::Challenge {
+                hop: small(*hop),
+                host: host.clone(),
+                instructions: instructions.clone(),
+                prompt: prompt.clone(),
+                echo: *echo,
+            },
+            Question::AnotherConnection {
+                host,
+                port,
+                user,
+                limit,
+            } => Self::AnotherConnection {
+                host: host.clone(),
+                port: *port,
+                user: user.clone(),
+                limit: small(*limit),
+            },
+        }
+    }
+}
+
+/// A question waiting for the person, naming the connection that asks it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct PromptItem {
+    pub id: PromptIdItem,
+    pub connection: String,
+    pub question: QuestionItem,
+}
+
+impl From<&Prompt> for PromptItem {
+    fn from(prompt: &Prompt) -> Self {
+        Self {
+            id: PromptIdItem(prompt.id.0),
+            connection: prompt.connection.clone(),
+            question: QuestionItem::from(&prompt.question),
+        }
+    }
+}
+
+/// What the core asks this window, or stops asking it. Emitted to the window that opened the
+/// session, and to no other.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+#[serde(tag = "event", rename_all = "camelCase")]
+pub enum PromptEvent {
+    Asked {
+        prompt: PromptItem,
+    },
+    /// No longer waiting: its session was closed while it asked.
+    Withdrawn {
+        id: PromptIdItem,
+    },
+}
+
+/// A secret typed in a dialog. It becomes a `Secret` as the request is read; it prints as `***`
+/// and cannot be serialized, so it never goes back to the page, into an event or a log.
+#[derive(Type)]
+#[specta(transparent)]
+pub struct SecretText(#[specta(type = String)] Secret);
+
+impl<'de> Deserialize<'de> for SecretText {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(|text| SecretText(Secret::new(text)))
+    }
+}
+
+impl fmt::Debug for SecretText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("***")
+    }
+}
+
+/// The person's answer. Which answer fits which question is the core's to check: one that does
+/// not fit cancels the question.
+#[derive(Debug, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum AnswerItem {
+    Cancel,
+    /// Trust the unknown server's key, or open the second connection.
+    Accept,
+    Secret {
+        secret: SecretText,
+    },
+}
+
+impl From<AnswerItem> for Answer {
+    fn from(answer: AnswerItem) -> Self {
+        match answer {
+            AnswerItem::Cancel => Answer::Cancel,
+            AnswerItem::Accept => Answer::Accept,
+            AnswerItem::Secret { secret } => Answer::Secret(secret.0),
+        }
+    }
+}
+
+/// Shows a session's questions in the window that opened it. A window that is gone sees
+/// nothing: its questions are cancelled.
+struct WindowAsker {
+    app: tauri::AppHandle,
+    window: String,
+}
+
+impl Asker for WindowAsker {
+    fn ask(&self, prompt: &Prompt) -> Result<(), AskerGone> {
+        if self.app.get_webview_window(&self.window).is_none() {
+            return Err(AskerGone);
+        }
+        PromptEvent::Asked {
+            prompt: PromptItem::from(prompt),
+        }
+        .emit_to(&self.app, self.window.as_str())
+        .map_err(|_| AskerGone)
+    }
+
+    fn withdraw(&self, id: PromptId) {
+        let _ = PromptEvent::Withdrawn {
+            id: PromptIdItem(id.0),
+        }
+        .emit_to(&self.app, self.window.as_str());
+    }
+}
+
+/// The `Interaction` a session opened from `window` asks through: its questions are dialogs in
+/// that window, naming `connection`, and only that window may answer them.
+pub fn interaction(
+    prompts: &Prompts,
+    window: &WebviewWindow,
+    connection: String,
+) -> Arc<dyn Interaction> {
+    let label = window.label().to_string();
+    prompts.interaction(
+        label.clone(),
+        connection,
+        Arc::new(WindowAsker {
+            app: window.app_handle().clone(),
+            window: label,
+        }),
+    )
+}
+
+fn prompts(state: &State<'_, Option<Sessions>>) -> CmdResult<Prompts> {
+    state
+        .as_ref()
+        .map(|sessions| sessions.prompts.clone())
+        .ok_or(CommandError::NoPersonalFolder)
+}
+
+/// Answers a question this window was asked.
+#[command]
+pub async fn answer_prompt(
+    prompt: PromptIdItem,
+    answer: AnswerItem,
+    window: WebviewWindow,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<()> {
+    prompts(&state)?
+        .answer(window.label(), PromptId(prompt.0), answer.into())
+        .map_err(|error| match error {
+            AnswerError::Gone => CommandError::PromptGone,
+            AnswerError::DoesNotFit => CommandError::PromptCancelled,
+        })
+}
+
+/// The questions still waiting for this window, oldest first: for a page that starts again
+/// (reloaded) while a session waits for an answer.
+#[command]
+pub async fn pending_prompts(
+    window: WebviewWindow,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<Vec<PromptItem>> {
+    Ok(prompts(&state)?
+        .pending(window.label())
+        .iter()
+        .map(PromptItem::from)
+        .collect())
+}
+
+/// A window that is gone answers nothing: its questions are cancelled, and its sessions fail
+/// as cancelled.
+pub fn window_gone(window: &tauri::Window) {
+    if let Some(sessions) = window.state::<Option<Sessions>>().as_ref() {
+        sessions.prompts.cancel_owner(window.label());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_typed_secret_becomes_a_secret_and_never_prints() {
+        let answer: AnswerItem =
+            serde_json::from_str(r#"{"kind":"secret","secret":"hunter2"}"#).expect("an answer");
+        assert_eq!(format!("{answer:?}"), "Secret { secret: *** }");
+        match Answer::from(answer) {
+            Answer::Secret(secret) => assert_eq!(secret.expose(), "hunter2"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_answer_reads_as_the_page_writes_it() {
+        for (text, expected) in [
+            (r#"{"kind":"cancel"}"#, "Cancel"),
+            (r#"{"kind":"accept"}"#, "Accept"),
+        ] {
+            let answer: AnswerItem = serde_json::from_str(text).expect("an answer");
+            assert_eq!(format!("{:?}", Answer::from(answer)), expected);
+        }
+        // Nothing else is an answer.
+        assert!(serde_json::from_str::<AnswerItem>(r#"{"kind":"trust"}"#).is_err());
+    }
+}

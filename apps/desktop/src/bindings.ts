@@ -35,7 +35,8 @@ export const commands = {
 	/**
 	 *  Opens a session to a connection, reading the files again first so a connection just added
 	 *  or changed opens as it is now. Connecting goes on behind, announced as `SessionEvent`s;
-	 *  failing to connect is the session's state, not an error here.
+	 *  failing to connect is the session's state, not an error here. Its questions are asked in
+	 *  the window that called this.
 	 */
 	openSession: (key: ConnectionKeyItem_Deserialize, size: TerminalSizeItem) => typedError<SessionIdItem, CommandError>(__TAURI_INVOKE("open_session", { key, size })),
 	/**  Ends the session, whatever its state. */
@@ -48,6 +49,13 @@ export const commands = {
 	focusView: (view: ViewIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("focus_view", { view })),
 	/**  The view is this size now. */
 	resizeView: (view: ViewIdItem, size: TerminalSizeItem) => typedError<null, CommandError>(__TAURI_INVOKE("resize_view", { view, size })),
+	/**  Answers a question this window was asked. */
+	answerPrompt: (prompt: PromptIdItem, answer: AnswerItem) => typedError<null, CommandError>(__TAURI_INVOKE("answer_prompt", { prompt, answer })),
+	/**
+	 *  The questions still waiting for this window, oldest first: for a page that starts again
+	 *  (reloaded) while a session waits for an answer.
+	 */
+	pendingPrompts: () => typedError<PromptItem[], CommandError>(__TAURI_INVOKE("pending_prompts")),
 	getSettings: () => typedError<SettingsState_Serialize, CommandError>(__TAURI_INVOKE("get_settings")),
 	settingsLimits: () => typedError<SettingsLimits, CommandError>(__TAURI_INVOKE("settings_limits")),
 	/**
@@ -65,11 +73,20 @@ export const commands = {
 
 /** Events */
 export const events = {
+	promptEvent: makeEvent<PromptEvent, PromptEvent>("prompt-event"),
 	sessionEvent: makeEvent<SessionEvent_Serialize, SessionEvent_Deserialize>("session-event"),
 	settingsChanged: makeEvent<SettingsChanged_Serialize, SettingsChanged_Deserialize>("settings-changed"),
 };
 
 /* Types */
+/**
+ *  The person's answer. Which answer fits which question is the core's to check: one that does
+ *  not fit cancels the question.
+ */
+export type AnswerItem = { kind: "cancel" } | 
+/**  Trust the unknown server's key, or open the second connection. */
+{ kind: "accept" } | { kind: "secret"; secret: SecretText };
+
 /**  A way to authenticate, as a server's file writes it. */
 export type AuthMethodItem = "agent" | "key" | "password" | "keyboardInteractive";
 
@@ -112,7 +129,11 @@ command: string } |
 /**  The configuration did not move the connection; its file is where it was. */
 { kind: "notMoved"; detail: string } | 
 /**  The configuration did not delete the connection; its file is as it was. */
-{ kind: "notDeleted"; detail: string };
+{ kind: "notDeleted"; detail: string } | 
+/**  The question is no longer waiting: answered already, or its session was closed. */
+{ kind: "promptGone" } | 
+/**  The answer did not fit the question, which the core cancelled. */
+{ kind: "promptCancelled" };
 
 /**  The part of connecting a session is on. */
 export type ConnectStageItem = { kind: "proxy" } | 
@@ -260,7 +281,9 @@ export type FailureItem = {
 	message: string,
 };
 
-export type FailureKindItem = "hostKeyChanged" | "hostKeyRevoked" | "hostKeyRejected" | "authentication" | "unreachable" | "timeout" | "proxy" | "sessionRefused" | "cancelled" | "other";
+export type FailureKindItem = 
+/**  Never offered for acceptance: no dialog has a button that accepts it. */
+{ kind: "hostKeyChanged"; stored: StoredKeyItem } | { kind: "hostKeyRevoked"; stored: StoredKeyItem } | { kind: "hostKeyRejected" } | { kind: "authentication" } | { kind: "unreachable" } | { kind: "timeout" } | { kind: "proxy" } | { kind: "sessionRefused" } | { kind: "cancelled" } | { kind: "other" };
 
 /**  A directory of `servers/` with a `_folder.toml`. */
 export type FolderItem = FolderItem_Serialize | FolderItem_Deserialize;
@@ -296,11 +319,45 @@ export type OffsetItem = number;
 
 export type OnOutputItem = "stay" | "end";
 
+/**
+ *  What the core asks this window, or stops asking it. Emitted to the window that opened the
+ *  session, and to no other.
+ */
+export type PromptEvent = { event: "asked"; prompt: PromptItem } | 
+/**  No longer waiting: its session was closed while it asked. */
+{ event: "withdrawn"; id: PromptIdItem };
+
+/**  A question's id on the page. Exact up to 2^53, far past any run of the app. */
+export type PromptIdItem = number;
+
+/**  A question waiting for the person, naming the connection that asks it. */
+export type PromptItem = {
+	id: PromptIdItem,
+	connection: string,
+	question: QuestionItem,
+};
+
 export type ProtocolItem = "ssh" | "telnet";
+
+/**  What is asked. Every `hop` is 0-based, as the core counts it; the page shows it from 1. */
+export type QuestionItem = 
+/**
+ *  A server whose key no `known_hosts` holds: accepting it stores the key in the app's own
+ *  file.
+ */
+{ kind: "unknownHost"; hop: number; host: string; port: number; algorithm: string; fingerprint: string } | { kind: "keyPassphrase"; hop: number; keyFile: string; retry: boolean } | { kind: "password"; hop: number; user: string; host: string } | { kind: "proxyPassword"; user: string; host: string } | 
+/**  A keyboard-interactive question; `echo` says whether what is typed may be shown. */
+{ kind: "challenge"; hop: number; host: string; instructions: string; prompt: string; echo: boolean } | { kind: "anotherConnection"; host: string; port: number; user: string; limit: number };
 
 export type RendererItem = "webgl" | "dom";
 
 export type RightButtonItem = "menu" | "paste";
+
+/**
+ *  A secret typed in a dialog. It becomes a `Secret` as the request is read; it prints as `***`
+ *  and cannot be serialized, so it never goes back to the page, into an event or a log.
+ */
+export type SecretText = string;
 
 /**  What the core announced, told to every window. */
 export type SessionEvent = SessionEvent_Serialize | SessionEvent_Deserialize;
@@ -453,6 +510,16 @@ export type SettingsState_Serialize = {
 };
 
 export type SidebarSideItem = "left" | "right";
+
+/**
+ *  Where a `known_hosts` holds the key a server's key was refused for (AUTH-4): the file and
+ *  its line, counted from 1, for the person to remove deliberately.
+ */
+export type StoredKeyItem = {
+	host: string,
+	file: string,
+	line: number,
+};
 
 /**  A terminal's size in cells. The core takes at least 1×1. */
 export type TerminalSizeItem = {

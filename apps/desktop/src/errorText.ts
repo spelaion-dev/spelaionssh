@@ -4,7 +4,17 @@ import type { CommandError } from "./bindings";
 import { errorDetail } from "./connections";
 
 /** What was being done when a command failed. */
-export type Action = "list" | "read" | "save" | "duplicate" | "delete" | "move" | "open" | "readSettings" | "saveSettings";
+export type Action =
+  | "list"
+  | "read"
+  | "save"
+  | "duplicate"
+  | "delete"
+  | "move"
+  | "open"
+  | "answer"
+  | "readSettings"
+  | "saveSettings";
 
 function actionText(t: TFunction<"shell">, action: Action): string {
   switch (action) {
@@ -22,6 +32,8 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.move");
     case "open":
       return t("shell:errors.actions.open");
+    case "answer":
+      return t("shell:errors.actions.answer");
     case "readSettings":
       return t("shell:errors.actions.readSettings");
     case "saveSettings":

@@ -23,8 +23,8 @@ use crate::output::RecentOutput;
 use crate::route::{self, Plan, RouteSecrets};
 use crate::screen::ScreenCopy;
 use crate::session::{
-    ConnectStage, DisconnectReason, Failure, FailureKind, SessionId, SessionState, TerminalSize,
-    ViewId,
+    ConnectStage, DisconnectReason, Failure, FailureKind, SessionId, SessionState, StoredKey,
+    TerminalSize, ViewId,
 };
 use crate::view::{InputOrigin, ViewSink};
 use crate::views::Views;
@@ -438,8 +438,24 @@ impl Actor {
     fn failed(&self, error: &TransportError) -> SessionState {
         let kind = match error {
             TransportError::Connect { .. } => FailureKind::Unreachable,
-            TransportError::HostKeyChanged { .. } => FailureKind::HostKeyChanged,
-            TransportError::HostKeyRevoked { .. } => FailureKind::HostKeyRevoked,
+            TransportError::HostKeyChanged {
+                host, file, line, ..
+            } => FailureKind::HostKeyChanged {
+                stored: StoredKey {
+                    host: host.clone(),
+                    file: file.clone(),
+                    line: *line,
+                },
+            },
+            TransportError::HostKeyRevoked {
+                host, file, line, ..
+            } => FailureKind::HostKeyRevoked {
+                stored: StoredKey {
+                    host: host.clone(),
+                    file: file.clone(),
+                    line: *line,
+                },
+            },
             TransportError::HostKeyRejected { .. } => FailureKind::HostKeyRejected,
             TransportError::Auth { .. } => FailureKind::Authentication,
             TransportError::Cancelled => FailureKind::Cancelled,

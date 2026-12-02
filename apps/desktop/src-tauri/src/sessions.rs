@@ -5,8 +5,8 @@
 //! every byte a terminal sends, marked with its view: it decides nothing, and neither does
 //! this module.
 //!
-//! Prompts arrive with SSH-22: until then a session is opened with `NonInteractive`, so an
-//! unknown server's key, a password or a passphrase makes it fail, saying so.
+//! A session's questions (an unknown server's key, a password, a passphrase) are dialogs in
+//! the window that opened it (`prompts`, SSH-22).
 
 use std::sync::Arc;
 
@@ -15,20 +15,22 @@ use specta::Type;
 use spelaionssh_config::personal_folder;
 use spelaionssh_core::{
     ConnectStage, Core, CoreEvent, DisconnectReason, Failure, FailureKind, InputOrigin, KnownHosts,
-    NonInteractive, OutputBatch, SessionId, SessionKind, SessionState, SessionSummary,
+    OutputBatch, Prompts, SessionId, SessionKind, SessionState, SessionSummary, StoredKey,
     TerminalSize, ViewGone, ViewId, ViewSink,
 };
 use spelaionssh_desktop_macros::command;
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody};
-use tauri::{Manager, State};
+use tauri::{Manager, State, WebviewWindow};
 use tauri_specta::Event;
 
 use crate::connections::ConnectionKeyItem;
 use crate::error::{CmdResult, CommandError};
 
-/// The app's core, made once at start over the personal folder.
+/// The app's core, made once at start over the personal folder, and the questions its sessions
+/// wait on.
 pub struct Sessions {
     core: Core,
+    pub(crate) prompts: Prompts,
 }
 
 impl Sessions {
@@ -38,7 +40,10 @@ impl Sessions {
         let personal = personal_folder()?;
         let config = spelaionssh_config::Config::load(&personal, &[]);
         let core = Core::new(config, KnownHosts::for_user(&personal));
-        Some(Self { core })
+        Some(Self {
+            core,
+            prompts: Prompts::new(),
+        })
     }
 
     /// Tells every window of every change the core announces, in order.
@@ -136,11 +141,35 @@ impl From<DisconnectReason> for DisconnectReasonItem {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
+/// Where a `known_hosts` holds the key a server's key was refused for (AUTH-4): the file and
+/// its line, counted from 1, for the person to remove deliberately.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct StoredKeyItem {
+    pub host: String,
+    pub file: String,
+    pub line: u32,
+}
+
+impl From<StoredKey> for StoredKeyItem {
+    fn from(stored: StoredKey) -> Self {
+        Self {
+            host: stored.host,
+            file: stored.file.display().to_string(),
+            line: small(stored.line),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
 pub enum FailureKindItem {
-    HostKeyChanged,
-    HostKeyRevoked,
+    /// Never offered for acceptance: no dialog has a button that accepts it.
+    HostKeyChanged {
+        stored: StoredKeyItem,
+    },
+    HostKeyRevoked {
+        stored: StoredKeyItem,
+    },
     HostKeyRejected,
     Authentication,
     Unreachable,
@@ -154,8 +183,12 @@ pub enum FailureKindItem {
 impl From<FailureKind> for FailureKindItem {
     fn from(kind: FailureKind) -> Self {
         match kind {
-            FailureKind::HostKeyChanged => Self::HostKeyChanged,
-            FailureKind::HostKeyRevoked => Self::HostKeyRevoked,
+            FailureKind::HostKeyChanged { stored } => Self::HostKeyChanged {
+                stored: stored.into(),
+            },
+            FailureKind::HostKeyRevoked { stored } => Self::HostKeyRevoked {
+                stored: stored.into(),
+            },
             FailureKind::HostKeyRejected => Self::HostKeyRejected,
             FailureKind::Authentication => Self::Authentication,
             FailureKind::Unreachable => Self::Unreachable,
@@ -319,18 +352,33 @@ pub async fn list_sessions(state: State<'_, Option<Sessions>>) -> CmdResult<Vec<
 
 /// Opens a session to a connection, reading the files again first so a connection just added
 /// or changed opens as it is now. Connecting goes on behind, announced as `SessionEvent`s;
-/// failing to connect is the session's state, not an error here.
+/// failing to connect is the session's state, not an error here. Its questions are asked in
+/// the window that called this.
 #[command]
 pub async fn open_session(
     key: ConnectionKeyItem,
     size: TerminalSizeItem,
+    window: WebviewWindow,
     state: State<'_, Option<Sessions>>,
 ) -> CmdResult<SessionIdItem> {
     let core = core(&state)?;
+    let prompts = state
+        .as_ref()
+        .map(|sessions| sessions.prompts.clone())
+        .ok_or(CommandError::NoPersonalFolder)?;
     let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
-    core.reload(spelaionssh_config::Config::load(&personal, &[]));
+    let config = spelaionssh_config::Config::load(&personal, &[]);
+    let key: spelaionssh_core::ConnectionKey = key.into();
+    // The name the questions show; the core resolves the connection itself and refuses what
+    // does not resolve.
+    let name = config
+        .resolve(&key)
+        .map(|connection| connection.name)
+        .unwrap_or_else(|_| key.id.to_string());
+    core.reload(config);
+    let interaction = crate::prompts::interaction(&prompts, &window, name);
     let session = core
-        .open(&key.into(), size.into(), Arc::new(NonInteractive))
+        .open(&key, size.into(), interaction)
         .await
         .map_err(|error| CommandError::NotOpened {
             detail: error.to_string(),

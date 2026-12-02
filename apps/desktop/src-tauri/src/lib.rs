@@ -9,6 +9,7 @@
 mod connections;
 mod error;
 mod panics;
+mod prompts;
 mod sessions;
 mod settings;
 
@@ -33,6 +34,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             sessions::acknowledge_view,
             sessions::focus_view,
             sessions::resize_view,
+            prompts::answer_prompt,
+            prompts::pending_prompts,
             settings::get_settings,
             settings::settings_limits,
             settings::save_settings,
@@ -40,7 +43,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         ])
         .events(tauri_specta::collect_events![
             settings::SettingsChanged,
-            sessions::SessionEvent
+            sessions::SessionEvent,
+            prompts::PromptEvent
         ])
         .typ::<CommandError>()
 }
@@ -77,6 +81,12 @@ pub fn run() {
                 "attach_view" | "terminal_input" => sessions::raw_handler(invoke),
                 _ => typed(invoke),
             })
+        })
+        // A window that closes cancels the questions it was asked.
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Destroyed = event {
+                prompts::window_gone(window);
+            }
         })
         .setup(move |app| {
             builder.mount_events(app);
