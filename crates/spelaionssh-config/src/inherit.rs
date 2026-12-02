@@ -170,6 +170,15 @@ impl InheritedServer {
             .map(|(field, file)| (field, file.as_path()))
     }
 
+    /// The same origins over `server`: the fields with their variables replaced.
+    pub(crate) fn with_server(&self, server: ServerFile) -> InheritedServer {
+        InheritedServer {
+            server,
+            file: self.file.clone(),
+            origins: self.origins.clone(),
+        }
+    }
+
     /// Whether `field`'s value came from a folder above rather than the server's own file.
     pub fn is_inherited(&self, field: &Field) -> bool {
         self.origin(field).is_some_and(|origin| origin != self.file)

@@ -562,11 +562,11 @@ fn a_problem_in_an_inherited_value_names_the_folder_file() {
     // The server's own mistake names no other file.
     assert!(message.contains("`port` is 0;"), "{message}");
 
-    // A variable inherited from a folder: the folder is named too.
+    // A malformed variable inherited from a folder: the folder is named too.
     write(
         dir.path(),
         "servers/lab/_folder.toml",
-        "schema_version = 1\nuser = \"${user.name}\"\n",
+        "schema_version = 1\nuser = \"${user.name\"\n",
     );
     write(
         dir.path(),
@@ -578,7 +578,11 @@ fn a_problem_in_an_inherited_value_names_the_folder_file() {
             .resolve(&personal("lab/s"))
             .unwrap_err(),
     );
-    assert!(message.contains(&format!("`user` {from}")), "{message}");
+    assert!(
+        message.contains("`user`: a `${` is not closed"),
+        "{message}"
+    );
+    assert!(message.contains(&from), "{message}");
 }
 
 #[test]
