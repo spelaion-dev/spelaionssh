@@ -28,6 +28,7 @@ pub mod event;
 mod output;
 pub mod prompt;
 pub mod route;
+mod routes;
 mod screen;
 pub mod secrets;
 pub mod session;

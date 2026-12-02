@@ -18,10 +18,11 @@ use std::time::Duration;
 use async_trait::async_trait;
 use spelaionssh_config::ConnectionId;
 use spelaionssh_core::{
-    BATCH_MAX_BYTES, Config, ConnectStage, ConnectionKey, Core, CoreEvent, DisconnectReason,
-    FailureKind, HIGH_WATER_BYTES, HostInfo, InputOrigin, Interaction, KnownHosts, NonInteractive,
-    OutputBatch, RECENT_OUTPUT_DEFAULT_BYTES, ResolveError, Secret, SecretRequest, SessionId,
-    SessionKind, SessionState, Subscription, TerminalSize, ViewGone, ViewId, ViewSink,
+    AnotherConnection, BATCH_MAX_BYTES, Config, ConnectStage, ConnectionKey, Core, CoreEvent,
+    DisconnectReason, FailureKind, HIGH_WATER_BYTES, HostInfo, InputOrigin, Interaction,
+    KnownHosts, NonInteractive, OutputBatch, RECENT_OUTPUT_DEFAULT_BYTES, ResolveError, Secret,
+    SecretRequest, SessionId, SessionKind, SessionState, Subscription, TerminalSize, ViewGone,
+    ViewId, ViewSink,
 };
 use spelaionssh_testing as env;
 use tokio::sync::{Notify, mpsc};
@@ -34,20 +35,24 @@ const SIZE: TerminalSize = TerminalSize { cols: 80, rows: 24 };
 /// A password the target does not take: it must appear in no event.
 const WRONG_PASSWORD: &str = "not-the-password-4f1c9a";
 
-/// The servers of a test: the target, reached directly, and the target without SFTP, whose
-/// key the test's `known_hosts` does not hold.
+/// The servers of a test: the target, reached directly; the target's server allowing one
+/// session per connection; and the target without SFTP, whose key the test's `known_hosts`
+/// does not hold.
 struct Servers {
     target: (String, u16),
+    one_session: (String, u16),
     unknown: (String, u16),
     keys: PathBuf,
 }
 
 fn servers() -> Option<Servers> {
     let target = env::address(env::SSH_TARGET)?;
+    let one_session = env::address(env::SSH_ONE_SESSION)?;
     let unknown = env::address(env::SSH_NOSFTP)?;
     let keys = env::keys()?;
     Some(Servers {
         target: split(&target),
+        one_session: split(&one_session),
         unknown: split(&unknown),
         keys,
     })
@@ -84,6 +89,12 @@ fn fixture_with(servers: &Servers, host_key_as: HostKey) -> Fixture {
     let identity = servers.keys.join("id_ed25519");
     let (host, port) = &servers.target;
     let (unknown_host, unknown_port) = &servers.unknown;
+    let (one_host, one_port) = &servers.one_session;
+    write(
+        root,
+        "servers/one.toml",
+        &server(one_host, *one_port, "[\"key\"]", Some(&identity)),
+    );
     write(
         root,
         "servers/target.toml",
@@ -116,6 +127,8 @@ fn fixture_with(servers: &Servers, host_key_as: HostKey) -> Fixture {
         HostKey::Stored => {}
         HostKey::Revoked => lines.push_str(&format!("@revoked {name} {target_key}\n")),
     }
+    // After the mark, which a test finds at line 2.
+    lines.push_str(&format!("[{one_host}]:{one_port} {target_key}\n"));
     std::fs::write(&known_hosts, lines).expect("known_hosts written");
     let config = Config::load(root, &[]);
     let core = Core::new(
@@ -628,7 +641,8 @@ fn announced(events: &[CoreEvent], session: SessionId) -> Vec<SessionState> {
             | CoreEvent::SessionChanged { session: id, state } => {
                 (*id == session).then(|| state.clone())
             }
-            CoreEvent::SessionRemoved { .. }
+            CoreEvent::SessionOnConnection { .. }
+            | CoreEvent::SessionRemoved { .. }
             | CoreEvent::GroupChanged { .. }
             | CoreEvent::SecretNotSaved { .. } => None,
         })
@@ -1190,6 +1204,113 @@ async fn a_view_attached_to_htop_after_more_than_the_buffer_is_rebuilt_and_the_s
     core.close(session);
 }
 
+/// How many SSH connections the server allowing one session per connection has, as its own
+/// `netstat` counts them, typed in `view`'s shell.
+async fn connections_on_the_server(core: &Core, session: SessionId, view: &mut View, n: u32) {
+    command_bar(
+        core,
+        session,
+        &format!("echo count$((0+{n}))x$(netstat -tn | grep ':2222 ' | grep -c ESTABLISHED)y"),
+    );
+    // The output only (what is typed shows `count$((0+n))`), up to the `y` after the number.
+    let start = format!("count{n}x");
+    view.until(&start, |view| {
+        let text = view.text();
+        text.rfind(&start)
+            .is_some_and(|at| text[at + start.len()..].contains('y'))
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_terminal_on_a_full_server_asks_and_opens_a_second_connection_only_on_yes() {
+    let Some(servers) = servers() else { return };
+    let fixture = fixture(&servers);
+    let core = &fixture.core;
+    let first_person = Arc::new(Another::answering(true));
+    let first = core
+        .open(&key("one"), SIZE, first_person.clone())
+        .await
+        .expect("the server resolves");
+    let mut first_view = View::attach(core, first, true);
+    first_view.until_connected().await;
+    assert!(
+        first_person.asked().is_empty(),
+        "the first connection opens unasked"
+    );
+
+    // A second terminal: the server refuses one more session on that connection, the person
+    // is asked, and says yes.
+    let yes = Arc::new(Another::answering(true));
+    let second = core
+        .open(&key("one"), SIZE, yes.clone())
+        .await
+        .expect("the server resolves");
+    let mut second_view = View::attach(core, second, true);
+    second_view.until_connected().await;
+    let asked = yes.asked();
+    assert_eq!(asked.len(), 1, "asked once");
+    assert_eq!(asked[0].limit, 1);
+    let numbers: Vec<Option<u32>> = core
+        .sessions()
+        .iter()
+        .map(|summary| summary.connection_number)
+        .collect();
+    assert_eq!(
+        numbers,
+        [Some(1), Some(2)],
+        "each session says its connection"
+    );
+    connections_on_the_server(core, first, &mut first_view, 1).await;
+    assert!(first_view.has_text("count1x2y"), "{}", first_view.text());
+
+    // Nobody to ask (the MCP server, the command line): the refusal at once, clearly.
+    let refused = core
+        .open(&key("one"), SIZE, Arc::new(NonInteractive))
+        .await
+        .expect("the server resolves");
+    let mut refused_view = View::attach(core, refused, true);
+    refused_view
+        .until_state("failed", |state| {
+            matches!(state, SessionState::Failed { .. })
+        })
+        .await;
+    let Some(SessionState::Failed { failure }) = refused_view.states().last().cloned() else {
+        unreachable!()
+    };
+    assert_eq!(failure.kind, FailureKind::SessionRefused);
+    assert!(
+        failure.message.contains("refused one more session"),
+        "{}",
+        failure.message
+    );
+    core.close(refused);
+
+    // The second terminal closes, and its connection with it; the first goes on.
+    core.close(second);
+    second_view
+        .until_state("closed", |state| *state == SessionState::Closed)
+        .await;
+    let gone = tokio::time::timeout(LIMIT, async {
+        let mut n = 2;
+        loop {
+            connections_on_the_server(core, first, &mut first_view, n).await;
+            if first_view.has_text(&format!("count{n}x1y")) {
+                break;
+            }
+            n += 1;
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await;
+    assert!(
+        gone.is_ok(),
+        "the second connection stayed: {}",
+        first_view.text()
+    );
+    core.close(first);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_goes_through_every_state_of_its_lifecycle() {
     let Some(servers) = servers() else { return };
@@ -1530,6 +1651,41 @@ impl Interaction for AcceptsAnything {
 
     async fn ask_secret(&self, _request: &SecretRequest) -> Option<Secret> {
         None
+    }
+}
+
+/// Answers the question of a second connection, and keeps what it was asked.
+struct Another {
+    yes: bool,
+    asked: std::sync::Mutex<Vec<AnotherConnection>>,
+}
+
+impl Another {
+    fn answering(yes: bool) -> Self {
+        Self {
+            yes,
+            asked: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    fn asked(&self) -> Vec<AnotherConnection> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl Interaction for Another {
+    async fn confirm_unknown_host(&self, _host: &HostInfo) -> bool {
+        false
+    }
+
+    async fn ask_secret(&self, _request: &SecretRequest) -> Option<Secret> {
+        None
+    }
+
+    async fn confirm_another_connection(&self, request: &AnotherConnection) -> bool {
+        self.asked.lock().unwrap().push(request.clone());
+        self.yes
     }
 }
 

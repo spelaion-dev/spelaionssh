@@ -239,6 +239,29 @@ async fn open(
     (session, states)
 }
 
+/// Closes `session` and waits until it is gone. A server's sessions share its connection
+/// (ADR-021), which closes with its last channel: a session opened before then would find it
+/// still up and be asked nothing, where these tests want each one to log in.
+async fn close(core: &Core, session: SessionId) {
+    let mut events = core.subscribe();
+    core.close(session);
+    let gone = tokio::time::timeout(LIMIT, async {
+        while core
+            .sessions()
+            .iter()
+            .any(|summary| summary.session == session)
+        {
+            match events.recv().await {
+                Some(CoreEvent::SessionRemoved { session: id }) if id == session => return,
+                Some(_) => {}
+                None => return,
+            }
+        }
+    })
+    .await;
+    assert!(gone.is_ok(), "the session was not removed");
+}
+
 /// The states of `session` until it is connected or failed.
 async fn settled(events: &mut Subscription<CoreEvent>, session: SessionId) -> Vec<SessionState> {
     let mut states = Vec::new();
@@ -256,6 +279,7 @@ async fn settled(events: &mut Subscription<CoreEvent>, session: SessionId) -> Ve
                 }
                 CoreEvent::SessionOpened { .. }
                 | CoreEvent::SessionChanged { .. }
+                | CoreEvent::SessionOnConnection { .. }
                 | CoreEvent::SessionRemoved { .. }
                 | CoreEvent::GroupChanged { .. }
                 | CoreEvent::SecretNotSaved { .. } => continue,
@@ -323,7 +347,7 @@ async fn a_changed_host_key_fails_with_its_file_and_line_and_no_answer_can_accep
         "{text}"
     );
     stays_failed(&fixture.core, session, &window, 0).await;
-    fixture.core.close(session);
+    close(&fixture.core, session).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -358,7 +382,7 @@ async fn an_unknown_host_is_shown_with_its_fingerprint_and_trusted_only_when_acc
     }
     assert_eq!(shown[0].connection, "unknown");
     stays_failed(core, session, &refusing, 1).await;
-    core.close(session);
+    close(core, session).await;
     let text = std::fs::read_to_string(&fixture.known_hosts).expect("known_hosts");
     assert_eq!(text.lines().count(), 1, "nothing stored: {text}");
 
@@ -366,13 +390,13 @@ async fn an_unknown_host_is_shown_with_its_fingerprint_and_trusted_only_when_acc
     let confused = Window::new(&prompts, |_| Answer::Secret(Secret::new("yes")));
     let (session, states) = open(core, &prompts, "unknown", &confused).await;
     assert_eq!(failure_kind(&states), FailureKind::HostKeyRejected);
-    core.close(session);
+    close(core, session).await;
 
     // Accepted: it connects, and its key goes to the app's file.
     let accepting = Window::new(&prompts, |_| Answer::Accept);
     let (session, states) = open(core, &prompts, "unknown", &accepting).await;
     assert_eq!(states.last(), Some(&SessionState::Connected), "{states:?}");
-    core.close(session);
+    close(core, session).await;
     let text = std::fs::read_to_string(&fixture.known_hosts).expect("known_hosts");
     assert!(
         text.contains(&host_key(&servers.keys, "target-nosftp")),
@@ -384,7 +408,7 @@ async fn an_unknown_host_is_shown_with_its_fingerprint_and_trusted_only_when_acc
     let (session, states) = open(core, &prompts, "unknown", &silent).await;
     assert_eq!(states.last(), Some(&SessionState::Connected), "{states:?}");
     assert!(silent.shown().is_empty());
-    core.close(session);
+    close(core, session).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -410,19 +434,19 @@ async fn a_password_asked_in_the_window_logs_in_and_a_cancelled_one_fails_cleanl
     );
     // No secret in any event, summary or question.
     assert!(!format!("{states:?}{:?}{shown:?}", core.sessions()).contains(env::SSH_PASSWORD));
-    core.close(session);
+    close(core, session).await;
 
     let cancelling = Window::new(&prompts, |_| Answer::Cancel);
     let (session, states) = open(core, &prompts, "password", &cancelling).await;
     assert_eq!(failure_kind(&states), FailureKind::Cancelled);
     stays_failed(core, session, &cancelling, 1).await;
-    core.close(session);
+    close(core, session).await;
 
     // A yes is not a password: it cancels.
     let confused = Window::new(&prompts, |_| Answer::Accept);
     let (session, states) = open(core, &prompts, "password", &confused).await;
     assert_eq!(failure_kind(&states), FailureKind::Cancelled);
-    core.close(session);
+    close(core, session).await;
     assert!(prompts.pending(WINDOW).is_empty());
 }
 
@@ -463,13 +487,13 @@ async fn a_passphrase_asked_in_the_window_decrypts_the_key_and_a_cancelled_one_f
         })
         .collect();
     assert_eq!(retries, [false, true]);
-    core.close(session);
+    close(core, session).await;
 
     let cancelling = Window::new(&prompts, |_| Answer::Cancel);
     let (session, states) = open(core, &prompts, "passphrase", &cancelling).await;
     assert_eq!(failure_kind(&states), FailureKind::Cancelled);
     stays_failed(core, session, &cancelling, 1).await;
-    core.close(session);
+    close(core, session).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -513,7 +537,7 @@ async fn closing_a_session_while_it_asks_withdraws_the_question() {
         .expect("asked in time")
         .expect("asked");
     assert_eq!(prompts.pending(WINDOW).len(), 1);
-    core.close(session);
+    close(core, session).await;
     let waited = tokio::time::timeout(LIMIT, async {
         while away
             .withdrawn

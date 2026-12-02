@@ -64,6 +64,9 @@ case "${ROLE:-}" in
     ssh_server sshd_target.conf
     # What a forward reaches: an echo service that only listens on the target's loopback.
     socat TCP-LISTEN:7777,bind=127.0.0.1,fork,reuseaddr EXEC:cat &
+    # The same server allowing one session per connection, on 2222: a second shell, SFTP
+    # channel or command on a connection is refused (ADR-021).
+    /usr/sbin/sshd -p 2222 -o PidFile=/run/sshd-2222.pid -o MaxSessions=1
     ;;
   target-nosftp)
     ssh_server sshd_target.conf

@@ -378,7 +378,9 @@ export type SecretText = string;
 export type SessionEvent = SessionEvent_Serialize | SessionEvent_Deserialize;
 
 /**  What the core announced, told to every window. */
-export type SessionEvent_Deserialize = { event: "opened"; session: SessionItem_Deserialize } | { event: "changed"; session: SessionIdItem; state: SessionStateItem_Deserialize } | { event: "removed"; session: SessionIdItem } | 
+export type SessionEvent_Deserialize = { event: "opened"; session: SessionItem_Deserialize } | { event: "changed"; session: SessionIdItem; state: SessionStateItem_Deserialize } | 
+/**  The session is on connection `number` of its route (ADR-021). */
+{ event: "onConnection"; session: SessionIdItem; number: number } | { event: "removed"; session: SessionIdItem } | 
 /**  Input groups arrive with SSH-42; their changes are passed on as they are. */
 { event: "groupChanged"; group: number; members: SessionIdItem[] } | 
 /**
@@ -388,7 +390,9 @@ export type SessionEvent_Deserialize = { event: "opened"; session: SessionItem_D
 { event: "secretNotSaved"; session: SessionIdItem; message: string };
 
 /**  What the core announced, told to every window. */
-export type SessionEvent_Serialize = { event: "opened"; session: SessionItem_Serialize } | { event: "changed"; session: SessionIdItem; state: SessionStateItem_Serialize } | { event: "removed"; session: SessionIdItem } | 
+export type SessionEvent_Serialize = { event: "opened"; session: SessionItem_Serialize } | { event: "changed"; session: SessionIdItem; state: SessionStateItem_Serialize } | 
+/**  The session is on connection `number` of its route (ADR-021). */
+{ event: "onConnection"; session: SessionIdItem; number: number } | { event: "removed"; session: SessionIdItem } | 
 /**  Input groups arrive with SSH-42; their changes are passed on as they are. */
 { event: "groupChanged"; group: number; members: SessionIdItem[] } | 
 /**
@@ -410,6 +414,11 @@ export type SessionItem_Deserialize = {
 	connection?: ConnectionKeyItem_Deserialize | null,
 	name: string,
 	state: SessionStateItem_Deserialize,
+	/**
+	 *  Which connection of its route the session is on (1 the first, ADR-021); `None` until
+	 *  it has a channel.
+	 */
+	connection_number?: number | null,
 };
 
 /**  A session as the core lists it. */
@@ -419,6 +428,11 @@ export type SessionItem_Serialize = {
 	connection: ConnectionKeyItem_Serialize | null,
 	name: string,
 	state: SessionStateItem_Serialize,
+	/**
+	 *  Which connection of its route the session is on (1 the first, ADR-021); `None` until
+	 *  it has a channel.
+	 */
+	connection_number: number | null,
 };
 
 export type SessionKindItem = "ssh" | "telnet";

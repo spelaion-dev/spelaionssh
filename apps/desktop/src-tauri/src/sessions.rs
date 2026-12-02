@@ -256,6 +256,9 @@ pub struct SessionItem {
     pub connection: Option<ConnectionKeyItem>,
     pub name: String,
     pub state: SessionStateItem,
+    /// Which connection of its route the session is on (1 the first, ADR-021); `None` until
+    /// it has a channel.
+    pub connection_number: Option<u32>,
 }
 
 impl From<SessionSummary> for SessionItem {
@@ -266,6 +269,7 @@ impl From<SessionSummary> for SessionItem {
             connection: summary.connection.as_ref().map(ConnectionKeyItem::from),
             name: summary.name,
             state: summary.state.into(),
+            connection_number: summary.connection_number,
         }
     }
 }
@@ -280,6 +284,11 @@ pub enum SessionEvent {
     Changed {
         session: SessionIdItem,
         state: SessionStateItem,
+    },
+    /// The session is on connection `number` of its route (ADR-021).
+    OnConnection {
+        session: SessionIdItem,
+        number: u32,
     },
     Removed {
         session: SessionIdItem,
@@ -313,11 +322,16 @@ impl From<CoreEvent> for SessionEvent {
                     connection: connection.as_ref().map(ConnectionKeyItem::from),
                     name,
                     state: state.into(),
+                    connection_number: None,
                 },
             },
             CoreEvent::SessionChanged { session, state } => Self::Changed {
                 session: SessionIdItem(session.0),
                 state: state.into(),
+            },
+            CoreEvent::SessionOnConnection { session, number } => Self::OnConnection {
+                session: SessionIdItem(session.0),
+                number,
             },
             CoreEvent::SessionRemoved { session } => Self::Removed {
                 session: SessionIdItem(session.0),

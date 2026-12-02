@@ -51,6 +51,7 @@ turns a missing variable into a failure.
 | `SPELAION_TEST_SSH_BASTION` | `127.0.0.1:24221` | bastion1, the chain's first hop |
 | `SPELAION_TEST_SSH_TARGET` | `127.0.0.1:24222` | the target, directly (no hops) |
 | `SPELAION_TEST_SSH_NOSFTP` | `127.0.0.1:24223` | the target without the SFTP subsystem |
+| `SPELAION_TEST_SSH_ONE_SESSION` | `127.0.0.1:24224` | the target's server allowing one session per connection |
 | `SPELAION_TEST_TELNET` | `127.0.0.1:24230` | the Telnet server |
 | `SPELAION_TEST_SSH_KNOCK` | `127.0.0.1:24240` | the knock host: SSH only after the knock sequence |
 | `SPELAION_TEST_SOCKS` | `127.0.0.1:24280` | the SOCKS5 proxy |
@@ -97,6 +98,7 @@ and the Telnet server logs in.
 | `bastion2`, legacy algorithms | `bastion2:2210` to `bastion2:2217`, from bastion1 or a proxy | old equipment that speaks only what the `legacy_algorithms` switch adds (ADR-019): 2210 only the legacy key exchanges (`diffie-hellman-group14-sha1`, `group-exchange-sha1`, `group1-sha1`) and only the legacy ciphers (`aes256-cbc`, `aes192-cbc`, `aes128-cbc`, `3des-cbc`); 2211 to 2213 one of those key exchanges each, in that order, with the modern ciphers; 2214 to 2217 one of those ciphers each, in that order, with the modern key exchanges |
 | `bastion2`, old MACs | `bastion2:2200` and `bastion2:2201`, from bastion1 or a proxy | the same server shaped like an old one: AES-CTR ciphers only, so a MAC must be agreed; 2200 offers only `hmac-sha1` and `hmac-md5`, 2201 only `hmac-md5` (no client of ours should agree one) |
 | `target` | `127.0.0.1:24222`; `target:22` from bastion2 or a proxy | OpenSSH with a shell and a PTY, SFTP, keys and a password, `MaxSessions` 10 (OpenSSH's default); a host certificate for its ed25519 key, shown only to a client that asks for certificates |
+| `target`, one session | `127.0.0.1:24224`; `target:2222` behind | the target's server (same host key, users and password) with `MaxSessions 1`: a second shell, SFTP channel or command on one connection is refused |
 | `target-nosftp` | `127.0.0.1:24223`; `target-nosftp:22` behind | the target without the SFTP subsystem; its health check fails if sshd offers one |
 | `telnet` | `127.0.0.1:24230`; `telnet:23` behind | BusyBox `telnetd`, with option negotiation and a login prompt |
 | `knock` | `127.0.0.1:24240`, knocked at `127.0.0.1:24241`/tcp, `:24242`/udp, `:24243`/tcp | the target's sshd (same host key, password and key) behind a gate: port 22 lets one connection through after the three knocks in that order, the last less than 30 s before, and closes any other before sshd sees it. `KNOCK_SEQUENCE` in `spelaionssh-testing` |
