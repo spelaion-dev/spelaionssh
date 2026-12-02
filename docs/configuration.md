@@ -270,8 +270,15 @@ The nearest value wins: the server's own, then each `_folder.toml` going up to `
 - A list replaces whole: `auth`, `tags`.
 - A table merges field by field: `[terminal]`, `[session]`; `env` inside `[session]` merges
   variable by variable.
-- `host`, `name` and `description` are never inherited.
+- `host`, `name` and `description` are never inherited. A folder's own `name` and
+  `description` are for the folder in the tree, and a folder file has no `host`.
 - `tunnel = ""` means no profile, whatever a folder above says.
+- A folder's SSH-only defaults (`user`, `auth`, `identity_file`, `password`, `[session]`) do
+  not reach a Telnet server. Written in a Telnet server's own file, they are an error.
+- A folder file that does not load holds back every server below it until it does: its
+  defaults are never skipped.
+
+The app shows, for each field of a server, the file its value came from.
 
 ## Checking a team folder
 

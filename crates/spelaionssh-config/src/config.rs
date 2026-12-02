@@ -3,7 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::folder::{self, SERVERS_DIR, TEAM_DIR};
-use crate::model::{Protocol, ServerFile, parse_server};
+use crate::inherit::{Field, InheritedServer, inherit};
+use crate::model::{FolderFile, Protocol, ServerFile, parse_folder, parse_server};
 use crate::problem::FileProblem;
 use crate::{
     AgentAccess, AuthMethod, ConnectionId, ConnectionKey, FolderRoot, NetworkOptions, ResolveError,
@@ -18,6 +19,8 @@ pub struct Config {
     personal: PathBuf,
     /// Every server of every layer, sorted by key.
     servers: Vec<Entry>,
+    /// Every folder file of every layer, sorted by layer and path.
+    folders: Vec<FolderEntry>,
     /// What could not be read that is not a server: a folder, a name that is not text.
     problems: Vec<FileProblem>,
 }
@@ -32,6 +35,43 @@ struct Entry {
 #[derive(Debug, Clone)]
 enum EntryState {
     Loaded(Box<ServerFile>),
+    Broken(FileProblem),
+}
+
+#[derive(Debug, Clone)]
+struct FolderEntry {
+    layer: Option<FolderRoot>,
+    path: String,
+    file: PathBuf,
+    state: FolderState,
+}
+
+#[derive(Debug, Clone)]
+enum FolderState {
+    Loaded(Box<FolderFile>),
+    Broken(FileProblem),
+}
+
+/// A directory of `servers/` that has a `_folder.toml`, as the tree shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderSummary {
+    /// Its team folder; `None` for the personal one.
+    pub layer: Option<FolderRoot>,
+    /// Its directory under `servers/`, with `/` between folders; `""` for `servers/` itself.
+    pub path: String,
+    /// Its `_folder.toml`.
+    pub file: PathBuf,
+    pub listing: FolderListing,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FolderListing {
+    Folder {
+        /// Its `name`, else its directory's name (`""` for `servers/` itself).
+        name: String,
+        description: Option<String>,
+    },
+    /// Its file does not load: no server below it is resolved until it does.
     Broken(FileProblem),
 }
 
@@ -52,7 +92,9 @@ pub enum Listing {
     Broken(FileProblem),
 }
 
-/// What the tree shows of a server, as its file says it.
+/// What the tree shows of a server: its own name, description and host, and its tags,
+/// protocol and environment type with its folders' defaults applied (as its own file says
+/// them when a folder file above it does not load).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerOverview {
     /// Its `name`, else its file's name.
@@ -73,6 +115,7 @@ impl Config {
         let mut config = Config {
             personal: personal.to_path_buf(),
             servers: Vec::new(),
+            folders: Vec::new(),
             problems: Vec::new(),
         };
         config.load_layer(None, &personal.join(SERVERS_DIR));
@@ -82,12 +125,30 @@ impl Config {
         }
         config.servers.sort_by(|a, b| a.key.cmp(&b.key));
         config
+            .folders
+            .sort_by(|a, b| (&a.layer, &a.path).cmp(&(&b.layer, &b.path)));
+        config
     }
 
     fn load_layer(&mut self, folder: Option<FolderRoot>, servers: &Path) {
-        let (found, problems) = folder::find_servers(servers);
-        self.problems.extend(problems);
-        for server in found {
+        let found = folder::find_servers(servers);
+        self.problems.extend(found.problems);
+        for found_folder in found.folders {
+            let state = match found_folder
+                .text
+                .and_then(|text| parse_folder(&found_folder.file, &text))
+            {
+                Ok(file) => FolderState::Loaded(Box::new(file)),
+                Err(problem) => FolderState::Broken(problem),
+            };
+            self.folders.push(FolderEntry {
+                layer: folder.clone(),
+                path: found_folder.path,
+                file: found_folder.file,
+                state,
+            });
+        }
+        for server in found.servers {
             let state = match server
                 .text
                 .and_then(|text| parse_server(&server.file, &text))
@@ -120,27 +181,115 @@ impl Config {
                 key: entry.key.clone(),
                 file: entry.file.clone(),
                 listing: match &entry.state {
-                    EntryState::Loaded(server) => Listing::Server(ServerOverview {
-                        name: display_name(&entry.key.id, server),
-                        description: server.description.clone(),
-                        tags: server.tags.clone().unwrap_or_default(),
-                        protocol: server.protocol.unwrap_or_default(),
-                        host: server.host.clone(),
-                        env: server.env.clone(),
-                    }),
+                    EntryState::Loaded(own) => {
+                        let inherited = self.inherit(entry, own).ok();
+                        let server = inherited.as_ref().map_or(&**own, InheritedServer::server);
+                        Listing::Server(ServerOverview {
+                            name: display_name(&entry.key.id, server),
+                            description: server.description.clone(),
+                            tags: server.tags.clone().unwrap_or_default(),
+                            protocol: server.protocol.unwrap_or_default(),
+                            host: server.host.clone(),
+                            env: server.env.clone(),
+                        })
+                    }
                     EntryState::Broken(problem) => Listing::Broken(problem.clone()),
                 },
             })
             .collect()
     }
 
-    /// Every file that did not load: the broken servers and whatever could not be read.
+    /// Every directory of `servers/` with a `_folder.toml`, in every layer, sorted by layer and
+    /// path. Trusted or not; no variable replaced.
+    pub fn folders(&self) -> Vec<FolderSummary> {
+        self.folders
+            .iter()
+            .map(|entry| FolderSummary {
+                layer: entry.layer.clone(),
+                path: entry.path.clone(),
+                file: entry.file.clone(),
+                listing: match &entry.state {
+                    FolderState::Loaded(folder) => FolderListing::Folder {
+                        name: folder.name.clone().unwrap_or_else(|| {
+                            entry.path.rsplit('/').next().unwrap_or_default().to_owned()
+                        }),
+                        description: folder.description.clone(),
+                    },
+                    FolderState::Broken(problem) => FolderListing::Broken(problem.clone()),
+                },
+            })
+            .collect()
+    }
+
+    /// Every file that did not load: the broken servers and folder files, and whatever could
+    /// not be read.
     pub fn problems(&self) -> Vec<FileProblem> {
-        let broken = self.servers.iter().filter_map(|entry| match &entry.state {
+        let servers = self.servers.iter().filter_map(|entry| match &entry.state {
             EntryState::Broken(problem) => Some(problem.clone()),
             EntryState::Loaded(_) => None,
         });
-        broken.chain(self.problems.iter().cloned()).collect()
+        let folders = self.folders.iter().filter_map(|entry| match &entry.state {
+            FolderState::Broken(problem) => Some(problem.clone()),
+            FolderState::Loaded(_) => None,
+        });
+        servers
+            .chain(folders)
+            .chain(self.problems.iter().cloned())
+            .collect()
+    }
+
+    /// A server with the defaults of every `_folder.toml` above it applied, and the file each
+    /// value came from: what the editor shows as inherited. Trusted or not, it resolves
+    /// nothing: no variable replaced, no reference read.
+    ///
+    /// [`ResolveError::NotFound`] when there is no such server; [`ResolveError::Invalid`] when
+    /// its file, or a folder file above it, does not load: a default is never dropped
+    /// silently.
+    pub fn inherited(&self, key: &ConnectionKey) -> Result<InheritedServer, ResolveError> {
+        let entry = self
+            .entry(key)
+            .ok_or_else(|| ResolveError::NotFound { key: key.clone() })?;
+        let message = match &entry.state {
+            EntryState::Loaded(server) => match self.inherit(entry, server) {
+                Ok(inherited) => return Ok(inherited),
+                Err(message) => message,
+            },
+            EntryState::Broken(problem) => problem.to_string(),
+        };
+        Err(ResolveError::Invalid {
+            key: key.clone(),
+            message,
+        })
+    }
+
+    /// The folder files above `entry`, from `servers/` down, applied to its file; or why one
+    /// of them does not load.
+    fn inherit(&self, entry: &Entry, server: &ServerFile) -> Result<InheritedServer, String> {
+        let mut folders = Vec::new();
+        for path in folders_above(&entry.key.id) {
+            let Some(found) = self.folder(entry.key.folder.as_ref(), &path) else {
+                continue;
+            };
+            match &found.state {
+                FolderState::Loaded(folder) => folders.push((found.file.as_path(), &**folder)),
+                FolderState::Broken(problem) => {
+                    return Err(format!(
+                        "{problem}; that folder's defaults apply to this server, which is not \
+                         used until the file loads"
+                    ));
+                }
+            }
+        }
+        Ok(inherit(&entry.file, server, &folders))
+    }
+
+    fn folder(&self, layer: Option<&FolderRoot>, path: &str) -> Option<&FolderEntry> {
+        self.folders
+            .binary_search_by(|entry| {
+                (entry.layer.as_ref(), entry.path.as_str()).cmp(&(layer, path))
+            })
+            .ok()
+            .map(|index| &self.folders[index])
     }
 
     /// A server's file as it was read, for the editor: `None` if there is no such server or
@@ -163,10 +312,11 @@ impl Config {
     /// before refusing it: it exists; its folder is trusted; it is as it was when trusted;
     /// every per-person variable has a value; it is valid.
     ///
-    /// Today it resolves a personal server on its own: team folders are never trusted yet
-    /// (their trust is SSH-39), and a server that needs what is not read yet (a folder's
-    /// defaults, a variable, a network profile, an environment type, a password reference)
-    /// is refused as [`ResolveError::Invalid`], saying what, never resolved in part.
+    /// Today it resolves a personal server with its folders' defaults: team folders are never
+    /// trusted yet (their trust is SSH-39), and a server that needs what is not read yet (a
+    /// variable, a network profile, an environment type, a password reference) is refused as
+    /// [`ResolveError::Invalid`], saying what and in which file, never resolved in part. So is
+    /// one whose own file, or a folder file above it, does not load.
     pub fn resolve(&self, key: &ConnectionKey) -> Result<ResolvedConnection, ResolveError> {
         let entry = self
             .entry(key)
@@ -176,20 +326,21 @@ impl Config {
                 folder: folder.clone(),
             });
         }
+        let inherited = self.inherited(key)?;
         let invalid = |message: String| ResolveError::Invalid {
             key: key.clone(),
             message,
         };
-        let server = match &entry.state {
-            EntryState::Loaded(server) => server,
-            EntryState::Broken(problem) => return Err(invalid(problem.to_string())),
-        };
-        let variables = fields_with_variables(server);
+        let variables = fields_with_variables(inherited.server());
         if !variables.is_empty() {
+            let named: Vec<String> = variables
+                .iter()
+                .map(|field| format!("`{field}`{}", from(&inherited, field)))
+                .collect();
             return Err(invalid(format!(
                 "{}: variables cannot be replaced yet, and {} {} one",
                 entry.file.display(),
-                list(&variables),
+                named.join(", "),
                 if variables.len() == 1 {
                     "has"
                 } else {
@@ -197,10 +348,21 @@ impl Config {
                 },
             )));
         }
-        resolve_server(key, server).map_err(|problems| {
+        resolve_server(key, &inherited).map_err(|problems| {
             invalid(format!("{}: {}", entry.file.display(), problems.join("; ")))
         })
     }
+}
+
+/// The directories of `servers/` whose `_folder.toml` applies to server `id`, from `servers/`
+/// itself (`""`) down to its own: `""`, `prod`, `prod/eu` for `prod/eu/web-1`.
+fn folders_above(id: &ConnectionId) -> Vec<String> {
+    let mut paths = vec![String::new()];
+    let parts: Vec<&str> = id.as_str().split('/').collect();
+    for depth in 1..parts.len() {
+        paths.push(parts[..depth].join("/"));
+    }
+    paths
 }
 
 fn display_name(id: &ConnectionId, server: &ServerFile) -> String {
@@ -213,39 +375,58 @@ fn display_name(id: &ConnectionId, server: &ServerFile) -> String {
     })
 }
 
-fn list(fields: &[String]) -> String {
-    fields
-        .iter()
-        .map(|field| format!("`{field}`"))
-        .collect::<Vec<_>>()
-        .join(", ")
+/// ` (from <folder file>)` when `field`'s value came from a folder above, else nothing: a
+/// problem names the file to change.
+fn from(inherited: &InheritedServer, field: &Field) -> String {
+    match inherited.origin(field) {
+        Some(origin) if inherited.is_inherited(field) => format!(" (from {})", origin.display()),
+        Some(_) | None => String::new(),
+    }
+}
+
+/// The reasons a server is not valid, each naming the folder file its value came from when it
+/// is not the server's own.
+struct Problems<'a> {
+    inherited: &'a InheritedServer,
+    list: Vec<String>,
+}
+
+impl Problems<'_> {
+    fn push(&mut self, field: Field, message: impl Into<String>) {
+        let message = message.into();
+        let from = from(self.inherited, &field);
+        self.list.push(format!("{message}{from}"));
+    }
 }
 
 /// The fields a connection uses that hold a `$`: a variable (`${user.name}`, `${env:X}`) or
 /// its escape (`$$`), which SSH-82 replaces. Until then such a server is not resolved: a
 /// variable is never sent as it is written.
-fn fields_with_variables(server: &ServerFile) -> Vec<String> {
+fn fields_with_variables(server: &ServerFile) -> Vec<Field> {
     let terminal = server.terminal.as_ref();
     let session = server.session.as_ref();
-    let mut texts: Vec<(String, Option<&String>)> = [
-        ("host", Some(&server.host)),
-        ("name", server.name.as_ref()),
-        ("env", server.env.as_ref()),
-        ("user", server.user.as_ref()),
-        ("identity_file", server.identity_file.as_ref()),
-        ("tunnel", server.tunnel.as_ref()),
-        ("terminal.type", terminal.and_then(|t| t.term_type.as_ref())),
+    let mut texts: Vec<(Field, Option<&String>)> = vec![
+        (Field::Host, Some(&server.host)),
+        (Field::Name, server.name.as_ref()),
+        (Field::Env, server.env.as_ref()),
+        (Field::User, server.user.as_ref()),
+        (Field::IdentityFile, server.identity_file.as_ref()),
+        (Field::Tunnel, server.tunnel.as_ref()),
         (
-            "terminal.encoding",
+            Field::TerminalType,
+            terminal.and_then(|t| t.term_type.as_ref()),
+        ),
+        (
+            Field::TerminalEncoding,
             terminal.and_then(|t| t.encoding.as_ref()),
         ),
-        ("session.command", session.and_then(|s| s.command.as_ref())),
-    ]
-    .into_iter()
-    .map(|(field, text)| (field.to_owned(), text))
-    .collect();
+        (
+            Field::SessionCommand,
+            session.and_then(|s| s.command.as_ref()),
+        ),
+    ];
     for (name, value) in session.and_then(|s| s.env.as_ref()).into_iter().flatten() {
-        texts.push((format!("session.env.{name}"), Some(value)));
+        texts.push((Field::SessionEnv(name.clone()), Some(value)));
     }
     texts
         .into_iter()
@@ -254,35 +435,44 @@ fn fields_with_variables(server: &ServerFile) -> Vec<String> {
         .collect()
 }
 
-/// A personal server with nothing inherited, or every reason it is not valid.
+/// A personal server with its folders' defaults applied, or every reason it is not valid.
 fn resolve_server(
     key: &ConnectionKey,
-    server: &ServerFile,
+    inherited: &InheritedServer,
 ) -> Result<ResolvedConnection, Vec<String>> {
-    let mut problems = Vec::new();
+    let server = inherited.server();
+    let mut problems = Problems {
+        inherited,
+        list: Vec::new(),
+    };
     let protocol = server.protocol.unwrap_or_default();
 
-    // What is not read yet: refused, never ignored.
+    // What is not read yet: refused, never ignored. `tunnel = ""` is no profile, whatever a
+    // folder above says.
     if let Some(tunnel) = server.tunnel.as_deref().filter(|t| !t.is_empty()) {
-        problems.push(format!(
-            "network profiles cannot be used yet (`tunnel = \"{tunnel}\"`); \
-             `tunnel = \"\"` or no `tunnel` connects directly"
-        ));
+        problems.push(
+            Field::Tunnel,
+            format!(
+                "network profiles cannot be used yet (`tunnel = \"{tunnel}\"`); \
+                 `tunnel = \"\"` or no `tunnel` connects directly"
+            ),
+        );
     }
     if let Some(env) = &server.env {
         // Environment types are read with SSH-116.
-        problems.push(format!(
-            "environment types cannot be read yet (`env = \"{env}\"`)"
-        ));
+        problems.push(
+            Field::Env,
+            format!("environment types cannot be read yet (`env = \"{env}\"`)"),
+        );
     }
 
     let host = server.host.trim();
     if host.is_empty() {
-        problems.push("`host` is empty".into());
+        problems.push(Field::Host, "`host` is empty");
     }
     let port = match server.port {
         Some(0) => {
-            problems.push("`port` is 0".into());
+            problems.push(Field::Port, "`port` is 0");
             0
         }
         Some(port) => port,
@@ -298,18 +488,32 @@ fn resolve_server(
     let endpoint = match protocol {
         Protocol::Ssh => ssh_endpoint(server, host, port, &mut problems),
         Protocol::Telnet => {
-            for (field, written) in [
-                ("user", server.user.is_some()),
-                ("auth", server.auth.is_some()),
-                ("identity_file", server.identity_file.is_some()),
-                ("password", server.password.is_some()),
-                ("[session]", server.session.is_some()),
+            // Only the server's own file can say these here: a folder's SSH-only defaults do
+            // not reach a Telnet server.
+            for (field, name, written) in [
+                (Field::User, "user", server.user.is_some()),
+                (Field::Auth, "auth", server.auth.is_some()),
+                (
+                    Field::IdentityFile,
+                    "identity_file",
+                    server.identity_file.is_some(),
+                ),
+                (Field::Password, "password", server.password.is_some()),
             ] {
                 if written {
-                    problems.push(format!(
-                        "`{field}` is not for a Telnet server: the device asks, and the person answers"
-                    ));
+                    problems.push(
+                        field,
+                        format!(
+                            "`{name}` is not for a Telnet server: the device asks, and the person answers"
+                        ),
+                    );
                 }
+            }
+            if server.session.is_some() {
+                problems.list.push(
+                    "`[session]` is not for a Telnet server: the device asks, and the person answers"
+                        .into(),
+                );
             }
             ResolvedEndpoint::Telnet {
                 host: host.to_owned(),
@@ -332,8 +536,8 @@ fn resolve_server(
         None => SessionOptions::default(),
     };
 
-    if !problems.is_empty() {
-        return Err(problems);
+    if !problems.list.is_empty() {
+        return Err(problems.list);
     }
     Ok(ResolvedConnection {
         key: key.clone(),
@@ -344,7 +548,8 @@ fn resolve_server(
         terminal,
         session,
         network,
-        // Only the person's `ssh/agents.toml` turns it on (SSH-60): never a server's file.
+        // Only the person's `ssh/agents.toml` turns it on (SSH-60): never a server's file,
+        // nor a folder's.
         agent_access: AgentAccess::default(),
     })
 }
@@ -353,16 +558,16 @@ fn ssh_endpoint(
     server: &ServerFile,
     host: &str,
     port: u16,
-    problems: &mut Vec<String>,
+    problems: &mut Problems<'_>,
 ) -> ResolvedEndpoint {
     let user = match server.user.as_deref().map(str::trim) {
         Some(user) if !user.is_empty() => user.to_owned(),
         Some(_) => {
-            problems.push("`user` is empty".into());
+            problems.push(Field::User, "`user` is empty");
             String::new()
         }
         None => {
-            problems.push("an SSH server needs a `user`".into());
+            problems.push(Field::User, "an SSH server needs a `user`");
             String::new()
         }
     };
@@ -371,7 +576,7 @@ fn ssh_endpoint(
         .clone()
         .unwrap_or_else(|| vec![AuthMethod::Agent]);
     if auth.is_empty() {
-        problems.push("`auth` lists no way to authenticate".into());
+        problems.push(Field::Auth, "`auth` lists no way to authenticate");
     }
     let identity_file = server
         .identity_file
@@ -379,13 +584,16 @@ fn ssh_endpoint(
         .and_then(|path| match expand_home(path) {
             Ok(path) => Some(path),
             Err(problem) => {
-                problems.push(problem);
+                problems.push(Field::IdentityFile, problem);
                 None
             }
         });
     if server.password.is_some() {
         // Its reference is read with the keychain's items (SSH-34, SSH-83).
-        problems.push("password references cannot be used yet (`password`)".into());
+        problems.push(
+            Field::Password,
+            "password references cannot be used yet (`password`)",
+        );
     }
     ResolvedEndpoint::Ssh {
         server: ResolvedHop {
@@ -412,21 +620,28 @@ fn expand_home(path: &str) -> Result<PathBuf, String> {
     }
 }
 
-fn terminal_options(server: &ServerFile, problems: &mut Vec<String>) -> TerminalOptions {
+fn terminal_options(server: &ServerFile, problems: &mut Problems<'_>) -> TerminalOptions {
     let mut options = TerminalOptions::default();
     let Some(terminal) = &server.terminal else {
         return options;
     };
     for (field, value, target) in [
-        ("terminal.type", &terminal.term_type, &mut options.term_type),
         (
-            "terminal.encoding",
+            Field::TerminalType,
+            &terminal.term_type,
+            &mut options.term_type,
+        ),
+        (
+            Field::TerminalEncoding,
             &terminal.encoding,
             &mut options.encoding,
         ),
     ] {
         match value.as_deref().map(str::trim) {
-            Some("") => problems.push(format!("`{field}` is empty")),
+            Some("") => {
+                let message = format!("`{field}` is empty");
+                problems.push(field, message);
+            }
             Some(value) => *target = value.to_owned(),
             None => {}
         }
@@ -434,11 +649,14 @@ fn terminal_options(server: &ServerFile, problems: &mut Vec<String>) -> Terminal
     options
 }
 
-fn network_options(server: &ServerFile, problems: &mut Vec<String>) -> NetworkOptions {
+fn network_options(server: &ServerFile, problems: &mut Problems<'_>) -> NetworkOptions {
     let defaults = NetworkOptions::default();
     let connect_timeout = match server.connect_timeout {
         Some(0) => {
-            problems.push("`connect_timeout` is 0: it would never wait".into());
+            problems.push(
+                Field::ConnectTimeout,
+                "`connect_timeout` is 0: it would never wait",
+            );
             defaults.connect_timeout
         }
         Some(seconds) => seconds,
@@ -452,5 +670,19 @@ fn network_options(server: &ServerFile, problems: &mut Vec<String>) -> NetworkOp
         },
         keepalive_count: server.keepalive_count.unwrap_or(defaults.keepalive_count),
         connect_timeout,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_folders_above_a_server_go_from_servers_down() {
+        assert_eq!(folders_above(&ConnectionId::new("web")), [""]);
+        assert_eq!(
+            folders_above(&ConnectionId::new("prod/eu/web-1")),
+            ["", "prod", "prod/eu"]
+        );
     }
 }

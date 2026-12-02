@@ -52,7 +52,8 @@ fn every_server_file_is_listed_by_its_id_and_a_broken_one_beside_the_rest() {
         "servers/_folder.toml",
         "schema_version = 1\nname = \"All\"\n",
     );
-    write(root, "servers/prod/_folder.toml", "anything");
+    // A broken folder file is a problem of its own.
+    let broken_folder = write(root, "servers/prod/_folder.toml", "anything");
     write(root, "servers/notes.md", "# notes");
     write(
         root,
@@ -114,7 +115,9 @@ fn every_server_file_is_listed_by_its_id_and_a_broken_one_beside_the_rest() {
         }
         Listing::Server(_) => panic!("a newer file loaded"),
     }
-    assert_eq!(config.problems().len(), 2);
+    let problems = config.problems();
+    assert_eq!(problems.len(), 3, "{problems:?}");
+    assert!(problems.iter().any(|problem| problem.file == broken_folder));
     assert!(config.server(&personal("prod/broken")).is_none());
     assert_eq!(config.server(&personal("web")).unwrap().host, "web");
 }
