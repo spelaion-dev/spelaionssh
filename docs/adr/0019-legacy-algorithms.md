@@ -1,9 +1,9 @@
 # ADR-019: Legacy algorithms: off by default, turned on per server
 
-- **Status:** Proposed, conditional on its own test (a server that offers only legacy
-  algorithms, in `testing/docker`)
+- **Status:** Accepted, conditional on its own test (a server that offers only legacy
+  algorithms, in `testing/docker`; SSH-130)
 - **Date:** 2026-12-02
-- **Direction given by the owner:** 2026-12-02 (they must be possible to turn on)
+- **Accepted by the owner:** 2026-12-02 (their direction: they must be possible to turn on)
 - **Builds on:** ADR-003 (in-process SSH), ADR-007 (host keys), ADR-014 (team folders),
   ADR-017 (the schema)
 
