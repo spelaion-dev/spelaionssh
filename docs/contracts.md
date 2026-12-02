@@ -1,0 +1,250 @@
+# Contracts between crates
+
+What each crate gives the others, what it may ask of them, and the rules at each boundary.
+Several agents build these crates at the same time; this is what lets their work fit.
+
+- Where a contract is already code, the code is the contract and this document only points to
+  it: the public types of `spelaion-transport`, `spelaionssh-config` and `spelaionssh-core`,
+  with tests for the rules that can be tested.
+- Where it is not code yet, it is written here as the signatures to deliver, marked **to
+  arrive** with the work item that brings them. An item may change a name or a parameter it
+  finds wrong; it changes this document in the same pull request.
+- The reasons are in `adr/`; how the pieces fit is in `architecture.md`.
+
+## Who depends on whom
+
+```
+ apps/desktop ──────────────┐            apps/cli
+      │                     │            │      │
+      │                     ▼            ▼      │
+      │              spelaionssh-core ◄─ spelaionssh-mcp
+      │               │      │     │            │
+      ▼               ▼      ▼     ▼            │
+ spelaionssh-config ◄─┘  spelaion-transport     │
+      ▲                  spelaionssh-store ◄────┘
+      └─────────────────────────────────────────┘
+```
+
+| Crate | Depends on | Never |
+|---|---|---|
+| `spelaionssh-config` | nothing of ours | the network; a secret's value |
+| `spelaion-transport` | nothing of ours | the configuration, Tauri |
+| `spelaionssh-store` | nothing of ours | secrets, session output |
+| `spelaionssh-core` | config, transport, store | Tauri, an adapter |
+| `spelaionssh-mcp` | core, config, store | the transport directly |
+| `apps/desktop` | core, config | the transport or the store directly |
+| `apps/cli` | mcp, config | the core for `check` |
+
+- A type two crates share lives in the lower one. The configuration and the transport do not
+  know each other, so each has its own `AuthMethod` and `ProxyKind`, and the core's `route`
+  module is the one place where one becomes the other, with exhaustive matches.
+- An adapter gets the transport's prompt types through the core's re-exports
+  (`spelaionssh_core::Interaction` and the rest), never by depending on the transport.
+- `spelaionssh check` uses only `spelaionssh-config`, which cannot read a secret: that is why
+  it can run anywhere.
+
+## Configuration → core
+
+In code: `spelaionssh_config::{ConnectionKey, ConnectionId, FolderRoot, ResolvedConnection,
+ResolvedEndpoint, ResolvedRoute, ResolvedHop, ResolvedProxy, SecretRef, ResolveError,
+FieldChange, Tone, AgentAccess}`.
+
+To arrive, with the schema (SSH-6) and its first items (SSH-13, SSH-39, SSH-82):
+
+```rust
+impl Config {
+    /// The personal directory and the open team folders. A broken file is a problem to
+    /// show, not a failure to load the rest.
+    pub fn load(personal: &Path, folders: &[FolderRoot]) -> Config;
+    /// Everything the tree shows, trusted or not. No variable replaced, no secret named.
+    pub fn list(&self) -> Vec<ConnectionSummary>;
+    pub fn resolve(&self, key: &ConnectionKey) -> Result<ResolvedConnection, ResolveError>;
+}
+```
+
+Rules:
+
+- **`resolve` refuses in this order**, and resolves nothing of the item before refusing: it
+  exists; its folder is trusted; it is as it was when trusted; every per-person variable it
+  and its route use has a value (all the missing ones are returned together); it is valid.
+- **No secret's value, ever.** A password is a `SecretRef`. For the keychain the
+  configuration computes the entry's full name, which carries the team folder's path, and
+  the core only reads it.
+- **`ResolvedConnection` is complete**: inheritance applied, variables replaced, the route
+  written in full (ADR-006). The core asks the configuration nothing else to open it.
+- For SSH the server is the `ResolvedEndpoint`, not a hop of `ResolvedRoute`: the route is
+  only how to get near it.
+- `ResolveError` is never a failure of the program. Each variant is something the person
+  does first; the window turns `NeedsReview` and `MissingVariables` into their dialogs
+  (ADR-014) and then asks again.
+
+## Transport → core
+
+In code: `spelaion_transport::{RouteSpec, HopSpec, ProxySpec, ProxyKind, AuthMethod,
+ConnectOptions, Target, Interaction, NonInteractive, HostInfo, SecretRequest,
+KeyPassphraseAnswer, Secret, RouteStage, ConnectionState, TransportError, ProxyFailure}`.
+They are SpelaionDB's, so the code SSH-107 brings from there fits them.
+
+To arrive (SSH-107, then SSH-14 and SSH-28):
+
+```rust
+/// Opens the route and returns the connection to its last hop, authenticated.
+pub async fn connect(
+    route: &RouteSpec,
+    interaction: Arc<dyn Interaction>,
+    observer: impl Fn(RouteStage) + Send + Sync + 'static,
+) -> Result<Connection, TransportError>;
+
+/// A byte stream to `target`: from the route's last hop; with no hops, through the proxy;
+/// with neither, a plain TCP connection.
+pub async fn open_stream(
+    route: &RouteSpec,
+    target: &Target,
+    interaction: Arc<dyn Interaction>,
+    observer: impl Fn(RouteStage) + Send + Sync + 'static,
+) -> Result<ByteStream, TransportError>;
+
+impl Connection {
+    pub fn state(&self) -> ConnectionState;
+    /// Resolves when the state is no longer `Up`.
+    pub async fn ended(&self) -> ConnectionState;
+    /// A session channel: for a shell with a PTY, a command, or a subsystem (SFTP).
+    pub async fn open_session(&self) -> Result<SessionChannel, TransportError>;
+    /// A `direct-tcpip` channel from the server: a forward, or a stream to another host.
+    pub async fn open_direct_tcpip(&self, target: &Target) -> Result<ByteStream, TransportError>;
+    pub async fn close(&self);
+}
+```
+
+Rules:
+
+- **One connection carries every use of a server**: the shell, SFTP, commands and forwards
+  are channels of the same `Connection` (ADR-003). Opening one more is cheap; phase 0
+  measured 2 to 6 ms.
+- **The chain lives as long as the `Connection`.** Closing it, or dropping its last handle,
+  closes every hop. A hop that goes down takes the connection to `Down` with that hop named.
+- **A channel is closed explicitly.** Phase 0 found that a dropped `russh` channel is not
+  closed and keeps its session on the server: `SessionChannel` closes on drop, or the
+  transport does it for it.
+- **A server may refuse one more session channel** (OpenSSH's `MaxSessions`, 10 by default).
+  The transport reports it as its own error, apart from a failure of the connection, which
+  stays usable. What the core does then is SSH-111's decision.
+- **Nothing is reopened or re-run.** `ConnectionState` only moves forward.
+- **Prompts go through `Interaction` and nowhere else.** The transport never reads a
+  terminal or an environment variable for a secret.
+- `ByteStream` is `AsyncRead + AsyncWrite + Send + Unpin`.
+
+## Core → adapters
+
+In code: `spelaionssh_core::session` (identity and lifecycle), `view` (output and
+backpressure), `event` (what the core announces) and `route` (a resolved connection as the
+transport takes it).
+
+To arrive (SSH-17 the sessions, SSH-42 the groups, then each area with its first item):
+
+```rust
+impl Core {
+    /// Every later change, in order. Ask `sessions` first, then follow these.
+    pub fn subscribe(&self) -> Subscription<CoreEvent>;
+    pub fn sessions(&self) -> Vec<SessionSummary>;
+
+    /// Resolves the connection and starts a session. It returns as soon as the session
+    /// exists: connecting goes on behind, announced as events.
+    pub async fn open(
+        &self,
+        key: &ConnectionKey,
+        size: TerminalSize,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<SessionId, ResolveError>;
+    /// Only from disconnected or failed. The same session, the same id.
+    pub fn reconnect(&self, session: SessionId, interaction: Arc<dyn Interaction>);
+    pub fn close(&self, session: SessionId);
+
+    pub fn attach(&self, session: SessionId, sink: Arc<dyn ViewSink>) -> Option<ViewId>;
+    pub fn detach(&self, view: ViewId);
+    /// The view has drawn the session's output up to `offset`.
+    pub fn acknowledge(&self, view: ViewId, offset: u64);
+    pub fn resize(&self, view: ViewId, size: TerminalSize);
+    pub fn write(&self, session: SessionId, bytes: Vec<u8>, origin: InputOrigin);
+
+    pub fn join(&self, group: Option<GroupId>, session: SessionId) -> GroupId;
+    pub fn leave(&self, session: SessionId);
+}
+```
+
+Rules:
+
+- **The core resolves.** `open` takes a `ConnectionKey` and calls the configuration itself:
+  no adapter can open something the configuration refused, so trust cannot be skipped.
+- **Failing to connect is a state, not an error.** `open` fails only with a `ResolveError`.
+  A host key, a password, a hop that does not answer: the session exists and goes to
+  `Failed`, where the person can read why and try again.
+- **The lifecycle is `SessionState::may_become`**, tested. A lost connection goes to
+  `Disconnected` and stays there until the person asks: nothing reconnects on its own, and
+  nothing typed or run before is sent again.
+- **Output is one stream of bytes per session**, counted from 0 and never restarted, not even
+  by a reconnect. Every `OutputBatch` says where it starts.
+- **Attaching**: the view gets the session's state, then the output the core still holds
+  from wherever that starts, then the live stream. A view that attaches late starts at an
+  offset above 0 and must not assume a clean screen before it.
+- **Backpressure**: a view acknowledges the offset it has drawn up to. While the slowest
+  attached view is `HIGH_WATER_BYTES` or more behind, the session reads nothing from the
+  network. A view that is not on screen acknowledges what it receives without drawing it. A
+  session with no view keeps reading and keeps only its most recent output.
+- **Batches**: at most `BATCH_MAX_BYTES`; one leaves when it is full or when the view's frame
+  ends, whichever comes first. Raw bytes all the way: never text, JSON or base64.
+- **Size**: a session has one size, that of the view the person last typed in or resized.
+  Other views of the same session show it at that size.
+- **Input** is bytes in the order `write` was called, per session. The core repeats it to the
+  session's input group only when `InputOrigin::reaches_group` says so. The page never fans
+  input out.
+- **Prompts** belong to whoever asked: the `Interaction` given to `open` or `reconnect` is
+  the window's, so a prompt appears there. The MCP server gives `NonInteractive`.
+- **A session belongs to no window.** `close` ends it; closing a window only detaches its
+  views. Asking the person before closing the last view of a live session is the window's
+  job, not the core's.
+- **Types that reach the page** are these, generated to TypeScript (SSH-19), never written
+  by hand. Their `serde` names are the wire format: renaming one is changing the contract.
+
+## Secrets
+
+- The configuration gives a `SecretRef`; the core reads it when connecting, into a `Secret`,
+  and hands it to the transport inside the `RouteSpec` (`route::plan`). Nothing else holds
+  it, and it is dropped when the route is up.
+- `SecretRef::Prompt` is asked through the session's `Interaction` every time.
+- `SecretRef::Command` and `OnePassword` run a program: only for the personal layer or a
+  trusted folder, which the configuration has already checked before giving the reference.
+- A `Secret` is not serializable and prints as `***`. No error message, log line, audit
+  entry, event or MCP result holds one; a test in each of those places says so.
+
+## Store and MCP
+
+- `spelaionssh-store` offers typed functions; no SQL leaves it. Audit entries are appended,
+  never changed, and an agent's call is written before its result is returned.
+- `spelaionssh-mcp` drives the core like any adapter, with `NonInteractive`. A command an
+  agent runs has its own channel and no view; its input is `InputOrigin::Agent`.
+
+## Errors
+
+- `thiserror` in the libraries, `anyhow` only in the binaries.
+- A message names what failed in the person's terms: the hop counted from 1 and its host,
+  the file and its line. Never a secret.
+- What the window must tell apart is a type (`FailureKind`, `ResolveError`), never a message
+  to search in.
+
+## Not fixed yet
+
+| What | Where it is decided |
+|---|---|
+| The terminal's and the session's options in `ResolvedConnection` | SSH-6 (the schema) |
+| What the core does when a server refuses one more channel | SSH-111 |
+| The 45 ms a channel's first output takes through a hop | SSH-110 |
+| Typing latency of other sessions while one floods | SSH-112 |
+| How much recent output a session keeps | a setting; its default with PERF-4 |
+| Files and transfers, forwards, containers and pods | a section here with each area's first item (SSH-51, SSH-67, SSH-93) |
+
+## Changing a contract
+
+A pull request that changes a public type of a crate, or a rule above, changes this document
+in the same pull request and says so in its description. If the change goes against an ADR,
+the new ADR comes first (ADR-016).

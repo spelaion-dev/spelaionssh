@@ -1,7 +1,8 @@
 # SpelaionSSH architecture
 
 How the pieces fit together. What the product must do is in `product-spec.md`; the reasons
-behind each decision are in `adr/`.
+behind each decision are in `adr/`; what each crate gives the others, type by type, is in
+`contracts.md`.
 
 Status (2026-12-01): nothing here is built yet. The decisions are accepted, some conditional
 on an experiment: see `adr/README.md`.

@@ -16,6 +16,10 @@ spelaionssh-core = { path = "crates/spelaionssh-core" }
 spelaionssh-store = { path = "crates/spelaionssh-store" }
 spelaionssh-mcp = { path = "crates/spelaionssh-mcp" }
 
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
