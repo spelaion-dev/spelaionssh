@@ -1,5 +1,7 @@
-// Which of the app's languages the interface uses: the first of the system's that it has, or
-// English (PLAT-3). Kept apart from `i18n.ts` so it can be tested without a page.
+// Which of the app's languages the interface uses: the one the settings choose, else the first
+// of the system's that it has, or English (PLAT-3, SSH-78). Kept apart from `i18n.ts` so it can
+// be tested without a page.
+import type { LanguageItem } from "./bindings";
 
 export const LANGUAGES = ["en", "es"] as const;
 export type Language = (typeof LANGUAGES)[number];
@@ -12,4 +14,19 @@ export function systemLanguage(languages: readonly string[]): Language {
     if (found) return found;
   }
   return "en";
+}
+
+/** The language of the interface for the settings' choice, the system's being `languages`. */
+export function chosenLanguage(choice: LanguageItem, languages: readonly string[]): Language {
+  switch (choice) {
+    case "system":
+      return systemLanguage(languages);
+    case "en":
+    case "es":
+      return choice;
+    default: {
+      const unknown: never = choice;
+      return unknown;
+    }
+  }
 }

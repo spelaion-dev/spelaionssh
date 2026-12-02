@@ -73,7 +73,7 @@
       "open": "abrir la conexión"
     },
     "internal": "un error interno en {{command}}. Vuelve a intentarlo; si se repite, avísanos.",
-    "noPersonalFolder": "no se encontró la carpeta personal. Indica en SPELAION_USER_DIR la carpeta que usar.",
+    "noPersonalFolder": "no se encontró la carpeta personal. Indica en SPELAION_USER_DIR qué carpeta usar.",
     "notFound": "ya no está. Puede que se haya eliminado o renombrado fuera de la aplicación.",
     "notPersonal": "pertenece a una carpeta de equipo, cuyos ficheros se cambian en su repositorio.",
     "unreadable": "su fichero no se carga: {{detail}}",
@@ -85,7 +85,7 @@
     "emptyText": "Cada sesión que abras desde una conexión aparece aquí, en su propia pestaña."
   },
   "tabs": {
-    "label": "Conexiones abiertas",
+    "label": "Sesiones abiertas",
     "close": "Cerrar {{name}}",
     "withState": "{{name}}: {{state}}"
   },
@@ -93,8 +93,8 @@
     "title": "Ajustes",
     "intro": "Los cambios se guardan al hacerlos, en tu carpeta personal, y se aplican a la vez en todas las ventanas.",
     "fileProblem": "Tu fichero de ajustes no se carga, así que se aplican los predeterminados y no se guarda nada hasta que se arregle: {{detail}}",
-    "unavailable": "No se pudieron leer los ajustes: no se encontró la carpeta personal. Indica en SPELAION_USER_DIR la carpeta que usar.",
-    "laterNote": "Los ajustes de abajo se guardan ya y se aplican con las sesiones de terminal, que llegan en una versión posterior.",
+    "unavailable": "No se pudieron leer los ajustes: no se encontró la carpeta personal. Indica en SPELAION_USER_DIR qué carpeta usar.",
+    "laterNote": "La fuente, el tamaño, el cursor, el historial y el renderizador del terminal se aplican al momento. Los demás ajustes de abajo se guardan ya y surten efecto cuando llegan las funciones que los usan.",
     "appearance": "Apariencia",
     "theme": "Tema",
     "themeSystem": "Como el sistema",
@@ -117,7 +117,7 @@
     "cursorBar": "Barra",
     "cursorBlink": "El cursor parpadea",
     "bell": "Campana",
-    "bellVisual": "Destellar el terminal",
+    "bellVisual": "Un destello en el terminal",
     "bellSound": "Reproducir el sonido del sistema",
     "bellNone": "Nada",
     "termType": "Tipo de terminal",
@@ -145,7 +145,7 @@
     "closeLiveSession": "Siempre que se fuera a cerrar una sesión activa",
     "closeSeveral": "Solo cuando se fueran a cerrar dos o más sesiones activas",
     "connections": "Conexiones",
-    "keepalive": "Intervalo de keepalive (segundos)",
+    "keepalive": "Intervalo de keepalive, en segundos",
     "keepaliveHelp": "Para los servidores que no indican ninguno. Con 0 no se envía.",
     "numberRange": "Escribe un número entero del {{min}} al {{max}}.",
     "followActiveTab": "El árbol de conexiones sigue a la pestaña activa",
@@ -153,11 +153,15 @@
     "renderer": "Renderizador",
     "rendererHelp": "WebGL suele ser más rápido; donde se dibuja por software, el renderizador DOM puede serlo más.",
     "rendererWebgl": "WebGL, mientras está en pantalla",
-    "rendererDom": "DOM"
+    "rendererDom": "DOM",
+    "language": "Idioma",
+    "languageSystem": "Como el sistema",
+    "languageEn": "English",
+    "languageEs": "Español"
   },
   "tree": {
     "filter": "Filtrar las conexiones",
-    "filterPlaceholder": "Filtrar: nombre, host, tag:web, env:prod…",
+    "filterPlaceholder": "Filtrar, o tag:web env:prod…",
     "noMatch": "Ninguna conexión coincide con el filtro.",
     "expand": "Expandir",
     "collapse": "Contraer",

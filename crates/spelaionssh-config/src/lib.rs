@@ -67,10 +67,10 @@ pub use save::{DeleteError, SaveError, delete_personal_server, save_personal_ser
 pub use schema::{folder_schema, server_schema};
 pub use settings::{
     Appearance, Bell, CloseQuestion, Closing, ConnectionDefaults, CursorShape, FONT_SIZES,
-    INTERFACE_SIZES, InvalidSetting, MAX_KEEPALIVE_INTERVAL, MAX_SCROLLBACK, MAX_WINDOW_TITLE,
-    MiddleButton, Mouse, OnOutput, Renderer, RightButton, SETTINGS_FILE, SETTINGS_SCHEMA_URL,
-    SETTINGS_SCHEMA_VERSION, Scrolling, Settings, SettingsError, SidebarSide, TabSettings,
-    TerminalSettings, Theme, TreeSettings, WINDOW_TITLE_PLACEHOLDERS, load_settings,
+    INTERFACE_SIZES, InvalidSetting, LanguageChoice, MAX_KEEPALIVE_INTERVAL, MAX_SCROLLBACK,
+    MAX_WINDOW_TITLE, MiddleButton, Mouse, OnOutput, Renderer, RightButton, SETTINGS_FILE,
+    SETTINGS_SCHEMA_URL, SETTINGS_SCHEMA_VERSION, Scrolling, Settings, SettingsError, SidebarSide,
+    TabSettings, TerminalSettings, Theme, TreeSettings, WINDOW_TITLE_PLACEHOLDERS, load_settings,
     parse_settings, save_settings, settings_path, settings_schema,
 };
 pub use tree::{EnvironmentBadge, MoveError, move_personal_server};

@@ -9,6 +9,7 @@
       "$ref": "#/$defs/Appearance",
       "default": {
         "interface_size": 100,
+        "language": "system",
         "sidebar": "left",
         "theme": "system"
       }
@@ -95,6 +96,11 @@
           "maximum": 65535,
           "minimum": 0
         },
+        "language": {
+          "description": "The interface's language; `system` takes the first of the system's that the app has.",
+          "$ref": "#/$defs/LanguageChoice",
+          "default": "system"
+        },
         "sidebar": {
           "description": "Which side of the window the side panel is on.",
           "$ref": "#/$defs/SidebarSide",
@@ -174,6 +180,14 @@
         "block",
         "underline",
         "bar"
+      ]
+    },
+    "LanguageChoice": {
+      "type": "string",
+      "enum": [
+        "system",
+        "en",
+        "es"
       ]
     },
     "MiddleButton": {

@@ -2,7 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import { commands, type SettingsState_Serialize } from "./bindings";
-import "./i18n";
+import { applyLanguage } from "./i18n";
 import "./styles.css";
 import { followTheme } from "./theme";
 
@@ -18,12 +18,13 @@ window.addEventListener("contextmenu", (e) => {
 const root = document.getElementById("root");
 if (!root) throw new Error("missing #root");
 
-// The settings are read before the first render, so the window never flashes the wrong theme
-// or side; the language follows the system's (i18n.ts). Without a personal folder the
+// The settings are read before the first render, so the window never flashes the wrong theme,
+// side or language. Without a personal folder the
 // defaults apply, and the settings page says why.
 void commands.getSettings().then((result) => {
   const initial: SettingsState_Serialize | null = result.status === "ok" ? result.data : null;
   followTheme(initial?.settings.theme ?? "system");
+  applyLanguage(initial?.settings.language ?? "system");
   createRoot(root).render(
     <StrictMode>
       <App initial={initial} />
