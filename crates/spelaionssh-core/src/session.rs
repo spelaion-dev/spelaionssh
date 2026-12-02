@@ -1,0 +1,215 @@
+//! A session's identity and its lifecycle (ADR-004).
+
+use serde::{Deserialize, Serialize};
+
+/// A session of this run of the core. Never reused, and it stays the same across a
+/// reconnect asked by the person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SessionId(pub u64);
+
+/// A view attached to a session: one terminal on screen, in some window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ViewId(pub u64);
+
+/// An input group (ADR-009). A session is in at most one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct GroupId(pub u64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TerminalSize {
+    pub cols: u16,
+    pub rows: u16,
+}
+
+/// What is at the other end. Containers, pods and local programs are added here by the items
+/// of ADR-015.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionKind {
+    Ssh,
+    Telnet,
+}
+
+/// The part of connecting a session is on, shown to the person as text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ConnectStage {
+    /// Reaching the route's proxy.
+    Proxy,
+    /// Connecting to and authenticating on a hop: `index` is 0-based, `total` counts every
+    /// hop of the route, the server included.
+    Hop { index: usize, total: usize },
+    /// The route is up: opening the shell, or negotiating Telnet.
+    Opening,
+}
+
+/// Why a session that was connected is not any more.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DisconnectReason {
+    /// The other end finished it: the shell exited, or the server closed the session.
+    Ended { exit_status: Option<u32> },
+    /// It was lost: the network, an unanswered keep-alive, a hop that went down.
+    Lost { message: String },
+}
+
+/// What kind of failure stopped a session from connecting, for the hints the window gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureKind {
+    /// A server's key is not the one stored. Never offered for acceptance.
+    HostKeyChanged,
+    /// An unknown server's key was not confirmed.
+    HostKeyRejected,
+    Authentication,
+    Unreachable,
+    Timeout,
+    Proxy,
+    /// The person cancelled a prompt, or closed the session while it connected.
+    Cancelled,
+    Other,
+}
+
+/// Why a session never connected. `message` names the hop and holds no secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Failure {
+    pub stage: ConnectStage,
+    pub kind: FailureKind,
+    pub message: String,
+}
+
+/// The life of a session. One enum, owned by the core; the transitions are
+/// [`SessionState::may_become`] and nothing else.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum SessionState {
+    Connecting {
+        stage: ConnectStage,
+    },
+    Connected,
+    /// It was connected and is not. It reconnects only when the person asks.
+    Disconnected {
+        reason: DisconnectReason,
+    },
+    /// It never connected. It tries again only when the person asks.
+    Failed {
+        failure: Failure,
+    },
+    /// Ended by the person. Final: the session is removed.
+    Closed,
+}
+
+impl SessionState {
+    /// Whether a session in this state may move to `next`.
+    ///
+    /// - Connecting: to a later stage, to connected, to failed, or closed by the person.
+    /// - Connected: to disconnected, or closed.
+    /// - Disconnected and failed: to connecting again (the person asked), or closed.
+    /// - Closed: nowhere.
+    pub fn may_become(&self, next: &SessionState) -> bool {
+        match self {
+            SessionState::Connecting { .. } => match next {
+                SessionState::Connecting { .. }
+                | SessionState::Connected
+                | SessionState::Failed { .. }
+                | SessionState::Closed => true,
+                SessionState::Disconnected { .. } => false,
+            },
+            SessionState::Connected => match next {
+                SessionState::Disconnected { .. } | SessionState::Closed => true,
+                SessionState::Connecting { .. }
+                | SessionState::Connected
+                | SessionState::Failed { .. } => false,
+            },
+            SessionState::Disconnected { .. } | SessionState::Failed { .. } => match next {
+                SessionState::Connecting { .. } | SessionState::Closed => true,
+                SessionState::Connected
+                | SessionState::Disconnected { .. }
+                | SessionState::Failed { .. } => false,
+            },
+            SessionState::Closed => false,
+        }
+    }
+
+    /// Whether the session holds, or is opening, a connection.
+    pub fn is_live(&self) -> bool {
+        match self {
+            SessionState::Connecting { .. } | SessionState::Connected => true,
+            SessionState::Disconnected { .. }
+            | SessionState::Failed { .. }
+            | SessionState::Closed => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn connecting() -> SessionState {
+        SessionState::Connecting {
+            stage: ConnectStage::Hop { index: 0, total: 2 },
+        }
+    }
+
+    fn disconnected() -> SessionState {
+        SessionState::Disconnected {
+            reason: DisconnectReason::Lost {
+                message: "no answer to 3 keep-alives".into(),
+            },
+        }
+    }
+
+    fn failed() -> SessionState {
+        SessionState::Failed {
+            failure: Failure {
+                stage: ConnectStage::Hop { index: 1, total: 2 },
+                kind: FailureKind::Authentication,
+                message: "hop 2 (ops@web-1): authentication rejected".into(),
+            },
+        }
+    }
+
+    fn all() -> [SessionState; 5] {
+        [
+            connecting(),
+            SessionState::Connected,
+            disconnected(),
+            failed(),
+            SessionState::Closed,
+        ]
+    }
+
+    #[test]
+    fn the_transitions_are_these_and_no_others() {
+        // Rows: from. Columns: to connecting, connected, disconnected, failed, closed.
+        let allowed = [
+            [true, true, false, true, true],
+            [false, false, true, false, true],
+            [true, false, false, false, true],
+            [true, false, false, false, true],
+            [false, false, false, false, false],
+        ];
+        for (from, row) in all().iter().zip(allowed) {
+            for (to, expected) in all().iter().zip(row) {
+                assert_eq!(from.may_become(to), expected, "{from:?} -> {to:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_reconnects_on_its_own_from_connected() {
+        // A lost connection goes through disconnected, where only the person moves it on.
+        assert!(!SessionState::Connected.may_become(&connecting()));
+        assert!(disconnected().may_become(&connecting()));
+    }
+
+    #[test]
+    fn only_connecting_and_connected_are_live() {
+        let live: Vec<bool> = all().iter().map(SessionState::is_live).collect();
+        assert_eq!(live, [true, true, false, false, false]);
+    }
+}

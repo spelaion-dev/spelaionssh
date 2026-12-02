@@ -7,5 +7,11 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[dependencies]
+spelaion-transport.workspace = true
+spelaionssh-config.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
 [lints]
 workspace = true

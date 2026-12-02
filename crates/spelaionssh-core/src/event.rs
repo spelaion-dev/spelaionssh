@@ -1,0 +1,35 @@
+//! What the core announces to whoever subscribed: every window of the app, the MCP server.
+
+use serde::{Deserialize, Serialize};
+use spelaionssh_config::ConnectionKey;
+
+use crate::session::{GroupId, SessionId, SessionKind, SessionState};
+
+/// Something changed in the core. Events of one session arrive in order; an adapter that
+/// subscribes late asks for the current sessions first and then follows these.
+///
+/// A session's output is not an event: it goes to its views (`view`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum CoreEvent {
+    /// A session exists. `connection` is `None` for one opened without a saved connection
+    /// (quick connect).
+    SessionOpened {
+        session: SessionId,
+        kind: SessionKind,
+        connection: Option<ConnectionKey>,
+        name: String,
+        state: SessionState,
+    },
+    SessionChanged {
+        session: SessionId,
+        state: SessionState,
+    },
+    /// The session is closed and gone; its id is never used again.
+    SessionRemoved { session: SessionId },
+    /// An input group's members, after any change. No members: the group is gone.
+    GroupChanged {
+        group: GroupId,
+        members: Vec<SessionId>,
+    },
+}

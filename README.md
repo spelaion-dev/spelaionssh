@@ -16,8 +16,9 @@ Part of the [Spelaion](https://spelaion.dev) family, with
 - [`docs/product-spec.md`](docs/product-spec.md): what it must do, as numbered requirements.
 - [`docs/architecture.md`](docs/architecture.md): how the pieces fit together.
 - [`docs/adr/`](docs/adr/README.md): each decision, why it was made and whether it is accepted.
-- `crates/` and `apps/`: the crates the architecture names, each with its name and its purpose
-  and no code yet.
+- [`docs/contracts.md`](docs/contracts.md): what each crate gives the others, type by type.
+- `crates/` and `apps/`: the crates the architecture names. Three of them hold their contract
+  (the types they share and the rules that can be tested); none connects to anything yet.
 
 Work is tracked in the team's Plane project (`SSH`); GitHub issues are for reports from people
 outside the team.

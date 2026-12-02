@@ -1,3 +1,381 @@
 //! A chain of hops to a target (proxies, per-hop authentication, `known_hosts`) that yields an
 //! authenticated SSH connection to the target, or a byte stream to it for Telnet; independent
 //! of the rest of SpelaionSSH, so another product can use it (ADR-003).
+//!
+//! # What is here today
+//!
+//! Only the crate's contract: the types a caller builds and receives, and the [`Interaction`]
+//! a caller implements. The code that connects arrives with the items that bring it from
+//! SpelaionDB (`docs/contracts.md` says what it must offer).
+//!
+//! These types are SpelaionDB's (`spelaion-dev/spelaiondb`, `crates/spelaion-ssh/src/lib.rs`
+//! at commit `ae18589`, and `Secret` from `crates/spelaion-driver-api/src/secret.rs`), both
+//! Apache-2.0, with these changes: `TunnelSpec`, `TunnelOptions` and `TunnelStage` are
+//! [`RouteSpec`], [`ConnectOptions`] and [`RouteStage`]; `SshError` is [`TransportError`];
+//! everything about AWS SSM and about the local-port tunnel is left out; and
+//! [`ConnectionState`] is new.
+//!
+//! # Rules this crate guarantees
+//!
+//! - Only `direct-tcpip` is asked of a hop that is not the last one, never a shell.
+//! - A changed host key is a blocking error ([`TransportError::HostKeyChanged`]).
+//! - A [`ConnectionState`] only moves forward. Nothing is ever reopened or re-run on its own.
+//! - A [`Secret`] is never printed, and no message of [`TransportError`] holds one.
+
+mod secret;
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use async_trait::async_trait;
+
+pub use secret::Secret;
+
+/// A route: an optional proxy, then hops in order. Each hop is reached through the one
+/// before it; the first, through the proxy when there is one.
+///
+/// For an SSH session the last hop is the server itself, and the caller gets the connection
+/// to it. For a byte stream (Telnet) the hops are only the jump servers, and the stream's
+/// target is given apart; with no hops the proxy alone reaches the target, or nothing does
+/// and the stream is a plain TCP connection.
+#[derive(Debug, Clone, Default)]
+pub struct RouteSpec {
+    pub proxy: Option<ProxySpec>,
+    pub hops: Vec<HopSpec>,
+    pub options: ConnectOptions,
+}
+
+/// A SOCKS5 or HTTP proxy.
+#[derive(Debug, Clone)]
+pub struct ProxySpec {
+    pub kind: ProxyKind,
+    pub host: String,
+    pub port: u16,
+    pub user: Option<String>,
+    /// Asked through [`Interaction`] when there is a user and no password.
+    pub password: Option<Secret>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProxyKind {
+    /// SOCKS5; the proxy resolves the target's name.
+    Socks5,
+    /// HTTP `CONNECT`.
+    Http,
+}
+
+/// How every connection of a route behaves on the network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectOptions {
+    /// Sends an SSH keep-alive when the server has sent nothing for this long (OpenSSH's
+    /// `ServerAliveInterval`), so a NAT or firewall does not drop an idle session. `None`
+    /// sends none.
+    pub keepalive_interval: Option<Duration>,
+    /// Unanswered keep-alives before the connection is closed as down
+    /// (`ServerAliveCountMax`). 0 never gives up.
+    pub keepalive_count: u32,
+    /// How long each hop may take to answer and finish the SSH handshake. Authentication is
+    /// not counted: it may be waiting for the person (a passphrase, a 2FA code).
+    pub connect_timeout: Duration,
+}
+
+impl ConnectOptions {
+    pub const DEFAULT_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
+    pub const DEFAULT_KEEPALIVE_COUNT: u32 = 3;
+    pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+}
+
+impl Default for ConnectOptions {
+    fn default() -> Self {
+        Self {
+            keepalive_interval: Some(Self::DEFAULT_KEEPALIVE_INTERVAL),
+            keepalive_count: Self::DEFAULT_KEEPALIVE_COUNT,
+            connect_timeout: Self::DEFAULT_CONNECT_TIMEOUT,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct HopSpec {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    /// Methods to try, in order.
+    pub auth: Vec<AuthMethod>,
+    /// A specific private key. With an agent, only the agent key matching it is tried:
+    /// trying them all hits `MaxAuthTries` on strict servers.
+    pub identity_file: Option<PathBuf>,
+    pub password: Option<Secret>,
+    /// External command whose stdin/stdout is the connection to this hop (like `ProxyCommand`;
+    /// `%h` and `%p` are substituted). First hop only.
+    pub command: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthMethod {
+    Agent,
+    Key,
+    Password,
+    KeyboardInteractive,
+}
+
+/// Where a byte stream ends, as seen from the last hop (or from the proxy, or from this
+/// machine, when there are no hops).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Target {
+    pub host: String,
+    pub port: u16,
+}
+
+/// Data of a server whose key is not in any `known_hosts`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostInfo {
+    /// Position of the hop (0-based).
+    pub hop: usize,
+    pub host: String,
+    pub port: u16,
+    pub algorithm: String,
+    /// `SHA256:…` fingerprint, the same one OpenSSH shows.
+    pub fingerprint: String,
+}
+
+/// Something to ask the person while a route opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SecretRequest {
+    KeyPassphrase {
+        hop: usize,
+        path: PathBuf,
+        retry: bool,
+        /// The dialog may offer to remember it in the system keychain: the interaction keeps
+        /// passphrases ([`Interaction::passphrases_kept`]).
+        can_remember: bool,
+    },
+    Password {
+        hop: usize,
+        user: String,
+        host: String,
+    },
+    /// The password of the route's proxy.
+    ProxyPassword { user: String, host: String },
+    /// `keyboard-interactive` question (typically a 2FA code).
+    Challenge {
+        hop: usize,
+        host: String,
+        instructions: String,
+        prompt: String,
+        echo: bool,
+    },
+}
+
+/// The answer to a key's passphrase question: the passphrase, and whether the person asked to
+/// remember it in the system keychain.
+#[derive(Debug, Clone)]
+pub struct KeyPassphraseAnswer {
+    pub passphrase: Secret,
+    pub remember: bool,
+}
+
+/// Dialogs a route may need to open. The app shows them, in the window that asked; the
+/// headless MCP answers no to everything (so an unknown host is rejected).
+///
+/// A key's passphrase may be remembered: only an interaction that keeps passphrases (the
+/// desktop app's, in the system keychain) overrides the methods that read and write them;
+/// every other keeps the defaults, which read nothing, write nothing and offer nothing, so the
+/// MCP server and the command line never read a remembered passphrase. A wrapper forwards
+/// every method.
+#[async_trait]
+pub trait Interaction: Send + Sync {
+    /// Unknown host: `true` to trust it and store its fingerprint.
+    async fn confirm_unknown_host(&self, host: &HostInfo) -> bool;
+    /// `None` cancels opening the route.
+    async fn ask_secret(&self, request: &SecretRequest) -> Option<Secret>;
+
+    /// Asks for a key's passphrase ([`SecretRequest::KeyPassphrase`]); `None` cancels. By
+    /// default it is [`Interaction::ask_secret`], never remembered.
+    async fn ask_key_passphrase(&self, request: &SecretRequest) -> Option<KeyPassphraseAnswer> {
+        self.ask_secret(request)
+            .await
+            .map(|passphrase| KeyPassphraseAnswer {
+                passphrase,
+                remember: false,
+            })
+    }
+
+    /// Whether this interaction keeps passphrases, so the dialog may offer to remember one.
+    fn passphrases_kept(&self) -> bool {
+        false
+    }
+
+    /// The passphrase remembered for the key file at `key` (its canonical path), if any.
+    async fn remembered_passphrase(&self, _key: &Path) -> Option<Secret> {
+        None
+    }
+
+    /// Remembers `passphrase` for the key file at `key`, once it decrypted the key.
+    async fn remember_passphrase(&self, _key: &Path, _passphrase: &Secret) {}
+
+    /// Forgets the passphrase remembered for the key file at `key` (it no longer decrypts it).
+    async fn forget_passphrase(&self, _key: &Path) {}
+}
+
+/// Headless: rejects unknown hosts and answers no question.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NonInteractive;
+
+#[async_trait]
+impl Interaction for NonInteractive {
+    async fn confirm_unknown_host(&self, _host: &HostInfo) -> bool {
+        false
+    }
+
+    async fn ask_secret(&self, _request: &SecretRequest) -> Option<Secret> {
+        None
+    }
+}
+
+/// What went wrong with a proxy, for the connection test's hints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProxyFailure {
+    /// The proxy itself could not be reached.
+    Unreachable,
+    /// It rejected the username or password, or asks for some we do not have.
+    Rejected,
+    /// It answered, but could not reach the host behind it.
+    Target,
+    /// It did not answer in time.
+    Timeout,
+    /// It answered something we do not understand (not a SOCKS5 or HTTP proxy…).
+    Protocol,
+}
+
+/// The part of a route being opened, reported to the caller's observer as it starts. The
+/// previous part finished well when the next one starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RouteStage {
+    /// Connecting through the proxy (to the first hop, or checking it when it is alone).
+    Proxy,
+    /// Connecting to and authenticating on a hop (0-based).
+    Hop(usize),
+}
+
+/// The life of a connection the transport returned. It only moves forward: up, then down (the
+/// first reason wins) or closed. A down connection is never reopened by this crate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConnectionState {
+    Up,
+    /// Lost: the network, a keep-alive that went unanswered, a hop that closed.
+    Down {
+        reason: String,
+    },
+    /// Closed by the caller.
+    Closed,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum TransportError {
+    #[error("hop {} ({host}): could not connect: {message}", hop + 1)]
+    Connect {
+        hop: usize,
+        host: String,
+        message: String,
+    },
+
+    #[error(
+        "hop {} ({host}): THE SERVER KEY HAS CHANGED! This could be an attack. The stored fingerprint is in {}:{line}",
+        hop + 1,
+        file.display()
+    )]
+    HostKeyChanged {
+        hop: usize,
+        host: String,
+        file: PathBuf,
+        line: usize,
+    },
+
+    #[error("hop {} ({host}): unknown server and its fingerprint was not confirmed", hop + 1)]
+    HostKeyRejected { hop: usize, host: String },
+
+    #[error("hop {} ({user}@{host}): authentication rejected (tried: {})", hop + 1, tried.join(", "))]
+    Auth {
+        hop: usize,
+        host: String,
+        user: String,
+        tried: Vec<String>,
+    },
+
+    #[error("cancelled")]
+    Cancelled,
+
+    /// A hop did not answer, or did not finish the SSH handshake, in time.
+    #[error("hop {} ({host}): no response in {}", hop + 1, seconds(*after))]
+    Timeout {
+        hop: usize,
+        host: String,
+        after: Duration,
+    },
+
+    #[error("proxy {proxy}: {message}")]
+    Proxy {
+        proxy: String,
+        message: String,
+        failure: ProxyFailure,
+    },
+
+    /// The route is open, but its end could not reach the target of a byte stream.
+    #[error("could not reach {host}:{port}: {message}")]
+    Target {
+        host: String,
+        port: u16,
+        message: String,
+        timed_out: bool,
+    },
+
+    #[error("hop {} ({host}): {message}", hop + 1)]
+    Hop {
+        hop: usize,
+        host: String,
+        message: String,
+    },
+
+    #[error("transport: {0}")]
+    Other(String),
+}
+
+fn seconds(duration: Duration) -> String {
+    format!("{} s", duration.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_name_the_hop_counting_from_one() {
+        let error = TransportError::HostKeyRejected {
+            hop: 1,
+            host: "bastion2".into(),
+        };
+        assert_eq!(
+            error.to_string(),
+            "hop 2 (bastion2): unknown server and its fingerprint was not confirmed"
+        );
+    }
+
+    #[test]
+    fn a_timeout_says_how_long_it_waited() {
+        let error = TransportError::Timeout {
+            hop: 0,
+            host: "bastion1".into(),
+            after: Duration::from_secs(15),
+        };
+        assert_eq!(error.to_string(), "hop 1 (bastion1): no response in 15 s");
+    }
+
+    #[test]
+    fn a_route_with_nothing_in_it_is_the_default() {
+        let route = RouteSpec::default();
+        assert!(route.proxy.is_none());
+        assert!(route.hops.is_empty());
+        assert_eq!(route.options, ConnectOptions::default());
+    }
+}
