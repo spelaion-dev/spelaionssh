@@ -81,7 +81,9 @@ host_key() { # server, key types ("ed25519", "ecdsa", "rsa"), names it is reache
 # bastion1 has three types of host key, as an ordinary server does; ed25519 stays the one a
 # client that asks with the default order is shown (the server never chooses).
 host_key bastion1 "ed25519 ecdsa rsa" "[127.0.0.1]:24221"
-host_key bastion2 ed25519 bastion2 "[bastion2]:2200" "[bastion2]:2201"
+host_key bastion2 ed25519 bastion2 "[bastion2]:2200" "[bastion2]:2201" \
+  "[bastion2]:2210" "[bastion2]:2211" "[bastion2]:2212" "[bastion2]:2213" \
+  "[bastion2]:2214" "[bastion2]:2215" "[bastion2]:2216" "[bastion2]:2217"
 host_key target ed25519 target "[127.0.0.1]:24222"
 host_key target-nosftp ed25519 target-nosftp "[127.0.0.1]:24223"
 mv known_hosts.new known_hosts

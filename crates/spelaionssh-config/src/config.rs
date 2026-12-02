@@ -659,6 +659,11 @@ fn resolve_server(
                     server.identity_file.is_some(),
                 ),
                 (Field::Password, "password", server.password.is_some()),
+                (
+                    Field::LegacyAlgorithms,
+                    "legacy_algorithms",
+                    server.legacy_algorithms.is_some(),
+                ),
             ] {
                 if written {
                     problems.push(
@@ -709,6 +714,9 @@ fn resolve_server(
         session,
         network,
         knock,
+        // A folder's reaches only SSH servers (`ssh_only`), and a Telnet server's own is
+        // refused above.
+        legacy_algorithms: protocol == Protocol::Ssh && server.legacy_algorithms.unwrap_or(false),
         // Only the person's `ssh/agents.toml` turns it on (SSH-60): never a server's file,
         // nor a folder's.
         agent_access: AgentAccess::default(),

@@ -12,8 +12,8 @@ use russh::{Channel, ChannelMsg, ChannelOpenFailure};
 
 use crate::route::{ByteStream, Route};
 use crate::{
-    AnotherConnection, ConnectionState, Interaction, KnownHosts, RouteSpec, RouteStage, Target,
-    TransportError,
+    Algorithms, AnotherConnection, ConnectionState, Interaction, KnownHosts, RouteSpec, RouteStage,
+    Target, TransportError,
 };
 
 /// Opens `route` and returns the connection to its last hop, authenticated. Every hop's key
@@ -102,6 +102,13 @@ impl fmt::Debug for Connection {
 }
 
 impl Connection {
+    /// What the server and this app agreed on in the last key exchange: a session that uses a
+    /// legacy algorithm (only the server's `legacy_algorithms` switch offers one, ADR-019)
+    /// says so, naming [`Algorithms::legacy`].
+    pub fn algorithms(&self) -> Option<Algorithms> {
+        self.inner.route.algorithms()
+    }
+
     /// Where the connection is now.
     pub fn state(&self) -> ConnectionState {
         self.inner.route.state().borrow().clone()

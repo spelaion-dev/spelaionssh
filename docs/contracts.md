@@ -96,12 +96,17 @@ Rules:
 In code: `spelaion_transport::{RouteSpec, HopSpec, ProxySpec, ProxyKind, AuthMethod,
 ConnectOptions, Target, Interaction, NonInteractive, HostInfo, SecretRequest,
 KeyPassphraseAnswer, AnotherConnection, Secret, RouteStage, ConnectionState, TransportError,
-ProxyFailure, KnownHosts, connect, Connection, SessionChannel, ChannelEvent, ByteStream, KnockSequence, Knock,
-KnockProtocol, knock}`.
+ProxyFailure, KnownHosts, connect, Connection, SessionChannel, ChannelEvent, ByteStream,
+KnockSequence, Knock, KnockProtocol, knock, Algorithms}`.
 They are SpelaionDB's, so the code SSH-107 brings from there fits them, but for port knocking
 (`RouteSpec::knock` and the rest, SSH-121), which is new here: `Route::connect` knocks at the
 first hop before connecting to it, and refuses a route that starts with a proxy or with a
-command; a plain stream with no hops (Telnet, `open_stream`) calls `knock` itself.
+command; a plain stream with no hops (Telnet, `open_stream`) calls `knock` itself. Also new
+here: `RouteSpec::legacy_algorithms`, the server's switch (ADR-019, SSH-130), which offers the
+route's last hop alone the legacy key exchanges and ciphers after the modern ones (the core
+sets it only for an SSH server, never for a stream's jump hosts), and `Connection::algorithms()
+-> Option<Algorithms>`, what the last key exchange agreed on, whose `legacy()` names what only
+the switch offers.
 
 `connect` and `Connection` are there (SSH-14), with `SessionChannel` (a PTY, a shell, a
 command or a subsystem; its output as `ChannelEvent`s) and `KnownHosts`, which `connect` takes

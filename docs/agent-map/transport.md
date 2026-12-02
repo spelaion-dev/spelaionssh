@@ -65,6 +65,12 @@ what was changed.
   transport never opens a second connection: the core asks first through
   `Interaction::confirm_another_connection`, whose default (and `NonInteractive`) is no, and
   every wrapper of an `Interaction` forwards it (ADR-021).
+- The `legacy_algorithms` switch (ADR-019) offers the route's **last hop alone** the legacy
+  key exchanges and ciphers (`route.rs`, `LEGACY_KEX`, `LEGACY_CIPHERS`), after every modern
+  one; a jump server never gets them. All seven work on `ring` (SSH-130, ADR-019's evidence;
+  `3des-cbc` needs russh's `des` feature). A handshake with nothing in common names both
+  sides' lists and, when the server offers what the switch adds, says so.
+  `Connection::algorithms()` is what the last key exchange agreed (a rekey updates it).
 - A knock waits for no answer and its failure is not an error; the connection after it says
   what happened. Knocks go only from this machine to an address it connects to itself.
 - No message of `TransportError` holds a secret. Hops are counted from 1 in messages and from

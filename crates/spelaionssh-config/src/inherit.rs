@@ -42,6 +42,7 @@ pub enum Field {
     ConnectTimeout,
     Knock,
     KnockPauseMs,
+    LegacyAlgorithms,
     TerminalType,
     TerminalEncoding,
     SessionCommand,
@@ -71,6 +72,7 @@ impl Field {
             | Field::ConnectTimeout
             | Field::Knock
             | Field::KnockPauseMs
+            | Field::LegacyAlgorithms
             | Field::TerminalType
             | Field::TerminalEncoding
             | Field::SessionCommand
@@ -88,6 +90,7 @@ impl Field {
             | Field::Auth
             | Field::IdentityFile
             | Field::Password
+            | Field::LegacyAlgorithms
             | Field::SessionCommand
             | Field::SessionEnv(_)
             | Field::SessionAgentForwarding
@@ -107,6 +110,37 @@ impl Field {
             | Field::KnockPauseMs
             | Field::TerminalType
             | Field::TerminalEncoding => false,
+        }
+    }
+
+    /// Whether turning the field on weakens the connection, so a team folder's review marks
+    /// it as such (ADR-019): `legacy_algorithms` alone.
+    pub fn weakens_connection(&self) -> bool {
+        match self {
+            Field::LegacyAlgorithms => true,
+            Field::Name
+            | Field::Description
+            | Field::Tags
+            | Field::Protocol
+            | Field::Env
+            | Field::Host
+            | Field::Port
+            | Field::User
+            | Field::Auth
+            | Field::IdentityFile
+            | Field::Password
+            | Field::Tunnel
+            | Field::KeepaliveInterval
+            | Field::KeepaliveCount
+            | Field::ConnectTimeout
+            | Field::Knock
+            | Field::KnockPauseMs
+            | Field::TerminalType
+            | Field::TerminalEncoding
+            | Field::SessionCommand
+            | Field::SessionEnv(_)
+            | Field::SessionAgentForwarding
+            | Field::SessionX11 => false,
         }
     }
 }
@@ -131,6 +165,7 @@ impl fmt::Display for Field {
             Field::ConnectTimeout => "connect_timeout",
             Field::Knock => "knock",
             Field::KnockPauseMs => "knock_pause_ms",
+            Field::LegacyAlgorithms => "legacy_algorithms",
             Field::TerminalType => "terminal.type",
             Field::TerminalEncoding => "terminal.encoding",
             Field::SessionCommand => "session.command",
@@ -210,6 +245,7 @@ struct Layer<'a> {
     connect_timeout: Option<u32>,
     knock: Option<&'a Vec<KnockStep>>,
     knock_pause_ms: Option<u32>,
+    legacy_algorithms: Option<bool>,
     terminal: Option<&'a TerminalSection>,
     session: Option<&'a SessionSection>,
 }
@@ -232,6 +268,7 @@ impl<'a> Layer<'a> {
             connect_timeout: folder.connect_timeout,
             knock: folder.knock.as_ref(),
             knock_pause_ms: folder.knock_pause_ms,
+            legacy_algorithms: folder.legacy_algorithms,
             terminal: folder.terminal.as_ref(),
             session: folder.session.as_ref(),
         }
@@ -254,6 +291,7 @@ impl<'a> Layer<'a> {
             connect_timeout: server.connect_timeout,
             knock: server.knock.as_ref(),
             knock_pause_ms: server.knock_pause_ms,
+            legacy_algorithms: server.legacy_algorithms,
             terminal: server.terminal.as_ref(),
             session: server.session.as_ref(),
         }
@@ -266,6 +304,7 @@ impl<'a> Layer<'a> {
             auth: None,
             identity_file: None,
             password: None,
+            legacy_algorithms: None,
             session: None,
             ..self
         }
@@ -356,6 +395,11 @@ pub(crate) fn inherit(
         );
         replace!(knock, Field::Knock, layer.knock.cloned());
         replace!(knock_pause_ms, Field::KnockPauseMs, layer.knock_pause_ms);
+        replace!(
+            legacy_algorithms,
+            Field::LegacyAlgorithms,
+            layer.legacy_algorithms
+        );
 
         if let Some(terminal) = layer.terminal {
             let target = merged.terminal.get_or_insert_with(TerminalSection::default);

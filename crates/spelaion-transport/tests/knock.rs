@@ -246,6 +246,7 @@ async fn the_knock_host_opens_only_after_its_sequence() {
         },
         knock,
         proxy: None,
+        legacy_algorithms: false,
     };
     let refused = |knock: Option<KnockSequence>| {
         let route = route(knock);

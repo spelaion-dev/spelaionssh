@@ -96,6 +96,13 @@ pub struct ServerFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(max = 10000))]
     pub knock_pause_ms: Option<u32>,
+    /// Also offers this server the legacy key exchanges and ciphers (SHA-1 Diffie-Hellman,
+    /// CBC, 3DES), after the modern ones, for old equipment that speaks nothing newer
+    /// (ADR-019). It weakens the connection: someone on its path who can break those
+    /// algorithms can read or change it. Only the server's own connection: never the hops of
+    /// its network profile. SSH only. `false` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_algorithms: Option<bool>,
     /// The terminal the session asks for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal: Option<TerminalSection>,
@@ -126,6 +133,7 @@ impl ServerFile {
             connect_timeout: None,
             knock: None,
             knock_pause_ms: None,
+            legacy_algorithms: None,
             terminal: None,
             session: None,
         }
@@ -190,6 +198,9 @@ pub struct FolderFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(max = 10000))]
     pub knock_pause_ms: Option<u32>,
+    /// `legacy_algorithms` for every SSH server below that does not say its own (ADR-019).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_algorithms: Option<bool>,
     /// Merged field by field with the `[terminal]` of the folders below and the server's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal: Option<TerminalSection>,
