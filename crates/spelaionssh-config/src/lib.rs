@@ -15,9 +15,11 @@
 //! from); [`Config::load`], [`Config::list`], [`Config::folders`] and [`Config::resolve`] for a
 //! personal server with its folders' defaults; [`save_personal_server`]; and the files' JSON
 //! Schemas ([`server_schema`], [`folder_schema`]). Per-person variables are replaced by
-//! `resolve`, from the `[vars]` of `user.toml`, which [`set_user_variables`] edits. Network
-//! profiles, environment types, secret references, agent access and team folders' trust
-//! arrive with their own items: until then `resolve` refuses what needs them, saying what.
+//! `resolve`, from the `[vars]` of `user.toml`, which [`set_user_variables`] edits; a
+//! server's `env` is resolved from the built-in types and the personal
+//! `connection-types.toml`. Network profiles, secret references, agent access and team
+//! folders' trust arrive with their own items: until then `resolve` refuses what needs them,
+//! saying what.
 //!
 //! # Rules this crate guarantees
 //!
@@ -42,6 +44,7 @@ mod model;
 mod problem;
 mod save;
 mod schema;
+mod types;
 mod vars;
 
 pub use config::{
@@ -59,6 +62,7 @@ pub use model::{
 pub use problem::{FileProblem, ProblemKind};
 pub use save::{SaveError, save_personal_server};
 pub use schema::{folder_schema, server_schema};
+pub use types::CONNECTION_TYPES_FILE;
 pub use vars::{USER_FILE, UserFileError, set_user_variables, valid_variable_name};
 
 /// A connection's id inside its layer: its path under `servers/` without the extension, with

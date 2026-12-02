@@ -33,10 +33,19 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
 - `schema/server.schema.json` and `schema/folder.schema.json`, kept equal to the types by a
   test (`SPELAIONSSH_WRITE_SCHEMA=1 cargo test -p spelaionssh-config` rewrites them).
 
-Still to come: SSH-33 (network profiles), SSH-34 and SSH-83
-(secret references), SSH-39 (team folders and trust), SSH-60 (`ssh/agents.toml`), SSH-87
-(`check`) and SSH-116 (environment types). A network profile's variables are SSH-33's: it
-adds the profile's text values to what `replace_variables` collects.
+- `types.rs` (SSH-116): `connection-types.toml`, read with a mirror of SpelaionDB's
+  `ConnectionTypesFile` (every field, `deny_unknown_fields`, its `validate_type` but for the
+  masking patterns) and merged as its `types.rs`: looks personal, then the first team, then
+  built-in; `guarded` is any layer's `confirm_execution || confirm_data_changes`, never turned
+  off. Waivers are SpelaionDB's editor's only and never loosen `guarded`. The personal layer
+  is loaded; team layers are not, because no folder is trusted yet: SSH-39 loads them and
+  passes the trusted ones to `resolve_type`, and a trusted folder's broken file then holds
+  back the typed servers it touches.
+
+Still to come: SSH-33 (network profiles), SSH-34 and SSH-83 (secret references), SSH-39
+(team folders and trust), SSH-60 (`ssh/agents.toml`) and SSH-87 (`check`). A network
+profile's variables are SSH-33's: it adds the profile's text values to what
+`replace_variables` collects.
 
 ## Contract
 `docs/contracts.md`, "Configuration → core": `load`, `list`, `resolve`. `resolve` refuses in a

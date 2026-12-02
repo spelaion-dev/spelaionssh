@@ -335,17 +335,12 @@ fn resolve_refuses_in_its_order() {
 #[test]
 fn what_is_not_read_yet_is_refused_never_used_in_part() {
     let dir = tempfile::tempdir().unwrap();
-    // Variables are `tests/variables.rs`'.
+    // Variables are `tests/variables.rs`', environment types `tests/environment_types.rs`'.
     let cases = [
         (
             "tunnel",
             "host = \"h\"\nuser = \"u\"\ntunnel = \"bastion-eu\"\n",
             "network profiles",
-        ),
-        (
-            "env",
-            "host = \"h\"\nuser = \"u\"\nenv = \"prod\"\n",
-            "environment types",
         ),
         (
             "password",
