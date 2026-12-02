@@ -13,6 +13,7 @@ the old one is marked **Superseded by ADR-XXX**. An agent may write an ADR; the 
 it by approving its pull request (ADR-016).
 
 ADR-001 to ADR-016 were accepted by the owner on 2026-12-01, and ADR-017 on 2026-12-02.
+ADR-018 and ADR-019 are proposed.
 
 | ADR | Decision | Status |
 |---|---|---|
@@ -33,3 +34,5 @@ ADR-001 to ADR-016 were accepted by the owner on 2026-12-01, and ADR-017 on 2026
 | [015](0015-containers-and-pods.md) | Containers and pods are sessions, reached with `docker`, `podman` and `kubectl`; a local shell too | Accepted, conditional (SSH-91) |
 | [016](0016-license-repository-and-process.md) | Apache-2.0, public repository, CI as the reviewer, owner's approval for security files and ADRs, Plane | Accepted |
 | [017](0017-configuration-schema.md) | The schema of the configuration files, in the folders SpelaionDB already uses: `servers/`, shared network profiles, the brand's personal folder (amends ADR-006 and ADR-008) | Accepted |
+| [018](0018-external-tools.md) | External tools: a server opens in another program (RDP, VNC, a browser, the person's own), through its route; only the person chooses a program | Proposed |
+| [019](0019-legacy-algorithms.md) | Legacy algorithms: off by default, turned on per server, never used silently | Proposed (conditional on its test) |

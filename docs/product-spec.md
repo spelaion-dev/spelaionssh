@@ -40,7 +40,8 @@ into several of them, and move files between their machines and the servers.
 
 ## Non-goals
 
-- RDP, VNC and serial consoles.
+- RDP, VNC and serial consoles as protocols the app speaks. RDP and VNC open in the person's
+  own client (CONN-8).
 - A cloud account or a synchronisation service: sharing goes through files and git.
 - Secrets inside a repository, in clear or encrypted (ADR-008): no team vault in git.
 - Mobile apps.
@@ -68,6 +69,9 @@ into several of them, and move files between their machines and the servers.
   others use as a hop is refused, naming them.
 - **CONN-7** Import from OpenSSH `config`, PuTTY sessions and WinSSHTerm's connections file.
   Anything not imported is reported, never dropped silently.
+- **CONN-8** A server can open in another program, instead of a terminal or beside it: the
+  system's RDP client, a VNC viewer, a browser or a tool of the person's own, reached through
+  the server's route (ADR-018).
 
 ### Routes (ROUTE)
 - **ROUTE-1** A route is an ordered list of SSH hops, any number of them, then the target.
@@ -93,6 +97,8 @@ into several of them, and move files between their machines and the servers.
   old one; it cannot be accepted with one click.
 - **AUTH-5** The user's `known_hosts` is read; keys accepted in the app go to the app's own
   file.
+- **AUTH-6** A server that offers only legacy algorithms is reachable when its file says so,
+  and a session that uses one says which (ADR-019).
 
 ### Terminal (TERM)
 - **TERM-1** A full terminal: 256 and true colour, mouse reporting, alternate screen, Unicode
