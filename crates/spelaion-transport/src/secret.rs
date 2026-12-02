@@ -39,4 +39,31 @@ mod tests {
         assert_eq!(format!("{s:?} {s}"), "*** ***");
         assert_eq!(s.expose(), "hunter2");
     }
+
+    /// Picks the inherent method when `T` is serializable, and the trait's otherwise.
+    struct Probe<T>(std::marker::PhantomData<T>);
+
+    trait Otherwise {
+        fn serializable(&self) -> bool {
+            false
+        }
+    }
+
+    impl<T> Otherwise for Probe<T> {}
+
+    impl<T: serde::Serialize> Probe<T> {
+        fn serializable(&self) -> bool {
+            true
+        }
+    }
+
+    /// Nothing can write a secret to a file, a log or the page through serde: this crate does
+    /// not depend on serde, and only it could implement `Serialize` for `Secret`.
+    #[test]
+    fn cannot_be_serialized() {
+        // The probe tells a serializable type apart.
+        assert!(Probe::<String>(std::marker::PhantomData).serializable());
+        assert!(!Probe::<Secret>(std::marker::PhantomData).serializable());
+        assert!(!Probe::<Option<Secret>>(std::marker::PhantomData).serializable());
+    }
 }

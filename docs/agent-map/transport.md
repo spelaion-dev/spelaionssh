@@ -47,6 +47,11 @@ what was changed.
   authority counts as the plain key in it. Certificates are asked for only when some file
   trusts an authority for the host. Only the app's own file is written, by our code.
 - Everything that needs a person goes through `Interaction`. `NonInteractive` answers no.
+- A key's passphrase is asked at most three times per key file (after a remembered one that
+  no longer works, if any); a key is encrypted when `russh` says so, or when its header does
+  (PuTTY's `Encryption`, PKCS#8's `BEGIN ENCRYPTED PRIVATE KEY`). A PEM cipher `russh` cannot
+  read is an error that says how to rewrite the key, never a question. A rejected
+  authentication names each key file it tried.
 - With an agent and an `identity_file`, only that key is offered: offering them all hits a
   server's `MaxAuthTries`.
 - A `ConnectionState` only moves forward. Nothing is reopened or re-run.

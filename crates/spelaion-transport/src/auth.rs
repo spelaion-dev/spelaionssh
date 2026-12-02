@@ -28,10 +28,7 @@ pub(crate) async fn authenticate(
                 tried.push("agent".to_string());
                 with_agent(session, hop, spec).await?
             }
-            AuthMethod::Key => {
-                tried.push("key".to_string());
-                with_key(session, hop, spec, ui).await?
-            }
+            AuthMethod::Key => with_key(session, hop, spec, ui, &mut tried).await?,
             AuthMethod::Password => {
                 tried.push("password".to_string());
                 with_password(session, hop, spec, ui).await?
@@ -102,6 +99,28 @@ fn ppk_header<'a>(text: &'a str, name: &str) -> Option<&'a str> {
 /// says a passphrase is needed (SDB-528).
 fn is_encrypted_ppk(text: &str) -> bool {
     is_ppk(text) && ppk_header(text, "Encryption").is_some_and(|value| value != "none")
+}
+
+/// Whether `text` is an encrypted PKCS#8 key (`openssl pkcs8`, `ssh-keygen -m PKCS8` with a
+/// passphrase). Read without its passphrase it fails as a malformed key, not `KeyIsEncrypted`,
+/// so its header is what says a passphrase is needed.
+fn is_encrypted_pkcs8(text: &str) -> bool {
+    text.lines()
+        .any(|line| line.trim() == "-----BEGIN ENCRYPTED PRIVATE KEY-----")
+}
+
+/// The cipher of an encrypted PEM key (`Proc-Type: 4,ENCRYPTED`) that `russh` cannot decrypt:
+/// it reads AES-128-CBC only, and takes any other (`DES-EDE3-CBC`, `AES-256-CBC`…) for an
+/// unencrypted key that then does not parse. `None` for every other file.
+fn unsupported_pem_cipher(text: &str) -> Option<String> {
+    let mut lines = text.lines().map(str::trim);
+    lines.find(|line| *line == "Proc-Type: 4,ENCRYPTED")?;
+    let cipher = lines
+        .find_map(|line| line.strip_prefix("DEK-Info:"))
+        .and_then(|info| info.split(',').next())
+        .map(str::trim)
+        .unwrap_or("an unnamed cipher");
+    (cipher != "AES-128-CBC").then(|| cipher.to_string())
 }
 
 /// A PuTTY key's public key, from its `Public-Lines`, which are stored unencrypted.
@@ -217,8 +236,9 @@ fn key_candidates(spec: &HopSpec) -> Vec<PathBuf> {
 }
 
 /// Loads a key, asking for the passphrase if it is encrypted (up to three attempts): an
-/// OpenSSH or PEM key that says so when read, or a PuTTY key whose header says so. The file is
-/// read once.
+/// OpenSSH or PEM key that says so when read, or a PuTTY or PKCS#8 key whose header says so.
+/// The file is read once. A PEM key encrypted with a cipher that cannot be read says so, and
+/// how to rewrite it, without asking.
 async fn load_key(
     path: &Path,
     hop: usize,
@@ -229,11 +249,24 @@ async fn load_key(
         hop_error(hop, spec, format!("reading {}: {e}", path.display()))
     };
     let text = std::fs::read_to_string(path).map_err(|e| reading(&e))?;
-    match russh::keys::decode_secret_key(&text, None) {
-        Ok(key) => return Ok(key),
-        Err(russh::keys::Error::KeyIsEncrypted) => {}
-        Err(_) if is_encrypted_ppk(&text) => {}
-        Err(e) => return Err(reading(&e)),
+    if let Some(cipher) = unsupported_pem_cipher(&text) {
+        return Err(hop_error(
+            hop,
+            spec,
+            format!(
+                "{} is encrypted with {cipher}, which cannot be read; `ssh-keygen -p -f {}` \
+                 rewrites it in OpenSSH's format",
+                path.display(),
+                path.display()
+            ),
+        ));
+    }
+    if !is_encrypted_ppk(&text) && !is_encrypted_pkcs8(&text) {
+        match russh::keys::decode_secret_key(&text, None) {
+            Ok(key) => return Ok(key),
+            Err(russh::keys::Error::KeyIsEncrypted) => {}
+            Err(e) => return Err(reading(&e)),
+        }
     }
     // A passphrase remembered for this file (SpelaionDB's ADR-090) is tried before anyone is
     // asked; one that no longer decrypts it (the key changed) is forgotten, and the person is
@@ -270,17 +303,28 @@ async fn load_key(
     Err(hop_error(
         hop,
         spec,
-        format!("wrong passphrase for {}", path.display()),
+        format!("wrong passphrase for {} (asked 3 times)", path.display()),
     ))
 }
 
+/// Tries each key file in turn; `tried` gets one entry per file (`key <path>`), or says that
+/// there was none, so a rejection names the keys the server refused.
 async fn with_key(
     session: &mut Handle<HopHandler>,
     hop: usize,
     spec: &HopSpec,
     ui: &Arc<dyn Interaction>,
+    tried: &mut Vec<String>,
 ) -> Result<bool, TransportError> {
-    for path in key_candidates(spec) {
+    let candidates = key_candidates(spec);
+    if candidates.is_empty() {
+        tried.push(format!(
+            "key (none of {} in ~/.ssh)",
+            DEFAULT_KEYS.join(", ")
+        ));
+    }
+    for path in candidates {
+        tried.push(format!("key {}", path.display()));
         let key = Arc::new(load_key(&path, hop, spec, ui).await?);
 
         // User certificate next to the key (`id_ed25519-cert.pub`), like OpenSSH.
@@ -655,14 +699,95 @@ mod tests {
 
     #[tokio::test]
     async fn three_wrong_passphrases_end_with_wrong_passphrase() {
-        let ui = Answers::new(&[Some("a"), Some("b"), Some("c"), Some("spelaion-test")]);
+        let ui = Answers::new(&[
+            Some("first-wrong"),
+            Some("second-wrong"),
+            Some("third-wrong"),
+            Some("spelaion-test"),
+        ]);
         match load("ppk_ed25519_v3_pass.ppk", &ui).await {
-            Err(TransportError::Hop { message, .. }) => {
-                assert!(message.starts_with("wrong passphrase for "), "{message}");
+            Err(error @ TransportError::Hop { .. }) => {
+                let shown = format!("{error} {error:?}");
+                assert!(
+                    shown.contains("wrong passphrase for ") && shown.contains("asked 3 times"),
+                    "{shown}"
+                );
+                // No passphrase tried is in the error.
+                assert!(!shown.contains("-wrong"), "{shown}");
             }
             other => panic!("three attempts at most: {:?}", other.map(|_| ())),
         }
         assert_eq!(ui.retries(), [false, true, true]);
+    }
+
+    /// A key file of this test's own, removed afterwards.
+    struct TempKey(PathBuf);
+
+    impl TempKey {
+        fn new(name: &str, content: &[u8]) -> Self {
+            let path = std::env::temp_dir().join(format!("spelaion-{name}-{}", std::process::id()));
+            std::fs::write(&path, content).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempKey {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    /// An encrypted PKCS#8 key fails to read without its passphrase as a malformed key, not
+    /// as an encrypted one: its header is what makes it ask (it used to say "reading" and stop).
+    #[tokio::test]
+    async fn an_encrypted_pkcs8_key_asks_for_its_passphrase() {
+        let key = PrivateKey::from(russh::keys::ssh_key::private::Ed25519Keypair::from_seed(
+            &[5; 32],
+        ));
+        let mut pem = Vec::new();
+        russh::keys::encode_pkcs8_pem_encrypted(&key, b"spelaion-test", 16, &mut pem).unwrap();
+        let file = TempKey::new("pkcs8", &pem);
+        let ui = Answers::new(&[Some("wrong"), Some("spelaion-test")]);
+        let dyn_ui: Arc<dyn Interaction> = ui.clone();
+        let loaded = load_key(&file.0, 0, &spec(), &dyn_ui).await.unwrap();
+        assert_eq!(loaded.public_key().key_data(), key.public_key().key_data());
+        assert_eq!(ui.retries(), [false, true]);
+    }
+
+    /// A PEM key encrypted with a cipher `russh` cannot decrypt is not asked for a passphrase
+    /// that could never work: the error names the cipher and the way to rewrite the key.
+    #[tokio::test]
+    async fn a_pem_key_with_a_cipher_that_cannot_be_read_says_how_to_rewrite_it() {
+        for cipher in ["DES-EDE3-CBC", "AES-256-CBC"] {
+            let pem = format!(
+                "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n\
+                 DEK-Info: {cipher},0011223344556677\n\nAAAA\n-----END RSA PRIVATE KEY-----\n"
+            );
+            let file = TempKey::new("pem-cipher", pem.as_bytes());
+            let ui = Answers::new(&[Some("spelaion-test")]);
+            let dyn_ui: Arc<dyn Interaction> = ui.clone();
+            match load_key(&file.0, 0, &spec(), &dyn_ui).await {
+                Err(TransportError::Hop { message, .. }) => {
+                    assert!(message.contains(cipher), "{message}");
+                    assert!(message.contains("ssh-keygen -p -f"), "{message}");
+                }
+                other => panic!("{cipher}: {:?}", other.map(|_| ())),
+            }
+            assert!(ui.retries().is_empty(), "{cipher}: nothing asked");
+        }
+        assert_eq!(
+            unsupported_pem_cipher("-----BEGIN RSA PRIVATE KEY-----\nAAAA\n"),
+            None
+        );
+        assert_eq!(
+            unsupported_pem_cipher("Proc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00\n"),
+            None,
+            "the one russh reads"
+        );
+        assert!(is_encrypted_pkcs8(
+            "-----BEGIN ENCRYPTED PRIVATE KEY-----\r\nAAAA\r\n"
+        ));
+        assert!(!is_encrypted_pkcs8("-----BEGIN PRIVATE KEY-----\nAAAA\n"));
     }
 
     #[tokio::test]

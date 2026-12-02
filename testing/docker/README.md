@@ -134,7 +134,10 @@ the next `up` makes new ones.
 | `id_ed25519_pass` | with the passphrase `spelaion-test` |
 | `id_rsa` | RSA 3072 without a passphrase (the `rsa-sha2` path) |
 | `id_agent` | for tests that load it into an agent and never read it from disk |
-| `authorized_keys` | what every SSH server accepts for `spelaion`: the four above, and the PuTTY test keys of `crates/spelaion-transport/tests/fixtures/ppk` (`ppk_rsa.pub`, `ppk_ed25519.pub`) |
+| `id_ecdsa` | ECDSA P-256 without a passphrase |
+| `id_rsa_pem`, `id_rsa_pkcs8` | `id_rsa` as PKCS#1 PEM (AES-128-CBC) and as encrypted PKCS#8, both with the passphrase `spelaion-test` |
+| `id_ecdsa_pem`, `id_ecdsa_pkcs8` | `id_ecdsa` as SEC1 PEM and as PKCS#8, without a passphrase |
+| `authorized_keys` | what every SSH server accepts for `spelaion`: `id_ed25519`, `id_ed25519_pass`, `id_rsa`, `id_agent`, `id_ecdsa`, and the PuTTY test keys of `crates/spelaion-transport/tests/fixtures/ppk` (`ppk_rsa.pub`, `ppk_ed25519.pub`) |
 | `hostkeys/<server>/` | each SSH server's ed25519 host key, the same across containers; bastion1 also has `ssh_host_ecdsa_key` (P-256) and `ssh_host_rsa_key` (3072) |
 | `host_ca`, `host_ca.pub` | the authority of target's host certificate; no `known_hosts` line names it |
 | `hostkeys/target/ssh_host_ed25519_key-cert.pub` | target's host certificate, from `host_ca` |

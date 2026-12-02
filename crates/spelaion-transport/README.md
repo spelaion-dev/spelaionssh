@@ -19,6 +19,10 @@ Not from SpelaionDB, so not in the table below: nothing to take back there.
   `TunnelSpec` does not have) and `knock`, called by `Route::connect_observed` through
   `knock_first_hop` before the first hop is connected to. **`tests/knock.rs`**: the order and
   pauses against local listeners, the routes refused, and testing/docker's knock host.
+- **`tests/auth.rs`** (SSH-15): every key format against testing/docker's target (OpenSSH
+  Ed25519, RSA, ECDSA and encrypted; PKCS#1 encrypted, SEC1, PKCS#8 encrypted and not; PuTTY v2
+  and v3), a wrong passphrase asked three times, a wrong password stored or asked, nobody to
+  ask, and a refused key named in the error; no error holds a secret.
 - **`tests/connection.rs`**: the host keys of a direct connection (known, new and accepted,
   new and refused, changed, and the ways around a changed key; revoked, and host certificates
   against testing/docker's target, SSH-117), channels, `MaxSessions`, and closing or dropping
@@ -129,7 +133,22 @@ numbers (`SDB-n`) are kept as they are.
     old key (the line reported is the file's), tabs and repeated spaces in every field,
     `@revoked` by name, port, wildcard and hashed name, `@cert-authority` (valid, every way
     to be invalid, another authority), and hashed names.
-- **`src/auth.rs`**, **`src/proxy.rs`**: imports and comments only. No code changed.
+- **`src/proxy.rs`**: imports and comments only. No code changed.
+- **`src/auth.rs`**: imports and comments when it came. SSH-15 then changed its code; **fixes
+  to take to SpelaionDB's copy**:
+  - **An encrypted PKCS#8 key asks for its passphrase.** `russh` reads one without a
+    passphrase as a malformed key, not `KeyIsEncrypted`, so it used to fail with "reading …"
+    and never ask; its `BEGIN ENCRYPTED PRIVATE KEY` header now says a passphrase is needed,
+    as a PuTTY key's `Encryption` header already did.
+  - **A PEM key encrypted with a cipher `russh` cannot read** (it reads AES-128-CBC only;
+    `DES-EDE3-CBC`, `AES-256-CBC`… it takes for an unencrypted key that then does not parse)
+    is not asked for a passphrase that could never work: the error names the cipher and says
+    that `ssh-keygen -p -f <file>` rewrites it.
+  - **`TransportError::Auth`'s `tried` names each key file** (`key <path>`), or says that none
+    of the default ones exists, where it said `key`: a rejection says which key was refused.
+  - Three wrong passphrases say `wrong passphrase for <file> (asked 3 times)`.
+- **`src/secret.rs`**: a test that `Secret` does not implement `Serialize` (serde is a
+  dev-dependency for it only).
 - **`tests/fixtures/ppk/.gitattributes`** keeps the `.ppk` files byte for byte: two of them
   have Windows line endings, which this repository's `* text=auto eol=lf` would rewrite.
   SpelaionDB has the same rule in its root `.gitattributes`.
