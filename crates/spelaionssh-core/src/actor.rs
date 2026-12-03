@@ -22,7 +22,7 @@ use tokio::sync::mpsc;
 
 use crate::charset::Charset;
 use crate::core::CoreRef;
-use crate::event::CoreEvent;
+use crate::event::{CoreEvent, SessionNotice};
 use crate::output::RecentOutput;
 use crate::route::{self, Plan};
 use crate::routes::{Asker, Opened, Routes, Unavailable};
@@ -282,16 +282,14 @@ impl Actor {
             stage: ConnectStage::Opening,
         });
         let requested = self.size;
-        let starting = start_shell(
-            channel,
-            &connection.terminal.term_type,
-            requested,
-            connection.session.command.as_deref(),
-        );
+        let starting = start_shell(channel, connection, requested);
         // A channel that does not start is dropped here, and then its lease: the connection
         // closes if it was its last.
         let channel = match self.while_connecting(starting, None, total).await {
-            Some(Ok(channel)) => channel,
+            Some(Ok((channel, notices))) => {
+                self.announce_notices(notices);
+                channel
+            }
             Some(Err(error)) => return Some(self.failed(&error)),
             None => return None,
         };
@@ -304,6 +302,20 @@ impl Actor {
         let stopped = self.connected(&shared, channel).await;
         drop(lease);
         stopped
+    }
+
+    /// What the session's options did, said once (SSH-71): nothing for a session with nothing
+    /// to say.
+    fn announce_notices(&self, notices: Vec<SessionNotice>) {
+        if notices.is_empty() {
+            return;
+        }
+        if let Some(core) = self.core.upgrade() {
+            core.changed(CoreEvent::SessionNotices {
+                session: self.session,
+                notices,
+            });
+        }
     }
 
     /// Never silent (ADR-019): a session whose connection agreed a legacy algorithm says so,
@@ -836,20 +848,43 @@ async fn next_stage(
 }
 
 /// On `channel`, a PTY of `size`, and the shell or `command`.
+/// Opens the session's terminal with its options (TERM-7, SSH-71): its environment variables
+/// and agent forwarding are asked first, each refusal said in the notices and none of them
+/// failing the session; then the terminal of its type, then the command or the shell.
 async fn start_shell(
     mut channel: SessionChannel,
-    term: &str,
+    connection: &ResolvedConnection,
     size: TerminalSize,
-    command: Option<&str>,
-) -> Result<SessionChannel, TransportError> {
+) -> Result<(SessionChannel, Vec<SessionNotice>), TransportError> {
+    let mut notices = Vec::new();
+    let mut refused = Vec::new();
+    for (name, value) in &connection.session.env {
+        if !channel.set_env(name, value).await? {
+            refused.push(name.clone());
+        }
+    }
+    if !refused.is_empty() {
+        notices.push(SessionNotice::EnvRefused { names: refused });
+    }
+    if connection.session.agent_forwarding {
+        notices.push(if channel.forward_agent().await? {
+            SessionNotice::AgentForwarded
+        } else {
+            SessionNotice::AgentForwardingRefused
+        });
+    }
     channel
-        .request_pty(term, size.cols.into(), size.rows.into())
+        .request_pty(
+            &connection.terminal.term_type,
+            size.cols.into(),
+            size.rows.into(),
+        )
         .await?;
-    match command {
+    match connection.session.command.as_deref() {
         Some(command) => channel.exec(command).await?,
         None => channel.shell().await?,
     }
-    Ok(channel)
+    Ok((channel, notices))
 }
 
 /// Why a shell channel closed: the program ended (the server said how), or the connection was

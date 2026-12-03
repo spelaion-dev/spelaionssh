@@ -277,6 +277,9 @@
       "failed": "Failed"
     },
     "legacyAlgorithms": "This session uses legacy algorithms ({{algorithms}}), allowed by this server's legacy_algorithms setting: someone on its path who can break them could read or change what it sends.",
+    "agentForwarded": "Your SSH agent is forwarded to this server: while the session is open, the server, and anyone with root on it, can use your keys to log in elsewhere as you.",
+    "agentForwardingRefused": "The server did not accept forwarding your SSH agent: the session goes on without it.",
+    "envRefused": "The server did not set {{names}} (its AcceptEnv does not list them): the session goes on without them.",
     "secretNotSaved": "Your password was not saved in the system keychain: {{detail}}. The session goes on; you will be asked for it next time.",
     "dismiss": "Dismiss"
   },
@@ -396,6 +399,7 @@
     "addVariable": "Add variable",
     "removeVariable": "Remove variable {{number}}",
     "agentForwarding": "Agent forwarding",
+    "agentForwardingHelp": "Lets the server use your keys while the session is open, and anyone with root on it too. Turn it on only for servers you trust.",
     "x11": "X11 forwarding",
     "on": "On",
     "off": "Off",

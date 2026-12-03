@@ -1,6 +1,6 @@
 // A session's state as text (TERM-5, docs/ui-guidelines.md: state is written as text, never
 // shown by color alone). The state is the core's, read as its generated type.
-import type { SessionStateItem, StoredKeyItem } from "./bindings";
+import type { SessionNoticeItem, SessionStateItem, StoredKeyItem } from "./bindings";
 
 /** A translation key and its values, in the `shell` namespace. */
 export type StateText = { readonly key: string; readonly values: Readonly<Record<string, string>> };
@@ -153,4 +153,21 @@ export function canReconnect(state: SessionStateItem | undefined): boolean {
 /** Whether the state is a problem to show as one (red), beside its text. */
 export function isTrouble(state: SessionStateItem): boolean {
   return state.state === "failed" || (state.state === "disconnected" && state.reason.kind === "lost");
+}
+
+/** The text of what a session's options did (SSH-71), and whether it warns rather than informs:
+ *  a forwarded agent is a warning while the session lasts. */
+export function noticeText(notice: SessionNoticeItem): StateText & { readonly warning: boolean } {
+  switch (notice.notice) {
+    case "agentForwarded":
+      return { key: "session.agentForwarded", values: {}, warning: true };
+    case "agentForwardingRefused":
+      return { key: "session.agentForwardingRefused", values: {}, warning: false };
+    case "envRefused":
+      return { key: "session.envRefused", values: { names: notice.names.join(", ") }, warning: false };
+    default: {
+      const unknown: never = notice;
+      return unknown;
+    }
+  }
 }

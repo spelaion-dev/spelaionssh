@@ -109,6 +109,8 @@ and the Telnet server logs in.
   does not resolve from bastion1 (a route that skips a hop fails).
 - The targets allow remote forwards too (`AllowTcpForwarding yes`, SSH-67); the bastions only
   local ones.
+- The targets accept the environment variables `LANG` and `SPELAION_*` (`AcceptEnv`, SSH-71), so
+  a test sees one set and another refused, and allow agent forwarding (OpenSSH's default).
 - Both targets run an echo service on their own `127.0.0.1:7777`, which only a forward from
   the target reaches.
 - Every server has `vim` and `htop`, the full-screen programs the core's copy of the screen

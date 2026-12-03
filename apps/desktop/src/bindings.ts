@@ -1117,7 +1117,9 @@ export type SessionEvent_Deserialize = { event: "opened"; session: SessionItem_D
 /**  The session is on connection `number` of its route (ADR-021). */
 { event: "onConnection"; session: SessionIdItem; number: number } | 
 /**  The session is connected with legacy algorithms, which it names (ADR-019). */
-{ event: "legacyAlgorithms"; session: SessionIdItem; algorithms: string[] } | { event: "removed"; session: SessionIdItem } | 
+{ event: "legacyAlgorithms"; session: SessionIdItem; algorithms: string[] } | 
+/**  What the session's options did (SSH-71): agent forwarding on, or what the server refused. */
+{ event: "notices"; session: SessionIdItem; notices: SessionNoticeItem[] } | { event: "removed"; session: SessionIdItem } | 
 /**  Input groups arrive with SSH-42; their changes are passed on as they are. */
 { event: "groupChanged"; group: number; members: SessionIdItem[] } | 
 /**
@@ -1131,7 +1133,9 @@ export type SessionEvent_Serialize = { event: "opened"; session: SessionItem_Ser
 /**  The session is on connection `number` of its route (ADR-021). */
 { event: "onConnection"; session: SessionIdItem; number: number } | 
 /**  The session is connected with legacy algorithms, which it names (ADR-019). */
-{ event: "legacyAlgorithms"; session: SessionIdItem; algorithms: string[] } | { event: "removed"; session: SessionIdItem } | 
+{ event: "legacyAlgorithms"; session: SessionIdItem; algorithms: string[] } | 
+/**  What the session's options did (SSH-71): agent forwarding on, or what the server refused. */
+{ event: "notices"; session: SessionIdItem; notices: SessionNoticeItem[] } | { event: "removed"; session: SessionIdItem } | 
 /**  Input groups arrive with SSH-42; their changes are passed on as they are. */
 { event: "groupChanged"; group: number; members: SessionIdItem[] } | 
 /**
@@ -1160,6 +1164,8 @@ export type SessionItem_Deserialize = {
 	connectionNumber?: number | null,
 	/**  The legacy algorithms it is connected with (ADR-019); empty when it uses none. */
 	legacyAlgorithms: string[],
+	/**  What its options did (SSH-71); empty when they said nothing. */
+	notices: SessionNoticeItem[],
 };
 
 /**  A session as the core lists it. */
@@ -1176,9 +1182,23 @@ export type SessionItem_Serialize = {
 	connectionNumber: number | null,
 	/**  The legacy algorithms it is connected with (ADR-019); empty when it uses none. */
 	legacyAlgorithms: string[],
+	/**  What its options did (SSH-71); empty when they said nothing. */
+	notices: SessionNoticeItem[],
 };
 
 export type SessionKindItem = "ssh" | "telnet";
+
+/**  Something a session's options did, for the window to say (SSH-71). */
+export type SessionNoticeItem = 
+/**
+ *  The person's agent is forwarded to the server: it can ask the agent to sign while the
+ *  connection is up.
+ */
+{ notice: "agentForwarded" } | 
+/**  The server refused to forward the agent. */
+{ notice: "agentForwardingRefused" } | 
+/**  The server did not set these environment variables. */
+{ notice: "envRefused"; names: string[] };
 
 /**  The life of a session, as the core owns it. */
 export type SessionStateItem = SessionStateItem_Serialize | SessionStateItem_Deserialize;

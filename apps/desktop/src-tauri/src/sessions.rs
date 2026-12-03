@@ -15,8 +15,8 @@ use specta::Type;
 use spelaionssh_config::personal_folder;
 use spelaionssh_core::{
     ConnectStage, Core, CoreEvent, DisconnectReason, Failure, FailureKind, InputOrigin, KnownHosts,
-    OutputBatch, Prompts, ResolveError, SessionId, SessionKind, SessionState, SessionSummary,
-    StoredKey, TerminalSize, ViewGone, ViewId, ViewSink,
+    OutputBatch, Prompts, ResolveError, SessionId, SessionKind, SessionNotice, SessionState,
+    SessionSummary, StoredKey, TerminalSize, ViewGone, ViewId, ViewSink,
 };
 use spelaionssh_desktop_macros::command;
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody};
@@ -284,6 +284,31 @@ pub struct SessionItem {
     pub connection_number: Option<u32>,
     /// The legacy algorithms it is connected with (ADR-019); empty when it uses none.
     pub legacy_algorithms: Vec<String>,
+    /// What its options did (SSH-71); empty when they said nothing.
+    pub notices: Vec<SessionNoticeItem>,
+}
+
+/// Something a session's options did, for the window to say (SSH-71).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "notice", rename_all = "camelCase")]
+pub enum SessionNoticeItem {
+    /// The person's agent is forwarded to the server: it can ask the agent to sign while the
+    /// connection is up.
+    AgentForwarded,
+    /// The server refused to forward the agent.
+    AgentForwardingRefused,
+    /// The server did not set these environment variables.
+    EnvRefused { names: Vec<String> },
+}
+
+impl From<SessionNotice> for SessionNoticeItem {
+    fn from(notice: SessionNotice) -> Self {
+        match notice {
+            SessionNotice::AgentForwarded => Self::AgentForwarded,
+            SessionNotice::AgentForwardingRefused => Self::AgentForwardingRefused,
+            SessionNotice::EnvRefused { names } => Self::EnvRefused { names },
+        }
+    }
 }
 
 impl From<SessionSummary> for SessionItem {
@@ -296,6 +321,7 @@ impl From<SessionSummary> for SessionItem {
             state: summary.state.into(),
             connection_number: summary.connection_number,
             legacy_algorithms: summary.legacy_algorithms,
+            notices: summary.notices.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -320,6 +346,11 @@ pub enum SessionEvent {
     LegacyAlgorithms {
         session: SessionIdItem,
         algorithms: Vec<String>,
+    },
+    /// What the session's options did (SSH-71): agent forwarding on, or what the server refused.
+    Notices {
+        session: SessionIdItem,
+        notices: Vec<SessionNoticeItem>,
     },
     Removed {
         session: SessionIdItem,
@@ -355,6 +386,7 @@ impl From<CoreEvent> for SessionEvent {
                     state: state.into(),
                     connection_number: None,
                     legacy_algorithms: Vec::new(),
+                    notices: Vec::new(),
                 },
             },
             CoreEvent::SessionChanged { session, state } => Self::Changed {
@@ -371,6 +403,10 @@ impl From<CoreEvent> for SessionEvent {
             } => Self::LegacyAlgorithms {
                 session: SessionIdItem(session.0),
                 algorithms,
+            },
+            CoreEvent::SessionNotices { session, notices } => Self::Notices {
+                session: SessionIdItem(session.0),
+                notices: notices.into_iter().map(Into::into).collect(),
             },
             CoreEvent::SessionRemoved { session } => Self::Removed {
                 session: SessionIdItem(session.0),

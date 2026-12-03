@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 import { flatten, LOCALES } from "./check-i18n.mjs";
 import { Feed, parseBatch, SLICE_BYTES } from "../src/terminalFeed.ts";
-import { canReconnect, isTrouble, refusedKey, stateText } from "../src/sessionState.ts";
+import { canReconnect, isTrouble, noticeText, refusedKey, stateText } from "../src/sessionState.ts";
 
 function message(offset, bytes) {
   const out = new Uint8Array(8 + bytes.length);
@@ -190,4 +190,21 @@ test("a tab offers to reconnect only a session that is disconnected or failed (T
   ];
   for (const state of offered) assert.equal(canReconnect(state), true, JSON.stringify(state));
   for (const state of not) assert.equal(canReconnect(state), false, JSON.stringify(state));
+});
+
+test("what a session's options did has a text in every language, and a forwarded agent warns", () => {
+  const forwarded = noticeText({ notice: "agentForwarded" });
+  assert.equal(forwarded.key, "session.agentForwarded");
+  assert.equal(forwarded.warning, true);
+  assert.equal(noticeText({ notice: "agentForwardingRefused" }).warning, false);
+  const env = noticeText({ notice: "envRefused", names: ["LANG", "TZ"] });
+  assert.deepEqual(env.values, { names: "LANG, TZ" });
+  assert.equal(env.warning, false);
+  for (const locale of ["en", "es"]) {
+    const texts = JSON.parse(readFileSync(resolve(import.meta.dirname, `../src/locales/${locale}/shell.json`), "utf8"));
+    for (const key of ["agentForwarded", "agentForwardingRefused", "envRefused"]) {
+      assert.ok(texts.session[key], `${locale}: session.${key}`);
+    }
+    assert.ok(texts.session.envRefused.includes("{{names}}"), locale);
+  }
 });

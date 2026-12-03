@@ -305,9 +305,24 @@ impl Lifecycle {
 pub(crate) type Forwarded =
     Arc<Mutex<std::collections::HashMap<u32, tokio::sync::mpsc::UnboundedSender<ByteStream>>>>;
 
+/// Whether a session of the route asked its server to forward the person's agent (SSH-71):
+/// until then, an `auth-agent@openssh.com` channel the server opens is refused.
+pub(crate) type AgentForwarding = Arc<std::sync::atomic::AtomicBool>;
+
+/// Whether a channel a server opens on its own (a remote forward's, the agent's) is accepted:
+/// only from the route's last hop, the server the sessions are on, and only for what was asked
+/// of it. A jump server never gets one: it was asked for nothing.
+fn accepts_server_channel(last_hop: bool, asked: bool) -> bool {
+    last_hop && asked
+}
+
 pub(crate) struct HopHandler {
     /// The remote forwards of the route (only the last hop's server opens such channels).
     forwarded: Forwarded,
+    /// Whether the agent may be forwarded to the last hop.
+    agent_forwarding: AgentForwarding,
+    /// This hop is the route's last: the server itself.
+    last_hop: bool,
     hop: usize,
     host: String,
     port: u16,
@@ -342,12 +357,42 @@ impl client::Handler for HopHandler {
             .get(&connected_port)
             .cloned();
         match sender {
-            Some(sender) => {
+            Some(sender) if accepts_server_channel(self.last_hop, true) => {
                 reply.accept().await;
                 let _ = sender.send(ByteStream::new(channel.into_stream()));
             }
-            None => drop(reply),
+            Some(_) | None => drop(reply),
         }
+        Ok(())
+    }
+
+    /// A channel the server opens to use the person's agent (SSH-71): accepted only from the
+    /// last hop once a session asked for agent forwarding, and then joined to the system's agent
+    /// (`$SSH_AUTH_SOCK`; on Windows the OpenSSH agent's pipe, then Pageant). Its keys never
+    /// leave the agent: the server can only ask it to sign while the channel is open. Any other
+    /// is refused, so a jump server, or a server nobody asked, gets nothing.
+    async fn server_channel_open_agent_forward(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        let asked = self
+            .agent_forwarding
+            .load(std::sync::atomic::Ordering::SeqCst);
+        if !accepts_server_channel(self.last_hop, asked) {
+            drop(reply);
+            return Ok(());
+        }
+        let Some(mut agent) = crate::agents::local_agent_stream().await else {
+            drop(reply);
+            return Ok(());
+        };
+        reply.accept().await;
+        tokio::spawn(async move {
+            let mut stream = channel.into_stream();
+            let _ = tokio::io::copy_bidirectional(&mut stream, &mut agent).await;
+        });
         Ok(())
     }
 
@@ -481,6 +526,8 @@ pub struct Route {
     algorithms: Option<Arc<Mutex<Option<Algorithms>>>>,
     /// Where the channels of remote forwards go (SSH-67).
     forwarded: Forwarded,
+    /// Whether the last hop may use the person's agent (SSH-71).
+    agent_forwarding: AgentForwarding,
 }
 
 impl Route {
@@ -576,6 +623,7 @@ impl Route {
         let known = Arc::new(known_hosts.clone());
         let lifecycle = Lifecycle::new();
         let forwarded: Forwarded = Arc::new(Mutex::new(std::collections::HashMap::new()));
+        let agent_forwarding = AgentForwarding::default();
         let mut sessions: Vec<Arc<Handle<HopHandler>>> = Vec::new();
         let mut child = None;
 
@@ -597,6 +645,8 @@ impl Route {
             });
             let handler = HopHandler {
                 forwarded: forwarded.clone(),
+                agent_forwarding: agent_forwarding.clone(),
+                last_hop: hop + 1 == spec.hops.len(),
                 hop,
                 host: hop_spec.host.clone(),
                 port: hop_spec.port,
@@ -771,6 +821,7 @@ impl Route {
         );
         route.algorithms = negotiated.pop();
         route.forwarded = forwarded;
+        route.agent_forwarding = agent_forwarding;
         Ok(route)
     }
 
@@ -781,12 +832,19 @@ impl Route {
             child: Mutex::new(child),
             algorithms: None,
             forwarded: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            agent_forwarding: AgentForwarding::default(),
         }
     }
 
     /// The table remote forwards register their receivers in.
     pub(crate) fn forwarded(&self) -> &Forwarded {
         &self.forwarded
+    }
+
+    /// Lets the last hop's server use the person's agent from now on (SSH-71).
+    pub(crate) fn allow_agent_forwarding(&self) {
+        self.agent_forwarding
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// What the last hop's key exchange agreed on (the server's, for an SSH session); `None`
@@ -1428,6 +1486,17 @@ fn spawn_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The barrier of SSH-71 and SSH-67: a channel a server opens on its own is taken only from
+    /// the last hop, and only for what was asked. A jump server that opens an agent channel, or
+    /// a server that opens one nobody asked for, gets a refusal.
+    #[test]
+    fn only_the_last_hop_gets_a_channel_and_only_when_asked() {
+        assert!(accepts_server_channel(true, true));
+        assert!(!accepts_server_channel(true, false), "not asked");
+        assert!(!accepts_server_channel(false, true), "a jump server");
+        assert!(!accepts_server_channel(false, false));
+    }
 
     #[test]
     fn a_hop_command_is_split_into_words_without_a_shell() {

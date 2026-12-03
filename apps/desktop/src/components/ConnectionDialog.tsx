@@ -617,6 +617,7 @@ export function ConnectionDialog({
                     value={form.agentForwarding}
                     options={switchChoices("session.agent_forwarding")}
                     onChange={(value) => set("agentForwarding", value)}
+                    help={inheritedHelp("session.agent_forwarding", t("editor.agentForwardingHelp"))}
                   />
                 </div>
                 <div className="field-grow">

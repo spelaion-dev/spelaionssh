@@ -128,6 +128,17 @@ async fn reach(kind: AgentKind) -> Result<Agent, AgentState> {
     }
 }
 
+/// A stream to the system's agent, for a forwarded agent channel (SSH-71): `$SSH_AUTH_SOCK`'s;
+/// on Windows the OpenSSH agent's pipe, else Pageant. `None` when none answers.
+pub(crate) async fn local_agent_stream() -> Option<Box<dyn AgentStream + Send + Unpin + 'static>> {
+    for kind in AgentKind::on_this_system() {
+        if let Ok(agent) = reach(kind).await {
+            return Some(agent.into_inner());
+        }
+    }
+    None
+}
+
 /// Whether `kind` answers, and the keys it holds.
 pub async fn agent_state(kind: AgentKind) -> AgentState {
     let mut agent = match reach(kind).await {

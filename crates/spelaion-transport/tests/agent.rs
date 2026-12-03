@@ -31,6 +31,10 @@ const DECOYS: u8 = 7;
 
 type Agent = AgentClient<Box<dyn AgentStream + Send + Unpin + 'static>>;
 
+/// Held by each test that changes what the agent holds: the tests of this file run at once,
+/// and one taking out a key another just put in would fail it.
+static AGENT_CHANGES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// The agent the test was told to use, reached as the transport reaches it.
 async fn agent(which: &str) -> Agent {
     #[cfg(unix)]
@@ -166,6 +170,7 @@ async fn the_named_key_is_the_only_one_the_agent_offers() {
         eprintln!("SPELAION_TEST_SSH_AGENT not set: test skipped");
         return;
     };
+    let _changes = AGENT_CHANGES.lock().await;
     let mut agent = agent(&which).await;
     let id_agent_path = target.keys.join("id_agent");
     let id_agent = russh::keys::load_secret_key(&id_agent_path, None).expect("id_agent");
@@ -308,6 +313,7 @@ async fn a_key_file_loaded_into_the_agent_is_listed_and_logs_in() {
         eprintln!("SPELAION_TEST_SSH_AGENT not set: test skipped");
         return;
     };
+    let _changes = AGENT_CHANGES.lock().await;
     let kind = kind(&which);
     let mut agent = agent(&which).await;
     let path = target.keys.join("id_ed25519_pass");
@@ -361,6 +367,93 @@ async fn a_key_file_loaded_into_the_agent_is_listed_and_logs_in() {
     if had_it {
         let id = russh::keys::load_secret_key(&path, Some(env::KEY_PASSPHRASE)).expect("key");
         let _ = agent.add_identity(&id, &[]).await;
+    }
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+/// Everything a command run on `connection` prints, until it ends.
+async fn output_of(connection: &Connection, forward: bool, command: &str) -> (bool, String) {
+    let mut channel = connection.open_session().await.expect("a session channel");
+    let forwarded = if forward {
+        channel.forward_agent().await.expect("asked")
+    } else {
+        false
+    };
+    channel.exec(command).await.expect("the command starts");
+    let mut out = Vec::new();
+    while let Some(event) = tokio::time::timeout(LIMIT, channel.next())
+        .await
+        .expect("the command ends in time")
+    {
+        match event {
+            spelaion_transport::ChannelEvent::Data(data)
+            | spelaion_transport::ChannelEvent::Stderr(data) => out.extend(data),
+            spelaion_transport::ChannelEvent::Eof
+            | spelaion_transport::ChannelEvent::ExitStatus(_)
+            | spelaion_transport::ChannelEvent::ExitSignal { .. } => {}
+        }
+    }
+    (forwarded, String::from_utf8_lossy(&out).into_owned())
+}
+
+/// Agent forwarding (SSH-71): off unless a session asks, and then the server reaches the
+/// person's agent through the connection: `ssh-add -L` on the server lists the key the agent
+/// holds here. Before that, the same connection's server finds no agent at all.
+#[tokio::test]
+async fn a_forwarded_agent_answers_on_the_server_and_only_once_asked() {
+    let Some(target) = Target::new() else {
+        return;
+    };
+    let Ok(which) = std::env::var("SPELAION_TEST_SSH_AGENT") else {
+        eprintln!("SPELAION_TEST_SSH_AGENT not set: test skipped");
+        return;
+    };
+    let _changes = AGENT_CHANGES.lock().await;
+    let mut agent = agent(&which).await;
+    let id_agent_path = target.keys.join("id_agent");
+    let id_agent = russh::keys::load_secret_key(&id_agent_path, None).expect("id_agent");
+    let had_it = holds(&mut agent, id_agent.public_key()).await;
+    if !had_it {
+        agent
+            .add_identity(&id_agent, &[])
+            .await
+            .expect("adds id_agent");
+    }
+    let public = id_agent
+        .public_key()
+        .to_openssh()
+        .expect("the public key as a line");
+    let key_data = public.split_whitespace().nth(1).unwrap().to_owned();
+
+    let result = async {
+        let mut route = target.route(None);
+        // Logged in with a key file: the agent is only what is forwarded.
+        route.hops[0].auth = vec![AuthMethod::Key];
+        route.hops[0].identity_file = Some(target.keys.join("id_ed25519"));
+        let connection = target.open(&route).await.expect("connected");
+
+        let (_, before) = output_of(
+            &connection,
+            false,
+            "ssh-add -L; echo \"sock=${SSH_AUTH_SOCK:-none}\"",
+        )
+        .await;
+        assert!(before.contains("sock=none"), "{before}");
+        assert!(!before.contains(&key_data), "{before}");
+
+        let (forwarded, after) = output_of(&connection, true, "ssh-add -L").await;
+        assert!(forwarded, "the server agreed");
+        assert!(
+            after.contains(&key_data),
+            "the agent's key, listed on the server: {after}"
+        );
+        connection.close().await;
+    };
+    let outcome = AssertUnwindSafe(result).catch_unwind().await;
+    if !had_it {
+        let _ = agent.remove_identity(id_agent.public_key()).await;
     }
     if let Err(panic) = outcome {
         std::panic::resume_unwind(panic);
