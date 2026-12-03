@@ -533,8 +533,23 @@ impl Core {
     pub async fn container_action(&self, key: &ConnectionKey, engine: ContainerEngine,
         name: &str, action: ContainerAction, interaction: Arc<dyn Interaction>)
         -> Result<(), ContainerError>;
+    /// A session in a container of the host: its shell or its followed logs (SSH-94).
+    pub fn open_container(&self, key: &ConnectionKey, target: ContainerTarget,
+        size: TerminalSize, interaction: Arc<dyn Interaction>)
+        -> Result<SessionId, ContainerError>;
 }
 ```
+
+- **A container session** (`SessionKind::ContainerShell`, `ContainerLogs`) is the host's
+  connection with its program made the engine's: `docker exec -it <name> sh -c '…'` (the first
+  of `bash` and `sh` the image has) or `docker logs --follow --tail 500 <name>`, on an exec
+  channel with a PTY of the host's connection. It has the usual lifecycle, views, buffer,
+  resize, session log and input. The host's own `[session]` options (environment, agent and
+  X11 forwarding) are not used for it. Reconnecting opens the same container again.
+- When its program ends, the core asks the engine whether the container still runs (`inspect
+  --format '{{.State.Running}}'`, on a channel of the same connection). If not, or if the
+  engine no longer has it, the session is `Disconnected` with
+  `DisconnectReason::ContainerEnded`; otherwise `Ended`, as for a shell.
 
 - `HostContainers` is an answer in every case: `Listed { engine, containers }`, `NoEngine`
   (neither is on the account's `PATH`), or `NotAllowed { engine, message }` (the engine refused

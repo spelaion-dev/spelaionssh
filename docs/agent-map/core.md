@@ -387,6 +387,13 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   engine; and a stand-in Podman that answers with Podman's JSON and records its arguments, so
   the test sees exactly what reached it and that a hostile name never did. A real Podman host
   is SSH-177's.
+- Container sessions (SSH-94): `Core::open_container` resolves the host and `in_container` makes
+  it the session's (`session.command` the engine's command, the host's session options
+  dropped, the name the container's). The directory's `Entry` keeps the `ContainerTarget` so
+  `reconnect` applies it again, and the actor keeps it to ask `container_reason` when the
+  program ends. Tested through both bastions (`tests/container_sessions.rs`): a shell in `app`
+  with a resize and its own exit status; `talker`'s logs followed; `talker` stopped under its
+  shell and its logs, both `ContainerEnded`; hostile names opening nothing.
 
 ## How the actor works
 - One task per session; `Core` methods only send it a command on an unbounded channel, so
