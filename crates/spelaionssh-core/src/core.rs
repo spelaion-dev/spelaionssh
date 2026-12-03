@@ -630,45 +630,46 @@ impl Core {
             }
         })?;
         let (connection, route) = self.connection_and_route(key).await?;
-        let opened = self
-            .shared
-            .routes
-            .session(
-                &connection,
-                route,
-                crate::routes::Asker::Person,
-                interaction,
-                None,
-            )
-            .await
-            .map_err(|unavailable| match unavailable {
-                crate::routes::Unavailable::Failed(error) => {
-                    FilesError::Unavailable(error.to_string())
-                }
-                crate::routes::Unavailable::Refused(message) => FilesError::NoFreeSession(message),
-            })?;
-        let mut channel = opened.channel;
         let unavailable =
             |error: spelaion_transport::TransportError| FilesError::Unavailable(error.to_string());
+        // The command is a script in POSIX `sh`: it is sent only to a login shell that reads
+        // it so (ADR-022), asked first with a fixed probe on a channel of its own.
+        let probe = self
+            .person_channel(&connection, route.clone(), interaction.clone())
+            .await?;
+        let mut channel = probe.channel;
+        channel
+            .exec(crate::files::SHELL_PROBE)
+            .await
+            .map_err(unavailable)?;
+        let (status, out, _) = answer_of(&mut channel).await;
+        drop(channel);
+        drop(probe.lease);
+        if !crate::files::reads_quotes_as_posix(status, &out) {
+            return Err(FilesError::Failed {
+                path: "~/.ssh/authorized_keys".into(),
+                message: "the account's login shell does not read commands as a POSIX shell                           does, so the key was not installed"
+                    .into(),
+            });
+        }
+        let opened = self.person_channel(&connection, route, interaction).await?;
+        let mut channel = opened.channel;
         channel
             .exec(INSTALL_PUBLIC_KEY)
             .await
             .map_err(unavailable)?;
         channel
-            .write(format!("{line}\n").as_bytes())
+            .write(
+                format!(
+                    "{line}
+"
+                )
+                .as_bytes(),
+            )
             .await
             .map_err(unavailable)?;
         channel.eof().await.map_err(unavailable)?;
-        let (mut out, mut err, mut status) = (Vec::new(), Vec::new(), 255);
-        while let Some(event) = channel.next().await {
-            match event {
-                spelaion_transport::ChannelEvent::Data(bytes) => out.extend(bytes),
-                spelaion_transport::ChannelEvent::Stderr(bytes) => err.extend(bytes),
-                spelaion_transport::ChannelEvent::ExitStatus(code) => status = code,
-                spelaion_transport::ChannelEvent::Eof
-                | spelaion_transport::ChannelEvent::ExitSignal { .. } => {}
-            }
-        }
+        let (status, out, err) = answer_of(&mut channel).await;
         drop(channel);
         drop(opened.lease);
         let said = String::from_utf8_lossy(&out);
@@ -687,6 +688,33 @@ impl Core {
     pub fn set_agent_idle(&self, idle: std::time::Duration) {
         let ms = u64::try_from(idle.as_millis()).unwrap_or(u64::MAX);
         self.shared.agent_idle_ms.store(ms, Ordering::Relaxed);
+    }
+
+    /// A channel on `connection`'s server for something the person asked for, asking as a
+    /// session would when there is no connection yet.
+    async fn person_channel(
+        &self,
+        connection: &spelaionssh_config::ResolvedConnection,
+        route: spelaion_transport::RouteSpec,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<crate::routes::Opened, crate::files::FilesError> {
+        use crate::files::FilesError;
+        self.shared
+            .routes
+            .session(
+                connection,
+                route,
+                crate::routes::Asker::Person,
+                interaction,
+                None,
+            )
+            .await
+            .map_err(|unavailable| match unavailable {
+                crate::routes::Unavailable::Failed(error) => {
+                    FilesError::Unavailable(error.to_string())
+                }
+                crate::routes::Unavailable::Refused(message) => FilesError::NoFreeSession(message),
+            })
     }
 
     /// A session channel on `connection`'s server for an agent (ADR-011, ADR-021): its secrets
@@ -885,3 +913,19 @@ impl Directory {
 
 /// What an actor holds of the core: nothing that keeps it alive.
 pub(crate) type CoreRef = Weak<Shared>;
+
+/// What a command on `channel` answered until it ended: its exit status (255 when it gave
+/// none), its output and its error output.
+async fn answer_of(channel: &mut spelaion_transport::SessionChannel) -> (u32, Vec<u8>, Vec<u8>) {
+    let (mut out, mut err, mut status) = (Vec::new(), Vec::new(), 255);
+    while let Some(event) = channel.next().await {
+        match event {
+            spelaion_transport::ChannelEvent::Data(bytes) => out.extend(bytes),
+            spelaion_transport::ChannelEvent::Stderr(bytes) => err.extend(bytes),
+            spelaion_transport::ChannelEvent::ExitStatus(code) => status = code,
+            spelaion_transport::ChannelEvent::Eof
+            | spelaion_transport::ChannelEvent::ExitSignal { .. } => {}
+        }
+    }
+    (status, out, err)
+}

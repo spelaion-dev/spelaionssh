@@ -597,6 +597,15 @@ impl Files {
 
     /// Files of a server with no SFTP subsystem, where it has `scp` (SSH-57).
     async fn without_sftp(opener: Opener, why: String) -> Result<Files, FilesError> {
+        // Every command after this one carries a quoted path or is a script in POSIX `sh`:
+        // none is sent to a shell that reads them otherwise (ADR-022).
+        let (status, out, _, _) = run_on(&opener, SHELL_PROBE).await?;
+        if !reads_quotes_as_posix(status, &out) {
+            return Err(FilesError::NoSftp(format!(
+                "{why}; and its login shell does not read commands as a POSIX shell does, so \
+                 its files are not reached by commands either"
+            )));
+        }
         let (status, _, _, number) = run_on(&opener, "command -v scp").await?;
         if status != 0 {
             return Err(FilesError::NoSftp(format!(
@@ -1297,8 +1306,25 @@ fn missing(path: &RemotePath, what: Missing) -> FilesError {
     }
 }
 
+/// What tells a POSIX shell from the others, sent before any quoted path or script (ADR-022):
+/// a fixed command with nothing of the person's in it, holding what shells read differently
+/// inside single quotes. A backslash before a quote (`fish` ends the word there, and what
+/// follows runs), the `'\''` that stands for a quote, and a `!` (`csh` and `tcsh` replace it
+/// with other words of the command).
+pub(crate) const SHELL_PROBE: &str = r"printf %s 'a\'\''b!c'";
+
+/// What a POSIX shell answers to [`SHELL_PROBE`].
+const SHELL_PROBE_ANSWER: &[u8] = br"a\'b!c";
+
+/// Whether the shell that answered [`SHELL_PROBE`] with `status` and `out` reads a quoted path
+/// as [`quote`] writes it. Any other answer, or none: nothing with a path is sent to it.
+pub(crate) fn reads_quotes_as_posix(status: u32, out: &[u8]) -> bool {
+    status == 0 && out == SHELL_PROBE_ANSWER
+}
+
 /// `path` as one word of a POSIX shell's command line: in single quotes, a quote written as
-/// `'\''`. Only UTF-8 with no NUL can be written; nothing in it is ever run.
+/// `'\''`. Only UTF-8 with no NUL can be written; nothing in it is ever run. Sent only to a
+/// shell that answered [`SHELL_PROBE`] as a POSIX shell does.
 fn quote(path: &RemotePath) -> Result<String, FilesError> {
     let text =
         std::str::from_utf8(path.as_bytes()).map_err(|_| missing(path, Missing::NamesNotUtf8))?;

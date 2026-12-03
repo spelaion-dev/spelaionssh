@@ -12,7 +12,7 @@ use spelaion_transport::{
     save_as_openssh,
 };
 use spelaionssh_config::{ConnectionId, ConnectionKey};
-use spelaionssh_core::files::RemotePath;
+use spelaionssh_core::files::{FilesError, RemotePath};
 use spelaionssh_core::{
     Config, Core, HostInfo, Interaction, KnownHosts, NonInteractive, Secret, SecretRequest,
 };
@@ -231,4 +231,64 @@ async fn a_new_key_is_installed_once_and_logs_in() {
 
     // Leave the user's .ssh as the other tests expect it: absent.
     files.remove_tree(&ssh_dir).await.unwrap();
+}
+
+/// The install is a script in POSIX `sh` (ADR-022): a login whose shell is `fish` or `tcsh` is
+/// asked first with a fixed probe, and the script is never sent to it. The refusal says why,
+/// where each of those shells would only have said the script's syntax is not its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_is_not_installed_through_a_login_shell_that_is_not_posix() {
+    let Some(target) = env::address(env::SSH_TARGET) else {
+        return;
+    };
+    let Some(keys) = env::keys() else {
+        return;
+    };
+    let (host, port) = target.rsplit_once(':').unwrap();
+    for user in env::SSH_USERS_NOT_POSIX {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "servers/target.toml",
+            &format!(
+                "schema_version = 1\nhost = \"{host}\"\nport = {port}\nuser = \"{user}\"\n\
+                 auth = [\"key\"]\nidentity_file = '{}'\n",
+                keys.join("id_ed25519").display()
+            ),
+        );
+        let core = Core::new(
+            Config::load(dir.path(), &[]),
+            KnownHosts {
+                team_files: Vec::new(),
+                user_file: Some(keys.join("known_hosts")),
+                app_file: dir.path().join("app_known_hosts"),
+            },
+        );
+        let server = ConnectionKey::personal(ConnectionId::new("target"));
+        let local = tempfile::tempdir().unwrap();
+        let line = generate_key(
+            &local.path().join("id_refused"),
+            Some(&Secret::new("new-pass")),
+            "refused@test",
+        )
+        .unwrap();
+        let error = core
+            .install_public_key(&server, &line, Arc::new(NonInteractive))
+            .await
+            .expect_err("the script is not sent to this shell");
+        assert!(error.to_string().contains("POSIX shell"), "{user}: {error}");
+        // Nothing was made. SFTP needs nothing of the shell's syntax, so the files still open.
+        let files = core
+            .open_files(&server, Arc::new(NonInteractive))
+            .await
+            .unwrap_or_else(|error| panic!("{user}: {error}"));
+        let home = files.real_path(&RemotePath::from(".")).await.unwrap();
+        assert!(
+            matches!(
+                files.stat(&home.join(b".ssh")).await,
+                Err(FilesError::NoSuchFile { .. })
+            ),
+            "{user}: ~/.ssh was made"
+        );
+    }
 }
