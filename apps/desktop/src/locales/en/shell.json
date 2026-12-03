@@ -271,7 +271,6 @@
     "ended": "The session ended.",
     "endedWithStatus": "The session ended with status {{status}}.",
     "lost": "Connection lost: {{detail}}",
-    "failed": "Could not connect: {{detail}}",
     "closed": "Closed",
     "hostKeyChanged": {
       "status": "Not connected: the server's key has changed.",
@@ -304,7 +303,32 @@
     "x11Unavailable": "X11 is not forwarded: {{why}}. Start an X server (such as VcXsrv on Windows or XQuartz on macOS; on Linux, your desktop's) or set the display in Settings → Connections.",
     "secretNotSaved": "Your password was not saved in the system keychain: {{detail}}. The session goes on; you will be asked for it next time.",
     "logFailed": "The session's log stopped: {{detail}}. The session goes on; nothing more of it is written.",
-    "dismiss": "Dismiss"
+    "dismiss": "Dismiss",
+    "failure": {
+      "listSeparator": ", ",
+      "hostKeyRejected": "Not connected: the key of hop {{hop}} ({{host}}) was not accepted.",
+      "authentication": "Could not log in as {{user}} at hop {{hop}} ({{host}}). Tried: {{tried}}.",
+      "authenticationNothing": "Could not log in as {{user}} at hop {{hop}} ({{host}}): no way of logging in could be tried.",
+      "tried": {
+        "password": "the password",
+        "keyboardInteractive": "the server's questions",
+        "agent": "the SSH agent",
+        "key": "the key {{path}}",
+        "noKey": "no key file"
+      },
+      "unreachableHop": "Could not reach hop {{hop}} ({{host}}): {{detail}}",
+      "unreachableDevice": "Could not reach {{host}}:{{port}}: {{detail}}",
+      "timeout": "Hop {{hop}} ({{host}}) did not answer in {{seconds}} s.",
+      "proxy": {
+        "unreachable": "Could not reach the proxy {{proxy}}: {{detail}}",
+        "rejected": "The proxy {{proxy}} refused the user name or the password: {{detail}}",
+        "target": "The proxy {{proxy}} could not reach the server behind it: {{detail}}",
+        "timeout": "The proxy {{proxy}} did not answer in time: {{detail}}",
+        "protocol": "{{proxy}} did not answer as a SOCKS or HTTP proxy: {{detail}}"
+      },
+      "sessionRefused": "Hop {{hop}} ({{host}}) would not open one more session, with {{open}} open: it may limit the sessions of one connection, and no second connection was opened.",
+      "other": "Could not connect: {{detail}}"
+    }
   },
   "prompts": {
     "unknownHost": {

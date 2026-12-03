@@ -689,16 +689,52 @@ export type ExportSummaryItem = {
 	withoutKeychain: boolean,
 };
 
+/**  A hop of a route, counted from 1, and its host. */
+export type FailedHopItem = {
+	number: number,
+	host: string,
+};
+
+export type FailedPlaceItem = { kind: "hop"; hop: FailedHopItem } | { kind: "device"; host: string; port: number };
+
 /**  Why a session never connected; `message` names the hop and holds no secret. */
-export type FailureItem = {
+export type FailureItem = FailureItem_Serialize | FailureItem_Deserialize;
+
+/**  Why a session never connected; `message` names the hop and holds no secret. */
+export type FailureItem_Deserialize = {
 	stage: ConnectStageItem,
-	kind: FailureKindItem,
+	kind: FailureKindItem_Deserialize,
 	message: string,
 };
 
-export type FailureKindItem = 
+/**  Why a session never connected; `message` names the hop and holds no secret. */
+export type FailureItem_Serialize = {
+	stage: ConnectStageItem,
+	kind: FailureKindItem_Serialize,
+	message: string,
+};
+
+export type FailureKindItem = FailureKindItem_Serialize | FailureKindItem_Deserialize;
+
+export type FailureKindItem_Deserialize = 
 /**  Never offered for acceptance: no dialog has a button that accepts it. */
-{ kind: "hostKeyChanged"; stored: StoredKeyItem } | { kind: "hostKeyRevoked"; stored: StoredKeyItem } | { kind: "hostKeyRejected" } | { kind: "authentication" } | { kind: "unreachable" } | { kind: "timeout" } | { kind: "proxy" } | { kind: "sessionRefused" } | { kind: "cancelled" } | { kind: "other" };
+{ kind: "hostKeyChanged"; stored: StoredKeyItem } | { kind: "hostKeyRevoked"; stored: StoredKeyItem } | { kind: "hostKeyRejected"; hop: FailedHopItem } | { kind: "authentication"; hop: FailedHopItem; user: string; tried: LoginTriedItem_Deserialize[] } | { kind: "unreachable"; place: FailedPlaceItem; 
+/**  What the system said, as it said it. */
+detail: string } | { kind: "timeout"; hop: FailedHopItem; seconds: number } | { kind: "proxy"; proxy: string; problem: ProxyProblemItem; 
+/**  What the proxy or the system said, as it said it. */
+detail: string } | { kind: "sessionRefused"; hop: FailedHopItem; open: number } | { kind: "cancelled" } | { kind: "other"; 
+/**  What failed, in the transport's or the system's words. */
+detail: string };
+
+export type FailureKindItem_Serialize = 
+/**  Never offered for acceptance: no dialog has a button that accepts it. */
+{ kind: "hostKeyChanged"; stored: StoredKeyItem } | { kind: "hostKeyRevoked"; stored: StoredKeyItem } | { kind: "hostKeyRejected"; hop: FailedHopItem } | { kind: "authentication"; hop: FailedHopItem; user: string; tried: LoginTriedItem_Serialize[] } | { kind: "unreachable"; place: FailedPlaceItem; 
+/**  What the system said, as it said it. */
+detail: string } | { kind: "timeout"; hop: FailedHopItem; seconds: number } | { kind: "proxy"; proxy: string; problem: ProxyProblemItem; 
+/**  What the proxy or the system said, as it said it. */
+detail: string } | { kind: "sessionRefused"; hop: FailedHopItem; open: number } | { kind: "cancelled" } | { kind: "other"; 
+/**  What failed, in the transport's or the system's words. */
+detail: string };
 
 /**  One field of a review, as written before and after (`null`: not there). */
 export type FieldChangeItem = FieldChangeItem_Serialize | FieldChangeItem_Deserialize;
@@ -1010,6 +1046,16 @@ export type LineKindItem = "key" | "revoked" | "certAuthority" | "unknown";
 
 export type LogFormatItem = "text" | "raw";
 
+export type LoginTriedItem = LoginTriedItem_Serialize | LoginTriedItem_Deserialize;
+
+export type LoginTriedItem_Deserialize = { kind: "password" } | { kind: "keyboardInteractive" } | { kind: "agent" } | 
+/**  A key file, or none at all when `path` is `null`. */
+{ kind: "key"; path?: string | null };
+
+export type LoginTriedItem_Serialize = { kind: "password" } | { kind: "keyboardInteractive" } | { kind: "agent" } | 
+/**  A key file, or none at all when `path` is `null`. */
+{ kind: "key"; path: string | null };
+
 /**  A key made and written: its private file's path as written, and its public line. */
 export type MadeKeyItem = {
 	path: string,
@@ -1217,6 +1263,8 @@ export type ProxyFields_Serialize = {
 };
 
 export type ProxyKindItem = "socks5" | "http";
+
+export type ProxyProblemItem = "unreachable" | "rejected" | "target" | "timeout" | "protocol";
 
 /**  What is asked. Every `hop` is 0-based, as the core counts it; the page shows it from 1. */
 export type QuestionItem = 
@@ -1476,10 +1524,10 @@ export type SessionNoticeItem_Serialize =
 export type SessionStateItem = SessionStateItem_Serialize | SessionStateItem_Deserialize;
 
 /**  The life of a session, as the core owns it. */
-export type SessionStateItem_Deserialize = { state: "connecting"; stage: ConnectStageItem } | { state: "connected" } | { state: "disconnected"; reason: DisconnectReasonItem_Deserialize } | { state: "failed"; failure: FailureItem } | { state: "closed" };
+export type SessionStateItem_Deserialize = { state: "connecting"; stage: ConnectStageItem } | { state: "connected" } | { state: "disconnected"; reason: DisconnectReasonItem_Deserialize } | { state: "failed"; failure: FailureItem_Deserialize } | { state: "closed" };
 
 /**  The life of a session, as the core owns it. */
-export type SessionStateItem_Serialize = { state: "connecting"; stage: ConnectStageItem } | { state: "connected" } | { state: "disconnected"; reason: DisconnectReasonItem_Serialize } | { state: "failed"; failure: FailureItem } | { state: "closed" };
+export type SessionStateItem_Serialize = { state: "connecting"; stage: ConnectStageItem } | { state: "connected" } | { state: "disconnected"; reason: DisconnectReasonItem_Serialize } | { state: "failed"; failure: FailureItem_Serialize } | { state: "closed" };
 
 /**  The settings were saved: every window applies them. */
 export type SettingsChanged = SettingsChanged_Serialize | SettingsChanged_Deserialize;

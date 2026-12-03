@@ -271,7 +271,6 @@
     "ended": "La sesión ha terminado.",
     "endedWithStatus": "La sesión ha terminado con el estado {{status}}.",
     "lost": "Conexión perdida: {{detail}}",
-    "failed": "No se pudo conectar: {{detail}}",
     "closed": "Cerrada",
     "hostKeyChanged": {
       "status": "No conectada: la clave del servidor ha cambiado.",
@@ -304,7 +303,32 @@
     "x11Unavailable": "X11 no se reenvía: {{why}}. Arranca un servidor X (como VcXsrv en Windows o XQuartz en macOS; en Linux, el de tu escritorio) o indica la pantalla en Ajustes → Conexiones.",
     "secretNotSaved": "Tu contraseña no se guardó en el llavero del sistema: {{detail}}. La sesión sigue; se te preguntará la próxima vez.",
     "logFailed": "El registro de la sesión se detuvo: {{detail}}. La sesión sigue; no se escribe nada más de ella.",
-    "dismiss": "Descartar"
+    "dismiss": "Descartar",
+    "failure": {
+      "listSeparator": ", ",
+      "hostKeyRejected": "Sin conectar: no se aceptó la clave del salto {{hop}} ({{host}}).",
+      "authentication": "No se pudo iniciar sesión como {{user}} en el salto {{hop}} ({{host}}). Se probó: {{tried}}.",
+      "authenticationNothing": "No se pudo iniciar sesión como {{user}} en el salto {{hop}} ({{host}}): no se pudo probar ninguna forma de iniciar sesión.",
+      "tried": {
+        "password": "la contraseña",
+        "keyboardInteractive": "las preguntas del servidor",
+        "agent": "el agente SSH",
+        "key": "la clave {{path}}",
+        "noKey": "ningún archivo de clave"
+      },
+      "unreachableHop": "No se pudo llegar al salto {{hop}} ({{host}}): {{detail}}",
+      "unreachableDevice": "No se pudo llegar a {{host}}:{{port}}: {{detail}}",
+      "timeout": "El salto {{hop}} ({{host}}) no respondió en {{seconds}} s.",
+      "proxy": {
+        "unreachable": "No se pudo llegar al proxy {{proxy}}: {{detail}}",
+        "rejected": "El proxy {{proxy}} rechazó el nombre de usuario o la contraseña: {{detail}}",
+        "target": "El proxy {{proxy}} no pudo llegar al servidor que hay tras él: {{detail}}",
+        "timeout": "El proxy {{proxy}} no respondió a tiempo: {{detail}}",
+        "protocol": "{{proxy}} no respondió como un proxy SOCKS o HTTP: {{detail}}"
+      },
+      "sessionRefused": "El salto {{hop}} ({{host}}) no quiso abrir una sesión más, con {{open}} abiertas: puede limitar las sesiones de una conexión, y no se abrió una segunda conexión.",
+      "other": "No se pudo conectar: {{detail}}"
+    }
   },
   "prompts": {
     "unknownHost": {

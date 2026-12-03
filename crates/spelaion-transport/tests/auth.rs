@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use spelaion_transport::{
-    AuthMethod, Connection, ConnectionState, HopSpec, HostInfo, Interaction, KnownHosts,
-    NonInteractive, RouteSpec, Secret, SecretRequest, TransportError, connect,
+    AuthAttempt, AuthMethod, Connection, ConnectionState, HopSpec, HostInfo, Interaction,
+    KnownHosts, NonInteractive, RouteSpec, Secret, SecretRequest, TransportError, connect,
 };
 use spelaionssh_testing as env;
 
@@ -371,7 +371,7 @@ async fn a_wrong_password_is_refused_and_never_shown() {
                 (host.as_str(), user.as_str()),
                 (target.host.as_str(), env::SSH_USER)
             );
-            assert_eq!(tried, &["password"]);
+            assert_eq!(tried, &[AuthAttempt::Password]);
             let message = error.to_string();
             assert!(
                 message.contains(&format!("{}@{}", env::SSH_USER, target.host))
@@ -421,8 +421,11 @@ async fn a_refused_key_is_named_in_the_error() {
             assert_eq!(
                 tried,
                 &[
-                    format!("key {}", stranger.display()),
-                    "password".to_string()
+                    AuthAttempt::Key {
+                        path: Some(stranger.clone()),
+                        detail: None
+                    },
+                    AuthAttempt::Password
                 ]
             );
         }

@@ -212,7 +212,11 @@ async fn a_host_is_verified_by_the_teams_known_hosts_once_the_folder_is_trusted(
         Err(ResolveError::Untrusted { .. })
     ));
     let state = open(&core, &folders.mine()).await.expect("resolves");
-    assert_eq!(failure(&state), FailureKind::HostKeyRejected);
+    assert!(
+        matches!(failure(&state), FailureKind::HostKeyRejected { ref hop } if hop.number == 1),
+        "{:?}",
+        failure(&state)
+    );
 
     folders.trust();
     let core = folders.core(None);
@@ -295,7 +299,11 @@ async fn an_entry_changed_after_the_folder_was_trusted_waits_for_review() {
         other => panic!("expected a review, got {other:?}"),
     }
     let state = open(&core, &folders.mine()).await.expect("resolves");
-    assert_eq!(failure(&state), FailureKind::HostKeyRejected);
+    assert!(
+        matches!(failure(&state), FailureKind::HostKeyRejected { ref hop } if hop.number == 1),
+        "{:?}",
+        failure(&state)
+    );
 
     folders
         .config()

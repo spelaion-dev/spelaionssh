@@ -319,7 +319,7 @@ impl Opener {
                     },
                     None => FilesError::Unavailable(error.to_string()),
                 },
-                Unavailable::Refused(message) => FilesError::NoFreeSession(message),
+                Unavailable::Refused(refused) => FilesError::NoFreeSession(refused.message),
             })
     }
 

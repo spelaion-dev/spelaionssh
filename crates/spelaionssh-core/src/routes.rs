@@ -50,8 +50,18 @@ pub(crate) enum Unavailable {
     /// Connecting or opening the channel failed.
     Failed(TransportError),
     /// Every connection of the route is full, and no second one was opened: the person said
-    /// no, or it was the app's own work, which never asks. The refusal's message.
-    Refused(String),
+    /// no, or it was the app's own work, which never asks.
+    Refused(Refusal),
+}
+
+/// What a server said when it refused one more session: its hop (0-based) and host, how many
+/// sessions the connection had open, and the transport's message.
+#[derive(Debug, Clone)]
+pub(crate) struct Refusal {
+    pub(crate) hop: usize,
+    pub(crate) host: String,
+    pub(crate) open: usize,
+    pub(crate) message: String,
 }
 
 /// Held with a channel: dropping it tells the route actor the channel is gone, and the
@@ -228,9 +238,9 @@ struct Pooled {
     /// What it was opened for: a request whose configuration has changed since gets a
     /// connection of its own.
     resolved: ResolvedConnection,
-    /// What the server refused once: how many session channels it had open then, and its
-    /// message. It is this connection's, and is not written anywhere.
-    limit: Option<(usize, String)>,
+    /// What the server refused once, with how many session channels it had open then. It is
+    /// this connection's, and is not written anywhere.
+    limit: Option<Refusal>,
     /// How long it stays open once idle, when an agent used it; `None`: it closes with its
     /// last channel.
     keep: Option<std::time::Duration>,
@@ -248,7 +258,7 @@ impl Pooled {
     fn full(&self) -> bool {
         self.limit
             .as_ref()
-            .is_some_and(|(limit, _)| self.connection.sessions_open() >= *limit)
+            .is_some_and(|refusal| self.connection.sessions_open() >= refusal.open)
     }
 }
 
@@ -315,15 +325,27 @@ impl RouteActor {
                 refusal = pooled
                     .limit
                     .as_ref()
-                    .map(|(limit, message)| (*limit, message.clone(), index));
+                    .map(|refusal| (refusal.clone(), index));
                 continue;
             }
             match pooled.connection.open_session().await {
                 Ok(channel) => return Ok(self.opened(index, channel, wanted.asker)),
-                Err(error @ TransportError::SessionRefused { open, .. }) => {
-                    let message = error.to_string();
-                    pooled.limit = Some((open, message.clone()));
-                    refusal = Some((open, message, index));
+                Err(
+                    ref error @ TransportError::SessionRefused {
+                        hop,
+                        ref host,
+                        open,
+                        ..
+                    },
+                ) => {
+                    let refused = Refusal {
+                        hop,
+                        host: host.clone(),
+                        open,
+                        message: error.to_string(),
+                    };
+                    pooled.limit = Some(refused.clone());
+                    refusal = Some((refused, index));
                 }
                 // Down meanwhile: the next one, or a new connection.
                 Err(_) if pooled.connection.state() != ConnectionState::Up => {}
@@ -332,11 +354,13 @@ impl RouteActor {
         }
         // Every connection of the route is full: a second one only if the person says so.
         // With none (or none still up), the first one opens without asking.
-        if let Some((limit, message, index)) = refusal {
+        if let Some((refused, index)) = refusal {
             let asked = match wanted.asker {
                 Asker::App | Asker::Agent { .. } => false,
                 Asker::Person => {
-                    let request = self.connections[index].connection.another_connection(limit);
+                    let request = self.connections[index]
+                        .connection
+                        .another_connection(refused.open);
                     wanted
                         .interaction
                         .confirm_another_connection(&request)
@@ -344,7 +368,7 @@ impl RouteActor {
                 }
             };
             if !asked {
-                return Err(Unavailable::Refused(message));
+                return Err(Unavailable::Refused(refused));
             }
         }
         let connection = self.connect(wanted).await?;
@@ -694,18 +718,21 @@ mod tests {
 
         // The app's own work never asks: it gets the refusal, and no connection opens.
         let app = Person::answering(true);
-        let Err(Unavailable::Refused(message)) = server.session(Asker::App, &app).await else {
+        let Err(Unavailable::Refused(refused)) = server.session(Asker::App, &app).await else {
             panic!("the app's request was not refused");
         };
+        let message = refused.message;
+        assert_eq!(refused.open, 1);
         assert!(message.contains("refused one more session"), "{message}");
         assert!(message.contains("with 1 open"), "{message}");
         assert!(app.asked().is_empty());
 
         // The person says no: the refusal, and nothing else opens.
         let no = Person::answering(false);
-        let Err(Unavailable::Refused(message)) = server.session(Asker::Person, &no).await else {
+        let Err(Unavailable::Refused(refused)) = server.session(Asker::Person, &no).await else {
             panic!("a no opened something");
         };
+        let message = refused.message;
         assert!(message.contains("refused one more session"), "{message}");
         let asked = no.asked();
         assert_eq!(asked.len(), 1);

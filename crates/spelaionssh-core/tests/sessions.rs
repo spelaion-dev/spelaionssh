@@ -1296,7 +1296,11 @@ async fn a_second_terminal_on_a_full_server_asks_and_opens_a_second_connection_o
     let Some(SessionState::Failed { failure }) = refused_view.states().last().cloned() else {
         unreachable!()
     };
-    assert_eq!(failure.kind, FailureKind::SessionRefused);
+    assert!(
+        matches!(&failure.kind, FailureKind::SessionRefused { hop, open: 1 } if hop.number == 1),
+        "{:?}",
+        failure.kind
+    );
     assert!(
         failure.message.contains("refused one more session"),
         "{}",
@@ -1659,7 +1663,17 @@ async fn a_session_goes_through_every_state_of_its_lifecycle() {
             SessionState::Failed { failure },
             SessionState::Closed,
         ] => {
-            assert_eq!(failure.kind, FailureKind::Unreachable);
+            assert!(
+                matches!(
+                    &failure.kind,
+                    FailureKind::Unreachable {
+                        place: spelaionssh_core::FailedPlace::Hop { hop },
+                        ..
+                    } if hop.number == 1
+                ),
+                "{:?}",
+                failure.kind
+            );
             assert_eq!(failure.stage, ONE_HOP);
             assert!(failure.message.contains("hop 1"), "{}", failure.message);
         }
@@ -1707,7 +1721,11 @@ async fn a_refused_password_is_a_failure_and_appears_in_no_event() {
     let Some(SessionState::Failed { failure }) = announced(&seen, session).last().cloned() else {
         panic!("{seen:?}");
     };
-    assert_eq!(failure.kind, FailureKind::Authentication);
+    assert!(
+        matches!(&failure.kind, FailureKind::Authentication { hop, tried, .. } if hop.number == 1 && !tried.is_empty()),
+        "{:?}",
+        failure.kind
+    );
     for text in [
         format!("{seen:?}"),
         format!("{:?}", view.log),

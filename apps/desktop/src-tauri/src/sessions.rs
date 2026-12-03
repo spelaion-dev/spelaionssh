@@ -14,9 +14,10 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_config::personal_folder;
 use spelaionssh_core::{
-    ConnectStage, Core, CoreEvent, DisconnectReason, Failure, FailureKind, InputOrigin, KnownHosts,
-    OutputBatch, Prompts, ResolveError, SessionId, SessionKind, SessionNotice, SessionState,
-    SessionSummary, StoredKey, TerminalSize, ViewGone, ViewId, ViewSink,
+    ConnectStage, Core, CoreEvent, DisconnectReason, FailedHop, FailedPlace, Failure, FailureKind,
+    InputOrigin, KnownHosts, LoginTried, OutputBatch, Prompts, ProxyProblem, ResolveError,
+    SessionId, SessionKind, SessionNotice, SessionState, SessionSummary, StoredKey, TerminalSize,
+    ViewGone, ViewId, ViewSink,
 };
 use spelaionssh_desktop_macros::command;
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody};
@@ -195,14 +196,83 @@ pub enum FailureKindItem {
     HostKeyRevoked {
         stored: StoredKeyItem,
     },
-    HostKeyRejected,
-    Authentication,
-    Unreachable,
-    Timeout,
-    Proxy,
-    SessionRefused,
+    HostKeyRejected {
+        hop: FailedHopItem,
+    },
+    Authentication {
+        hop: FailedHopItem,
+        user: String,
+        tried: Vec<LoginTriedItem>,
+    },
+    Unreachable {
+        place: FailedPlaceItem,
+        /// What the system said, as it said it.
+        detail: String,
+    },
+    Timeout {
+        hop: FailedHopItem,
+        seconds: u32,
+    },
+    Proxy {
+        proxy: String,
+        problem: ProxyProblemItem,
+        /// What the proxy or the system said, as it said it.
+        detail: String,
+    },
+    SessionRefused {
+        hop: FailedHopItem,
+        open: u32,
+    },
     Cancelled,
-    Other,
+    Other {
+        /// What failed, in the transport's or the system's words.
+        detail: String,
+    },
+}
+
+/// A hop of a route, counted from 1, and its host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct FailedHopItem {
+    pub number: u32,
+    pub host: String,
+}
+
+impl From<FailedHop> for FailedHopItem {
+    fn from(hop: FailedHop) -> Self {
+        Self {
+            number: hop.number,
+            host: hop.host,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum FailedPlaceItem {
+    Hop { hop: FailedHopItem },
+    Device { host: String, port: u16 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum LoginTriedItem {
+    Password,
+    KeyboardInteractive,
+    Agent,
+    /// A key file, or none at all when `path` is `null`.
+    Key {
+        path: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProxyProblemItem {
+    Unreachable,
+    Rejected,
+    Target,
+    Timeout,
+    Protocol,
 }
 
 impl From<FailureKind> for FailureKindItem {
@@ -214,14 +284,52 @@ impl From<FailureKind> for FailureKindItem {
             FailureKind::HostKeyRevoked { stored } => Self::HostKeyRevoked {
                 stored: stored.into(),
             },
-            FailureKind::HostKeyRejected => Self::HostKeyRejected,
-            FailureKind::Authentication => Self::Authentication,
-            FailureKind::Unreachable => Self::Unreachable,
-            FailureKind::Timeout => Self::Timeout,
-            FailureKind::Proxy => Self::Proxy,
-            FailureKind::SessionRefused => Self::SessionRefused,
+            FailureKind::HostKeyRejected { hop } => Self::HostKeyRejected { hop: hop.into() },
+            FailureKind::Authentication { hop, user, tried } => Self::Authentication {
+                hop: hop.into(),
+                user,
+                tried: tried
+                    .into_iter()
+                    .map(|tried| match tried {
+                        LoginTried::Password => LoginTriedItem::Password,
+                        LoginTried::KeyboardInteractive => LoginTriedItem::KeyboardInteractive,
+                        LoginTried::Agent => LoginTriedItem::Agent,
+                        LoginTried::Key { path } => LoginTriedItem::Key { path },
+                    })
+                    .collect(),
+            },
+            FailureKind::Unreachable { place, detail } => Self::Unreachable {
+                place: match place {
+                    FailedPlace::Hop { hop } => FailedPlaceItem::Hop { hop: hop.into() },
+                    FailedPlace::Device { host, port } => FailedPlaceItem::Device { host, port },
+                },
+                detail,
+            },
+            FailureKind::Timeout { hop, seconds } => Self::Timeout {
+                hop: hop.into(),
+                seconds,
+            },
+            FailureKind::Proxy {
+                proxy,
+                problem,
+                detail,
+            } => Self::Proxy {
+                proxy,
+                problem: match problem {
+                    ProxyProblem::Unreachable => ProxyProblemItem::Unreachable,
+                    ProxyProblem::Rejected => ProxyProblemItem::Rejected,
+                    ProxyProblem::Target => ProxyProblemItem::Target,
+                    ProxyProblem::Timeout => ProxyProblemItem::Timeout,
+                    ProxyProblem::Protocol => ProxyProblemItem::Protocol,
+                },
+                detail,
+            },
+            FailureKind::SessionRefused { hop, open } => Self::SessionRefused {
+                hop: hop.into(),
+                open,
+            },
             FailureKind::Cancelled => Self::Cancelled,
-            FailureKind::Other => Self::Other,
+            FailureKind::Other { detail } => Self::Other { detail },
         }
     }
 }

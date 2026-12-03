@@ -620,8 +620,9 @@ async fn auth_failures_say_which_hop_and_what_was_tried() {
         ) => {
             assert_eq!(user, "nobody");
             // Each key file tried is named, so the person knows which one was refused.
+            let tried: Vec<String> = tried.iter().map(ToString::to_string).collect();
             let key_tried = format!("key {}", key("id_ed25519").display());
-            assert_eq!(tried, &[key_tried.as_str(), "password"]);
+            assert_eq!(tried, [key_tried.as_str(), "password"]);
             // The password is never in the error.
             let shown = format!("{error} {error:?}");
             assert!(!shown.contains("not-the-password"), "{shown}");

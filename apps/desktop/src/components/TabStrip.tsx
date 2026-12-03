@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { SessionStateItem, WindowItem } from "../bindings";
 import { sessionOf, type Tab, type Tabs } from "../connections";
-import { canReconnect, isTrouble, shortState, stateText } from "../sessionState";
+import { canReconnect, isTrouble, sayText, shortState, stateText } from "../sessionState";
 import { tabLabel } from "../tabs";
 import { outsideWindow } from "../windows";
 import { Icon } from "./Icons";
@@ -168,7 +168,7 @@ export function TabStrip({
         const state = session === null ? undefined : states.get(session);
         const stateLine = state ? stateText(state) : null;
         const short = state ? shortState(state) : tab.session.kind === "opening" ? { key: "session.short.opening" } : null;
-        const title = stateLine ? t("tabs.withState", { name, state: t(stateLine.key, { ...stateLine.values }) }) : name;
+        const title = stateLine ? t("tabs.withState", { name, state: sayText(t, stateLine) }) : name;
         const dropBefore = drag?.moving && drag.to === index;
         const dropAfter = drag?.moving && drag.to === index + 1 && index === tabs.tabs.length - 1;
         return (

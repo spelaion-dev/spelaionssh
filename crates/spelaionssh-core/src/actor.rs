@@ -30,8 +30,8 @@ use crate::routes::{Asker, Opened, Routes, Unavailable};
 use crate::screen::ScreenCopy;
 use crate::secrets::{Keychain, KeychainInteraction, Programs, read_secrets_with};
 use crate::session::{
-    ConnectStage, DisconnectReason, Failure, FailureKind, SessionId, SessionState, StoredKey,
-    TerminalSize, ViewId,
+    ConnectStage, DisconnectReason, FailedHop, FailedPlace, Failure, FailureKind, LoginTried,
+    ProxyProblem, SessionId, SessionState, StoredKey, TerminalSize, ViewId,
 };
 use crate::session_log::LogFile;
 use crate::telnet::Negotiation;
@@ -297,7 +297,9 @@ impl Actor {
                 return Some(SessionState::Failed {
                     failure: Failure {
                         stage: self.stage(),
-                        kind: FailureKind::Other,
+                        kind: FailureKind::Other {
+                            detail: unknown.to_string(),
+                        },
                         message: unknown.to_string(),
                     },
                 });
@@ -305,7 +307,7 @@ impl Actor {
         };
         let (plan, remember_in) = match self.plan(connection, &keychain, &programs).await {
             Ok(planned) => planned,
-            Err(failure) => return Some(SessionState::Failed { failure }),
+            Err(failure) => return Some(SessionState::Failed { failure: *failure }),
         };
         // A password typed for a hop whose reference is the keychain is remembered there, once
         // the server accepted it.
@@ -490,12 +492,16 @@ impl Actor {
         connection: &ResolvedConnection,
         keychain: &Arc<dyn Keychain>,
         programs: &Arc<dyn Programs>,
-    ) -> Result<(Plan, Vec<Option<String>>), Failure> {
+    ) -> Result<(Plan, Vec<Option<String>>), Box<Failure>> {
         let stage = self.stage();
-        let failure = |message: String| Failure {
-            stage,
-            kind: FailureKind::Other,
-            message,
+        let failure = |message: String| {
+            Box::new(Failure {
+                stage,
+                kind: FailureKind::Other {
+                    detail: message.clone(),
+                },
+                message,
+            })
         };
         let (owned, keychain, programs) = (connection.clone(), keychain.clone(), programs.clone());
         let read = tokio::task::spawn_blocking(move || {
@@ -698,7 +704,9 @@ impl Actor {
                 return Some(SessionState::Failed {
                     failure: Failure {
                         stage: ConnectStage::Opening,
-                        kind: FailureKind::Other,
+                        kind: FailureKind::Other {
+                            detail: message.clone(),
+                        },
                         message,
                     },
                 });
@@ -1019,7 +1027,6 @@ impl Actor {
     /// The failure for a transport error, on the part of the route the session was on.
     fn failed(&self, error: &TransportError) -> SessionState {
         let kind = match error {
-            TransportError::Connect { .. } => FailureKind::Unreachable,
             TransportError::HostKeyChanged {
                 host, file, line, ..
             } => FailureKind::HostKeyChanged {
@@ -1038,15 +1045,63 @@ impl Actor {
                     line: *line,
                 },
             },
-            TransportError::HostKeyRejected { .. } => FailureKind::HostKeyRejected,
-            TransportError::Auth { .. } => FailureKind::Authentication,
+            TransportError::HostKeyRejected { hop, host } => FailureKind::HostKeyRejected {
+                hop: FailedHop::at(*hop, host),
+            },
+            TransportError::Auth {
+                hop,
+                host,
+                user,
+                tried,
+            } => FailureKind::Authentication {
+                hop: FailedHop::at(*hop, host),
+                user: user.clone(),
+                tried: tried.iter().map(login_tried).collect(),
+            },
             TransportError::Cancelled => FailureKind::Cancelled,
-            TransportError::Timeout { .. } => FailureKind::Timeout,
-            TransportError::Proxy { .. } => FailureKind::Proxy,
-            TransportError::SessionRefused { .. } => FailureKind::SessionRefused,
+            TransportError::Timeout { hop, host, after } => FailureKind::Timeout {
+                hop: FailedHop::at(*hop, host),
+                seconds: u32::try_from(after.as_secs()).unwrap_or(u32::MAX),
+            },
+            TransportError::Proxy {
+                proxy,
+                message,
+                failure,
+            } => FailureKind::Proxy {
+                proxy: proxy.clone(),
+                problem: proxy_problem(*failure),
+                detail: message.clone(),
+            },
+            TransportError::SessionRefused {
+                hop, host, open, ..
+            } => FailureKind::SessionRefused {
+                hop: FailedHop::at(*hop, host),
+                open: u32::try_from(*open).unwrap_or(u32::MAX),
+            },
+            TransportError::Connect { hop, host, message } => FailureKind::Unreachable {
+                place: FailedPlace::Hop {
+                    hop: FailedHop::at(*hop, host),
+                },
+                detail: message.clone(),
+            },
             // A Telnet device the stream could not reach.
-            TransportError::Target { .. } => FailureKind::Unreachable,
-            TransportError::Hop { .. } | TransportError::Other(_) => FailureKind::Other,
+            TransportError::Target {
+                host,
+                port,
+                message,
+                ..
+            } => FailureKind::Unreachable {
+                place: FailedPlace::Device {
+                    host: host.clone(),
+                    port: *port,
+                },
+                detail: message.clone(),
+            },
+            TransportError::Hop { message, .. } | TransportError::Other(message) => {
+                FailureKind::Other {
+                    detail: message.clone(),
+                }
+            }
         };
         // The transport's messages name the hop and hold no secret.
         self.failure(kind, error.to_string())
@@ -1056,7 +1111,13 @@ impl Actor {
     fn unavailable(&self, unavailable: Unavailable) -> SessionState {
         match unavailable {
             Unavailable::Failed(error) => self.failed(&error),
-            Unavailable::Refused(message) => self.failure(FailureKind::SessionRefused, message),
+            Unavailable::Refused(refused) => self.failure(
+                FailureKind::SessionRefused {
+                    hop: FailedHop::at(refused.hop, &refused.host),
+                    open: u32::try_from(refused.open).unwrap_or(u32::MAX),
+                },
+                refused.message,
+            ),
         }
     }
 
@@ -1198,6 +1259,30 @@ async fn why_it_ended(connection: &Connection, exit_status: Option<u32>) -> Disc
     match state {
         ConnectionState::Down { reason } => DisconnectReason::Lost { message: reason },
         ConnectionState::Up | ConnectionState::Closed => DisconnectReason::Ended { exit_status },
+    }
+}
+/// A way of logging in the transport tried, as the interface names it (SSH-178).
+fn login_tried(attempt: &spelaion_transport::AuthAttempt) -> LoginTried {
+    use spelaion_transport::AuthAttempt;
+    match attempt {
+        AuthAttempt::Password => LoginTried::Password,
+        AuthAttempt::KeyboardInteractive => LoginTried::KeyboardInteractive,
+        AuthAttempt::Agent { .. } => LoginTried::Agent,
+        AuthAttempt::Key { path, .. } => LoginTried::Key {
+            path: path.as_ref().map(|path| path.display().to_string()),
+        },
+    }
+}
+
+/// How the proxy failed, as the interface names it.
+fn proxy_problem(failure: spelaion_transport::ProxyFailure) -> ProxyProblem {
+    use spelaion_transport::ProxyFailure;
+    match failure {
+        ProxyFailure::Unreachable => ProxyProblem::Unreachable,
+        ProxyFailure::Rejected => ProxyProblem::Rejected,
+        ProxyFailure::Target => ProxyProblem::Target,
+        ProxyFailure::Timeout => ProxyProblem::Timeout,
+        ProxyFailure::Protocol => ProxyProblem::Protocol,
     }
 }
 

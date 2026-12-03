@@ -13,8 +13,8 @@ use russh::keys::PrivateKey;
 use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::server::{Auth, Response};
 use spelaion_transport::{
-    AuthMethod, Connection, HopSpec, HostInfo, Interaction, KnownHosts, NonInteractive, RouteSpec,
-    Secret, SecretRequest, TransportError, connect,
+    AuthAttempt, AuthMethod, Connection, HopSpec, HostInfo, Interaction, KnownHosts,
+    NonInteractive, RouteSpec, Secret, SecretRequest, TransportError, connect,
 };
 use spelaionssh_testing as env;
 
@@ -329,7 +329,7 @@ async fn a_two_question_exchange_is_answered_through_the_prompts() {
     .await
     .expect_err("a wrong code");
     assert!(
-        matches!(&error, TransportError::Auth { tried, .. } if tried == &["keyboard-interactive"]),
+        matches!(&error, TransportError::Auth { tried, .. } if tried == &[AuthAttempt::KeyboardInteractive]),
         "{error:?}"
     );
 
