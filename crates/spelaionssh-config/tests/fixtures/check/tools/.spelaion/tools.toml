@@ -1,0 +1,6 @@
+schema_version = 1
+
+# A team folder cannot define a tool: only each person does, in their own ssh/tools.toml.
+[[tool]]
+name = "rdp"
+program = "calc.exe"

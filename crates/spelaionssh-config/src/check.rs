@@ -7,8 +7,9 @@
 //! turn agent access on fails here), a server whose network profile is missing or cannot be
 //! used, a malformed variable, an invalid secret reference, a password written in a file or
 //! inside a `cmd:`, a private key anywhere in the folder or named inside the repository, and an
-//! `agents.toml` in it. Warnings, which `--strict` makes errors: a broken `known_hosts` line,
-//! a guarded server with agent forwarding, and `legacy_algorithms` turned on.
+//! `agents.toml` or a `tools.toml` in it (a server that tries to name a program fails as an
+//! unknown field). Warnings, which `--strict` makes errors: a broken `known_hosts` line, a
+//! guarded server with agent forwarding, and `legacy_algorithms` turned on.
 //!
 //! No message repeats a value that may be a secret: a password written by mistake is named,
 //! never shown.
@@ -602,6 +603,15 @@ impl Check {
                         None,
                         "agent access is written only in each person's own `ssh/agents.toml`: a \
                          team folder cannot turn it on",
+                    ));
+                }
+                if entry.file_name() == "tools.toml" {
+                    self.findings.push(Finding::at(
+                        Severity::Error,
+                        &path,
+                        None,
+                        None,
+                        "a tool, and the program it starts, is written only in each person's own                          `ssh/tools.toml` (ADR-018): a team folder names tools, never programs",
                     ));
                 }
                 if let Some((text, line)) = private_key_line(&path) {

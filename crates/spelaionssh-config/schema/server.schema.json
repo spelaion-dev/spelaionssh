@@ -190,6 +190,16 @@
         }
       ]
     },
+    "tools": {
+      "description": "The tools this server opens in (ADR-018), by name: never a program. `[]` for none,\nwhatever a folder says.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/ToolUse"
+      }
+    },
     "tunnel": {
       "description": "The name of a network profile of `tunnels/`; `\"\"` for none, whatever a folder says.",
       "type": [
@@ -385,6 +395,37 @@
         }
       },
       "additionalProperties": false
+    },
+    "ToolUse": {
+      "description": "One tool a server opens in (ADR-018): a tool's name, never a program, which only the person\ndefines (`ssh/tools.toml`) or the app brings (`rdp`, `vnc`, `browser`).",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The tool's name.",
+          "type": "string"
+        },
+        "open": {
+          "description": "It opens when the server is opened, instead of a terminal; at most one tool says so,\nand such a server needs no SSH on its target.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "port": {
+          "description": "The server's port the tool reaches; the tool's own when absent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
     }
   }
 }

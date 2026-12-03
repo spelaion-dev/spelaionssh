@@ -117,6 +117,10 @@ pub struct ServerFile {
     /// How the file explorer and transfers reach the server. Not for Telnet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files: Option<FilesSection>,
+    /// The tools this server opens in (ADR-018), by name: never a program. `[]` for none,
+    /// whatever a folder says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Vec<ToolUse>>,
 }
 
 impl ServerFile {
@@ -146,6 +150,7 @@ impl ServerFile {
             terminal: None,
             session: None,
             files: None,
+            tools: None,
         }
     }
 }
@@ -222,6 +227,9 @@ pub struct FolderFile {
     /// applied to a Telnet server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files: Option<FilesSection>,
+    /// The tools every server below opens in, by name, unless it lists its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Vec<ToolUse>>,
 }
 
 impl FolderFile {
@@ -304,6 +312,23 @@ pub struct FilesSection {
     /// stays the bytes the server gave. `utf-8` when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name_encoding: Option<String>,
+}
+
+/// One tool a server opens in (ADR-018): a tool's name, never a program, which only the person
+/// defines (`ssh/tools.toml`) or the app brings (`rdp`, `vnc`, `browser`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ToolUse {
+    /// The tool's name.
+    pub name: String,
+    /// The server's port the tool reaches; the tool's own when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1))]
+    pub port: Option<u16>,
+    /// It opens when the server is opened, instead of a terminal; at most one tool says so,
+    /// and such a server needs no SSH on its target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<bool>,
 }
 
 /// `files.protocol`.

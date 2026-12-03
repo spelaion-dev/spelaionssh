@@ -34,7 +34,13 @@ agent forwarding before the terminal, the terminal of `[terminal] type`, then th
 the shell; what was refused, and a forwarded agent, are `SessionNotice`s announced once
 (`tests/session_options.rs`). X11 (SSH-72): `actor::x11` takes the display from
 `SessionOptions::x11_display` (the settings) or `DISPLAY`, checks it answers in 2 s, and only
-then asks for X11; otherwise the session opens with `X11Unavailable` (`tests/x11.rs`).
+then asks for X11; otherwise the session opens with `X11Unavailable` (`tests/x11.rs`). External tools (SSH-127, `src/tools.rs`): `Core::start_tool`
+resolves the server, its tool and the tool's program (`find_program`, `PATHEXT` on Windows),
+and with a route opens `Route::connect_observed` to the jump servers, where each local
+connection is a `Route::stream` to the server's port. The forward goes in `Forwards` with
+`attach`, so stopping it stops the listener. The program starts from `tool_arguments`, and the
+forward closes when it ends (`tests/tools.rs`, whose stand-in program is the test binary run
+with an exact filter).
 
 Not there yet, and refused or skipped rather than half done: a password read from the
 keychain, 1Password or a command (the session fails saying so; the configuration does not

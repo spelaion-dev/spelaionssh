@@ -42,6 +42,7 @@ pub mod secrets;
 pub mod session;
 mod session_log;
 mod telnet;
+pub mod tools;
 pub mod transfer;
 pub mod transfers;
 pub mod unlocked;

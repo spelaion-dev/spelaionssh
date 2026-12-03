@@ -552,6 +552,29 @@ to FWD-3, SSH-67); in the transport `Connection::forward_remote` and `RemoteForw
   machine.
 - **Nothing reopens on its own**: a forward whose connection ends is `Failed`, with why.
 
+## External tools
+
+In code: `spelaionssh_config::{ToolDefinition, ToolUse, ResolvedTool}` and
+`ResolvedConnection::tools`. In the core, `spelaionssh_core::tools::{Tools, ToolId, ToolState,
+ToolEvent, ToolSummary}`, `Core::start_tool(key, name, interaction)` and `Core::tools()` (CONN-8,
+ADR-018, SSH-127).
+
+- **Only the person starts a tool.** No agent, no MCP call and no reconnect reaches
+  `start_tool`.
+- **A tool's definition comes only from the person's `ssh/tools.toml` or the app's own**
+  (`ResolvedTool::definition`; `None` is "not set up", a state to show). A server's file names
+  tools and ports, never programs.
+- **Refused before anything starts, saying why:** an unknown tool, one not set up, a program not
+  on this machine. On Windows a program is found only with an extension of `PATHEXT`
+  (ADR-015's finding).
+- **Arguments:** `tools::tool_arguments` fills the placeholders inside each argument. It refuses
+  a value that would make an argument an option, and a value with a control character. The
+  program starts from that list, with no shell.
+- **One lifecycle:** `Starting`, `Running { forward }`, `Ended { code }`, `Failed { message }`.
+  With a route, the forward (`127.0.0.1`, a free port, a stream through the route's jump
+  servers to the server's port) is listed in `Forwards` and closes when the program ends, or
+  when the person stops it if the tool detaches.
+
 ## Secrets
 
 - The configuration gives a `SecretRef`; the core reads it when connecting, into a `Secret`,

@@ -58,6 +58,7 @@ mod references;
 mod save;
 mod schema;
 mod settings;
+mod tools;
 mod transfer;
 mod tree;
 mod trust;
@@ -87,7 +88,7 @@ pub use log::{
 pub use model::{
     FOLDER_FILE, FOLDER_SCHEMA_URL, FilesProtocol, FilesSection, FolderFile, KnockStep,
     PasswordRef, Protocol, SCHEMA_VERSION, SERVER_SCHEMA_URL, ServerFile, SessionSection,
-    TerminalSection, parse_folder, parse_server,
+    TerminalSection, ToolUse, parse_folder, parse_server,
 };
 pub use open_folders::{
     OPEN_FOLDERS_FILE, OpenFolderError, OpenTeamFolder, close_team_folder, files_fingerprint,
@@ -111,6 +112,10 @@ pub use settings::{
     Settings, SettingsError, SidebarSide, TabSettings, TerminalSettings, Theme, TreeSettings,
     UpdateSettings, WINDOW_TITLE_PLACEHOLDERS, load_settings, parse_settings, save_settings,
     settings_path, settings_schema,
+};
+pub use tools::{
+    PLACEHOLDERS, TOOLS_FILE, ToolDefinition, argument_problem, built_in as built_in_tools,
+    valid_tool_name,
 };
 pub use transfer::{
     CheckedItem, ItemKind, ItemText, PersonalItems, TransferFileError, UsedItem, check_item,
@@ -263,6 +268,27 @@ impl Default for FileOptions {
             port: None,
             name_encoding: "utf-8".into(),
         }
+    }
+}
+
+/// A tool a server opens in (ADR-018), with what the person's machine has for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedTool {
+    pub name: String,
+    /// The server's port it reaches: the server's file's, else the tool's own; `None` for one
+    /// that reaches no port.
+    pub port: Option<u16>,
+    /// It opens when the server is opened, instead of a terminal.
+    pub opens: bool,
+    /// Its definition; `None` when the person's machine has no tool of that name: a state to
+    /// show ("not set up"), never an error that hides the server.
+    pub definition: Option<ToolDefinition>,
+}
+
+impl ResolvedConnection {
+    /// The tool that opens when the server is opened, instead of a terminal.
+    pub fn opening_tool(&self) -> Option<&ResolvedTool> {
+        self.tools.iter().find(|tool| tool.opens)
     }
 }
 
@@ -460,6 +486,8 @@ pub struct ResolvedConnection {
     pub session: SessionOptions,
     /// Always the default for Telnet.
     pub files: FileOptions,
+    /// The tools it opens in (ADR-018), in its file's order.
+    pub tools: Vec<ResolvedTool>,
     pub network: NetworkOptions,
     /// Ports to knock before connecting; `None` for none.
     pub knock: Option<PortKnock>,
@@ -613,6 +641,7 @@ mod tests {
             terminal: TerminalOptions::default(),
             session: SessionOptions::default(),
             files: FileOptions::default(),
+            tools: Vec::new(),
             network: NetworkOptions::default(),
             knock: None,
             legacy_algorithms: false,

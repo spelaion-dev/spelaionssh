@@ -585,6 +585,59 @@ log = true
 - Each connection writes a new file, named with the date and time it started; one that never
   connects writes none. A file that cannot be written stops the log, not the session.
 
+## External tools
+
+A server can open in another program, instead of a terminal or beside it (ADR-018, CONN-8): the
+system's RDP client, a VNC viewer, a browser, or a tool of your own. **Only you choose a
+program.** A tool is one the app brings or one you write in your personal folder; a server's
+file, and a `_folder.toml`, only name tools.
+
+```toml
+# ssh/tools.toml, in your personal folder only
+schema_version = 1
+
+[[tool]]
+name = "winbox"                       # lower-case letters, digits, - and _
+program = "C:/Tools/winbox.exe"       # a path, or a name found on the PATH
+args = ["{host}:{port}", "--title", "{name}"]
+port = 8291                           # the server's port it reaches, unless the server says one
+```
+
+```toml
+# in a server's file, or a _folder.toml
+[[tools]]
+name = "rdp"
+port = 3389          # absent: the tool's own
+open = true          # it opens when the server is opened, instead of a terminal
+```
+
+- **The app brings `rdp`, `vnc` and `browser`,** each starting what your system has for it:
+  - Windows: `mstsc`, `vncviewer` and the default browser;
+  - macOS: `open` with `rdp://`, `vnc://` and `http://`;
+  - Linux: `xfreerdp`, `vncviewer` and `xdg-open`.
+  Their ports are 3389, 5900 and 80. A tool of yours with the same name replaces the app's.
+- **Placeholders**, each inside the argument it is written in: `{name}`, `{host}`, `{port}`,
+  `{user}`, `{tags}` (comma-separated). There is none for a password or any secret: the program
+  asks for it, or uses its own store.
+- **The program runs from its list of arguments, never a shell line.** A server's host, name or
+  tags stay inside their argument whatever they hold (a space, a quote, `;`). A value that would
+  make an argument start with `-`, so the program would read an option, is refused, and so is a
+  value with a control character.
+- **Through the route:** when the server has a network profile, the app opens a forward on
+  `127.0.0.1`, on a free port, through the route to the server's port, and gives the tool that
+  address. The forward is listed with the others, and closes when the tool ends or you close it.
+  A tool that hands the address to another program and returns at once (the browser, `open`)
+  keeps its forward until you close it.
+- **A server that opens in a tool needs no SSH on its target:** it has no `user`, and its
+  terminal is never opened. At most one tool says `open = true`.
+- **A name your machine does not have** (in neither your `tools.toml` nor the app's) is shown as
+  not set up, with what to define; the server still opens otherwise.
+- `[[tools]]` is a list: a server's own replaces its folder's whole, and `tools = []` is none
+  whatever a folder says. From a team folder a tool's name and port are fields of the review of
+  its changes; a `tools.toml` in a repository is never read, and `spelaionssh check` refuses it.
+- You start a tool (from the menu, the palette, or by opening the server): never an agent, the
+  MCP server or a reconnect.
+
 ## Variables
 
 | Form | Value |
@@ -650,10 +703,9 @@ The nearest value wins: the server's own, then each `_folder.toml` going up to `
 
 - A single value replaces: `user`, `port`, `env`, `tunnel`, `password`, `knock_pause_ms`,
   `legacy_algorithms`.
-- A list replaces whole: `auth`, `tags`, `knock`.
+- A list replaces whole: `auth`, `tags`, `knock`, `tools`.
 - A table merges field by field: `[terminal]`, `[session]` (`log` among them), `[files]`;
-  `env` inside `[session]` merges
-  variable by variable.
+  `env` inside `[session]` merges variable by variable.
 - `host`, `name` and `description` are never inherited. A folder's own `name` and
   `description` are for the folder in the tree, and a folder file has no `host`.
 - `certificate` is each server's own, and a folder file has none: the OpenSSH certificate of
@@ -678,7 +730,8 @@ keychain. It fails on a file that does not load (an unknown field among them, so
 cannot turn agent access on), a server whose profile does not exist in the team folder or
 cannot be used (`[ssm]`, `[kubernetes]`), a malformed variable, an invalid secret reference, a
 password written in a file or inside a `cmd:`, a private key anywhere in the folder (or named
-by an `identity_file` inside the repository), and an `agents.toml` in it. It warns about a
+by an `identity_file` inside the repository), and an `agents.toml` or a `tools.toml` in it (a
+server that tries to name a program fails as an unknown field). It warns about a
 `known_hosts` line SSH would not read, a guarded server with agent forwarding, and
 `legacy_algorithms` turned on; `--strict` makes warnings fail too. Run it in the repository's CI and before a commit:
 

@@ -121,6 +121,13 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   named by a missing variable is not known yet: its secrets come on the next ask.
   `remove_user_variable` drops one key of `[vars]` with `toml_edit`, keeping the rest of the
   file (SpelaionDB's too) and never rewriting one that does not load.
+- `tools.rs` (SSH-127, ADR-018): `ssh/tools.toml` in the personal folder only (`load_tools`,
+  `deny_unknown_fields`, names and placeholders checked, `{password}` and the like refused),
+  and `built_in()`: `rdp`, `vnc` and `browser` for each system. A person's tool of the same
+  name wins. A server's `[[tools]]` (`ToolUse`: a name, a port and `open`) is checked in
+  `check_server::tool_uses`; a server that opens in a tool needs no `user`. Its definitions
+  are looked up in `resolve_with`, never from a team folder's files. `Field::Tools` is a
+  list, replaced whole.
 - `agents.rs` (SSH-60): `ssh/agents.toml` in the personal folder, `deny_unknown_fields`;
   a folder written in it is made canonical (`team_folder_root`) when it can be, so it matches
   the root the app names a team folder by. A file that does not load turns access off for
