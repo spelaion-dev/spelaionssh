@@ -116,3 +116,96 @@ fn folder_root(written: &str) -> FolderRoot {
     crate::open_folders::team_folder_root(Path::new(written.trim()))
         .unwrap_or_else(|_| FolderRoot::new(written.trim()))
 }
+
+/// Why agent access could not be written.
+#[derive(Debug, thiserror::Error)]
+pub enum AgentsWriteError {
+    /// The file does not load: it is not overwritten, so nothing the person wrote is lost.
+    #[error("{0}; fix it before changing agent access here")]
+    Broken(FileProblem),
+    #[error("{file} could not be written: {source}", file = file.display())]
+    Io {
+        file: std::path::PathBuf,
+        #[source]
+        source: io::Error,
+    },
+}
+
+/// Sets what agents may do on `key` in the person's `ssh/agents.toml`, created if missing: its
+/// entries for `key` are replaced by one with `access`, or removed when it turns nothing on.
+/// Every other entry, and every comment, is kept as written. A file that does not load is
+/// refused, never overwritten. This writes and decides nothing else: whether a guarded server
+/// may be turned on here is the core's to ask (MCP-8).
+pub fn set_agent_access(
+    personal: &Path,
+    key: &ConnectionKey,
+    access: AgentAccess,
+) -> Result<(), AgentsWriteError> {
+    let file = personal.join(AGENTS_FILE);
+    let io_error = |source| AgentsWriteError::Io {
+        file: file.clone(),
+        source,
+    };
+    if let AgentsState::Broken(problem) = load_agents(personal) {
+        return Err(AgentsWriteError::Broken(problem));
+    }
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(io_error(error)),
+    };
+    let mut document: toml_edit::DocumentMut =
+        text.parse().map_err(|error: toml_edit::TomlError| {
+            AgentsWriteError::Broken(FileProblem::new(
+                &file,
+                ProblemKind::Invalid,
+                error.message().to_owned(),
+            ))
+        })?;
+    if !document.contains_key("schema_version") {
+        document["schema_version"] = toml_edit::value(i64::from(SCHEMA_VERSION));
+    }
+    let same = |table: &toml_edit::Table| {
+        let server = table.get("server").and_then(|item| item.as_str());
+        let folder = table.get("folder").and_then(|item| item.as_str());
+        server.is_some_and(|server| ConnectionId::new(server.trim()) == key.id)
+            && folder.map(folder_root) == key.folder
+    };
+    if let Some(entries) = document
+        .get_mut("access")
+        .and_then(|item| item.as_array_of_tables_mut())
+    {
+        entries.retain(|table| !same(table));
+    }
+    if access.any() {
+        let mut table = toml_edit::Table::new();
+        if let Some(folder) = &key.folder {
+            table["folder"] = toml_edit::value(folder.as_path().display().to_string());
+        }
+        table["server"] = toml_edit::value(key.id.to_string());
+        for (name, on) in [
+            ("run_commands", access.run_commands),
+            ("read_files", access.read_files),
+            ("write_files", access.write_files),
+        ] {
+            if on {
+                table[name] = toml_edit::value(true);
+            }
+        }
+        match document
+            .get_mut("access")
+            .and_then(|item| item.as_array_of_tables_mut())
+        {
+            Some(entries) => entries.push(table),
+            None => {
+                let mut entries = toml_edit::ArrayOfTables::new();
+                entries.push(table);
+                document["access"] = toml_edit::Item::ArrayOfTables(entries);
+            }
+        }
+    }
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent).map_err(io_error)?;
+    }
+    crate::atomic::replace(&file, document.to_string().as_bytes()).map_err(io_error)
+}

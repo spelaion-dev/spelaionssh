@@ -2015,3 +2015,36 @@ button {
   word-break: break-all;
 }
 
+/* ------------------------------------------------------------------ agents */
+/* The agents page (SSH-64): servers with a box per capability, a client's snippet, the audit. */
+.agents {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+}
+/* The boundary is guidance, not a failure: the informational tone, not the danger one. */
+.settings-banner.agents-boundary {
+  color: var(--tone-blue-fg);
+  background: var(--tone-blue-soft);
+}
+.agents-row {
+  flex-wrap: wrap;
+}
+.agents-capabilities {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm) var(--space-lg);
+}
+.agents-snippet {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.agents-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-md);
+}
+.agents-refresh {
+  margin-bottom: var(--space-xs);
+}

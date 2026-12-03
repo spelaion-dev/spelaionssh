@@ -97,3 +97,27 @@ pub struct AuditRecord {
     pub sequence: u64,
     pub entry: AuditEntry,
 }
+
+/// Which audit entries to read: the latest `limit` of those that match every filter given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditQuery {
+    /// Only the calls about this connection.
+    pub connection: Option<ConnectionRef>,
+    /// Only the calls of this tool.
+    pub action: Option<AuditAction>,
+    /// Only the calls that ended so.
+    pub outcome: Option<AuditOutcome>,
+    pub limit: usize,
+}
+
+impl AuditQuery {
+    /// The `limit` latest entries, of every connection, tool and outcome.
+    pub fn latest(limit: usize) -> Self {
+        Self {
+            connection: None,
+            action: None,
+            outcome: None,
+            limit,
+        }
+    }
+}

@@ -3,7 +3,9 @@
 
 use std::time::{Duration, SystemTime};
 
-use spelaionssh_store::{AuditAction, AuditEntry, AuditOutcome, ConnectionRef, FILE_NAME, Store};
+use spelaionssh_store::{
+    AuditAction, AuditEntry, AuditOutcome, AuditQuery, ConnectionRef, FILE_NAME, Store,
+};
 
 fn entry(request: &str, outcome: AuditOutcome) -> AuditEntry {
     AuditEntry {
@@ -89,4 +91,80 @@ async fn no_program_can_change_or_delete_an_entry() {
     let read = store.audit(10).await.unwrap();
     assert_eq!(read.len(), 1);
     assert_eq!(read[0].entry.request, "rm -rf /tmp/x");
+}
+
+#[tokio::test]
+async fn entries_are_filtered_by_connection_tool_and_outcome() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join(FILE_NAME)).await.unwrap();
+    let team = entry("uptime", AuditOutcome::Done);
+    let failed = entry("false", AuditOutcome::Failed);
+    let personal = AuditEntry {
+        connection: Some(ConnectionRef::personal("prod/web-1")),
+        action: AuditAction::ReadFile,
+        request: "/etc/hostname".into(),
+        ..entry("", AuditOutcome::Refused)
+    };
+    let listing = AuditEntry {
+        connection: None,
+        action: AuditAction::ListConnections,
+        request: String::new(),
+        ..entry("", AuditOutcome::Done)
+    };
+    for each in [&team, &failed, &personal, &listing] {
+        store.append_audit(each.clone()).await.unwrap();
+    }
+    let read = |query: AuditQuery| {
+        let store = store.clone();
+        async move {
+            store
+                .audit_query(query)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|record| record.entry)
+                .collect::<Vec<_>>()
+        }
+    };
+    let all = AuditQuery::latest(10);
+
+    // The team's server and the personal one share an id: the folder tells them apart.
+    let of_team = AuditQuery {
+        connection: Some(ConnectionRef::in_folder("/teams/ops", "prod/web-1")),
+        ..all.clone()
+    };
+    assert_eq!(read(of_team.clone()).await, [failed.clone(), team.clone()]);
+    let of_personal = AuditQuery {
+        connection: Some(ConnectionRef::personal("prod/web-1")),
+        ..all.clone()
+    };
+    assert_eq!(read(of_personal).await, std::slice::from_ref(&personal));
+
+    let reads = AuditQuery {
+        action: Some(AuditAction::ReadFile),
+        ..all.clone()
+    };
+    assert_eq!(read(reads).await, std::slice::from_ref(&personal));
+    let done = AuditQuery {
+        outcome: Some(AuditOutcome::Done),
+        ..all.clone()
+    };
+    assert_eq!(read(done).await, [listing.clone(), team.clone()]);
+    let team_done = AuditQuery {
+        outcome: Some(AuditOutcome::Done),
+        ..of_team.clone()
+    };
+    assert_eq!(read(team_done).await, std::slice::from_ref(&team));
+    let one = AuditQuery {
+        limit: 1,
+        ..of_team
+    };
+    assert_eq!(read(one).await, [failed]);
+
+    // A connection written like SQL is only a name: it matches nothing.
+    let injected = AuditQuery {
+        connection: Some(ConnectionRef::personal("x' OR '1'='1")),
+        ..all
+    };
+    assert!(read(injected).await.is_empty());
 }
