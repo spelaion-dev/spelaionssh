@@ -117,6 +117,10 @@ pub struct ProxySpec {
 pub enum ProxyKind {
     /// SOCKS5; the proxy resolves the target's name.
     Socks5,
+    /// SOCKS4, and SOCKS4a for a name, which the proxy resolves (ROUTE-8). A user id and no
+    /// password: a route that gives a SOCKS4 proxy a password is refused. Not yet a value of a
+    /// network profile (SpelaionDB's file; SDB-568).
+    Socks4,
     /// HTTP `CONNECT`.
     Http,
 }

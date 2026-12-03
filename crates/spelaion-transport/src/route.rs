@@ -502,7 +502,9 @@ impl Route {
         }
         // Human interaction is not part of the network handshake timeout.
         let mut proxy = spec.proxy.clone();
+        // A SOCKS4 proxy has a user id and no password: nothing to ask.
         if let Some(proxy) = &mut proxy
+            && proxy.kind != crate::ProxyKind::Socks4
             && let (Some(user), None) = (&proxy.user, &proxy.password)
         {
             proxy.password = Some(
@@ -757,7 +759,12 @@ impl Route {
     ) -> Result<Route, TransportError> {
         let mut proxy = spec.proxy.clone().expect("a proxy-only route has a proxy");
         let timeout = spec.options.connect_timeout;
-        if let (Some(user), None) = (&proxy.user, &proxy.password) {
+        // A SOCKS4 proxy has a user id and no password: nothing to ask.
+        if let (Some(user), None, false) = (
+            &proxy.user,
+            &proxy.password,
+            proxy.kind == crate::ProxyKind::Socks4,
+        ) {
             proxy.password = Some(
                 ui.ask_secret(&SecretRequest::ProxyPassword {
                     user: user.clone(),

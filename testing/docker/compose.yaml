@@ -12,6 +12,7 @@
 #   host ──24280──► proxy (SOCKS5) ──► bastion2, target, target-nosftp, telnet (by name)
 #   host ──24281──► proxy (HTTP CONNECT) ──► the same
 #   host ──24282, 24283──► the same two proxies without authentication
+#   host ──24284──► SOCKS4/SOCKS4a (OpenSSH's dynamic forward, through target)
 #
 # Each hop only sees the next one: "bastion2" does not resolve from the host, and "target"
 # does not resolve from bastion1. The bastions give no shell, only `direct-tcpip`.
@@ -138,6 +139,8 @@ services:
     # server's. `restart: true` restarts the proxy whenever Compose recreates or restarts one
     # of the servers behind it, so it never reaches a server at a stale address.
     depends_on:
+      keys:
+        condition: service_completed_successfully
       bastion2: { condition: service_healthy, restart: true }
       target: { condition: service_healthy, restart: true }
       target-nosftp: { condition: service_healthy, restart: true }
@@ -147,9 +150,13 @@ services:
       - "127.0.0.1:24281:3128"
       - "127.0.0.1:24282:1081"
       - "127.0.0.1:24283:3129"
+      - "127.0.0.1:24284:1082"
+    # The client key, for the SOCKS4 proxy's dynamic forward through the target (start.sh).
+    volumes:
+      - ./keys:/keys:ro
     networks: [public, mid, inner]
     healthcheck:
-      test: ["CMD-SHELL", "for p in 1080 1081 3128 3129; do nc -z 127.0.0.1 $$p || exit 1; done"]
+      test: ["CMD-SHELL", "for p in 1080 1081 1082 3128 3129; do nc -z 127.0.0.1 $$p || exit 1; done"]
       interval: 1s
       retries: 60
 
