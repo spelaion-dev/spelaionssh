@@ -280,6 +280,8 @@ export const commands = {
 	 *  app then starts again as the new version.
 	 */
 	installUpdate: (version: string, closingSessions: number) => typedError<null, CommandError>(__TAURI_INVOKE("install_update", { version, closingSessions })),
+	/**  The page has drawn for the first time. */
+	pageReady: () => typedError<null, CommandError>(__TAURI_INVOKE("page_ready")),
 	/**  Opens a new window, with `tabs` moved into it (none for an empty one). Returns its label. */
 	openWindow: (tabs: MovedTab_Deserialize[]) => typedError<string, CommandError>(__TAURI_INVOKE("open_window", { tabs })),
 	/**  Moves `tabs` to the open window `to`: they wait there until its page takes them. */
