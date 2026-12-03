@@ -15,9 +15,9 @@ use specta::Type;
 use spelaionssh_config::{
     AuthMethod, Config, ConnectionId, ConnectionKey, DeleteError, EnvironmentBadge, Field,
     FieldChange, FolderListing, FolderRoot, FolderTrust, ItemReview, KnockProtocol, KnockStep,
-    Listing, MoveError, OpenFolderError, PasswordRef, Protocol, ReviewItem, ServerFile,
-    SessionSection, TerminalSection, Tone, TrustError, delete_personal_server,
-    move_personal_server, open_team_folders, personal_folder, save_personal_server,
+    LayerError, Listing, MoveError, OpenFolderError, PasswordRef, Protocol, ReviewItem, ServerFile,
+    SessionSection, TerminalSection, Tone, TrustError, open_team_folder_entries, open_team_folders,
+    personal_folder,
 };
 use spelaionssh_desktop_macros::command;
 
@@ -127,9 +127,12 @@ pub struct ConnectionTree {
 
 /// An open team folder: a group of the tree.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct TeamFolderItem {
     /// Its root, as connections' keys name it.
     pub root: String,
+    /// The person's choice: never a place to save, and nothing in it changed from here.
+    pub read_only: bool,
     /// Its directory's name.
     pub name: String,
     pub trust: TeamTrustItem,
@@ -143,6 +146,9 @@ pub enum TeamTrustItem {
     Untrusted,
     /// Trusted; `changes` items are not as they were and wait for review (0: none).
     Trusted { changes: u32 },
+    /// Its `.spelaion/` cannot be reached (a share that is down): its servers are listed as
+    /// last trusted, and none opens.
+    Unreachable,
 }
 
 /// A directory of `servers/` with a `_folder.toml`.
@@ -240,6 +246,8 @@ pub enum ConnectionListing {
     },
     /// Its file does not load: why, with its file and line.
     Broken { problem: String },
+    /// Its team folder cannot be reached: its host as last trusted, if it was.
+    Unreachable { host: Option<String> },
 }
 
 /// One port of a server's knock sequence (ROUTE-7).
@@ -507,11 +515,8 @@ fn load() -> CmdResult<Config> {
     Ok(load_all(&personal))
 }
 
-/// The server's own file, read: the key must be a personal connection that loads.
+/// The server's own file, read, in any layer: it must load.
 fn own_server(config: &Config, key: &ConnectionKey) -> CmdResult<ServerFile> {
-    if key.folder.is_some() {
-        return Err(CommandError::NotPersonal);
-    }
     if let Some(server) = config.server(key) {
         return Ok(server.clone());
     }
@@ -523,20 +528,59 @@ fn own_server(config: &Config, key: &ConnectionKey) -> CmdResult<ServerFile> {
         Some(Listing::Broken(problem)) => Err(CommandError::Unreadable {
             detail: problem.to_string(),
         }),
+        Some(Listing::Unreachable { .. }) => Err(CommandError::TeamFolderUnreachable {
+            folder: key.folder.as_ref().map(root_text).unwrap_or_default(),
+        }),
         Some(Listing::Server(_)) | None => Err(CommandError::NotFound),
     }
 }
 
-/// Saves `server` as a new personal connection named after `name` (its host when it has no
-/// name), with a free id; returns its key.
-fn save_new(config: &Config, name: &str, server: &ServerFile) -> CmdResult<ConnectionKeyItem> {
-    let id = config.new_personal_id(name);
-    save_personal_server(config.personal_folder(), &id, server).map_err(|error| {
-        CommandError::NotSaved {
-            detail: error.to_string(),
+/// What a command answers when the configuration did not save, move or delete a server in a
+/// layer: a team folder's state is a variant of its own, so the page says where to act;
+/// anything else is the configuration's message, as `otherwise` names it.
+fn layer_error(error: LayerError, otherwise: fn(String) -> CommandError) -> CommandError {
+    match error {
+        LayerError::NeedsReview { .. } | LayerError::Trust(TrustError::NotTrusted(_)) => {
+            otherwise(error.to_string())
         }
-    })?;
-    Ok(ConnectionKeyItem::from(&ConnectionKey::personal(id)))
+        LayerError::ReadOnly(root) => CommandError::TeamFolderReadOnly {
+            folder: root_text(&root),
+        },
+        LayerError::Unreachable(root) => CommandError::TeamFolderUnreachable {
+            folder: root_text(&root),
+        },
+        LayerError::NotFound(_) | LayerError::Delete(DeleteError::NotFound { .. }) => {
+            CommandError::NotFound
+        }
+        LayerError::Move(MoveError::NotFound { .. }) => CommandError::NotFound,
+        LayerError::NotOpen(_)
+        | LayerError::Trust(_)
+        | LayerError::Taken { .. }
+        | LayerError::Save(_)
+        | LayerError::Delete(_)
+        | LayerError::Move(_)
+        | LayerError::Io { .. } => otherwise(error.to_string()),
+    }
+}
+
+fn not_saved(detail: String) -> CommandError {
+    CommandError::NotSaved { detail }
+}
+
+/// Saves `server` as a new connection in `folder` (`None`: personal) named after `name` (its
+/// host when it has no name), with a free id there; returns its key.
+fn save_new(
+    config: &Config,
+    folder: Option<FolderRoot>,
+    name: &str,
+    server: &ServerFile,
+) -> CmdResult<ConnectionKeyItem> {
+    let id = config.new_id_in(folder.as_ref(), name);
+    let key = ConnectionKey { folder, id };
+    config
+        .save_server(&key, server)
+        .map_err(|error| layer_error(error, not_saved))?;
+    Ok(ConnectionKeyItem::from(&key))
 }
 
 /// Every connection and named folder, personal and of every open team folder, sorted by key;
@@ -544,11 +588,17 @@ fn save_new(config: &Config, name: &str, server: &ServerFile) -> CmdResult<Conne
 #[command]
 pub async fn list_connections() -> CmdResult<ConnectionTree> {
     let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
-    let (roots, teams_problem) = open_folders(&personal);
+    let (entries, teams_problem) = match open_team_folder_entries(&personal) {
+        Ok(entries) => (entries, None),
+        Err(problem) => (Vec::new(), Some(problem.to_string())),
+    };
+    let roots: Vec<FolderRoot> = entries.iter().map(|entry| entry.root.clone()).collect();
     let config = Config::load(&personal, &roots);
-    let teams = roots
+    let teams = entries
         .iter()
-        .map(|root| TeamFolderItem {
+        .map(|entry| (&entry.root, entry.read_only))
+        .map(|(root, read_only)| TeamFolderItem {
+            read_only,
             root: root_text(root),
             name: root.as_path().file_name().map_or_else(
                 || root_text(root),
@@ -558,6 +608,7 @@ pub async fn list_connections() -> CmdResult<ConnectionTree> {
                 FolderTrust::Trusted { review } => TeamTrustItem::Trusted {
                     changes: u32::try_from(review.len()).unwrap_or(u32::MAX),
                 },
+                FolderTrust::Unreachable => TeamTrustItem::Unreachable,
                 FolderTrust::Untrusted | FolderTrust::NotOpen => TeamTrustItem::Untrusted,
             },
         })
@@ -587,6 +638,9 @@ pub async fn list_connections() -> CmdResult<ConnectionTree> {
                 Listing::Broken(problem) => ConnectionListing::Broken {
                     problem: problem.to_string(),
                 },
+                Listing::Unreachable { host } => {
+                    ConnectionListing::Unreachable { host: host.clone() }
+                }
             },
         })
         .collect();
@@ -624,18 +678,17 @@ pub async fn list_connections() -> CmdResult<ConnectionTree> {
     })
 }
 
-/// Moves a personal connection's file into `folder` (a directory of `servers/`, `""` for the
-/// top), keeping its file's name; its new key. A server already there is never overwritten.
+/// Moves a connection's file into `folder` (a directory of `servers/`, `""` for the top) of
+/// the layer `team` (`null`: personal), keeping its file's name; its new key. A server already
+/// there is never overwritten; into a team folder it is one new file there.
 #[command]
 pub async fn move_connection(
     key: ConnectionKeyItem,
     folder: String,
+    team: Option<String>,
 ) -> CmdResult<ConnectionKeyItem> {
     let config = load()?;
     let key = ConnectionKey::from(key);
-    if key.folder.is_some() {
-        return Err(CommandError::NotPersonal);
-    }
     let file_name = key.id.as_str().rsplit('/').next().unwrap_or_default();
     let folder = folder.trim_matches('/');
     let to = ConnectionId::new(if folder.is_empty() {
@@ -643,15 +696,14 @@ pub async fn move_connection(
     } else {
         format!("{folder}/{file_name}")
     });
-    match move_personal_server(config.personal_folder(), &key.id, &to) {
-        Ok(_) => Ok(ConnectionKeyItem::from(&ConnectionKey::personal(to))),
-        Err(MoveError::NotFound { .. }) => Err(CommandError::NotFound),
-        Err(
-            error @ (MoveError::InvalidId { .. } | MoveError::Taken { .. } | MoveError::Io { .. }),
-        ) => Err(CommandError::NotMoved {
-            detail: error.to_string(),
-        }),
-    }
+    let to = ConnectionKey {
+        folder: team.map(|root| FolderRoot::new(PathBuf::from(root))),
+        id: to,
+    };
+    config
+        .move_server(&key, &to)
+        .map_err(|error| layer_error(error, |detail| CommandError::NotMoved { detail }))?;
+    Ok(ConnectionKeyItem::from(&to))
 }
 
 /// The values the dialog edits, from the connection's own file.
@@ -674,13 +726,16 @@ pub async fn connection_inherited(key: ConnectionKeyItem) -> CmdResult<Vec<Inher
         .map_err(|error| CommandError::Unreadable {
             detail: error.to_string(),
         })?;
-    let personal = config.personal_folder();
+    let base = key.folder.as_ref().map_or_else(
+        || config.personal_folder().to_path_buf(),
+        |root| root.as_path().join(spelaionssh_config::TEAM_DIR),
+    );
     Ok(inherited
         .origins()
         .filter(|(_, file)| *file != inherited.file())
         .filter_map(|(field, file)| {
             let value = shown(inherited.server(), field)?;
-            let from = file.strip_prefix(personal).unwrap_or(file);
+            let from = file.strip_prefix(&base).unwrap_or(file);
             Some(InheritedItem {
                 field: field.to_string(),
                 value,
@@ -694,17 +749,25 @@ pub async fn connection_inherited(key: ConnectionKeyItem) -> CmdResult<Vec<Inher
         .collect())
 }
 
-/// Saves a new personal connection; its key.
+/// Saves a new connection in `team` (`null`: personal); its key.
 #[command]
-pub async fn add_connection(fields: ConnectionFields) -> CmdResult<ConnectionKeyItem> {
+pub async fn add_connection(
+    fields: ConnectionFields,
+    team: Option<String>,
+) -> CmdResult<ConnectionKeyItem> {
     let config = load()?;
     let name = said(Some(fields.name.clone())).unwrap_or_else(|| fields.host.trim().to_owned());
     let mut server = ServerFile::new(String::new());
     fields.apply_to(&mut server);
-    save_new(&config, &name, &server)
+    save_new(
+        &config,
+        team.map(|root| FolderRoot::new(PathBuf::from(root))),
+        &name,
+        &server,
+    )
 }
 
-/// Saves the dialog's values into a personal connection's file, keeping its comments and
+/// Saves the dialog's values into a connection's file, in its layer, keeping its comments and
 /// whatever else it says.
 #[command]
 pub async fn edit_connection(key: ConnectionKeyItem, fields: ConnectionFields) -> CmdResult<()> {
@@ -712,44 +775,43 @@ pub async fn edit_connection(key: ConnectionKeyItem, fields: ConnectionFields) -
     let key = ConnectionKey::from(key);
     let mut server = own_server(&config, &key)?;
     fields.apply_to(&mut server);
-    save_personal_server(config.personal_folder(), &key.id, &server).map_err(|error| {
-        CommandError::NotSaved {
-            detail: error.to_string(),
-        }
-    })?;
+    config
+        .save_server(&key, &server)
+        .map_err(|error| layer_error(error, not_saved))?;
     Ok(())
 }
 
-/// Saves a copy of a personal connection under `name`, with everything else it says; the
-/// copy's key.
+/// Saves a copy of a connection under `name`, in the same layer, with everything else it says;
+/// the copy's key.
 #[command]
 pub async fn duplicate_connection(
     key: ConnectionKeyItem,
     name: String,
 ) -> CmdResult<ConnectionKeyItem> {
     let config = load()?;
-    let mut server = own_server(&config, &key.into())?;
+    let key = ConnectionKey::from(key);
+    let mut server = own_server(&config, &key)?;
     server.name = said(Some(name.clone()));
-    save_new(&config, &name, &server)
+    save_new(&config, key.folder, &name, &server)
 }
 
-/// Deletes a personal connection's file, whether it loads or not.
+/// Deletes a connection's file, in its layer, whether it loads or not.
 #[command]
 pub async fn delete_connection(key: ConnectionKeyItem) -> CmdResult<()> {
     let config = load()?;
-    let key = ConnectionKey::from(key);
-    if key.folder.is_some() {
-        return Err(CommandError::NotPersonal);
-    }
-    match delete_personal_server(config.personal_folder(), &key.id) {
-        Ok(_) => Ok(()),
-        Err(DeleteError::NotFound { .. }) => Err(CommandError::NotFound),
-        Err(error @ (DeleteError::InvalidId { .. } | DeleteError::Io { .. })) => {
-            Err(CommandError::NotDeleted {
-                detail: error.to_string(),
-            })
-        }
-    }
+    config
+        .delete_server(&ConnectionKey::from(key))
+        .map(|_| ())
+        .map_err(|error| layer_error(error, |detail| CommandError::NotDeleted { detail }))
+}
+
+/// Opens an open team folder read-only, or not: the person's choice for that folder. Read-only,
+/// it is never offered as a place to save, and nothing in it is changed from here.
+#[command]
+pub async fn set_team_folder_read_only(root: String, read_only: bool) -> CmdResult<()> {
+    let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
+    spelaionssh_config::set_team_folder_read_only(&personal, &FolderRoot::new(root), read_only)
+        .map_err(folder_error)
 }
 
 fn root_text(root: &FolderRoot) -> String {
@@ -836,6 +898,7 @@ impl From<ReviewItemView> for ItemReview {
 fn folder_error(error: OpenFolderError) -> CommandError {
     match error {
         OpenFolderError::NotTeamFolder { .. }
+        | OpenFolderError::NotOpen { .. }
         | OpenFolderError::Unreachable { .. }
         | OpenFolderError::Refused(_)
         | OpenFolderError::Io { .. } => CommandError::FolderNotOpened {
@@ -890,6 +953,9 @@ pub async fn team_folder_review(root: String) -> CmdResult<Vec<ReviewItemView>> 
     let root = FolderRoot::new(root);
     match load()?.folder_trust(&root) {
         FolderTrust::Trusted { review } => Ok(review.into_iter().map(Into::into).collect()),
+        FolderTrust::Unreachable => Err(CommandError::TeamFolderUnreachable {
+            folder: root_text(&root),
+        }),
         FolderTrust::Untrusted | FolderTrust::NotOpen => Err(CommandError::TrustNotRecorded {
             detail: TrustError::NotTrusted(root).to_string(),
         }),

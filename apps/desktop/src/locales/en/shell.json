@@ -24,7 +24,8 @@
     "delete": "Delete…",
     "copyName": "{{name}} (copy)",
     "broken": "Does not load",
-    "move": "Move to…"
+    "move": "Move to…",
+    "view": "View…"
   },
   "connectionDialog": {
     "addTitle": "New connection",
@@ -50,7 +51,9 @@
     "telnetNote": "Telnet has no user or authentication here: the device asks, and you answer in the session.",
     "add": "Add connection",
     "save": "Save connection",
-    "telnetUnencrypted": "Telnet is not encrypted: everything typed in the session, passwords included, crosses the network as it is. Use it only where the network is trusted, or through SSH hops."
+    "telnetUnencrypted": "Telnet is not encrypted: everything typed in the session, passwords included, crosses the network as it is. Use it only where the network is trusted, or through SSH hops.",
+    "viewTitle": "Connection (read-only)",
+    "readOnlyNote": "This connection's team folder is open read-only: its values are shown, and nothing is changed from here."
   },
   "deleteConnection": {
     "title": "Delete connection?",
@@ -85,7 +88,8 @@
       "accept": "accept the changes",
       "saveValues": "save the values",
       "readValues": "read your values",
-      "forgetValue": "remove the value"
+      "forgetValue": "remove the value",
+      "readOnly": "change how the team folder is opened"
     },
     "internal": "an internal error in {{command}}. Try again; if it happens again, please report it.",
     "noPersonalFolder": "the personal folder was not found. Set SPELAION_USER_DIR to the folder to use.",
@@ -97,7 +101,9 @@
     "promptCancelled": "the answer did not fit the question, so it was cancelled.",
     "teamFolderUntrusted": "its team folder is not trusted yet, so nothing of it is used. Trust {{folder}} in the side panel first.",
     "teamFolderChanged": "it changed in its team folder since you trusted it, so it is not used until you review the change. Review the changes of {{folder}} in the side panel.",
-    "changedSinceShown": "{{item}} changed again while it was shown, so nothing was accepted. Read the changes again."
+    "changedSinceShown": "{{item}} changed again while it was shown, so nothing was accepted. Read the changes again.",
+    "teamFolderReadOnly": "its team folder is open read-only, so nothing is saved in it from here. Allow saving in {{folder}} from its menu first.",
+    "teamFolderUnreachable": "its team folder {{folder}} cannot be reached now, so nothing of it is used. Check that the folder or the share is there."
   },
   "sessions": {
     "label": "Sessions",
@@ -216,7 +222,8 @@
     "folder": "Folder",
     "top": "(the top)",
     "help": "Its file moves there and takes that folder's defaults.",
-    "confirm": "Move connection"
+    "confirm": "Move connection",
+    "inPlace": "{{place}}: {{path}}"
   },
   "session": {
     "opening": "Opening the session…",
@@ -500,7 +507,12 @@
     "toReview": "Changes to review: {{count}}",
     "untrusted": "{{name}} is not trusted: none of its connections opens until you trust it. Trust it only if you trust who can change its repository.",
     "changed": "Items changed in {{name}} since you trusted it: {{count}}. They do not open until you review what changed.",
-    "listProblem": "The list of open team folders does not load, so none is open: {{detail}}"
+    "listProblem": "The list of open team folders does not load, so none is open: {{detail}}",
+    "allowSaving": "Allow saving here",
+    "makeReadOnly": "Open read-only",
+    "readOnly": "Read-only",
+    "unreachableShort": "Unreachable",
+    "unreachable": "{{name}} cannot be reached: its connections are listed as you last trusted them, and none opens until it is back."
   },
   "review": {
     "title": "Changes in {{name}}",
@@ -537,5 +549,10 @@
     "missing": "Not given",
     "unknown": "Keychain unavailable",
     "newSecret": "New value"
+  },
+  "places": {
+    "personal": "Personal",
+    "saveIn": "Save in",
+    "saveInHelp": "Your personal folder, or a team folder you trust and may save in. A file saved in a team folder needs no review on this machine; your teammates review it in the repository."
   }
 }

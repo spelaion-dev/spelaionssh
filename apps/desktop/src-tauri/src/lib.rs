@@ -45,6 +45,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             connections::trust_team_folder,
             connections::team_folder_review,
             connections::accept_team_changes,
+            connections::set_team_folder_read_only,
             sessions::list_sessions,
             sessions::open_session,
             sessions::close_session,

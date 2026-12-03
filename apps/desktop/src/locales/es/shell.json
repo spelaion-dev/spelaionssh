@@ -24,7 +24,8 @@
     "delete": "Eliminar…",
     "copyName": "{{name}} (copia)",
     "broken": "No se carga",
-    "move": "Mover a…"
+    "move": "Mover a…",
+    "view": "Ver…"
   },
   "connectionDialog": {
     "addTitle": "Nueva conexión",
@@ -50,7 +51,9 @@
     "telnetNote": "Telnet no tiene aquí usuario ni autenticación: el dispositivo los pide y tú respondes en la sesión.",
     "add": "Añadir la conexión",
     "save": "Guardar la conexión",
-    "telnetUnencrypted": "Telnet no va cifrado: todo lo que se escribe en la sesión, contraseñas incluidas, cruza la red tal cual. Úsalo solo en redes de confianza, o a través de saltos SSH."
+    "telnetUnencrypted": "Telnet no va cifrado: todo lo que se escribe en la sesión, contraseñas incluidas, cruza la red tal cual. Úsalo solo en redes de confianza, o a través de saltos SSH.",
+    "viewTitle": "Conexión (solo lectura)",
+    "readOnlyNote": "La carpeta de equipo de esta conexión está abierta en solo lectura: se muestran sus valores y no se cambia nada desde aquí."
   },
   "deleteConnection": {
     "title": "¿Eliminar la conexión?",
@@ -85,7 +88,8 @@
       "accept": "aceptar los cambios",
       "saveValues": "guardar los valores",
       "readValues": "leer tus valores",
-      "forgetValue": "quitar el valor"
+      "forgetValue": "quitar el valor",
+      "readOnly": "cambiar cómo se abre la carpeta de equipo"
     },
     "internal": "un error interno en {{command}}. Vuelve a intentarlo; si se repite, avísanos.",
     "noPersonalFolder": "no se encontró la carpeta personal. Indica en SPELAION_USER_DIR qué carpeta usar.",
@@ -97,7 +101,9 @@
     "promptCancelled": "la respuesta no correspondía a la pregunta, así que se canceló.",
     "teamFolderUntrusted": "su carpeta de equipo aún no es de confianza, así que no se usa nada de ella. Confía antes en {{folder}} desde el panel lateral.",
     "teamFolderChanged": "ha cambiado en su carpeta de equipo desde que confiaste en ella, así que no se usa hasta que revises el cambio. Revisa los cambios de {{folder}} en el panel lateral.",
-    "changedSinceShown": "{{item}} volvió a cambiar mientras se mostraba, así que no se aceptó nada. Vuelve a leer los cambios."
+    "changedSinceShown": "{{item}} volvió a cambiar mientras se mostraba, así que no se aceptó nada. Vuelve a leer los cambios.",
+    "teamFolderReadOnly": "su carpeta de equipo está abierta en solo lectura, así que no se guarda nada en ella desde aquí. Permite guardar en {{folder}} desde su menú antes.",
+    "teamFolderUnreachable": "no se puede acceder ahora a su carpeta de equipo {{folder}}, así que no se usa nada de ella. Comprueba que la carpeta o el recurso compartido están ahí."
   },
   "sessions": {
     "label": "Sesiones",
@@ -216,7 +222,8 @@
     "folder": "Carpeta",
     "top": "(la raíz)",
     "help": "Su fichero se mueve allí y toma los valores predeterminados de esa carpeta.",
-    "confirm": "Mover la conexión"
+    "confirm": "Mover la conexión",
+    "inPlace": "{{place}}: {{path}}"
   },
   "session": {
     "opening": "Abriendo la sesión…",
@@ -500,7 +507,12 @@
     "toReview": "Cambios por revisar: {{count}}",
     "untrusted": "{{name}} no es de confianza: ninguna de sus conexiones se abre hasta que confíes en ella. Confía solo si confías en quien puede cambiar su repositorio.",
     "changed": "Elementos de {{name}} que han cambiado desde que confiaste en ella: {{count}}. No se abren hasta que revises qué cambió.",
-    "listProblem": "La lista de carpetas de equipo abiertas no carga, así que no hay ninguna abierta: {{detail}}"
+    "listProblem": "La lista de carpetas de equipo abiertas no carga, así que no hay ninguna abierta: {{detail}}",
+    "allowSaving": "Permitir guardar aquí",
+    "makeReadOnly": "Abrir en solo lectura",
+    "readOnly": "Solo lectura",
+    "unreachableShort": "Inaccesible",
+    "unreachable": "No se puede acceder a {{name}}: sus conexiones se listan como confiaste en ellas por última vez, y ninguna se abre hasta que vuelva."
   },
   "review": {
     "title": "Cambios en {{name}}",
@@ -537,5 +549,10 @@
     "missing": "Sin dar",
     "unknown": "Llavero no disponible",
     "newSecret": "Nuevo valor"
+  },
+  "places": {
+    "personal": "Personal",
+    "saveIn": "Guardar en",
+    "saveInHelp": "Tu carpeta personal, o una carpeta de equipo en la que confías y puedes guardar. Un archivo guardado en una carpeta de equipo no necesita revisión en este equipo; tus compañeros lo revisan en el repositorio."
   }
 }

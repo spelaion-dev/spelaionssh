@@ -19,25 +19,26 @@ export const commands = {
 	 *  itself that a `_folder.toml` does, with that file. A field neither says has its default.
 	 */
 	connectionInherited: (key: ConnectionKeyItem_Deserialize) => typedError<InheritedItem[], CommandError>(__TAURI_INVOKE("connection_inherited", { key })),
-	/**  Saves a new personal connection; its key. */
-	addConnection: (fields: ConnectionFields_Deserialize) => typedError<ConnectionKeyItem_Serialize, CommandError>(__TAURI_INVOKE("add_connection", { fields })),
+	/**  Saves a new connection in `team` (`null`: personal); its key. */
+	addConnection: (fields: ConnectionFields_Deserialize, team: string | null) => typedError<ConnectionKeyItem_Serialize, CommandError>(__TAURI_INVOKE("add_connection", { fields, team })),
 	/**
-	 *  Saves the dialog's values into a personal connection's file, keeping its comments and
+	 *  Saves the dialog's values into a connection's file, in its layer, keeping its comments and
 	 *  whatever else it says.
 	 */
 	editConnection: (key: ConnectionKeyItem_Deserialize, fields: ConnectionFields_Deserialize) => typedError<null, CommandError>(__TAURI_INVOKE("edit_connection", { key, fields })),
 	/**
-	 *  Saves a copy of a personal connection under `name`, with everything else it says; the
-	 *  copy's key.
+	 *  Saves a copy of a connection under `name`, in the same layer, with everything else it says;
+	 *  the copy's key.
 	 */
 	duplicateConnection: (key: ConnectionKeyItem_Deserialize, name: string) => typedError<ConnectionKeyItem_Serialize, CommandError>(__TAURI_INVOKE("duplicate_connection", { key, name })),
-	/**  Deletes a personal connection's file, whether it loads or not. */
+	/**  Deletes a connection's file, in its layer, whether it loads or not. */
 	deleteConnection: (key: ConnectionKeyItem_Deserialize) => typedError<null, CommandError>(__TAURI_INVOKE("delete_connection", { key })),
 	/**
-	 *  Moves a personal connection's file into `folder` (a directory of `servers/`, `""` for the
-	 *  top), keeping its file's name; its new key. A server already there is never overwritten.
+	 *  Moves a connection's file into `folder` (a directory of `servers/`, `""` for the top) of
+	 *  the layer `team` (`null`: personal), keeping its file's name; its new key. A server already
+	 *  there is never overwritten; into a team folder it is one new file there.
 	 */
-	moveConnection: (key: ConnectionKeyItem_Deserialize, folder: string) => typedError<ConnectionKeyItem_Serialize, CommandError>(__TAURI_INVOKE("move_connection", { key, folder })),
+	moveConnection: (key: ConnectionKeyItem_Deserialize, folder: string, team: string | null) => typedError<ConnectionKeyItem_Serialize, CommandError>(__TAURI_INVOKE("move_connection", { key, folder, team })),
 	/**  The personal folder's network profiles, sorted by name, with the servers that use each. */
 	listProfiles: () => typedError<ProfileItem_Serialize[], CommandError>(__TAURI_INVOKE("list_profiles")),
 	/**  The values the profile editor edits, from the profile's file. */
@@ -81,6 +82,11 @@ export const commands = {
 	 *  nothing is accepted ([`CommandError::ChangedSinceShown`]) and the review is shown again.
 	 */
 	acceptTeamChanges: (root: string, items: ReviewItemView_Deserialize[]) => typedError<null, CommandError>(__TAURI_INVOKE("accept_team_changes", { root, items })),
+	/**
+	 *  Opens an open team folder read-only, or not: the person's choice for that folder. Read-only,
+	 *  it is never offered as a place to save, and nothing in it is changed from here.
+	 */
+	setTeamFolderReadOnly: (root: string, readOnly: boolean) => typedError<null, CommandError>(__TAURI_INVOKE("set_team_folder_read_only", { root, readOnly })),
 	/**  Every session that exists, in the order they were opened. */
 	listSessions: () => typedError<SessionItem_Serialize[], CommandError>(__TAURI_INVOKE("list_sessions")),
 	/**
@@ -299,6 +305,13 @@ command: string } |
  *  it is not used until the change is reviewed (ADR-014). The folder's root.
  */
 { kind: "teamFolderChanged"; folder: string } | 
+/**
+ *  The team folder is open read-only, by the person's choice: nothing is saved in it from
+ *  here. Its root.
+ */
+{ kind: "teamFolderReadOnly"; folder: string } | 
+/**  The team folder cannot be reached now (a share that is down). Its root. */
+{ kind: "teamFolderUnreachable"; folder: string } | 
 /**  The team folder was not opened or closed: why (not a team folder, out of reach). */
 { kind: "folderNotOpened"; detail: string } | 
 /**  Trust was not recorded: why. The trust file is as it was. */
@@ -448,7 +461,9 @@ export type ConnectionListing_Deserialize =
 /**  As written: it may name a variable. `null` when neither it nor a folder says one. */
 user?: string | null; environment?: EnvironmentItem | null } | 
 /**  Its file does not load: why, with its file and line. */
-{ kind: "broken"; problem: string };
+{ kind: "broken"; problem: string } | 
+/**  Its team folder cannot be reached: its host as last trusted, if it was. */
+{ kind: "unreachable"; host?: string | null };
 
 export type ConnectionListing_Serialize = 
 /**  Its name (its file's when it has none); the rest with its folders' defaults applied. */
@@ -456,7 +471,9 @@ export type ConnectionListing_Serialize =
 /**  As written: it may name a variable. `null` when neither it nor a folder says one. */
 user: string | null; environment: EnvironmentItem | null } | 
 /**  Its file does not load: why, with its file and line. */
-{ kind: "broken"; problem: string };
+{ kind: "broken"; problem: string } | 
+/**  Its team folder cannot be reached: its host as last trusted, if it was. */
+{ kind: "unreachable"; host: string | null };
 
 /**
  *  Everything the connection tree shows: the servers, the folders that have a `_folder.toml`
@@ -1073,6 +1090,8 @@ export type StoredSecretItem = {
 export type TeamFolderItem = {
 	/**  Its root, as connections' keys name it. */
 	root: string,
+	/**  The person's choice: never a place to save, and nothing in it changed from here. */
+	readOnly: boolean,
 	/**  Its directory's name. */
 	name: string,
 	trust: TeamTrustItem,
@@ -1083,7 +1102,12 @@ export type TeamTrustItem =
 /**  Nothing of it is used until the person trusts it. */
 { kind: "untrusted" } | 
 /**  Trusted; `changes` items are not as they were and wait for review (0: none). */
-{ kind: "trusted"; changes: number };
+{ kind: "trusted"; changes: number } | 
+/**
+ *  Its `.spelaion/` cannot be reached (a share that is down): its servers are listed as
+ *  last trusted, and none opens.
+ */
+{ kind: "unreachable" };
 
 /**  A terminal's size in cells. The core takes at least 1×1. */
 export type TerminalSizeItem = {

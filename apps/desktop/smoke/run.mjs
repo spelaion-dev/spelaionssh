@@ -8,7 +8,10 @@
 // values (SSH-85): a team connection that names a user variable and a named secret asks for
 // both in one dialog, a second that names the same asks nothing, and the secret is removed
 // from the keychain in the settings (where the system has a keychain; elsewhere only the
-// variable is asked, and the connection says it needs a keychain, naming its hop).
+// variable is asked, and the connection says it needs a keychain, naming its hop). And saving
+// where the person chooses (SSH-88): a personal connection moved into the team folder is one new
+// file there and needs no review; a team folder opened read-only is not offered as a place to
+// save.
 //
 //   node smoke/run.mjs
 //
@@ -35,7 +38,7 @@
 //                         (default `echo smoke-$((40 + 2))`, smoke-42)
 //   SMOKE_ARTIFACTS       where screenshots and the log go (default smoke/out)
 import { generateKeyPairSync } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { cdp, webdriver } from "./drivers.mjs";
@@ -132,7 +135,8 @@ function folders() {
   writeFileSync(teamFile, teamServer(TEAM_HOST_BEFORE));
   writeFileSync(join(team, ".spelaion", "servers", "named.toml"), namedServer("Team named"));
   writeFileSync(join(team, ".spelaion", "servers", "named2.toml"), namedServer("Team second"));
-  return { top, personal, data, team, teamFile };
+  // The root as the app names it: its canonical path.
+  return { top, personal, data, team, teamFile, teamRoot: realpathSync.native(team) };
 }
 
 const dirs = folders();
@@ -386,6 +390,45 @@ async function scenario(page) {
     await page.waitForDialog("Not given");
     await page.clickButton("Close settings", { label: true });
   }
+
+  step = "a personal connection moved into the team folder is one new file there";
+  const menuOn = async (name) => {
+    const row = await page.mark(
+      `the row "${name}"`,
+      `[...document.querySelectorAll('[role=treeitem]')].find((e) => e.textContent.startsWith(${JSON.stringify(name)}))`,
+    );
+    await driver.evaluate(
+      `(() => { const e = document.querySelector(${JSON.stringify(row)}); const b = e.getBoundingClientRect();
+                e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: b.left + 10, clientY: b.top + 5 })); })()`,
+    );
+  };
+  const personalFile = join(dirs.personal, "servers", "keyed.toml");
+  const before = readFileSync(personalFile, "utf8");
+  await menuOn("Smoke key");
+  await page.clickButton("Move to…");
+  await page.waitForDialog("Move Smoke key");
+  await page.select("Folder", `${dirs.teamRoot}\u0000`);
+  await page.clickButton("Move connection");
+  const movedFile = join(dirs.team, ".spelaion", "servers", "keyed.toml");
+  await page.waitFor("the connection in the team folder", `!document.querySelector('dialog[open]')`);
+  if (!existsSync(movedFile) || existsSync(personalFile)) throw new Error("the connection was not moved into the team folder");
+  if (readFileSync(movedFile, "utf8") !== before) throw new Error("the moved file is not the same file");
+  // Saved by the app: nothing to review.
+  await page.waitFor("the team folder with nothing to review", `!(${groupSays("Changes to review")})`, 6000);
+  await page.shot("14-moved-into-team");
+
+  step = "a read-only team folder is not a place to save";
+  await page.clickButton("New connection…", { label: true });
+  await page.waitForDialog("Save in");
+  await page.clickButton("Cancel");
+  await menuOn("smoke-team");
+  await page.clickButton("Open read-only");
+  await page.waitFor("the team folder read-only", groupSays("Read-only"));
+  await page.clickButton("New connection…", { label: true });
+  const adding = await page.waitFor("the connection dialog", `document.querySelector('dialog[open]')?.innerText`);
+  if (adding.includes("Save in")) throw new Error("a read-only team folder was offered as a place to save");
+  await page.shot("15-read-only");
+  await page.clickButton("Cancel");
 
   step = "the app is still running";
   if (!driver.alive()) throw new Error("the app ended on its own");

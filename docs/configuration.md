@@ -324,7 +324,12 @@ write_files = true
 ### `ssh/team-folders.toml`
 
 Written by the app: the team folders you have open, each by its root (the directory that holds
-`.spelaion/`), in the order you opened them. Opening a folder lists its connections and
+`.spelaion/`), in the order you opened them, and whether you opened it read-only (SSH-88): a
+read-only folder is never offered as a place to save, and its servers open in the editor with
+nothing to change. A team folder does not have to be a git repository: any folder with a
+`.spelaion/` opens the same way, a network share included; git is still where a team reviews
+its changes. A folder that cannot be reached (a share that is down) stays in the tree, its
+servers listed as you last trusted them, and none opens until it is back. Opening a folder lists its connections and
 trusts nothing; closing it keeps its trust, so opening it again asks nothing you accepted. A
 file of this name inside a repository is never read. If it does not load, no team folder is
 open and the app says why; it is never written over.
@@ -334,7 +339,17 @@ schema_version = 1
 
 [[folder]]
 root = 'C:\repos\infra'
+
+[[folder]]
+root = '\\files\ops\connections'
+read_only = true
 ```
+
+Saving asks where (TEAM-10): a new connection goes to your personal folder or to a team folder
+you trust and may save in, and "Move to…" moves one between them. What the app saves in a team
+folder is yours: its snapshot is recorded, so it needs no review on your machine. A server that
+changed in the folder since you trusted it is never saved over, deleted or moved out until you
+review the change. Moved into a team folder, a connection is one new file there, as it was.
 
 ### `ssh/keys.toml`
 

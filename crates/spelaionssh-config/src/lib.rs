@@ -62,8 +62,8 @@ mod vars;
 pub use added_keys::{AddedKeysError, KEYS_FILE, add_key_file, added_keys, remove_key_file};
 pub use check::{CheckError, CheckReport, Finding, Severity, check_team_folder};
 pub use config::{
-    Config, ConnectionSummary, FolderListing, FolderSummary, FolderTrust, ItemReview, Listing,
-    NamedSecret, Needs, ProfileResolveError, ProfileSummary, ReviewItem, ServerOverview,
+    Config, ConnectionSummary, FolderListing, FolderSummary, FolderTrust, ItemReview, LayerError,
+    Listing, NamedSecret, Needs, ProfileResolveError, ProfileSummary, ReviewItem, ServerOverview,
 };
 pub use folder::{
     SERVERS_DIR, TEAM_DIR, USER_DIR_VARIABLE, default_personal_folder, invalid_id_reason,
@@ -75,8 +75,9 @@ pub use model::{
     SERVER_SCHEMA_URL, ServerFile, SessionSection, TerminalSection, parse_folder, parse_server,
 };
 pub use open_folders::{
-    OPEN_FOLDERS_FILE, OpenFolderError, close_team_folder, files_fingerprint, open_team_folder,
-    open_team_folders, team_folder_root,
+    OPEN_FOLDERS_FILE, OpenFolderError, OpenTeamFolder, close_team_folder, files_fingerprint,
+    open_team_folder, open_team_folder_entries, open_team_folders, set_team_folder_read_only,
+    team_folder_root,
 };
 pub use problem::{FileProblem, ProblemKind};
 pub use profiles::{
@@ -463,6 +464,10 @@ pub enum ResolveError {
     /// The folder has never been trusted: its connections are listed, and cannot be used.
     #[error("the folder {folder} is not trusted yet")]
     Untrusted { folder: FolderRoot },
+
+    /// Its team folder cannot be reached now (a share that is down): nothing of it is used.
+    #[error("its team folder {folder} cannot be reached")]
+    Unreachable { folder: FolderRoot },
 
     /// The item changed, or is new, since the folder was trusted: nothing of it was resolved.
     #[error("{key} changed since its folder was trusted: review the change before using it")]

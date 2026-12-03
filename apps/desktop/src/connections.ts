@@ -32,6 +32,7 @@ export function displayName(connection: Connection): string {
     case "server":
       return listing.name;
     case "broken":
+    case "unreachable":
       return connection.key.id;
     default: {
       const unknown: never = listing;
@@ -532,6 +533,10 @@ export function errorDetail(
       return { key: "errors.promptGone", values: {} };
     case "promptCancelled":
       return { key: "errors.promptCancelled", values: {} };
+    case "teamFolderReadOnly":
+      return { key: "errors.teamFolderReadOnly", values: { folder: error.folder } };
+    case "teamFolderUnreachable":
+      return { key: "errors.teamFolderUnreachable", values: { folder: error.folder } };
     case "teamFolderUntrusted":
       return { key: "errors.teamFolderUntrusted", values: { folder: error.folder } };
     case "teamFolderChanged":
