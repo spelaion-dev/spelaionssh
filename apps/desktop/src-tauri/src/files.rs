@@ -1,0 +1,229 @@
+//! The file explorer's commands (SSH-53, FILE-2, ADR-010): a server's files opened through the
+//! core (`Core::open_files`, on its route's connection), listed and changed by path. These
+//! commands only translate: a file's contents never pass through the page, only listings and
+//! what the person asks to do to a path.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+
+use serde::Serialize;
+use specta::Type;
+use spelaionssh_core::files::{EntryKind, Files, FilesError, RemotePath};
+use spelaionssh_desktop_macros::command;
+use tauri::{State, WebviewWindow};
+
+use crate::connections::ConnectionKeyItem;
+use crate::error::{CmdResult, CommandError};
+use crate::sessions::Sessions;
+
+/// The open explorers, by the handle the page holds.
+static OPEN: Mutex<Option<HashMap<u32, Arc<Files>>>> = Mutex::new(None);
+static NEXT: AtomicU32 = AtomicU32::new(1);
+
+fn explorer(handle: u32) -> CmdResult<Arc<Files>> {
+    OPEN.lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_ref()
+        .and_then(|open| open.get(&handle).cloned())
+        .ok_or(CommandError::NotFound)
+}
+
+fn failed(error: FilesError) -> CommandError {
+    CommandError::FilesFailed {
+        detail: error.to_string(),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum EntryKindItem {
+    File,
+    Folder,
+    Link,
+    Other,
+}
+
+/// One entry of a folder, as the explorer lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct EntryItem {
+    /// As the server's bytes read as text; a name that is not UTF-8 shows its bytes replaced,
+    /// and nothing is done to it (`readable` is false).
+    pub name: String,
+    pub readable: bool,
+    pub kind: EntryKindItem,
+    /// Bytes; `null` when the server says none. Whole numbers up to 2^53 reach the page exactly.
+    #[specta(type = Option<f64>)]
+    pub size: Option<u64>,
+    /// Seconds since 1970.
+    pub modified: Option<u32>,
+    /// The permission bits (`0o7777`).
+    pub permissions: Option<u32>,
+    /// The owner's name, else its number.
+    pub owner: Option<String>,
+    pub group: Option<String>,
+}
+
+/// An explorer opened: its handle, and the folder it starts in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ExplorerItem {
+    pub handle: u32,
+    pub home: String,
+    /// Which connection of its server it is on (ADR-021).
+    pub connection: u32,
+    /// The server has no SFTP: its files go by commands and SCP (SSH-57), and names that are
+    /// not UTF-8, times and owner names cannot be shown or changed.
+    pub without_sftp: bool,
+}
+
+/// Opens the files of a connection's server, on its route's connection: a session's, or a new
+/// one with its questions asked in this window.
+#[command]
+pub async fn files_open(
+    key: ConnectionKeyItem,
+    window: WebviewWindow,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<ExplorerItem> {
+    let sessions = state.as_ref().ok_or(CommandError::NoPersonalFolder)?;
+    let core = sessions.reloaded_core()?;
+    let key: spelaionssh_core::ConnectionKey = key.into();
+    let interaction = crate::prompts::interaction(&sessions.prompts, &window, key.id.to_string());
+    let files = core.open_files(&key, interaction).await.map_err(failed)?;
+    let home = files
+        .real_path(&RemotePath::from("."))
+        .await
+        .map(|path| path.display())
+        .unwrap_or_else(|_| "/".into());
+    let handle = NEXT.fetch_add(1, Ordering::Relaxed);
+    let connection = files.connection_number();
+    let without_sftp = files.without_sftp_subsystem();
+    OPEN.lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .insert(handle, Arc::new(files));
+    Ok(ExplorerItem {
+        handle,
+        home,
+        connection,
+        without_sftp,
+    })
+}
+
+/// Closes an explorer: its SFTP channel goes, and its connection with it if nothing else uses it.
+#[command]
+pub async fn files_close(handle: u32) -> CmdResult<()> {
+    OPEN.lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_mut()
+        .and_then(|open| open.remove(&handle));
+    Ok(())
+}
+
+/// Every entry of the folder `path`, its owners named where the server can say.
+#[command]
+pub async fn files_list(handle: u32, path: String) -> CmdResult<Vec<EntryItem>> {
+    let files = explorer(handle)?;
+    let entries = files
+        .list_all(&RemotePath::from(path.as_str()))
+        .await
+        .map_err(failed)?;
+    // Each owner once: a folder of 50,000 entries usually has one or two.
+    let uids: Vec<u32> = entries
+        .iter()
+        .filter_map(|e| e.metadata.uid)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let gids: Vec<u32> = entries
+        .iter()
+        .filter_map(|e| e.metadata.gid)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let (users, groups) = files.owner_names(&uids, &gids).await;
+    Ok(entries
+        .into_iter()
+        .map(|entry| {
+            let readable = std::str::from_utf8(&entry.name).is_ok();
+            let meta = entry.metadata;
+            EntryItem {
+                name: String::from_utf8_lossy(&entry.name).into_owned(),
+                readable,
+                kind: match meta.kind {
+                    EntryKind::File => EntryKindItem::File,
+                    EntryKind::Folder => EntryKindItem::Folder,
+                    EntryKind::Link => EntryKindItem::Link,
+                    EntryKind::Fifo
+                    | EntryKind::Socket
+                    | EntryKind::CharDevice
+                    | EntryKind::BlockDevice
+                    | EntryKind::Unknown => EntryKindItem::Other,
+                },
+                size: meta.size,
+                modified: meta.modified,
+                permissions: meta.permissions,
+                owner: meta
+                    .uid
+                    .map(|uid| users.get(&uid).cloned().unwrap_or_else(|| uid.to_string())),
+                group: meta
+                    .gid
+                    .map(|gid| groups.get(&gid).cloned().unwrap_or_else(|| gid.to_string())),
+            }
+        })
+        .collect())
+}
+
+/// What `path` is, following a link: whether it is a folder, for opening a link.
+#[command]
+pub async fn files_is_folder(handle: u32, path: String) -> CmdResult<bool> {
+    let files = explorer(handle)?;
+    let meta = files
+        .stat(&RemotePath::from(path.as_str()))
+        .await
+        .map_err(failed)?;
+    Ok(meta.kind == EntryKind::Folder)
+}
+
+#[command]
+pub async fn files_make_folder(handle: u32, path: String) -> CmdResult<()> {
+    explorer(handle)?
+        .make_folder(&RemotePath::from(path.as_str()))
+        .await
+        .map_err(failed)
+}
+
+/// Renames `from` to `to`; an existing `to` is an error, never replaced.
+#[command]
+pub async fn files_rename(handle: u32, from: String, to: String) -> CmdResult<()> {
+    explorer(handle)?
+        .rename(
+            &RemotePath::from(from.as_str()),
+            &RemotePath::from(to.as_str()),
+            false,
+        )
+        .await
+        .map_err(failed)
+}
+
+/// Deletes `path`: a file, or a folder with everything in it. The page asks first.
+#[command]
+pub async fn files_delete(handle: u32, path: String, folder: bool) -> CmdResult<()> {
+    let files = explorer(handle)?;
+    let path = RemotePath::from(path.as_str());
+    if folder {
+        files.remove_tree(&path).await
+    } else {
+        files.remove_file(&path).await
+    }
+    .map_err(failed)
+}
+
+/// Sets `path`'s permission bits (`0o7777`).
+#[command]
+pub async fn files_set_permissions(handle: u32, path: String, mode: u32) -> CmdResult<()> {
+    explorer(handle)?
+        .set_permissions(&RemotePath::from(path.as_str()), mode & 0o7777)
+        .await
+        .map_err(failed)
+}

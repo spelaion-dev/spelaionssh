@@ -82,6 +82,9 @@ pub enum CommandError {
     /// file that is not ours, a passphrase too short). Nothing was written.
     #[error("not done: {detail}")]
     TransferNotDone { detail: String },
+    /// A file operation did not happen (SSH-53): the core's message, naming the path.
+    #[error("{detail}")]
+    FilesFailed { detail: String },
     /// The question is no longer waiting: answered already, or its session was closed.
     #[error("the question is no longer waiting")]
     PromptGone,

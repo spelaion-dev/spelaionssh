@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { SessionStateItem, WindowItem } from "../bindings";
-import { sessionOf, type Tab, type Tabs } from "../connections";
+import { hasFiles, sessionOf, type Tab, type Tabs } from "../connections";
 import { canReconnect, isTrouble, sayText, shortState, stateText } from "../sessionState";
 import { tabLabel } from "../tabs";
 import { outsideWindow } from "../windows";
@@ -18,7 +18,8 @@ type Drag = { readonly id: number; readonly x: number; readonly moving: boolean;
  *  session's state written beside the name while it is not connected. A middle click closes a
  *  tab; dragging one reorders it; its menu (right click, the menu key or Shift+F10) renames,
  *  duplicates, reconnects a session that is disconnected or failed, moves it to another window
- *  or a new one (as dropping it outside the window does, SSH-41), and closes. The arrows move between tabs; with Shift they move the tab. It draws
+ *  or a new one (as dropping it outside the window does, SSH-41), shows or hides the server's
+ *  files beside the terminal (SSH-53), and closes. The arrows move between tabs; with Shift they move the tab. It draws
  *  no tablist while there is no tab: an empty one is a list of nothing to assistive technology. */
 export function TabStrip({
   tabs,
@@ -30,6 +31,7 @@ export function TabStrip({
   onRename,
   onDuplicate,
   onReconnect,
+  onToggleFiles,
   onMove,
   onSplit,
   onTile,
@@ -50,6 +52,8 @@ export function TabStrip({
   onDuplicate: (id: number) => void;
   /** Connects the tab's session again: offered only when it is disconnected or failed. */
   onReconnect: (id: number) => void;
+  /** Shows or hides the files panel beside the tab's terminal. */
+  onToggleFiles: (id: number) => void;
   onMove: (id: number, to: number) => void;
   /** Splits the tab's focused pane beside it (`row`) or below it (`column`), SSH-40. */
   onSplit: (id: number, direction: "row" | "column") => void;
@@ -123,6 +127,12 @@ export function TabStrip({
       onSelect: () => onMoveToWindow(tab.id, other.label),
     })),
     { id: "log", label: t("log.menu"), disabled: sessionOf(tab) === null, onSelect: () => onLog(tab.id) },
+    {
+      id: "files",
+      label: tab.filesPanel ? t("tabs.hideFiles") : t("tabs.showFiles"),
+      disabled: !hasFiles(tab) || tab.session.kind === "noTerminal",
+      onSelect: () => onToggleFiles(tab.id),
+    },
     { id: "closeOthers", label: t("tabs.closeOthers"), disabled: tabs.tabs.length < 2, onSelect: () => onCloseOthers(tab.id) },
     { id: "close", label: t("tabs.closeTab"), onSelect: () => onClose(tab.id) },
   ];
@@ -205,7 +215,7 @@ export function TabStrip({
                 if (event.button === 1) onClose(tab.id);
               }}
             >
-              <Icon name={state && isTrouble(state) ? "error" : "session"} />
+              <Icon name={state && isTrouble(state) ? "error" : tab.session.kind === "noTerminal" ? "folder" : "session"} />
               <span className="tab-name">{name}</span>
               {/* Its environment type, always as text (SSH-131): never by color alone. */}
               {tab.environment && <span className={`badge tone-${tab.environment.tone}`}>{tab.environment.name}</span>}

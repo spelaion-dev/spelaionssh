@@ -109,7 +109,8 @@ export function endedCleanly(state: SessionStateItem): boolean {
 /** A copy of a tab, as tab `id`, for another session to the same connection: its name, host
  *  and user, not the person's name for it nor the server's title. */
 export function duplicated(tabs: Tabs, of: Tab, id: number): Tabs {
-  const tab: Tab = { ...of, id, session: { kind: "opening" }, customName: null, remoteTitle: null };
+  const session = of.session.kind === "noTerminal" ? of.session : { kind: "opening" as const };
+  const tab: Tab = { ...of, id, session, customName: null, remoteTitle: null };
   // After the strip's tab it copies: a pane of a split tab is copied after its leader.
   const leader = leaderOf(tabs.groups, of.id);
   const index = tabs.tabs.findIndex((candidate) => candidate.id === leader);

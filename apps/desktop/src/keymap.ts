@@ -26,6 +26,7 @@ export type CommandId =
   | "zoom_pane"
   | "tile_panes"
   | "search_scrollback"
+  | "toggle_files"
   | "keys_page"
   | "known_hosts";
 
@@ -55,6 +56,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: "zoom_pane", keys: "" },
   { id: "tile_panes", keys: "" },
   { id: "search_scrollback", keys: "" },
+  { id: "toggle_files", keys: "" },
   { id: "keys_page", keys: "" },
   { id: "known_hosts", keys: "" },
 ];
@@ -250,6 +252,7 @@ export function needsTab(id: CommandId): boolean {
     case "zoom_pane":
     case "tile_panes":
     case "search_scrollback":
+    case "toggle_files":
       return true;
     case "command_palette":
     case "toggle_side_panel":
