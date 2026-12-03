@@ -61,6 +61,15 @@ Quick connect (SSH-38, CONN-5): a field over the tree takes `user@host:port`, `s
 under the field why it is not one. The tab says it is not saved, with "Save connection…": the
 connection editor, filled with what was typed; once saved, the tab is that connection's and the
 tree selects it. Duplicating a quick tab opens the same target again.
+The file explorer (SSH-53, FILE-2, ADR-010): a panel beside the terminal, shown from the tab's
+menu ("Show files"), or a tab of its own with no terminal, from a server's menu in the tree
+("Open files"; `TabSession` `noTerminal`). Either opens its own SFTP channel through the core
+(`files_open`, on the route's connection, or a new one for a tab with no session), and closes it
+when it goes. The page holds only listings and paths: a file's contents never pass through it.
+Only the rows in view are drawn (`rowWindow`, rows `--row-h` tall), so a folder of 50,000
+entries is as quick as one of fifty; every action has a key (arrows, Page Up/Down, Home/End,
+Enter, Backspace, F2, Delete, F5, Ctrl+Shift+N, Ctrl+., the menu key). A delete is always asked,
+naming what goes. A server without SFTP says so in the explorer's status line (SSH-57).
 Copy and paste (SSH-24): each system's keys, the terminal's menu, the mouse's buttons and
 select-to-copy as the settings say, and a paste of several lines that waits for the person,
 saying so on a guarded environment. A session on legacy algorithms names them in an amber
@@ -113,6 +122,11 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
   accepting. In `src/tree.ts`
   each open team folder is a `Team` whose root folder is its group row, after the personal
   rows; folders are told apart across layers by `folderKey`.
+- `src-tauri/src/files.rs` (SSH-53): the explorer's commands, by a handle the page holds
+  (`files_open`, `files_list`, `files_make_folder`, `files_rename` (never replacing),
+  `files_delete`, `files_set_permissions`, `files_close`). A name that is not UTF-8 is listed
+  with `readable: false` and nothing is done to it. `src/explorer.ts` is the logic that needs no
+  window (`scripts/explorer.test.mjs`); `components/FileExplorer.tsx` the panel.
 - `src-tauri/src/profiles.rs` (SSH-36): the network profiles' commands and the connection
   test's (`ProfileFields`, `CheckStepItem`). A test runs as the window's one test, abortable
   (`futures_util::future::abortable`): cancelling drops it, which closes what it opened. Its

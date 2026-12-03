@@ -89,6 +89,7 @@ const DRAG_DISTANCE = 4;
 export function Sidebar({
   onHide,
   onOpen,
+  onOpenFiles,
   activeKey,
   followActiveTab,
   onQuick,
@@ -96,6 +97,8 @@ export function Sidebar({
 }: {
   onHide: () => void;
   onOpen: (connection: Connection) => void;
+  /** Opens the server's files on their own, in a tab with no terminal (SSH-53). */
+  onOpenFiles: (connection: Connection) => void;
   /** The server of the tab in front, if the tab is a connection's. */
   activeKey: ConnectionKey | null;
   followActiveTab: boolean;
@@ -301,11 +304,20 @@ export function Sidebar({
     }
     const connection = row.connection;
     const loads = connection.listing.kind === "server";
+    const files: MenuItem = {
+      id: "files",
+      label: t("connections.openFiles"),
+      disabled: connection.listing.kind !== "server" || connection.listing.protocol !== "ssh",
+      onSelect: () => onOpenFiles(connection),
+    };
     // A team folder's connection the app may not change (not trusted, read-only, out of
     // reach): opened from here, and a read-only one viewed in the editor.
     if (!changeable(connection)) {
       const team = teamOf(connection);
-      const items: MenuItem[] = [{ id: "open", label: t("connections.open"), disabled: !loads, onSelect: () => open(connection) }];
+      const items: MenuItem[] = [
+        { id: "open", label: t("connections.open"), disabled: !loads, onSelect: () => open(connection) },
+        files,
+      ];
       if (team?.item.readOnly && team.item.trust.kind === "trusted") {
         items.push({ id: "view", label: t("connections.view"), disabled: !loads, onSelect: () => void view(connection) });
       }
@@ -313,6 +325,7 @@ export function Sidebar({
     }
     return [
       { id: "open", label: t("connections.open"), disabled: !loads, onSelect: () => open(connection) },
+      files,
       { id: "edit", label: t("connections.edit"), disabled: !loads, onSelect: () => void edit(connection) },
       { id: "duplicate", label: t("connections.duplicate"), disabled: !loads, onSelect: () => void duplicate(connection) },
       { id: "move", label: t("connections.move"), onSelect: () => setDialog({ kind: "move", connection }) },

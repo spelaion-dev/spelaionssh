@@ -106,6 +106,24 @@ export const commands = {
 	 */
 	openSession: (key: ConnectionKeyItem_Deserialize, size: TerminalSizeItem) => typedError<SessionIdItem, CommandError>(__TAURI_INVOKE("open_session", { key, size })),
 	/**
+	 *  Opens the files of a connection's server, on its route's connection: a session's, or a new
+	 *  one with its questions asked in this window.
+	 */
+	filesOpen: (key: ConnectionKeyItem_Deserialize) => typedError<ExplorerItem, CommandError>(__TAURI_INVOKE("files_open", { key })),
+	/**  Closes an explorer: its SFTP channel goes, and its connection with it if nothing else uses it. */
+	filesClose: (handle: number) => typedError<null, CommandError>(__TAURI_INVOKE("files_close", { handle })),
+	/**  Every entry of the folder `path`, its owners named where the server can say. */
+	filesList: (handle: number, path: string) => typedError<EntryItem_Serialize[], CommandError>(__TAURI_INVOKE("files_list", { handle, path })),
+	/**  What `path` is, following a link: whether it is a folder, for opening a link. */
+	filesIsFolder: (handle: number, path: string) => typedError<boolean, CommandError>(__TAURI_INVOKE("files_is_folder", { handle, path })),
+	filesMakeFolder: (handle: number, path: string) => typedError<null, CommandError>(__TAURI_INVOKE("files_make_folder", { handle, path })),
+	/**  Renames `from` to `to`; an existing `to` is an error, never replaced. */
+	filesRename: (handle: number, from: string, to: string) => typedError<null, CommandError>(__TAURI_INVOKE("files_rename", { handle, from, to })),
+	/**  Deletes `path`: a file, or a folder with everything in it. The page asks first. */
+	filesDelete: (handle: number, path: string, folder: boolean) => typedError<null, CommandError>(__TAURI_INVOKE("files_delete", { handle, path, folder })),
+	/**  Sets `path`'s permission bits (`0o7777`). */
+	filesSetPermissions: (handle: number, path: string, mode: number) => typedError<null, CommandError>(__TAURI_INVOKE("files_set_permissions", { handle, path, mode })),
+	/**
 	 *  Opens a quick connection (CONN-5): `text` is `user@host:port`, `ssh://…` or `telnet://…`,
 	 *  read by the configuration. No file is saved. Its questions are asked in this window.
 	 */
@@ -335,6 +353,8 @@ command: string } |
  *  review is to be read again. Its file under `.spelaion/`.
  */
 { kind: "changedSinceShown"; item: string } | 
+/**  A file operation did not happen (SSH-53): the core's message, naming the path. */
+{ kind: "filesFailed"; detail: string } | 
 /**  The question is no longer waiting: answered already, or its session was closed. */
 { kind: "promptGone" } | 
 /**  The key was not loaded into the agent: why, in the person's terms (never a passphrase). */
@@ -538,6 +558,51 @@ export type DisconnectReasonItem_Deserialize = { kind: "ended"; exit_status?: nu
 
 export type DisconnectReasonItem_Serialize = { kind: "ended"; exit_status: number | null } | { kind: "lost"; message: string };
 
+/**  One entry of a folder, as the explorer lists it. */
+export type EntryItem = EntryItem_Serialize | EntryItem_Deserialize;
+
+/**  One entry of a folder, as the explorer lists it. */
+export type EntryItem_Deserialize = {
+	/**
+	 *  As the server's bytes read as text; a name that is not UTF-8 shows its bytes replaced,
+	 *  and nothing is done to it (`readable` is false).
+	 */
+	name: string,
+	readable: boolean,
+	kind: EntryKindItem,
+	/**  Bytes; `null` when the server says none. Whole numbers up to 2^53 reach the page exactly. */
+	size?: number | null,
+	/**  Seconds since 1970. */
+	modified?: number | null,
+	/**  The permission bits (`0o7777`). */
+	permissions?: number | null,
+	/**  The owner's name, else its number. */
+	owner?: string | null,
+	group?: string | null,
+};
+
+/**  One entry of a folder, as the explorer lists it. */
+export type EntryItem_Serialize = {
+	/**
+	 *  As the server's bytes read as text; a name that is not UTF-8 shows its bytes replaced,
+	 *  and nothing is done to it (`readable` is false).
+	 */
+	name: string,
+	readable: boolean,
+	kind: EntryKindItem,
+	/**  Bytes; `null` when the server says none. Whole numbers up to 2^53 reach the page exactly. */
+	size: number | null,
+	/**  Seconds since 1970. */
+	modified: number | null,
+	/**  The permission bits (`0o7777`). */
+	permissions: number | null,
+	/**  The owner's name, else its number. */
+	owner: string | null,
+	group: string | null,
+};
+
+export type EntryKindItem = "file" | "folder" | "link" | "other";
+
 /**  One environment variable of `[session] env`. */
 export type EnvVarItem = {
 	name: string,
@@ -552,6 +617,19 @@ guarded: boolean } |
 { kind: "unknown"; label: string } | 
 /**  A file of types does not load. */
 { kind: "broken"; label: string; problem: string };
+
+/**  An explorer opened: its handle, and the folder it starts in. */
+export type ExplorerItem = {
+	handle: number,
+	home: string,
+	/**  Which connection of its server it is on (ADR-021). */
+	connection: number,
+	/**
+	 *  The server has no SFTP: its files go by commands and SCP (SSH-57), and names that are
+	 *  not UTF-8, times and owner names cannot be shown or changed.
+	 */
+	withoutSftp: boolean,
+};
 
 /**  Why a session never connected; `message` names the hop and holds no secret. */
 export type FailureItem = {

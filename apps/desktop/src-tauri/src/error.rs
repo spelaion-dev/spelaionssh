@@ -78,6 +78,9 @@ pub enum CommandError {
     /// review is to be read again. Its file under `.spelaion/`.
     #[error("{item} changed again since it was shown: nothing was accepted")]
     ChangedSinceShown { item: String },
+    /// A file operation did not happen (SSH-53): the core's message, naming the path.
+    #[error("{detail}")]
+    FilesFailed { detail: String },
     /// The question is no longer waiting: answered already, or its session was closed.
     #[error("the question is no longer waiting")]
     PromptGone,

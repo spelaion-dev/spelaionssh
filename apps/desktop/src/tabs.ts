@@ -105,7 +105,8 @@ export function endedCleanly(state: SessionStateItem): boolean {
 /** A copy of a tab, as tab `id`, for another session to the same connection: its name, host
  *  and user, not the person's name for it nor the server's title. */
 export function duplicated(tabs: Tabs, of: Tab, id: number): Tabs {
-  const tab: Tab = { ...of, id, session: { kind: "opening" }, customName: null, remoteTitle: null };
+  const session = of.session.kind === "noTerminal" ? of.session : { kind: "opening" as const };
+  const tab: Tab = { ...of, id, session, customName: null, remoteTitle: null };
   const index = tabs.tabs.findIndex((candidate) => candidate.id === of.id);
   const at = index < 0 ? tabs.tabs.length : index + 1;
   return { tabs: [...tabs.tabs.slice(0, at), tab, ...tabs.tabs.slice(at)], active: id };

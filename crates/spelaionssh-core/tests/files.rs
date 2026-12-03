@@ -320,6 +320,18 @@ async fn every_file_operation_through_two_hops_beside_a_shell() {
         .expect("hard link");
     assert_eq!(files.stat(&hard).await.unwrap().size, Some(300_000));
 
+    // The same owner many times, as every entry of a long folder names it: asked once, and the
+    // files still answer after it (60,000 ids in one request are more than the server takes,
+    // and it closes the channel).
+    let many_roots = vec![0u32; 60_000];
+    let (users, groups) = files.owner_names(&many_roots, &many_roots).await;
+    assert_eq!(users.get(&0).map(String::as_str), Some("root"));
+    assert_eq!(groups.get(&0).map(String::as_str), Some("root"));
+    files
+        .stat(&uploaded)
+        .await
+        .expect("the files still answer after many owners");
+
     // Owner and group names.
     let metadata = files.stat(&uploaded).await.unwrap();
     let (users, groups) = files
