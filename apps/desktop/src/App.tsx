@@ -13,6 +13,7 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
 import { TabStrip } from "./components/TabStrip";
 import { TerminalView } from "./components/TerminalView";
+import { TransfersPanel, useTransfers } from "./components/TransfersPanel";
 import {
   type Connection,
   closed,
@@ -49,7 +50,8 @@ import {
 } from "./tabs";
 import type { Settings, SettingsCategory } from "./settings";
 import { matches, SHORTCUTS } from "./shortcuts";
-import { CONNECTIONS, HIDDEN, type SidePanel, toggled } from "./sidePanel";
+import { CONNECTIONS, HIDDEN, pressed, type SidePanel, toggled } from "./sidePanel";
+import { activeCount } from "./transfers";
 import { chooseTheme } from "./theme";
 import { asksValues } from "./values";
 
@@ -62,6 +64,7 @@ const OPENING_SIZE = { cols: 120, rows: 32 };
 export default function App({ initial }: { initial: SettingsState_Serialize | null }) {
   const { t } = useTranslation("shell");
   const [panel, setPanel] = useState<SidePanel>(CONNECTIONS);
+  const transfers = useTransfers();
   const [tabs, setTabs] = useState<Tabs>(NO_TABS);
   const [settings, setSettings] = useState<Settings | null>(initial?.settings ?? null);
   const [settingsProblem, setSettingsProblem] = useState<string | null>(initial?.problem ?? null);
@@ -357,7 +360,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       <ActivityBar
         panel={panel}
         settingsOpen={settingsOpen !== null}
-        onToggle={() => setPanel(toggled)}
+        activeTransfers={activeCount(transfers)}
+        onPress={(view) => setPanel((current) => pressed(current, view))}
         onSettings={() => openSettings()}
       />
       {panel.kind === "connections" && (
@@ -371,6 +375,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           reloadTo={treeReload}
         />
       )}
+      {panel.kind === "transfers" && <TransfersPanel transfers={transfers} onHide={() => setPanel(HIDDEN)} />}
       <main className="main" aria-label={t("sessions.label")}>
         <TabStrip
           tabs={tabs}

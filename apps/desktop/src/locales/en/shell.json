@@ -2,7 +2,9 @@
   "activityBar": "Activity bar",
   "withShortcut": "{{label}} ({{shortcut}})",
   "views": {
-    "connections": "Connections"
+    "connections": "Connections",
+    "transfers": "Transfers",
+    "transfersActive": "Transfers ({{count}} in progress)"
   },
   "sidePanel": {
     "hide": "Hide side panel"
@@ -96,7 +98,9 @@
       "trustAuthority": "trust the authority",
       "openFiles": "open the server's files",
       "listFiles": "read the folder",
-      "changeFiles": "change the files"
+      "changeFiles": "change the files",
+      "changeTransfer": "change the transfer",
+      "download": "download"
     },
     "internal": "an internal error in {{command}}. Try again; if it happens again, please report it.",
     "noPersonalFolder": "the personal folder was not found. Set SPELAION_USER_DIR to the folder to use.",
@@ -658,6 +662,36 @@
     "deleteFolderBody": "{{name}} and everything in it will be deleted from {{path}} on the server. It cannot be undone.",
     "deleteConfirm": "Delete",
     "empty": "This folder is empty.",
-    "onlyHidden": "Only hidden files here."
+    "onlyHidden": "Only hidden files here.",
+    "download": "Download",
+    "queued": "{{name}} is queued to {{local}}: Transfers shows it.",
+    "existsTitle": "It is already there",
+    "existsBody": "{{local}} already exists. Replace it with {{name}} from the server, continue it from what is there, or keep what exists and skip it?",
+    "existsSkip": "Skip what exists",
+    "existsResume": "Continue it",
+    "existsReplace": "Replace"
+  },
+  "transfers": {
+    "clearFinished": "Clear finished",
+    "emptyTitle": "No transfers",
+    "emptyText": "Files you download from a server's explorer are queued here, with their progress, in every window.",
+    "pause": "Pause {{name}}",
+    "resume": "Resume {{name}}",
+    "retry": "Try {{name}} again",
+    "cancel": "Cancel {{name}}",
+    "downloadRoute": "{{server}}: {{remote}} → {{local}}",
+    "uploadRoute": "{{local}} → {{server}}: {{remote}}",
+    "state": {
+      "queued": "Queued",
+      "noFreeSession": "Waiting for a free session: {{message}}",
+      "running": "{{done}} of {{total}} · {{speed}}",
+      "runningNoTotal": "{{done}} · {{speed}} · size not known yet",
+      "paused": "Paused at {{done}} of {{total}}",
+      "pausedNoTotal": "Paused at {{done}}",
+      "done": "Done · {{bytes}}",
+      "doneFiles": "Done · {{files}} files · {{bytes}}",
+      "failed": "Failed: {{message}}",
+      "cancelled": "Cancelled"
+    }
   }
 }

@@ -33,7 +33,9 @@ export type Action =
   | "readOnly"
   | "openFiles"
   | "listFiles"
-  | "changeFiles";
+  | "changeFiles"
+  | "changeTransfer"
+  | "download";
 
 function actionText(t: TFunction<"shell">, action: Action): string {
   switch (action) {
@@ -95,6 +97,10 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.listFiles");
     case "changeFiles":
       return t("shell:errors.actions.changeFiles");
+    case "changeTransfer":
+      return t("shell:errors.actions.changeTransfer");
+    case "download":
+      return t("shell:errors.actions.download");
     default: {
       const unknown: never = action;
       return unknown;

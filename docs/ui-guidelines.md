@@ -234,7 +234,9 @@ in. A new action is added to this table in the same change.
 
 | Place | What goes there | Today |
 |---|---|---|
-| Activity bar | the side panel's views; Settings at the bottom, which opens its dialog | Connections, Settings |
+| Activity bar | the side panel's views; Settings at the bottom, which opens its dialog | Connections, Transfers (with the count of jobs still working), Settings |
+| The transfers panel (SSH-55) | each job of the queue | Pause, Resume, Try again (a failed one), Cancel; Clear finished in its header |
+| A server's files (SSH-53), an entry or the folder | what acts on that entry, or on the folder | Open, Download, Rename…, Permissions…, New folder…, Refresh, Delete… |
 | The side panel, over the tree | quick connect (SSH-38) | the field: Enter opens a tab, Escape clears it |
 | A quick connection's tab | that connection | Save connection… (the connection editor, filled with what was typed) |
 | Side panel header | the view itself | New connection…, Network profiles…, Hide side panel |
@@ -273,6 +275,7 @@ in. A new action is added to this table in the same change.
 | A focused terminal | every key is the terminal's, except Ctrl+Shift+C copy (Windows: also Ctrl+C while text is selected; macOS: ⌘C) and the system's paste, which asks first for several lines |
 | The tab strip, focused | ← → the next and previous tab; Shift+← → move the tab; Home End the first and last |
 | The connection tree, focused | ↑ ↓ Home End select; → opens a folder, then goes into it; ← closes it, or goes to the folder above; Enter (or a double click) opens a server, or opens and closes a folder; F2 edit; Delete delete, after its confirmation; the menu key or Shift+F10 the row's menu; Escape cancels a drag |
+| A server's files, focused (SSH-53) | ↑ ↓ Page Up Page Down Home End select; Enter opens a folder; Backspace the folder above; F2 rename; Delete delete, after its confirmation; F5 refresh; Ctrl+Shift+N new folder; Ctrl+. hidden files; the menu key or Shift+F10 the entry's menu |
 | The tree's filter | Enter opens the selected match, else the first; ↓ goes into the tree; Escape clears it |
 
 ## Dialogs and confirmations

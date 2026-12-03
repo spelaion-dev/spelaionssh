@@ -17,11 +17,19 @@ use crate::connections::ConnectionKeyItem;
 use crate::error::{CmdResult, CommandError};
 use crate::sessions::Sessions;
 
+/// An open explorer: its server's connection, and its files.
+#[derive(Clone)]
+pub(crate) struct Opened {
+    pub(crate) key: spelaionssh_core::ConnectionKey,
+    pub(crate) files: Arc<Files>,
+}
+
 /// The open explorers, by the handle the page holds.
-static OPEN: Mutex<Option<HashMap<u32, Arc<Files>>>> = Mutex::new(None);
+static OPEN: Mutex<Option<HashMap<u32, Opened>>> = Mutex::new(None);
 static NEXT: AtomicU32 = AtomicU32::new(1);
 
-fn explorer(handle: u32) -> CmdResult<Arc<Files>> {
+/// The explorer `handle` names, with its connection: what a transfer from it needs.
+pub(crate) fn opened(handle: u32) -> CmdResult<Opened> {
     OPEN.lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .as_ref()
@@ -29,7 +37,11 @@ fn explorer(handle: u32) -> CmdResult<Arc<Files>> {
         .ok_or(CommandError::NotFound)
 }
 
-fn failed(error: FilesError) -> CommandError {
+fn explorer(handle: u32) -> CmdResult<Arc<Files>> {
+    opened(handle).map(|opened| opened.files)
+}
+
+pub(crate) fn failed(error: FilesError) -> CommandError {
     CommandError::FilesFailed {
         detail: error.to_string(),
     }
@@ -101,7 +113,13 @@ pub async fn files_open(
     OPEN.lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .get_or_insert_with(HashMap::new)
-        .insert(handle, Arc::new(files));
+        .insert(
+            handle,
+            Opened {
+                key,
+                files: Arc::new(files),
+            },
+        );
     Ok(ExplorerItem {
         handle,
         home,

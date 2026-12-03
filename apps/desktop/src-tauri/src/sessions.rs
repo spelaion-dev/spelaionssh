@@ -719,6 +719,7 @@ pub fn setup(app: &tauri::App) {
     let sessions = Sessions::start();
     if let Some(sessions) = &sessions {
         sessions.announce_to(app.handle().clone());
+        crate::transfers::announce_to(sessions, app.handle().clone());
     }
     app.manage(sessions);
 }
