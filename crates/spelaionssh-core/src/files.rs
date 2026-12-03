@@ -145,6 +145,13 @@ pub enum FilesError {
     NotSsh,
     #[error("the server could not be reached for its files: {0}")]
     Unavailable(String),
+    /// It could not be reached, for a reason only the person can settle in the app: an unknown
+    /// key, a secret nobody keeps, a changed key (MCP-4).
+    #[error("the server could not be reached for its files: {message}")]
+    NeedsPerson {
+        message: String,
+        action: crate::core::PersonAction,
+    },
     /// The server refused one more session on its connection, and nothing asked for a second
     /// one (a queued transfer waits for a free session; ADR-021). The server's message.
     #[error("the server allows no more sessions on this connection: {0}")]
@@ -305,7 +312,13 @@ impl Opener {
             )
             .await
             .map_err(|unavailable| match unavailable {
-                Unavailable::Failed(error) => FilesError::Unavailable(error.to_string()),
+                Unavailable::Failed(error) => match crate::core::PersonAction::of(&error) {
+                    Some(action) => FilesError::NeedsPerson {
+                        message: error.to_string(),
+                        action,
+                    },
+                    None => FilesError::Unavailable(error.to_string()),
+                },
                 Unavailable::Refused(message) => FilesError::NoFreeSession(message),
             })
     }

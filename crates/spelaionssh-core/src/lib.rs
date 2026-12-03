@@ -46,7 +46,7 @@ pub mod unlocked;
 pub mod view;
 mod views;
 
-pub use crate::core::{CheckError, Core, Subscription};
+pub use crate::core::{CheckError, Core, PersonAction, Subscription};
 pub use check::{CheckOutcome, CheckPart, CheckStep, ConnectionCheck};
 pub use event::{CoreEvent, SessionNotice};
 pub use prompt::{Answer, AnswerError, Asker, AskerGone, Prompt, PromptId, Prompts, Question};

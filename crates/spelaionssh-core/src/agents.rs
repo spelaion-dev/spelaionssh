@@ -355,6 +355,27 @@ impl Core {
     }
 }
 
+/// What an agent reads when a file call failed: the error, and where only the person can
+/// settle it (an unknown key, a secret nobody keeps, a changed key), what they do in the app.
+pub(crate) fn files_say(error: crate::files::FilesError) -> String {
+    use crate::files::FilesError;
+    match error {
+        FilesError::NeedsPerson { action, .. } => format!("{error}: {}", action.words()),
+        FilesError::NotSsh
+        | FilesError::Unavailable(_)
+        | FilesError::NoFreeSession(_)
+        | FilesError::NoSftp(_)
+        | FilesError::NoSuchFile { .. }
+        | FilesError::PermissionDenied { .. }
+        | FilesError::Failed { .. }
+        | FilesError::NotARegularFile { .. }
+        | FilesError::TimedOut { .. }
+        | FilesError::Local { .. }
+        | FilesError::UnknownNameEncoding(_)
+        | FilesError::NotInNameEncoding { .. } => error.to_string(),
+    }
+}
+
 /// How much a file tool may move (MCP-3, MCP-7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileLimits {
@@ -469,10 +490,7 @@ impl Core {
         let path = crate::files::RemotePath::new(path.as_bytes().to_vec());
         self.agent_call(audit, call, |resolved| async move {
             let files = self.agent_files(&resolved).await?;
-            let all = files
-                .list_all(&path)
-                .await
-                .map_err(|error| error.to_string())?;
+            let all = files.list_all(&path).await.map_err(files_say)?;
             let truncated = all.len() > limits.entries;
             let entries = all
                 .into_iter()
@@ -510,7 +528,7 @@ impl Core {
         let path = crate::files::RemotePath::new(path.as_bytes().to_vec());
         self.agent_call(audit, call, |resolved| async move {
             let files = self.agent_files(&resolved).await?;
-            let metadata = files.stat(&path).await.map_err(|error| error.to_string())?;
+            let metadata = files.stat(&path).await.map_err(files_say)?;
             if metadata.kind != crate::files::EntryKind::File {
                 return Err(format!("{shown} is not a regular file"));
             }
@@ -523,10 +541,7 @@ impl Core {
                 ));
             }
             let scratch = Scratch::new();
-            files
-                .download(&path, &scratch.0)
-                .await
-                .map_err(|error| error.to_string())?;
+            files.download(&path, &scratch.0).await.map_err(files_say)?;
             let bytes = std::fs::read(&scratch.0)
                 .map_err(|error| format!("{shown} could not be read here: {error}"))?;
             if bytes.len() as u64 > limits.read_bytes {
@@ -575,10 +590,7 @@ impl Core {
             let scratch = Scratch::new();
             std::fs::write(&scratch.0, &content)
                 .map_err(|error| format!("{shown} could not be prepared here: {error}"))?;
-            let written = files
-                .upload(&scratch.0, &path)
-                .await
-                .map_err(|error| error.to_string())?;
+            let written = files.upload(&scratch.0, &path).await.map_err(files_say)?;
             Ok(Written(written))
         })
         .await
