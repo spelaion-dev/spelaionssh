@@ -32,6 +32,9 @@ pub struct LocalProgram {
     pub program: String,
     /// Each one argument: no shell reads them.
     pub args: Vec<String>,
+    /// Variables set for the program over this process's own (Docker's `DOCKER_HOST` for a
+    /// test's daemon, SSH-98); empty for most.
+    pub env: Vec<(String, String)>,
 }
 
 /// How many reads may wait for the session before the program is held back: the slowest view
@@ -57,6 +60,7 @@ impl LocalPty {
     pub(crate) fn spawn(
         program: &Path,
         args: &[String],
+        env: &[(String, String)],
         size: TerminalSize,
     ) -> Result<Self, String> {
         let pair = native_pty_system()
@@ -64,6 +68,9 @@ impl LocalPty {
             .map_err(|error| format!("no pseudo-terminal: {error}"))?;
         let mut command = portable_pty::CommandBuilder::new(program);
         command.args(args);
+        for (name, value) in env {
+            command.env(name, value);
+        }
         if let Ok(home) = std::env::current_dir() {
             command.cwd(home);
         }

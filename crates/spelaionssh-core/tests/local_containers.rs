@@ -1,0 +1,297 @@
+//! Docker on the person's own machine (SSH-98, CONT-13, ADR-015): this machine's `docker`,
+//! run from a list of arguments, lists and changes containers, and a container's shell and
+//! logs open as local sessions behind a pseudo-terminal (SSH-92).
+//!
+//! The tests point this machine's `docker` at testing/docker's `dockerhost` daemon, over TLS
+//! with the client certificate of `keys/dockertls` (`SPELAION_TEST_DOCKER_TLS`): never at the
+//! machine's own engine, whose containers they must not touch. Without the variable, or
+//! without a `docker` on this machine, they say they were skipped. A machine with no engine at
+//! all is tried everywhere, with a `PATH` that has none.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use spelaionssh_core::containers::{
+    ContainerAction, ContainerEngine, ContainerError, ContainerSession, ContainerState,
+    ContainerTarget, HostContainers, LocalEngines,
+};
+use spelaionssh_core::{
+    Config, Core, InputOrigin, KnownHosts, OutputBatch, SessionId, SessionState, TerminalSize,
+    ViewGone, ViewId, ViewSink,
+};
+use spelaionssh_testing as env;
+
+const LIMIT: Duration = Duration::from_secs(30);
+const SIZE: TerminalSize = TerminalSize { cols: 80, rows: 24 };
+
+#[derive(Default)]
+struct Seen {
+    bytes: Mutex<Vec<u8>>,
+    states: Mutex<Vec<SessionState>>,
+    core: Mutex<Option<(Core, ViewId, SessionId)>>,
+}
+
+struct Sink(Arc<Seen>);
+
+/// A cursor position query, and a terminal's answer to it.
+const CURSOR_QUERY: &[u8] = b"[6n";
+const CURSOR_ANSWER: &[u8] = b"[1;1R";
+
+/// Whether the output so far ends asking where the cursor is.
+fn batch_asks_cursor(bytes: &[u8]) -> bool {
+    bytes.ends_with(CURSOR_QUERY)
+}
+
+impl ViewSink for Sink {
+    fn output(&self, batch: OutputBatch) -> Result<(), ViewGone> {
+        let end = batch.end();
+        self.0.bytes.lock().unwrap().extend(batch.bytes);
+        if let Some((core, view, session)) = self.0.core.lock().unwrap().as_ref() {
+            // As xterm.js does: a terminal answers where its cursor is (ConPTY asks first).
+            if batch_asks_cursor(&self.0.bytes.lock().unwrap()) {
+                core.write(*session, CURSOR_ANSWER.to_vec(), InputOrigin::View(*view));
+            }
+            core.acknowledge(*view, end);
+        }
+        Ok(())
+    }
+    fn screen(&self, drawing: Vec<u8>) -> Result<(), ViewGone> {
+        self.0.bytes.lock().unwrap().extend(drawing);
+        Ok(())
+    }
+    fn state(&self, state: &SessionState) -> Result<(), ViewGone> {
+        self.0.states.lock().unwrap().push(state.clone());
+        Ok(())
+    }
+}
+
+struct View {
+    seen: Arc<Seen>,
+    id: ViewId,
+}
+
+impl View {
+    fn attach(core: &Core, session: SessionId) -> View {
+        let seen = Arc::new(Seen::default());
+        let id = core
+            .attach(session, Arc::new(Sink(seen.clone())))
+            .expect("the session is there");
+        *seen.core.lock().unwrap() = Some((core.clone(), id, session));
+        View { seen, id }
+    }
+
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.seen.bytes.lock().unwrap()).into_owned()
+    }
+
+    async fn until(&self, what: &str, done: impl Fn(&View) -> bool) {
+        let waited = tokio::time::timeout(LIMIT, async {
+            while !done(self) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await;
+        assert!(
+            waited.is_ok(),
+            "timed out waiting for {what}; states {:?}; output {:?}",
+            self.seen.states.lock().unwrap(),
+            self.text()
+        );
+    }
+}
+
+fn core() -> (Core, tempfile::TempDir) {
+    let dir = tempfile::tempdir().expect("a temporary folder");
+    let core = Core::new(
+        Config::load(dir.path(), &[]),
+        KnownHosts {
+            team_files: Vec::new(),
+            user_file: None,
+            app_file: dir.path().join("known_hosts"),
+        },
+    );
+    (core, dir)
+}
+
+/// This machine's `docker`, pointed at the test daemon only; `None` (skipped) without it.
+fn test_daemon() -> Option<LocalEngines> {
+    let address = env::address(env::DOCKER_TLS)?;
+    let keys = env::keys()?;
+    if spelaionssh_core::tools::find_program("docker").is_err() {
+        assert!(
+            std::env::var_os("SPELAION_TEST_REQUIRE").is_none(),
+            "SPELAION_TEST_REQUIRE is set, but this machine has no `docker` to run"
+        );
+        println!("skipped: this machine has no `docker`");
+        return None;
+    }
+    Some(LocalEngines {
+        path: None,
+        env: vec![
+            ("DOCKER_HOST".into(), format!("tcp://{address}")),
+            ("DOCKER_TLS_VERIFY".into(), "1".into()),
+            (
+                "DOCKER_CERT_PATH".into(),
+                keys.join("dockertls").display().to_string(),
+            ),
+        ],
+    })
+}
+
+fn target(name: &str, session: ContainerSession) -> ContainerTarget {
+    ContainerTarget {
+        engine: ContainerEngine::Docker,
+        name: name.into(),
+        session,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn this_machine_s_docker_lists_the_test_daemon_s_containers() {
+    let Some(engines) = test_daemon() else {
+        return;
+    };
+    let (core, _dir) = core();
+    let listed = core.local_containers(&engines).await.expect("a listing");
+    let HostContainers::Listed { engine, containers } = listed else {
+        panic!("not listed: {listed:?}");
+    };
+    assert_eq!(engine, ContainerEngine::Docker);
+    let app = containers
+        .iter()
+        .find(|container| container.name == "app")
+        .unwrap_or_else(|| panic!("no app in {containers:?}"));
+    assert_eq!(app.state, ContainerState::Running);
+    assert_eq!(app.labels.get("tier").map(String::as_str), Some("web"));
+    assert!(
+        containers
+            .iter()
+            .any(|container| container.name == "talker")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_action_runs_on_this_machine_s_engine_and_a_hostile_name_runs_nothing() {
+    let Some(engines) = test_daemon() else {
+        return;
+    };
+    let (core, _dir) = core();
+    // "idle" only sleeps a second: restarting it disturbs no other test.
+    core.local_container_action(
+        &engines,
+        ContainerEngine::Docker,
+        "idle",
+        ContainerAction::Restart,
+    )
+    .await
+    .expect("idle restarted");
+    let missing = core
+        .local_container_action(
+            &engines,
+            ContainerEngine::Docker,
+            "spelaion-no-such-container",
+            ContainerAction::Start,
+        )
+        .await;
+    assert!(
+        matches!(&missing, Err(ContainerError::Failed { engine: ContainerEngine::Docker, message }) if !message.is_empty()),
+        "{missing:?}"
+    );
+    for hostile in ["--privileged", "app;id", "$(id)", "a b"] {
+        let refused = core
+            .local_container_action(
+                &engines,
+                ContainerEngine::Docker,
+                hostile,
+                ContainerAction::Stop,
+            )
+            .await;
+        assert!(
+            matches!(refused, Err(ContainerError::InvalidName { .. })),
+            "{hostile}: {refused:?}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_local_container_s_shell_opens_behind_a_pseudo_terminal_and_answers() {
+    let Some(engines) = test_daemon() else {
+        return;
+    };
+    let (core, _dir) = core();
+    let session = core
+        .open_local_container(&engines, target("app", ContainerSession::Shell), SIZE)
+        .expect("the shell opens");
+    let view = View::attach(&core, session);
+    view.until("the container's prompt", |view| {
+        let text = view.text();
+        text.contains("# ") || text.contains("$ ")
+    })
+    .await;
+    // `docker exec -it` loses what is typed in its first moments, its prompt already shown
+    // (its output is attached before its input): Enter again, as a person would, until the
+    // shell answers with a second prompt; then the command.
+    let prompts = |view: &View| {
+        let text = view.text();
+        text.matches("# ").count() + text.matches("$ ").count()
+    };
+    let answered = tokio::time::timeout(LIMIT, async {
+        while prompts(&view) < 2 {
+            core.write(session, b"\r".to_vec(), InputOrigin::View(view.id));
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    })
+    .await;
+    assert!(
+        answered.is_ok(),
+        "the shell never answered: {:?}",
+        view.text()
+    );
+    core.write(
+        session,
+        b"echo in-container-$((6*7))\r".to_vec(),
+        InputOrigin::View(view.id),
+    );
+    view.until("the container's answer", |view| {
+        view.text().contains("in-container-42")
+    })
+    .await;
+    core.close(session);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_local_container_s_logs_follow_it() {
+    let Some(engines) = test_daemon() else {
+        return;
+    };
+    let (core, _dir) = core();
+    let session = core
+        .open_local_container(&engines, target("talker", ContainerSession::Logs), SIZE)
+        .expect("the logs open");
+    let view = View::attach(&core, session);
+    view.until("two of talker's lines", |view| {
+        view.text().matches("line-").count() >= 2
+    })
+    .await;
+    core.close(session);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_with_no_engine_shows_nothing_and_opens_nothing() {
+    let (core, dir) = core();
+    // A PATH with nothing on it: neither engine is found, and none is run.
+    let engines = LocalEngines {
+        path: Some(dir.path().join("empty").into_os_string()),
+        env: Vec::new(),
+    };
+    assert_eq!(
+        core.local_containers(&engines).await.expect("an answer"),
+        HostContainers::NoEngine
+    );
+    let opened = core.open_local_container(&engines, target("app", ContainerSession::Shell), SIZE);
+    assert!(
+        matches!(&opened, Err(ContainerError::Unavailable(message)) if message.contains("docker is not on this machine")),
+        "{opened:?}"
+    );
+    assert!(core.sessions().is_empty());
+}

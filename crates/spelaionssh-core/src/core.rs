@@ -502,6 +502,7 @@ impl Core {
             session,
             program: path,
             args: program.args,
+            env: program.env,
             routes: self.shared.routes.clone(),
             size,
             recent_output_bytes: RECENT_OUTPUT_DEFAULT_BYTES,

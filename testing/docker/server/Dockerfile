@@ -6,8 +6,9 @@ FROM alpine:3.22
 # vim and htop: the full-screen programs the core's copy of the screen is tested with.
 # openssh-client-default: scp, whose server end the SCP fallback speaks to (SSH-57).
 # xauth and xset: X11 forwarding (SSH-72), sshd's cookie for each session and a client to try it.
+# openssl: the `keys` service's TLS certificates for dockerhost's daemon (SSH-98).
 RUN apk add --no-cache openssh-server openssh-keygen openssh-sftp-server busybox-extras socat \
-    vim htop sudo openssh-client-default xauth xset fish tcsh \
+    vim htop sudo openssh-client-default xauth xset fish tcsh openssl \
  && adduser -D -s /bin/sh spelaion \
  # The target's password; the bastions refuse passwords. Also the Telnet login.
  && echo 'spelaion:spelaion-test' | chpasswd \
