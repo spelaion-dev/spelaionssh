@@ -354,6 +354,48 @@ impl Core {
         crate::keys::keys(&config, prompts)
     }
 
+    /// Opens the files of `key`'s server (ADR-010, SSH-51): an SFTP channel on its route's
+    /// connection, the one its sessions use, so nothing logs in again when one is open. A
+    /// server with no connection yet is connected to as a session would be, its secrets read
+    /// and its questions asked through `interaction`. Every SFTP channel is a session the server
+    /// counts (ADR-021).
+    pub async fn open_files(
+        &self,
+        key: &ConnectionKey,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<crate::files::Files, crate::files::FilesError> {
+        use crate::files::FilesError;
+        let connection = self
+            .shared
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .resolve(key)
+            .map_err(|error| FilesError::Unavailable(error.to_string()))?;
+        let (owned, keychain, programs) = (
+            connection.clone(),
+            self.shared.keychain.clone(),
+            self.shared.programs.clone(),
+        );
+        let read = tokio::task::spawn_blocking(move || {
+            read_secrets_with(
+                &owned,
+                keychain.as_ref(),
+                &|name| std::env::var(name).ok(),
+                programs.as_ref(),
+            )
+        })
+        .await
+        .map_err(|_| FilesError::Unavailable("reading the route's passwords stopped".into()))?
+        .map_err(|error| FilesError::Unavailable(error.to_string()))?;
+        let crate::route::Plan::Connection { route } =
+            crate::route::plan(&connection, read.secrets)
+        else {
+            return Err(FilesError::NotSsh);
+        };
+        crate::files::Files::open(self.shared.routes.clone(), connection, route, interaction).await
+    }
+
     /// Ends the session, whatever its state, and removes it. Its views are detached.
     pub fn close(&self, session: SessionId) {
         self.shared.send(session, Command::Close);
