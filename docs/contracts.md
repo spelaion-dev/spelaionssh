@@ -88,6 +88,13 @@ Rules:
   team_known_hosts` holds each trusted folder's file as text, every entry not trusted left
   out (ADR-014, SSH-86). The core hands it to the transport as it is, and nothing reads a
   team's file from disk after the configuration did.
+- **The session log is the person's** (TERM-8, SSH-50): `ResolvedConnection::log` is
+  `Some` when the server's or a folder's `[session] log` says `true`, or says nothing and the
+  settings' `every_session` is on (`Config::with_session_log`). Its directory and file name
+  pattern are always the settings'; `SessionLog::file` makes the server's name and host safe,
+  so the file is always directly in that directory. The core writes the server's output
+  there, never what is typed; a file it cannot write is `CoreEvent::SessionLogFailed`, and
+  the session goes on.
 - **Shared files keep SpelaionDB's format.** The configuration never writes a field of its
   own to a network profile, `user.toml`, `known_hosts` or the environment types, and keeps
   what it does not read when it edits one.

@@ -339,6 +339,19 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   anything (`tests/sessions.rs`, `Relay`), with keep-alives of 1 s × 2: about 3 s to `Lost`,
   portable to every runner, where stopping the container's network needs Docker on the host.
 
+## The session log (`src/session_log.rs`, SSH-50)
+- Each life of a session with `ResolvedConnection::log` starts a `LogFile`: its file's name
+  holds the local date and time (`jiff`) of the life's start, and a thread of its own
+  creates it on the first output and appends to it, flushing when output pauses. The actor
+  never waits on the disk. A failure is told once as `CoreEvent::SessionLogFailed`; the
+  session goes on. The life's end drops it (flushed); a reconnect starts a new file.
+- Only `emit` writes to it: the server's output, raw bytes or the text form (`vte`, the
+  parser vt100 uses: printed characters, tabs and line breaks, a backspace taking back a
+  character, no control sequence, a sequence cut between reads still whole). Input never
+  goes there, nor the core's own output (`emit_utf8`'s reset before a reconnect).
+- Tested against the target: a hidden `read -s` prompt answered, the output in the file and
+  the answer nowhere in it; a server named `../x` writes `.._x.log` inside the log folder.
+
 ## How the actor works
 - One task per session; `Core` methods only send it a command on an unbounded channel, so
   none of them waits. Commands go first (`biased`): a flood does not delay input, a resize

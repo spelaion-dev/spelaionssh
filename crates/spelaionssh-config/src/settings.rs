@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use toml_edit::DocumentMut;
 
 use crate::atomic;
+use crate::log::SessionLogSettings;
 use crate::problem::{FileProblem, ProblemKind};
 use crate::save::merge_tables;
 
@@ -88,6 +89,9 @@ pub struct Settings {
     /// The app's signed updates (SSH-76).
     #[serde(default)]
     pub updates: UpdateSettings,
+    /// Writing sessions' output to files (TERM-8, SSH-50).
+    #[serde(default)]
+    pub session_log: SessionLogSettings,
 }
 
 impl Default for Settings {
@@ -103,6 +107,7 @@ impl Default for Settings {
             connection: ConnectionDefaults::default(),
             tree: TreeSettings::default(),
             updates: UpdateSettings::default(),
+            session_log: SessionLogSettings::default(),
         }
     }
 }
@@ -501,6 +506,12 @@ impl Settings {
                     self.connection.lock_unused_keys_after
                 ),
             );
+        }
+        if let Some(problem) = self.session_log.directory_problem() {
+            push("session_log.directory", problem);
+        }
+        if let Some(problem) = self.session_log.file_name_problem() {
+            push("session_log.file_name", problem);
         }
         invalid
     }

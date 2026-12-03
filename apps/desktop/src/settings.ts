@@ -10,7 +10,16 @@ export const SETTINGS_CATEGORIES = ["appearance", "terminal", "scrolling", "mous
 export type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number];
 
 /** The settings' fields a person types (the rest are chosen from a list or ticked). */
-export type TypedField = "fontFamily" | "fontSize" | "scrollback" | "termType" | "windowTitle" | "keepaliveInterval" | "lockUnusedKeysAfter";
+export type TypedField =
+  | "fontFamily"
+  | "fontSize"
+  | "scrollback"
+  | "termType"
+  | "windowTitle"
+  | "keepaliveInterval"
+  | "lockUnusedKeysAfter"
+  | "logDirectory"
+  | "logFileName";
 
 /** The control of a setting the configuration refused, by its place in the file. */
 export function fieldOf(place: string): keyof Settings | null {
@@ -35,6 +44,10 @@ export function fieldOf(place: string): keyof Settings | null {
       return "keepaliveInterval";
     case "connection.lock_unused_keys_after":
       return "lockUnusedKeysAfter";
+    case "session_log.directory":
+      return "logDirectory";
+    case "session_log.file_name":
+      return "logFileName";
     default:
       return null;
   }

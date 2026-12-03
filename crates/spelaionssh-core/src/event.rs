@@ -28,6 +28,9 @@ pub enum CoreEvent {
     /// A password the person asked to remember was not saved in the system keychain
     /// (`message` says why, never the password). The session goes on.
     SecretNotSaved { session: SessionId, message: String },
+    /// The session's log could not be written (`message` names the file and why). The session
+    /// goes on; nothing more of this life is written.
+    SessionLogFailed { session: SessionId, message: String },
     /// The session's channel is on connection `number` of its route: 1 for the first, 2 for
     /// a second one opened after asking the person (ADR-021).
     SessionOnConnection { session: SessionId, number: u32 },

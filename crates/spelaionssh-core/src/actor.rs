@@ -32,6 +32,7 @@ use crate::session::{
     ConnectStage, DisconnectReason, Failure, FailureKind, SessionId, SessionState, StoredKey,
     TerminalSize, ViewId,
 };
+use crate::session_log::LogFile;
 use crate::telnet::Negotiation;
 use crate::view::{BATCH_MAX_BYTES, InputOrigin, ViewSink};
 use crate::views::Views;
@@ -111,6 +112,14 @@ pub(crate) fn first_state(connection: &ResolvedConnection) -> SessionState {
     SessionState::Connecting { stage }
 }
 
+/// The host of the connection's server, as its log file's name holds it.
+fn host_of(connection: &ResolvedConnection) -> &str {
+    match &connection.endpoint {
+        ResolvedEndpoint::Ssh { server } => &server.host,
+        ResolvedEndpoint::Telnet { host, .. } => host,
+    }
+}
+
 /// The hops the transport connects to: every jump server, and for SSH the server too.
 fn hops(connection: &ResolvedConnection) -> usize {
     let jumps = connection.route.hops.len();
@@ -145,6 +154,7 @@ pub(crate) async fn run(start: Start) {
         views: Views::default(),
         size,
         charset: Charset::Utf8,
+        log: None,
     };
     let mut connection = connection;
     let mut interaction = interaction;
@@ -154,6 +164,9 @@ pub(crate) async fn run(start: Start) {
         .live(&connection, keychain.clone(), programs.clone(), interaction)
         .await
     {
+        // The life's log ends with it: what was written is flushed, and the next life, if the
+        // person starts one, writes a file of its own.
+        actor.log = None;
         actor.set_state(stopped);
         let Some(again) = actor.wait_for_the_person().await else {
             break;
@@ -182,6 +195,9 @@ struct Actor {
     /// The server's character encoding (`terminal.encoding`): what it sends is decoded to
     /// UTF-8 before the screen copy and the views, and what is typed is encoded for it.
     charset: Charset,
+    /// This life's session log (TERM-8), when its connection's log is on: the server's output
+    /// only, never what is typed.
+    log: Option<LogFile>,
 }
 
 impl Actor {
@@ -195,6 +211,15 @@ impl Actor {
         programs: Arc<dyn Programs>,
         interaction: Arc<dyn Interaction>,
     ) -> Option<SessionState> {
+        self.log = connection.log.as_ref().map(|log| {
+            let core = self.core.clone();
+            let session = self.session;
+            LogFile::start(log, &connection.name, host_of(connection), move |message| {
+                if let Some(core) = core.upgrade() {
+                    core.changed(CoreEvent::SessionLogFailed { session, message });
+                }
+            })
+        });
         self.charset = match Charset::for_label(&connection.terminal.encoding) {
             Ok(charset) => charset,
             Err(unknown) => {
@@ -703,6 +728,9 @@ impl Actor {
     /// copy of the screen, and sent to every view.
     fn emit(&mut self, bytes: &[u8]) {
         let decoded = self.charset.decode(bytes);
+        if let Some(log) = &mut self.log {
+            log.output(bytes, &decoded);
+        }
         self.emit_utf8(&decoded);
     }
 
@@ -739,6 +767,7 @@ impl Actor {
 
     /// Closed: the views are told and detached, and the session is removed.
     fn finish(&mut self) {
+        self.log = None;
         self.set_state(SessionState::Closed);
         let views = self.views.detach_all();
         if let Some(core) = self.core.upgrade() {

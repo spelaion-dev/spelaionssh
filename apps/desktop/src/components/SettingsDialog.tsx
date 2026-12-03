@@ -347,6 +347,44 @@ export function SettingsDialog({
               error={errorFor("keepaliveInterval")}
               onCommit={(value) => change("keepaliveInterval", value)}
             />
+            <h3 className="settings-subheading">{t("settings.sessionLog")}</h3>
+            <Check
+              id={`${id}-log-every-session`}
+              label={t("settings.logEverySession")}
+              help={t("settings.logEverySessionHelp")}
+              checked={settings.logEverySession}
+              onChange={(value) => change("logEverySession", value)}
+            />
+            <TypedText
+              id={`${id}-log-directory`}
+              label={t("settings.logDirectory")}
+              help={t("settings.logDirectoryHelp", { folder: limits?.defaultLogDirectory ?? "" })}
+              value={settings.logDirectory}
+              list={[]}
+              code
+              error={errorFor("logDirectory")}
+              onCommit={(text) => change("logDirectory", text)}
+            />
+            <TypedText
+              id={`${id}-log-file-name`}
+              label={t("settings.logFileName")}
+              help={t("settings.logFileNameHelp", { placeholders: (limits?.logFilePlaceholders ?? []).join(" ") })}
+              value={settings.logFileName}
+              list={[]}
+              code
+              error={errorFor("logFileName")}
+              onCommit={(text) => change("logFileName", text)}
+            />
+            <Choice
+              id={`${id}-log-format`}
+              label={t("settings.logFormat")}
+              value={settings.logFormat}
+              options={[
+                ["text", t("settings.logFormatText")],
+                ["raw", t("settings.logFormatRaw")],
+              ]}
+              onChange={(value) => change("logFormat", value)}
+            />
           </>
         );
       case "keys":

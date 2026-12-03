@@ -47,6 +47,7 @@ mod config;
 mod folder;
 mod import_openssh;
 mod inherit;
+mod log;
 mod model;
 mod naming;
 mod open_folders;
@@ -79,6 +80,10 @@ pub use import_openssh::{
     save_openssh_import,
 };
 pub use inherit::{Field, InheritedServer};
+pub use log::{
+    DEFAULT_LOG_DIR, LOG_FILE_PLACEHOLDERS, LogFormat, MAX_LOG_FILE_NAME, SessionLog,
+    SessionLogSettings,
+};
 pub use model::{
     FOLDER_FILE, FOLDER_SCHEMA_URL, FilesProtocol, FilesSection, FolderFile, KnockStep,
     PasswordRef, Protocol, SCHEMA_VERSION, SERVER_SCHEMA_URL, ServerFile, SessionSection,
@@ -464,6 +469,10 @@ pub struct ResolvedConnection {
     /// (ADR-014): a team server's own folder's, a personal server's every open folder's; only
     /// trusted folders, and only the entries the person trusted.
     pub team_known_hosts: Vec<TeamKnownHosts>,
+    /// Where the session's output is written, when its log is on (TERM-8): the server's or a
+    /// folder's `[session] log`, else the settings' `every_session`. The directory and the
+    /// file's name are always the person's settings.
+    pub log: Option<SessionLog>,
 }
 
 /// A team folder's `known_hosts` as the person trusted it (ADR-014): read once, when the
@@ -606,6 +615,7 @@ mod tests {
             legacy_algorithms: false,
             agent_access: AgentAccess::default(),
             team_known_hosts: Vec::new(),
+            log: None,
         };
         assert!(connection(Some(environment(true))).guarded());
         // A red badge alone asks nothing: the tone is only a color.

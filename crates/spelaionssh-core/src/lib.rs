@@ -38,6 +38,7 @@ mod routes;
 mod screen;
 pub mod secrets;
 pub mod session;
+mod session_log;
 mod telnet;
 pub mod transfer;
 pub mod transfers;

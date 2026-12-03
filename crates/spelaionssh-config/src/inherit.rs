@@ -55,6 +55,7 @@ pub enum Field {
     FilesProtocol,
     FilesPort,
     FilesNameEncoding,
+    SessionLog,
 }
 
 impl Field {
@@ -92,6 +93,7 @@ impl Field {
             "session.command" => Field::SessionCommand,
             "session.agent_forwarding" => Field::SessionAgentForwarding,
             "session.x11" => Field::SessionX11,
+            "session.log" => Field::SessionLog,
             _ => return None,
         };
         Some(field)
@@ -126,6 +128,7 @@ impl Field {
             | Field::FilesProtocol
             | Field::FilesPort
             | Field::FilesNameEncoding => true,
+            Field::SessionLog => true,
         }
     }
 
@@ -146,6 +149,7 @@ impl Field {
             | Field::FilesProtocol
             | Field::FilesPort
             | Field::FilesNameEncoding => true,
+            Field::SessionLog => true,
             Field::Name
             | Field::Description
             | Field::Tags
@@ -196,6 +200,7 @@ impl Field {
             | Field::FilesProtocol
             | Field::FilesPort
             | Field::FilesNameEncoding => false,
+            Field::SessionLog => false,
         }
     }
 }
@@ -231,6 +236,7 @@ impl fmt::Display for Field {
             Field::FilesProtocol => "files.protocol",
             Field::FilesPort => "files.port",
             Field::FilesNameEncoding => "files.name_encoding",
+            Field::SessionLog => "session.log",
         };
         f.write_str(name)
     }
@@ -517,6 +523,10 @@ pub(crate) fn inherit(
             if let Some(x11) = session.x11 {
                 target.x11 = Some(x11);
                 set(Field::SessionX11);
+            }
+            if let Some(log) = session.log {
+                target.log = Some(log);
+                set(Field::SessionLog);
             }
         }
     }

@@ -160,6 +160,13 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   that `Field::named` reads as a field whose `weakens_connection()` is true, turned on
   (`after` is `true` and `before` was not). The review's mark and `check`'s warning come from
   `Field`, never from a list of names.
+- `log.rs` (SSH-50): `[session_log]` of the settings (`SessionLogSettings`, checked by
+  `Settings::invalid`: an absolute folder or none, a name pattern with no folder and only its
+  placeholders) and `SessionLog`, what `resolve` gives when a connection's log is on.
+  `SessionLog::file` makes the server's name and host safe (separators, the characters Windows
+  refuses, control characters, device names, `.` and `..`) so the file is always directly in
+  the folder; its unit tests try to get out. `[session] log` is `Field::SessionLog`,
+  inherited and SSH only like the rest of `[session]`.
 - `check.rs`: `check_team_folder(root)` for `spelaionssh check` (SSH-87). It walks the team
   folder with the same readers as `Config` (`find_servers`, `find_profiles`, `load_types`,
   `inherit`), never `Config::load`, which reads the personal folder. Each server is checked by

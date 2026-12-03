@@ -121,7 +121,8 @@ async fn settled(events: &mut Subscription<CoreEvent>, session: SessionId) -> Se
                 | CoreEvent::LegacyAlgorithms { .. }
                 | CoreEvent::SessionNotices { .. }
                 | CoreEvent::GroupChanged { .. }
-                | CoreEvent::SecretNotSaved { .. } => {}
+                | CoreEvent::SecretNotSaved { .. }
+                | CoreEvent::SessionLogFailed { .. } => {}
             }
         }
     })

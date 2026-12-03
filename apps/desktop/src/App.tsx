@@ -92,6 +92,15 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       next.delete(session);
       return next;
     });
+  // A session log that could not be written, per session, until the person dismisses it
+  // (SSH-50): the session goes on, and nothing more of it is written.
+  const [logFailed, setLogFailed] = useState<ReadonlyMap<number, string>>(new Map());
+  const dismissLogFailed = (session: number) =>
+    setLogFailed((current) => {
+      const next = new Map(current);
+      next.delete(session);
+      return next;
+    });
   const nextTab = useRef(1);
   const newTabId = () => nextTab.current++;
   /** The Settings dialog, open on a category, or closed (`null`). */
@@ -205,8 +214,13 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         setNotSaved((current) => new Map(current).set(payload.session, payload.message));
         return;
       }
+      if (payload.event === "sessionLogFailed") {
+        setLogFailed((current) => new Map(current).set(payload.session, payload.message));
+        return;
+      }
       if (payload.event === "removed") {
         dismissNotSaved(payload.session);
+        dismissLogFailed(payload.session);
         setLegacy((current) => {
           if (!current.has(payload.session)) return current;
           const next = new Map(current);
@@ -517,6 +531,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                     notices={notices}
                     notSaved={notSaved}
                     onDismissNotSaved={dismissNotSaved}
+                    logFailed={logFailed}
+                    onDismissLogFailed={dismissLogFailed}
                     settings={settings}
                     onTitle={(session, text) => setTabs((current) => withRemoteTitle(current, session, text))}
                     onSaveQuick={(target) => setSavingQuick({ tab: paneId, target })}
@@ -733,6 +749,8 @@ function TabContent({
   notices,
   notSaved,
   onDismissNotSaved,
+  logFailed,
+  onDismissLogFailed,
   settings,
   onTitle,
   onSaveQuick,
@@ -749,6 +767,9 @@ function TabContent({
   /** Why the keychain did not keep the password a session's person asked to remember. */
   notSaved: ReadonlyMap<number, string>;
   onDismissNotSaved: (session: number) => void;
+  /** Why a session's log could not be written (SSH-50). */
+  logFailed: ReadonlyMap<number, string>;
+  onDismissLogFailed: (session: number) => void;
   settings: Settings | null;
   /** The program of session `session` set its terminal's title. */
   onTitle: (session: number, title: string) => void;
@@ -776,6 +797,7 @@ function TabContent({
       const weak = legacy.get(session.session) ?? [];
       const unsaved = notSaved.get(session.session) ?? null;
       const said = (notices.get(session.session) ?? []).map(noticeText);
+      const unlogged = logFailed.get(session.session) ?? null;
       return (
         <>
           {tab.quick && (
@@ -810,6 +832,21 @@ function TabContent({
                 aria-label={t("session.dismiss")}
                 title={t("session.dismiss")}
                 onClick={() => onDismissNotSaved(session.session)}
+              >
+                <Icon name="close" />
+              </button>
+            </div>
+          )}
+          {unlogged !== null && (
+            <div className="session-banner session-notice" role="status">
+              <Icon name="error" />
+              <span>{t("session.logFailed", { detail: unlogged })}</span>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label={t("session.dismiss")}
+                title={t("session.dismiss")}
+                onClick={() => onDismissLogFailed(session.session)}
               >
                 <Icon name="close" />
               </button>
