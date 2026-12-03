@@ -1,8 +1,10 @@
 //! A host's containers (SSH-93, ADR-015, ADR-022) against testing/docker's `dockerhost`: a
 //! real Docker daemon of its own (Docker in Docker) with the containers `app` (running) and
-//! `idle` (created), an account the engine refuses, one with no engine, and one whose `podman`
-//! is a stand-in that answers with Podman's JSON and records every call's arguments in
-//! `/tmp/podman-calls`. Without `SPELAION_TEST_SSH_DOCKER` the tests say they were skipped.
+//! `idle` (created), an account the engine refuses, one with no engine, one whose `podman` is a
+//! stand-in that answers with Podman's JSON and records every call's arguments in
+//! `/tmp/podman-calls`, and one with the real Podman, rootless, and no `docker`, whose
+//! containers are `web` (running) and `batch` (created) (SSH-177). Without
+//! `SPELAION_TEST_SSH_DOCKER` the tests say they were skipped.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -44,6 +46,7 @@ fn fixture() -> Option<Fixture> {
         ("denied", "spelaion-denied"),
         ("noengine", "spelaion-noengine"),
         ("podman", "spelaion-podman"),
+        ("rootless", "spelaion-rootless"),
     ] {
         std::fs::write(
             root.join("servers").join(format!("{id}.toml")),
@@ -95,7 +98,12 @@ async fn listed(core: &Core, id: &str) -> HostContainers {
 
 /// The state of container `name` on the Docker host.
 async fn state_of(core: &Core, name: &str) -> ContainerState {
-    match listed(core, "docker").await {
+    state_on(core, "docker", name).await
+}
+
+/// The state of container `name`, as account `id`'s engine lists it.
+async fn state_on(core: &Core, id: &str, name: &str) -> ContainerState {
+    match listed(core, id).await {
         HostContainers::Listed { containers, .. } => containers
             .into_iter()
             .find(|container| container.name == name)
@@ -299,6 +307,7 @@ async fn a_name_that_tries_to_inject_a_command_is_refused_before_anything_is_sen
         for (id, engine) in [
             ("docker", ContainerEngine::Docker),
             ("podman", ContainerEngine::Podman),
+            ("rootless", ContainerEngine::Podman),
         ] {
             for action in [
                 ContainerAction::Start,
@@ -329,4 +338,92 @@ async fn a_name_that_tries_to_inject_a_command_is_refused_before_anything_is_sen
         let path = format!("/tmp/pwned-{payload}");
         assert!(!exists(core, "docker", &path).await, "{path} exists");
     }
+}
+
+/// `action` on the rootless Podman's container `web`.
+async fn rootless_web(core: &Core, action: ContainerAction) -> Result<(), ContainerError> {
+    core.container_action(
+        &key("rootless"),
+        ContainerEngine::Podman,
+        "web",
+        action,
+        Arc::new(NonInteractive),
+    )
+    .await
+}
+
+/// SSH-177: the real Podman, rootless, on an account with no `docker`: it lists its containers
+/// from its own JSON, starts, stops and restarts one, and its own error for a container that is
+/// not there is passed on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_real_rootless_podman_lists_starts_stops_and_restarts_its_containers() {
+    let Some(fixture) = fixture() else { return };
+    let core = &fixture.core;
+    let HostContainers::Listed { engine, containers } = listed(core, "rootless").await else {
+        panic!("rootless Podman did not list");
+    };
+    assert_eq!(engine, ContainerEngine::Podman, "the account has no docker");
+    let web = containers
+        .iter()
+        .find(|container| container.name == "web")
+        .expect("web");
+    assert!(web.image.ends_with("spelaion/app:test"), "{}", web.image);
+    assert_eq!(web.labels.get("tier").map(String::as_str), Some("web"));
+    assert_eq!(web.labels.get("team").map(String::as_str), Some("ops"));
+    assert!(web.id.len() >= 12, "{}", web.id);
+    let batch = containers
+        .iter()
+        .find(|container| container.name == "batch")
+        .expect("batch");
+    assert!(
+        matches!(
+            batch.state,
+            ContainerState::Created | ContainerState::Exited
+        ),
+        "{:?}",
+        batch.state
+    );
+
+    rootless_web(core, ContainerAction::Start)
+        .await
+        .expect("started");
+    assert_eq!(
+        state_on(core, "rootless", "web").await,
+        ContainerState::Running
+    );
+    rootless_web(core, ContainerAction::Stop)
+        .await
+        .expect("stopped");
+    assert_eq!(
+        state_on(core, "rootless", "web").await,
+        ContainerState::Exited
+    );
+    rootless_web(core, ContainerAction::Start)
+        .await
+        .expect("started again");
+    assert_eq!(
+        state_on(core, "rootless", "web").await,
+        ContainerState::Running
+    );
+    rootless_web(core, ContainerAction::Restart)
+        .await
+        .expect("restarted");
+    assert_eq!(
+        state_on(core, "rootless", "web").await,
+        ContainerState::Running
+    );
+
+    let refused = core
+        .container_action(
+            &key("rootless"),
+            engine,
+            "gone",
+            ContainerAction::Stop,
+            Arc::new(NonInteractive),
+        )
+        .await;
+    assert!(
+        matches!(&refused, Err(ContainerError::Failed { message, .. }) if message.contains("no container")),
+        "{refused:?}"
+    );
 }

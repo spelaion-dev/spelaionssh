@@ -13,7 +13,7 @@
 #   host ──24281──► proxy (HTTP CONNECT) ──► the same
 #   host ──24282, 24283──► the same two proxies without authentication
 #   host ──24284──► SOCKS4/SOCKS4a (OpenSSH's dynamic forward, through target)
-#   host ──24250──► dockerhost       (a host of containers: Docker in Docker, a stand-in Podman)
+#   host ──24250──► dockerhost       (a host of containers: Docker in Docker, Podman real and stand-in)
 #
 # Each hop only sees the next one: "bastion2" does not resolve from the host, and "target"
 # does not resolve from bastion1. The bastions give no shell, only `direct-tcpip`.
@@ -132,8 +132,9 @@ services:
 
   # A host of containers (SSH-93, ADR-015): its own Docker daemon (privileged: Docker in
   # Docker, so the machine's Docker is never reached) with the containers "app" (running) and
-  # "idle" (created), and accounts for the real engine, its "permission denied", no engine and
-  # a stand-in Podman (dockerhost/Dockerfile). Also behind bastion2 as "dockerhost".
+  # "idle" (created), and accounts for the real engine, its "permission denied", no engine,
+  # a stand-in Podman and the real Podman, rootless, with "web" (running) and "batch" (created)
+  # (dockerhost/Dockerfile). Also behind bastion2 as "dockerhost".
   dockerhost:
     build: ./dockerhost
     privileged: true

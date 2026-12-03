@@ -388,9 +388,10 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   is the files' `connection_and_route` without the files' own port).
 - Tested against testing/docker's `dockerhost` (`tests/containers.rs`): a real Docker daemon
   (Docker in Docker) for the listing and every action; an account Docker refuses; one with no
-  engine; and a stand-in Podman that answers with Podman's JSON and records its arguments, so
-  the test sees exactly what reached it and that a hostile name never did. A real Podman host
-  is SSH-177's.
+  engine; a stand-in Podman that answers with Podman's JSON and records its arguments, so
+  the test sees exactly what reached it and that a hostile name never did; and the real
+  Podman, rootless, on an account with no `docker` (SSH-177): listing, every action, its own
+  error for a missing container, and hostile names refused.
 
 ## How the actor works
 - Typing at a BusyBox prompt (SSH-184, `src/settle.rs`): BusyBox's `ash` asks the terminal
