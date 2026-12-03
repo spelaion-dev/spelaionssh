@@ -1,0 +1,40 @@
+[package]
+name = "spelaion-transport"
+description = "Spelaion transport: a chain of hops to a target, as an SSH connection or a byte stream"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+data-encoding = "2"
+ring = "0.17"
+# ring instead of aws-lc-rs (the default), which needs CMake and NASM on Windows. `des` for
+# 3des-cbc, which a server's `legacy_algorithms` switch may offer (ADR-019).
+russh = { version = "0.65", default-features = false, features = ["ring", "flate2", "rsa", "des"] }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "process", "io-util", "time", "sync", "rt", "macros"] }
+
+# A hop's command and everything it starts end with the route (SSH-30): on Unix the command
+# leads its own process group, which is killed whole; on Windows it runs in a job object that
+# kills every process in it when closed.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
+
+[target.'cfg(windows)'.dependencies]
+win32job = "2"
+
+[dev-dependencies]
+futures-util = "0.3"
+# Only to check that `Secret` cannot be serialized.
+serde.workspace = true
+# The addresses of testing/docker, or a loud skip. It depends on nothing, so this crate still
+# depends on nothing else of SpelaionSSH.
+spelaionssh-testing.workspace = true
+# test-util: the timing tests of src/route.rs run on tokio's paused clock, not the wall clock.
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "test-util"] }
+
+[lints]
+workspace = true

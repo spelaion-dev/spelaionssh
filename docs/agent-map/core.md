@@ -1,0 +1,289 @@
+# Core
+
+`crates/spelaionssh-core`: everything that happens with a connection (ADR-001, ADR-004,
+ADR-009, ADR-010). It does not depend on Tauri; the desktop app and the MCP server drive it.
+
+## State
+The session manager is there (SSH-17): `Core` (`src/core.rs`), a directory of sessions behind
+a lock never held across an `.await`; each session an actor (`src/actor.rs`) with an SSH
+shell and a PTY on its server's shared connection (`src/routes.rs`, SSH-147), or a Telnet
+stream (SSH-25: `src/telnet.rs` the negotiation, pure and tested byte by byte,
+`src/charset.rs` the device's encoding); its recent output (`src/output.rs`), its copy of the
+screen (`src/screen.rs`, SSH-143) and its attached views (`src/views.rs`). Around it the
+contract: `session` (identity and lifecycle),
+`view` (output and backpressure), `event`, `route` (a resolved connection as the
+transport takes it) and `prompt` (SSH-22: the questions a session asks, as data a window shows,
+and the check of each answer against its question; `tests/prompts.rs` tries to get around it
+against the containers). Reconnecting on request is there (SSH-37: `Core::reconnect`, the
+actor's loop of lives in `actor::run`). Input groups arrive with
+SSH-42, the file client with SSH-51 and the transfer queue with SSH-52, forwards with
+SSH-67.
+
+Not there yet, and refused or skipped rather than half done: a password read from the
+keychain, 1Password or a command (the session fails saying so; the configuration does not
+resolve such a server yet anyway); a session's `env`, agent forwarding and X11 (the transport
+has no request for them yet: they are not asked for); the app's own work that ADR-021 says
+never asks (container lists, following the folder) does not exist yet, so only the tests use
+`Asker::App`.
+
+## Contract
+`docs/contracts.md`, "Core → adapters", and "Secrets". The types that reach the page are
+these: their `serde` names are the wire format.
+
+## Sessions
+- A session is an actor: a tokio task that owns its channel, its buffer of recent output,
+  its copy of the screen (ADR-020) and its attached views, and is spoken to through a
+  channel. No `Mutex` guard across an `.await`.
+- Its life is `SessionState`, moved only as `SessionState::may_become` allows. A lost
+  connection goes to `Disconnected` and waits for the person. Nothing reconnects on its own;
+  nothing typed or run is sent again.
+- `open` takes a `ConnectionKey` and resolves it itself. Failing to connect is the state
+  `Failed`, not an error of `open`.
+- A session belongs to no window. Closing a window detaches its views.
+
+## Telnet (ADR-012)
+- The negotiation is `telnet::Negotiation`: bytes in, bytes out, no waiting. RFC 1143 without
+  `WANTNO` (this side never turns an option off on its own): an option is answered only when
+  it changes, so two ends never loop. The opening offers `WILL NAWS`, `WILL TTYPE`, `DO SGA`,
+  `DO ECHO`; anything else the device offers or asks is refused once.
+- The encoding (`terminal.encoding`) is the actor's, for SSH and Telnet alike (SSH-157): the
+  terminal speaks UTF-8, `Charset` decodes what the server sends in `emit` (keeping a character
+  split across reads), before the screen copy and the views, and encodes what is typed (`?` for
+  what the encoding cannot hold). UTF-8 passes through untouched. An encoding it does not know
+  fails the session before connecting, naming it (`tests/encoding.rs`).
+- BusyBox's `telnetd` (testing/docker) asks for NAWS but never for TTYPE: the terminal type's
+  answer is tested in the unit tests only. Through hops and proxies the stream is tested in
+  the transport (`tests/stream.rs`): the configuration does not read network profiles yet.
+
+## Output and views
+- One stream of bytes per session, counted from 0, never restarted. Raw bytes to every view.
+  The core parses them only to keep its copy of the screen (ADR-020), with a terminal parser
+  at the session's size, resized with it and never apart; the copy changes nothing in the
+  stream.
+- A view attaching gets the state, then its rebuilt screen (the buffered output replayed for
+  its history, then the copy of the screen on top), then the live stream from the offset at
+  which the copy was taken (SSH-143).
+- One view speaks: only the speaking view's input reaches the session (the one attached
+  last, then the one given to `focus`; when it detaches, the one attached last among those
+  still attached, until another is focused), and only once it has acknowledged the start of
+  its live stream. The rest is dropped, never sent later (SSH-144). An answer repeated to an
+  input group is not settled (SSH-145).
+- `over_high_water`: the slowest attached view holds the session back. The actor then stops
+  reading from the network, which is what slows the server. A session with no view keeps
+  reading and keeps only its most recent output.
+- A batch is at most `BATCH_MAX_BYTES` and leaves when it is full or when the view's frame
+  ends, whichever comes first (ADR-005's evidence: taken literally, "one per frame" was not
+  what was measured).
+
+## Views and moves: what phase 0 found (ADR-004's evidence)
+- **Moving a view does not touch the connection**: across 19 attaches and 18 detaches and
+  the window that opened the session closed, one TCP connection, the same shell and the same
+  connection as the server sees it. A view that goes away (its window closed) is dropped
+  when sending to it fails; the session does not notice.
+- **Not everything a view sends was typed.** xterm.js answers the program's queries (cursor
+  position, device attributes, colors, modes) and reports focus through the same input as
+  keys. With two views attached both answer, and a view rebuilt from a replay answers every
+  query in the replay again: 98 such inputs in one run in which nobody typed. Delivered as
+  they came, the extra answers reached vim as keys and destroyed what had been typed in it.
+  What held, and ADR-020 made the rule: **only one view's input reaches the program** (the
+  one the person is in), and **nothing a view sends while it draws its rebuilt screen**. The
+  core can tell when that ends from the acknowledgements it already gets (ADR-005): once the
+  view has acknowledged the rebuilt bytes. The page cannot tell an answer from a key and
+  must not try.
+- **Replaying the buffer rebuilds a screen exactly only while the buffer still holds the
+  program's start.** A shell, vim and htop just started came out identical, cell by cell.
+  Once htop had written more than the buffer (1 MiB, about two and a half minutes at ten
+  redraws a second), the replayed view was on the normal screen instead of the alternate
+  one, a quarter of its rows wrong until htop redrew them, and when htop quit the shell's
+  screen was not behind it. Making the program redraw (a PTY resize) fixed the rows, not
+  the mode.
+- **A copy of the screen kept in the core** (a terminal emulator without a window, the
+  `vt100` crate in the spike) rebuilt every case exactly in 2.5 to 4.7 KB, but carries no
+  history and only the active screen. ADR-020 adopted it (SSH-143), on top of the replay
+  for the history; never resize such a copy apart from the views it mirrors (the
+  experiment's first try did and came out one row off).
+
+## Input groups (ADR-009)
+The core repeats input to a group; the page never does. The same order to every member; a
+member that is not connected is skipped and does not get it later; an agent's input and the
+command bar's never reach a group (`InputOrigin::reaches_group`). A guarded connection asks
+before joining.
+
+## Secrets
+The core reads a `SecretRef` into a `Secret` when connecting and hands it to the transport in
+the route (`route::plan`). `Prompt` goes through the session's `Interaction`. Nothing else
+holds a secret, and it is dropped when the route is up. No log line, event, audit entry or
+error message holds one: each of those places has a test that says so.
+
+`src/secrets.rs` (SSH-34): `read_secrets` reads the references (the keychain, `env:`) in the
+transport's hop order; an empty keychain entry is left to be asked and noted in
+`ReadSecrets::remember_in`. `KeychainInteraction` wraps the session's `Interaction`: it offers
+to remember a hop's password only where the reference is the keychain (`password_kept`), and
+`remember_password` (called by the transport once the server accepted it) goes through
+`remember`, which writes and **reads back**: a keychain that answers success and keeps nothing
+is `KeychainError::NotKept`, told to the window as `CoreEvent::SecretNotSaved`. `Keychain` is
+a trait: `SystemKeychain` is SpelaionDB's stores (Credential Manager, login keychain, Secret
+Service over libdbus) in the brand's service `Spelaion`; tests use one in memory, and
+`Core::with_keychain` takes it. No keychain at all is `KeychainError::Unavailable`, whose
+message names a key, an agent and `prompt`.
+
+`op://` and `cmd:` (SSH-83) run through the `Programs` trait (`SystemPrograms`: `op read
+<reference>`, `sh -c` or `cmd /C`), on a blocking thread with the rest of the reading
+(`Actor::plan`). A failure says how the program ended and what it wrote on its error output,
+never its standard output (the password) nor the command line (`tests/references.rs`).
+
+`tests/secrets.rs` tries every way out: `Debug`, serde, error messages, a keychain that fails,
+forgets or garbles, and every `log` record of a real login (russh logs through `log`).
+`the_system_keychain_keeps_reads_and_forgets_an_entry` uses this machine's keychain and skips,
+saying so, where there is none (CI's Linux). By hand on Linux, with a desktop session's Secret
+Service (GNOME Keyring, KWallet or KeePassXC) running and unlocked: `cargo test -p
+spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass without
+`SKIPPED`; and `secret-tool search service Spelaion` must list nothing afterwards.
+
+## Files and transfers: what phase 0 found (ADR-010's evidence)
+- SFTP is the `russh-sftp` crate on a channel of the session's connection. Build it with its
+  `raw-string` feature: names that are not UTF-8 need it.
+- **The explorer and each transfer get their own SFTP channel.** On a channel that is
+  downloading, a listing takes 144 ms instead of 6: the server answers in order.
+- **Channels are counted** by the server (`MaxSessions`, with shells and commands). ADR-021
+  sets what follows:
+  - at most two transfers at once per connection, never above the limit learned from a
+    refusal;
+  - a transfer with no free session stays queued and says why;
+  - a second connection of the same route opens only after the person said yes, through
+    `Interaction`, and closes with its last channel;
+  - what the app does on its own never asks.
+- **Uploads need `russh-sftp`'s write settings raised**: with its defaults an upload through
+  hops is two to seven times slower. Downloads need nothing.
+- **List folders on the raw session, in batches**: `read_dir` returns only when the whole
+  listing arrived and drops the server's long name.
+- **`symlink` takes its arguments swapped for OpenSSH servers.**
+- **Never open what is not a regular file**: opening a FIFO blocked the channel for good. A
+  channel whose request timed out is replaced, not reused.
+- Owner and group names need the `users-groups-by-id@openssh.com` extension. Deleting a
+  folder that is not empty is walking the tree ourselves. Times are whole seconds.
+- File contents never pass through the page. A cancelled upload leaves no partial file under
+  the final name.
+
+## A server's connections (`src/routes.rs`, ADR-021)
+- One task per saved connection (a route actor), made on first use and kept for the run. It
+  owns the route's connections and handles one request at a time: two sessions opened
+  together share one login, and while the person is asked something (a password, a second
+  connection) the route's other requests wait. Its requests are a channel for a session
+  (`Routes::session`) and a channel released (`Lease`, dropped after the channel).
+- A request whose requester went away (the session closed while connecting) is abandoned:
+  the actor watches the reply's `closed()` while it connects or asks.
+- A connection is reused only for the same resolution of the connection (endpoint, route,
+  network options, knock): after the files change, a new session gets a connection of its
+  own.
+- The limit learned is the connection's (`SessionRefused`'s `open`), kept in memory only.
+  Connections that went down are dropped at the next request; their sessions find out from
+  the connection (`Lost`).
+- The second connection's question names the server, its user and the limit
+  (`Connection::another_connection`).
+- Each session reads its route's secrets as it opens (the keychain included, SSH-34) and hands
+  the route to the route actor with its request, which connects with it only if it must and
+  drops it, with its secrets, once the request is answered. The interaction it hands over is
+  the session's `KeychainInteraction`, so a password typed for a new connection is
+  remembered as for any other.
+- Tests: `routes.rs` against the target (two channels, one connection, closed with the last)
+  and against the server allowing one session (`SPELAION_TEST_SSH_ONE_SESSION`: the app's
+  request refused unasked, a no, a yes on connection 2, connection 2 closed with its channel,
+  the next request asking again). `tests/sessions.rs` does it with terminals and counts the
+  server's connections with its own `netstat`.
+
+## Keepalive and reconnect (SSH-37)
+- The keep-alives are russh's, from the resolved `NetworkOptions`; a server whose files set
+  none gets the settings' interval (`Config::with_keepalive_interval`, applied by the app
+  when it loads the files). Unanswered `keepalive_count` times, the connection goes down and
+  the session is `Lost`.
+- `actor::run` loops: each turn is one life (`live`). `wait_for_the_person` returns on
+  `Close` or `Reconnect`; a reconnect writes `AGAIN` (and `ESC[?1049l` when the copy of the
+  screen is on the alternate one) into the stream and sets `first_state` again. A reconnect
+  in any other state is ignored.
+- The test cuts the network with a TCP relay that stops passing bytes without closing
+  anything (`tests/sessions.rs`, `Relay`), with keep-alives of 1 s × 2: about 3 s to `Lost`,
+  portable to every runner, where stopping the container's network needs Docker on the host.
+
+## How the actor works
+- One task per session; `Core` methods only send it a command on an unbounded channel, so
+  none of them waits. Commands go first (`biased`): a flood does not delay input, a resize
+  or an acknowledgement.
+- Held back, the actor does not poll the channel at all; an acknowledgement wakes it and the
+  next turn reads again.
+- What a view gets before its live stream is built in one place (`views.rs`, `Rebuild`):
+  the replay of the recent output, then the copy of the screen (`ViewSink::screen`), which
+  has no offset.
+- An SSH read gathers what the server has already sent, up to a batch, before it goes to the
+  views (`gather` in `actor.rs`, SSH-161): one batch per packet (~2.2 KB) cost the app a
+  channel message and an acknowledgement each, and a flood ran at 3.7 MB/s. It never waits for
+  more, and never passes a batch, so a view stays at most a high-water mark and a batch behind.
+- ADR-020's speaking view is kept in `Views` (`may_speak`).
+- ADR-019's notice: right after an SSH connection is up, the actor reads
+  `Connection::algorithms()` and announces `CoreEvent::LegacyAlgorithms` when
+  `Algorithms::legacy()` names any; the directory keeps them in the session's summary. It
+  comes before the terminal is asked for, so a session that then fails still said it.
+- A channel that closes with no exit status waits up to a second for its connection to say
+  it went down, to tell `Lost` from `Ended`. `kill -9 $PPID` in the test shell is how a lost
+  connection is made against the container.
+
+## The copy of the screen (`src/screen.rs`)
+- It is the `vt100` crate (0.16). It keeps the normal screen and the alternate one but writes
+  out only the one in use; the normal screen behind a full-screen program is written from a
+  clone of the screen switched back to it with `ESC[?47l` (which leaves the cursor alone), and
+  then `ESC[?1049h` and the alternate one are drawn on top. `alacritty_terminal` keeps both
+  screens too, but has no writer: its grid would have to be turned into escape sequences by
+  hand.
+- The output may stop in the middle of an escape sequence or a UTF-8 character when a view
+  attaches. The copy then cannot hold its effect yet, and the view's terminal must be left
+  in the same place: a small scanner (`Unfinished`) knows where that sequence started, and
+  its start is sent after the drawing, from the recent output; the live stream finishes it.
+  The drawing starts with CAN, which ends any sequence the replay stopped inside of.
+- What `vt100` does not keep, and a rebuilt view therefore lacks until the program sets it
+  again: the scroll region (DECSTBM), tab stops, the character set (`ESC ( 0`, line drawing
+  in a non-UTF-8 locale: letters instead of lines), the title, and the attributes saved with
+  the cursor. On a resize `vt100` cuts lines where xterm.js reflows them.
+- Its cost, measured with `spikes/terminal`'s 100 MB flood (the ignored test
+  `the_copy_keeps_up_with_a_100_mb_flood`, release build, Ryzen 9 5900X): 97 MB/s plain and
+  82 MB/s with colors, about three times what the window draws (29 MB/s); at most 1.1 ms for
+  a 32 KiB chunk, which is how long a command waits behind it. Drawing the copy takes under
+  0.1 ms and about 3 KB.
+
+## Tests
+`tests/sessions.rs` runs against `testing/docker`'s target. A test's view in memory must take
+what it was sent from both views in turn when it acknowledges as it takes: a view whose
+batches wait unread acknowledges nothing, and holds the session back. Searching the whole
+output for a word after every batch of a flood is quadratic: search only what is new.
+
+The views are a trait: tests implement `ViewSink` in memory. Against the containers of
+`testing/docker`: a shell, a resize, a second view that gets the buffer first, every
+transition of the lifecycle, a flood with a slow view, a group of 50 sessions with the order
+checked in each.
+
+A rebuilt view is checked by drawing what it got on a `vt100` of its own and comparing it,
+cell by cell, with one that watched from the start, at the same offset of the stream: both
+got the same live bytes, so any offset after the rebuilt view's `live_from` works and nothing
+has to wait for the program to be quiet. A shell and vim fit in the buffer and come out
+right from the replay alone; only htop after more than the buffer needs the copy, and its
+test checks that the replay alone gets it wrong. htop left alone writes about 10 KB a second:
+the test makes it redraw with Ctrl-L, one at a time (each waits for the screen clear its
+redraw starts with), or the keys pile up in front of the `q` that ends it. Typing to a
+program that is quitting reaches the program: wait for `ESC[?1049l` first.
+
+The speaking view against vim (SSH-144): views that answer the program's queries as xterm.js
+does (`Answering` in `tests/sessions.rs`: cursor position, status, device attributes,
+DECRQM, DECRQSS, OSC 10 and 11, and focus reports once the program asks for them), each
+answering through its own input as it draws, and acknowledging what came before the copy of
+the screen only once the copy is drawn, as the page's feed does. vim started with its
+defaults asks the terminal several things as it starts (its version, the cursor's position, the colors,
+the cursor's style, and XTGETTCAP, which xterm.js does not answer); a view rebuilt from the
+replay answers them all again. With the rule, vim's buffer holds exactly what the speaking
+views typed. Letting every view speak, or a view speak before it has drawn its copy, makes
+vim take the replayed answers as keys and the test fail: it was tried both ways.
+
+The legacy algorithms' notice (SSH-151) is tested against bastion2's 2210, which speaks only
+legacy algorithms, and its port 22, which offers better, both with the switch on. The
+configuration cannot send a server through a bastion yet, so the test opens its own local
+port that leads there through bastion1 (`through_bastion1`, the transport's `Route::stream`).
+bastion2 is a jump server and refuses a terminal: the sessions end `Failed` at `Opening`,
+after the notice.

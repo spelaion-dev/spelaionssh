@@ -1,0 +1,18 @@
+Port 22
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+
+# Keys are mounted from the host (Windows), whose permissions do not pass StrictModes.
+StrictModes no
+AuthorizedKeysFile /etc/ssh/authorized_keys/%u
+
+AllowTcpForwarding no
+PermitTTY yes
+X11Forwarding no
+
+ClientAliveInterval 15
+ClientAliveCountMax 3
+LogLevel VERBOSE
+MaxStartups 200

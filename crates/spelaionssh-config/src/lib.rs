@@ -1,0 +1,520 @@
+//! The connections' files: model, folders and inheritance, team folders and the personal layer,
+//! trust and its snapshots, per-person variables, secret references, validation and `check`,
+//! imports and exports. No network.
+//!
+//! # What is here today
+//!
+//! The crate's contract with the core (`docs/contracts.md`): what identifies a connection
+//! ([`ConnectionKey`]), what resolving one gives ([`ResolvedConnection`]) and how it can be
+//! refused ([`ResolveError`]). The files are described in `docs/configuration.md` and decided
+//! in ADR-017.
+//!
+//! The server file ([`ServerFile`]), read from and written to `servers/` of the personal
+//! folder ([`personal_folder`]); folder files ([`FolderFile`], `_folder.toml`), whose defaults
+//! a server inherits ([`Config::inherited`], which also says which file each value came
+//! from); [`Config::load`], [`Config::list`], [`Config::folders`] and [`Config::resolve`] for a
+//! personal server with its folders' defaults; [`save_personal_server`]; and the files' JSON
+//! Schemas ([`server_schema`], [`folder_schema`]). Per-person variables are replaced by
+//! `resolve`, from the `[vars]` of `user.toml`, which [`set_user_variables`] edits; a
+//! server's `env` is resolved from the built-in types and the personal
+//! `connection-types.toml`. Network profiles, secret references, agent access and team
+//! folders' trust arrive with their own items: until then `resolve` refuses what needs them,
+//! saying what.
+//!
+//! # Rules this crate guarantees
+//!
+//! - It never holds a secret's value: a password is a [`SecretRef`], read by the core when
+//!   connecting. So `spelaionssh check`, which uses only this crate, cannot read one.
+//! - Nothing of a team folder is resolved until the folder is trusted and the item is as it was
+//!   when trusted ([`ResolveError::Untrusted`], [`ResolveError::NeedsReview`]): no variable is
+//!   replaced and no secret reference is given out.
+//! - It does not depend on the transport: the core translates a [`ResolvedRoute`] into what the
+//!   transport takes.
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+mod atomic;
+mod config;
+mod folder;
+mod inherit;
+mod model;
+mod naming;
+mod problem;
+mod profiles;
+mod references;
+mod save;
+mod schema;
+mod settings;
+mod tree;
+mod types;
+mod vars;
+
+pub use config::{
+    Config, ConnectionSummary, FolderListing, FolderSummary, Listing, ServerOverview,
+};
+pub use folder::{
+    SERVERS_DIR, TEAM_DIR, USER_DIR_VARIABLE, default_personal_folder, invalid_id_reason,
+    personal_folder,
+};
+pub use inherit::{Field, InheritedServer};
+pub use model::{
+    FOLDER_FILE, FOLDER_SCHEMA_URL, FolderFile, KnockStep, PasswordRef, Protocol, SCHEMA_VERSION,
+    SERVER_SCHEMA_URL, ServerFile, SessionSection, TerminalSection, parse_folder, parse_server,
+};
+pub use problem::{FileProblem, ProblemKind};
+pub use profiles::{
+    ProfileError, ProfileFile, ProfileHop, ProfileKubernetes, ProfileProxy, ProfileProxyKind,
+    ProfileSsm, TUNNELS_DIR, parse_profile, save_personal_profile,
+};
+pub use references::{SecretOwner, secret_reference};
+pub use save::{DeleteError, SaveError, delete_personal_server, save_personal_server};
+pub use schema::{folder_schema, server_schema};
+pub use settings::{
+    Appearance, Bell, CloseQuestion, Closing, ConnectionDefaults, CursorShape, FONT_SIZES,
+    INTERFACE_SIZES, InvalidSetting, LanguageChoice, MAX_KEEPALIVE_INTERVAL, MAX_SCROLLBACK,
+    MAX_WINDOW_TITLE, MiddleButton, Mouse, OnOutput, Renderer, RightButton, SETTINGS_FILE,
+    SETTINGS_SCHEMA_URL, SETTINGS_SCHEMA_VERSION, Scrolling, Settings, SettingsError, SidebarSide,
+    TabSettings, TerminalSettings, Theme, TreeSettings, WINDOW_TITLE_PLACEHOLDERS, load_settings,
+    parse_settings, save_settings, settings_path, settings_schema,
+};
+pub use tree::{EnvironmentBadge, MoveError, move_personal_server};
+pub use types::CONNECTION_TYPES_FILE;
+pub use vars::{USER_FILE, UserFileError, set_user_variables, valid_variable_name};
+
+/// A connection's id inside its layer: its path under `servers/` without the extension, with
+/// `/` between folders (`prod/web-1`). It never holds the team folder.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ConnectionId(String);
+
+impl ConnectionId {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for ConnectionId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// The canonical path of a team folder's root (the directory that holds `.spelaion/`). A
+/// repository's files cannot choose it, so it is safe to name trust and keychain entries by it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct FolderRoot(PathBuf);
+
+impl FolderRoot {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self(root.into())
+    }
+
+    pub fn as_path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl fmt::Display for FolderRoot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0.display())
+    }
+}
+
+/// What identifies a connection: its team folder (none for a personal one) and its id. Every
+/// call that takes a connection takes this pair; two folders may hold the same id.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ConnectionKey {
+    pub folder: Option<FolderRoot>,
+    pub id: ConnectionId,
+}
+
+impl ConnectionKey {
+    pub fn personal(id: ConnectionId) -> Self {
+        Self { folder: None, id }
+    }
+
+    pub fn in_folder(folder: FolderRoot, id: ConnectionId) -> Self {
+        Self {
+            folder: Some(folder),
+            id,
+        }
+    }
+}
+
+impl fmt::Display for ConnectionKey {
+    /// `~/id` for a personal connection, `id (in <folder>)` for a team's.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.folder {
+            None => write!(f, "~/{}", self.id),
+            Some(folder) => write!(f, "{} (in {folder})", self.id),
+        }
+    }
+}
+
+/// The fixed palette of an environment type's badge. Only a color: what asks first is
+/// [`Environment::guarded`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tone {
+    #[default]
+    Neutral,
+    Green,
+    Blue,
+    Amber,
+    Red,
+}
+
+/// A connection's environment type, from the shared `connection-types.toml` (ADR-017).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Environment {
+    /// The type's id in the file: `dev`, `test`, `prod` or the team's own.
+    pub id: String,
+    /// The name shown to the person.
+    pub name: String,
+    pub tone: Tone,
+    /// The type asks before running or changing data. Here it asks before the session joins
+    /// an input group, before a paste of several lines, and twice before agents get access.
+    pub guarded: bool,
+}
+
+/// The terminal a session asks the server for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalOptions {
+    /// The terminal type announced to the server (`TERM`).
+    pub term_type: String,
+    /// The name of the character encoding of what the server sends.
+    pub encoding: String,
+}
+
+impl Default for TerminalOptions {
+    fn default() -> Self {
+        Self {
+            term_type: "xterm-256color".into(),
+            encoding: "utf-8".into(),
+        }
+    }
+}
+
+/// What a session starts with. Everything is off or empty unless the files say otherwise.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SessionOptions {
+    /// A command to run instead of the shell.
+    pub command: Option<String>,
+    /// Environment variables to ask the server to set, in the files' order.
+    pub env: Vec<(String, String)>,
+    pub agent_forwarding: bool,
+    pub x11: bool,
+}
+
+/// How the connection behaves on the network, in seconds, for a server with no network
+/// profile; a profile's own values apply to its hops.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NetworkOptions {
+    /// `None` sends no keep-alive.
+    pub keepalive_interval: Option<u32>,
+    /// Unanswered keep-alives before the connection is closed as down. 0 never gives up.
+    pub keepalive_count: u32,
+    pub connect_timeout: u32,
+}
+
+impl Default for NetworkOptions {
+    fn default() -> Self {
+        Self {
+            keepalive_interval: Some(15),
+            keepalive_count: 3,
+            connect_timeout: 15,
+        }
+    }
+}
+
+/// What an agent may do on a connection (ADR-011). Everything is off unless the personal
+/// layer turns it on; a team folder cannot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct AgentAccess {
+    pub run_commands: bool,
+    pub read_files: bool,
+    pub write_files: bool,
+}
+
+impl AgentAccess {
+    /// Whether agents see the connection at all.
+    pub fn any(self) -> bool {
+        self.run_commands || self.read_files || self.write_files
+    }
+}
+
+/// The keychain service of every entry: the brand's, shared with SpelaionDB (ADR-017).
+pub const KEYCHAIN_SERVICE: &str = "Spelaion";
+
+/// The name of a server's own entry in the keychain ([`KEYCHAIN_SERVICE`]), for
+/// `password = { secret = "keychain" }`: `ssh~/<id>/password` for a personal server and
+/// `ssh-repo:<folder>/<id>/password` for a team folder's, apart from any SpelaionDB
+/// connection's.
+pub fn server_password_entry(key: &ConnectionKey) -> String {
+    SecretOwner::Server(key.clone()).own_entry()
+}
+
+/// Where a secret's value is, never the value (ADR-008).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum SecretRef {
+    /// An entry of the system's keychain. `entry` is its full name, already made unique: a
+    /// team folder's entries carry that folder's path, so two repositories never share one.
+    Keychain { entry: String },
+    /// Asked every time, never stored.
+    Prompt,
+    /// An environment variable of the app's own process.
+    Env { variable: String },
+    /// A 1Password reference (`op://…`), read with its command.
+    OnePassword { reference: String },
+    /// A command whose output is the secret. Only from the personal layer or a trusted folder.
+    Command { command: String },
+}
+
+/// A way to authenticate on a hop. The transport has the same list; the core translates one
+/// into the other, so a method added to one fails to compile until the other has it. In a file
+/// it is written `agent`, `key`, `password` or `keyboard-interactive`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum AuthMethod {
+    Agent,
+    Key,
+    Password,
+    KeyboardInteractive,
+}
+
+/// How a port is knocked (ROUTE-7). In a file it is written `tcp` or `udp`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum KnockProtocol {
+    Tcp,
+    Udp,
+}
+
+/// One port of a knock sequence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Knock {
+    pub port: u16,
+    pub protocol: KnockProtocol,
+}
+
+/// Ports to knock, in order, at the first address the route reaches, before connecting to it,
+/// and the pause after each one (the last included).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PortKnock {
+    pub knocks: Vec<Knock>,
+    pub pause_ms: u32,
+}
+
+impl PortKnock {
+    /// The pause when the files give none.
+    pub const DEFAULT_PAUSE_MS: u32 = 200;
+    /// The longest pause a file may give.
+    pub const MAX_PAUSE_MS: u32 = 10_000;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ProxyKind {
+    Socks5,
+    Http,
+}
+
+/// One SSH login of a route, with everything inherited and every variable replaced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedHop {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    /// Methods to try, in order.
+    pub auth: Vec<AuthMethod>,
+    /// A specific private key; with an agent, the only key of it to offer.
+    pub identity_file: Option<PathBuf>,
+    pub password: Option<SecretRef>,
+    /// An external command whose input and output are the connection to this hop. First hop
+    /// only, and only from the personal layer or a trusted folder.
+    pub command: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedProxy {
+    pub kind: ProxyKind,
+    pub host: String,
+    pub port: u16,
+    pub user: Option<String>,
+    pub password: Option<SecretRef>,
+}
+
+/// How to get near a connection's server: an optional proxy, then the jump servers in order
+/// (ADR-006). The server itself is not here: it is the [`ResolvedEndpoint`].
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ResolvedRoute {
+    pub proxy: Option<ResolvedProxy>,
+    pub hops: Vec<ResolvedHop>,
+}
+
+/// What is at the end of the route.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResolvedEndpoint {
+    /// An SSH server: the login there is one more hop for the transport, the last.
+    Ssh { server: ResolvedHop },
+    /// A Telnet server: a byte stream to it from the last jump server.
+    Telnet { host: String, port: u16 },
+}
+
+/// A connection ready to open: what the core gets for a [`ConnectionKey`]. Every field of
+/// the files' schema (ADR-017) that matters to a session is here, inherited and with its
+/// variables replaced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedConnection {
+    pub key: ConnectionKey,
+    /// The name shown to the person.
+    pub name: String,
+    pub endpoint: ResolvedEndpoint,
+    pub route: ResolvedRoute,
+    /// `None` when the files name no environment type.
+    pub environment: Option<Environment>,
+    pub terminal: TerminalOptions,
+    pub session: SessionOptions,
+    pub network: NetworkOptions,
+    /// Ports to knock before connecting; `None` for none.
+    pub knock: Option<PortKnock>,
+    /// The server's `legacy_algorithms` switch (ADR-019): the server alone is also offered the
+    /// legacy key exchanges and ciphers. Always `false` for Telnet.
+    pub legacy_algorithms: bool,
+    /// From the person's own `ssh/agents.toml`, never from a server's file.
+    pub agent_access: AgentAccess,
+}
+
+impl ResolvedConnection {
+    /// Whether the connection's environment type asks first (ADR-017).
+    pub fn guarded(&self) -> bool {
+        self.environment
+            .as_ref()
+            .is_some_and(|environment| environment.guarded)
+    }
+}
+
+/// One field of a team folder's item that is not as it was when the folder was trusted
+/// (ADR-014). `before` is `None` for a new field or item, `after` for a removed one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FieldChange {
+    pub field: String,
+    pub before: Option<String>,
+    pub after: Option<String>,
+}
+
+/// Why a connection was not resolved. None of these is a failure of the program: each is
+/// something the person, or the agent's user, has to do first.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ResolveError {
+    #[error("there is no connection {key}")]
+    NotFound { key: ConnectionKey },
+
+    /// The folder has never been trusted: its connections are listed, and cannot be used.
+    #[error("the folder {folder} is not trusted yet")]
+    Untrusted { folder: FolderRoot },
+
+    /// The item changed, or is new, since the folder was trusted: nothing of it was resolved.
+    #[error("{key} changed since its folder was trusted: review the change before using it")]
+    NeedsReview {
+        key: ConnectionKey,
+        changes: Vec<FieldChange>,
+    },
+
+    /// Per-person values this person has not given yet, all of them together: `${user.*}`
+    /// variables by name. Nothing else was resolved before finding them.
+    #[error("these values are missing: {}", names.join(", "))]
+    MissingVariables { names: Vec<String> },
+
+    /// The files do not make a usable connection (a route that names something missing, a
+    /// value that cannot be…). `message` names the file and the item.
+    #[error("{key}: {message}")]
+    Invalid { key: ConnectionKey, message: String },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_reads_as_personal_or_as_its_folder() {
+        let personal = ConnectionKey::personal(ConnectionId::new("lab/router"));
+        assert_eq!(personal.to_string(), "~/lab/router");
+
+        let team = ConnectionKey::in_folder(
+            FolderRoot::new("/work/infra"),
+            ConnectionId::new("prod/web-1"),
+        );
+        assert_eq!(
+            team.to_string(),
+            format!("prod/web-1 (in {})", Path::new("/work/infra").display())
+        );
+    }
+
+    #[test]
+    fn two_folders_may_hold_the_same_id() {
+        let id = ConnectionId::new("prod/web-1");
+        let one = ConnectionKey::in_folder(FolderRoot::new("/work/a"), id.clone());
+        let other = ConnectionKey::in_folder(FolderRoot::new("/work/b"), id.clone());
+        assert_ne!(one, other);
+        assert_ne!(one, ConnectionKey::personal(id));
+    }
+
+    #[test]
+    fn agents_see_nothing_by_default() {
+        assert!(!AgentAccess::default().any());
+        let read_only = AgentAccess {
+            read_files: true,
+            ..AgentAccess::default()
+        };
+        assert!(read_only.any());
+    }
+
+    #[test]
+    fn only_a_guarded_environment_asks_first() {
+        let environment = |guarded| Environment {
+            id: "prod".into(),
+            name: "Production".into(),
+            tone: Tone::Red,
+            guarded,
+        };
+        let connection = |environment| ResolvedConnection {
+            key: ConnectionKey::personal(ConnectionId::new("web-1")),
+            name: "Web 1".into(),
+            endpoint: ResolvedEndpoint::Telnet {
+                host: "10.0.0.1".into(),
+                port: 23,
+            },
+            route: ResolvedRoute::default(),
+            environment,
+            terminal: TerminalOptions::default(),
+            session: SessionOptions::default(),
+            network: NetworkOptions::default(),
+            knock: None,
+            legacy_algorithms: false,
+            agent_access: AgentAccess::default(),
+        };
+        assert!(connection(Some(environment(true))).guarded());
+        // A red badge alone asks nothing: the tone is only a color.
+        assert!(!connection(Some(environment(false))).guarded());
+        assert!(!connection(None).guarded());
+    }
+
+    #[test]
+    fn missing_values_are_named_together() {
+        let error = ResolveError::MissingVariables {
+            names: vec!["user.name".into(), "user.kube_context".into()],
+        };
+        assert_eq!(
+            error.to_string(),
+            "these values are missing: user.name, user.kube_context"
+        );
+    }
+}

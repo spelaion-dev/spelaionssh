@@ -1,0 +1,141 @@
+# Configuration
+
+`crates/spelaionssh-config`: the files (ADR-008, ADR-014, ADR-017). What each file looks like
+is `docs/configuration.md`. No network, and never a secret's value.
+
+## State
+The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
+`ResolveError`) and, from SSH-13, the server file and the personal folder:
+
+- `model.rs`: `ServerFile`, the server of ADR-017 as written, and `parse_server`. A password
+  is a `PasswordRef`, its reference kept as text and never interpreted here yet.
+- `folder.rs`: the personal folder (`SPELAION_USER_DIR`, else SpelaionDB's own default, read
+  the same way as its `load.rs`), ids and the walk of `servers/`.
+- `config.rs`: `Config::load`, `list`, `folders`, `problems`, `server`, `inherited` and
+  `resolve`. `resolve` handles a personal server with its folders' defaults; a team folder's
+  is always `Untrusted`, and whatever needs a later item (a `$`, a `tunnel`, an `env`, a
+  `password`) is `Invalid`, saying what and naming the folder file when the value is
+  inherited.
+- `inherit.rs` (SSH-32): `FolderFile` (`_folder.toml`, in `model.rs`) applied to a server:
+  `InheritedServer` is the merged `ServerFile` plus the file of each `Field`. A folder file
+  that does not load holds back every server below it (`Invalid`), never skipped: a lost
+  `env = "prod"` would make a guarded server look like any other. A folder's SSH-only
+  defaults (`Field::ssh_only`) do not reach a Telnet server.
+- `vars.rs` (SSH-82): `${user.<name>}`, `${env:<NAME>}`, `$$`, as SpelaionDB's `vars.rs` reads
+  them. `Config::load` reads only `schema_version` and `[vars]` of `user.toml`, tolerating the
+  rest (SpelaionDB's); `set_user_variables` edits only `[vars]` with `toml_edit`. `resolve`
+  replaces the variables of the inherited server (`texts_mut`) before anything else: the
+  missing `${user.…}` together (`MissingVariables`), then malformed ones and unset `${env:…}`
+  (`Invalid`). Never in `password`. `resolve_with` takes the environment, for tests (edition
+  2024 makes `set_var` unsafe, which the workspace forbids).
+- `save.rs`: `save_personal_server`, which merges the new values into the file's
+  `toml_edit` document, so only the changed lines change; `atomic.rs` writes it.
+  `delete_personal_server` removes a server's file, loaded or not (SSH-21); nothing refers to
+  a server by id yet, so nothing is refused (CONN-6's refusal arrives with what does).
+- `settings.rs` (SSH-48): `ssh/settings.toml`, the person's preferences: `Settings`, every
+  field defaulted, checked by `Settings::invalid` (ranges, the window title's placeholders),
+  `load_settings` and `save_settings` (atomic, keeping comments, refusing to rewrite a file
+  that does not load), and `settings_schema`.
+- `tree.rs` (SSH-35): `Config::environment_badge`, a server's `env` named as the tree shows it
+  (built-in and personal types until team folders are trusted), and `move_personal_server`,
+  which renames a server's file into another folder and never over another server.
+- `naming.rs`: `Config::new_personal_id`, a free id for a new server made from its name
+  (characters a file cannot have become `-`, then `-2`, `-3`…, letter case aside).
+- `schema/server.schema.json` and `schema/folder.schema.json`, kept equal to the types by a
+  test (`SPELAIONSSH_WRITE_SCHEMA=1 cargo test -p spelaionssh-config` rewrites them).
+
+- `types.rs` (SSH-116): `connection-types.toml`, read with a mirror of SpelaionDB's
+  `ConnectionTypesFile` (every field, `deny_unknown_fields`, its `validate_type` but for the
+  masking patterns) and merged as its `types.rs`: looks personal, then the first team, then
+  built-in; `guarded` is any layer's `confirm_execution || confirm_data_changes`, never turned
+  off. Waivers are SpelaionDB's editor's only and never loosen `guarded`. The personal layer
+  is loaded; team layers are not, because no folder is trusted yet: SSH-39 loads them and
+  passes the trusted ones to `resolve_type`, and a trusted folder's broken file then holds
+  back the typed servers it touches.
+
+- Port knocking (SSH-121): `knock` (a list of `KnockStep`) and `knock_pause_ms` in a server's
+  file or a folder's, inherited like any field; `port_knock` in `config.rs` makes the
+  connection's `PortKnock` and refuses it when the route starts with a proxy or a command
+  (`docs/configuration.md` says why). SSH-33 gives `port_knock` the real route.
+
+- `password = { secret = "keychain" }` (SSH-34): a personal server's own entry,
+  `server_password_entry` (`ssh~/<id>/password`), as `SecretRef::Keychain`; the core reads
+  it (`spelaionssh_core::secrets`). Every other reference is refused without repeating what is
+  written (a password typed there by mistake would be shown) until SSH-83.
+- `profiles.rs` (SSH-33): `ProfileFile`, a mirror of SpelaionDB's `TunnelFile` (every field,
+  its order, its defaults and what it leaves out when writing), checked as its
+  `validate_tunnel` (with `check_ssm` and `check_kubernetes_profile`). `Config` loads every
+  layer's `tunnels/`; `find_profile` applies the lookup rules (several team folders is a
+  refusal; a team folder's profile waits for trust, SSH-39); `route_of` makes the contract's
+  route, refusing SSM, Kubernetes, password references (SSH-83) and a command after the first
+  hop. The server's variables and its profile's go through one `Replacer`, so every missing
+  one is asked together. `save_personal_profile` merges into the file with `toml_edit`
+  (`[[hops]]` table by table when their number is unchanged); `delete_personal_profile`
+  refuses while `servers_naming_profile` names any.
+
+- `references.rs` (SSH-83): `secret_reference(text, &SecretOwner)` turns a reference's text
+  into a `SecretRef` and names its entry: the owner's own (`SecretOwner::own_entry`: a
+  server's `ssh~/…` or `ssh-repo:<folder>/…`, a profile's hop or proxy with SpelaionDB's
+  `~/tunnel/…` or `repo:<folder>/tunnel/…`), a named one (raw in the personal layer,
+  `repo:<folder>/<name>` in a team folder), refusing names with another entry's prefix and,
+  from a team folder, `op://` and `cmd:` until trust (SSH-39). No message repeats the text.
+  The core reads them (`spelaionssh_core::secrets`, `Programs` for `op` and `cmd:`).
+
+Still to come: SSH-39 (team folders and trust), SSH-60 (`ssh/agents.toml`) and SSH-87
+(`check`).
+
+## Contract
+`docs/contracts.md`, "Configuration → core": `load`, `list`, `resolve`. `resolve` refuses in a
+fixed order and resolves nothing of an item before refusing it.
+
+## Rules
+- **Two kinds of file.** SpelaionSSH's own (`servers/`, `clusters/`, everything under the
+  personal `ssh/`) and the brand's, shared with SpelaionDB in its format (`tunnels/`,
+  `known_hosts`, `connection-types.toml`, `user.toml`). Never add a field to a shared file:
+  SpelaionDB refuses a field it does not know. Edit one keeping what you do not read
+  (`toml_edit`), and touch only `[vars]` of `user.toml`.
+- **A file is written whole and atomically**, keeping its comments and order, so a change
+  made in the app is a small diff. A file of a newer `schema_version` is refused, never
+  rewritten. An unknown field is an error with its line. A file that does not load is a
+  problem shown beside the rest, which still loads.
+- **A route is a network profile**: `tunnel = "<name>"`. A team's server looks in its own
+  folder's `tunnels/`, then the personal one; a personal server in the personal one, else in
+  the one open folder that has it; several is a refusal. A profile with `ssm` or `kubernetes`
+  is refused for a server, never used in part.
+- **Trust is pinned to content** and is SpelaionSSH's own (`ssh/trusted-folders.toml`). A
+  server is resolved only when it, every `_folder.toml` above it, its network profile and the
+  environment types are as trusted. Before that: no variable replaced, no secret reference
+  given out, no command named. What the app's own editor saves records its own snapshot.
+- **A repository's file never chooses a program**, and has no field for agent access: that is
+  only the person's `ssh/agents.toml`.
+- **Keychain entry names carry the team folder's canonical path**, which no file can choose:
+  two repositories never share an entry. A network profile's entries have SpelaionDB's names,
+  so a bastion's password is typed once for both products; take those names from its code
+  (`crates/spelaion-config/src/secrets.rs` and `load.rs`), do not guess them.
+- **What asks first is a guarded environment type** (`Environment::guarded`): one whose type
+  in `connection-types.toml` has `confirm_execution` or `confirm_data_changes`. Never the
+  tone.
+- A relative path in a team folder hangs from the repository's root; `~/` is the home. A
+  private key inside a team folder is refused.
+
+## Reading SpelaionDB
+The shared formats are its code, not a description of it: `crates/spelaion-config/src/model.rs`
+(`TunnelFile`, `HopConfig`, `ProxyConfig`, `ConnectionTypesFile`), `vars.rs`, `secrets.rs`,
+`trust.rs`. Read them with `gh api repos/spelaion-dev/spelaiondb/contents/<path>`. ADR-017
+was written against commit `ae18589`; if a format has changed since, that is an ADR here.
+
+## Learned building it
+- **A TOML error's display quotes the file's line**, and that line may be a password written
+  by mistake (`password = "…"`, or a misspelt `pasword = "…"`). Build a problem from the
+  error's `message()` and `span()` only (`FileProblem::from_toml`), never its `Display`.
+  `PasswordRef` reads through `toml::Value` so that every refusal of it is fixed text.
+- `toml` needs its `preserve_order` feature for a map to keep the file's order
+  (`[session] env`); without it the variables come back sorted.
+- `toml::to_string` writes a nested struct as a `[table]`: a new file's deeper tables are made
+  inline (`password = { secret = "…" }`) and their keys re-spaced (`KeyMut::fmt`).
+
+## Tests
+Round trips that change only the edited lines; each inherited field at each level; each
+refusal of `resolve`, in order; a pull that changes `host` giving out nothing until accepted;
+two repositories with the same secret name kept apart; fixtures of real SpelaionDB files that
+must still load in both. `check` has a fixture per error and per warning.

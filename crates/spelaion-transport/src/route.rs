@@ -1,0 +1,1919 @@
+//! Opening a route (its chain of hops, or its proxy alone) and its lifecycle.
+
+use std::pin::Pin;
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
+use std::time::Duration;
+
+use russh::client::{self, DisconnectReason, Handle};
+use russh::keys::{Algorithm, PublicKeyOrCertificate};
+use russh::{Preferred, cipher, kex, mac};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, ReadBuf};
+use tokio::process::Child;
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+
+use crate::Secret;
+use crate::auth::authenticate;
+use crate::hostkeys::{self, HostKeyTypes, KnownHosts};
+use crate::{
+    Algorithms, ConnectionState, HopSpec, HostInfo, Interaction, KnockSequence, ProxySpec,
+    RouteSpec, RouteStage, SecretRequest, Target, TransportError,
+};
+
+/// How many questions a hop's handshake is waiting on a person to answer. The hop's connect
+/// timeout only counts the time when there are none (SpelaionDB's ADR-007): comparing a fingerprint takes
+/// as long as it takes, the network does not.
+#[derive(Clone)]
+struct Asking(Arc<watch::Sender<usize>>);
+
+impl Asking {
+    fn new() -> Self {
+        Self(Arc::new(watch::Sender::new(0)))
+    }
+
+    /// Marks a question as open until the guard is dropped (answered, or the handshake given
+    /// up).
+    fn open(&self) -> AskingGuard {
+        self.0.send_modify(|n| *n += 1);
+        AskingGuard(self.0.clone())
+    }
+}
+
+struct AskingGuard(Arc<watch::Sender<usize>>);
+
+impl Drop for AskingGuard {
+    fn drop(&mut self) {
+        self.0.send_modify(|n| *n = n.saturating_sub(1));
+    }
+}
+
+/// The person, as a hop's handshake sees them: the same questions, with the time spent
+/// answering kept out of the connect timeout.
+struct Timed {
+    inner: Arc<dyn Interaction>,
+    asking: Asking,
+}
+
+#[async_trait::async_trait]
+impl Interaction for Timed {
+    async fn confirm_unknown_host(&self, host: &HostInfo) -> bool {
+        let _open = self.asking.open();
+        self.inner.confirm_unknown_host(host).await
+    }
+
+    async fn ask_secret(&self, request: &SecretRequest) -> Option<Secret> {
+        let _open = self.asking.open();
+        self.inner.ask_secret(request).await
+    }
+
+    async fn ask_key_passphrase(
+        &self,
+        request: &SecretRequest,
+    ) -> Option<crate::KeyPassphraseAnswer> {
+        let _open = self.asking.open();
+        self.inner.ask_key_passphrase(request).await
+    }
+
+    fn passphrases_kept(&self) -> bool {
+        self.inner.passphrases_kept()
+    }
+
+    async fn remembered_passphrase(&self, key: &std::path::Path) -> Option<Secret> {
+        self.inner.remembered_passphrase(key).await
+    }
+
+    async fn remember_passphrase(&self, key: &std::path::Path, passphrase: &Secret) {
+        self.inner.remember_passphrase(key, passphrase).await;
+    }
+
+    async fn forget_passphrase(&self, key: &std::path::Path) {
+        self.inner.forget_passphrase(key).await;
+    }
+
+    async fn confirm_another_connection(&self, request: &crate::AnotherConnection) -> bool {
+        let _open = self.asking.open();
+        self.inner.confirm_another_connection(request).await
+    }
+
+    async fn ask_password(&self, request: &SecretRequest) -> Option<crate::PasswordAnswer> {
+        let _open = self.asking.open();
+        self.inner.ask_password(request).await
+    }
+
+    fn password_kept(&self, hop: usize) -> bool {
+        self.inner.password_kept(hop)
+    }
+
+    async fn remember_password(&self, hop: usize, password: &Secret) {
+        self.inner.remember_password(hop, password).await;
+    }
+}
+
+/// Runs `work` with at most `limit` of the time no person is being asked anything; `None` if
+/// that time ran out first.
+async fn within_network_time<T>(
+    limit: Duration,
+    asking: &Asking,
+    work: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    let mut remaining = limit;
+    let mut questions = asking.0.subscribe();
+    tokio::pin!(work);
+    loop {
+        if *questions.borrow_and_update() > 0 {
+            // The clock is stopped while the person answers. `asking` holds a sender, so
+            // `changed` only ends when the count changes.
+            tokio::select! {
+                done = &mut work => return Some(done),
+                _ = questions.changed() => continue,
+            }
+        }
+        let started = tokio::time::Instant::now();
+        tokio::select! {
+            done = &mut work => return Some(done),
+            () = tokio::time::sleep(remaining) => return None,
+            _ = questions.changed() => {
+                remaining = remaining.saturating_sub(started.elapsed());
+            }
+        }
+    }
+}
+
+/// The transitions of a [`ConnectionState`], the only place that changes one. It only moves
+/// forward: up, then down (the first reason wins) or closed; nothing ever reopens it on its own
+/// (SpelaionDB's ADR-007): the person decides whether to connect again. A route being opened is
+/// up until a part of it is lost, and it is returned only if it still is.
+impl ConnectionState {
+    /// Up → down, with `reason`. The first reason wins: a connection already down or closed
+    /// stays as it is. Whether it changed.
+    pub(crate) fn lose(&mut self, reason: String) -> bool {
+        match self {
+            ConnectionState::Up => {
+                *self = ConnectionState::Down { reason };
+                true
+            }
+            ConnectionState::Down { .. } | ConnectionState::Closed => false,
+        }
+    }
+
+    /// Up → closed. A connection already down keeps the reason it went down. Whether it
+    /// changed.
+    pub(crate) fn close(&mut self) -> bool {
+        match self {
+            ConnectionState::Up => {
+                *self = ConnectionState::Closed;
+                true
+            }
+            ConnectionState::Down { .. } | ConnectionState::Closed => false,
+        }
+    }
+}
+
+/// What took a route down: a hop's session ended. Kept as an error for an opening it ends.
+#[derive(Debug, Clone)]
+struct Loss {
+    hop: usize,
+    host: String,
+    detail: String,
+}
+
+impl Loss {
+    /// The reason a route down for it shows.
+    fn reason(&self) -> String {
+        format!("hop {} ({}): {}", self.hop + 1, self.host, self.detail)
+    }
+
+    /// Whether it comes before `hop` in the chain.
+    fn before(&self, hop: usize) -> bool {
+        self.hop < hop
+    }
+
+    fn into_error(self) -> TransportError {
+        TransportError::Hop {
+            hop: self.hop,
+            host: self.host,
+            message: self.detail,
+        }
+    }
+}
+
+/// A route's state, shared with the handlers that notice it was lost.
+#[derive(Clone)]
+struct Lifecycle {
+    state: Arc<watch::Sender<ConnectionState>>,
+    /// What took it down: set in the same change that makes it [`ConnectionState::Down`].
+    loss: Arc<Mutex<Option<Loss>>>,
+}
+
+impl Lifecycle {
+    fn new() -> Self {
+        Self {
+            state: Arc::new(watch::Sender::new(ConnectionState::Up)),
+            loss: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    /// Whether it is still up once every part has opened: false if a part was lost (or it was
+    /// closed) while it opened.
+    fn opened(&self) -> bool {
+        match &*self.state.borrow() {
+            ConnectionState::Up => true,
+            ConnectionState::Down { .. } | ConnectionState::Closed => false,
+        }
+    }
+
+    /// Down for `loss`, unless it already is down or closed (the first reason wins).
+    fn lose(&self, loss: Loss) {
+        self.state.send_if_modified(|state| {
+            let changed = state.lose(loss.reason());
+            if changed {
+                *self.loss.lock().expect("lock poisoned") = Some(loss);
+            }
+            changed
+        });
+    }
+
+    fn close(&self) {
+        self.state.send_if_modified(ConnectionState::close);
+    }
+
+    fn loss(&self) -> Option<Loss> {
+        self.loss.lock().expect("lock poisoned").clone()
+    }
+
+    /// The loss of a part of the chain before `hop`, if one was lost.
+    fn lost_before(&self, hop: usize) -> Option<Loss> {
+        self.loss().filter(|loss| loss.before(hop))
+    }
+
+    /// Waits until a part of the chain before `hop` is lost; never ends otherwise.
+    async fn wait_lost_before(&self, hop: usize) -> Loss {
+        let mut state = self.state.subscribe();
+        loop {
+            if let Some(loss) = self.lost_before(hop) {
+                return loss;
+            }
+            if state.changed().await.is_err() {
+                return std::future::pending().await;
+            }
+        }
+    }
+
+    /// Opens `hop` with `work`, unless a part of the chain before it is lost first: then the
+    /// opening fails at once with that part's reason, whatever `hop` was waiting for (a person
+    /// may take minutes to answer). An error of `hop` that the loss caused gives way to the
+    /// loss too, except a changed host key, which is never hidden.
+    async fn unless_lost<T>(
+        &self,
+        hop: usize,
+        work: impl std::future::Future<Output = Result<T, TransportError>>,
+    ) -> Result<T, TransportError> {
+        let done = tokio::select! {
+            // The hop's own result first when both are ready: what follows sorts it out.
+            biased;
+            done = work => done,
+            loss = self.wait_lost_before(hop) => return Err(loss.into_error()),
+        };
+        match done {
+            Ok(value) => Ok(value),
+            Err(
+                blocked @ (TransportError::HostKeyChanged { .. }
+                | TransportError::HostKeyRevoked { .. }),
+            ) => Err(blocked),
+            Err(error) => Err(self.lost_before(hop).map_or(error, Loss::into_error)),
+        }
+    }
+
+    /// Why nothing can go through the route, if it cannot.
+    fn usable(&self) -> Result<(), TransportError> {
+        match &*self.state.borrow() {
+            ConnectionState::Up => Ok(()),
+            ConnectionState::Down { reason } => Err(TransportError::Other(format!(
+                "the route is down: {reason}"
+            ))),
+            ConnectionState::Closed => Err(TransportError::Other("the route is closed".into())),
+        }
+    }
+}
+
+/// Session handler for a hop: verifies the server key and reports if it goes down.
+pub(crate) struct HopHandler {
+    hop: usize,
+    host: String,
+    port: u16,
+    known: Arc<KnownHosts>,
+    ui: Arc<dyn Interaction>,
+    outcome: Arc<Mutex<Option<crate::TransportError>>>,
+    lifecycle: Lifecycle,
+    /// What the last key exchange agreed on (a rekey updates it).
+    algorithms: Arc<Mutex<Option<Algorithms>>>,
+}
+
+impl client::Handler for HopHandler {
+    type Error = russh::Error;
+
+    async fn kex_done(
+        &mut self,
+        _shared_secret: Option<&[u8]>,
+        names: &russh::Names,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        let mac = names.client_mac.as_ref();
+        *self.algorithms.lock().expect("lock poisoned") = Some(Algorithms {
+            kex: names.kex.as_ref().to_string(),
+            host_key: names.key.to_string(),
+            cipher: names.cipher.as_ref().to_string(),
+            mac: (mac != "none").then(|| mac.to_string()),
+        });
+        Ok(())
+    }
+
+    async fn check_server_key(
+        &mut self,
+        key: &PublicKeyOrCertificate,
+    ) -> Result<bool, Self::Error> {
+        // A part of the chain before this hop lost while the person compares the fingerprint
+        // gives the question up (its dialog closes): the opening has failed, and the key is
+        // not accepted. The check itself does not change.
+        tokio::select! {
+            trusted = hostkeys::verify(
+                &self.known,
+                &self.ui,
+                self.hop,
+                &self.host,
+                self.port,
+                key,
+                &self.outcome,
+            ) => Ok(trusted),
+            _ = self.lifecycle.wait_lost_before(self.hop) => Ok(false),
+        }
+    }
+
+    async fn disconnected(
+        &mut self,
+        reason: DisconnectReason<Self::Error>,
+    ) -> Result<(), Self::Error> {
+        let detail = match &reason {
+            DisconnectReason::ReceivedDisconnect(info) => {
+                format!("the server closed the session ({info:?})")
+            }
+            DisconnectReason::Error(e) => e.to_string(),
+        };
+        self.lifecycle.lose(Loss {
+            hop: self.hop,
+            host: self.host.clone(),
+            detail,
+        });
+        match reason {
+            DisconnectReason::ReceivedDisconnect(_) => Ok(()),
+            DisconnectReason::Error(e) => Err(e),
+        }
+    }
+}
+
+impl Drop for HopHandler {
+    /// The hop's session task owns its handler: dropped, the session has ended, however it
+    /// ended. russh does not always call `disconnected` (a connection reset makes it give up
+    /// before), so this is the one notice that never fails. A reason already given wins, and a
+    /// route closed on purpose stays closed.
+    fn drop(&mut self) {
+        self.lifecycle.lose(Loss {
+            hop: self.hop,
+            host: self.host.clone(),
+            detail: "the connection ended".into(),
+        });
+    }
+}
+
+/// How a route reaches its targets.
+enum Shape {
+    /// A chain of SSH sessions; streams go through the last one.
+    Hops {
+        earlier: Vec<Arc<Handle<HopHandler>>>,
+        last: Arc<Handle<HopHandler>>,
+    },
+    /// The proxy alone (SpelaionDB's ADR-027), its password already asked if it needed one.
+    Proxy(Arc<ProxySpec>, Duration),
+}
+
+/// Knocks `sequence` at the first hop's address, before anything connects to it. Knocking
+/// opens a port to whoever knocks, so it is done only from this machine, to the address this
+/// machine connects to: through a proxy it would open the port to everyone behind that proxy,
+/// and around it it would bypass the proxy the person chose; a first hop that is an external
+/// command is reached by that command, not from here. Both are refused.
+async fn knock_first_hop(spec: &RouteSpec, sequence: &KnockSequence) -> Result<(), TransportError> {
+    if spec.proxy.is_some() {
+        return Err(TransportError::Other(
+            "ports cannot be knocked through a proxy: the knocks would open the port to \
+             everyone behind it"
+                .into(),
+        ));
+    }
+    let Some(first) = spec.hops.first() else {
+        return Err(TransportError::Other("the route has no hops".into()));
+    };
+    if first.command.is_some() {
+        return Err(TransportError::Other(
+            "ports cannot be knocked before a hop reached by an external command (command)".into(),
+        ));
+    }
+    crate::knock::knock(&first.host, sequence).await;
+    Ok(())
+}
+
+/// An open route: a chain of SSH sessions, or its proxy alone. Streams to one or more targets
+/// are opened on it ([`Route::stream`]) and share the same sessions. Dropping it closes
+/// everything.
+pub struct Route {
+    lifecycle: Lifecycle,
+    shape: Shape,
+    /// The first hop's command, if it is reached through one: killed with all it started.
+    child: Mutex<Option<HopProcess>>,
+    /// What the last hop's key exchange agreed on; `None` for a proxy alone.
+    algorithms: Option<Arc<Mutex<Option<Algorithms>>>>,
+}
+
+impl Route {
+    /// Opens the chain of sessions hop by hop.
+    pub async fn connect(
+        spec: &RouteSpec,
+        known_hosts: &KnownHosts,
+        ui: Arc<dyn Interaction>,
+    ) -> Result<Route, TransportError> {
+        Self::connect_observed(spec, known_hosts, ui, &|_| {}).await
+    }
+
+    /// Like [`Route::connect`], telling `observe` each part as it starts, so the connection
+    /// test can say which one failed (SpelaionDB's ADR-032). An error belongs to the last part
+    /// started.
+    pub async fn connect_observed(
+        spec: &RouteSpec,
+        known_hosts: &KnownHosts,
+        ui: Arc<dyn Interaction>,
+        observe: &(dyn Fn(RouteStage) + Send + Sync),
+    ) -> Result<Route, TransportError> {
+        if spec.hops.is_empty() && spec.proxy.is_none() {
+            return Err(TransportError::Other("the route has no hops".into()));
+        }
+        if spec.proxy.is_some() && spec.hops.first().is_some_and(|h| h.command.is_some()) {
+            return Err(TransportError::Other(
+                "the first hop's command already is the way to it: it cannot go through a proxy too"
+                    .into(),
+            ));
+        }
+        if let Some(sequence) = &spec.knock {
+            knock_first_hop(spec, sequence).await?;
+        }
+        if spec.hops.is_empty() {
+            observe(RouteStage::Proxy);
+            return Self::proxy_only(spec, &ui).await;
+        }
+        if spec.hops.iter().skip(1).any(|h| h.command.is_some()) {
+            return Err(TransportError::Other(
+                "only the first hop can use an external command (command)".into(),
+            ));
+        }
+        if spec.proxy.is_some() {
+            observe(RouteStage::Proxy);
+        }
+        // Human interaction is not part of the network handshake timeout.
+        let mut proxy = spec.proxy.clone();
+        if let Some(proxy) = &mut proxy
+            && let (Some(user), None) = (&proxy.user, &proxy.password)
+        {
+            proxy.password = Some(
+                ui.ask_secret(&SecretRequest::ProxyPassword {
+                    user: user.clone(),
+                    host: proxy.host.clone(),
+                })
+                .await
+                .ok_or(TransportError::Cancelled)?,
+            );
+        }
+        // Each hop asks its server for the key types `known_hosts` pins for it first, and for
+        // host certificates when a file trusts an authority for it.
+        // The route's server (the last hop) is also offered the legacy algorithms when its
+        // switch is on (ADR-019); a jump server never is.
+        let switch = |hop: usize| match (hop + 1 == spec.hops.len(), spec.legacy_algorithms) {
+            (true, true) => Switch::On,
+            (true, false) => Switch::Off,
+            (false, _) => Switch::NotForAHop,
+        };
+        let hop_config = |hop: usize, hop_spec: &HopSpec| {
+            let types = hostkeys::host_key_types(known_hosts, &hop_spec.host, hop_spec.port);
+            Arc::new(client::Config {
+                keepalive_interval: spec.options.keepalive_interval,
+                keepalive_max: usize::try_from(spec.options.keepalive_count).unwrap_or(usize::MAX),
+                nodelay: true,
+                preferred: preferred(&types, switch(hop) == Switch::On),
+                ..Default::default()
+            })
+        };
+        let mut negotiated = Vec::new();
+        let known = Arc::new(known_hosts.clone());
+        let lifecycle = Lifecycle::new();
+        let mut sessions: Vec<Arc<Handle<HopHandler>>> = Vec::new();
+        let mut child = None;
+
+        for (hop, hop_spec) in spec.hops.iter().enumerate() {
+            // The first hop behind a proxy starts once the proxy has let us through.
+            if hop > 0 || proxy.is_none() {
+                observe(RouteStage::Hop(hop));
+            }
+            let config = hop_config(hop, hop_spec);
+            let algorithms = Arc::new(Mutex::new(None));
+            negotiated.push(algorithms.clone());
+            let outcome = Arc::new(Mutex::new(None));
+            // The questions of this hop's handshake (the unknown-host one) wait for the person:
+            // their time is not counted against the connect timeout (SpelaionDB's ADR-007).
+            let asking = Asking::new();
+            let timed_ui: Arc<dyn Interaction> = Arc::new(Timed {
+                inner: ui.clone(),
+                asking: asking.clone(),
+            });
+            let handler = HopHandler {
+                hop,
+                host: hop_spec.host.clone(),
+                port: hop_spec.port,
+                known: known.clone(),
+                ui: timed_ui.clone(),
+                outcome: outcome.clone(),
+                lifecycle: lifecycle.clone(),
+                algorithms,
+            };
+            let timeout = spec.options.connect_timeout;
+            let handshake = async {
+                match (sessions.last(), &hop_spec.command) {
+                    (None, Some(command)) => {
+                        let (stream, mut process, stderr) = spawn_command(command, hop_spec, hop)?;
+                        match client::connect_stream(config.clone(), stream, handler).await {
+                            Ok(session) => {
+                                child = Some(process);
+                                Ok(Ok(session))
+                            }
+                            Err(e) => {
+                                // A command that failed may have just exited: its error output
+                                // is still on its way. Stop it and wait (briefly) for the rest.
+                                process.kill_tree();
+                                let said = stderr.collect(COMMAND_STDERR_WAIT).await;
+                                let e = handshake_failed(&e, switch(hop));
+                                Ok(Err(if said.is_empty() {
+                                    e
+                                } else {
+                                    format!("{e} — the command said: {said}")
+                                }))
+                            }
+                        }
+                    }
+                    (None, None) => match &proxy {
+                        // The first hop through the proxy (SpelaionDB's ADR-027).
+                        Some(proxy) => {
+                            let stream = crate::proxy::connect(
+                                proxy,
+                                &hop_spec.host,
+                                hop_spec.port,
+                                timeout,
+                                &timed_ui,
+                            )
+                            .await?;
+                            observe(RouteStage::Hop(hop));
+                            Ok(client::connect_stream(config.clone(), stream, handler)
+                                .await
+                                .map_err(|e| handshake_failed(&e, switch(hop))))
+                        }
+                        None => Ok(client::connect(
+                            config.clone(),
+                            (hop_spec.host.as_str(), hop_spec.port),
+                            handler,
+                        )
+                        .await
+                        .map_err(|e| handshake_failed(&e, switch(hop)))),
+                    },
+                    (Some(previous), _) => Ok(
+                        match previous
+                            .channel_open_direct_tcpip(
+                                hop_spec.host.clone(),
+                                hop_spec.port.into(),
+                                "127.0.0.1",
+                                0,
+                            )
+                            .await
+                        {
+                            Ok(channel) => client::connect_stream(
+                                config.clone(),
+                                channel.into_stream(),
+                                handler,
+                            )
+                            .await
+                            .map_err(|e| handshake_failed(&e, switch(hop))),
+                            Err(e) => {
+                                Err(format!("the previous hop could not open the channel: {e}"))
+                            }
+                        },
+                    ),
+                }
+            };
+            let open_hop = async {
+                let connected = match within_network_time(timeout, &asking, handshake).await {
+                    Some(result) => result?,
+                    None => {
+                        return Err(TransportError::Timeout {
+                            hop,
+                            host: hop_spec.host.clone(),
+                            after: timeout,
+                        });
+                    }
+                };
+                let mut session = match connected {
+                    Ok(session) => session,
+                    Err(message) => {
+                        // The detailed reason (changed key, rejected…) is left by the handler.
+                        let detailed = outcome.lock().expect("lock poisoned").take();
+                        return Err(detailed.unwrap_or(TransportError::Connect {
+                            hop,
+                            host: hop_spec.host.clone(),
+                            message,
+                        }));
+                    }
+                };
+                authenticate(&mut session, hop, hop_spec, &ui).await?;
+                Ok(session)
+            };
+            // Boxed: the handshake is a large future, and callers that wait on a route deep in
+            // their own futures overflowed the stack of a debug build.
+            let session = match lifecycle.unless_lost(hop, Box::pin(open_hop)).await {
+                Ok(session) => session,
+                Err(error) => {
+                    // A changed or revoked key the handler found is never hidden behind
+                    // another reason.
+                    let changed = outcome.lock().expect("lock poisoned").take().filter(|e| {
+                        matches!(
+                            e,
+                            TransportError::HostKeyChanged { .. }
+                                | TransportError::HostKeyRevoked { .. }
+                        )
+                    });
+                    return Err(changed.unwrap_or(error));
+                }
+            };
+            sessions.push(Arc::new(session));
+        }
+
+        // A hop lost after its own opening, while a later one opened.
+        if !lifecycle.opened() {
+            return Err(lifecycle.loss().map_or_else(
+                || TransportError::Other("the route was closed while it opened".into()),
+                Loss::into_error,
+            ));
+        }
+        let Some(last) = sessions.pop() else {
+            return Err(TransportError::Other("the route has no hops".into()));
+        };
+        let mut route = Route::new(
+            lifecycle,
+            Shape::Hops {
+                earlier: sessions,
+                last,
+            },
+            child,
+        );
+        route.algorithms = negotiated.pop();
+        Ok(route)
+    }
+
+    fn new(lifecycle: Lifecycle, shape: Shape, child: Option<HopProcess>) -> Route {
+        Route {
+            lifecycle,
+            shape,
+            child: Mutex::new(child),
+            algorithms: None,
+        }
+    }
+
+    /// What the last hop's key exchange agreed on (the server's, for an SSH session); `None`
+    /// for a route that is only a proxy.
+    pub fn algorithms(&self) -> Option<Algorithms> {
+        self.algorithms
+            .as_ref()
+            .and_then(|algorithms| algorithms.lock().expect("lock poisoned").clone())
+    }
+
+    /// A route that is only a proxy: its password is asked now (once), and the proxy is
+    /// checked, so a wrong address or password shows here rather than in the first stream.
+    async fn proxy_only(
+        spec: &RouteSpec,
+        ui: &Arc<dyn Interaction>,
+    ) -> Result<Route, TransportError> {
+        let mut proxy = spec.proxy.clone().expect("a proxy-only route has a proxy");
+        let timeout = spec.options.connect_timeout;
+        if let (Some(user), None) = (&proxy.user, &proxy.password) {
+            proxy.password = Some(
+                ui.ask_secret(&SecretRequest::ProxyPassword {
+                    user: user.clone(),
+                    host: proxy.host.clone(),
+                })
+                .await
+                .ok_or(TransportError::Cancelled)?,
+            );
+        }
+        crate::proxy::check(&proxy, timeout).await?;
+        // Nothing left to open: up at once.
+        Ok(Route::new(
+            Lifecycle::new(),
+            Shape::Proxy(Arc::new(proxy), timeout),
+            None,
+        ))
+    }
+
+    /// Checks that the route reaches `target`: opens a connection to it from the last hop
+    /// (or through the proxy alone) and closes it at once, within `timeout`. Nothing is sent
+    /// to the target. The connection test's "reach the target" step (SpelaionDB's ADR-032).
+    pub async fn probe(&self, target: &Target, timeout: Duration) -> Result<(), TransportError> {
+        self.lifecycle.usable()?;
+        let failed = |message: String, timed_out: bool| TransportError::Target {
+            host: target.host.clone(),
+            port: target.port,
+            message,
+            timed_out,
+        };
+        match &self.shape {
+            Shape::Proxy(proxy, _) => {
+                // Its password was asked when the route opened.
+                let ui: Arc<dyn Interaction> = Arc::new(crate::NonInteractive);
+                crate::proxy::connect(proxy, &target.host, target.port, timeout, &ui).await?;
+                Ok(())
+            }
+            Shape::Hops { last, .. } => {
+                let open = last.channel_open_direct_tcpip(
+                    target.host.clone(),
+                    target.port.into(),
+                    "127.0.0.1",
+                    0,
+                );
+                match tokio::time::timeout(timeout, open).await {
+                    Ok(Ok(channel)) => {
+                        let _ = channel.close().await;
+                        Ok(())
+                    }
+                    Ok(Err(e)) => Err(failed(e.to_string(), false)),
+                    Err(_) => Err(failed(format!("no answer in {}", seconds(timeout)), true)),
+                }
+            }
+        }
+    }
+
+    /// A byte stream to `target`: a `direct-tcpip` channel of the last session, or a
+    /// connection through the proxy alone. Several streams share the route's sessions. This is
+    /// what each connection to SpelaionDB's local port got, handed to the caller instead.
+    pub async fn stream(&self, target: &Target) -> Result<ByteStream, TransportError> {
+        self.lifecycle.usable()?;
+        match &self.shape {
+            Shape::Proxy(proxy, timeout) => {
+                // The password was asked when the route opened: nothing to ask here.
+                let ui: Arc<dyn Interaction> = Arc::new(crate::NonInteractive);
+                let stream =
+                    crate::proxy::connect(proxy, &target.host, target.port, *timeout, &ui).await?;
+                Ok(ByteStream::new(stream))
+            }
+            Shape::Hops { last, .. } => {
+                let channel = last
+                    .channel_open_direct_tcpip(
+                        target.host.clone(),
+                        target.port.into(),
+                        "127.0.0.1",
+                        0,
+                    )
+                    .await
+                    .map_err(|e| TransportError::Target {
+                        host: target.host.clone(),
+                        port: target.port,
+                        message: e.to_string(),
+                        timed_out: false,
+                    })?;
+                Ok(ByteStream::new(channel.into_stream()))
+            }
+        }
+    }
+
+    /// The last hop's session: what a [`crate::Connection`] opens its channels on. `None` for
+    /// a route that is only a proxy.
+    pub(crate) fn last_session(&self) -> Option<&Handle<HopHandler>> {
+        match &self.shape {
+            Shape::Hops { last, .. } => Some(last),
+            Shape::Proxy(..) => None,
+        }
+    }
+
+    /// Why nothing can go through the route, if it cannot.
+    pub(crate) fn usable(&self) -> Result<(), TransportError> {
+        self.lifecycle.usable()
+    }
+
+    /// Current state and change notifications.
+    pub fn state(&self) -> watch::Receiver<ConnectionState> {
+        self.lifecycle.state.subscribe()
+    }
+
+    /// Closes the route in an orderly way (also for whoever shares it). A route already lost
+    /// keeps the reason it went down.
+    pub async fn close(&self) {
+        self.lifecycle.close();
+        if let Shape::Hops { earlier, last } = &self.shape {
+            for session in std::iter::once(last).chain(earlier.iter().rev()) {
+                let _ = session
+                    .disconnect(russh::Disconnect::ByApplication, "", "es")
+                    .await;
+            }
+        }
+        let child = self.child.lock().expect("lock poisoned").take();
+        if let Some(child) = child {
+            child.kill().await;
+        }
+    }
+}
+
+impl Drop for Route {
+    fn drop(&mut self) {
+        self.lifecycle.close();
+        // The first hop's command and all it started are killed when `child` drops
+        // (`HopProcess`); sessions close when their Handle is dropped.
+    }
+}
+
+/// What both kinds of stream are: readable and writable bytes.
+trait Bytes: AsyncRead + AsyncWrite + Send + Unpin {}
+
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Bytes for T {}
+
+/// A byte stream to a target ([`Route::stream`]). Dropping it closes it: a `direct-tcpip`
+/// channel's stream sends its close, and a proxy's connection is a TCP socket.
+pub struct ByteStream {
+    inner: Pin<Box<dyn Bytes>>,
+    /// What must live as long as the stream (the [`crate::Connection`] it was opened on).
+    /// Declared after `inner`, so the stream closes first.
+    _keep: Option<Arc<dyn std::any::Any + Send + Sync>>,
+}
+
+impl ByteStream {
+    pub(crate) fn new(inner: impl AsyncRead + AsyncWrite + Send + Unpin + 'static) -> Self {
+        Self {
+            inner: Box::pin(inner),
+            _keep: None,
+        }
+    }
+
+    /// The same stream, keeping `owner` alive until it is dropped.
+    pub(crate) fn keeping(self, owner: Arc<dyn std::any::Any + Send + Sync>) -> Self {
+        Self {
+            inner: self.inner,
+            _keep: Some(owner),
+        }
+    }
+}
+
+impl AsyncRead for ByteStream {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        self.inner.as_mut().poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for ByteStream {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        self.inner.as_mut().poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        self.inner.as_mut().poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        self.inner.as_mut().poll_shutdown(cx)
+    }
+}
+
+/// `15 s`, or `1.5 s` for a fraction.
+pub(crate) fn seconds(duration: Duration) -> String {
+    let secs = duration.as_secs_f64();
+    if secs.fract() == 0.0 {
+        format!("{secs:.0} s")
+    } else {
+        format!("{secs} s")
+    }
+}
+
+/// The key exchanges a hop offers (SpelaionDB's ADR-097): russh's defaults, with the ECDH curves OpenSSH's
+/// client also offers in the place OpenSSH gives them (after Curve25519, before finite-field
+/// Diffie-Hellman). russh has no `sntrup761x25519-sha512`, the one other OpenSSH default. The
+/// last four are not exchanges: they announce extensions (`ext-info-c`) and the strict key
+/// exchange that closes Terrapin (`kex-strict-c-v00@openssh.com`); russh sends only the client's.
+const KEX_ORDER: &[kex::Name] = &[
+    kex::MLKEM768X25519_SHA256,
+    kex::CURVE25519,
+    kex::CURVE25519_PRE_RFC_8731,
+    kex::ECDH_SHA2_NISTP256,
+    kex::ECDH_SHA2_NISTP384,
+    kex::ECDH_SHA2_NISTP521,
+    kex::DH_GEX_SHA256,
+    kex::DH_G18_SHA512,
+    kex::DH_G17_SHA512,
+    kex::DH_G16_SHA512,
+    kex::DH_G15_SHA512,
+    kex::DH_G14_SHA256,
+    kex::EXTENSION_SUPPORT_AS_CLIENT,
+    kex::EXTENSION_SUPPORT_AS_SERVER,
+    kex::EXTENSION_OPENSSH_STRICT_KEX_AS_CLIENT,
+    kex::EXTENSION_OPENSSH_STRICT_KEX_AS_SERVER,
+];
+
+/// The ciphers a hop offers (SpelaionDB's ADR-097): russh's defaults, with `aes128-gcm@openssh.com`, which
+/// OpenSSH's client offers and russh leaves out, beside the other AES-GCM.
+const CIPHER_ORDER: &[cipher::Name] = &[
+    cipher::CHACHA20_POLY1305,
+    cipher::AES_256_GCM,
+    cipher::AES_128_GCM,
+    cipher::AES_256_CTR,
+    cipher::AES_192_CTR,
+    cipher::AES_128_CTR,
+];
+
+/// The MACs a hop offers (SpelaionDB's ADR-097): russh's defaults (SHA-2), then HMAC-SHA1, which OpenSSH's
+/// client still offers, so an old server that has nothing newer is reached as `ssh` reaches it.
+/// SHA-1 goes last: a server with any SHA-2 MAC never gets it. russh has no `umac-*`.
+const MAC_ORDER: &[mac::Name] = &[
+    mac::HMAC_SHA512_ETM,
+    mac::HMAC_SHA256_ETM,
+    mac::HMAC_SHA512,
+    mac::HMAC_SHA256,
+    mac::HMAC_SHA1_ETM,
+    mac::HMAC_SHA1,
+];
+
+/// The key exchanges the `legacy_algorithms` switch adds for the route's server (ADR-019), after
+/// every modern one: SHA-1 Diffie-Hellman, as old equipment still speaks it.
+const LEGACY_KEX: &[kex::Name] = &[kex::DH_G14_SHA1, kex::DH_GEX_SHA1, kex::DH_G1_SHA1];
+
+/// The ciphers the switch adds, after every modern one: AES-CBC, then 3DES (russh's `des`).
+const LEGACY_CIPHERS: &[cipher::Name] = &[
+    cipher::AES_256_CBC,
+    cipher::AES_192_CBC,
+    cipher::AES_128_CBC,
+    cipher::TRIPLE_DES_CBC,
+];
+
+/// Whether `name` is an algorithm only the switch offers.
+pub(crate) fn is_legacy(name: &str) -> bool {
+    LEGACY_KEX.iter().any(|k| k.as_ref() == name)
+        || LEGACY_CIPHERS.iter().any(|c| c.as_ref() == name)
+}
+
+/// What a hop offers its server (SpelaionDB's ADR-097): the algorithms above, the host key types `known_hosts`
+/// pins for it first, and russh's compression. Host certificates are asked for only when a
+/// file trusts an authority for the host, in the same order as the keys: a server that has
+/// one then presents it ahead of a plain key, and with no such file it is never shown one.
+/// With `legacy` (the route's server with its switch on, ADR-019) the legacy key exchanges and
+/// ciphers follow the modern ones, so a server that offers anything better never gets them.
+fn preferred(types: &HostKeyTypes, legacy: bool) -> Preferred {
+    let key = preferred_key_types(&types.pinned, &Preferred::DEFAULT.key);
+    let (mut kex, mut cipher) = (KEX_ORDER.to_vec(), CIPHER_ORDER.to_vec());
+    if legacy {
+        // Before the extension names, which are announcements and never chosen.
+        let modern = KEX_ORDER
+            .iter()
+            .position(|name| name.as_ref().starts_with("ext-info-"))
+            .unwrap_or(kex.len());
+        kex.splice(modern..modern, LEGACY_KEX.iter().copied());
+        cipher.extend_from_slice(LEGACY_CIPHERS);
+    }
+    Preferred {
+        kex: kex.into(),
+        host_key_certificates: if types.certificates {
+            key.clone().into()
+        } else {
+            Vec::new().into()
+        },
+        key: key.into(),
+        cipher: cipher.into(),
+        mac: MAC_ORDER.into(),
+        ..Preferred::DEFAULT
+    }
+}
+
+/// Whether the route's switch applies to a hop: the last one is the server; the others are
+/// jump servers, which the switch never reaches (ADR-019).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Switch {
+    /// The server, with `legacy_algorithms` on.
+    On,
+    /// The server, with it off.
+    Off,
+    /// A jump server.
+    NotForAHop,
+}
+
+/// A handshake's failure in the person's terms. With nothing in common it names what the
+/// server offered and what this app offered, and says when the switch would let it connect.
+fn handshake_failed(error: &russh::Error, switch: Switch) -> String {
+    let russh::Error::NoCommonAlgo { kind, ours, theirs } = error else {
+        return error.to_string();
+    };
+    // The client's error has its own list as `ours` and the server's as `theirs`; the
+    // extension announcements are no algorithm.
+    let real = |names: &[String]| -> Vec<String> {
+        names
+            .iter()
+            .filter(|name| !name.starts_with("ext-info-") && !name.starts_with("kex-strict-"))
+            .cloned()
+            .collect()
+    };
+    let (ours, theirs) = (real(ours), real(theirs));
+    let what = match kind {
+        russh::AlgorithmKind::Kex => "key exchange",
+        russh::AlgorithmKind::Key => "host key type",
+        russh::AlgorithmKind::Cipher => "cipher",
+        russh::AlgorithmKind::Mac => "MAC",
+        russh::AlgorithmKind::Compression => "compression",
+    };
+    let mut message = format!(
+        "no {what} in common: the server offers {}; this app offers {}",
+        theirs.join(", "),
+        ours.join(", ")
+    );
+    let legacy: Vec<&str> = theirs
+        .iter()
+        .map(String::as_str)
+        .filter(|name| is_legacy(name))
+        .collect();
+    if !legacy.is_empty() {
+        match switch {
+            Switch::Off => message.push_str(&format!(
+                ". It offers legacy algorithms ({}), which `legacy_algorithms = true` in the \
+                 server's file would let this app use",
+                legacy.join(", ")
+            )),
+            Switch::NotForAHop => message.push_str(&format!(
+                ". It offers legacy algorithms ({}), but it is a jump server, and the \
+                 `legacy_algorithms` switch is only for the route's server",
+                legacy.join(", ")
+            )),
+            Switch::On => {}
+        }
+    }
+    message
+}
+
+/// The host key types a hop asks its server for: russh's defaults, with those `known_hosts`
+/// pins for the host first. A server usually has several keys and a file often pins one
+/// (the one `ssh` first negotiated): asked in the default order, the server would present
+/// another, which is a blocking "host key changed" (as OpenSSH does, the pinned types go
+/// first). The pinned types keep the defaults' order among themselves, so the server presents
+/// the same key as with the defaults whenever that type is pinned. A pinned `ssh-rsa` key is
+/// asked with its SHA-2 signatures first. The check itself does not change.
+fn preferred_key_types(pinned: &[Algorithm], defaults: &[Algorithm]) -> Vec<Algorithm> {
+    let is_pinned = |candidate: &&Algorithm| {
+        pinned.iter().any(|p| {
+            p == *candidate
+                || matches!(
+                    (p, candidate),
+                    (Algorithm::Rsa { .. }, Algorithm::Rsa { .. })
+                )
+        })
+    };
+    let (first, rest): (Vec<&Algorithm>, Vec<&Algorithm>) = defaults.iter().partition(is_pinned);
+    first.into_iter().chain(rest).cloned().collect()
+}
+
+type CommandStream = tokio::io::Join<tokio::process::ChildStdout, tokio::process::ChildStdin>;
+
+/// How long a failed hop command's error output may take to arrive after it is stopped.
+const COMMAND_STDERR_WAIT: Duration = Duration::from_secs(2);
+
+/// A hop command's error output, read as it comes so the command never blocks on it.
+struct CommandStderr {
+    text: Arc<Mutex<String>>,
+    reader: Option<JoinHandle<()>>,
+}
+
+impl CommandStderr {
+    /// Everything it said, once its output ends or `wait` passes. Read as soon as the
+    /// handshake fails, a command that exits at once (`sh` does, faster than `cmd`) would
+    /// otherwise have said nothing yet.
+    async fn collect(self, wait: Duration) -> String {
+        if let Some(reader) = self.reader {
+            let _ = tokio::time::timeout(wait, reader).await;
+        }
+        self.text.lock().expect("lock poisoned").trim().to_string()
+    }
+}
+
+/// Launches a hop's command (`ProxyCommand`) and uses its stdin/stdout as the connection.
+/// The words of a hop's command (ROUTE-3), as a shell splits a line, but run by no shell (the
+/// owner's decision for SSH-30): a host name never becomes part of a shell line. Words are
+/// separated by spaces or tabs; `"…"` and `'…'` keep spaces inside one word and are removed;
+/// a backslash is an ordinary character, so a Windows path needs no doubling. Nothing else of
+/// a shell exists: no variables, pipes, redirections or globbing. A command that needs them
+/// names its shell itself (`sh -c "…"`), and then `%h` is one argument of it, not text of its
+/// line.
+pub(crate) fn command_words(command: &str) -> Result<Vec<String>, String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut in_word = false;
+    let mut quote = None;
+    for c in command.chars() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), c) => word.push(c),
+            (None, '"' | '\'') => {
+                quote = Some(c);
+                in_word = true;
+            }
+            (None, ' ' | '\t') => {
+                if in_word {
+                    words.push(std::mem::take(&mut word));
+                    in_word = false;
+                }
+            }
+            (None, c) => {
+                word.push(c);
+                in_word = true;
+            }
+        }
+    }
+    if quote.is_some() {
+        return Err("a quote is not closed".into());
+    }
+    if in_word {
+        words.push(word);
+    }
+    if words.is_empty() {
+        return Err("the command is empty".into());
+    }
+    Ok(words)
+}
+
+/// `word` with `%h` the hop's host, `%p` its port and `%%` a `%`, each word on its own: a host
+/// is never split into several arguments, nor joined to another word's. A host that begins
+/// with `-` is refused where it would be substituted: a program would read it as an option
+/// (`nc -e…`), and no host name begins with one.
+pub(crate) fn substitute(word: &str, host: &str, port: u16) -> Result<String, String> {
+    let mut out = String::new();
+    let mut chars = word.chars();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('h') => {
+                if host.starts_with('-') {
+                    return Err(format!(
+                        "the host {host:?} begins with '-', which the command would read as an option"
+                    ));
+                }
+                out.push_str(host);
+            }
+            Some('p') => out.push_str(&port.to_string()),
+            Some('%') => out.push('%'),
+            Some(other) => {
+                out.push('%');
+                out.push(other);
+            }
+            None => out.push('%'),
+        }
+    }
+    Ok(out)
+}
+
+/// A hop's command and everything it starts: killed whole when the route closes or is
+/// dropped (ROUTE-3: they end with the session). On Unix the command leads its own process
+/// group, which is killed; on Windows it is in a job object that kills its processes when
+/// closed.
+pub(crate) struct HopProcess {
+    child: Child,
+    #[cfg(windows)]
+    job: Option<win32job::Job>,
+}
+
+impl HopProcess {
+    /// Kills the command and everything it started, and waits for the command.
+    async fn kill(mut self) {
+        self.kill_tree();
+        let _ = self.child.kill().await;
+    }
+
+    /// Kills everything the command started and the command itself, without waiting.
+    fn kill_tree(&mut self) {
+        #[cfg(unix)]
+        if let Some(group) = self
+            .child
+            .id()
+            .and_then(|id| i32::try_from(id).ok())
+            .and_then(rustix::process::Pid::from_raw)
+        {
+            // Gone already (all of them exited) is not an error.
+            let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+        }
+        #[cfg(windows)]
+        {
+            // Closing the job kills every process in it (`limit_kill_on_job_close`).
+            self.job.take();
+        }
+        let _ = self.child.start_kill();
+    }
+}
+
+impl Drop for HopProcess {
+    fn drop(&mut self) {
+        self.kill_tree();
+    }
+}
+
+fn spawn_command(
+    command: &str,
+    spec: &HopSpec,
+    hop: usize,
+) -> Result<(CommandStream, HopProcess, CommandStderr), TransportError> {
+    let refused = |message: String| TransportError::Connect {
+        hop,
+        host: spec.host.clone(),
+        message: format!("the hop's command: {message}"),
+    };
+    let words = command_words(command)
+        .and_then(|words| {
+            words
+                .iter()
+                .map(|word| substitute(word, &spec.host, spec.port))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .map_err(refused)?;
+    let (program, args) = words.split_first().expect("command_words is never empty");
+    let mut process = tokio::process::Command::new(program);
+    process.args(args);
+    // Its own process group, so what it starts can be killed with it.
+    #[cfg(unix)]
+    process.process_group(0);
+    let mut child = process
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| refused(format!("could not launch {program}: {e}")))?;
+    #[cfg(windows)]
+    let job = {
+        let tied = (|| {
+            let job = win32job::Job::create_with_limit_info(
+                win32job::ExtendedLimitInfo::new().limit_kill_on_job_close(),
+            )?;
+            let handle = child.raw_handle().ok_or(win32job::JobError::AssignFailed(
+                std::io::Error::other("the command has already exited"),
+            ))?;
+            job.assign_process(handle as isize)?;
+            Ok::<_, win32job::JobError>(job)
+        })();
+        match tied {
+            Ok(job) => Some(job),
+            Err(e) => {
+                let _ = child.start_kill();
+                return Err(refused(format!(
+                    "could not tie {program} to the session: {e}"
+                )));
+            }
+        }
+    };
+    let stdout = child.stdout.take().expect("piped stdout");
+    let stdin = child.stdin.take().expect("piped stdin");
+    // stderr is kept to explain failures (and must be read so the command does not block).
+    let stderr_text = Arc::new(Mutex::new(String::new()));
+    let reader = child.stderr.take().map(|mut stderr| {
+        let sink = stderr_text.clone();
+        tokio::spawn(async move {
+            let mut buf = vec![0u8; 4096];
+            while let Ok(n) = stderr.read(&mut buf).await {
+                if n == 0 {
+                    break;
+                }
+                let mut text = sink.lock().expect("lock poisoned");
+                if text.len() < 16 * 1024 {
+                    text.push_str(&String::from_utf8_lossy(&buf[..n]));
+                }
+            }
+        })
+    });
+    Ok((
+        tokio::io::join(stdout, stdin),
+        HopProcess {
+            child,
+            #[cfg(windows)]
+            job,
+        },
+        CommandStderr {
+            text: stderr_text,
+            reader,
+        },
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hop_command_is_split_into_words_without_a_shell() {
+        let words = |text: &str| command_words(text).unwrap();
+        assert_eq!(
+            words(r#"ssh -i "C:\Users\a b\id" -W %h:%p   user@bastion"#),
+            [
+                "ssh",
+                "-i",
+                r"C:\Users\a b\id",
+                "-W",
+                "%h:%p",
+                "user@bastion"
+            ]
+        );
+        assert_eq!(words("nc\t%h  %p"), ["nc", "%h", "%p"]);
+        // Quotes join and keep what is inside as it is, the other kind of quote included.
+        assert_eq!(
+            words(r#"sh -c 'exec nc "$1" 22' sh"#),
+            ["sh", "-c", r#"exec nc "$1" 22"#, "sh"]
+        );
+        assert_eq!(words(r#"a"b c"d ''"#), ["ab cd", ""]);
+        // Nothing of a shell: these are ordinary characters of words.
+        assert_eq!(
+            words("a;b | c > d $HOME"),
+            ["a;b", "|", "c", ">", "d", "$HOME"]
+        );
+        assert!(command_words("ssh 'unclosed").is_err());
+        assert!(command_words("   ").is_err());
+    }
+
+    /// `%h` stays one argument whatever the host holds: nothing in a host name can add an
+    /// argument, end one, or reach a shell. A host that begins with `-` is refused.
+    #[test]
+    fn a_host_is_substituted_into_one_argument_and_never_as_an_option() {
+        let sub = |word: &str, host: &str| substitute(word, host, 2222);
+        assert_eq!(sub("%h:%p", "bastion").unwrap(), "bastion:2222");
+        assert_eq!(
+            sub("%h:%p", r"x; rm -rf / & del /q c:\ $(id)").unwrap(),
+            r"x; rm -rf / & del /q c:\ $(id):2222"
+        );
+        assert_eq!(sub("100%% %h %x %", "h").unwrap(), "100% h %x %");
+        for host in ["-oProxyCommand=evil", "-e/bin/sh"] {
+            let refused = sub("%h", host).unwrap_err();
+            assert!(refused.contains("begins with '-'"), "{refused}");
+        }
+        // Only where it is substituted: a word without `%h` is left alone.
+        assert_eq!(sub("-W", "-evil").unwrap(), "-W");
+    }
+    use russh::keys::{EcdsaCurve, HashAlg};
+
+    /// Answers the second-connection question as told, and records each question.
+    struct Answers {
+        yes: bool,
+        asked: std::sync::Mutex<Vec<crate::AnotherConnection>>,
+    }
+
+    #[async_trait::async_trait]
+    impl Interaction for Answers {
+        async fn confirm_unknown_host(&self, _host: &HostInfo) -> bool {
+            false
+        }
+
+        async fn ask_secret(&self, _request: &SecretRequest) -> Option<Secret> {
+            None
+        }
+
+        async fn confirm_another_connection(&self, request: &crate::AnotherConnection) -> bool {
+            self.asked.lock().unwrap().push(request.clone());
+            self.yes
+        }
+    }
+
+    /// The route's wrapper of the person forwards the second-connection question and its
+    /// answer, both ways, as it forwards the passphrase methods; while it is asked, the
+    /// network clock is stopped like for any other question.
+    #[tokio::test]
+    async fn the_timed_wrapper_forwards_the_second_connection_question() {
+        let request = crate::AnotherConnection {
+            host: "target".into(),
+            port: 2222,
+            user: "spelaion".into(),
+            limit: 1,
+        };
+        for yes in [true, false] {
+            let person = Arc::new(Answers {
+                yes,
+                asked: std::sync::Mutex::new(Vec::new()),
+            });
+            let asking = Asking::new();
+            let timed = Timed {
+                inner: person.clone(),
+                asking: asking.clone(),
+            };
+            assert_eq!(timed.confirm_another_connection(&request).await, yes);
+            assert_eq!(
+                *person.asked.lock().unwrap(),
+                std::slice::from_ref(&request)
+            );
+            assert_eq!(
+                *asking.0.borrow(),
+                0,
+                "the question is closed once answered"
+            );
+        }
+    }
+
+    const P256: Algorithm = Algorithm::Ecdsa {
+        curve: EcdsaCurve::NistP256,
+    };
+
+    fn names(types: &[Algorithm]) -> Vec<String> {
+        types.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn pinned_key_types_come_first_in_the_default_order() {
+        let defaults = &Preferred::DEFAULT.key;
+        // Nothing pinned (an unknown host): the defaults, as they are.
+        assert_eq!(preferred_key_types(&[], defaults), defaults.to_vec());
+        // Only ECDSA pinned: asked first; nothing is left out.
+        let ecdsa = preferred_key_types(&[P256], defaults);
+        assert_eq!(ecdsa[0], P256);
+        assert_eq!(ecdsa.len(), defaults.len());
+        // `ssh-rsa` in known_hosts: the same key with SHA-2 signatures first.
+        let rsa = preferred_key_types(&[Algorithm::Rsa { hash: None }], defaults);
+        assert_eq!(
+            names(&rsa[..3]),
+            ["rsa-sha2-512", "rsa-sha2-256", "ssh-rsa"]
+        );
+        assert_eq!(rsa[3], Algorithm::Ed25519);
+        // Several pinned: the defaults' order among them, whatever the file's order.
+        let both = preferred_key_types(&[Algorithm::Rsa { hash: None }, P256], defaults);
+        assert_eq!(both[0], P256);
+        assert_eq!(
+            both[1],
+            Algorithm::Rsa {
+                hash: Some(HashAlg::Sha512)
+            }
+        );
+        let with_ed = preferred_key_types(&[P256, Algorithm::Ed25519], defaults);
+        assert_eq!(&with_ed[..2], &[Algorithm::Ed25519, P256]);
+        // A pinned type russh does not offer is not added.
+        let dsa = preferred_key_types(&[Algorithm::Dsa], defaults);
+        assert_eq!(dsa, defaults.to_vec());
+    }
+
+    /// OpenSSH 10.0's client defaults (`ssh -G host`), the reference SpelaionDB's ADR-097 compares with.
+    const OPENSSH_KEX: &[&str] = &[
+        "mlkem768x25519-sha256",
+        "sntrup761x25519-sha512",
+        "sntrup761x25519-sha512@openssh.com",
+        "curve25519-sha256",
+        "curve25519-sha256@libssh.org",
+        "ecdh-sha2-nistp256",
+        "ecdh-sha2-nistp384",
+        "ecdh-sha2-nistp521",
+        "diffie-hellman-group-exchange-sha256",
+        "diffie-hellman-group16-sha512",
+        "diffie-hellman-group18-sha512",
+        "diffie-hellman-group14-sha256",
+    ];
+    const OPENSSH_CIPHERS: &[&str] = &[
+        "chacha20-poly1305@openssh.com",
+        "aes128-gcm@openssh.com",
+        "aes256-gcm@openssh.com",
+        "aes128-ctr",
+        "aes192-ctr",
+        "aes256-ctr",
+    ];
+    const OPENSSH_MACS: &[&str] = &[
+        "umac-64-etm@openssh.com",
+        "umac-128-etm@openssh.com",
+        "hmac-sha2-256-etm@openssh.com",
+        "hmac-sha2-512-etm@openssh.com",
+        "hmac-sha1-etm@openssh.com",
+        "umac-64@openssh.com",
+        "umac-128@openssh.com",
+        "hmac-sha2-256",
+        "hmac-sha2-512",
+        "hmac-sha1",
+    ];
+
+    fn strings<T: AsRef<str>>(names: &[T]) -> Vec<&str> {
+        names.iter().map(AsRef::as_ref).collect()
+    }
+
+    /// Ours keeps every russh default, adds only what OpenSSH's client offers, and russh
+    /// implements every name.
+    fn widens_only_with_openssh<T: AsRef<str>>(ours: &[T], russh: &[T], openssh: &[&str]) {
+        for name in strings(russh) {
+            assert!(
+                strings(ours).contains(&name),
+                "{name}: a russh default left out"
+            );
+        }
+        for name in strings(ours) {
+            assert!(
+                strings(russh).contains(&name) || openssh.contains(&name),
+                "{name}: neither a russh default nor an OpenSSH client default"
+            );
+        }
+        let mut seen = strings(ours);
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), ours.len(), "a name is offered twice");
+    }
+
+    #[test]
+    fn a_hop_offers_what_openssh_offers_and_nothing_older() {
+        let offered = preferred(&HostKeyTypes::default(), false);
+        let defaults = Preferred::DEFAULT;
+        widens_only_with_openssh(&offered.kex, &defaults.kex, OPENSSH_KEX);
+        widens_only_with_openssh(&offered.cipher, &defaults.cipher, OPENSSH_CIPHERS);
+        widens_only_with_openssh(&offered.mac, &defaults.mac, OPENSSH_MACS);
+        // The extension announcements are names russh sends, not exchanges it runs.
+        let extension =
+            |name: &str| name.starts_with("ext-info-") || name.starts_with("kex-strict-");
+        for name in strings(&offered.kex) {
+            assert!(
+                extension(name) || kex::Name::try_from(name).is_ok(),
+                "{name}: not in russh"
+            );
+        }
+        for name in strings(&offered.cipher) {
+            assert!(cipher::Name::try_from(name).is_ok(), "{name}: not in russh");
+        }
+        for name in strings(&offered.mac) {
+            assert!(mac::Name::try_from(name).is_ok(), "{name}: not in russh");
+        }
+        // The gaps russh's defaults left, closed.
+        for name in [
+            "ecdh-sha2-nistp256",
+            "ecdh-sha2-nistp384",
+            "ecdh-sha2-nistp521",
+        ] {
+            assert!(strings(&offered.kex).contains(&name), "{name}");
+        }
+        assert!(strings(&offered.cipher).contains(&"aes128-gcm@openssh.com"));
+        // The strict key exchange (Terrapin) and extension negotiation stay announced.
+        assert!(strings(&offered.kex).contains(&"kex-strict-c-v00@openssh.com"));
+        assert!(strings(&offered.kex).contains(&"ext-info-c"));
+        // SHA-1 MACs last, after every SHA-2 one.
+        assert_eq!(
+            strings(&offered.mac),
+            [
+                "hmac-sha2-512-etm@openssh.com",
+                "hmac-sha2-256-etm@openssh.com",
+                "hmac-sha2-512",
+                "hmac-sha2-256",
+                "hmac-sha1-etm@openssh.com",
+                "hmac-sha1",
+            ]
+        );
+        // Never by default: what OpenSSH's client no longer offers.
+        let all: Vec<&str> = strings(&offered.kex)
+            .into_iter()
+            .chain(strings(&offered.cipher))
+            .chain(strings(&offered.mac))
+            .collect();
+        for name in all {
+            for old in [
+                "md5",
+                "group1-sha1",
+                "group14-sha1",
+                "exchange-sha1",
+                "3des",
+                "arcfour",
+            ] {
+                assert!(!name.contains(old), "{name} is offered");
+            }
+            assert!(!name.ends_with("-cbc"), "{name} is offered");
+            assert!(!matches!(name, "none" | "clear"), "{name} is offered");
+        }
+        // Host key types and compression are russh's, as before.
+        assert_eq!(offered.key, defaults.key);
+        assert_eq!(
+            strings(&offered.compression),
+            strings(&defaults.compression)
+        );
+    }
+
+    /// With the server's switch on (ADR-019), the legacy key exchanges and ciphers come after
+    /// every modern one, and everything else is as without it: a server that offers anything
+    /// modern is never given a legacy one. Each name exists in russh as built here.
+    #[test]
+    fn the_switch_adds_the_legacy_algorithms_after_the_modern_ones() {
+        let off = preferred(&HostKeyTypes::default(), false);
+        let on = preferred(&HostKeyTypes::default(), true);
+        let modern_kex: Vec<&str> = strings(&off.kex)
+            .into_iter()
+            .filter(|name| !name.starts_with("ext-info-") && !name.starts_with("kex-strict-"))
+            .collect();
+        let on_kex = strings(&on.kex);
+        assert_eq!(
+            &on_kex[..modern_kex.len() + 3],
+            [
+                modern_kex.as_slice(),
+                &[
+                    "diffie-hellman-group14-sha1",
+                    "diffie-hellman-group-exchange-sha1",
+                    "diffie-hellman-group1-sha1"
+                ]
+            ]
+            .concat()
+        );
+        // The announcements are still there, after them.
+        assert!(on_kex.contains(&"kex-strict-c-v00@openssh.com"));
+        assert!(on_kex.contains(&"ext-info-c"));
+        assert_eq!(
+            strings(&on.cipher),
+            [
+                strings(&off.cipher).as_slice(),
+                &["aes256-cbc", "aes192-cbc", "aes128-cbc", "3des-cbc"]
+            ]
+            .concat()
+        );
+        for name in strings(&on.kex).into_iter().filter(|n| is_legacy(n)) {
+            assert!(kex::Name::try_from(name).is_ok(), "{name}: not in russh");
+        }
+        for name in strings(&on.cipher).into_iter().filter(|n| is_legacy(n)) {
+            assert!(cipher::Name::try_from(name).is_ok(), "{name}: not in russh");
+        }
+        assert_eq!(strings(&on.mac), strings(&off.mac));
+        assert_eq!(on.key, off.key);
+    }
+
+    fn no_common(kind: russh::AlgorithmKind, ours: &[&str], theirs: &[&str]) -> russh::Error {
+        russh::Error::NoCommonAlgo {
+            kind,
+            ours: ours.iter().map(ToString::to_string).collect(),
+            theirs: theirs.iter().map(ToString::to_string).collect(),
+        }
+    }
+
+    /// Nothing in common: the message names what the server offered and what this app did,
+    /// and says the switch would help only where it would (the server, its switch off, an
+    /// algorithm the switch adds on offer).
+    #[test]
+    fn nothing_in_common_names_both_sides_and_when_the_switch_helps() {
+        let legacy_only = no_common(
+            russh::AlgorithmKind::Kex,
+            &["curve25519-sha256", "ext-info-c"],
+            &[
+                "diffie-hellman-group1-sha1",
+                "diffie-hellman-group14-sha1",
+                "ext-info-s",
+            ],
+        );
+        let off = handshake_failed(&legacy_only, Switch::Off);
+        assert!(
+            off.starts_with(
+                "no key exchange in common: the server offers diffie-hellman-group1-sha1, \
+                 diffie-hellman-group14-sha1; this app offers curve25519-sha256"
+            ),
+            "{off}"
+        );
+        assert!(
+            off.contains("`legacy_algorithms = true` in the server's file"),
+            "{off}"
+        );
+        let hop = handshake_failed(&legacy_only, Switch::NotForAHop);
+        assert!(
+            hop.contains("jump server") && !hop.contains("= true"),
+            "{hop}"
+        );
+        let on = handshake_failed(&legacy_only, Switch::On);
+        assert!(!on.contains("legacy_algorithms"), "{on}");
+        // A server whose offer the switch would not fix: no hint.
+        let md5 = no_common(
+            russh::AlgorithmKind::Mac,
+            &["hmac-sha2-256", "hmac-sha1"],
+            &["hmac-md5"],
+        );
+        let message = handshake_failed(&md5, Switch::Off);
+        assert_eq!(
+            message,
+            "no MAC in common: the server offers hmac-md5; this app offers hmac-sha2-256, hmac-sha1"
+        );
+        // Any other error is russh's own words.
+        assert_eq!(
+            handshake_failed(&russh::Error::Disconnect, Switch::Off),
+            russh::Error::Disconnect.to_string()
+        );
+    }
+
+    #[test]
+    fn only_what_the_switch_adds_is_legacy() {
+        let algorithms = Algorithms {
+            kex: "diffie-hellman-group14-sha1".into(),
+            host_key: "ssh-ed25519".into(),
+            cipher: "aes128-cbc".into(),
+            mac: Some("hmac-sha1".into()),
+        };
+        assert_eq!(
+            algorithms.legacy(),
+            ["diffie-hellman-group14-sha1", "aes128-cbc"]
+        );
+        let modern = Algorithms {
+            kex: "curve25519-sha256".into(),
+            host_key: "ssh-ed25519".into(),
+            cipher: "chacha20-poly1305@openssh.com".into(),
+            mac: None,
+        };
+        assert!(modern.legacy().is_empty());
+    }
+
+    #[test]
+    fn a_connection_moves_only_forward_and_the_first_reason_wins() {
+        let mut state = ConnectionState::Up;
+        assert!(state.lose("hop 1 (a): gone".into()));
+        assert!(!state.lose("hop 2 (b): gone too".into()));
+        assert!(!state.close(), "closing keeps why it went down");
+        assert_eq!(
+            state,
+            ConnectionState::Down {
+                reason: "hop 1 (a): gone".into()
+            }
+        );
+
+        // Closed: a later loss does not change it.
+        let mut state = ConnectionState::Up;
+        assert!(state.close());
+        assert!(!state.lose("hop 1 (a): gone".into()));
+        assert!(!state.close());
+        assert_eq!(state, ConnectionState::Closed);
+    }
+
+    /// A route lost while it opened is not returned: it is down, never up again.
+    #[test]
+    fn a_route_lost_while_it_opened_is_not_opened() {
+        let lifecycle = Lifecycle::new();
+        assert!(lifecycle.opened(), "nothing lost: up");
+        lifecycle.lose(Loss {
+            hop: 0,
+            host: "a".into(),
+            detail: "gone".into(),
+        });
+        assert!(!lifecycle.opened());
+        lifecycle.close();
+        assert!(!lifecycle.opened(), "closing does not bring it back");
+        assert!(matches!(
+            &*lifecycle.state.borrow(),
+            ConnectionState::Down { reason } if reason == "hop 1 (a): gone"
+        ));
+    }
+
+    #[tokio::test]
+    async fn an_opening_gives_way_only_to_a_loss_before_its_hop() {
+        let hop = |hop| Loss {
+            hop,
+            host: "bastion".into(),
+            detail: "early eof".into(),
+        };
+        // Its own hop lost: its own, more detailed error stands.
+        let lifecycle = Lifecycle::new();
+        lifecycle.lose(hop(1));
+        let own: Result<(), TransportError> = lifecycle
+            .unless_lost(1, async { Err(TransportError::Cancelled) })
+            .await;
+        assert!(matches!(own, Err(TransportError::Cancelled)), "{own:?}");
+
+        // An earlier hop lost: that hop's reason, at once, whatever this one waits for.
+        let lifecycle = Lifecycle::new();
+        let waiting =
+            lifecycle.unless_lost(1, std::future::pending::<Result<(), TransportError>>());
+        lifecycle.lose(hop(0));
+        let lost = tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .expect("the loss ends the wait");
+        assert!(
+            matches!(&lost, Err(e @ TransportError::Hop { hop: 0, .. }) if e.to_string() == "hop 1 (bastion): early eof"),
+            "{lost:?}"
+        );
+        assert_eq!(
+            *lifecycle.state.borrow(),
+            ConnectionState::Down {
+                reason: "hop 1 (bastion): early eof".into()
+            }
+        );
+
+        // An error the loss caused gives way to it, except a changed host key.
+        let lifecycle = Lifecycle::new();
+        lifecycle.lose(hop(0));
+        let caused: Result<(), TransportError> = lifecycle
+            .unless_lost(1, async {
+                Err(TransportError::Connect {
+                    hop: 1,
+                    host: "bastion2".into(),
+                    message: "early eof".into(),
+                })
+            })
+            .await;
+        assert!(
+            matches!(&caused, Err(TransportError::Hop { hop: 0, .. })),
+            "{caused:?}"
+        );
+        let changed: Result<(), TransportError> = lifecycle
+            .unless_lost(1, async {
+                Err(TransportError::HostKeyChanged {
+                    hop: 1,
+                    host: "bastion".into(),
+                    file: "known_hosts".into(),
+                    line: 1,
+                })
+            })
+            .await;
+        assert!(
+            matches!(changed, Err(TransportError::HostKeyChanged { .. })),
+            "{changed:?}"
+        );
+    }
+
+    /// Work that takes `before` of network time, then asks the person for `answer`, then
+    /// takes `after` more.
+    ///
+    /// The tests of `within_network_time` run on tokio's paused clock (`start_paused`): time
+    /// moves only when every task waits, straight to the next timer, so what they measure is
+    /// the exact sum of the sleeps, never the wall clock's granularity or a slow machine.
+    async fn work(asking: &Asking, before: Duration, answer: Duration, after: Duration) {
+        tokio::time::sleep(before).await;
+        {
+            let _open = asking.open();
+            tokio::time::sleep(answer).await;
+        }
+        tokio::time::sleep(after).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_time_a_person_takes_to_answer_is_not_counted() {
+        let asking = Asking::new();
+        let limit = Duration::from_millis(300);
+        let ms = Duration::from_millis;
+        // 150 ms of network time in all, around an answer that takes much longer than the limit.
+        let done =
+            within_network_time(limit, &asking, work(&asking, ms(100), ms(800), ms(50))).await;
+        assert!(done.is_some());
+        assert_eq!(*asking.0.borrow(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn network_time_still_runs_out_around_an_answer() {
+        let asking = Asking::new();
+        let limit = Duration::from_millis(300);
+        let ms = Duration::from_millis;
+        // 200 ms before the question and 200 ms after it: more than the limit in all.
+        let started = tokio::time::Instant::now();
+        let done =
+            within_network_time(limit, &asking, work(&asking, ms(200), ms(500), ms(200))).await;
+        assert!(done.is_none());
+        // It ran out after the answer: the question's time was not counted, the rest was. The
+        // 100 ms left at the question run out 100 ms after the answer, at 800 ms; counting the
+        // question would have ended it at 300 ms, and not counting what follows would have let
+        // the work finish at 900 ms.
+        let elapsed = started.elapsed();
+        assert!(elapsed >= ms(800), "{elapsed:?}");
+        assert!(elapsed < ms(900), "{elapsed:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn work_that_never_ends_times_out_when_nobody_is_asked() {
+        let asking = Asking::new();
+        let started = tokio::time::Instant::now();
+        let done = within_network_time(
+            Duration::from_millis(200),
+            &asking,
+            std::future::pending::<()>(),
+        )
+        .await;
+        assert!(done.is_none());
+        let elapsed = started.elapsed();
+        assert!(elapsed >= Duration::from_millis(200), "{elapsed:?}");
+        assert!(elapsed < Duration::from_millis(1000), "{elapsed:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_abandoned_question_does_not_stop_the_clock_for_good() {
+        let asking = Asking::new();
+        // A handshake given up while asking drops its question with it.
+        let open = asking.open();
+        drop(open);
+        assert_eq!(*asking.0.borrow(), 0);
+        let done = within_network_time(
+            Duration::from_millis(200),
+            &asking,
+            std::future::pending::<()>(),
+        )
+        .await;
+        assert!(done.is_none());
+    }
+}

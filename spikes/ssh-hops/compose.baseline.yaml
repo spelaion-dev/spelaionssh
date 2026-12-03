@@ -1,0 +1,17 @@
+# Only for the baselines: publishes bastion2 (42222) and the target (42223) on the host, so the
+# same download can be measured through two hops, one hop and none.
+#
+#   docker compose -f compose.yaml -f compose.baseline.yaml up -d --build --wait
+services:
+  bastion2:
+    ports:
+      - "127.0.0.1:42222:22"
+    networks: [mid, inner, direct]
+  target:
+    ports:
+      - "127.0.0.1:42223:22"
+    networks: [inner, direct]
+
+networks:
+  # Docker does not publish ports of containers that are only on internal networks.
+  direct: {}

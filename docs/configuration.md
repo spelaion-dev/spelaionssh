@@ -1,0 +1,450 @@
+# Configuration files
+
+Where SpelaionSSH keeps what it knows, and what each file looks like. The decision and its
+reasons are in `adr/0017-configuration-schema.md`, on top of `adr/0008` and `adr/0014`.
+
+Nothing here is built yet: this is what the files will be, complete enough to write by hand.
+
+## The two places
+
+**A team folder** is the `.spelaion/` directory of a git repository. A team keeps its servers
+there and everyone opens it in the app. It is the same folder SpelaionDB uses.
+
+**The personal folder** is yours alone, outside any repository:
+
+| System | Path |
+|---|---|
+| Windows | `%APPDATA%\spelaion` |
+| macOS | `~/Library/Application Support/spelaion` |
+| Linux | `~/.config/spelaion` |
+
+`SPELAION_USER_DIR` puts it somewhere else. It is also SpelaionDB's personal folder.
+
+## A team folder
+
+```
+infra/                          a git repository
+└── .spelaion/
+    ├── servers/                SpelaionSSH's servers
+    │   ├── _folder.toml        defaults for every server below
+    │   ├── prod/
+    │   │   ├── _folder.toml
+    │   │   ├── web-1.toml
+    │   │   └── web-2.toml
+    │   └── network/
+    │       ├── _folder.toml
+    │       └── core-switch.toml
+    ├── tunnels/                network profiles: bastions and proxies (shared with SpelaionDB)
+    │   └── bastion-eu.toml
+    ├── known_hosts             the team's reviewed server keys (shared)
+    ├── connection-types.toml   the team's environment types (shared)
+    └── connections/            SpelaionDB's database connections; SpelaionSSH does not read them
+```
+
+Nothing in it is secret. A password is a reference, a key is a path outside the repository,
+and what differs per person is a variable.
+
+### `servers/_folder.toml`
+
+Defaults for everything under `servers/`. Each person's user name is a variable; the password
+is one named secret that every server shares, typed once per person.
+
+```toml
+#:schema https://spelaion.dev/schema/ssh/folder.schema.json
+schema_version = 1
+name = "Infrastructure"
+
+user = "${user.name}"
+auth = ["agent", "password"]
+password = { secret = "keychain:directory" }
+
+[terminal]
+type = "xterm-256color"
+```
+
+### `servers/prod/_folder.toml`
+
+Everything in `prod/` is production and goes through the bastions.
+
+```toml
+#:schema https://spelaion.dev/schema/ssh/folder.schema.json
+schema_version = 1
+name = "Production"
+
+env = "prod"
+tunnel = "bastion-eu"
+```
+
+### `servers/prod/web-1.toml`
+
+What is left to say about one server is little: the rest is inherited.
+
+```toml
+#:schema https://spelaion.dev/schema/ssh/server.schema.json
+schema_version = 1
+name = "Web 1"
+tags = ["web"]
+
+host = "web-1.prod.internal"
+```
+
+Resolved for someone whose `user.name` is `ana`, it is: SSH to `ana@web-1.prod.internal:22`,
+through the `bastion-eu` profile, trying the agent and then the `directory` password, in an
+`xterm-256color` terminal, as a production server.
+
+### `servers/prod/web-2.toml`
+
+A server may override anything, and add its own.
+
+```toml
+#:schema https://spelaion.dev/schema/ssh/server.schema.json
+schema_version = 1
+name = "Web 2 (deploy account)"
+
+host = "web-2.prod.internal"
+port = 2222
+user = "deploy"
+auth = ["key"]
+identity_file = "${user.deploy_key}"
+
+[session]
+command = "sudo -iu app"
+env = { LANG = "C.UTF-8" }
+```
+
+### `servers/network/core-switch.toml`
+
+A Telnet device, reached through the same bastions, with its own character encoding.
+
+```toml
+#:schema https://spelaion.dev/schema/ssh/server.schema.json
+schema_version = 1
+name = "Core switch"
+
+protocol = "telnet"
+host = "10.20.0.1"
+tunnel = "bastion-eu"
+
+[terminal]
+encoding = "iso-8859-1"
+```
+
+SpelaionSSH stores no Telnet password and types none: the device asks and the person answers.
+A server that must not use the profile a folder above gives says `tunnel = ""`.
+
+### `tunnels/bastion-eu.toml`
+
+A network profile: an optional proxy, then the hops in order. This is SpelaionDB's file,
+unchanged; a profile written for a database serves a shell.
+
+```toml
+schema_version = 1
+connect_timeout = 20
+
+[proxy]
+type = "socks5"
+host = "proxy.corp.example"
+port = 1080
+
+[[hops]]
+host = "bastion1.example.com"
+user = "${user.name}"
+auth = ["agent"]
+
+[[hops]]
+host = "bastion2.internal"
+user = "${user.name}"
+auth = ["agent", "keyboard-interactive"]
+```
+
+A server's `tunnel` names a profile by its path under `tunnels/` without `.toml`
+(`eu/bastion` for `tunnels/eu/bastion.toml`):
+
+- A team's server looks in its own folder's `tunnels/`, then in your personal one. A personal
+  server looks in your personal one, else in the one open team folder that has it; if several
+  have it, the server is refused rather than one picked. A team folder's profile is used only
+  once you trust the folder.
+- The profile's `keepalive_interval`, `keepalive_count` and `connect_timeout` apply to the
+  whole route; a server's own apply only when it has no profile.
+- A profile that goes through AWS SSM (`[ssm]`) or Kubernetes (`[kubernetes]`) serves
+  SpelaionDB only: a server that names one is refused, saying which.
+- Variables are replaced in the profile's hosts, users and key paths, never in a `command`:
+  a variable never chooses a program to run. A relative path hangs from the folder the
+  profile is in (your personal folder, or the repository).
+- The app edits a profile keeping every line it does not change, and adds no field to it.
+  It does not delete one that a server names: it says which servers do.
+
+### `connection-types.toml`
+
+The environment types, shared with SpelaionDB. `dev`, `test` and `prod` exist without this
+file; it changes their looks or adds the team's own.
+
+```toml
+schema_version = 1
+
+[types.staging]
+name = "Staging"
+tone = "amber"
+
+[types.prod]
+confirm_data_changes = true
+```
+
+A type that asks before running or changing data is **guarded** in SpelaionSSH: it asks
+before the server joins an input group, before a paste of several lines, and twice before
+agents are given access.
+
+A server's `env` is read as SpelaionDB reads it: case does not matter, and `production` is
+`prod`. Its name and tone come from your file, then the team's, then the built-in type; a
+safeguard only adds up, so `confirm_data_changes = false` never makes `prod` unguarded. A type
+no file defines is an error that names it, and while a `connection-types.toml` does not load,
+no server with an `env` is used. A team folder's types count once you trust the folder.
+
+### `known_hosts`
+
+OpenSSH's format, reviewed by the team. It is checked before your own, so a newcomer's first
+connection to a bastion is already verified. A key that differs from it blocks.
+
+## The personal folder
+
+```
+spelaion/
+├── user.toml                   your values for the variables (shared with SpelaionDB)
+├── servers/                    your own servers, in the same format
+├── tunnels/                    your own network profiles (shared)
+├── known_hosts                 keys you accepted in the app (shared)
+├── connection-types.toml       your own environment types (shared)
+└── ssh/                        SpelaionSSH's own
+    ├── trusted-folders.toml    the team folders you trust, and what they looked like
+    ├── agents.toml             which servers agents may use
+    ├── settings.toml           your preferences
+    └── state.db                the audit, the windows to restore, recent servers
+```
+
+### `user.toml`
+
+Your value for each variable the shared files name. The app asks for a missing one the first
+time it is needed and writes it here. Not for passwords.
+
+```toml
+[vars]
+name = "ana"
+deploy_key = "~/.ssh/deploy_ed25519"
+```
+
+### `ssh/settings.toml`
+
+Your preferences, written by the app's settings page and applied to every window at once
+(SSH-48). SpelaionSSH's own file: SpelaionDB never reads it. It holds no secret, and nothing in
+it chooses a program or turns agent access on. Every field may be left out and then has its
+default, so a missing file is every default; a file that does not load is shown, the defaults
+apply, and it is never rewritten until it is fixed. Its JSON Schema is
+`crates/spelaionssh-config/schema/settings.schema.json`.
+
+```toml
+#:schema https://spelaion.dev/schema/ssh/settings.schema.json
+schema_version = 1
+
+[appearance]
+theme = "system"                # system, light or dark
+interface_size = 100            # 90, 100, 110, 125 or 150 (percent)
+sidebar = "left"                # left or right
+language = "system"             # system, en or es
+
+[terminal]                      # a folder or a server may override some (TERM-4)
+font_family = "Cascadia Mono"   # absent: the app's own list of monospace fonts
+font_size = 13                  # 6 to 72
+scrollback = 2000               # lines, up to 1,000,000
+scrollbar = true
+cursor_shape = "block"          # block, underline or bar
+cursor_blink = true
+bell = "visual"                 # visual, sound or none
+type = "xterm-256color"         # TERM, for a server that says none
+renderer = "webgl"              # webgl or dom: what draws the terminals
+
+[scrolling]
+on_output = "stay"              # stay or end, when output arrives while scrolled up
+
+[mouse]
+right_button = "menu"           # menu or paste
+middle_button = "nothing"       # paste or nothing; absent, paste on Linux, nothing elsewhere
+select_to_copy = false
+
+[tabs]
+close_on_clean_exit = false
+remote_title = false
+window_title = "{name}"         # {name}, {user} and {host}, the server's own
+
+[closing]
+ask = "live_session"            # live_session or several
+
+[connection]
+keepalive_interval = 15         # seconds, for a server that sets none; 0 sends none
+
+[tree]
+follow_active_tab = false       # the tree selects the server of the tab in front
+```
+
+### `ssh/agents.toml`
+
+The only place agent access is written: never in a server's file, so a team folder cannot
+turn it on. Everything is off for a server that is not here.
+
+```toml
+schema_version = 1
+
+[[access]]
+folder = "/home/ana/work/infra"
+server = "prod/web-1"
+read_files = true
+
+[[access]]
+server = "lab/sandbox"          # no folder: a personal server
+run_commands = true
+read_files = true
+write_files = true
+```
+
+### `ssh/trusted-folders.toml`
+
+Written by the app. For each team folder you trust, a snapshot of every server, folder file,
+network profile and cluster, of `known_hosts` and of the environment types. After a
+`git pull`, anything that differs from its snapshot is shown to you field by field, and is
+not used until you accept it. A repository cannot write this file.
+
+## Port knocking
+
+For a host whose firewall opens the SSH port only after a sequence of knocks on other ports,
+a server's file or a folder's lists them, in order. The app sends them itself, with no
+external program, then connects.
+
+```toml
+knock = [{ port = 7000 }, { port = 8000, protocol = "udp" }, { port = 9000 }]
+knock_pause_ms = 200
+```
+
+- A knock is TCP unless it says `protocol = "udp"`. The pause, in milliseconds, follows every
+  knock, the last too, so the host has time to open its port: 200 when absent, at most 10000.
+- The knocks go to the first address the route reaches: the server when it has no network
+  profile, else the first hop of its profile. A profile cannot hold the sequence itself: it is
+  SpelaionDB's file, and gets no new field.
+- **A route that starts with a proxy cannot knock**, and such a server is refused. Knocking
+  through the proxy would open the port to everyone behind that proxy, since they all reach
+  the host from its address; knocking around it would send packets from your own address,
+  bypassing the proxy you chose. Neither is what the person asked for.
+- A knock waits for no answer, and one that fails is not an error: the connection that follows
+  says what happened, naming the address that did not answer.
+- `knock` is a list: a server's own replaces a folder's whole, and `knock = []` knocks nothing
+  whatever a folder says. From a team folder, the sequence is one more field of the review of
+  its changes.
+
+## Legacy algorithms
+
+Old equipment (switches, appliances, servers nobody updates) may speak only key exchanges
+and ciphers that current servers have dropped. A server's file, or a folder's, can turn them
+on for that server (ADR-019):
+
+```toml
+legacy_algorithms = true
+```
+
+- It adds, **after** every modern one, the key exchanges `diffie-hellman-group14-sha1`,
+  `diffie-hellman-group-exchange-sha1` and `diffie-hellman-group1-sha1`, and the ciphers
+  `aes256-cbc`, `aes192-cbc`, `aes128-cbc` and `3des-cbc`. A server that offers anything
+  better gets that, and nothing legacy is used.
+- **It weakens the connection**: someone on its path who can break those algorithms can read
+  or change it. Turn it on only for the equipment that needs it.
+- A session that ends up using one says so and names it. A server that has nothing in common
+  with the app is refused with what it offered, and the message says when this switch would
+  let it connect. Nothing turns it on by itself.
+- It is for the server only: the hops of its network profile (SpelaionDB's file) are never
+  offered a legacy algorithm. SSH only: a Telnet server cannot have it, and a folder's does
+  not reach one.
+- A single value, inherited from the folders above; `false` when no file says it. From a team
+  folder it is a field of the review of its changes, marked as one that weakens the
+  connection.
+- Host keys keep their rules: an unknown key is confirmed, a changed key blocks.
+
+## Variables
+
+| Form | Value |
+|---|---|
+| `${user.<name>}` | The entry `<name>` of your `user.toml` |
+| `${env:<NAME>}` | An environment variable of the app |
+| `$$` | A `$` |
+
+In any text value of a server, a folder file or a network profile that the connection uses:
+`host`, `name`, `env`, `user`, `identity_file`, `tunnel`, `[terminal]`, `[session] command` and
+the values of `[session] env`. Not in `password`: a secret reference is read as written, so a
+variable never chooses what it names. `description` and `tags` are shown as written.
+
+- A name is letters, digits, `_`, `-` and `.`. Anything else after `${`, or a `${` without its
+  `}`, is an error in that field.
+- Before anything else of a server is used, every `${user.…}` it needs is looked up, and the
+  missing ones are asked for together; the app writes your answers in `user.toml`, changing
+  only those lines. An empty value counts as missing.
+- An `${env:…}` that is not set, or empty, is an error: it is not yours to answer here.
+- A value is replaced once: a value that holds `${…}` is used as it is, never read again.
+
+## Secret references
+
+`password = { secret = "<reference>" }`, on a server, a hop or a proxy.
+
+| Reference | Where the value is |
+|---|---|
+| `keychain` | Your system's keychain, in an entry of that one server or hop |
+| `keychain:<name>` | Your system's keychain, in an entry every server that names it shares |
+| `prompt` | Nowhere: asked every time |
+| `env:<VAR>` | An environment variable of the app |
+| `op://…` | 1Password, read with its command |
+| `cmd:<command>` | A command's output: your team's secret manager |
+
+The app reads the value when it connects and keeps it only in memory. `op://` and `cmd:` run
+a program: from a team folder, only once you have trusted it. A command's output is never
+shown, nor the command itself when it fails: only how it ended and what it said on its error
+output. Variables are not replaced in a reference: it is read as written.
+
+Which keychain entry a reference reads, all in the keychain service `Spelaion`, shared with
+SpelaionDB:
+
+- `keychain` is the entry of that one server: `ssh~/<id>/password` for a personal server,
+  `ssh-repo:<folder>/<id>/password` for a team folder's, with the folder's path. A network
+  profile's hop or proxy uses SpelaionDB's own names (`~/tunnel/<profile>/<n>/password`,
+  `~/tunnel/<profile>/proxy/password`, or `repo:<folder>/tunnel/…` in a team folder), so a
+  bastion's password is typed once for both products.
+- `keychain:<name>` in **your personal files** is the entry `<name>`, exactly the one
+  SpelaionDB reads: one name is one secret in both products.
+- `keychain:<name>` in **a team folder's files** is the entry `repo:<folder>/<name>`, with the
+  folder's path. A repository's files cannot choose that path, so two repositories never share
+  an entry, and one cannot read another's password by naming it (ADR-008). SpelaionDB reads
+  the bare `<name>` in every layer, so a team's named secret is not shared with it.
+- A name that starts the way another kind of entry does (`~/`, `repo:`, `key:`, `ssh~/`,
+  `ssh-repo:`) is refused in every file: no file can name an entry that is not its own, such as
+  another repository's, a personal server's or a key's remembered passphrase.
+
+## What a server inherits
+
+The nearest value wins: the server's own, then each `_folder.toml` going up to `servers/`.
+
+- A single value replaces: `user`, `port`, `env`, `tunnel`, `password`, `knock_pause_ms`,
+  `legacy_algorithms`.
+- A list replaces whole: `auth`, `tags`, `knock`.
+- A table merges field by field: `[terminal]`, `[session]`; `env` inside `[session]` merges
+  variable by variable.
+- `host`, `name` and `description` are never inherited. A folder's own `name` and
+  `description` are for the folder in the tree, and a folder file has no `host`.
+- `tunnel = ""` means no profile, whatever a folder above says.
+- A folder's SSH-only defaults (`user`, `auth`, `identity_file`, `password`, `[session]`) do
+  not reach a Telnet server. Written in a Telnet server's own file, they are an error.
+- A folder file that does not load holds back every server below it until it does: its
+  defaults are never skipped.
+
+The app shows, for each field of a server, the file its value came from.
+
+## Checking a team folder
+
+`spelaionssh check` reads a team folder and nothing else: not your personal folder, not your
+keychain. It fails on a file that does not load, a server whose profile does not exist or
+cannot be used, a malformed variable, an invalid secret reference, a password written in a
+file or inside a `cmd:`, and a private key anywhere in the folder. Run it in the repository's
+CI and before a commit.

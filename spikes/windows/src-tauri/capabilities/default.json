@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Every window of the spike may use Tauri's core commands; windows are made at runtime.",
+  "windows": ["*"],
+  "permissions": ["core:default"]
+}

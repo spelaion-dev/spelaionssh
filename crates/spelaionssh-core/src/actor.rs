@@ -1,0 +1,904 @@
+//! A session's actor (ADR-004): one tokio task per session that owns its shell channel (or
+//! its Telnet stream, ADR-012), its recent output and its views, and is spoken to through a
+//! channel. The SSH connection the channel is on belongs to the route's actor
+//! ([`crate::routes`]), which shares it with the server's other sessions (ADR-021).
+//!
+//! Its life is [`SessionState`], moved only as [`SessionState::may_become`] allows. It
+//! connects once; a connection that ends leaves it disconnected, where it waits for the
+//! person. Nothing reconnects on its own here, and nothing typed is kept to be sent again:
+//! input that cannot reach the program when it arrives is dropped.
+
+use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
+
+use spelaion_transport::{
+    ByteStream, ChannelEvent, Connection, ConnectionState, Interaction, RouteSpec, RouteStage,
+    SessionChannel, Target, TransportError,
+};
+use spelaionssh_config::{ResolvedConnection, ResolvedEndpoint};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
+use tokio::sync::mpsc;
+
+use crate::charset::Charset;
+use crate::core::CoreRef;
+use crate::event::CoreEvent;
+use crate::output::RecentOutput;
+use crate::route::{self, Plan};
+use crate::routes::{Asker, Opened, Routes, Unavailable};
+use crate::screen::ScreenCopy;
+use crate::secrets::{Keychain, KeychainInteraction, Programs, read_secrets_with};
+use crate::session::{
+    ConnectStage, DisconnectReason, Failure, FailureKind, SessionId, SessionState, StoredKey,
+    TerminalSize, ViewId,
+};
+use crate::telnet::Negotiation;
+use crate::view::{BATCH_MAX_BYTES, InputOrigin, ViewSink};
+use crate::views::Views;
+
+/// How long a channel that closed with no exit status waits for its connection to say it
+/// went down, to tell a lost connection from a session the server ended.
+const DOWN_GRACE: Duration = Duration::from_secs(1);
+
+/// The most a Telnet session reads from its stream at once.
+const TELNET_READ_BYTES: usize = 16 * 1024;
+
+/// What the core asks of a session.
+pub(crate) enum Command {
+    Attach {
+        view: ViewId,
+        sink: Arc<dyn ViewSink>,
+    },
+    Detach {
+        view: ViewId,
+    },
+    Acknowledge {
+        view: ViewId,
+        offset: u64,
+    },
+    Focus {
+        view: ViewId,
+    },
+    Resize {
+        view: ViewId,
+        size: TerminalSize,
+    },
+    Write {
+        bytes: Vec<u8>,
+        origin: InputOrigin,
+    },
+    /// Connect again, as the person asked: only from disconnected or failed.
+    Reconnect(Box<Again>),
+    Close,
+}
+
+/// What a session reconnects with: its connection resolved again, and whoever asked.
+pub(crate) struct Again {
+    pub(crate) connection: ResolvedConnection,
+    pub(crate) interaction: Arc<dyn Interaction>,
+}
+
+/// Written into the stream before a session connects again: whatever the program that was
+/// lost left on (keys, mouse, pasting, a hidden cursor) is reset, and the new output starts on
+/// a line of its own, below the old one, which stays as history.
+const AGAIN: &[u8] =
+    b"\x1b[0m\x1b[?25h\x1b[?1l\x1b>\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\r\n";
+
+/// Everything a session starts with.
+pub(crate) struct Start {
+    pub(crate) session: SessionId,
+    pub(crate) connection: ResolvedConnection,
+    pub(crate) routes: Routes,
+    pub(crate) keychain: Arc<dyn Keychain>,
+    pub(crate) programs: Arc<dyn Programs>,
+    pub(crate) interaction: Arc<dyn Interaction>,
+    pub(crate) size: TerminalSize,
+    pub(crate) recent_output_bytes: usize,
+    pub(crate) commands: mpsc::UnboundedReceiver<Command>,
+    pub(crate) core: CoreRef,
+}
+
+/// The state a session opens in: connecting, on the first part of its route.
+pub(crate) fn first_state(connection: &ResolvedConnection) -> SessionState {
+    let stage = if connection.route.proxy.is_some() {
+        ConnectStage::Proxy
+    } else {
+        match hops(connection) {
+            0 => ConnectStage::Opening,
+            total => ConnectStage::Hop { index: 0, total },
+        }
+    };
+    SessionState::Connecting { stage }
+}
+
+/// The hops the transport connects to: every jump server, and for SSH the server too.
+fn hops(connection: &ResolvedConnection) -> usize {
+    let jumps = connection.route.hops.len();
+    match connection.endpoint {
+        ResolvedEndpoint::Ssh { .. } => jumps + 1,
+        ResolvedEndpoint::Telnet { .. } => jumps,
+    }
+}
+
+/// The session's task, until it is closed or the core is gone.
+pub(crate) async fn run(start: Start) {
+    let Start {
+        session,
+        connection,
+        routes,
+        keychain,
+        programs,
+        interaction,
+        size,
+        recent_output_bytes,
+        commands,
+        core,
+    } = start;
+    let mut actor = Actor {
+        session,
+        core,
+        commands,
+        state: first_state(&connection),
+        routes,
+        output: RecentOutput::new(recent_output_bytes),
+        screen: ScreenCopy::new(size),
+        views: Views::default(),
+        size,
+        charset: Charset::Utf8,
+    };
+    let mut connection = connection;
+    let mut interaction = interaction;
+    // Each turn is one life of the session: it connects, runs and stops. Only the person
+    // starts another (`Core::reconnect`); nothing typed in the last one is sent again.
+    while let Some(stopped) = actor
+        .live(&connection, keychain.clone(), programs.clone(), interaction)
+        .await
+    {
+        actor.set_state(stopped);
+        let Some(again) = actor.wait_for_the_person().await else {
+            break;
+        };
+        connection = again.connection;
+        interaction = again.interaction;
+        actor.again(&connection);
+    }
+    actor.finish();
+}
+
+struct Actor {
+    session: SessionId,
+    core: CoreRef,
+    commands: mpsc::UnboundedReceiver<Command>,
+    state: SessionState,
+    /// The server's connections, shared with its other sessions.
+    routes: Routes,
+    output: RecentOutput,
+    /// The copy of the screen of ADR-020, at `size`.
+    screen: ScreenCopy,
+    views: Views,
+    /// The session's one size: that of the view the person last typed in or resized. Only
+    /// [`Actor::set_size`] changes it.
+    size: TerminalSize,
+    /// The server's character encoding (`terminal.encoding`): what it sends is decoded to
+    /// UTF-8 before the screen copy and the views, and what is typed is encoded for it.
+    charset: Charset,
+}
+
+impl Actor {
+    /// Connects, opens the shell (or the Telnet stream) and runs it until it ends. Returns the
+    /// state it stopped in (failed or disconnected), or `None` if the person closed the
+    /// session.
+    async fn live(
+        &mut self,
+        connection: &ResolvedConnection,
+        keychain: Arc<dyn Keychain>,
+        programs: Arc<dyn Programs>,
+        interaction: Arc<dyn Interaction>,
+    ) -> Option<SessionState> {
+        self.charset = match Charset::for_label(&connection.terminal.encoding) {
+            Ok(charset) => charset,
+            Err(unknown) => {
+                return Some(SessionState::Failed {
+                    failure: Failure {
+                        stage: self.stage(),
+                        kind: FailureKind::Other,
+                        message: unknown.to_string(),
+                    },
+                });
+            }
+        };
+        let (plan, remember_in) = match self.plan(connection, &keychain, &programs).await {
+            Ok(planned) => planned,
+            Err(failure) => return Some(SessionState::Failed { failure }),
+        };
+        // A password typed for a hop whose reference is the keychain is remembered there, once
+        // the server accepted it.
+        let remembering = Arc::new(KeychainInteraction::new(interaction, keychain, remember_in));
+        let interaction: Arc<dyn Interaction> = remembering.clone();
+        match plan {
+            Plan::Connection { route } => {
+                self.live_ssh(route, connection, interaction, &remembering)
+                    .await
+            }
+            Plan::Stream { route, target } => {
+                self.live_telnet(route, target, connection, interaction, &remembering)
+                    .await
+            }
+        }
+    }
+
+    /// Tells the window of every password the person asked to remember that the keychain did
+    /// not keep. The session goes on.
+    fn report_not_saved(&self, remembering: &KeychainInteraction) {
+        for failure in remembering.failures() {
+            if let Some(core) = self.core.upgrade() {
+                core.changed(CoreEvent::SecretNotSaved {
+                    session: self.session,
+                    message: failure.to_string(),
+                });
+            }
+        }
+    }
+
+    /// An SSH session: a channel on the server's connection (connecting with `route` if it
+    /// has none, and asking before a second one, ADR-021), then a shell with a PTY on it.
+    async fn live_ssh(
+        &mut self,
+        route: RouteSpec,
+        connection: &ResolvedConnection,
+        interaction: Arc<dyn Interaction>,
+        remembering: &KeychainInteraction,
+    ) -> Option<SessionState> {
+        let total = hops(connection);
+        let (stages_sender, mut stages) = mpsc::unbounded_channel();
+        let routes = self.routes.clone();
+        // The route goes to the route's actor, which drops it, and its secrets, once the
+        // request is answered.
+        let request = routes.session(
+            connection,
+            route,
+            Asker::Person,
+            interaction,
+            Some(stages_sender),
+        );
+        let opened = self
+            .while_connecting(request, Some(&mut stages), total)
+            .await?;
+        self.report_not_saved(remembering);
+        let opened = match opened {
+            Ok(opened) => opened,
+            Err(unavailable) => return Some(self.unavailable(unavailable)),
+        };
+        let Opened {
+            channel,
+            connection: shared,
+            number,
+            lease,
+        } = opened;
+        self.on_connection(number);
+        self.announce_legacy_algorithms(&shared);
+
+        self.set_state(SessionState::Connecting {
+            stage: ConnectStage::Opening,
+        });
+        let requested = self.size;
+        let starting = start_shell(
+            channel,
+            &connection.terminal.term_type,
+            requested,
+            connection.session.command.as_deref(),
+        );
+        // A channel that does not start is dropped here, and then its lease: the connection
+        // closes if it was its last.
+        let channel = match self.while_connecting(starting, None, total).await {
+            Some(Ok(channel)) => channel,
+            Some(Err(error)) => return Some(self.failed(&error)),
+            None => return None,
+        };
+        if self.size != requested {
+            let _ = channel
+                .resize(self.size.cols.into(), self.size.rows.into())
+                .await;
+        }
+        self.set_state(SessionState::Connected);
+        let stopped = self.connected(&shared, channel).await;
+        drop(lease);
+        stopped
+    }
+
+    /// Never silent (ADR-019): a session whose connection agreed a legacy algorithm says so,
+    /// naming it, as soon as the connection is up and before its terminal opens. With the
+    /// switch on and a server that offers better, nothing is said.
+    fn announce_legacy_algorithms(&self, connection: &Connection) {
+        let algorithms = connection
+            .algorithms()
+            .map(|agreed| agreed.legacy())
+            .unwrap_or_default();
+        if algorithms.is_empty() {
+            return;
+        }
+        if let Some(core) = self.core.upgrade() {
+            core.changed(CoreEvent::LegacyAlgorithms {
+                session: self.session,
+                algorithms,
+            });
+        }
+    }
+
+    /// A Telnet session (ADR-012): a byte stream to the device over the route, and the
+    /// negotiation over it. Nothing is typed for the person: the device asks, and they answer
+    /// in the terminal.
+    async fn live_telnet(
+        &mut self,
+        route: RouteSpec,
+        target: Target,
+        connection: &ResolvedConnection,
+        interaction: Arc<dyn Interaction>,
+        remembering: &KeychainInteraction,
+    ) -> Option<SessionState> {
+        let total = hops(connection);
+        let (stages_sender, mut stages) = mpsc::unbounded_channel();
+        let observer = move |stage: RouteStage| {
+            let _ = stages_sender.send(stage);
+        };
+        let routes = self.routes.clone();
+        let known_hosts = routes.known_hosts();
+        let opening =
+            spelaion_transport::open_stream(&route, known_hosts, &target, interaction, observer);
+        let opened = self
+            .while_connecting(opening, Some(&mut stages), total)
+            .await?;
+        // The route's secrets go with it, now that it is up or failed.
+        drop(route);
+        self.report_not_saved(remembering);
+        let stream = match opened {
+            Ok(stream) => stream,
+            Err(error) => return Some(self.failed(&error)),
+        };
+        let mut negotiation = Negotiation::new(&connection.terminal.term_type, self.size);
+        let first = negotiation.start();
+        let (reader, writer) = tokio::io::split(stream);
+        let mut link = TelnetLink {
+            writer,
+            negotiation,
+        };
+        self.set_state(SessionState::Connected);
+        if let Err(error) = link.writer.write_all(&first).await {
+            return Some(SessionState::Disconnected {
+                reason: DisconnectReason::Lost {
+                    message: error.to_string(),
+                },
+            });
+        }
+        self.telnet_connected(reader, link).await
+    }
+
+    /// The route for the transport, with its secrets read: a connection to an SSH server, or
+    /// a stream to a Telnet device.
+    /// The route for the transport, with its secrets read (`secrets::read_secrets_with`), and
+    /// for each hop the keychain entry a password asked for it is remembered in. They are read
+    /// on a thread of their own: a keychain, `op` or a password command may take a while.
+    async fn plan(
+        &self,
+        connection: &ResolvedConnection,
+        keychain: &Arc<dyn Keychain>,
+        programs: &Arc<dyn Programs>,
+    ) -> Result<(Plan, Vec<Option<String>>), Failure> {
+        let stage = self.stage();
+        let failure = |message: String| Failure {
+            stage,
+            kind: FailureKind::Other,
+            message,
+        };
+        let (owned, keychain, programs) = (connection.clone(), keychain.clone(), programs.clone());
+        let read = tokio::task::spawn_blocking(move || {
+            read_secrets_with(
+                &owned,
+                keychain.as_ref(),
+                &|name| std::env::var(name).ok(),
+                programs.as_ref(),
+            )
+        })
+        .await
+        .map_err(|_| failure("reading the route's passwords stopped".into()))?
+        .map_err(|error| failure(error.to_string()))?;
+        Ok((route::plan(connection, read.secrets), read.remember_in))
+    }
+
+    /// Waits for `work` while still answering the core: views attach, acknowledge and resize
+    /// meanwhile, and each part of the route that starts moves the state on. `None` if the
+    /// person closed the session first; `work` is then dropped, which abandons it.
+    async fn while_connecting<F: Future>(
+        &mut self,
+        work: F,
+        mut stages: Option<&mut mpsc::UnboundedReceiver<RouteStage>>,
+        total: usize,
+    ) -> Option<F::Output> {
+        tokio::pin!(work);
+        loop {
+            tokio::select! {
+                // A stage reported before `work` finished is read before its result, so a
+                // failure is placed on the part of the route that failed.
+                biased;
+                Some(stage) = next_stage(&mut stages) => {
+                    let stage = match stage {
+                        RouteStage::Proxy => ConnectStage::Proxy,
+                        RouteStage::Hop(index) => ConnectStage::Hop { index, total },
+                    };
+                    self.set_state(SessionState::Connecting { stage });
+                }
+                command = self.commands.recv() => match command {
+                    None | Some(Command::Close) => return None,
+                    Some(command) => self.without_a_program(command),
+                },
+                done = &mut work => return Some(done),
+            }
+        }
+    }
+
+    /// The shell runs: its output goes to the views, input and sizes to it. Returns the state
+    /// it ended in, or `None` if the person closed the session.
+    async fn connected(
+        &mut self,
+        connection: &Connection,
+        mut channel: SessionChannel,
+    ) -> Option<SessionState> {
+        let mut exit_status = None;
+        loop {
+            // The slowest view holds the session back: nothing is read from the network,
+            // which is what slows the server.
+            let held_back = self.views.held_back(self.output.end());
+            tokio::select! {
+                biased;
+                command = self.commands.recv() => match command {
+                    None | Some(Command::Close) => {
+                        channel.close().await;
+                        return None;
+                    }
+                    Some(command) => self.with_the_program(command, &channel).await,
+                },
+                event = channel.next(), if !held_back => {
+                    let mut next = event;
+                    if let Some(ChannelEvent::Data(bytes) | ChannelEvent::Stderr(bytes)) = next {
+                        let (bytes, after) = gather(&mut channel, bytes).await;
+                        self.emit(&bytes);
+                        let Some(after) = after else { continue };
+                        next = after;
+                    }
+                    match next {
+                        Some(ChannelEvent::Data(bytes) | ChannelEvent::Stderr(bytes)) => {
+                            self.emit(&bytes);
+                        }
+                        Some(ChannelEvent::ExitStatus(status)) => exit_status = Some(status),
+                        Some(ChannelEvent::ExitSignal { .. } | ChannelEvent::Eof) => {}
+                        None => break,
+                    }
+                }
+            }
+        }
+        let reason = why_it_ended(connection, exit_status).await;
+        Some(SessionState::Disconnected { reason })
+    }
+
+    /// The Telnet stream is open: what the device sends goes through the negotiation, then
+    /// to the views; input and sizes go to it. Returns the state it ended in, or `None` if the
+    /// person closed the session.
+    async fn telnet_connected(
+        &mut self,
+        mut reader: ReadHalf<ByteStream>,
+        mut link: TelnetLink,
+    ) -> Option<SessionState> {
+        let mut buffer = vec![0u8; TELNET_READ_BYTES];
+        loop {
+            // The slowest view holds the session back: nothing is read from the network.
+            let held_back = self.views.held_back(self.output.end());
+            tokio::select! {
+                biased;
+                command = self.commands.recv() => match command {
+                    None | Some(Command::Close) => {
+                        let _ = link.writer.shutdown().await;
+                        return None;
+                    }
+                    Some(command) => self.with_telnet(command, &mut link).await,
+                },
+                read = reader.read(&mut buffer), if !held_back => match read {
+                    // The device closed the connection: the person logged out.
+                    Ok(0) => {
+                        return Some(SessionState::Disconnected {
+                            reason: DisconnectReason::Ended { exit_status: None },
+                        });
+                    }
+                    Ok(read) => {
+                        let received = link.negotiation.receive(&buffer[..read]);
+                        if !received.reply.is_empty() {
+                            // A failed write is the connection ending, which the read reports.
+                            let _ = link.writer.write_all(&received.reply).await;
+                        }
+                        if !received.data.is_empty() {
+                            self.emit(&received.data);
+                        }
+                    }
+                    Err(error) => {
+                        return Some(SessionState::Disconnected {
+                            reason: DisconnectReason::Lost {
+                                message: error.to_string(),
+                            },
+                        });
+                    }
+                },
+            }
+        }
+    }
+
+    /// A command while a Telnet stream is open: the same rules as a shell's, with what is
+    /// typed encoded and escaped for the device, and a size told only if it agreed to hear it.
+    async fn with_telnet(&mut self, command: Command, link: &mut TelnetLink) {
+        match command {
+            Command::Write { bytes, origin } => {
+                if !self.views.may_speak(origin) {
+                    return;
+                }
+                if let InputOrigin::View(view) = origin
+                    && let Some(size) = self.views.size(view)
+                {
+                    self.take_telnet_size(size, link).await;
+                }
+                let encoded = self.charset.encode(&bytes);
+                let escaped = link.negotiation.send(&encoded);
+                let _ = link.writer.write_all(&escaped).await;
+            }
+            Command::Resize { view, size } => {
+                if self.views.set_size(view, size) {
+                    self.take_telnet_size(size, link).await;
+                }
+            }
+            // Only a disconnected or failed session reconnects.
+            Command::Reconnect(_) => {}
+            Command::Attach { .. }
+            | Command::Detach { .. }
+            | Command::Acknowledge { .. }
+            | Command::Focus { .. }
+            | Command::Close => self.about_views(command),
+        }
+    }
+
+    async fn take_telnet_size(&mut self, size: TerminalSize, link: &mut TelnetLink) {
+        if size != self.size {
+            self.set_size(size);
+            let told = link.negotiation.resize(size);
+            if !told.is_empty() {
+                let _ = link.writer.write_all(&told).await;
+            }
+        }
+    }
+
+    /// Disconnected or failed: views still come and go, until the person closes it (`None`)
+    /// or asks to connect again.
+    async fn wait_for_the_person(&mut self) -> Option<Again> {
+        while let Some(command) = self.commands.recv().await {
+            match command {
+                Command::Close => return None,
+                Command::Reconnect(again) => return Some(*again),
+                command => self.without_a_program(command),
+            }
+        }
+        None
+    }
+
+    /// A new life of the session: connecting again, from the first part of the route, below
+    /// the output of the last one.
+    fn again(&mut self, connection: &ResolvedConnection) {
+        let mut reset = Vec::new();
+        if self.screen.on_alternate_screen() {
+            reset.extend_from_slice(b"\x1b[?1049l");
+        }
+        reset.extend_from_slice(AGAIN);
+        self.emit_utf8(&reset);
+        self.set_state(first_state(connection));
+    }
+
+    /// A command while there is no program to reach: input is dropped, a size is kept for
+    /// when there is one.
+    fn without_a_program(&mut self, command: Command) {
+        match command {
+            Command::Write { .. } => {}
+            Command::Resize { view, size } => {
+                if self.views.set_size(view, size) {
+                    self.set_size(size);
+                }
+            }
+            // Only a disconnected or failed session reconnects.
+            Command::Reconnect(_) => {}
+            Command::Attach { .. }
+            | Command::Detach { .. }
+            | Command::Acknowledge { .. }
+            | Command::Focus { .. }
+            | Command::Close => self.about_views(command),
+        }
+    }
+
+    /// A command while the shell runs.
+    async fn with_the_program(&mut self, command: Command, channel: &SessionChannel) {
+        match command {
+            Command::Write { bytes, origin } => {
+                if !self.views.may_speak(origin) {
+                    return;
+                }
+                // The view typed in is the one the person last used: the session takes its
+                // size.
+                if let InputOrigin::View(view) = origin
+                    && let Some(size) = self.views.size(view)
+                {
+                    self.take_size(size, channel).await;
+                }
+                // A failed write is the connection ending, which the channel reports next.
+                let encoded = self.charset.encode(&bytes);
+                let _ = channel.write(&encoded).await;
+            }
+            Command::Resize { view, size } => {
+                if self.views.set_size(view, size) {
+                    self.take_size(size, channel).await;
+                }
+            }
+            // Only a disconnected or failed session reconnects.
+            Command::Reconnect(_) => {}
+            Command::Attach { .. }
+            | Command::Detach { .. }
+            | Command::Acknowledge { .. }
+            | Command::Focus { .. }
+            | Command::Close => self.about_views(command),
+        }
+    }
+
+    /// Attaching, detaching, acknowledging and focusing: the same in every state.
+    fn about_views(&mut self, command: Command) {
+        match command {
+            Command::Attach { view, sink } => {
+                if !self
+                    .views
+                    .attach(view, sink, &self.state, &self.output, &self.screen)
+                {
+                    self.forget(&[view]);
+                }
+            }
+            Command::Detach { view } => self.views.detach(view),
+            Command::Acknowledge { view, offset } => {
+                self.views.acknowledge(view, offset, self.output.end());
+            }
+            Command::Focus { view } => self.views.focus(view),
+            // The callers handle these first.
+            Command::Resize { .. }
+            | Command::Write { .. }
+            | Command::Reconnect(_)
+            | Command::Close => {}
+        }
+    }
+
+    async fn take_size(&mut self, size: TerminalSize, channel: &SessionChannel) {
+        if size != self.size {
+            self.set_size(size);
+            let _ = channel.resize(size.cols.into(), size.rows.into()).await;
+        }
+    }
+
+    /// The session's size, and its copy of the screen's with it: never one apart from the
+    /// other.
+    fn set_size(&mut self, size: TerminalSize) {
+        self.size = size;
+        self.screen.resize(size);
+    }
+
+    /// Output from the program, in the server's encoding: decoded to UTF-8, kept, drawn on the
+    /// copy of the screen, and sent to every view.
+    fn emit(&mut self, bytes: &[u8]) {
+        let decoded = self.charset.decode(bytes);
+        self.emit_utf8(&decoded);
+    }
+
+    /// Output already in UTF-8 (the core's own, like the reset before a reconnect): kept, drawn
+    /// on the copy of the screen, and sent to every view, past the server's decoder and what
+    /// it may still hold of a character the lost session cut.
+    fn emit_utf8(&mut self, bytes: &[u8]) {
+        self.screen.feed(self.output.end(), bytes);
+        for batch in self.output.push(bytes) {
+            let gone = self.views.output(&batch);
+            self.forget(&gone);
+        }
+    }
+
+    /// Moves to `next`, if the lifecycle allows it, and tells the views and the core.
+    fn set_state(&mut self, next: SessionState) {
+        if self.state == next {
+            return;
+        }
+        if !self.state.may_become(&next) {
+            debug_assert!(false, "{:?} may not become {next:?}", self.state);
+            return;
+        }
+        self.state = next.clone();
+        let gone = self.views.state(&next);
+        self.forget(&gone);
+        if let Some(core) = self.core.upgrade() {
+            core.changed(CoreEvent::SessionChanged {
+                session: self.session,
+                state: next,
+            });
+        }
+    }
+
+    /// Closed: the views are told and detached, and the session is removed.
+    fn finish(&mut self) {
+        self.set_state(SessionState::Closed);
+        let views = self.views.detach_all();
+        if let Some(core) = self.core.upgrade() {
+            core.forget_views(&views);
+            core.changed(CoreEvent::SessionRemoved {
+                session: self.session,
+            });
+        }
+    }
+
+    fn forget(&self, views: &[ViewId]) {
+        if let Some(core) = self.core.upgrade() {
+            core.forget_views(views);
+        }
+    }
+
+    /// The part of connecting the session is on.
+    fn stage(&self) -> ConnectStage {
+        match &self.state {
+            SessionState::Connecting { stage } => *stage,
+            SessionState::Connected
+            | SessionState::Disconnected { .. }
+            | SessionState::Failed { .. }
+            | SessionState::Closed => ConnectStage::Opening,
+        }
+    }
+
+    /// The failure for a transport error, on the part of the route the session was on.
+    fn failed(&self, error: &TransportError) -> SessionState {
+        let kind = match error {
+            TransportError::Connect { .. } => FailureKind::Unreachable,
+            TransportError::HostKeyChanged {
+                host, file, line, ..
+            } => FailureKind::HostKeyChanged {
+                stored: StoredKey {
+                    host: host.clone(),
+                    file: file.clone(),
+                    line: *line,
+                },
+            },
+            TransportError::HostKeyRevoked {
+                host, file, line, ..
+            } => FailureKind::HostKeyRevoked {
+                stored: StoredKey {
+                    host: host.clone(),
+                    file: file.clone(),
+                    line: *line,
+                },
+            },
+            TransportError::HostKeyRejected { .. } => FailureKind::HostKeyRejected,
+            TransportError::Auth { .. } => FailureKind::Authentication,
+            TransportError::Cancelled => FailureKind::Cancelled,
+            TransportError::Timeout { .. } => FailureKind::Timeout,
+            TransportError::Proxy { .. } => FailureKind::Proxy,
+            TransportError::SessionRefused { .. } => FailureKind::SessionRefused,
+            // A Telnet device the stream could not reach.
+            TransportError::Target { .. } => FailureKind::Unreachable,
+            TransportError::Hop { .. } | TransportError::Other(_) => FailureKind::Other,
+        };
+        // The transport's messages name the hop and hold no secret.
+        self.failure(kind, error.to_string())
+    }
+
+    /// The failure for a channel the route could not give.
+    fn unavailable(&self, unavailable: Unavailable) -> SessionState {
+        match unavailable {
+            Unavailable::Failed(error) => self.failed(&error),
+            Unavailable::Refused(message) => self.failure(FailureKind::SessionRefused, message),
+        }
+    }
+
+    fn failure(&self, kind: FailureKind, message: String) -> SessionState {
+        SessionState::Failed {
+            failure: Failure {
+                stage: self.stage(),
+                kind,
+                message,
+            },
+        }
+    }
+
+    /// The session's channel is on connection `number` of its route: the core is told.
+    fn on_connection(&self, number: u32) {
+        if let Some(core) = self.core.upgrade() {
+            core.changed(CoreEvent::SessionOnConnection {
+                session: self.session,
+                number,
+            });
+        }
+    }
+}
+
+/// A Telnet session's way to its device: the stream's writing half and the negotiation.
+struct TelnetLink {
+    writer: WriteHalf<ByteStream>,
+    negotiation: Negotiation,
+}
+
+/// The next stage reported, or never when there is nothing to report them.
+async fn next_stage(
+    stages: &mut Option<&mut mpsc::UnboundedReceiver<RouteStage>>,
+) -> Option<RouteStage> {
+    match stages {
+        Some(stages) => stages.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// On `channel`, a PTY of `size`, and the shell or `command`.
+async fn start_shell(
+    mut channel: SessionChannel,
+    term: &str,
+    size: TerminalSize,
+    command: Option<&str>,
+) -> Result<SessionChannel, TransportError> {
+    channel
+        .request_pty(term, size.cols.into(), size.rows.into())
+        .await?;
+    match command {
+        Some(command) => channel.exec(command).await?,
+        None => channel.shell().await?,
+    }
+    Ok(channel)
+}
+
+/// Why a shell channel closed: the program ended (the server said how), or the connection was
+/// lost under it.
+async fn why_it_ended(connection: &Connection, exit_status: Option<u32>) -> DisconnectReason {
+    if exit_status.is_some() {
+        return DisconnectReason::Ended { exit_status };
+    }
+    let state = match connection.state() {
+        ConnectionState::Up => tokio::time::timeout(DOWN_GRACE, connection.ended())
+            .await
+            .unwrap_or(ConnectionState::Up),
+        ended @ (ConnectionState::Down { .. } | ConnectionState::Closed) => ended,
+    };
+    match state {
+        ConnectionState::Down { reason } => DisconnectReason::Lost { message: reason },
+        ConnectionState::Up | ConnectionState::Closed => DisconnectReason::Ended { exit_status },
+    }
+}
+
+/// `first`, and whatever else of the program's output the server has already sent, up to a
+/// batch: the views get one batch per gathering instead of one per SSH packet (a few KB each),
+/// which in the app is one message over its channel and one acknowledgement each (SSH-161).
+/// Nothing waits: what has not arrived yet is the next turn's. The event that stopped the
+/// gathering, when it was not output, comes back to be handled; `None` when there was none.
+async fn gather(
+    channel: &mut SessionChannel,
+    first: Vec<u8>,
+) -> (Vec<u8>, Option<Option<ChannelEvent>>) {
+    // An SSH packet carries at most this much: a gathering never passes a batch, so the views
+    // stay at most a high-water mark and one batch behind (ADR-005).
+    const PACKET_MAX_BYTES: usize = 32 * 1024;
+    let mut bytes = first;
+    while bytes.len() + PACKET_MAX_BYTES <= BATCH_MAX_BYTES {
+        // `next` only waits on the channel's queue: dropping it when nothing is there loses
+        // nothing.
+        let ready = tokio::select! {
+            biased;
+            event = channel.next() => Some(event),
+            () = std::future::ready(()) => None,
+        };
+        match ready {
+            Some(Some(ChannelEvent::Data(more) | ChannelEvent::Stderr(more))) => {
+                bytes.extend_from_slice(&more);
+            }
+            Some(other) => return (bytes, Some(other)),
+            None => break,
+        }
+    }
+    (bytes, None)
+}

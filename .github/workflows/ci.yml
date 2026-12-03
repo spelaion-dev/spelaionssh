@@ -1,0 +1,439 @@
+# CI is the code reviewer (ADR-016): nobody reads the code line by line, so nothing gets into
+# `dev` or `main` without passing through here.
+#
+# It runs on every pull request, on every entry of `dev`'s merge queue, on every push to `dev`
+# and `main` (except one that only touches documentation), and by hand on any branch. The
+# repository is public, so Actions minutes are free: everything runs on Windows, Linux and
+# macOS where the operating system can make a difference.
+#
+# Branch protection requires one check only: "CI passed", the last job. It passes only when
+# every other job of this file passed, and it fails if a job is missing from its `needs`. A
+# new job is therefore required as soon as it is added here and to that list; the protection
+# itself never changes (`.github/branch-protection/`).
+#
+# Versions: actions are pinned to a commit (the comment names the release), and Rust to a
+# version, so a run only changes when this file does. They are the ones SpelaionDB pins: bump
+# them together.
+name: CI
+
+on:
+  pull_request:
+  # An entry of `dev`'s merge queue: the pull request on top of the current `dev` and of the
+  # ones queued before it. It never takes `paths-ignore`: the required check must always report.
+  merge_group:
+  push:
+    branches: [main, dev]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request replaces a run still going; on `main`
+# every run finishes.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+# Careful with new variables here: rust-cache makes every one that starts with CARGO, RUST or
+# CC part of its key, so adding one starts the caches from scratch.
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+  # No debug information in CI builds: smaller caches and target directories. A backtrace in
+  # a failing test still names the test.
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  fmt:
+    name: Format
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: 1.99.1
+          components: rustfmt
+      - run: cargo fmt --all --check
+
+  rust:
+    name: Rust · ${{ matrix.name }} · clippy and tests
+    runs-on: ${{ matrix.os }}
+    # A hung test must not hold the runner for GitHub's default of six hours.
+    timeout-minutes: 60
+    strategy:
+      # One system failing does not hide what the others say.
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-latest
+          - name: Windows
+            os: windows-latest
+          - name: macOS
+            os: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The libraries the workspace links on Linux, installed only once a crate that needs them
+      # is in Cargo.lock: WebKitGTK and friends for the Tauri app (ADR-002), D-Bus for the
+      # keychain (Secret Service). A new system library goes here, with the crate that needs it.
+      - name: Install the system libraries (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          packages=()
+          if grep -qx 'name = "webkit2gtk-sys"' Cargo.lock; then
+            packages+=(libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev)
+          fi
+          if grep -qx 'name = "libdbus-sys"' Cargo.lock; then
+            packages+=(libdbus-1-dev)
+          fi
+          if [ "${#packages[@]}" -eq 0 ]; then
+            echo "No crate in Cargo.lock needs a system library."
+            exit 0
+          fi
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends pkg-config "${packages[@]}"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: 1.99.1
+          components: clippy
+      # The caches are saved only by pushes to `dev` and `main`; pull requests read them.
+      # GitHub keeps 10 GB per repository, and one copy per pull request pushes the useful ones
+      # out.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' }}
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      # The desktop app's own tests (commands that panic, `src-tauri/src/panics.rs`): its
+      # library says `test = false` because a Tauri test executable does not start on Windows,
+      # so `--workspace` skips them. On Linux it starts: named, they run.
+      - name: The desktop app's tests (Linux)
+        if: runner.os == 'Linux'
+        run: cargo test --locked -p spelaionssh-desktop --lib
+      # The page's TypeScript types are generated from Rust (SSH-19): the committed file must be
+      # what `npm run bindings` writes now. One system is enough, the output is the same on all.
+      - name: The generated bindings are up to date (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cargo run -q --locked -p spelaionssh-desktop --features bindings --bin export-bindings
+          if ! git diff --exit-code apps/desktop/src/bindings.ts; then
+            echo "::error file=apps/desktop/src/bindings.ts::Stale: run 'npm run bindings' in apps/desktop and commit the result."
+            exit 1
+          fi
+
+  # ── Tests against real servers (SSH-12) ──────────────────────────────────────────────────
+  # Starts `testing/docker` and runs the whole workspace's tests with its variables. Windows
+  # and macOS runners do not run Linux containers, so it is Linux only, and the same tests are
+  # skipped in the "Rust" jobs above (skipped does not count as tested). Here none may be
+  # skipped: SPELAION_TEST_REQUIRE turns a missing variable into a failing test.
+  servers:
+    name: Tests against real servers · Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Started first: the images build while Rust installs and compiles.
+      - name: Build testing/docker
+        run: docker compose -f testing/docker/compose.yaml build
+      # The same as in the "Rust" job: keep the two lists equal.
+      - name: Install the system libraries
+        shell: bash
+        run: |
+          packages=()
+          if grep -qx 'name = "webkit2gtk-sys"' Cargo.lock; then
+            packages+=(libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev)
+          fi
+          if grep -qx 'name = "libdbus-sys"' Cargo.lock; then
+            packages+=(libdbus-1-dev)
+          fi
+          if [ "${#packages[@]}" -eq 0 ]; then
+            echo "No crate in Cargo.lock needs a system library."
+            exit 0
+          fi
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends pkg-config "${packages[@]}"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: 1.99.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' }}
+      - name: Build the tests
+        run: cargo test --workspace --locked --no-run
+      - name: Start testing/docker
+        run: docker compose -f testing/docker/compose.yaml up -d --wait --wait-timeout 180
+      # Not CARGO_, RUST_ or CC_ variables, so rust-cache's key does not change.
+      - name: Load its variables, and require every test to run
+        shell: bash
+        run: |
+          cat testing/docker/test.env >> "$GITHUB_ENV"
+          echo "SPELAION_TEST_REQUIRE=1" >> "$GITHUB_ENV"
+      # The agent tests: an ssh-agent of this job's own, holding testing/docker's agent key (the
+      # tests add and remove their own keys through the agent protocol). It lives until the job
+      # ends.
+      - name: Start an SSH agent for the agent tests
+        shell: bash
+        run: |
+          eval "$(ssh-agent -s)"
+          ssh-add testing/docker/keys/id_agent
+          echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
+          echo "SSH_AGENT_PID=$SSH_AGENT_PID" >> "$GITHUB_ENV"
+          echo "SPELAION_TEST_SSH_AGENT=1" >> "$GITHUB_ENV"
+      - run: cargo test --workspace --locked
+      - name: The servers' state and logs
+        if: failure()
+        run: |
+          docker compose -f testing/docker/compose.yaml ps -a
+          docker compose -f testing/docker/compose.yaml logs --no-color
+
+  deny:
+    name: Licenses, advisories, bans and sources
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Reads deny.toml. All four checks: licenses compatible with Apache-2.0, known
+      # vulnerabilities and unmaintained crates (RustSec), banned crates, and where crates come
+      # from. A new advisory can make this fail on a pull request that changed nothing: that
+      # is on purpose, it is news about the code that ships.
+      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+        with:
+          command: check
+
+  frontend:
+    name: App · ${{ matrix.name }} · frontend build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-latest
+          - name: Windows
+            os: windows-latest
+          - name: macOS
+            os: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The desktop app's page arrives with SSH-18. Until `apps/desktop/package.json` exists
+      # there is nothing to build: the job passes and says so, as a warning on the run and in
+      # its summary. From the pull request that adds the file on, every step below runs.
+      - name: Is there a frontend to build?
+        id: app
+        shell: bash
+        run: |
+          if [ -f apps/desktop/package.json ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            message="apps/desktop/package.json does not exist yet (SSH-18): the frontend was NOT built. This job passes only because there is nothing to build."
+            echo "::warning title=Frontend not built::$message"
+            echo "**Frontend not built:** $message" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - if: steps.app.outputs.present == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      # `npm ci` fails without a lock file or with one out of date: the build uses exactly the
+      # versions committed.
+      - if: steps.app.outputs.present == 'true'
+        working-directory: apps/desktop
+        run: npm ci
+      # The build is strict TypeScript and fails on a type error or a missing translation key
+      # (AGENTS.md, "Frontend style").
+      - if: steps.app.outputs.present == 'true'
+        working-directory: apps/desktop
+        run: npm run build
+
+  # ── The smoke test of the real app (SSH-26) ──────────────────────────────────────────────
+  # Builds the app with its page inside and drives it as a person would
+  # (`apps/desktop/smoke/run.mjs`): it adds a connection, answers and cancels each question a
+  # session asks (an unknown key, a password, a passphrase), types a command and reads its
+  # output, sees a changed key refused with nothing to accept it, and closes. Windows drives
+  # WebView2 over CDP; Linux drives WebKitGTK through tauri-driver, under a virtual display.
+  # Windows runners do not run Linux containers, so the Windows job logs in to the runner's own
+  # OpenSSH server, as a local user made for the run; Linux uses testing/docker's target.
+  smoke:
+    name: Smoke test of the app · ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-latest
+          - name: Windows
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build testing/docker (Linux)
+        if: runner.os == 'Linux'
+        run: docker compose -f testing/docker/compose.yaml build
+      # The same libraries as in the "Rust" job, and the WebDriver of WebKitGTK and a virtual
+      # display to run the app in.
+      - name: Install the system libraries (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update
+          # WebKitWebDriver's package was renamed (Ubuntu 26.04): whichever this image has.
+          driver=webkitgtk-webdriver
+          apt-cache show "$driver" > /dev/null 2>&1 || driver=webkit2gtk-driver
+          sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends pkg-config \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev "$driver" xvfb
+          command -v WebKitWebDriver || ls /usr/lib/*/webkit*gtk*/WebKitWebDriver
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: 1.99.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - working-directory: apps/desktop
+        run: npm ci
+      # A debug build with the page inside it (no installer); on Windows its window opens
+      # WebView2's debugging port (`smoke/build.mjs` says why).
+      - name: Build the app
+        working-directory: apps/desktop
+        run: npm run smoke:build
+      - name: Install tauri-driver (Linux)
+        if: runner.os == 'Linux'
+        run: cargo install tauri-driver --locked
+      - name: Start testing/docker (Linux)
+        if: runner.os == 'Linux'
+        run: docker compose -f testing/docker/compose.yaml up -d --wait --wait-timeout 180
+      - name: Run the smoke test (Linux)
+        if: runner.os == 'Linux'
+        working-directory: apps/desktop
+        run: xvfb-run -a npm run smoke
+      # The runner's own OpenSSH server (installed with Windows Server 2025, added otherwise), a
+      # local user with a password made for this run, and a key with a passphrase that the
+      # server does not know: the passphrase is asked, then the password.
+      - name: Start an SSH server and make its user (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) {
+            Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0 | Out-Null
+          }
+          Start-Service sshd
+          $password = 'Sm0ke-' + [guid]::NewGuid().ToString('N').Substring(0, 16) + '!'
+          Write-Output "::add-mask::$password"
+          New-LocalUser -Name smoke -Password (ConvertTo-SecureString $password -AsPlainText -Force) -PasswordNeverExpires | Out-Null
+          # The runner's sshd_config says `AllowGroups administrators "openssh users"`.
+          if (-not (Get-LocalGroup -Name 'OpenSSH Users' -ErrorAction SilentlyContinue)) {
+            New-LocalGroup -Name 'OpenSSH Users' | Out-Null
+          }
+          Add-LocalGroupMember -Group 'OpenSSH Users' -Member smoke
+          $key = Join-Path $env:RUNNER_TEMP 'smoke_key'
+          ssh-keygen -q -t ed25519 -N 'smoke-passphrase' -f $key
+          "SMOKE_HOST=127.0.0.1" >> $env:GITHUB_ENV
+          "SMOKE_PORT=22" >> $env:GITHUB_ENV
+          "SMOKE_USER=smoke" >> $env:GITHUB_ENV
+          "SMOKE_PASSWORD=$password" >> $env:GITHUB_ENV
+          "SMOKE_KEY=$key" >> $env:GITHUB_ENV
+          "SMOKE_PASSPHRASE=smoke-passphrase" >> $env:GITHUB_ENV
+          # cmd.exe is the server's shell: `^` is its escape, so the output holds "smoke-42"
+          # and the command line does not.
+          "SMOKE_COMMAND=echo smoke-4^2" >> $env:GITHUB_ENV
+      - name: Run the smoke test (Windows)
+        if: runner.os == 'Windows'
+        working-directory: apps/desktop
+        run: npm run smoke
+      - name: Keep the screenshots and the log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-${{ matrix.name }}
+          path: apps/desktop/smoke/out
+          if-no-files-found: ignore
+      - name: The servers' state and logs (Linux)
+        if: failure() && runner.os == 'Linux'
+        run: |
+          docker compose -f testing/docker/compose.yaml ps -a
+          docker compose -f testing/docker/compose.yaml logs --no-color
+      - name: The SSH server's log and settings (Windows)
+        if: failure() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-WinEvent -LogName 'OpenSSH/Operational' -MaxEvents 40 -ErrorAction SilentlyContinue |
+            Format-Table -AutoSize -Wrap TimeCreated, Message
+          Get-Content "$env:ProgramData\ssh\sshd_config" | Where-Object { $_ -notmatch '^\s*(#|$)' }
+          net user smoke
+
+  # The one check branch protection requires. It runs even when a job it needs failed or was
+  # cancelled, and passes only if every one of them passed. It also fails when a job of this
+  # file is missing from `needs`, so no job can be added here without being required.
+  ci-passed:
+    name: CI passed
+    if: always()
+    needs: [fmt, rust, servers, deny, frontend, smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/workflows/ci.yml
+          sparse-checkout-cone-mode: false
+      - name: Every job is required and passed
+        shell: bash
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          # The ids of this file's jobs: the keys indented by two spaces under `jobs:`.
+          jobs=$(awk '/^jobs:/ { in_jobs = 1; next } in_jobs && /^[^ #]/ { in_jobs = 0 }
+                      in_jobs && /^  [A-Za-z0-9_-]+:/ { sub(/^  /, ""); sub(/:.*/, ""); print }' \
+                   .github/workflows/ci.yml | grep -vx 'ci-passed' | sort)
+          needed=$(jq -r 'keys[]' <<< "$NEEDS" | sort)
+          status=0
+          missing=$(comm -23 <(echo "$jobs") <(echo "$needed"))
+          if [ -n "$missing" ]; then
+            for job in $missing; do
+              echo "::error title=Job not required::'$job' is not in the needs of 'CI passed': add it, or branch protection does not require it."
+            done
+            status=1
+          fi
+          failed=$(jq -r 'to_entries[] | select(.value.result != "success") | "\(.key): \(.value.result)"' <<< "$NEEDS")
+          if [ -n "$failed" ]; then
+            while IFS= read -r line; do
+              echo "::error title=Job did not pass::$line"
+            done <<< "$failed"
+            status=1
+          fi
+          if [ "$status" -eq 0 ]; then
+            echo "Every job passed:"
+            echo "$needed"
+          fi
+          exit "$status"

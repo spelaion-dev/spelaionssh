@@ -1,0 +1,1244 @@
+[
+ {
+  "name": "flood-ssh",
+  "run": 1,
+  "wallSeconds": 12.921,
+  "exit": 0,
+  "args": {
+   "bytes": "104857600",
+   "renderer": "webgl",
+   "scenario": "flood",
+   "source": "ssh",
+   "ssh-command": "cat /flood.txt; echo; echo END-OF-FLOOD",
+   "ssh-port": "2222",
+   "timeout": "900"
+  },
+  "host": {
+   "arch": "x86_64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": null,
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "26300",
+   "os": "windows",
+   "osVersion": "Windows 11 Pro",
+   "rawInputs": 122,
+   "tauri": "2.13.0",
+   "webview": "158.0.4370.45"
+  },
+  "result": {
+   "bytes": 105924921,
+   "complete": true,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 24,
+    "jsHeap": {
+     "total": 11277476,
+     "used": 6598472
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 Ti (0x00002208) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+     "vendor": "Google Inc. (NVIDIA)",
+     "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 800,
+     "width": 1200
+    }
+   },
+   "firstByteMs": 71.9,
+   "flow": {
+    "batchMax": 262144,
+    "flushWhenFull": true,
+    "frameMs": 16,
+    "highWater": 1048576,
+    "lowWater": 262144
+   },
+   "flowStats": {
+    "acked": 105924921,
+    "maxOutstanding": 1310720,
+    "messages": 511,
+    "pausedMs": 3441.169,
+    "pauses": 107,
+    "pumpMs": 0,
+    "sent": 105924921
+   },
+   "frames": {
+    "fps": 163.8,
+    "frames": 634,
+    "gapMs": {
+     "max": 12.2,
+     "mean": 6.105,
+     "min": 5.7,
+     "n": 634,
+     "p50": 6.1,
+     "p95": 6.2,
+     "p99": 6.4
+    },
+    "gapsOver100ms": 0,
+    "gapsOver250ms": 0,
+    "gapsOver50ms": 0
+   },
+   "lastLine": "c9c64c5088d6:~$ ",
+   "megabytes": 101,
+   "megabytesPerSecond": 26.1,
+   "memory": {
+    "afterMb": {
+     "privateMb": 156.4,
+     "processes": [
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 81.4,
+       "rssMb": 140.6
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 26.3,
+       "rssMb": 117.3
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 28,
+       "rssMb": 80.8
+      },
+      {
+       "name": "spike-terminal.exe",
+       "privateMb": 9.7,
+       "rssMb": 42.6
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 6.5,
+       "rssMb": 35.7
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 2.8,
+       "rssMb": 19.5
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 1.6,
+       "rssMb": 10
+      }
+     ],
+     "rssMb": 446.6
+    },
+    "beforeMb": {
+     "privateMb": 96.9,
+     "processes": [
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 24.9,
+       "rssMb": 115.8
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 29.9,
+       "rssMb": 85.9
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 26.6,
+       "rssMb": 79.1
+      },
+      {
+       "name": "spike-terminal.exe",
+       "privateMb": 4.9,
+       "rssMb": 37.5
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 6.2,
+       "rssMb": 35.2
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 2.8,
+       "rssMb": 19.5
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 1.6,
+       "rssMb": 10
+      }
+     ],
+     "rssMb": 383
+    },
+    "peakPrivateMb": 176.4,
+    "peakRssMb": 466,
+    "timelineMb": [
+     [
+      5823,
+      397.5,
+      109.8
+     ],
+     [
+      6041,
+      414.3,
+      126.8
+     ],
+     [
+      6263,
+      423,
+      135.1
+     ],
+     [
+      6478,
+      431.3,
+      143.2
+     ],
+     [
+      6693,
+      440.4,
+      152.3
+     ],
+     [
+      6907,
+      452.7,
+      164.7
+     ],
+     [
+      7123,
+      460.3,
+      171.2
+     ],
+     [
+      7344,
+      452.1,
+      162.4
+     ],
+     [
+      7561,
+      460.9,
+      172
+     ],
+     [
+      7781,
+      466,
+      176.4
+     ],
+     [
+      7998,
+      445.5,
+      155.9
+     ],
+     [
+      8211,
+      451.6,
+      161.9
+     ],
+     [
+      8426,
+      441.8,
+      152
+     ],
+     [
+      8647,
+      451.6,
+      161.4
+     ],
+     [
+      8864,
+      455.2,
+      165.6
+     ],
+     [
+      9083,
+      448.1,
+      158.1
+     ],
+     [
+      9298,
+      456,
+      166
+     ],
+     [
+      9511,
+      452.2,
+      162.1
+     ]
+    ]
+   },
+   "nativeLoopMs": {
+    "max": 3.705,
+    "mean": 0.368,
+    "min": 0.037,
+    "n": 187,
+    "p50": 0.087,
+    "p95": 1.598,
+    "p99": 2.852
+   },
+   "otherSession": {
+    "duringFlood": {
+     "echoMs": {
+      "max": 13.2,
+      "mean": 4.129,
+      "min": 1.2,
+      "n": 70,
+      "p50": 3,
+      "p95": 9.4,
+      "p99": 13.2
+     },
+     "invokeMs": {
+      "max": 17.6,
+      "mean": 5.607,
+      "min": 1.4,
+      "n": 70,
+      "p50": 4,
+      "p95": 13.2,
+      "p99": 17.6
+     },
+     "timeouts": 0
+    },
+    "idle": {
+     "echoMs": {
+      "max": 5.2,
+      "mean": 2.227,
+      "min": 1.6,
+      "n": 51,
+      "p50": 2,
+      "p95": 3.7,
+      "p99": 5.2
+     },
+     "invokeMs": {
+      "max": 7.4,
+      "mean": 3.167,
+      "min": 2.2,
+      "n": 51,
+      "p50": 2.9,
+      "p95": 4.6,
+      "p99": 7.4
+     },
+     "timeouts": 0
+    }
+   },
+   "pattern": "plain",
+   "processedSeconds": 3.861,
+   "scenario": "flood",
+   "seconds": 3.869,
+   "session": {
+    "drawn": 105924921,
+    "largestMessage": 262144,
+    "messages": 511,
+    "nonBinaryMessages": 0,
+    "received": 105924921
+   },
+   "sink": "xterm",
+   "sliceBytes": 32768,
+   "source": "ssh",
+   "timers": {
+    "lateMs": {
+     "max": 14,
+     "mean": 0.589,
+     "min": 0,
+     "n": 386,
+     "p50": 0,
+     "p95": 2.5,
+     "p99": 3.4
+    },
+    "over100ms": 0,
+    "over50ms": 0
+   },
+   "views": {
+    "main": {
+     "bufferLines": 1052,
+     "cols": 169,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 52,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    },
+    "side": {
+     "bufferLines": 13,
+     "cols": 169,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 13,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    }
+   }
+  }
+ },
+ {
+  "name": "flood-ssh",
+  "run": 2,
+  "wallSeconds": 11.604,
+  "exit": 0,
+  "args": {
+   "bytes": "104857600",
+   "renderer": "webgl",
+   "scenario": "flood",
+   "source": "ssh",
+   "ssh-command": "cat /flood.txt; echo; echo END-OF-FLOOD",
+   "ssh-port": "2222",
+   "timeout": "900"
+  },
+  "host": {
+   "arch": "x86_64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": null,
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "26300",
+   "os": "windows",
+   "osVersion": "Windows 11 Pro",
+   "rawInputs": 109,
+   "tauri": "2.13.0",
+   "webview": "158.0.4370.45"
+  },
+  "result": {
+   "bytes": 105924921,
+   "complete": true,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 24,
+    "jsHeap": {
+     "total": 11277477,
+     "used": 6276673
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 Ti (0x00002208) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+     "vendor": "Google Inc. (NVIDIA)",
+     "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 800,
+     "width": 1200
+    }
+   },
+   "firstByteMs": 78.1,
+   "flow": {
+    "batchMax": 262144,
+    "flushWhenFull": true,
+    "frameMs": 16,
+    "highWater": 1048576,
+    "lowWater": 262144
+   },
+   "flowStats": {
+    "acked": 105924921,
+    "maxOutstanding": 1310720,
+    "messages": 512,
+    "pausedMs": 2947.846,
+    "pauses": 108,
+    "pumpMs": 0,
+    "sent": 105924921
+   },
+   "frames": {
+    "fps": 163.8,
+    "frames": 551,
+    "gapMs": {
+     "max": 12,
+     "mean": 6.107,
+     "min": 5.7,
+     "n": 551,
+     "p50": 6.1,
+     "p95": 6.2,
+     "p99": 6.3
+    },
+    "gapsOver100ms": 0,
+    "gapsOver250ms": 0,
+    "gapsOver50ms": 0
+   },
+   "lastLine": "c9c64c5088d6:~$ ",
+   "megabytes": 101,
+   "megabytesPerSecond": 30.1,
+   "memory": {
+    "afterMb": {
+     "privateMb": 146.8,
+     "processes": [
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 74.2,
+       "rssMb": 132.9
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 25.7,
+       "rssMb": 116.5
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 27.3,
+       "rssMb": 80.1
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 6.8,
+       "rssMb": 37.8
+      },
+      {
+       "name": "spike-terminal.exe",
+       "privateMb": 8.3,
+       "rssMb": 33.8
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 2.8,
+       "rssMb": 19.5
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 1.6,
+       "rssMb": 10
+      }
+     ],
+     "rssMb": 430.6
+    },
+    "beforeMb": {
+     "privateMb": 96.6,
+     "processes": [
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 25,
+       "rssMb": 115.7
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 29.6,
+       "rssMb": 85.1
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 26.4,
+       "rssMb": 78.9
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 6.4,
+       "rssMb": 36.9
+      },
+      {
+       "name": "spike-terminal.exe",
+       "privateMb": 4.7,
+       "rssMb": 28.9
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 2.8,
+       "rssMb": 19.5
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 1.6,
+       "rssMb": 10
+      }
+     ],
+     "rssMb": 375
+    },
+    "peakPrivateMb": 180.3,
+    "peakRssMb": 463.5,
+    "timelineMb": [
+     [
+      5270,
+      386.5,
+      106.1
+     ],
+     [
+      5487,
+      401.8,
+      120.8
+     ],
+     [
+      5700,
+      411.8,
+      130.6
+     ],
+     [
+      5913,
+      423.6,
+      142.3
+     ],
+     [
+      6124,
+      433.8,
+      152.3
+     ],
+     [
+      6335,
+      445.3,
+      162.8
+     ],
+     [
+      6547,
+      434.7,
+      151.9
+     ],
+     [
+      6759,
+      447.3,
+      164.9
+     ],
+     [
+      6970,
+      455.3,
+      172.2
+     ],
+     [
+      7184,
+      463.5,
+      180.3
+     ],
+     [
+      7396,
+      442.5,
+      159.3
+     ],
+     [
+      7609,
+      449.6,
+      166.3
+     ],
+     [
+      7821,
+      439.4,
+      156
+     ],
+     [
+      8033,
+      446.4,
+      162.9
+     ],
+     [
+      8246,
+      452.6,
+      168.1
+     ],
+     [
+      8457,
+      447.5,
+      163.9
+     ]
+    ]
+   },
+   "nativeLoopMs": {
+    "max": 3.028,
+    "mean": 0.351,
+    "min": 0.04,
+    "n": 163,
+    "p50": 0.093,
+    "p95": 1.767,
+    "p99": 2.691
+   },
+   "otherSession": {
+    "duringFlood": {
+     "echoMs": {
+      "max": 13.6,
+      "mean": 3.552,
+      "min": 1,
+      "n": 56,
+      "p50": 2.7,
+      "p95": 9.1,
+      "p99": 13.6
+     },
+     "invokeMs": {
+      "max": 18.3,
+      "mean": 4.913,
+      "min": 1.3,
+      "n": 56,
+      "p50": 3.6,
+      "p95": 11.2,
+      "p99": 18.3
+     },
+     "timeouts": 0
+    },
+    "idle": {
+     "echoMs": {
+      "max": 2.9,
+      "mean": 1.713,
+      "min": 1.5,
+      "n": 52,
+      "p50": 1.7,
+      "p95": 2.1,
+      "p99": 2.9
+     },
+     "invokeMs": {
+      "max": 4.3,
+      "mean": 2.494,
+      "min": 2.1,
+      "n": 52,
+      "p50": 2.4,
+      "p95": 3,
+      "p99": 4.3
+     },
+     "timeouts": 0
+    }
+   },
+   "pattern": "plain",
+   "processedSeconds": 3.352,
+   "scenario": "flood",
+   "seconds": 3.358,
+   "session": {
+    "drawn": 105924921,
+    "largestMessage": 262144,
+    "messages": 512,
+    "nonBinaryMessages": 0,
+    "received": 105924921
+   },
+   "sink": "xterm",
+   "sliceBytes": 32768,
+   "source": "ssh",
+   "timers": {
+    "lateMs": {
+     "max": 11.8,
+     "mean": 0.486,
+     "min": 0,
+     "n": 336,
+     "p50": 0,
+     "p95": 2.2,
+     "p99": 3.3
+    },
+    "over100ms": 0,
+    "over50ms": 0
+   },
+   "views": {
+    "main": {
+     "bufferLines": 1052,
+     "cols": 169,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 52,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    },
+    "side": {
+     "bufferLines": 13,
+     "cols": 169,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 13,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    }
+   }
+  }
+ },
+ {
+  "name": "flood-ssh",
+  "run": 3,
+  "wallSeconds": 11.676,
+  "exit": 0,
+  "args": {
+   "bytes": "104857600",
+   "renderer": "webgl",
+   "scenario": "flood",
+   "source": "ssh",
+   "ssh-command": "cat /flood.txt; echo; echo END-OF-FLOOD",
+   "ssh-port": "2222",
+   "timeout": "900"
+  },
+  "host": {
+   "arch": "x86_64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": null,
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "26300",
+   "os": "windows",
+   "osVersion": "Windows 11 Pro",
+   "rawInputs": 106,
+   "tauri": "2.13.0",
+   "webview": "158.0.4370.45"
+  },
+  "result": {
+   "bytes": 105924921,
+   "complete": true,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 24,
+    "jsHeap": {
+     "total": 11539313,
+     "used": 6268201
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 Ti (0x00002208) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+     "vendor": "Google Inc. (NVIDIA)",
+     "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 800,
+     "width": 1200
+    }
+   },
+   "firstByteMs": 72.6,
+   "flow": {
+    "batchMax": 262144,
+    "flushWhenFull": true,
+    "frameMs": 16,
+    "highWater": 1048576,
+    "lowWater": 262144
+   },
+   "flowStats": {
+    "acked": 105924921,
+    "maxOutstanding": 1300741,
+    "messages": 511,
+    "pausedMs": 2994.701,
+    "pauses": 107,
+    "pumpMs": 0,
+    "sent": 105924921
+   },
+   "frames": {
+    "fps": 163.8,
+    "frames": 571,
+    "gapMs": {
+     "max": 12.1,
+     "mean": 6.106,
+     "min": 5.7,
+     "n": 571,
+     "p50": 6.1,
+     "p95": 6.2,
+     "p99": 6.3
+    },
+    "gapsOver100ms": 0,
+    "gapsOver250ms": 0,
+    "gapsOver50ms": 0
+   },
+   "lastLine": "c9c64c5088d6:~$ ",
+   "megabytes": 101,
+   "megabytesPerSecond": 29.2,
+   "memory": {
+    "afterMb": {
+     "privateMb": 139.5,
+     "processes": [
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 67.2,
+       "rssMb": 125.8
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 26.4,
+       "rssMb": 117.1
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 26.5,
+       "rssMb": 79.4
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 6.7,
+       "rssMb": 35.8
+      },
+      {
+       "name": "spike-terminal.exe",
+       "privateMb": 8.3,
+       "rssMb": 33.8
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 2.8,
+       "rssMb": 19.5
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 1.6,
+       "rssMb": 10
+      }
+     ],
+     "rssMb": 421.4
+    },
+    "beforeMb": {
+     "privateMb": 95.6,
+     "processes": [
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 24.9,
+       "rssMb": 115.5
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 29,
+       "rssMb": 84.4
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 26.3,
+       "rssMb": 78.8
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 6.2,
+       "rssMb": 35.2
+      },
+      {
+       "name": "spike-terminal.exe",
+       "privateMb": 4.8,
+       "rssMb": 29.1
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 2.8,
+       "rssMb": 19.5
+      },
+      {
+       "name": "msedgewebview2.exe",
+       "privateMb": 1.6,
+       "rssMb": 10
+      }
+     ],
+     "rssMb": 372.6
+    },
+    "peakPrivateMb": 172.9,
+    "peakRssMb": 454.6,
+    "timelineMb": [
+     [
+      5086,
+      372.5,
+      95.6
+     ],
+     [
+      5302,
+      391.1,
+      111.9
+     ],
+     [
+      5515,
+      405.9,
+      126.3
+     ],
+     [
+      5728,
+      417,
+      137.2
+     ],
+     [
+      5942,
+      428.3,
+      148.4
+     ],
+     [
+      6156,
+      437.8,
+      157.8
+     ],
+     [
+      6369,
+      432.7,
+      150.3
+     ],
+     [
+      6584,
+      433.4,
+      152.4
+     ],
+     [
+      6800,
+      442.8,
+      161.6
+     ],
+     [
+      7020,
+      435.9,
+      154.7
+     ],
+     [
+      7234,
+      439.3,
+      158
+     ],
+     [
+      7446,
+      436.6,
+      155.5
+     ],
+     [
+      7659,
+      448.8,
+      167.3
+     ],
+     [
+      7872,
+      444.3,
+      162.8
+     ],
+     [
+      8093,
+      453.9,
+      172.1
+     ],
+     [
+      8305,
+      454.6,
+      172.9
+     ],
+     [
+      8519,
+      441.8,
+      160.1
+     ]
+    ]
+   },
+   "nativeLoopMs": {
+    "max": 2.397,
+    "mean": 0.384,
+    "min": 0.044,
+    "n": 169,
+    "p50": 0.106,
+    "p95": 1.705,
+    "p99": 2.335
+   },
+   "otherSession": {
+    "duringFlood": {
+     "echoMs": {
+      "max": 12.1,
+      "mean": 3.614,
+      "min": 1,
+      "n": 57,
+      "p50": 3,
+      "p95": 9.2,
+      "p99": 12.1
+     },
+     "invokeMs": {
+      "max": 17.6,
+      "mean": 5.204,
+      "min": 1.1,
+      "n": 57,
+      "p50": 3.7,
+      "p95": 12.4,
+      "p99": 17.6
+     },
+     "timeouts": 0
+    },
+    "idle": {
+     "echoMs": {
+      "max": 2.7,
+      "mean": 1.658,
+      "min": 1.4,
+      "n": 48,
+      "p50": 1.6,
+      "p95": 2,
+      "p99": 2.7
+     },
+     "invokeMs": {
+      "max": 4.3,
+      "mean": 2.435,
+      "min": 2,
+      "n": 48,
+      "p50": 2.3,
+      "p95": 2.9,
+      "p99": 4.3
+     },
+     "timeouts": 0
+    }
+   },
+   "pattern": "plain",
+   "processedSeconds": 3.449,
+   "scenario": "flood",
+   "seconds": 3.459,
+   "session": {
+    "drawn": 105924921,
+    "largestMessage": 262144,
+    "messages": 511,
+    "nonBinaryMessages": 0,
+    "received": 105924921
+   },
+   "sink": "xterm",
+   "sliceBytes": 32768,
+   "source": "ssh",
+   "timers": {
+    "lateMs": {
+     "max": 13.9,
+     "mean": 0.52,
+     "min": 0,
+     "n": 348,
+     "p50": 0.1,
+     "p95": 2,
+     "p99": 3.4
+    },
+    "over100ms": 0,
+    "over50ms": 0
+   },
+   "views": {
+    "main": {
+     "bufferLines": 1052,
+     "cols": 169,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 52,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    },
+    "side": {
+     "bufferLines": 13,
+     "cols": 169,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 13,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    }
+   }
+  }
+ },
+ {
+  "name": "latency-ssh",
+  "run": 1,
+  "wallSeconds": 39.715,
+  "exit": 0,
+  "args": {
+   "os-keys": "1",
+   "scenario": "latency",
+   "source": "ssh",
+   "ssh-port": "2222",
+   "timeout": "240"
+  },
+  "host": {
+   "arch": "x86_64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": null,
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "26300",
+   "os": "windows",
+   "osVersion": "Windows 11 Pro",
+   "rawInputs": 454,
+   "tauri": "2.13.0",
+   "webview": "158.0.4370.45"
+  },
+  "result": {
+   "backgroundFlood": null,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 24,
+    "jsHeap": {
+     "total": 10647058,
+     "used": 6583766
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 Ti (0x00002208) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+     "vendor": "Google Inc. (NVIDIA)",
+     "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 800,
+     "width": 1200
+    }
+   },
+   "fromPage": {
+    "echoMs": {
+     "max": 4.5,
+     "mean": 2.882,
+     "min": 2.2,
+     "n": 253,
+     "p50": 2.8,
+     "p95": 3.4,
+     "p99": 3.8
+    },
+    "invokeMs": {
+     "max": 3.1,
+     "mean": 1.786,
+     "min": 1.4,
+     "n": 253,
+     "p50": 1.8,
+     "p95": 2.1,
+     "p99": 2.4
+    },
+    "timeouts": 0
+   },
+   "osKeys": {
+    "keyEventToOnDataMs": {
+     "max": 7.8,
+     "mean": 0.753,
+     "min": 0.5,
+     "n": 200,
+     "p50": 0.7,
+     "p95": 0.9,
+     "p99": 1
+    },
+    "lost": 0,
+    "pageHadFocus": true,
+    "pressToInputMs": {
+     "max": 12.477,
+     "mean": 2.597,
+     "min": 2.007,
+     "n": 200,
+     "p50": 2.395,
+     "p95": 3.218,
+     "p99": 10.749
+    },
+    "stopped": null
+   },
+   "scenario": "latency",
+   "source": "ssh",
+   "view": {
+    "bufferLines": 52,
+    "cols": 169,
+    "contextLosses": 0,
+    "renderer": "webgl",
+    "rows": 52,
+    "scrollback": 1000,
+    "wanted": "webgl",
+    "webglError": null
+   }
+  }
+ }
+]

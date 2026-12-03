@@ -1,0 +1,19 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: #10141f;
+  color: #8b93a7;
+  font: 12px/1.4 system-ui, sans-serif;
+  overflow: hidden;
+}
+
+#status {
+  height: 18px;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+
+#stage {
+  padding: 4px;
+}

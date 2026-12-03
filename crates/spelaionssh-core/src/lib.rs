@@ -1,0 +1,56 @@
+//! Everything that happens with a connection: terminal sessions, input groups, the file client
+//! and the transfer queue, port forwards, agent access and the audit. It does not depend on
+//! Tauri.
+//!
+//! # What is here today
+//!
+//! The [`Core`] the adapters drive, the desktop app and the MCP server (`docs/contracts.md`):
+//! SSH sessions with a shell and a PTY, each an actor of its own, and the views attached to
+//! them. Around it, the crate's contract: a session's identity and lifecycle ([`session`]),
+//! how its output reaches a view and how a view holds it back ([`view`]), what the core
+//! announces ([`event`]), and the translation of a resolved route into what the transport
+//! takes ([`route`]). Telnet, reconnecting, input groups, files and forwards arrive with their
+//! own items.
+//!
+//! # Rules this crate guarantees
+//!
+//! - All security is here or below: no adapter decides whether a host key, a team folder's
+//!   change or an agent's call is acceptable.
+//! - A session belongs to no window. Views attach and detach; the session goes on.
+//! - A lifecycle is one enum with its transitions in one place
+//!   ([`SessionState::may_become`]).
+//! - Nothing the person typed or ran is ever sent again by the core.
+
+mod actor;
+mod charset;
+mod core;
+pub mod event;
+mod output;
+pub mod prompt;
+pub mod route;
+mod routes;
+mod screen;
+pub mod secrets;
+pub mod session;
+mod telnet;
+pub mod view;
+mod views;
+
+pub use crate::core::{Core, Subscription};
+pub use event::CoreEvent;
+pub use prompt::{Answer, AnswerError, Asker, AskerGone, Prompt, PromptId, Prompts, Question};
+pub use session::{
+    ConnectStage, DisconnectReason, Failure, FailureKind, GroupId, SessionId, SessionKind,
+    SessionState, SessionSummary, StoredKey, TerminalSize, ViewId,
+};
+pub use view::{
+    BATCH_MAX_BYTES, HIGH_WATER_BYTES, InputOrigin, OutputBatch, RECENT_OUTPUT_DEFAULT_BYTES,
+    ViewGone, ViewSink, over_high_water,
+};
+
+/// What an adapter needs of the crates below, so it depends on the core alone for them.
+pub use spelaion_transport::{
+    AnotherConnection, HostInfo, Interaction, KeyPassphraseAnswer, KnownHosts, NonInteractive,
+    Secret, SecretRequest,
+};
+pub use spelaionssh_config::{Config, ConnectionKey, FieldChange, ResolveError};

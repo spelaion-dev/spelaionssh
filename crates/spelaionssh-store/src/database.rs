@@ -1,0 +1,271 @@
+//! The open state file: one SQLite connection, owned by the store's thread. Every query of
+//! the crate is here or in `migrations`: no SQL leaves the crate.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+use rusqlite::{Connection, ErrorCode, TransactionBehavior, params};
+
+use crate::error::{DatabaseError, StoreError};
+use crate::migrations;
+use crate::recent::{ConnectionRef, RecentConnection};
+
+/// How long a write waits for the other process's write to end before failing. Writes are a
+/// few rows, so a wait this long means the other process is stuck.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The pause between two tries of a step SQLite refused as busy without waiting.
+const RETRY_PAUSE: Duration = Duration::from_millis(5);
+
+pub(crate) struct Database {
+    conn: Connection,
+    path: PathBuf,
+}
+
+impl Database {
+    /// Opens or creates the file, refuses it if it is newer, turns WAL on and migrates it.
+    pub(crate) fn open(path: &Path) -> Result<Self, StoreError> {
+        if let Some(folder) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(folder).map_err(|source| StoreError::Folder {
+                path: path.to_path_buf(),
+                source,
+            })?;
+        }
+        let open = |source| StoreError::Open {
+            path: path.to_path_buf(),
+            source: DatabaseError::new(source),
+        };
+        let mut conn = Connection::open(path).map_err(open)?;
+        conn.busy_timeout(BUSY_TIMEOUT).map_err(open)?;
+
+        // Refuse a newer file before changing anything in it, its journal mode included.
+        let found = retry_while_busy(|| migrations::version(&conn)).map_err(open)?;
+        if found > migrations::LATEST {
+            return Err(StoreError::NewerVersion {
+                path: path.to_path_buf(),
+                found,
+                supported: migrations::LATEST,
+            });
+        }
+
+        let mode: String = retry_while_busy(|| {
+            conn.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0))
+        })
+        .map_err(open)?;
+        if !mode.eq_ignore_ascii_case("wal") {
+            return Err(StoreError::WalUnavailable {
+                path: path.to_path_buf(),
+                mode,
+            });
+        }
+        // In WAL mode NORMAL loses at most the last commits on a power cut, never the file.
+        conn.pragma_update(None, "synchronous", "NORMAL")
+            .map_err(open)?;
+        conn.pragma_update(None, "foreign_keys", true)
+            .map_err(open)?;
+
+        migrations::run(&mut conn, path)?;
+        Ok(Self {
+            conn,
+            path: path.to_path_buf(),
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn connection(&self) -> &Connection {
+        &self.conn
+    }
+
+    fn database_error(&self, source: rusqlite::Error) -> StoreError {
+        StoreError::Database {
+            path: self.path.clone(),
+            source: DatabaseError::new(source),
+        }
+    }
+
+    /// Runs `write` in an `IMMEDIATE` transaction: the write lock is taken at the start, so a
+    /// write of the other process makes this one wait (up to [`BUSY_TIMEOUT`]) instead of
+    /// failing halfway.
+    fn write<T>(
+        &mut self,
+        write: impl FnOnce(&rusqlite::Transaction<'_>) -> rusqlite::Result<T>,
+    ) -> Result<T, StoreError> {
+        let result = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .and_then(|tx| {
+                let value = write(&tx)?;
+                tx.commit()?;
+                Ok(value)
+            });
+        result.map_err(|source| self.database_error(source))
+    }
+
+    pub(crate) fn record_opened(
+        &mut self,
+        connection: &ConnectionRef,
+        at: SystemTime,
+    ) -> Result<(), StoreError> {
+        let folder = folder_text(connection)?;
+        let at = to_millis(at);
+        self.write(|tx| {
+            tx.execute(
+                "INSERT INTO recent_connection (folder, id, last_opened_ms, times_opened)
+                 VALUES (?1, ?2, ?3, 1)
+                 ON CONFLICT (folder, id) DO UPDATE SET
+                     last_opened_ms = max(last_opened_ms, excluded.last_opened_ms),
+                     times_opened = times_opened + 1",
+                params![folder, connection.id, at],
+            )
+            .map(drop)
+        })
+    }
+
+    pub(crate) fn forget_recent(&mut self, connection: &ConnectionRef) -> Result<(), StoreError> {
+        let folder = folder_text(connection)?;
+        self.write(|tx| {
+            tx.execute(
+                "DELETE FROM recent_connection WHERE folder = ?1 AND id = ?2",
+                params![folder, connection.id],
+            )
+            .map(drop)
+        })
+    }
+
+    pub(crate) fn recent(&mut self, limit: usize) -> Result<Vec<RecentConnection>, StoreError> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let rows = self
+            .conn
+            .prepare(
+                "SELECT folder, id, last_opened_ms, times_opened FROM recent_connection
+                 ORDER BY last_opened_ms DESC, folder, id
+                 LIMIT ?1",
+            )
+            .and_then(|mut statement| {
+                statement
+                    .query_map([limit], |row| {
+                        let folder: String = row.get(0)?;
+                        let id: String = row.get(1)?;
+                        let at: i64 = row.get(2)?;
+                        let times: i64 = row.get(3)?;
+                        Ok(RecentConnection {
+                            connection: ConnectionRef {
+                                folder: (!folder.is_empty()).then(|| PathBuf::from(folder)),
+                                id,
+                            },
+                            last_opened: from_millis(at),
+                            times_opened: u64::try_from(times).unwrap_or(0),
+                        })
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            });
+        rows.map_err(|source| self.database_error(source))
+    }
+
+    /// How many times a connection was opened, or `None` if it is not among the recent ones.
+    #[cfg(test)]
+    pub(crate) fn times_opened(&self, connection: &ConnectionRef) -> Option<u64> {
+        use rusqlite::OptionalExtension;
+        let folder = folder_text(connection).unwrap();
+        self.conn
+            .query_row(
+                "SELECT times_opened FROM recent_connection WHERE folder = ?1 AND id = ?2",
+                params![folder, connection.id],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()
+            .unwrap()
+            .map(|n| u64::try_from(n).unwrap())
+    }
+}
+
+/// Runs `step` again while another process holds the file, for up to [`BUSY_TIMEOUT`].
+///
+/// The busy timeout covers most waits, but SQLite answers `SQLITE_BUSY` at once, without
+/// waiting, where waiting could deadlock: two processes that open a new file together and
+/// both switch it to WAL meet this.
+pub(crate) fn retry_while_busy<T>(
+    mut step: impl FnMut() -> rusqlite::Result<T>,
+) -> rusqlite::Result<T> {
+    let start = Instant::now();
+    loop {
+        match step() {
+            Err(rusqlite::Error::SqliteFailure(error, _))
+                if matches!(
+                    error.code,
+                    ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked
+                ) && start.elapsed() < BUSY_TIMEOUT =>
+            {
+                std::thread::sleep(RETRY_PAUSE);
+            }
+            other => return other,
+        }
+    }
+}
+
+/// The folder as stored: its path as text, '' for a personal connection.
+fn folder_text(connection: &ConnectionRef) -> Result<&str, StoreError> {
+    match &connection.folder {
+        None => Ok(""),
+        Some(folder) => folder.to_str().ok_or_else(|| StoreError::FolderNotUtf8 {
+            folder: folder.clone(),
+        }),
+    }
+}
+
+/// Milliseconds since the Unix epoch; a time before it is stored as the epoch.
+fn to_millis(at: SystemTime) -> i64 {
+    at.duration_since(SystemTime::UNIX_EPOCH)
+        .map(|since| i64::try_from(since.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+fn from_millis(ms: i64) -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_millis(u64::try_from(ms).unwrap_or(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_round_trip_to_the_millisecond() {
+        let at = SystemTime::UNIX_EPOCH + Duration::from_millis(1_764_633_600_123);
+        assert_eq!(from_millis(to_millis(at)), at);
+        assert_eq!(
+            to_millis(SystemTime::UNIX_EPOCH - Duration::from_secs(1)),
+            0
+        );
+    }
+
+    #[test]
+    fn opening_the_same_connection_again_counts_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("state.db")).unwrap();
+        let web = ConnectionRef::personal("web-1");
+        assert_eq!(db.times_opened(&web), None);
+        db.record_opened(&web, SystemTime::now()).unwrap();
+        db.record_opened(&web, SystemTime::now()).unwrap();
+        assert_eq!(db.times_opened(&web), Some(2));
+    }
+
+    #[test]
+    fn an_older_time_does_not_move_a_recent_connection_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("state.db")).unwrap();
+        let web = ConnectionRef::personal("web-1");
+        let late = SystemTime::UNIX_EPOCH + Duration::from_secs(2000);
+        let early = SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
+        db.record_opened(&web, late).unwrap();
+        db.record_opened(&web, early).unwrap();
+        assert_eq!(db.recent(1).unwrap()[0].last_opened, late);
+    }
+
+    #[test]
+    fn the_parent_folder_is_created() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ssh").join("state.db");
+        Database::open(&path).unwrap();
+        assert!(path.is_file());
+    }
+}

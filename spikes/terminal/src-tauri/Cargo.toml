@@ -1,0 +1,40 @@
+# Throwaway code for phase 0, experiment 1 (SSH-1). Not part of the root workspace.
+[package]
+name = "spike-terminal"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+
+# An empty table makes this package its own workspace root, so the repository's
+# root workspace never picks it up.
+[workspace]
+
+[features]
+default = ["custom-protocol"]
+# tauri-build reads this feature to decide between the dev server and the embedded page.
+custom-protocol = ["tauri/custom-protocol"]
+# The second source of bytes: a shell on a real SSH server.
+ssh = ["dep:russh"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["sync", "time", "rt", "macros", "io-util", "net"] }
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+enigo = { version = "0.6", default-features = false, features = ["x11rb"] }
+# `ring` instead of the default `aws-lc-rs`: it builds without CMake and NASM.
+russh = { version = "0.65", optional = true, default-features = false, features = ["ring"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+debug = false
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }

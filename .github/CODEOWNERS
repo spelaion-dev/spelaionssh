@@ -1,0 +1,46 @@
+# A pull request that changes one of these files waits for the owner's approval, on top of
+# green CI (ADR-016, and "What waits for the owner" in AGENTS.md). It is not merged by its
+# author. This file is the list: the decisions, the security barriers and what checks the code.
+#
+# Security code lives in files whose names say what they are, so the patterns below catch them
+# wherever they are created. A pull request that puts security code in a file not covered here
+# adds its line in the same pull request. When in doubt, it waits.
+#
+# GitHub reads this file from the base branch (`dev`): a pull request that changes it is judged
+# by the version already there.
+
+# Decisions (ADR-016): an ADR is accepted when the owner approves its pull request.
+/docs/adr/                                  @petilolz
+
+# SSH host keys: known_hosts, verification and acceptance (ADR-007).
+/crates/**/*known_hosts*                    @petilolz
+/crates/**/*host_key*                       @petilolz
+/crates/**/*hostkey*                        @petilolz
+
+# Authentication of each hop: keys, agent, passwords (ADR-003, ADR-007).
+/crates/spelaion-transport/src/**/auth*     @petilolz
+
+# Secrets and their redaction (ADR-008): `Secret`, secret references, the keychain.
+/crates/**/*secret*                         @petilolz
+/crates/**/*redact*                         @petilolz
+/crates/**/*keychain*                       @petilolz
+
+# The trust of team folders and its snapshots (ADR-014).
+/crates/**/*trust*                          @petilolz
+
+# Agent access, the audit and the MCP server (ADR-011).
+/crates/spelaionssh-mcp/                    @petilolz
+/crates/**/*agent_access*                   @petilolz
+/crates/**/*audit*                          @petilolz
+/apps/cli/src/**/*mcp*                      @petilolz
+
+# Updates of the app and their signing. When the updater arrives, its keys and endpoints go in
+# a file this pattern covers, not in the app's general configuration.
+/apps/desktop/src-tauri/**/*update*         @petilolz
+
+# What may get into the binaries: licenses, advisories, sources.
+/deny.toml                                  @petilolz
+
+# CI is the reviewer: the workflows, branch protection and this file. Weakening any of them
+# needs a person.
+/.github/                                   @petilolz

@@ -1,0 +1,295 @@
+{
+  "activityBar": "Barra de actividades",
+  "withShortcut": "{{label}} ({{shortcut}})",
+  "views": {
+    "connections": "Conexiones"
+  },
+  "sidePanel": {
+    "hide": "Ocultar el panel lateral"
+  },
+  "protocols": {
+    "ssh": "SSH",
+    "telnet": "Telnet"
+  },
+  "connections": {
+    "emptyTitle": "Aún no hay conexiones",
+    "emptyText": "Añade un servidor al que conectarte y ábrelo desde aquí en una pestaña.",
+    "loading": "Leyendo las conexiones…",
+    "listLabel": "Conexiones",
+    "new": "Nueva conexión…",
+    "actions": "Acciones de {{name}}",
+    "open": "Abrir",
+    "edit": "Editar…",
+    "duplicate": "Duplicar",
+    "delete": "Eliminar…",
+    "copyName": "{{name}} (copia)",
+    "broken": "No se carga",
+    "move": "Mover a…"
+  },
+  "connectionDialog": {
+    "addTitle": "Nueva conexión",
+    "editTitle": "Editar la conexión",
+    "name": "Nombre",
+    "nameHelp": "Cómo la muestra la lista. Si está vacío, se usa el host.",
+    "protocol": "Protocolo",
+    "host": "Host",
+    "hostRequired": "Escribe el nombre o la dirección del servidor.",
+    "port": "Puerto",
+    "portInvalid": "Un puerto es un número entero del 1 al 65535. Si está vacío, se usa el habitual del protocolo.",
+    "user": "Usuario",
+    "userHelp": "El usuario con el que entrar. Un servidor SSH necesita uno, aquí o en una carpeta por encima.",
+    "auth": "Autenticación",
+    "authDefault": "Predeterminada (agente SSH)",
+    "authAgent": "Agente SSH",
+    "authKey": "Clave privada",
+    "authPassword": "Contraseña",
+    "authKeyboard": "Interactiva por teclado",
+    "authAsFile": "Como las enumera su fichero",
+    "identityFile": "Fichero de clave privada",
+    "identityFileHelp": "Opcional. Con el agente SSH, la única de sus claves que se ofrece. ~/ es tu carpeta personal.",
+    "telnetNote": "Telnet no tiene aquí usuario ni autenticación: el dispositivo los pide y tú respondes en la sesión.",
+    "add": "Añadir la conexión",
+    "save": "Guardar la conexión",
+    "telnetUnencrypted": "Telnet no va cifrado: todo lo que se escribe en la sesión, contraseñas incluidas, cruza la red tal cual. Úsalo solo en redes de confianza, o a través de saltos SSH."
+  },
+  "deleteConnection": {
+    "title": "¿Eliminar la conexión?",
+    "body": "{{name}} desaparece de tus conexiones y se borra su fichero. No se puede deshacer.",
+    "confirm": "Eliminar la conexión"
+  },
+  "dialog": {
+    "cancel": "Cancelar"
+  },
+  "errors": {
+    "couldNot": "No se pudo {{action}}: {{detail}}",
+    "actions": {
+      "list": "leer las conexiones",
+      "read": "leer la conexión",
+      "save": "guardar la conexión",
+      "duplicate": "duplicar la conexión",
+      "delete": "eliminar la conexión",
+      "readSettings": "leer los ajustes",
+      "saveSettings": "guardar los ajustes",
+      "move": "mover la conexión",
+      "open": "abrir la conexión",
+      "answer": "responder a la pregunta"
+    },
+    "internal": "un error interno en {{command}}. Vuelve a intentarlo; si se repite, avísanos.",
+    "noPersonalFolder": "no se encontró la carpeta personal. Indica en SPELAION_USER_DIR qué carpeta usar.",
+    "notFound": "ya no está. Puede que se haya eliminado o renombrado fuera de la aplicación.",
+    "notPersonal": "pertenece a una carpeta de equipo, cuyos ficheros se cambian en su repositorio.",
+    "unreadable": "su fichero no se carga: {{detail}}",
+    "asGiven": "{{detail}}",
+    "promptGone": "la pregunta ya no espera respuesta: su sesión se cerró o se respondió en otro sitio.",
+    "promptCancelled": "la respuesta no correspondía a la pregunta, así que se canceló."
+  },
+  "sessions": {
+    "label": "Sesiones",
+    "emptyTitle": "No hay ninguna sesión abierta",
+    "emptyText": "Cada sesión que abras desde una conexión aparece aquí, en su propia pestaña."
+  },
+  "tabs": {
+    "label": "Sesiones abiertas",
+    "close": "Cerrar {{name}}",
+    "withState": "{{name}}: {{state}}",
+    "rename": "Renombrar…",
+    "duplicate": "Duplicar",
+    "reconnect": "Reconectar",
+    "closeOthers": "Cerrar las demás pestañas",
+    "closeTab": "Cerrar",
+    "actions": "Acciones de {{name}}",
+    "renameTitle": "Renombrar la pestaña",
+    "renameLabel": "Nombre",
+    "renameHelp": "Si está vacío, la pestaña vuelve a tomar el nombre de su conexión.",
+    "renameConfirm": "Renombrar la pestaña"
+  },
+  "settings": {
+    "title": "Ajustes",
+    "intro": "Los cambios se guardan al hacerlos, en tu carpeta personal, y se aplican a la vez en todas las ventanas.",
+    "fileProblem": "Tu fichero de ajustes no se carga, así que se aplican los predeterminados y no se guarda nada hasta que se arregle: {{detail}}",
+    "unavailable": "No se pudieron leer los ajustes: no se encontró la carpeta personal. Indica en SPELAION_USER_DIR qué carpeta usar.",
+    "laterNote": "Estos ajustes se guardan ya y surten efecto cuando llegan las funciones que los usan.",
+    "appearance": "Apariencia",
+    "theme": "Tema",
+    "themeSystem": "Como el sistema",
+    "themeLight": "Claro",
+    "themeDark": "Oscuro",
+    "interfaceSize": "Tamaño de la interfaz",
+    "percent": "{{value}} %",
+    "sidebar": "Panel lateral",
+    "sidebarLeft": "A la izquierda",
+    "sidebarRight": "A la derecha",
+    "terminal": "Terminal",
+    "font": "Fuente",
+    "fontHelp": "Una fuente de ancho fijo de este equipo; también puedes escribir un nombre. Si está vacío, la que elige la aplicación.",
+    "fontSize": "Tamaño de la fuente",
+    "scrollback": "Líneas de historial",
+    "scrollbar": "Mostrar la barra de desplazamiento",
+    "cursorShape": "Cursor",
+    "cursorBlock": "Bloque",
+    "cursorUnderline": "Subrayado",
+    "cursorBar": "Barra",
+    "cursorBlink": "El cursor parpadea",
+    "bell": "Campana",
+    "bellVisual": "Un destello en el terminal",
+    "bellSound": "Reproducir el sonido del sistema",
+    "bellNone": "Nada",
+    "termType": "Tipo de terminal",
+    "termTypeHelp": "El que se anuncia a los servidores que no indican el suyo, como xterm-256color.",
+    "scrolling": "Desplazamiento",
+    "onOutput": "Cuando llega salida y te has desplazado hacia arriba",
+    "onOutputHelp": "Al escribir siempre vuelves al final.",
+    "onOutputStay": "Quedarse donde estás",
+    "onOutputEnd": "Saltar al final",
+    "mouse": "Ratón",
+    "rightButton": "Botón derecho",
+    "rightMenu": "Abrir un menú",
+    "paste": "Pegar",
+    "middleButton": "Botón central",
+    "middleNothing": "No hacer nada",
+    "selectToCopy": "Copiar lo que seleccionas",
+    "tabs": "Pestañas y ventanas",
+    "closeOnCleanExit": "Cerrar una pestaña cuando su sesión termina limpiamente",
+    "closeOnCleanExitHelp": "Tras un fallo o una conexión perdida la pestaña se queda siempre, con el motivo.",
+    "remoteTitle": "Usar como nombre de la pestaña el título que pone el servidor",
+    "remoteTitleHelp": "Se muestra como texto sin formato y recortado; el nombre que le des a la pestaña siempre manda.",
+    "windowTitle": "Título de la ventana",
+    "windowTitleHelp": "Para la sesión activa. Marcadores: {{placeholders}}. Se construye solo con la configuración del propio servidor.",
+    "closeQuestion": "Preguntar antes de cerrar",
+    "closeLiveSession": "Siempre que se fuera a cerrar una sesión activa",
+    "closeSeveral": "Solo cuando se fueran a cerrar dos o más sesiones activas",
+    "connections": "Conexiones",
+    "keepalive": "Intervalo de keepalive, en segundos",
+    "keepaliveHelp": "Para los servidores que no indican ninguno. Con 0 no se envía.",
+    "numberRange": "Escribe un número entero del {{min}} al {{max}}.",
+    "followActiveTab": "El árbol de conexiones sigue a la pestaña activa",
+    "followActiveTabHelp": "El servidor de la sesión que está delante se selecciona en el árbol y queda a la vista.",
+    "renderer": "Renderizador",
+    "rendererHelp": "WebGL suele ser más rápido; donde se dibuja por software, el renderizador DOM puede serlo más.",
+    "rendererWebgl": "WebGL, mientras está en pantalla",
+    "rendererDom": "DOM",
+    "language": "Idioma",
+    "languageSystem": "Como el sistema",
+    "languageEn": "English",
+    "languageEs": "Español",
+    "close": "Cerrar los ajustes",
+    "categories": "Categorías",
+    "terminalNote": "La fuente, el tamaño, el cursor, el historial y el renderizador del terminal se aplican al momento; la campana, la barra de desplazamiento y el tipo de terminal surten efecto cuando llegan las funciones que los usan."
+  },
+  "tree": {
+    "filter": "Filtrar las conexiones",
+    "filterPlaceholder": "Filtrar, o tag:web env:prod…",
+    "noMatch": "Ninguna conexión coincide con el filtro.",
+    "expand": "Expandir",
+    "collapse": "Contraer",
+    "folderProblem": "El fichero de esta carpeta no se carga, así que ningún servidor suyo se abre hasta que se arregle: {{detail}}",
+    "unknownType": "Ningún tipo de entorno se llama {{label}}: este servidor no se abre hasta que su env nombre uno.",
+    "typesProblem": "Los tipos de entorno no se cargan: {{detail}}",
+    "matches": "Conexiones que coinciden: {{count}}"
+  },
+  "moveConnection": {
+    "title": "Mover {{name}}",
+    "folder": "Carpeta",
+    "top": "(la raíz)",
+    "help": "Su fichero se mueve allí y toma los valores predeterminados de esa carpeta.",
+    "confirm": "Mover la conexión"
+  },
+  "session": {
+    "opening": "Abriendo la sesión…",
+    "connecting": "Conectando…",
+    "connectingProxy": "Conectando a través del proxy…",
+    "connectingHop": "Conectando al salto {{hop}} de {{total}}…",
+    "connected": "Conectada",
+    "ended": "La sesión ha terminado.",
+    "endedWithStatus": "La sesión ha terminado con el estado {{status}}.",
+    "lost": "Conexión perdida: {{detail}}",
+    "failed": "No se pudo conectar: {{detail}}",
+    "closed": "Cerrada",
+    "hostKeyChanged": {
+      "status": "No conectada: la clave del servidor ha cambiado.",
+      "title": "La clave de {{host}} ha cambiado",
+      "body": "El servidor del salto {{hop}} ha mostrado una clave distinta de la guardada. Puede ser un ataque, o que el servidor se haya reinstalado. No se le ha enviado nada, y la clave nueva no se puede aceptar desde aquí.",
+      "where": "Clave guardada: {{file}}, línea {{line}}",
+      "todo": "Comprueba la clave nueva con quien administra el servidor. Solo entonces borra tú esa línea y vuelve a abrir la sesión."
+    },
+    "hostKeyRevoked": {
+      "status": "No conectada: la clave del servidor está revocada.",
+      "title": "La clave de {{host}} está revocada",
+      "body": "El servidor del salto {{hop}} ha mostrado una clave marcada como revocada. Se rechaza, y no se puede aceptar desde aquí.",
+      "where": "Revocada en: {{file}}, línea {{line}}",
+      "todo": "Consulta a quien administra el servidor: la sesión no puede conectar con esta clave."
+    },
+    "cancelled": "No conectada: se canceló una pregunta.",
+    "short": {
+      "opening": "Abriendo…",
+      "connecting": "Conectando…",
+      "ended": "Terminada",
+      "lost": "Perdida",
+      "failed": "Fallida"
+    },
+    "legacyAlgorithms": "Esta sesión usa algoritmos heredados ({{algorithms}}), que permite el ajuste legacy_algorithms de este servidor: alguien en su camino capaz de romperlos podría leer o cambiar lo que envía."
+  },
+  "prompts": {
+    "unknownHost": {
+      "title": "¿Confiar en la clave de este servidor?",
+      "body": "{{connection}}: {{host}}, puerto {{port}} (salto {{hop}}), no se había visto antes. Compara su huella con la que te dé quien lo administra antes de confiar en ella.",
+      "fingerprint": "{{algorithm}} {{fingerprint}}",
+      "accept": "Confiar y conectar"
+    },
+    "keyPassphrase": {
+      "title": "Desbloquear la clave privada",
+      "body": "{{connection}} inicia sesión en el salto {{hop}} con esta clave, protegida con una frase de paso.",
+      "file": "{{file}}",
+      "field": "Frase de paso",
+      "retry": "Esa frase de paso no ha desbloqueado la clave. Vuelve a intentarlo.",
+      "unlock": "Desbloquear la clave"
+    },
+    "password": {
+      "title": "Contraseña",
+      "body": "{{connection}}: la contraseña de {{user}} en {{host}} (salto {{hop}}).",
+      "field": "Contraseña",
+      "logIn": "Iniciar sesión"
+    },
+    "proxyPassword": {
+      "title": "Contraseña del proxy",
+      "body": "{{connection}}: la contraseña de {{user}} en el proxy {{host}}.",
+      "connect": "Conectar"
+    },
+    "challenge": {
+      "title": "El servidor pregunta",
+      "body": "{{connection}}: {{host}} (salto {{hop}}) pregunta lo siguiente.",
+      "field": "Respuesta",
+      "answer": "Enviar respuesta"
+    },
+    "anotherConnection": {
+      "title": "¿Abrir otra conexión?",
+      "body": "{{connection}}: {{host}} no abre ninguna sesión más en la conexión que tiene ({{limit}} abiertas). Otra conexión vuelve a iniciar sesión como {{user}} en {{host}}, puerto {{port}}.",
+      "open": "Abrir otra conexión"
+    }
+  },
+  "closeSessions": {
+    "titleOne": "¿Cerrar la sesión?",
+    "titleMany": "¿Cerrar {{count}} sesiones?",
+    "bodyOne": "La sesión de {{name}} sigue activa: cerrar su pestaña la termina, y lo que se esté ejecutando en ella se detiene.",
+    "bodyMany": "{{count}} de estas sesiones siguen activas: cerrar sus pestañas las termina, y lo que se esté ejecutando en ellas se detiene.",
+    "confirmOne": "Cerrar la sesión",
+    "confirmMany": "Cerrar las sesiones"
+  },
+  "appName": "SpelaionSSH",
+  "terminalMenu": {
+    "label": "Terminal de {{name}}",
+    "copy": "Copiar",
+    "paste": "Pegar",
+    "selectAll": "Seleccionar todo",
+    "search": "Buscar…",
+    "clear": "Limpiar"
+  },
+  "pasteQuestion": {
+    "title": "¿Pegar {{count}} líneas?",
+    "body": "Se envían a {{name}} tal cual, y una shell puede ejecutar cada una según llega.",
+    "guarded": "{{name}} es un servidor de {{type}}: revisa cada línea antes de que se ejecute allí.",
+    "preview": "Las líneas que pegar",
+    "more": "Y {{count}} líneas más.",
+    "confirm": "Pegar {{count}} líneas"
+  }
+}

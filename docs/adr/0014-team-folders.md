@@ -1,7 +1,8 @@
 # ADR-014: Team folders: trust pinned to content, shared host keys, checks before merging
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
+- **Accepted by the owner:** 2026-12-01
 - **Builds on:** ADR-007 (host keys and prompts), ADR-008 (configuration, variables, secrets)
 
 ## Context

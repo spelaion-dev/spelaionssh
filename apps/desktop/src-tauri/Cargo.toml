@@ -1,0 +1,74 @@
+[package]
+name = "spelaionssh-desktop"
+description = "SpelaionSSH desktop app (Tauri 2)"
+default-run = "spelaionssh-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+# The _lib suffix avoids a name clash between lib and bin on Windows.
+name = "spelaionssh_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+# On Windows the test executable of a Tauri crate does not start (it lacks the app manifest).
+# The app is checked by the smoke test (SSH-26); its logic lives in the core.
+test = false
+doctest = false
+
+[[bin]]
+name = "spelaionssh-desktop"
+path = "src/main.rs"
+test = false
+
+# Only with `--features bindings`: Tauri bundles every binary it builds into the app, and this
+# one is a development tool. (Not an example: on Windows those lack the app manifest and a
+# Tauri executable without it does not start.)
+[[bin]]
+name = "export-bindings"
+path = "src/bin/export-bindings.rs"
+test = false
+required-features = ["bindings"]
+
+[features]
+# Builds the `export-bindings` development tool (see above).
+bindings = []
+# The measurement build of PERF-5 and PERF-6 (src/measure.rs, scripts/measure.mjs): real key
+# presses timed to their bytes. Never in a release the app ships.
+measure = ["dep:enigo"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# The system's fixed-width fonts, for the settings page (src/settings.rs).
+fontdb = "0.24"
+# Real key presses, for the measurement build only (`measure`, src/measure.rs), as phase 0's
+# spike did. Without x11rb's default features: no libxdo to install on Linux.
+enigo = { version = "0.6", optional = true, default-features = false, features = ["x11rb"] }
+# Catches a panic of an async command (src/panics.rs).
+futures-util = "0.3"
+serde = { workspace = true }
+# Every file of the connections is read and written by the configuration (ADR-008, ADR-017).
+spelaionssh-config = { workspace = true }
+# Sessions and their views (ADR-004, ADR-005): the app drives the core, never the transport.
+spelaionssh-core = { workspace = true }
+# `#[command]`: a Tauri command that answers even when it panics (src/panics.rs).
+spelaionssh-desktop-macros = { path = "../macros" }
+# TypeScript types generated from Rust (AGENTS.md), as SpelaionDB does. Still a release
+# candidate: exact versions.
+specta = { version = "=2.0.0-rc.26", features = ["derive"] }
+specta-typescript = "0.0.13"
+tauri = { version = "2", features = [] }
+tauri-specta = { version = "=2.0.0-rc.26", features = ["derive", "typescript"] }
+thiserror = { workspace = true }
+
+# Tauri's mock runtime: the tests invoke commands that panic (src/panics.rs). They run on Linux
+# only, named (`cargo test -p spelaionssh-desktop --lib`), since `test = false` above.
+[dev-dependencies]
+serde_json = "1"
+tauri = { version = "2", features = ["test"] }
+
+[lints]
+workspace = true

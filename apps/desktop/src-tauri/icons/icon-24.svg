@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <!-- SpelaionSSH at 24px, drawn on the pixel grid: the same mark as icon.svg with a whole-pixel
+       ring, bar and teeth, and no margin around the tile. `npm run icons` puts it into icon.ico. -->
+  <rect x=".5" y=".5" width="23" height="23" rx="4.9" fill="#f1ece1" stroke="#ddd6c8"/>
+  <circle cx="9" cy="12" r="4" fill="none" stroke="#17233f" stroke-width="2"/>
+  <path d="M9 7 H20 A1 1 0 0 1 21 8 V12 H19 V9 H9 Z M15 9 H17 V13 H15 Z" fill="#17233f"/>
+  <circle cx="9" cy="12" r="1.5" fill="#f29d1d"/>
+</svg>

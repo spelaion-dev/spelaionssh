@@ -1,0 +1,1515 @@
+//! Verification of each server's key against `known_hosts`.
+//!
+//! Our own parser, not `russh`'s helpers (`docs/agent-map/transport.md`, "What phase 0
+//! found"): line numbers count every line, comments and blank ones included; fields are split
+//! on any run of spaces and tabs; `@revoked` refuses its key in every file, and
+//! `@cert-authority` trusts the host certificates its key signed.
+
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use data_encoding::BASE64;
+use ring::hmac;
+use russh::keys::ssh_key::certificate::CertType;
+use russh::keys::ssh_key::public::KeyData;
+use russh::keys::{Algorithm, Certificate, HashAlg, PublicKey, PublicKeyOrCertificate};
+
+use crate::{HostInfo, Interaction, TransportError};
+
+/// Where fingerprints are looked up and stored.
+#[derive(Debug, Clone)]
+pub struct KnownHosts {
+    /// The team folders' `known_hosts`, reviewed in git: looked up first, so a newcomer's first
+    /// connection is already verified. Read, never written. The caller passes each only from a
+    /// trusted folder and only as the user trusted it: a folder's connection its own folder's,
+    /// a personal one every open folder's (SpelaionDB's ADR-022 and ADR-075). Every one is
+    /// read, and a key any of them pins differently blocks.
+    pub team_files: Vec<PathBuf>,
+    /// The user's `~/.ssh/known_hosts`: read, never written.
+    pub user_file: Option<PathBuf>,
+    /// The app's own file, where accepted fingerprints are stored.
+    pub app_file: PathBuf,
+}
+
+impl KnownHosts {
+    /// `~/.ssh/known_hosts` + `<app_dir>/known_hosts`.
+    pub fn for_user(app_dir: &Path) -> Self {
+        let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        let user_file =
+            std::env::var_os(var).map(|home| PathBuf::from(home).join(".ssh").join("known_hosts"));
+        Self {
+            team_files: Vec::new(),
+            user_file,
+            app_file: app_dir.join("known_hosts"),
+        }
+    }
+
+    /// In order: the teams', the user's, the app's (what `verify` reads).
+    fn files(&self) -> impl Iterator<Item = &PathBuf> {
+        self.team_files.iter().chain(self.own_files())
+    }
+
+    /// The user's and the app's: after the teams', the first that names the host decides.
+    fn own_files(&self) -> impl Iterator<Item = &PathBuf> {
+        self.user_file.iter().chain(std::iter::once(&self.app_file))
+    }
+}
+
+/// What one file says about the key a server presented.
+#[derive(Debug, PartialEq, Eq)]
+enum HostFile {
+    /// It does not pin a key for the host, and no authority of it signed the certificate.
+    Unknown,
+    /// It pins the key presented, or an authority of it signed the certificate presented.
+    Trusted,
+    /// It pins other keys for the host: the first is on this line.
+    Changed(usize),
+    /// A line it cannot read, or a certificate its authority signed that is not valid.
+    Refused(usize, String),
+}
+
+/// What a server presented in its key exchange.
+struct Presented {
+    /// The key it proved it holds: a plain key, or the one its certificate certifies.
+    key: PublicKey,
+    /// Its host certificate, when it presented one.
+    certificate: Option<Certificate>,
+}
+
+impl Presented {
+    fn new(key: &PublicKeyOrCertificate) -> Self {
+        match key {
+            PublicKeyOrCertificate::PublicKey { key, .. } => Self {
+                key: key.clone(),
+                certificate: None,
+            },
+            PublicKeyOrCertificate::Certificate(cert) => Self {
+                key: PublicKey::new(cert.public_key().clone(), ""),
+                certificate: Some(cert.clone()),
+            },
+        }
+    }
+
+    /// Every key whose revocation refuses this one: the key itself and, for a certificate, the
+    /// authority that signed it.
+    fn revocable(&self) -> Vec<&KeyData> {
+        let mut keys = vec![self.key.key_data()];
+        if let Some(cert) = &self.certificate {
+            keys.push(cert.signature_key());
+        }
+        keys
+    }
+}
+
+/// Comments may contain arbitrary bytes; host patterns and keys must be valid UTF-8. Every
+/// line of the file gives one line here, so line numbers stay the file's.
+fn host_fields(bytes: &[u8]) -> Result<String, usize> {
+    let mut content = String::new();
+    for (index, line) in bytes.split(|b| *b == b'\n').enumerate() {
+        let mut fields = line
+            .split(|b| b.is_ascii_whitespace())
+            .filter(|v| !v.is_empty());
+        if let Some(first) = fields.next().filter(|v| !v.starts_with(b"#")) {
+            let first_text = std::str::from_utf8(first).map_err(|_| index + 1)?;
+            content.push_str(first_text);
+            let remaining = if first.starts_with(b"@") { 3 } else { 2 };
+            for field in fields.take(remaining) {
+                content.push(' ');
+                content.push_str(std::str::from_utf8(field).map_err(|_| index + 1)?);
+            }
+        }
+        content.push('\n');
+    }
+    Ok(content)
+}
+
+/// OpenSSH host patterns use `*` and `?`; brackets in a port-qualified host are literal.
+fn wildcard_matches(pattern: &str, text: &str) -> bool {
+    let (pattern, text) = (pattern.as_bytes(), text.as_bytes());
+    let (mut p, mut t, mut star, mut matched) = (0, 0, None, 0);
+    while t < text.len() {
+        if p < pattern.len() && (pattern[p] == b'?' || pattern[p].eq_ignore_ascii_case(&text[t])) {
+            p += 1;
+            t += 1;
+        } else if p < pattern.len() && pattern[p] == b'*' {
+            star = Some(p);
+            p += 1;
+            matched = t;
+        } else if let Some(pos) = star {
+            matched += 1;
+            t = matched;
+            p = pos + 1;
+        } else {
+            return false;
+        }
+    }
+    while p < pattern.len() && pattern[p] == b'*' {
+        p += 1;
+    }
+    p == pattern.len()
+}
+
+fn host_matches(patterns: &str, host: &str) -> Result<bool, &'static str> {
+    if let Some(encoded) = patterns.strip_prefix("|1|") {
+        let (salt, digest) = encoded.split_once('|').ok_or("invalid hashed hostname")?;
+        let salt = BASE64
+            .decode(salt.as_bytes())
+            .map_err(|_| "invalid hashed hostname")?;
+        let digest = BASE64
+            .decode(digest.as_bytes())
+            .map_err(|_| "invalid hashed hostname")?;
+        if salt.is_empty() || digest.len() != 20 {
+            return Err("invalid hashed hostname");
+        }
+        let key = hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, &salt);
+        return Ok(hmac::verify(&key, host.as_bytes(), &digest).is_ok()
+            || hmac::verify(&key, host.to_ascii_lowercase().as_bytes(), &digest).is_ok());
+    }
+    let mut matched = false;
+    for pattern in patterns.split(',') {
+        if let Some(negated) = pattern.strip_prefix('!') {
+            if wildcard_matches(negated, host) {
+                return Ok(false);
+            }
+        } else if wildcard_matches(pattern, host) {
+            matched = true;
+        }
+    }
+    Ok(matched)
+}
+
+/// The host as `known_hosts` names it: `host`, or `[host]:port` off port 22.
+fn host_name(host: &str, port: u16) -> String {
+    if port == 22 {
+        host.to_string()
+    } else {
+        format!("[{host}]:{port}")
+    }
+}
+
+/// The markers a `known_hosts` line can begin with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Marker {
+    /// No marker: the line pins a key for its hosts.
+    Pin,
+    /// `@revoked`: the key must never be accepted for its hosts.
+    Revoked,
+    /// `@cert-authority`: the key signs host certificates for its hosts.
+    CertAuthority,
+}
+
+/// One line that names a host.
+struct Entry<'a> {
+    line: usize,
+    marker: Result<Marker, &'a str>,
+    patterns: &'a str,
+    /// The key type and the key, if the line has them.
+    kind: Option<&'a str>,
+    encoded: Option<&'a str>,
+}
+
+impl Entry<'_> {
+    /// The line's key, checked against the type it names.
+    fn key(&self) -> Result<PublicKey, &'static str> {
+        let (Some(kind), Some(encoded)) = (self.kind, self.encoded) else {
+            return Err("invalid host key entry");
+        };
+        match russh::keys::parse_public_key_base64(encoded) {
+            Ok(key) if key.algorithm().to_string() == kind => Ok(key),
+            _ => Err("invalid or unsupported host key"),
+        }
+    }
+}
+
+/// Every line of `content` with host patterns, numbered from 1; blank lines, comments and a
+/// marker alone are skipped (but counted).
+fn entries(content: &str) -> impl Iterator<Item = Entry<'_>> {
+    content.lines().enumerate().filter_map(|(index, line)| {
+        let mut fields = line.split_whitespace();
+        let first = fields.next().filter(|first| !first.starts_with('#'))?;
+        let marker = match first {
+            "@revoked" => Ok(Marker::Revoked),
+            "@cert-authority" => Ok(Marker::CertAuthority),
+            other if other.starts_with('@') => Err(other),
+            _ => Ok(Marker::Pin),
+        };
+        let patterns = if marker == Ok(Marker::Pin) {
+            first
+        } else {
+            fields.next()?
+        };
+        Some(Entry {
+            line: index + 1,
+            marker,
+            patterns,
+            kind: fields.next(),
+            encoded: fields.next(),
+        })
+    })
+}
+
+/// What `known_hosts` says a hop should ask its server for.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct HostKeyTypes {
+    /// The key types pinned for the host in the file `verify` decides with (the first that
+    /// pins one), so the server can be asked to present a key that file can verify.
+    pub(crate) pinned: Vec<Algorithm>,
+    /// Some file trusts an authority for the host: ask for host certificates too.
+    pub(crate) certificates: bool,
+}
+
+/// What the hop should ask for. Nothing pinned when no file pins a key for the host, or when
+/// a file cannot be read: `verify` then reports it.
+pub(crate) fn host_key_types(known: &KnownHosts, host: &str, port: u16) -> HostKeyTypes {
+    let mut types = HostKeyTypes::default();
+    let mut decided = false;
+    for file in known.files() {
+        let bytes = match std::fs::read(file) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return HostKeyTypes::default(),
+        };
+        let Ok(content) = host_fields(&bytes) else {
+            return HostKeyTypes::default();
+        };
+        let file_types = types_in(&content, host, port);
+        types.certificates |= file_types.certificates;
+        if !decided && let Some(pinned) = file_types.pinned {
+            types.pinned = pinned;
+            decided = true;
+        }
+    }
+    types
+}
+
+/// One file's view for `host_key_types`.
+struct FileTypes {
+    /// The key types of its plain entries for the host, in line order; `None` when it pins
+    /// none. A line `check_contents` refuses makes the file decide too, with what it has.
+    pinned: Option<Vec<Algorithm>>,
+    certificates: bool,
+}
+
+fn types_in(content: &str, host: &str, port: u16) -> FileTypes {
+    let host = host_name(host, port);
+    let mut named = false;
+    let mut certificates = false;
+    let mut pinned = Vec::new();
+    for entry in entries(content) {
+        match host_matches(entry.patterns, &host) {
+            Ok(false) => continue,
+            Ok(true) => {}
+            Err(_) => {
+                named = true;
+                continue;
+            }
+        }
+        match entry.marker {
+            Ok(Marker::Pin) => {
+                named = true;
+                if let Some(kind) = entry.kind.and_then(|k| k.parse::<Algorithm>().ok())
+                    && !pinned.contains(&kind)
+                {
+                    pinned.push(kind);
+                }
+            }
+            Ok(Marker::CertAuthority) => certificates = true,
+            Ok(Marker::Revoked) => {}
+            Err(_) => named = true,
+        }
+    }
+    FileTypes {
+        pinned: named.then_some(pinned),
+        certificates,
+    }
+}
+
+/// A key a file revokes for the host, or a revoked line that cannot be read.
+#[derive(Debug, PartialEq, Eq)]
+enum Revocation {
+    /// The `@revoked` line that names the host with the key.
+    Revoked(usize),
+    /// A `@revoked` line for the host that cannot be read (a broken hash, a key that does not
+    /// parse): it refuses too, since it might have been this key.
+    Unreadable(usize, String),
+}
+
+/// The first `@revoked` line of a file that names the host with one of `keys`.
+fn revoked_in(content: &str, host: &str, port: u16, keys: &[&KeyData]) -> Option<Revocation> {
+    let host = host_name(host, port);
+    for entry in entries(content).filter(|e| e.marker == Ok(Marker::Revoked)) {
+        match host_matches(entry.patterns, &host) {
+            Ok(false) => continue,
+            Ok(true) => {}
+            Err(message) => return Some(Revocation::Unreadable(entry.line, message.into())),
+        }
+        match entry.key() {
+            Ok(revoked) if keys.contains(&revoked.key_data()) => {
+                return Some(Revocation::Revoked(entry.line));
+            }
+            Ok(_) => {}
+            Err(message) => return Some(Revocation::Unreadable(entry.line, message.into())),
+        }
+    }
+    None
+}
+
+/// Why a host certificate that `authority` signed is still not valid for `host` at `now`
+/// (Unix seconds); `None` when it is. As OpenSSH checks it, but stricter on one point: a
+/// certificate that names no host is refused (OpenSSH takes it as valid for every host).
+fn certificate_problem(
+    cert: &Certificate,
+    authority: &PublicKey,
+    host: &str,
+    now: u64,
+) -> Option<String> {
+    if cert.cert_type() != CertType::Host {
+        return Some("is not a host certificate".into());
+    }
+    if now < cert.valid_after() {
+        return Some("is not valid yet".into());
+    }
+    if now >= cert.valid_before() {
+        return Some("has expired".into());
+    }
+    // The signature, by this authority's key (its time window was checked above).
+    let fingerprint = authority.fingerprint(HashAlg::Sha256);
+    if cert.signature_key() != authority.key_data()
+        || cert.validate_at(now, [&fingerprint]).is_err()
+    {
+        return Some("has a signature that does not verify".into());
+    }
+    if !cert.critical_options().is_empty() {
+        return Some("has critical options, which a host certificate cannot have".into());
+    }
+    let principals = cert.valid_principals();
+    if principals.is_empty() {
+        return Some("names no host, and is refused for every host".into());
+    }
+    if !principals.iter().any(|name| wildcard_matches(name, host)) {
+        return Some(format!(
+            "is not for {host} (it names {})",
+            principals.join(", ")
+        ));
+    }
+    None
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+/// Check all host entries in one file, regardless of key algorithm or entry order.
+/// `@revoked` lines are `revoked_in`'s, read before any file is asked; here they only have to
+/// be readable.
+fn check_contents(content: &str, host: &str, port: u16, presented: &Presented) -> HostFile {
+    let name = host_name(host, port);
+    let mut first_pin = None;
+    let mut matched = false;
+    let mut authority = None;
+    for entry in entries(content) {
+        match host_matches(entry.patterns, &name) {
+            Ok(false) => continue,
+            Ok(true) => {}
+            Err(message) => return HostFile::Refused(entry.line, message.into()),
+        }
+        let marker = match entry.marker {
+            Ok(marker) => marker,
+            Err(_) => {
+                return HostFile::Refused(entry.line, "unsupported known_hosts marker".into());
+            }
+        };
+        let recorded = match entry.key() {
+            Ok(key) => key,
+            Err(message) => return HostFile::Refused(entry.line, message.into()),
+        };
+        match marker {
+            Marker::Pin => {
+                first_pin.get_or_insert(entry.line);
+                matched |= recorded.key_data() == presented.key.key_data();
+            }
+            Marker::CertAuthority => {
+                if authority.is_none()
+                    && presented
+                        .certificate
+                        .as_ref()
+                        .is_some_and(|cert| cert.signature_key() == recorded.key_data())
+                {
+                    authority = Some((entry.line, recorded));
+                }
+            }
+            Marker::Revoked => {}
+        }
+    }
+    // A certificate whose authority this file trusts decides, whatever the file pins (as
+    // OpenSSH does); one this file's authorities did not sign is checked as its plain key.
+    if let (Some((line, signer)), Some(cert)) = (authority, &presented.certificate) {
+        return match certificate_problem(cert, &signer, host, now()) {
+            None => HostFile::Trusted,
+            Some(problem) => HostFile::Refused(
+                line,
+                format!(
+                    "the server's certificate, signed by the authority on this line, {problem}"
+                ),
+            ),
+        };
+    }
+    if matched {
+        HostFile::Trusted
+    } else if let Some(line) = first_pin {
+        HostFile::Changed(line)
+    } else {
+        HostFile::Unknown
+    }
+}
+
+/// What one file says about a hop's key.
+enum Decision {
+    /// It trusts the key presented, and pins no other for the host.
+    Trusted,
+    /// It does not name the host (or does not exist).
+    Unknown,
+    /// It pins another key, refuses the key, or cannot be read: the reason is in `outcome`.
+    Stopped,
+}
+
+/// The file read once for a verification, as `host_fields` gives it; `None` if it does not
+/// exist.
+fn read_file(file: &Path, hop: usize, host: &str) -> Result<Option<String>, TransportError> {
+    let bytes = match std::fs::read(file) {
+        Ok(content) => content,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(TransportError::Hop {
+                hop,
+                host: host.to_string(),
+                message: format!("could not read {}: {e}", file.display()),
+            });
+        }
+    };
+    host_fields(&bytes)
+        .map(Some)
+        .map_err(|line| TransportError::Hop {
+            hop,
+            host: host.to_string(),
+            message: format!("{}:{line}: invalid host key entry", file.display()),
+        })
+}
+
+/// Checks a hop's key. Returns `true` if it is accepted; otherwise leaves the reason in
+/// `outcome` (russh only accepts a boolean).
+pub(crate) async fn verify(
+    known: &KnownHosts,
+    ui: &Arc<dyn Interaction>,
+    hop: usize,
+    host: &str,
+    port: u16,
+    key: &PublicKeyOrCertificate,
+    outcome: &Mutex<Option<TransportError>>,
+) -> bool {
+    let stop = |error: TransportError| {
+        *outcome.lock().expect("lock poisoned") = Some(error);
+        false
+    };
+    let presented = Presented::new(key);
+
+    // Every file is read first, and a revoked key is refused whichever file revokes it and
+    // whatever the others say: no pin or authority elsewhere can bring it back.
+    let mut contents = Vec::new();
+    for file in known.files() {
+        match read_file(file, hop, host) {
+            Ok(Some(content)) => contents.push((file, content)),
+            Ok(None) => {}
+            Err(error) => return stop(error),
+        }
+    }
+    let keys = presented.revocable();
+    for (file, content) in &contents {
+        match revoked_in(content, host, port, &keys) {
+            None => {}
+            Some(Revocation::Revoked(line)) => {
+                return stop(TransportError::HostKeyRevoked {
+                    hop,
+                    host: host.to_string(),
+                    file: (*file).clone(),
+                    line,
+                });
+            }
+            Some(Revocation::Unreadable(line, message)) => {
+                return stop(TransportError::Hop {
+                    hop,
+                    host: host.to_string(),
+                    message: format!("{}:{line}: {message}", file.display()),
+                });
+            }
+        }
+    }
+
+    let decide = |file: &PathBuf| -> Decision {
+        let Some((_, content)) = contents.iter().find(|(read, _)| *read == file) else {
+            return Decision::Unknown;
+        };
+        match check_contents(content, host, port, &presented) {
+            HostFile::Trusted => Decision::Trusted,
+            HostFile::Unknown => Decision::Unknown,
+            HostFile::Changed(line) => {
+                stop(TransportError::HostKeyChanged {
+                    hop,
+                    host: host.to_string(),
+                    file: file.clone(),
+                    line,
+                });
+                Decision::Stopped
+            }
+            HostFile::Refused(line, message) => {
+                stop(TransportError::Hop {
+                    hop,
+                    host: host.to_string(),
+                    message: format!("{}:{line}: {message}", file.display()),
+                });
+                Decision::Stopped
+            }
+        }
+    };
+    // Every team's file first, all of them (SpelaionDB's ADR-075): a key one pins differently
+    // blocks even when another pins the one presented, so no open folder's pins can be
+    // outvoted. With one folder open this is the first file, as before.
+    let mut pinned_by_a_team = false;
+    for file in &known.team_files {
+        match decide(file) {
+            Decision::Trusted => pinned_by_a_team = true,
+            Decision::Unknown => {}
+            Decision::Stopped => return false,
+        }
+    }
+    if pinned_by_a_team {
+        return true;
+    }
+    // Then the user's and the app's: the first that names the host decides.
+    for file in known.own_files() {
+        match decide(file) {
+            Decision::Trusted => return true,
+            Decision::Unknown => {}
+            Decision::Stopped => return false,
+        }
+    }
+
+    // Unknown. A certificate no trusted authority signed is asked as its plain key, and that
+    // key is what is stored (as OpenSSH does).
+    let info = HostInfo {
+        hop,
+        host: host.to_string(),
+        port,
+        algorithm: presented.key.algorithm().to_string(),
+        fingerprint: presented.key.fingerprint(HashAlg::Sha256).to_string(),
+    };
+    if !ui.confirm_unknown_host(&info).await {
+        return stop(TransportError::HostKeyRejected {
+            hop,
+            host: host.to_string(),
+        });
+    }
+    if let Err(e) = learn(&known.app_file, host, port, &presented.key) {
+        return stop(TransportError::Hop {
+            hop,
+            host: host.to_string(),
+            message: format!(
+                "could not store the fingerprint in {}: {e}",
+                known.app_file.display()
+            ),
+        });
+    }
+    true
+}
+
+/// Appends `host key-type key` to the app's own file (never another), creating it and its
+/// folder if needed. A new file begins with the line itself, and a file whose last line has no
+/// end gets one first, so no line is joined to another.
+fn learn(file: &Path, host: &str, port: u16, key: &PublicKey) -> std::io::Result<()> {
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let ends_open = match std::fs::read(file) {
+        Ok(bytes) => bytes.last().is_some_and(|last| *last != b'\n'),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => return Err(e),
+    };
+    // `type base64`, without the comment `to_openssh` would add.
+    let openssh = key.to_openssh().map_err(std::io::Error::other)?;
+    let typed_key = openssh
+        .split_whitespace()
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let line = format!(
+        "{}{} {typed_key}\n",
+        if ends_open { "\n" } else { "" },
+        host_name(host, port),
+    );
+    // One write of the whole line, in append mode: two connections learning at once do not
+    // interleave their lines.
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(file)?
+        .write_all(line.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        HostFile, HostKeyTypes, KnownHosts, Presented, Revocation, check_contents, host_fields,
+        host_key_types, revoked_in, types_in,
+    };
+    use crate::TransportError;
+    use russh::keys::ssh_key::certificate::{Builder, CertType};
+    use russh::keys::ssh_key::private::Ed25519Keypair;
+    use russh::keys::{Algorithm, Certificate, EcdsaCurve, PrivateKey, PublicKey};
+    use russh::keys::{PublicKeyOrCertificate, parse_public_key_base64};
+    use std::path::{Path, PathBuf};
+
+    const ED: &str = "AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ";
+    const OTHER: &str = "AAAAC3NzaC1lZDI1NTE5AAAAIA6rWI3G1sz07DnfFlrouTcysQlj2P+jpNSOEWD9OJ3X";
+    const ECDSA: &str = "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBHwf2HMM5TRXvo2SQJjsNkiDD5KqiiNjrGVv3UUh+mMT5RHxiRtOnlqvjhQtBq0VpmpCV/PwUdhOig4vkbqAcEc=";
+    /// `example.com` hashed, on port 22 and on 2222, with the same salt.
+    const HASHED_22: &str = "|1|O33ESRMWPVkMYIwJ1Uw+n877jTo=|nuuC5vEqXlEZ/8BXQR7m619W6Ak=";
+    const HASHED_2222: &str = "|1|O33ESRMWPVkMYIwJ1Uw+n877jTo=|cWdlgozUJaXmY2T4RZ/Zx2hQhyE=";
+    /// The key the hashed lines above were made for.
+    const HASHED_KEY: &str = "AAAAC3NzaC1lZDI1NTE5AAAAILIG2T/B0l0gaqj3puu510tu9N1OkQ4znY3LYuEm5zCF";
+
+    fn key(encoded: &str) -> PublicKey {
+        parse_public_key_base64(encoded).unwrap()
+    }
+
+    fn plain(encoded: &str) -> Presented {
+        Presented::new(&PublicKeyOrCertificate::PublicKey {
+            key: key(encoded),
+            hash_alg: None,
+        })
+    }
+
+    fn check(content: &str, host: &str, port: u16, encoded: &str) -> HostFile {
+        check_contents(content, host, port, &plain(encoded))
+    }
+
+    // --- Lines, fields and names -----------------------------------------------------------
+
+    #[test]
+    fn matches_all_pins_and_reports_the_real_line() {
+        let content = format!(
+            "# comment\n[server]:2222 ssh-ed25519 {OTHER}\n[server]:2222\tssh-ed25519   {ED} a comment\n"
+        );
+        assert_eq!(check(&content, "server", 2222, ED), HostFile::Trusted);
+        let different = format!("# comment\n[server]:2222 ecdsa-sha2-nistp256 {ECDSA}\n");
+        assert_eq!(check(&different, "server", 2222, ED), HostFile::Changed(2));
+        assert_eq!(check(&different, "server", 22, ED), HostFile::Unknown);
+    }
+
+    /// The line of a changed key counts every line before it: comments, blank lines, lines of
+    /// spaces, other hosts, Windows line endings (what `russh`'s helper got wrong).
+    #[test]
+    fn a_changed_key_names_its_own_line_whatever_comes_before() {
+        let content = format!(
+            "# a comment\r\n\r\n   \r\n\t# an indented comment\r\nelsewhere ssh-ed25519 {ED}\r\n\
+             server ssh-ed25519 {OTHER}\r\n"
+        );
+        let content = host_fields(content.as_bytes()).unwrap();
+        assert_eq!(check(&content, "server", 22, ED), HostFile::Changed(6));
+    }
+
+    /// Fields split on any run of spaces and tabs, before and after each field.
+    #[test]
+    fn tabs_and_repeated_spaces_separate_fields() {
+        for line in [
+            format!("server\tssh-ed25519\t{ED}\n"),
+            format!("server    ssh-ed25519  \t  {ED}   trailing comment\n"),
+            format!("  \tserver ssh-ed25519 {ED}\n"),
+            format!("@revoked\t\tserver  ssh-ed25519\t{OTHER}\nserver ssh-ed25519 {ED}\n"),
+        ] {
+            let content = host_fields(line.as_bytes()).unwrap();
+            assert_eq!(
+                check(&content, "server", 22, ED),
+                HostFile::Trusted,
+                "{line:?}"
+            );
+        }
+        let changed =
+            host_fields(format!("\n\tserver \t ssh-ed25519\t\t{OTHER}\n").as_bytes()).unwrap();
+        assert_eq!(check(&changed, "server", 22, ED), HostFile::Changed(2));
+        let revoked =
+            host_fields(format!("\n@revoked   server\tssh-ed25519  {ED}\n").as_bytes()).unwrap();
+        assert_eq!(
+            revoked_in(&revoked, "server", 22, &[key(ED).key_data()]),
+            Some(Revocation::Revoked(2))
+        );
+    }
+
+    #[test]
+    fn hashes_patterns_and_negations_follow_host_identity() {
+        let hashed = format!("{HASHED_22} ssh-ed25519 {HASHED_KEY}\n");
+        assert_eq!(
+            check(&hashed, "example.com", 22, HASHED_KEY),
+            HostFile::Trusted
+        );
+        assert_eq!(
+            check(&hashed, "EXAMPLE.COM", 22, HASHED_KEY),
+            HostFile::Trusted
+        );
+        let port_hash = format!("{HASHED_2222} ssh-ed25519 {HASHED_KEY}\n");
+        assert_eq!(
+            check(&port_hash, "EXAMPLE.COM", 2222, HASHED_KEY),
+            HostFile::Trusted
+        );
+        assert_eq!(
+            check(&port_hash, "example.com", 22, HASHED_KEY),
+            HostFile::Unknown
+        );
+        assert_eq!(
+            check(&hashed, "elsewhere.com", 22, HASHED_KEY),
+            HostFile::Unknown
+        );
+        // A hashed name that pins another key is a changed key, on its line.
+        let hashed_other = format!("# old\n{HASHED_22} ssh-ed25519 {OTHER}\n");
+        assert_eq!(
+            check(&hashed_other, "example.com", 22, HASHED_KEY),
+            HostFile::Changed(2)
+        );
+        let patterns = format!("*.example.com,!bad.example.com ssh-ed25519 {OTHER}\n");
+        assert_eq!(
+            check(&patterns, "GOOD.example.com", 22, HASHED_KEY),
+            HostFile::Changed(1)
+        );
+        assert_eq!(
+            check(&patterns, "bad.example.com", 22, HASHED_KEY),
+            HostFile::Unknown
+        );
+        let invalid_hash = "|1|YQ==|YQ== ssh-ed25519 AAAA\n";
+        assert!(matches!(
+            check(invalid_hash, "example.com", 22, HASHED_KEY),
+            HostFile::Refused(1, _)
+        ));
+    }
+
+    #[test]
+    fn invalid_and_unknown_entries_never_authorize_a_host() {
+        let invalid = format!("server ssh-ed25519 {ED}\nserver ssh-ed25519 invalid\n");
+        assert!(matches!(
+            check(&invalid, "server", 22, ED),
+            HostFile::Refused(2, _)
+        ));
+        // A key that does not match the type its line names.
+        let mislabelled = format!("server ssh-rsa {ED}\n");
+        assert!(matches!(
+            check(&mislabelled, "server", 22, ED),
+            HostFile::Refused(1, _)
+        ));
+        let marker = format!("@future server ssh-ed25519 {ED}\n");
+        assert!(matches!(
+            check(&marker, "server", 22, ED),
+            HostFile::Refused(1, m) if m.contains("marker")
+        ));
+        // A broken revoked line refuses even when a plain line trusts the key.
+        let broken_revoked = format!("server ssh-ed25519 {ED}\n@revoked server ssh-ed25519 x\n");
+        assert!(matches!(
+            check(&broken_revoked, "server", 22, ED),
+            HostFile::Refused(2, _)
+        ));
+    }
+
+    #[test]
+    fn non_utf8_comments_are_ignored_but_invalid_fields_are_rejected() {
+        let mut bytes = b"# comment with non-utf8 \xff\nserver ssh-ed25519 ".to_vec();
+        bytes.extend_from_slice(ED.as_bytes());
+        bytes.extend_from_slice(b" comment with non-utf8 \xff\n");
+        let content = host_fields(&bytes).unwrap();
+        assert_eq!(check(&content, "server", 22, ED), HostFile::Trusted);
+        assert_eq!(host_fields(b"server ssh-ed25519 \xff\n"), Err(1));
+    }
+
+    // --- @revoked --------------------------------------------------------------------------
+
+    #[test]
+    fn a_revoked_key_is_found_on_its_line_by_name_hash_and_wildcard() {
+        let ed = key(ED);
+        let revoked = |content: &str, host: &str, port: u16| {
+            revoked_in(content, host, port, &[ed.key_data()])
+        };
+        let content =
+            format!("# comment\n\nserver ssh-ed25519 {ED}\n@revoked server ssh-ed25519 {ED}\n");
+        assert_eq!(
+            revoked(&content, "server", 22),
+            Some(Revocation::Revoked(4))
+        );
+        // Revoked for another host, or another port: not this one's.
+        assert_eq!(revoked(&content, "elsewhere", 22), None);
+        assert_eq!(revoked(&content, "server", 2222), None);
+        let ported = format!("@revoked [server]:2222 ssh-ed25519 {ED}\n");
+        assert_eq!(
+            revoked(&ported, "server", 2222),
+            Some(Revocation::Revoked(1))
+        );
+        // Every host: a wildcard.
+        let everywhere = format!("@revoked * ssh-ed25519 {ED}\n");
+        assert_eq!(
+            revoked(&everywhere, "anything", 22),
+            Some(Revocation::Revoked(1))
+        );
+        // A hashed name.
+        let hashed = format!("@revoked {HASHED_22} ssh-ed25519 {ED}\n");
+        assert_eq!(
+            revoked(&hashed, "example.com", 22),
+            Some(Revocation::Revoked(1))
+        );
+        assert_eq!(revoked(&hashed, "example.com", 2222), None);
+        // Another key revoked for the host: this one is not.
+        let another = format!("@revoked server ssh-ed25519 {OTHER}\n");
+        assert_eq!(revoked(&another, "server", 22), None);
+        // A revoked line that cannot be read refuses: it might have been this key.
+        for broken in [
+            "@revoked server ssh-ed25519 AAAA\n",
+            "@revoked server\n",
+            "@revoked |1|YQ==|YQ== ssh-ed25519 AAAA\n",
+        ] {
+            assert!(
+                matches!(
+                    revoked(broken, "server", 22),
+                    Some(Revocation::Unreadable(1, _))
+                ),
+                "{broken:?}"
+            );
+        }
+    }
+
+    /// A key revoked for the host refuses only itself: another key revoked does not make the
+    /// host known, and does not stop a pin of the key presented.
+    #[test]
+    fn revoking_another_key_neither_names_the_host_nor_blocks() {
+        let revoked_other = format!("@revoked server ssh-ed25519 {OTHER}\n");
+        assert_eq!(check(&revoked_other, "server", 22, ED), HostFile::Unknown);
+        let and_pinned = format!("{revoked_other}server ssh-ed25519 {ED}\n");
+        assert_eq!(check(&and_pinned, "server", 22, ED), HostFile::Trusted);
+        assert_eq!(
+            types_in(&revoked_other, "server", 22).pinned,
+            None,
+            "a revoked key pins nothing"
+        );
+    }
+
+    // --- @cert-authority -------------------------------------------------------------------
+
+    fn keypair(seed: u8) -> PrivateKey {
+        PrivateKey::from(Ed25519Keypair::from_seed(&[seed; 32]))
+    }
+
+    /// `ssh-ed25519 <base64>` of a key pair's public half.
+    fn openssh(key: &PrivateKey) -> String {
+        let text = key.public_key().to_openssh().unwrap();
+        text.split_whitespace()
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    struct CertSpec {
+        cert_type: CertType,
+        principals: &'static [&'static str],
+        valid_after: u64,
+        valid_before: u64,
+        critical: bool,
+    }
+
+    const VALID: CertSpec = CertSpec {
+        cert_type: CertType::Host,
+        principals: &["server"],
+        valid_after: 0,
+        valid_before: u64::MAX,
+        critical: false,
+    };
+
+    fn certificate(host_key: &PrivateKey, authority: &PrivateKey, spec: CertSpec) -> Certificate {
+        let mut builder = Builder::new(
+            [7u8; 16],
+            host_key.public_key().key_data().clone(),
+            spec.valid_after,
+            spec.valid_before,
+        )
+        .unwrap();
+        builder.cert_type(spec.cert_type).unwrap();
+        builder.key_id("test").unwrap();
+        if spec.principals.is_empty() {
+            builder.all_principals_valid().unwrap();
+        }
+        for principal in spec.principals {
+            builder.valid_principal(*principal).unwrap();
+        }
+        if spec.critical {
+            builder.critical_option("force-command", "true").unwrap();
+        }
+        builder.sign(authority).unwrap()
+    }
+
+    fn presented(cert: &Certificate) -> Presented {
+        Presented::new(&PublicKeyOrCertificate::Certificate(cert.clone()))
+    }
+
+    /// A certificate signed by an authority the file trusts for the host is trusted, whatever
+    /// the file pins (a key since replaced by the certificate's is not a changed key).
+    #[test]
+    fn a_certificate_from_a_trusted_authority_is_trusted() {
+        let (host_key, ca) = (keypair(1), keypair(2));
+        let cert = certificate(&host_key, &ca, VALID);
+        let check_cert = |content: &str, host: &str, port: u16, cert: &Certificate| {
+            check_contents(content, host, port, &presented(cert))
+        };
+        let trusted = format!("# our CA\n@cert-authority server {}\n", openssh(&ca));
+        assert_eq!(check_cert(&trusted, "server", 22, &cert), HostFile::Trusted);
+        let and_an_old_pin = format!("server ssh-ed25519 {OTHER}\n{trusted}");
+        assert_eq!(
+            check_cert(&and_an_old_pin, "server", 22, &cert),
+            HostFile::Trusted
+        );
+        // A wildcard or a hashed name for the authority, and a port.
+        let wildcard = format!("@cert-authority *.example.com,server {}\n", openssh(&ca));
+        assert_eq!(
+            check_cert(&wildcard, "server", 22, &cert),
+            HostFile::Trusted
+        );
+        let ported = format!("@cert-authority [server]:2222 {}\n", openssh(&ca));
+        assert_eq!(
+            check_cert(&ported, "server", 2222, &cert),
+            HostFile::Trusted
+        );
+        // The authority trusted for another port only: checked as the plain key, unknown.
+        assert_eq!(check_cert(&ported, "server", 22, &cert), HostFile::Unknown);
+        let for_example = certificate(
+            &host_key,
+            &ca,
+            CertSpec {
+                principals: &["example.com"],
+                ..VALID
+            },
+        );
+        let hashed = format!("@cert-authority {HASHED_22} {}\n", openssh(&ca));
+        assert_eq!(
+            check_cert(&hashed, "example.com", 22, &for_example),
+            HostFile::Trusted
+        );
+        // A principal with a wildcard, as OpenSSH allows in host certificates.
+        let any_server = certificate(
+            &host_key,
+            &ca,
+            CertSpec {
+                principals: &["srv-*", "other"],
+                ..VALID
+            },
+        );
+        let any = format!("@cert-authority * {}\n", openssh(&ca));
+        assert_eq!(
+            check_cert(&any, "srv-12", 22, &any_server),
+            HostFile::Trusted
+        );
+    }
+
+    /// A certificate signed by an authority the file does not trust is checked as the key it
+    /// certifies: trusted if pinned, changed if another is, unknown (asked) otherwise.
+    #[test]
+    fn a_certificate_from_another_authority_is_its_plain_key() {
+        let (host_key, ca, stranger) = (keypair(1), keypair(2), keypair(3));
+        let cert = certificate(&host_key, &stranger, VALID);
+        let authority = format!("@cert-authority server {}\n", openssh(&ca));
+        let host_encoded = openssh(&host_key);
+        assert_eq!(
+            check_contents(&authority, "server", 22, &presented(&cert)),
+            HostFile::Unknown
+        );
+        let pinned = format!("{authority}server {host_encoded}\n");
+        assert_eq!(
+            check_contents(&pinned, "server", 22, &presented(&cert)),
+            HostFile::Trusted
+        );
+        let other = format!("{authority}server ssh-ed25519 {OTHER}\n");
+        assert_eq!(
+            check_contents(&other, "server", 22, &presented(&cert)),
+            HostFile::Changed(2)
+        );
+        // An authority line never trusts a plain key, not even the authority's own.
+        let ca_as_key = Presented::new(&PublicKeyOrCertificate::PublicKey {
+            key: ca.public_key().clone(),
+            hash_alg: None,
+        });
+        assert_eq!(
+            check_contents(&authority, "server", 22, &ca_as_key),
+            HostFile::Unknown
+        );
+    }
+
+    /// Each way a certificate from a trusted authority can still be wrong blocks, naming the
+    /// authority's line and why; none falls back to "unknown, ask".
+    #[test]
+    fn a_trusted_authoritys_certificate_that_is_not_valid_blocks() {
+        let (host_key, ca) = (keypair(1), keypair(2));
+        let content = format!("\n@cert-authority * {}\n", openssh(&ca));
+        let refused = |cert: Certificate, host: &str, why: &str| match check_contents(
+            &content,
+            host,
+            22,
+            &presented(&cert),
+        ) {
+            HostFile::Refused(2, message) => {
+                assert!(message.contains(why), "{why}: {message}")
+            }
+            other => panic!("{why}: expected a refusal on line 2, got {other:?}"),
+        };
+        let now = super::now();
+        let with = |spec: CertSpec| certificate(&host_key, &ca, spec);
+        refused(
+            with(CertSpec {
+                valid_after: 1,
+                valid_before: now - 60,
+                ..VALID
+            }),
+            "server",
+            "has expired",
+        );
+        refused(
+            with(CertSpec {
+                valid_after: now + 3600,
+                ..VALID
+            }),
+            "server",
+            "not valid yet",
+        );
+        refused(
+            with(VALID),
+            "elsewhere",
+            "is not for elsewhere (it names server)",
+        );
+        refused(
+            with(CertSpec {
+                cert_type: CertType::User,
+                ..VALID
+            }),
+            "server",
+            "not a host certificate",
+        );
+        refused(
+            with(CertSpec {
+                principals: &[],
+                ..VALID
+            }),
+            "server",
+            "names no host",
+        );
+        refused(
+            with(CertSpec {
+                critical: true,
+                ..VALID
+            }),
+            "server",
+            "critical options",
+        );
+        // A signature that does not verify: one byte of it changed.
+        let mut bytes = with(VALID).to_bytes().unwrap();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 1;
+        refused(
+            Certificate::from_bytes(&bytes).unwrap(),
+            "server",
+            "signature that does not verify",
+        );
+    }
+
+    // --- What a hop asks for ---------------------------------------------------------------
+
+    const P256: Algorithm = Algorithm::Ecdsa {
+        curve: EcdsaCurve::NistP256,
+    };
+    const RSA: Algorithm = Algorithm::Rsa { hash: None };
+
+    #[test]
+    fn pinned_types_follow_the_hosts_lines_by_port_hash_wildcard_and_negation() {
+        let content = format!(
+            "# server ssh-ed25519 {ED}\n\
+             server ecdsa-sha2-nistp256 {ECDSA}\n\
+             [server]:2222 ssh-rsa AAAA\n\
+             server,other ssh-rsa AAAA\n\
+             server ecdsa-sha2-nistp256 {ECDSA}\n\
+             *.example.com,!bad.example.com ssh-ed25519 {ED}\n\
+             {HASHED_22} ecdsa-sha2-nistp256 {ECDSA}\n\
+             {HASHED_2222} ssh-rsa AAAA\n"
+        );
+        let pinned = |host: &str, port: u16| types_in(&content, host, port).pinned;
+        // In line order, each type once; another port is another host.
+        assert_eq!(pinned("server", 22), Some(vec![P256, RSA]));
+        assert_eq!(pinned("server", 2222), Some(vec![RSA]));
+        assert_eq!(pinned("other", 22), Some(vec![RSA]));
+        assert_eq!(
+            pinned("GOOD.example.com", 22),
+            Some(vec![Algorithm::Ed25519])
+        );
+        assert_eq!(pinned("bad.example.com", 22), None);
+        // Hashed names, with and without a port.
+        assert_eq!(pinned("example.com", 22), Some(vec![P256]));
+        assert_eq!(pinned("example.com", 2222), Some(vec![RSA]));
+        assert_eq!(pinned("nowhere", 22), None);
+    }
+
+    #[test]
+    fn markers_pin_no_type_and_an_authority_asks_for_certificates() {
+        let content = format!(
+            "@revoked server ssh-rsa AAAA\n@cert-authority server ssh-ed25519 {ED}\n@revoked\n"
+        );
+        let types = types_in(&content, "server", 22);
+        assert_eq!(types.pinned, None);
+        assert!(types.certificates);
+        assert!(!types_in(&content, "elsewhere", 22).certificates);
+        let with_pin = format!("{content}server ecdsa-sha2-nistp256 {ECDSA}\n");
+        assert_eq!(types_in(&with_pin, "server", 22).pinned, Some(vec![P256]));
+        // A line verify refuses (an invalid hash, an unknown marker) makes the file decide,
+        // with nothing pinned.
+        assert_eq!(
+            types_in("|1|YQ==|YQ== ssh-rsa AAAA\n", "server", 22).pinned,
+            Some(vec![])
+        );
+        assert_eq!(
+            types_in("@future server ssh-rsa AAAA\n", "server", 22).pinned,
+            Some(vec![])
+        );
+    }
+
+    /// A folder of files for one test, removed afterwards.
+    struct Dir(PathBuf);
+
+    impl Dir {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("spelaion-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn write(&self, name: &str, content: impl AsRef<[u8]>) -> PathBuf {
+            let path = self.0.join(name);
+            std::fs::write(&path, content).unwrap();
+            path
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn the_first_file_that_pins_the_host_decides_its_types() {
+        let dir = Dir::new("pinned");
+        let team = dir.write("team", format!("server ecdsa-sha2-nistp256 {ECDSA}\n"));
+        let user = dir.write(
+            "user",
+            format!(
+                "server ssh-ed25519 {ED}\nelsewhere ssh-rsa AAAA\n\
+                 @cert-authority elsewhere ssh-ed25519 {ED}\n"
+            ),
+        );
+        let known = KnownHosts {
+            team_files: vec![team],
+            user_file: Some(user),
+            app_file: dir.0.join("missing"),
+        };
+        assert_eq!(
+            host_key_types(&known, "server", 22),
+            HostKeyTypes {
+                pinned: vec![P256],
+                certificates: false
+            }
+        );
+        assert_eq!(
+            host_key_types(&known, "elsewhere", 22),
+            HostKeyTypes {
+                pinned: vec![RSA],
+                certificates: true
+            }
+        );
+        assert_eq!(
+            host_key_types(&known, "unknown", 22),
+            HostKeyTypes::default()
+        );
+    }
+
+    // --- verify ----------------------------------------------------------------------------
+
+    /// Answers unknown hosts as told, and counts how many times it was asked.
+    struct Person {
+        accepts: bool,
+        asked: std::sync::Mutex<usize>,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::Interaction for Person {
+        async fn confirm_unknown_host(&self, _host: &crate::HostInfo) -> bool {
+            *self.asked.lock().unwrap() += 1;
+            self.accepts
+        }
+
+        async fn ask_secret(&self, _request: &crate::SecretRequest) -> Option<crate::Secret> {
+            None
+        }
+    }
+
+    /// What `verify` says of `presented` for `server` on port 22 (the error's message), and
+    /// how many times the person (who answers `accepts`) was asked.
+    async fn verify_with(
+        known: &KnownHosts,
+        presented: &PublicKeyOrCertificate,
+        accepts: bool,
+    ) -> (Result<(), TransportError>, usize) {
+        let person = std::sync::Arc::new(Person {
+            accepts,
+            asked: std::sync::Mutex::new(0),
+        });
+        let ui: std::sync::Arc<dyn crate::Interaction> = person.clone();
+        let outcome = std::sync::Mutex::new(None);
+        let result = if super::verify(known, &ui, 0, "server", 22, presented, &outcome).await {
+            Ok(())
+        } else {
+            Err(outcome.into_inner().unwrap().expect("a refusal says why"))
+        };
+        let asked = *person.asked.lock().unwrap();
+        (result, asked)
+    }
+
+    fn accepted(outcome: (Result<(), TransportError>, usize), asked: usize) {
+        match outcome {
+            (Ok(()), n) if n == asked => {}
+            other => panic!("expected accepted after {asked} questions, got {other:?}"),
+        }
+    }
+
+    fn ed() -> PublicKeyOrCertificate {
+        PublicKeyOrCertificate::PublicKey {
+            key: key(ED),
+            hash_alg: None,
+        }
+    }
+
+    /// What `verify` says of the key `ED` for `server`, with these teams' files (in order) and
+    /// a user's file that pins `ED`; an unknown host is refused (no dialog).
+    async fn verdict(team_files: Vec<PathBuf>, dir: &Path) -> Result<(), TransportError> {
+        let user = dir.join("user");
+        std::fs::write(&user, format!("server ssh-ed25519 {ED}\n")).unwrap();
+        let known = KnownHosts {
+            team_files,
+            user_file: Some(user),
+            app_file: dir.join("missing"),
+        };
+        verify_with(&known, &ed(), false).await.0
+    }
+
+    /// With several folders open (SpelaionDB's ADR-075), every folder's file is read: a key
+    /// any of them pins differently blocks, whichever comes first and whatever the others or
+    /// the user's own file say. One folder's file decides as before.
+    #[tokio::test]
+    async fn a_key_any_open_folder_pins_differently_blocks() {
+        let dir = Dir::new("folders-hosts");
+        let a = dir.write("a", format!("server ssh-ed25519 {ED}\n"));
+        let b = dir.write("b", format!("server ssh-ed25519 {OTHER}\n"));
+        let silent = dir.write("silent", format!("elsewhere ssh-ed25519 {OTHER}\n"));
+        let blocked_by = |result: Result<(), TransportError>, file: &Path| match result {
+            Err(TransportError::HostKeyChanged { file: named, .. }) => assert_eq!(named, file),
+            other => panic!(
+                "expected a changed key in {}, got {other:?}",
+                file.display()
+            ),
+        };
+
+        // One folder: its pin decides, as before several could be open.
+        verdict(vec![a.clone()], &dir.0).await.unwrap();
+        blocked_by(verdict(vec![b.clone()], &dir.0).await, &b);
+        // Two: the folder that pins another key blocks, in either order, even though the
+        // other folder and the user's file pin the key presented.
+        blocked_by(verdict(vec![a.clone(), b.clone()], &dir.0).await, &b);
+        blocked_by(verdict(vec![b.clone(), a.clone()], &dir.0).await, &b);
+        // A folder that does not name the host leaves it to the others.
+        verdict(vec![silent.clone(), a.clone()], &dir.0)
+            .await
+            .unwrap();
+        // No folder names it: the user's file decides, as before.
+        verdict(vec![silent.clone()], &dir.0).await.unwrap();
+        verdict(Vec::new(), &dir.0).await.unwrap();
+    }
+
+    fn revoked_at(result: Result<(), TransportError>, file: &Path, at: usize) {
+        match result {
+            Err(TransportError::HostKeyRevoked {
+                file: named, line, ..
+            }) => {
+                assert_eq!((named.as_path(), line), (file, at));
+            }
+            other => panic!(
+                "expected a revoked key in {}:{at}, got {other:?}",
+                file.display()
+            ),
+        }
+    }
+
+    /// A key revoked in any file is refused, whatever the files before or after it trust: the
+    /// first file that names the host does not stop the others from being read for it. It is
+    /// never asked, and nothing is learned.
+    #[tokio::test]
+    async fn a_revoked_key_is_refused_whichever_file_revokes_it() {
+        let dir = Dir::new("revoked-anywhere");
+        let pin = format!("server ssh-ed25519 {ED}\n");
+        let revoke = format!("# old key\n@revoked server ssh-ed25519 {ED}\n");
+
+        // A team pins it, the user's file revokes it (the teams' pin used to decide alone).
+        let team = dir.write("team", &pin);
+        let user = dir.write("user", &revoke);
+        let known = KnownHosts {
+            team_files: vec![team],
+            user_file: Some(user.clone()),
+            app_file: dir.0.join("app"),
+        };
+        let (result, asked) = verify_with(&known, &ed(), true).await;
+        revoked_at(result, &user, 2);
+        assert_eq!(asked, 0);
+
+        // The user's file pins it, our own file revokes it (the user's used to decide alone).
+        let known = KnownHosts {
+            team_files: Vec::new(),
+            user_file: Some(dir.write("user", &pin)),
+            app_file: dir.write("app", &revoke),
+        };
+        revoked_at(verify_with(&known, &ed(), true).await.0, &known.app_file, 2);
+
+        // A team revokes it and nothing else names the host: refused, not asked.
+        let team = dir.write("team", &revoke);
+        let nothing = dir.0.join("nothing");
+        let known = KnownHosts {
+            team_files: vec![team.clone()],
+            user_file: None,
+            app_file: nothing.clone(),
+        };
+        let (result, asked) = verify_with(&known, &ed(), true).await;
+        revoked_at(result, &team, 2);
+        assert_eq!(asked, 0, "a revoked key is never 'unknown'");
+        assert!(!nothing.exists(), "nothing learned");
+
+        // Revoked for every host by a wildcard, after a pin in the same file: the same.
+        let user = dir.write("user", format!("{pin}@revoked * ssh-ed25519 {ED}\n"));
+        let known = KnownHosts {
+            team_files: Vec::new(),
+            user_file: Some(user.clone()),
+            app_file: nothing,
+        };
+        revoked_at(verify_with(&known, &ed(), true).await.0, &user, 2);
+
+        // The message says so, with the file and the line.
+        let message = verify_with(&known, &ed(), true)
+            .await
+            .0
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("REVOKED"), "{message}");
+        assert!(
+            message.contains(&format!("{}:2", user.display())),
+            "{message}"
+        );
+    }
+
+    /// A certificate is refused when its authority is revoked, or the key it certifies is,
+    /// though another file trusts the authority.
+    #[tokio::test]
+    async fn a_certificate_is_refused_when_its_key_or_authority_is_revoked() {
+        let dir = Dir::new("revoked-certificate");
+        let (host_key, ca) = (keypair(1), keypair(2));
+        let cert = PublicKeyOrCertificate::Certificate(certificate(&host_key, &ca, VALID));
+        let team = dir.write("team", format!("@cert-authority server {}\n", openssh(&ca)));
+        let known = |user: PathBuf| KnownHosts {
+            team_files: vec![team.clone()],
+            user_file: Some(user),
+            app_file: dir.0.join("app"),
+        };
+
+        // Trusted while nothing revokes it.
+        accepted(
+            verify_with(&known(dir.write("user", "")), &cert, false).await,
+            0,
+        );
+
+        let user = dir.write("user", format!("@revoked * {}\n", openssh(&ca)));
+        revoked_at(
+            verify_with(&known(user.clone()), &cert, true).await.0,
+            &user,
+            1,
+        );
+        let user = dir.write(
+            "user",
+            format!("\n@revoked server {}\n", openssh(&host_key)),
+        );
+        revoked_at(
+            verify_with(&known(user.clone()), &cert, true).await.0,
+            &user,
+            2,
+        );
+    }
+
+    /// An authority the files do not trust: the certificate is its plain key, unknown, asked
+    /// with that key's fingerprint, and that plain key is what our file learns.
+    #[tokio::test]
+    async fn an_unknown_authoritys_certificate_is_asked_and_its_key_learned() {
+        let dir = Dir::new("unknown-authority");
+        let (host_key, ca, stranger) = (keypair(1), keypair(2), keypair(3));
+        let cert = PublicKeyOrCertificate::Certificate(certificate(&host_key, &stranger, VALID));
+        let known = KnownHosts {
+            team_files: Vec::new(),
+            user_file: Some(dir.write("user", format!("@cert-authority * {}\n", openssh(&ca)))),
+            app_file: dir.0.join("app").join("known_hosts"),
+        };
+        // Refused by a person who does not accept it.
+        let (result, asked) = verify_with(&known, &cert, false).await;
+        assert!(
+            matches!(result, Err(TransportError::HostKeyRejected { .. })),
+            "{result:?}"
+        );
+        assert_eq!(asked, 1);
+        assert!(!known.app_file.exists());
+        // Accepted: the plain key is learned, and the next time it is trusted without asking.
+        accepted(verify_with(&known, &cert, true).await, 1);
+        let learned = std::fs::read_to_string(&known.app_file).unwrap();
+        assert_eq!(learned, format!("server {}\n", openssh(&host_key)));
+        accepted(verify_with(&known, &cert, false).await, 0);
+    }
+
+    /// Our own file: a new one begins with its line (no empty line first, as `russh`'s helper
+    /// wrote), a file whose last line has no end gets one, and nothing else is written.
+    #[tokio::test]
+    async fn learning_writes_one_whole_line_to_our_file_only() {
+        let dir = Dir::new("learn");
+        let user_content = format!("elsewhere ssh-ed25519 {OTHER}");
+        let user = dir.write("user", &user_content);
+        let known = KnownHosts {
+            team_files: Vec::new(),
+            user_file: Some(user.clone()),
+            app_file: dir.0.join("app").join("known_hosts"),
+        };
+        accepted(verify_with(&known, &ed(), true).await, 1);
+        let line = format!("server ssh-ed25519 {ED}\n");
+        assert_eq!(std::fs::read_to_string(&known.app_file).unwrap(), line);
+        assert_eq!(
+            std::fs::read_to_string(&user).unwrap(),
+            user_content,
+            "the user's file is never written"
+        );
+
+        std::fs::write(&known.app_file, &user_content).unwrap();
+        accepted(verify_with(&known, &ed(), true).await, 1);
+        assert_eq!(
+            std::fs::read_to_string(&known.app_file).unwrap(),
+            format!("{user_content}\n{line}")
+        );
+    }
+}

@@ -1,0 +1,58 @@
+//! What a command answers when it fails, generated to TypeScript like everything else that
+//! crosses to the page. What the page must tell apart is a variant, never a message to search
+//! in (`docs/contracts.md`, "Errors"); its text comes from the page's translations, and a
+//! `detail` is the configuration's own message, shown as it is.
+
+use serde::Serialize;
+
+/// What every command returns.
+pub type CmdResult<T> = Result<T, CommandError>;
+
+/// Why a command failed. `kind` tells the variants apart on the wire.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type, thiserror::Error)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum CommandError {
+    /// The command panicked: a bug. The page shows it as an internal error, and the app goes on
+    /// answering every command, this one included.
+    #[error("internal error in the command {command}")]
+    Internal {
+        /// The command's name, as the page invoked it (`list_connections`).
+        command: String,
+    },
+    /// There is no personal folder: neither `SPELAION_USER_DIR` nor the system says where it
+    /// is (no `APPDATA` on Windows, no home folder elsewhere).
+    #[error("the personal folder could not be found")]
+    NoPersonalFolder,
+    /// The connection is not there any more (deleted or renamed outside the app).
+    #[error("the connection is not there any more")]
+    NotFound,
+    /// The connection is a team folder's: the app does not change those files.
+    #[error("a team folder's connection is not changed from here")]
+    NotPersonal,
+    /// The connection's file does not load: what is wrong, with its file and line.
+    #[error("the connection's file does not load: {detail}")]
+    Unreadable { detail: String },
+    /// The configuration did not save the connection; its file is as it was.
+    #[error("not saved: {detail}")]
+    NotSaved { detail: String },
+    /// A setting the configuration does not take: which one (`terminal.font_size`) and why.
+    /// The file is as it was.
+    #[error("`{field}`: {detail}")]
+    InvalidSetting { field: String, detail: String },
+    /// The configuration refused to open the connection (it is not there, its folder is not
+    /// trusted, a variable has no value, it is not valid): what to do first.
+    #[error("not opened: {detail}")]
+    NotOpened { detail: String },
+    /// The configuration did not move the connection; its file is where it was.
+    #[error("not moved: {detail}")]
+    NotMoved { detail: String },
+    /// The configuration did not delete the connection; its file is as it was.
+    #[error("not deleted: {detail}")]
+    NotDeleted { detail: String },
+    /// The question is no longer waiting: answered already, or its session was closed.
+    #[error("the question is no longer waiting")]
+    PromptGone,
+    /// The answer did not fit the question, which the core cancelled.
+    #[error("the answer did not fit the question, which was cancelled")]
+    PromptCancelled,
+}

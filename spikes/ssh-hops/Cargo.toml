@@ -1,0 +1,27 @@
+# Phase 0, experiment 2 (SSH-2): throwaway code. Not part of the root workspace.
+[package]
+name = "ssh-hops-spike"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# Its own workspace root, so the repository's workspace never picks it up.
+[workspace]
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+# ring instead of aws-lc-rs (the default), which needs CMake and NASM on Windows.
+russh = { version = "0.65", default-features = false, features = ["ring", "flate2", "rsa"] }
+russh-sftp = "4"
+sha2 = "0.10"
+tokio = { version = "1", features = ["full"] }
+
+[profile.release]
+debug = 1
+
+[features]
+default = ["raw-names"]
+# russh-sftp's `raw-string`: paths keep the server's bytes instead of becoming a `String`.
+raw-names = ["russh-sftp/raw-string"]

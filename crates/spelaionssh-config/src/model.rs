@@ -1,0 +1,561 @@
+//! The server file of ADR-017, as it is written: `servers/<id>.toml`. What a field means once
+//! it is resolved is [`crate::Config::resolve`]'s; this is only what a file may say.
+
+use std::path::Path;
+
+use indexmap::IndexMap;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::problem::{FileProblem, ProblemKind};
+use crate::{AuthMethod, KnockProtocol};
+
+/// The `schema_version` this version of SpelaionSSH reads and writes.
+pub const SCHEMA_VERSION: u32 = 1;
+
+/// The address of a server file's JSON Schema, in the `#:schema` comment of every file the
+/// app creates (editors with TOML support use it).
+pub const SERVER_SCHEMA_URL: &str = "https://spelaion.dev/schema/ssh/server.schema.json";
+
+/// The address of a folder file's JSON Schema (`_folder.toml`).
+pub const FOLDER_SCHEMA_URL: &str = "https://spelaion.dev/schema/ssh/folder.schema.json";
+
+/// The name of a folder file: in a directory of `servers/`, the defaults of every server in it
+/// and below.
+pub const FOLDER_FILE: &str = "_folder.toml";
+
+/// A SpelaionSSH server: one file under `servers/`, its id its path there.
+///
+/// A server's file has no field for agent access: that is only the person's
+/// `ssh/agents.toml`, so a team folder has nowhere to turn it on. Nor does it hold a secret: a
+/// password is a reference.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(title = "SpelaionSSH server")]
+pub struct ServerFile {
+    /// The version of this file's format. A file of a newer version is refused, never
+    /// rewritten.
+    #[schemars(range(min = 1, max = 1))]
+    pub schema_version: u32,
+    /// The name shown to people. The file's name when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// For people.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// For people: to find and group servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
+    /// `ssh` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<Protocol>,
+    /// An environment type of `connection-types.toml`: `dev`, `test`, `prod` or the team's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
+    /// The server's name or address.
+    pub host: String,
+    /// 22 for SSH and 23 for Telnet when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// The user to log in as, usually `${user.name}`. Not for Telnet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    /// The ways to authenticate, tried in order. `["agent"]` when absent. Not for Telnet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<Vec<AuthMethod>>,
+    /// A private key, outside any repository; with an agent, the only key of it to offer.
+    /// `~/` is the home folder. Not for Telnet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity_file: Option<String>,
+    /// Where the password is, never the password. Not for Telnet: the device asks, and the
+    /// person answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<PasswordRef>,
+    /// The name of a network profile of `tunnels/`; `""` for none, whatever a folder says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tunnel: Option<String>,
+    /// Seconds between keep-alives, for a server with no network profile. 15 when absent; 0
+    /// sends none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keepalive_interval: Option<u32>,
+    /// Unanswered keep-alives before the connection is taken as down. 3 when absent; 0 never
+    /// gives up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keepalive_count: Option<u32>,
+    /// Seconds to wait for the server to answer. 15 when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1))]
+    pub connect_timeout: Option<u32>,
+    /// Ports to knock, in order, at the first address the route reaches (the server, or the
+    /// first hop of its network profile) before connecting to it. `[]` for none, whatever a
+    /// folder says. Not with a network profile that starts with a proxy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knock: Option<Vec<KnockStep>>,
+    /// Milliseconds to wait after each knock, the last included. 200 when absent; at most
+    /// 10000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(max = 10000))]
+    pub knock_pause_ms: Option<u32>,
+    /// Also offers this server the legacy key exchanges and ciphers (SHA-1 Diffie-Hellman,
+    /// CBC, 3DES), after the modern ones, for old equipment that speaks nothing newer
+    /// (ADR-019). It weakens the connection: someone on its path who can break those
+    /// algorithms can read or change it. Only the server's own connection: never the hops of
+    /// its network profile. SSH only. `false` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_algorithms: Option<bool>,
+    /// The terminal the session asks for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<TerminalSection>,
+    /// What the session starts with. Not for Telnet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionSection>,
+}
+
+impl ServerFile {
+    /// A server at `host` with nothing else said: everything else takes its default.
+    pub fn new(host: impl Into<String>) -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            name: None,
+            description: None,
+            tags: None,
+            protocol: None,
+            env: None,
+            host: host.into(),
+            port: None,
+            user: None,
+            auth: None,
+            identity_file: None,
+            password: None,
+            tunnel: None,
+            keepalive_interval: None,
+            keepalive_count: None,
+            connect_timeout: None,
+            knock: None,
+            knock_pause_ms: None,
+            legacy_algorithms: None,
+            terminal: None,
+            session: None,
+        }
+    }
+}
+
+/// `_folder.toml`: in a directory of `servers/`, the defaults of every server in it and below
+/// (ADR-017). Any field of a server but `host`; its `name` and `description` are the folder's
+/// own, and never a server's.
+///
+/// What a server inherits from it is [`crate::Config::inherited`]'s. Like a server's file, it
+/// has no field for agent access and holds no secret.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(title = "SpelaionSSH folder")]
+pub struct FolderFile {
+    /// The version of this file's format. A file of a newer version is refused, never
+    /// rewritten.
+    #[schemars(range(min = 1, max = 1))]
+    pub schema_version: u32,
+    /// The folder's name shown to people. The directory's name when absent. Not inherited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// For people: about the folder. Not inherited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// For every server below that does not list its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<Protocol>,
+    /// An environment type of `connection-types.toml`: `dev`, `test`, `prod` or the team's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// The user to log in as, usually `${user.name}`. Not applied to a Telnet server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    /// The ways to authenticate, tried in order. Not applied to a Telnet server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<Vec<AuthMethod>>,
+    /// A private key, outside any repository. Not applied to a Telnet server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity_file: Option<String>,
+    /// Where the password is, never the password. Not applied to a Telnet server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<PasswordRef>,
+    /// The name of a network profile of `tunnels/`; `""` for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tunnel: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keepalive_interval: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keepalive_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1))]
+    pub connect_timeout: Option<u32>,
+    /// Ports to knock before connecting, for every server below that does not say its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knock: Option<Vec<KnockStep>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(max = 10000))]
+    pub knock_pause_ms: Option<u32>,
+    /// `legacy_algorithms` for every SSH server below that does not say its own (ADR-019).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_algorithms: Option<bool>,
+    /// Merged field by field with the `[terminal]` of the folders below and the server's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<TerminalSection>,
+    /// Merged field by field, and `env` variable by variable, with the `[session]` of the
+    /// folders below and the server's. Not applied to a Telnet server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionSection>,
+}
+
+impl FolderFile {
+    /// A folder file that says nothing yet.
+    pub fn new() -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Protocol {
+    #[default]
+    Ssh,
+    Telnet,
+}
+
+/// One port of `knock`: `{ port = 7000 }`, a TCP knock, or `{ port = 7001, protocol = "udp" }`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct KnockStep {
+    #[schemars(range(min = 1))]
+    pub port: u16,
+    /// `tcp` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<KnockProtocol>,
+}
+
+/// `[terminal]`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TerminalSection {
+    /// The terminal type announced to the server (`TERM`). `xterm-256color` when absent.
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    pub term_type: Option<String>,
+    /// The character encoding of what the server sends. `utf-8` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<String>,
+}
+
+/// `[session]`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SessionSection {
+    /// A command to run instead of the shell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// Environment variables to ask the server to set, in this order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<IndexMap<String, String>>,
+    /// Forward the local SSH agent to the server. Off when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_forwarding: Option<bool>,
+    /// Forward X11. Off when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x11: Option<bool>,
+}
+
+/// `password = { secret = "<reference>" }`: where a password is, never the password
+/// (ADR-008). The reference is kept as written; what it names is read when connecting.
+///
+/// A password written as text is refused with a message that does not repeat it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(try_from = "toml::Value")]
+#[schemars(!try_from, deny_unknown_fields)]
+pub struct PasswordRef {
+    /// `keychain`, `keychain:<name>`, `prompt`, `env:<VAR>`, `op://…` or `cmd:<command>`.
+    pub secret: String,
+}
+
+impl PasswordRef {
+    pub fn new(secret: impl Into<String>) -> Self {
+        Self {
+            secret: secret.into(),
+        }
+    }
+}
+
+impl TryFrom<toml::Value> for PasswordRef {
+    type Error = &'static str;
+
+    /// Every message here is fixed text: none repeats what was written, which may be a
+    /// password.
+    fn try_from(value: toml::Value) -> Result<Self, Self::Error> {
+        const HOW: &str = "write `password = { secret = \"keychain\" }`, or another reference";
+        let toml::Value::Table(table) = value else {
+            return Err("a password is never written in a file: write where it is, \
+                 `password = { secret = \"keychain\" }` (or `prompt`, `env:<VAR>`, …)");
+        };
+        let mut secret = None;
+        for (key, value) in table {
+            match (key.as_str(), value) {
+                ("secret", toml::Value::String(reference)) => secret = Some(reference),
+                ("secret", _) => {
+                    return Err("`secret` is the reference's text: write it in quotes");
+                }
+                _ => {
+                    return Err("`password` holds only `secret`: write it as `{ secret = \"…\" }`");
+                }
+            }
+        }
+        match secret {
+            Some(secret) => Ok(Self { secret }),
+            None => Err(HOW),
+        }
+    }
+}
+
+/// Reads a server file's text. `file` only names it in the problem.
+///
+/// The `schema_version` is read first: a newer one is [`ProblemKind::NewerVersion`] whatever
+/// else the file holds, since a newer format may have fields this version does not know.
+pub fn parse_server(file: &Path, text: &str) -> Result<ServerFile, FileProblem> {
+    check_version(file, text)?;
+    toml::from_str(text).map_err(|error| FileProblem::from_toml(file, text, &error))
+}
+
+/// Reads a folder file's text (`_folder.toml`), as [`parse_server`] reads a server's. A `host`
+/// in it is refused: a folder gives defaults, and a server's address is its own.
+pub fn parse_folder(file: &Path, text: &str) -> Result<FolderFile, FileProblem> {
+    #[derive(Deserialize)]
+    struct Host {
+        host: Option<toml::Spanned<toml::Value>>,
+    }
+    check_version(file, text)?;
+    // Before the whole file, so the refusal says why rather than "unknown field".
+    if let Ok(Host { host: Some(host) }) = toml::from_str::<Host>(text) {
+        return Err(FileProblem::at(
+            file,
+            text,
+            Some(host.span()),
+            ProblemKind::Invalid,
+            "a folder has no `host`: each server says its own",
+        ));
+    }
+    toml::from_str(text).map_err(|error| FileProblem::from_toml(file, text, &error))
+}
+
+/// The `schema_version` is read first: a newer one is [`ProblemKind::NewerVersion`] whatever
+/// else the file holds, since a newer format may have fields this version does not know.
+pub(crate) fn check_version(file: &Path, text: &str) -> Result<(), FileProblem> {
+    #[derive(Deserialize)]
+    struct Version {
+        schema_version: Option<toml::Spanned<toml::Value>>,
+    }
+    let version: Version =
+        toml::from_str(text).map_err(|error| FileProblem::from_toml(file, text, &error))?;
+    let Some(version) = version.schema_version else {
+        return Err(FileProblem::new(
+            file,
+            ProblemKind::Invalid,
+            format!("missing field `schema_version`: write `schema_version = {SCHEMA_VERSION}`"),
+        ));
+    };
+    let span = Some(version.span());
+    match version.into_inner() {
+        toml::Value::Integer(found) if found > i64::from(SCHEMA_VERSION) => {
+            return Err(FileProblem::at(
+                file,
+                text,
+                span,
+                ProblemKind::NewerVersion { found },
+                format!(
+                    "a newer version of SpelaionSSH wrote this file (schema_version {found}); \
+                     this one reads up to {SCHEMA_VERSION}, and leaves the file as it is"
+                ),
+            ));
+        }
+        toml::Value::Integer(found) if found >= 1 => {}
+        _ => {
+            return Err(FileProblem::at(
+                file,
+                text,
+                span,
+                ProblemKind::Invalid,
+                format!("`schema_version` is {SCHEMA_VERSION}"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(text: &str) -> Result<ServerFile, FileProblem> {
+        parse_server(Path::new("servers/x.toml"), text)
+    }
+
+    #[test]
+    fn the_smallest_server_is_a_version_and_a_host() {
+        let server = parse("schema_version = 1\nhost = \"h\"\n").unwrap();
+        assert_eq!(server, ServerFile::new("h"));
+    }
+
+    #[test]
+    fn every_field_reads() {
+        let server = parse(
+            r#"#:schema https://spelaion.dev/schema/ssh/server.schema.json
+schema_version = 1
+name = "Web"
+description = "The web server"
+tags = ["web", "eu"]
+protocol = "ssh"
+env = "prod"
+host = "web.example"
+port = 2222
+user = "deploy"
+auth = ["key", "agent", "password", "keyboard-interactive"]
+identity_file = "~/.ssh/id_ed25519"
+password = { secret = "keychain" }
+tunnel = ""
+keepalive_interval = 0
+keepalive_count = 5
+connect_timeout = 30
+
+[terminal]
+type = "vt100"
+encoding = "iso-8859-1"
+
+[session]
+command = "sudo -iu app"
+env = { LANG = "C.UTF-8", A = "1" }
+agent_forwarding = true
+x11 = false
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            server.auth,
+            Some(vec![
+                AuthMethod::Key,
+                AuthMethod::Agent,
+                AuthMethod::Password,
+                AuthMethod::KeyboardInteractive
+            ])
+        );
+        assert_eq!(server.password, Some(PasswordRef::new("keychain")));
+        let session = server.session.unwrap();
+        let env: Vec<_> = session.env.unwrap().into_iter().collect();
+        // In the file's order, not sorted.
+        assert_eq!(
+            env,
+            [("LANG".into(), "C.UTF-8".into()), ("A".into(), "1".into())]
+        );
+    }
+
+    #[test]
+    fn an_unknown_field_is_an_error_with_its_line() {
+        let problem = parse("schema_version = 1\nhost = \"h\"\n\nhots = \"x\"\n").unwrap_err();
+        assert_eq!(problem.kind, ProblemKind::Invalid);
+        assert_eq!(problem.line, Some(4));
+        assert!(
+            problem.message.contains("unknown field `hots`"),
+            "{problem}"
+        );
+
+        let problem =
+            parse("schema_version = 1\nhost = \"h\"\n[terminal]\ncolour = 1\n").unwrap_err();
+        assert_eq!(problem.line, Some(4));
+        assert!(problem.message.contains("`colour`"), "{problem}");
+    }
+
+    #[test]
+    fn a_wrong_value_is_an_error_with_its_line() {
+        let problem = parse("schema_version = 1\nhost = \"h\"\nport = 70000\n").unwrap_err();
+        assert_eq!(problem.line, Some(3));
+        let problem = parse("schema_version = 1\nhost = \"h\"\nprotocol = \"rdp\"\n").unwrap_err();
+        assert_eq!(problem.line, Some(3));
+        let problem = parse("schema_version = 1\nhost = \"h\"\nauth = [\"magic\"]\n").unwrap_err();
+        assert_eq!(problem.line, Some(3));
+        let problem = parse("schema_version = 1\nhost = \"h\"\nname = \n").unwrap_err();
+        assert_eq!(problem.line, Some(3));
+    }
+
+    #[test]
+    fn a_server_needs_a_host() {
+        let problem = parse("schema_version = 1\nname = \"x\"\n").unwrap_err();
+        assert!(problem.message.contains("`host`"), "{problem}");
+    }
+
+    #[test]
+    fn a_newer_version_is_refused_and_an_older_or_missing_one_is_invalid() {
+        // Even with fields this version does not know: a newer format may have them.
+        let problem = parse("schema_version = 2\nhost = \"h\"\nnew_field = 1\n").unwrap_err();
+        assert_eq!(problem.kind, ProblemKind::NewerVersion { found: 2 });
+        assert_eq!(problem.line, Some(1));
+
+        for text in [
+            "host = \"h\"\n",
+            "schema_version = 0\nhost = \"h\"\n",
+            "schema_version = \"1\"\nhost = \"h\"\n",
+        ] {
+            assert_eq!(
+                parse(text).unwrap_err().kind,
+                ProblemKind::Invalid,
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_password_written_as_text_is_refused_without_repeating_it() {
+        for text in [
+            "schema_version = 1\nhost = \"h\"\npassword = \"hunter2\"\n",
+            "schema_version = 1\nhost = \"h\"\npassword = 4815162342\n",
+            "schema_version = 1\nhost = \"h\"\npassword = { value = \"hunter2\" }\n",
+            "schema_version = 1\nhost = \"h\"\npassword = { secret = 4815162342 }\n",
+            "schema_version = 1\nhost = \"h\"\npassword = { secret = \"keychain\", plain = \"hunter2\" }\n",
+            // Misspelt, it is an unknown field: still not repeated.
+            "schema_version = 1\nhost = \"h\"\npasword = \"hunter2\"\n",
+            "schema_version = 1\nhost = \"h\"\n[session]\npassword = \"hunter2\"\n",
+        ] {
+            let problem = parse(text).unwrap_err();
+            assert_eq!(problem.line, Some(text.lines().count()), "{text}");
+            let shown = format!("{problem} {problem:?}");
+            assert!(
+                !shown.contains("hunter2") && !shown.contains("4815162342"),
+                "{shown}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_server_file_has_no_field_for_agent_access() {
+        for text in [
+            "schema_version = 1\nhost = \"h\"\nrun_commands = true\n",
+            "schema_version = 1\nhost = \"h\"\nagent_access = { run_commands = true }\n",
+            "schema_version = 1\nhost = \"h\"\n[access]\nread_files = true\n",
+            "schema_version = 1\nhost = \"h\"\n[agents]\nwrite_files = true\n",
+        ] {
+            let problem = parse(text).unwrap_err();
+            assert!(problem.message.contains("unknown field"), "{problem}");
+        }
+    }
+
+    #[test]
+    fn reserved_tables_are_not_read_yet() {
+        // `[[forwards]]` and `[container]` are fixed by the items that build them.
+        for text in [
+            "schema_version = 1\nhost = \"h\"\n[[forwards]]\nlocal = 1\n",
+            "schema_version = 1\nhost = \"h\"\n[container]\nname = \"x\"\n",
+        ] {
+            assert!(parse(text).is_err(), "{text}");
+        }
+    }
+}

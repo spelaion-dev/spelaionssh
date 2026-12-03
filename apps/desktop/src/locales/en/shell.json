@@ -1,0 +1,295 @@
+{
+  "activityBar": "Activity bar",
+  "withShortcut": "{{label}} ({{shortcut}})",
+  "views": {
+    "connections": "Connections"
+  },
+  "sidePanel": {
+    "hide": "Hide side panel"
+  },
+  "protocols": {
+    "ssh": "SSH",
+    "telnet": "Telnet"
+  },
+  "connections": {
+    "emptyTitle": "No connections yet",
+    "emptyText": "Add a server to connect to, and open it from here in a tab.",
+    "loading": "Reading the connections…",
+    "listLabel": "Connections",
+    "new": "New connection…",
+    "actions": "Actions for {{name}}",
+    "open": "Open",
+    "edit": "Edit…",
+    "duplicate": "Duplicate",
+    "delete": "Delete…",
+    "copyName": "{{name}} (copy)",
+    "broken": "Does not load",
+    "move": "Move to…"
+  },
+  "connectionDialog": {
+    "addTitle": "New connection",
+    "editTitle": "Edit connection",
+    "name": "Name",
+    "nameHelp": "How the list shows it. Empty, the host is used.",
+    "protocol": "Protocol",
+    "host": "Host",
+    "hostRequired": "Write the server's name or address.",
+    "port": "Port",
+    "portInvalid": "A port is a whole number from 1 to 65535. Empty, the protocol's usual one is used.",
+    "user": "User",
+    "userHelp": "The user to log in as. An SSH server needs one, here or in a folder above it.",
+    "auth": "Authentication",
+    "authDefault": "Default (SSH agent)",
+    "authAgent": "SSH agent",
+    "authKey": "Private key",
+    "authPassword": "Password",
+    "authKeyboard": "Keyboard-interactive",
+    "authAsFile": "As listed in its file",
+    "identityFile": "Private key file",
+    "identityFileHelp": "Optional. With the SSH agent, the only key of it to offer. ~/ is your home folder.",
+    "telnetNote": "Telnet has no user or authentication here: the device asks, and you answer in the session.",
+    "add": "Add connection",
+    "save": "Save connection",
+    "telnetUnencrypted": "Telnet is not encrypted: everything typed in the session, passwords included, crosses the network as it is. Use it only where the network is trusted, or through SSH hops."
+  },
+  "deleteConnection": {
+    "title": "Delete connection?",
+    "body": "{{name}} is removed from your connections and its file is deleted. This cannot be undone.",
+    "confirm": "Delete connection"
+  },
+  "dialog": {
+    "cancel": "Cancel"
+  },
+  "errors": {
+    "couldNot": "Could not {{action}}: {{detail}}",
+    "actions": {
+      "list": "read the connections",
+      "read": "read the connection",
+      "save": "save the connection",
+      "duplicate": "duplicate the connection",
+      "delete": "delete the connection",
+      "readSettings": "read the settings",
+      "saveSettings": "save the settings",
+      "move": "move the connection",
+      "open": "open the connection",
+      "answer": "answer the question"
+    },
+    "internal": "an internal error in {{command}}. Try again; if it happens again, please report it.",
+    "noPersonalFolder": "the personal folder was not found. Set SPELAION_USER_DIR to the folder to use.",
+    "notFound": "it is not there any more. It may have been deleted or renamed outside the app.",
+    "notPersonal": "it belongs to a team folder, whose files are changed in its repository.",
+    "unreadable": "its file does not load: {{detail}}",
+    "asGiven": "{{detail}}",
+    "promptGone": "the question is no longer waiting: its session was closed or answered elsewhere.",
+    "promptCancelled": "the answer did not fit the question, so it was cancelled."
+  },
+  "sessions": {
+    "label": "Sessions",
+    "emptyTitle": "No session open",
+    "emptyText": "A session you open from a connection appears here, in a tab of its own."
+  },
+  "tabs": {
+    "label": "Open sessions",
+    "close": "Close {{name}}",
+    "withState": "{{name}}: {{state}}",
+    "rename": "Rename…",
+    "duplicate": "Duplicate",
+    "reconnect": "Reconnect",
+    "closeOthers": "Close other tabs",
+    "closeTab": "Close",
+    "actions": "Actions for {{name}}",
+    "renameTitle": "Rename tab",
+    "renameLabel": "Name",
+    "renameHelp": "Empty, the tab takes its connection's name again.",
+    "renameConfirm": "Rename tab"
+  },
+  "settings": {
+    "title": "Settings",
+    "intro": "Changes are saved as you make them, in your personal folder, and apply to every window at once.",
+    "fileProblem": "Your settings file does not load, so the defaults apply and nothing is saved until it is fixed: {{detail}}",
+    "unavailable": "The settings could not be read: the personal folder was not found. Set SPELAION_USER_DIR to the folder to use.",
+    "laterNote": "These settings are saved now and take effect as the features that use them arrive.",
+    "appearance": "Appearance",
+    "theme": "Theme",
+    "themeSystem": "As the system",
+    "themeLight": "Light",
+    "themeDark": "Dark",
+    "interfaceSize": "Interface size",
+    "percent": "{{value}} %",
+    "sidebar": "Side panel",
+    "sidebarLeft": "On the left",
+    "sidebarRight": "On the right",
+    "terminal": "Terminal",
+    "font": "Font",
+    "fontHelp": "A fixed-width font of this computer; you can also type a name. Empty, the app's own choice.",
+    "fontSize": "Font size",
+    "scrollback": "Scrollback lines",
+    "scrollbar": "Show the scrollbar",
+    "cursorShape": "Cursor",
+    "cursorBlock": "Block",
+    "cursorUnderline": "Underline",
+    "cursorBar": "Bar",
+    "cursorBlink": "The cursor blinks",
+    "bell": "Bell",
+    "bellVisual": "Flash the terminal",
+    "bellSound": "Play the system's sound",
+    "bellNone": "Nothing",
+    "termType": "Terminal type",
+    "termTypeHelp": "Announced to servers that do not set their own, such as xterm-256color.",
+    "scrolling": "Scrolling",
+    "onOutput": "When output arrives while you have scrolled up",
+    "onOutputHelp": "Typing always takes you to the end.",
+    "onOutputStay": "Stay where you are",
+    "onOutputEnd": "Jump to the end",
+    "mouse": "Mouse",
+    "rightButton": "Right button",
+    "rightMenu": "Open a menu",
+    "paste": "Paste",
+    "middleButton": "Middle button",
+    "middleNothing": "Do nothing",
+    "selectToCopy": "Copy what you select",
+    "tabs": "Tabs and windows",
+    "closeOnCleanExit": "Close a tab when its session ends cleanly",
+    "closeOnCleanExitHelp": "After a failure or a lost connection the tab always stays, with the reason.",
+    "remoteTitle": "Use the title a server sets as the tab's name",
+    "remoteTitleHelp": "Shown as plain text and cut short; a name you give the tab always wins.",
+    "windowTitle": "Window title",
+    "windowTitleHelp": "For the active session. Placeholders: {{placeholders}}. Built only from the server's own settings.",
+    "closeQuestion": "Ask before closing",
+    "closeLiveSession": "Whenever a live session would close",
+    "closeSeveral": "Only when two or more live sessions would close",
+    "connections": "Connections",
+    "keepalive": "Keepalive interval, in seconds",
+    "keepaliveHelp": "For servers that set none. 0 sends none.",
+    "numberRange": "Write a whole number from {{min}} to {{max}}.",
+    "followActiveTab": "The connection tree follows the active tab",
+    "followActiveTabHelp": "The server of the session in front is selected in the tree, and in view.",
+    "renderer": "Renderer",
+    "rendererHelp": "WebGL is usually faster; where it is drawn in software, the DOM renderer can be faster.",
+    "rendererWebgl": "WebGL, while on screen",
+    "rendererDom": "DOM",
+    "language": "Language",
+    "languageSystem": "As the system",
+    "languageEn": "English",
+    "languageEs": "Español",
+    "close": "Close settings",
+    "categories": "Categories",
+    "terminalNote": "The terminal's font, size, cursor, scrollback and renderer apply at once; the bell, the scrollbar and the terminal type take effect as the features that use them arrive."
+  },
+  "tree": {
+    "filter": "Filter the connections",
+    "filterPlaceholder": "Filter, or tag:web env:prod…",
+    "noMatch": "No connection matches the filter.",
+    "expand": "Expand",
+    "collapse": "Collapse",
+    "folderProblem": "This folder's file does not load, so no server in it opens until it is fixed: {{detail}}",
+    "unknownType": "No environment type is called {{label}}: this server does not open until its env names one.",
+    "typesProblem": "The environment types do not load: {{detail}}",
+    "matches": "Connections that match: {{count}}"
+  },
+  "moveConnection": {
+    "title": "Move {{name}}",
+    "folder": "Folder",
+    "top": "(the top)",
+    "help": "Its file moves there and takes that folder's defaults.",
+    "confirm": "Move connection"
+  },
+  "session": {
+    "opening": "Opening the session…",
+    "connecting": "Connecting…",
+    "connectingProxy": "Connecting through the proxy…",
+    "connectingHop": "Connecting to hop {{hop}} of {{total}}…",
+    "connected": "Connected",
+    "ended": "The session ended.",
+    "endedWithStatus": "The session ended with status {{status}}.",
+    "lost": "Connection lost: {{detail}}",
+    "failed": "Could not connect: {{detail}}",
+    "closed": "Closed",
+    "hostKeyChanged": {
+      "status": "Not connected: the server's key has changed.",
+      "title": "The key of {{host}} has changed",
+      "body": "The server at hop {{hop}} showed a key other than the one stored for it. This could be an attack, or the server was reinstalled. Nothing was sent to it, and the new key cannot be accepted from here.",
+      "where": "Stored key: {{file}}, line {{line}}",
+      "todo": "Check the server's new key with its administrator. Only then remove that line yourself, and open the session again."
+    },
+    "hostKeyRevoked": {
+      "status": "Not connected: the server's key is revoked.",
+      "title": "The key of {{host}} is revoked",
+      "body": "The server at hop {{hop}} showed a key marked as revoked. It is refused, and cannot be accepted from here.",
+      "where": "Revoked in: {{file}}, line {{line}}",
+      "todo": "Ask the server's administrator: the session cannot connect with this key."
+    },
+    "cancelled": "Not connected: a question was cancelled.",
+    "short": {
+      "opening": "Opening…",
+      "connecting": "Connecting…",
+      "ended": "Ended",
+      "lost": "Lost",
+      "failed": "Failed"
+    },
+    "legacyAlgorithms": "This session uses legacy algorithms ({{algorithms}}), allowed by this server's legacy_algorithms setting: someone on its path who can break them could read or change what it sends."
+  },
+  "prompts": {
+    "unknownHost": {
+      "title": "Trust this server's key?",
+      "body": "{{connection}}: {{host}}, port {{port}} (hop {{hop}}), has not been seen before. Compare its fingerprint with the one its administrator gives you before trusting it.",
+      "fingerprint": "{{algorithm}} {{fingerprint}}",
+      "accept": "Trust and connect"
+    },
+    "keyPassphrase": {
+      "title": "Unlock private key",
+      "body": "{{connection}} logs in at hop {{hop}} with this key, which is protected by a passphrase.",
+      "file": "{{file}}",
+      "field": "Passphrase",
+      "retry": "That passphrase did not unlock the key. Try again.",
+      "unlock": "Unlock key"
+    },
+    "password": {
+      "title": "Password",
+      "body": "{{connection}}: the password of {{user}} at {{host}} (hop {{hop}}).",
+      "field": "Password",
+      "logIn": "Log in"
+    },
+    "proxyPassword": {
+      "title": "Proxy password",
+      "body": "{{connection}}: the password of {{user}} at the proxy {{host}}.",
+      "connect": "Connect"
+    },
+    "challenge": {
+      "title": "The server asks",
+      "body": "{{connection}}: {{host}} (hop {{hop}}) asks the following.",
+      "field": "Answer",
+      "answer": "Send answer"
+    },
+    "anotherConnection": {
+      "title": "Open another connection?",
+      "body": "{{connection}}: {{host}} will not open one more session on the connection it has ({{limit}} open). Another connection logs in again as {{user}} at {{host}}, port {{port}}.",
+      "open": "Open another connection"
+    }
+  },
+  "closeSessions": {
+    "titleOne": "Close the session?",
+    "titleMany": "Close {{count}} sessions?",
+    "bodyOne": "The session of {{name}} is still live: closing its tab ends it, and anything running in it stops.",
+    "bodyMany": "{{count}} of these sessions are still live: closing their tabs ends them, and anything running in them stops.",
+    "confirmOne": "Close session",
+    "confirmMany": "Close sessions"
+  },
+  "appName": "SpelaionSSH",
+  "terminalMenu": {
+    "label": "Terminal of {{name}}",
+    "copy": "Copy",
+    "paste": "Paste",
+    "selectAll": "Select all",
+    "search": "Search…",
+    "clear": "Clear"
+  },
+  "pasteQuestion": {
+    "title": "Paste {{count}} lines?",
+    "body": "They are sent to {{name}} as they are, and a shell may run each one as it arrives.",
+    "guarded": "{{name}} is a {{type}} server: check every line before it runs there.",
+    "preview": "The lines to paste",
+    "more": "And {{count}} more lines.",
+    "confirm": "Paste {{count}} lines"
+  }
+}

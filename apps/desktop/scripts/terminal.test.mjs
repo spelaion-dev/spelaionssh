@@ -1,0 +1,193 @@
+// The terminal's logic that needs no window (src/terminalFeed.ts, src/sessionState.ts, SSH-20).
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { test } from "node:test";
+import { flatten, LOCALES } from "./check-i18n.mjs";
+import { Feed, parseBatch, SLICE_BYTES } from "../src/terminalFeed.ts";
+import { canReconnect, isTrouble, refusedKey, stateText } from "../src/sessionState.ts";
+
+function message(offset, bytes) {
+  const out = new Uint8Array(8 + bytes.length);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, offset % 2 ** 32, true);
+  view.setUint32(4, Math.floor(offset / 2 ** 32), true);
+  out.set(bytes, 8);
+  return out;
+}
+
+test("a batch is its offset, little-endian, then its bytes, as a buffer or as an array", () => {
+  const big = 5 * 2 ** 32 + 7;
+  const asBuffer = parseBatch(message(big, [1, 2, 3]).buffer);
+  assert.equal(asBuffer.offset, big);
+  assert.deepEqual([...asBuffer.bytes], [1, 2, 3]);
+  const asArray = parseBatch([...message(42, [9])]);
+  assert.equal(asArray.offset, 42);
+  assert.deepEqual([...asArray.bytes], [9]);
+  assert.throws(() => parseBatch([1, 2, 3]));
+});
+
+/** A feed whose terminal draws when told to, and whose tasks run when told to. */
+function harness() {
+  const written = [];
+  const pendingDraws = [];
+  const tasks = [];
+  const acks = [];
+  const pendingAcks = [];
+  const feed = new Feed({
+    write: (bytes, drawn) => {
+      written.push(bytes.length);
+      pendingDraws.push(drawn);
+    },
+    nextTask: (task) => tasks.push(task),
+    acknowledge: (offset) => {
+      acks.push(offset);
+      return new Promise((done) => pendingAcks.push(done));
+    },
+  });
+  return { feed, written, pendingDraws, tasks, acks, pendingAcks };
+}
+
+/** A feed past its rebuild: the core's (empty) drawing of the screen pushed and drawn. */
+function rebuilt() {
+  const h = harness();
+  h.feed.push({ offset: null, bytes: new Uint8Array(0) });
+  h.pendingDraws.shift()();
+  h.tasks.shift()();
+  h.written.length = 0;
+  return h;
+}
+
+const flush = () => new Promise((done) => setImmediate(done));
+
+test("xterm.js gets one slice of at most 32 KiB per task, in order", () => {
+  const h = rebuilt();
+  h.feed.push({ offset: 0, bytes: new Uint8Array(SLICE_BYTES * 2 + 10) });
+  assert.deepEqual(h.written, [SLICE_BYTES], "one slice before anything is drawn");
+  h.pendingDraws.shift()();
+  assert.deepEqual(h.written, [SLICE_BYTES], "the next waits for a new task");
+  h.tasks.shift()();
+  assert.deepEqual(h.written, [SLICE_BYTES, SLICE_BYTES]);
+  h.pendingDraws.shift()();
+  h.tasks.shift()();
+  assert.deepEqual(h.written, [SLICE_BYTES, SLICE_BYTES, 10]);
+});
+
+test("what is acknowledged is what was drawn, one acknowledgement in flight at a time", async () => {
+  const h = rebuilt();
+  h.feed.push({ offset: 100, bytes: new Uint8Array(10) });
+  h.feed.push({ offset: 110, bytes: new Uint8Array(5) });
+  assert.deepEqual(h.acks, [], "nothing drawn, nothing acknowledged");
+  h.pendingDraws.shift()();
+  assert.deepEqual(h.acks, [110]);
+  h.tasks.shift()();
+  h.pendingDraws.shift()();
+  assert.deepEqual(h.acks, [110], "the next waits for the first to be answered");
+  h.pendingAcks.shift()();
+  await flush();
+  assert.deepEqual(h.acks, [110, 115], "and then carries everything drawn meanwhile");
+  assert.equal(h.feed.drawnTo, 115);
+});
+
+test("a stopped feed writes and acknowledges nothing more", () => {
+  const h = rebuilt();
+  h.feed.push({ offset: 0, bytes: new Uint8Array(SLICE_BYTES + 1) });
+  h.feed.stop();
+  h.pendingDraws.shift()();
+  h.tasks.shift()?.();
+  assert.deepEqual(h.written, [SLICE_BYTES]);
+  assert.deepEqual(h.acks, []);
+  h.feed.push({ offset: 9, bytes: new Uint8Array(1) });
+  assert.deepEqual(h.written, [SLICE_BYTES]);
+});
+
+test("nothing is acknowledged until the core's drawing of the screen is drawn (ADR-020)", async () => {
+  const h = harness();
+  // The replay, then the drawing, as the core sends them on attaching.
+  h.feed.push({ offset: 0, bytes: new Uint8Array(100) });
+  h.feed.push({ offset: null, bytes: new Uint8Array(40) });
+  h.pendingDraws.shift()();
+  assert.deepEqual(h.acks, [], "the replay is drawn, the screen is not: the view must not speak yet");
+  h.tasks.shift()();
+  assert.deepEqual(h.written, [100, 40], "the drawing is written like a batch");
+  h.pendingDraws.shift()();
+  assert.deepEqual(h.acks, [100], "drawn: where the live stream starts is acknowledged");
+  assert.equal(h.feed.drawnTo, 100, "the drawing moves nothing in the stream");
+  const parsed = parseBatch(message(0, [1]));
+  assert.equal(parsed.offset, 0);
+  const all = new Uint8Array([255, 255, 255, 255, 255, 255, 255, 255, 7]);
+  assert.deepEqual(parseBatch(all), { offset: null, bytes: all.subarray(8) });
+});
+
+const stored = { host: "web-1", file: "/home/ops/.ssh/known_hosts", line: 7 };
+const changed = { kind: "hostKeyChanged", stored };
+const revoked = { kind: "hostKeyRevoked", stored };
+
+test("every state has a text in English and Spanish, and trouble is failed or lost", () => {
+  const states = [
+    { state: "connecting", stage: { kind: "proxy" } },
+    { state: "connecting", stage: { kind: "hop", index: 0, total: 1 } },
+    { state: "connecting", stage: { kind: "hop", index: 1, total: 3 } },
+    { state: "connecting", stage: { kind: "opening" } },
+    { state: "connected" },
+    { state: "disconnected", reason: { kind: "ended", exit_status: null } },
+    { state: "disconnected", reason: { kind: "ended", exit_status: 1 } },
+    { state: "disconnected", reason: { kind: "lost", message: "m" } },
+    { state: "failed", failure: { stage: { kind: "opening" }, kind: { kind: "authentication" }, message: "m" } },
+    { state: "closed" },
+    { state: "failed", failure: { stage: { kind: "hop", index: 0, total: 1 }, kind: { kind: "cancelled" }, message: "cancelled" } },
+    { state: "failed", failure: { stage: { kind: "hop", index: 1, total: 2 }, kind: changed, message: "m" } },
+    { state: "failed", failure: { stage: { kind: "hop", index: 0, total: 1 }, kind: revoked, message: "m" } },
+  ];
+  for (const locale of LOCALES) {
+    const texts = flatten(JSON.parse(readFileSync(resolve(import.meta.dirname, `../src/locales/${locale}/shell.json`), "utf8")));
+    for (const state of states) {
+      const { key, values } = stateText(state);
+      assert.ok(texts[key], `${locale}: ${key}`);
+      for (const name of Object.keys(values)) assert.ok(texts[key].includes(`{{${name}}}`), `${locale}: ${key} {{${name}}}`);
+    }
+  }
+  assert.deepEqual(stateText(states[2]).values, { hop: "2", total: "3" }, "hops counted from 1");
+  assert.deepEqual(
+    states.filter(isTrouble).map((s) => s.state),
+    ["disconnected", "failed", "failed", "failed", "failed"],
+  );
+});
+
+test("a changed or revoked key is a blocking error naming its file and line, in both languages", () => {
+  const failed = (kind) => ({ state: "failed", failure: { stage: { kind: "hop", index: 1, total: 2 }, kind, message: "m" } });
+  for (const locale of LOCALES) {
+    const texts = flatten(JSON.parse(readFileSync(resolve(import.meta.dirname, `../src/locales/${locale}/shell.json`), "utf8")));
+    for (const kind of [changed, revoked]) {
+      const refused = refusedKey(failed(kind));
+      assert.ok(refused);
+      for (const { key, values } of [refused.title, refused.body, refused.where, refused.todo]) {
+        assert.ok(texts[key], `${locale}: ${key}`);
+        for (const name of Object.keys(values)) assert.ok(texts[key].includes(`{{${name}}}`), `${locale}: ${key} {{${name}}}`);
+      }
+      assert.deepEqual(refused.where.values, { file: stored.file, line: "7" });
+      assert.deepEqual(refused.title.values, { host: "web-1" });
+      assert.deepEqual(refused.body.values, { hop: "2" }, "hops counted from 1");
+    }
+  }
+  // Any other failure, or any other state, is not one.
+  assert.equal(refusedKey(failed({ kind: "hostKeyRejected" })), null);
+  assert.equal(refusedKey(failed({ kind: "cancelled" })), null);
+  assert.equal(refusedKey({ state: "connected" }), null);
+});
+
+test("a tab offers to reconnect only a session that is disconnected or failed (TERM-6)", () => {
+  const offered = [
+    { state: "disconnected", reason: { kind: "lost", message: "m" } },
+    { state: "disconnected", reason: { kind: "ended", exit_status: 0 } },
+    { state: "failed", failure: { stage: { kind: "opening" }, kind: "unreachable", message: "m" } },
+  ];
+  const not = [
+    { state: "connecting", stage: { kind: "opening" } },
+    { state: "connected" },
+    { state: "closed" },
+    undefined,
+  ];
+  for (const state of offered) assert.equal(canReconnect(state), true, JSON.stringify(state));
+  for (const state of not) assert.equal(canReconnect(state), false, JSON.stringify(state));
+});

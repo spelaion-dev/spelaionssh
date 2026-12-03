@@ -1,10 +1,11 @@
 # SpelaionSSH architecture
 
 How the pieces fit together. What the product must do is in `product-spec.md`; the reasons
-behind each decision are in `adr/`.
+behind each decision are in `adr/`; what each crate gives the others, type by type, is in
+`contracts.md`.
 
-Status (2026-12-01): nothing here is built yet. Which decisions are accepted and which are
-still proposed is in `adr/README.md`.
+Status (2026-12-01): nothing here is built yet. The decisions are accepted, some conditional
+on an experiment: see `adr/README.md`.
 
 ```
    ┌───────────────────────────┐          ┌──────────────────────┐
@@ -75,7 +76,8 @@ no keychain, and refuses passwords, private keys and agent access.
    or runs Telnet's negotiation on the stream.
 4. The session is an actor in the core with one lifecycle enum: connecting (with the hop),
    connected, disconnected (with the reason), failed. It owns the channel, a bounded buffer of
-   recent output and the list of views attached to it.
+   recent output, a copy of the screen kept by a terminal parser (ADR-020) and the list of
+   views attached to it.
 
 **Bytes between a session and the screen (ADR-005)**
 Output goes from the session's actor to each attached view as raw bytes over a Tauri channel,
@@ -88,8 +90,10 @@ lives only in the page: the page can be reloaded, closed or moved and the sessio
 A window is a view. Its layout (tabs, their panes, which session each pane shows) belongs to
 the page and is saved through the core. Moving a pane to another window detaches one view and
 attaches another to the same session: the new view first receives the session's buffered
-output, then the live stream. The session never notices. Closing the last view of a session
-asks before ending it.
+output and, on top, the core's copy of the screen, then the live stream (ADR-020). The session
+never notices. Of the views of a session only one, the one the person is in, speaks to the
+program: the others' terminals answer its queries too, and those answers are dropped. Closing
+the last view of a session asks before ending it.
 
 **Multi-input (ADR-009)**
 An input group is a set of sessions held by the core. Input written to one member is written
@@ -133,12 +137,12 @@ can hold a connection open without a terminal.
 | State | Owner |
 |---|---|
 | A team's connections, folders, routes, host keys | TOML files and `known_hosts` in the team's git repository |
-| Personal connections, per-person variables (`user.toml`) | The user's own directory |
-| Trust and the snapshots of each team folder | The user's own directory; a repository cannot write them |
+| Personal servers, per-person variables (`user.toml`), personal network profiles | The brand's personal folder, shared with SpelaionDB (ADR-017) |
+| Trust and the snapshots of each team folder, agent access | `ssh/` in the personal folder; a repository cannot write them |
 | Secrets | The system's keychain or the team's secret manager, by reference; never a repository |
 | Accepted host keys | The app's own `known_hosts`, beside the user's and the team folder's |
 | Live sessions, transfers, forwards, input groups | Actors in `spelaionssh-core` |
-| Screen contents and scrollback | The view (xterm.js), rebuilt from the core's buffer when a view attaches |
+| Screen contents and scrollback | The view (xterm.js); a view that attaches is rebuilt from the core's buffer (history) and its copy of the screen (ADR-020) |
 | Window layout, recents, audit | `spelaionssh-store` (SQLite) |
 | Preferences | A TOML file in the personal directory |
 

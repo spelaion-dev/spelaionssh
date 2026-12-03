@@ -1,0 +1,43 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/cli", "apps/desktop/src-tauri", "apps/desktop/macros", "testing/support"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/spelaion-dev/spelaionssh"
+publish = false
+
+[workspace.dependencies]
+spelaionssh-config = { path = "crates/spelaionssh-config" }
+spelaion-transport = { path = "crates/spelaion-transport" }
+spelaionssh-core = { path = "crates/spelaionssh-core" }
+spelaionssh-store = { path = "crates/spelaionssh-store" }
+spelaionssh-mcp = { path = "crates/spelaionssh-mcp" }
+spelaionssh-testing = { path = "testing/support" }
+
+async-trait = "0.1"
+# The character encoding of a Telnet device (ADR-012), as the WHATWG names them.
+encoding_rs = "0.8"
+# Bundled: SQLite is compiled in, so no system library is needed on Windows, Linux or macOS.
+rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+tempfile = "3"
+thiserror = "2"
+tokio = "1"
+# The core's copy of each session's screen (ADR-020).
+vt100 = "0.16"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+# Debug and test builds keep only what a backtrace needs (function names, files and lines),
+# and none for dependencies. With full debug information every test executable carries a PDB
+# of up to 1 GB on Windows, and one `cargo test --workspace` fills tens of gigabytes. A
+# debugger that needs variables: `CARGO_PROFILE_DEV_DEBUG=2 cargo build`.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

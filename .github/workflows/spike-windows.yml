@@ -1,0 +1,114 @@
+# Phase 0, experiment 3 (SSH-3): runs the windows spike's measurements on a GitHub runner.
+#
+# It exists for macOS, where there is no machine to measure on (ADR-016). It only runs by
+# hand, and nothing depends on it. GitHub only offers a manual workflow once its file is on
+# the default branch, so the first run has to wait for this file to reach `main`.
+#
+# What a runner cannot show is listed in spikes/terminal/README.md: it is a virtual machine
+# with a virtual display and no person in front of it. The SSH server the session runs on is
+# the container of spikes/windows/ssh-server on Linux; macOS runners have no Docker, so there
+# it is the runner's own sshd on 127.0.0.1, with a key made for the run; Windows runners run
+# no Linux containers, so there only the `launch` scenario runs.
+name: Spike - session moved between windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner to measure on
+        type: choice
+        default: macos-latest
+        options:
+          - macos-latest
+          - macos-15
+          - macos-26-intel
+          - ubuntu-24.04
+          - windows-latest
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spike-windows-${{ inputs.runner }}
+  cancel-in-progress: true
+
+jobs:
+  measure:
+    name: Measure on ${{ inputs.runner }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: spikes/windows
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Install WebKitGTK 4.1 and a virtual display (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
+            xvfb mesa-utils
+
+      - name: Start an SSH server on 127.0.0.1 with vim and htop (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install htop
+          ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/spike_key"
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          cat "$RUNNER_TEMP/spike_key.pub" >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys
+          sudo ssh-keygen -A
+          sudo /usr/sbin/sshd -p 2223 -o ListenAddress=127.0.0.1 -o PasswordAuthentication=no \
+            -o KbdInteractiveAuthentication=no -o PidFile="$RUNNER_TEMP/sshd.pid"
+          echo "SSH_ARGS=--ssh-port 2223 --ssh-user $USER --ssh-key $RUNNER_TEMP/spike_key" >> "$GITHUB_ENV"
+
+      - name: Describe the machine
+        env:
+          RUNNER_NAME_INPUT: ${{ inputs.runner }}
+        run: |
+          echo "runner: $RUNNER_NAME_INPUT"
+          uname -a
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            sw_vers
+            sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+            system_profiler SPDisplaysDataType || true
+          fi
+
+      - name: Build and measure
+        env:
+          LABEL: ci-${{ inputs.runner }}
+          RUNNER_NAME_INPUT: ${{ inputs.runner }}
+        run: |
+          # A failed scenario is a result too: the files are written either way.
+          NOTE="GitHub runner $RUNNER_NAME_INPUT; nothing else runs on it"
+          case "$RUNNER_OS" in
+            Linux) xvfb-run -a -s "-screen 0 1600x1000x24" node scripts/measure.mjs --label "$LABEL" --note "$NOTE" || true ;;
+            macOS) node scripts/measure.mjs --label "$LABEL" --note "$NOTE" $SSH_ARGS || true ;;
+            *) node scripts/measure.mjs --label "$LABEL" --note "$NOTE" --only launch || true ;;
+          esac
+
+      - name: Summary
+        if: always()
+        run: |
+          if ls results/ci-*.md > /dev/null 2>&1; then
+            cat results/ci-*.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No results were written." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: spike-windows-${{ inputs.runner }}
+          path: spikes/windows/results/ci-*
+          if-no-files-found: warn

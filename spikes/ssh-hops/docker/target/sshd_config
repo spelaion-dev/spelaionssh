@@ -1,0 +1,20 @@
+Port 22
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+
+# Keys are mounted from the host (Windows), whose permissions do not pass StrictModes.
+StrictModes no
+AuthorizedKeysFile /etc/ssh/authorized_keys/%u
+
+# OpenSSH's defaults for everything the experiment looks at: MaxSessions stays at 10.
+AllowTcpForwarding local
+PermitTTY yes
+X11Forwarding no
+Subsystem sftp /usr/lib/ssh/sftp-server
+
+ClientAliveInterval 15
+ClientAliveCountMax 3
+LogLevel VERBOSE
+MaxStartups 200

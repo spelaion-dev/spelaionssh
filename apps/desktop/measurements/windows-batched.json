@@ -1,0 +1,88 @@
+{
+ "label": "windows-batched",
+ "date": "2026-12-03T04:24:10.534Z",
+ "host": {
+  "os": "Windows 11 Pro (10.0.26300, win32/x64)",
+  "cpu": "AMD Ryzen 9 5900X 12-Core Processor, 24 threads",
+  "ramGb": 32,
+  "gpu": "NVIDIA GeForce RTX 3080 Ti",
+  "cpuBusyPercentBefore": 39,
+  "buildProcessesBefore": 2,
+  "dockerContainers": 43
+ },
+ "bytes": 104857600,
+ "results": {
+  "latencyIdle": {
+   "pressToInputMs": {
+    "n": 200,
+    "p50": 2.8005,
+    "p95": 3.8335,
+    "p99": 11.7311,
+    "max": 149.3634
+   },
+   "lost": 0,
+   "stopped": null
+  },
+  "flood": [
+   {
+    "seconds": 4.287,
+    "megabytesPerSecond": 23.326335432703523,
+    "frameGapMs": {
+     "n": 701,
+     "p50": 6.099999999998545,
+     "p95": 6.200000000004366,
+     "p99": 6.30000000000291,
+     "max": 12.30000000000291,
+     "over100ms": 0
+    }
+   },
+   {
+    "seconds": 4.068,
+    "megabytesPerSecond": 24.58210422812193,
+    "frameGapMs": {
+     "n": 664,
+     "p50": 6.099999999998545,
+     "p95": 6.200000000004366,
+     "p99": 6.30000000000291,
+     "max": 18.200000000004366,
+     "over100ms": 0
+    }
+   },
+   {
+    "seconds": 4.294,
+    "megabytesPerSecond": 23.288309268747092,
+    "frameGapMs": {
+     "n": 704,
+     "p50": 6.099999999998545,
+     "p95": 6.200000000004366,
+     "p99": 6.30000000000291,
+     "max": 6.5,
+     "over100ms": 0
+    }
+   }
+  ],
+  "latencyDuringFlood": {
+   "pressToInputMs": {
+    "n": 200,
+    "p50": 4.379700000000001,
+    "p95": 8.536800000000001,
+    "p99": 13.7538,
+    "max": 18.6631
+   },
+   "lost": 0,
+   "stopped": null,
+   "floodStillRunning": true,
+   "frameGapMs": {
+    "n": 3995,
+    "p50": 6.099999999998545,
+    "p95": 6.299999999995634,
+    "p99": 6.30000000000291,
+    "max": 12.39999999999418,
+    "over100ms": 0
+   }
+  }
+ },
+ "webview": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+ "devicePixelRatio": 1,
+ "renderer": "the settings default (WebGL while on screen)"
+}

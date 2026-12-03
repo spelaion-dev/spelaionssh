@@ -5,8 +5,8 @@ What SpelaionSSH is, who it is for and what it must do. Each requirement has an 
 was made is in `adr/`.
 
 Status (2026-12-01): nothing here is built yet. The decisions behind it are in
-`adr/README.md`, some accepted and some still proposed. Numbers under "Performance budgets"
-are targets that phase 0 confirms or corrects.
+`adr/README.md`, all accepted, some conditional on an experiment. Numbers under "Performance
+budgets" are targets that phase 0 confirms or corrects.
 
 ## What it is
 
@@ -40,7 +40,8 @@ into several of them, and move files between their machines and the servers.
 
 ## Non-goals
 
-- RDP, VNC and serial consoles.
+- RDP, VNC and serial consoles as protocols the app speaks. RDP and VNC open in the person's
+  own client (CONN-8).
 - A cloud account or a synchronisation service: sharing goes through files and git.
 - Secrets inside a repository, in clear or encrypted (ADR-008): no team vault in git.
 - Mobile apps.
@@ -57,15 +58,21 @@ into several of them, and move files between their machines and the servers.
   authentication method, a route (ROUTE) and terminal options.
 - **CONN-2** Connections live in a tree of folders. A folder sets defaults (user, key, route,
   terminal options, tone) that its connections and subfolders inherit and can override.
-- **CONN-3** A connection or folder has a tone from a fixed palette (neutral, green, blue,
-  amber, red); red means production and is written as text wherever it shows.
-- **CONN-4** Find a connection by typing part of its name, host or folder; open it with Enter.
+- **CONN-3** A connection or folder has an environment type (development, test, production
+  or the team's own), shared with SpelaionDB, shown as a badge with its name and a tone from a
+  fixed palette. A type that asks before running things, as production does, is guarded: the
+  app asks first where the requirements below say so.
+- **CONN-4** Find a connection by typing part of its name, host, folder, tags or description;
+  open it with Enter.
 - **CONN-5** Quick connect: `user@host:port`, `ssh://…` or `telnet://…` opens a session
   without saving a connection; it can be saved afterwards.
 - **CONN-6** Duplicate, move, rename and delete connections and folders; deleting one that
   others use as a hop is refused, naming them.
 - **CONN-7** Import from OpenSSH `config`, PuTTY sessions and WinSSHTerm's connections file.
   Anything not imported is reported, never dropped silently.
+- **CONN-8** A server can open in another program, instead of a terminal or beside it: the
+  system's RDP client, a VNC viewer, a browser or a tool of the person's own, reached through
+  the server's route (ADR-018).
 
 ### Routes (ROUTE)
 - **ROUTE-1** A route is an ordered list of SSH hops, any number of them, then the target.
@@ -78,6 +85,10 @@ into several of them, and move files between their machines and the servers.
 - **ROUTE-5** A failure names the hop that failed and why. "Test connection" shows each hop's
   result in order.
 - **ROUTE-6** Telnet targets can be reached through SSH hops and proxies too.
+- **ROUTE-7** Port knocking: before the first address of a route is connected to, a sequence
+  of ports can be knocked, for hosts that open their SSH port only after it.
+- **ROUTE-8** SOCKS4 and SOCKS4a proxies, once the network profile's format, shared with
+  SpelaionDB, has them.
 
 ### Authentication (AUTH)
 - **AUTH-1** Password; private key (OpenSSH and PuTTY `.ppk` formats, with passphrase); SSH
@@ -91,11 +102,13 @@ into several of them, and move files between their machines and the servers.
   old one; it cannot be accepted with one click.
 - **AUTH-5** The user's `known_hosts` is read; keys accepted in the app go to the app's own
   file.
+- **AUTH-6** A server that offers only legacy algorithms is reachable when its file says so,
+  and a session that uses one says which (ADR-019).
 
 ### Terminal (TERM)
 - **TERM-1** A full terminal: 256 and true colour, mouse reporting, alternate screen, Unicode
   and wide characters, bracketed paste, resizing.
-- **TERM-2** Scrollback with a configurable limit, and search in it.
+- **TERM-2** Scrollback with a configurable limit, 2,000 lines by default, and search in it.
 - **TERM-3** Copy and paste with the system's shortcuts and with select-to-copy and
   right-click-to-paste as options. Pasting several lines asks first.
 - **TERM-4** Font, size, colour scheme and cursor are set globally and overridden per folder or
@@ -106,10 +119,18 @@ into several of them, and move files between their machines and the servers.
   user typed or ran is ever sent again automatically.
 - **TERM-7** Optional per-connection: environment variables, a command to start instead of the
   shell, agent forwarding (off by default), X11 forwarding, terminal type.
-- **TERM-8** Optional session log to a file, off by default, never holding what was typed at
-  a password prompt.
+- **TERM-8** Optional session log to a file, off by default, turned on for everything, for a
+  folder or for one server, in a file named after the server, its host, the date and the
+  time. It never holds what was typed at a password prompt.
 - **TERM-9** Telnet: option negotiation (echo, suppress go-ahead, window size, terminal type)
   and a configurable character encoding. Telnet's lack of encryption is stated in the editor.
+- **TERM-10** A server can name the directory its shell starts in; its file explorer opens
+  there too.
+- **TERM-11** Login commands: lines a server's file holds, sent once after each login the
+  person asked for and never again on their own. They hold no secret.
+- **TERM-12** A connection log, on request: what each hop negotiated, which authentication
+  methods were tried and why a connection failed, with no secret in it. It can be saved to a
+  file.
 
 ### Workspace (WORK)
 - **WORK-1** Sessions open in tabs; tabs are reordered, renamed, duplicated and closed.
@@ -127,6 +148,9 @@ into several of them, and move files between their machines and the servers.
   shortcut map that the user can change.
 - **WORK-8** A shell of the user's own machine (PowerShell, bash, the user's choice) opens as
   a session like any other.
+- **WORK-9** Snippets: saved lines, the person's own or a team folder's, sent to a session, an
+  input group or chosen sessions. A snippet can use the server's name, host, port, user and
+  tags, never a secret.
 
 ### Files (FILE)
 - **FILE-1** A file explorer for any SSH connection, built in: SFTP over a channel of the
@@ -143,6 +167,8 @@ into several of them, and move files between their machines and the servers.
   shell, saying what is not available in that mode.
 - **FILE-7** Optionally follow the terminal's directory, where the shell reports it.
 - **FILE-8** Optionally browse as another user through `sudo`, where the server allows it.
+- **FILE-9** Per server: SFTP or SCP can be forced instead of chosen by the app, and files can
+  go through another port than the shell's.
 
 ### Containers and Kubernetes (CONT)
 - **CONT-1** For any SSH connection, a panel lists the host's containers (name, image,
@@ -190,8 +216,8 @@ into several of them, and move files between their machines and the servers.
   commands is a convenience and is described as one, not as a security barrier.
 - **MCP-7** Output is bounded (size and time) and returned as data from the server, marked as
   such, never as instructions.
-- **MCP-8** A production connection (red tone) needs a second, explicit confirmation to enable
-  agent access.
+- **MCP-8** A connection of a guarded environment type (production) needs a second, explicit
+  confirmation to enable agent access.
 
 ### Teams (TEAM)
 - **TEAM-1** A team keeps its connections, folders, network profiles and host keys in a
@@ -252,8 +278,29 @@ there, in writing.
 | **PERF-1** Launch to a usable window | under 1.5 s |
 | **PERF-2** Installer size | under 20 MB |
 | **PERF-3** Memory, one window and no sessions | under 150 MB, webview included |
-| **PERF-4** Memory per extra idle session | under 15 MB at the default scrollback |
-| **PERF-5** Added latency from key press to the byte on the wire | under 5 ms |
-| **PERF-6** `cat` of a 100 MB file | the window keeps answering; other sessions keep their latency |
+| **PERF-4** Memory per extra idle session | under 15 MB at the default scrollback (2,000 lines) and 120 columns, the core's 1 MiB of recent output included |
+| **PERF-5** Added latency from a key press to its byte handed to the session | median and 95th percentile under 5 ms, 99th under 20 ms, with nothing else running in the window |
+| **PERF-6** While a session shows 100 MB of output | the window never goes 100 ms without drawing, and a key typed in another session of the same window keeps its 95th percentile under 20 ms |
 | **PERF-7** A tree of 2,000 connections | filtering answers within one frame |
 | **PERF-8** Multi-input to 50 sessions | each receives the input within 10 ms of the first |
+
+PERF-4, PERF-5 and PERF-6 were set by the owner on 2026-12-02, reading the figures of phase 0's
+first experiment (ADR-005's evidence). What stands behind them, and what does not:
+
+- The Windows and WSL figures come from one desktop machine (Ryzen 9 5900X, RTX 3080 Ti),
+  faster than the mid-range laptop these budgets are for. The real Linux figures come from
+  such a laptop (Ryzen 7 4800H, integrated GPU, Wayland; SSH-113).
+- Measured on Windows (WebView2), in WSL and on a real Linux laptop (WebKitGTK). In WSL,
+  where graphics are drawn in software, colored output through WebGL left the page up to
+  0.45 s without drawing, so PERF-6 holds there only with the other renderer; on the laptop
+  it holds with WebGL (longest gap 82 ms). macOS is not measured yet (SSH-113); these three
+  may change when it is.
+- PERF-4's 2,000 lines were measured on the Linux laptop only: 4.1 MB per extra session,
+  about 5 MB with the core's 1 MiB, which no run had. On Windows about 10 MB is read off the
+  runs at 1,000, 5,000 and 10,000 lines (5.3, 18.7 and 31.1 MB); it was not run there.
+- PERF-5 was measured up to the command that hands the byte to the session, with one run of
+  200 key presses: on Windows 3.2, 4.7 and 14.8 ms at the median, the 95th and the 99th; on
+  the Linux laptop 1.5, 1.9 and 3.1 ms, the key going through XWayland.
+- PERF-6's second part was measured at 10.8 ms (Windows), 13.6 ms (WSL) and 5.9 ms (the
+  Linux laptop) at the 95th percentile. The delay comes from what every session of a window shares with the page;
+  bringing it down is an improvement still to find (SSH-112), not a requirement.

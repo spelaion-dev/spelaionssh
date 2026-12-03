@@ -1,7 +1,8 @@
 # ADR-007: Host keys and prompts
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
+- **Accepted by the owner:** 2026-12-01
 
 ## Context
 A manager of hundreds of connections makes it easy to click through warnings. The one warning

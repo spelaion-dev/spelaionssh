@@ -1,0 +1,128 @@
+//! The local SQLite file: audit entries, the workspace to restore, recent connections
+//! (ADR-013).
+//!
+//! - One file, `ssh/state.db` in the personal folder, in WAL mode: the desktop app and
+//!   `spelaionssh mcp` read and write it at the same time.
+//! - Migrations are numbered and run when the file is opened. A file written by a newer
+//!   version is refused and left untouched ([`StoreError::NewerVersion`]).
+//! - Typed functions only: no SQL leaves the crate.
+//! - Never a secret, never a session's output. Losing the file loses history and layout,
+//!   never a connection: connections are files.
+//!
+//! [`Store`] is a handle to an actor: one thread owns the SQLite connection and runs the
+//! calls of every clone in order, so the store can be shared across tasks without a lock.
+
+mod database;
+mod error;
+mod migrations;
+mod recent;
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, mpsc};
+use std::time::SystemTime;
+
+use tokio::sync::oneshot;
+
+use crate::database::Database;
+pub use crate::error::{DatabaseError, StoreError};
+pub use crate::recent::{ConnectionRef, RecentConnection};
+
+/// The name of the state file inside the personal `ssh` folder.
+pub const FILE_NAME: &str = "state.db";
+
+/// The schema version this build writes, and the newest it opens.
+pub const SCHEMA_VERSION: u32 = migrations::LATEST;
+
+type Job = Box<dyn FnOnce(&mut Database) + Send>;
+
+/// The open state file. Cheap to clone; every clone talks to the same thread, which closes
+/// the file when the last clone is dropped.
+#[derive(Clone)]
+pub struct Store {
+    jobs: mpsc::Sender<Job>,
+    path: Arc<PathBuf>,
+}
+
+impl std::fmt::Debug for Store {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Store").field("path", &self.path).finish()
+    }
+}
+
+impl Store {
+    /// Opens the file at `path`, creating it and its folder if needed, and brings it to
+    /// [`SCHEMA_VERSION`]. Another process may have it open at the same time.
+    pub async fn open(path: impl Into<PathBuf>) -> Result<Self, StoreError> {
+        let path = path.into();
+        let (jobs, inbox) = mpsc::channel::<Job>();
+        let (ready, opened) = oneshot::channel();
+        let thread_path = path.clone();
+        std::thread::Builder::new()
+            .name("spelaionssh-store".to_owned())
+            .spawn(move || {
+                let mut db = match Database::open(&thread_path) {
+                    Ok(db) => {
+                        let _ = ready.send(Ok(()));
+                        db
+                    }
+                    Err(error) => {
+                        let _ = ready.send(Err(error));
+                        return;
+                    }
+                };
+                // Ends when every `Store` clone has been dropped.
+                while let Ok(job) = inbox.recv() {
+                    job(&mut db);
+                }
+            })
+            .map_err(|source| StoreError::Thread {
+                path: path.clone(),
+                source,
+            })?;
+        opened.await.map_err(|_| StoreError::Stopped)??;
+        Ok(Self {
+            jobs,
+            path: Arc::new(path),
+        })
+    }
+
+    /// The file this store reads and writes.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Runs `call` on the store's thread and waits for its result.
+    async fn call<T: Send + 'static>(
+        &self,
+        call: impl FnOnce(&mut Database) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, StoreError> {
+        let (reply, result) = oneshot::channel();
+        self.jobs
+            .send(Box::new(move |db| {
+                let _ = reply.send(call(db));
+            }))
+            .map_err(|_| StoreError::Stopped)?;
+        result.await.map_err(|_| StoreError::Stopped)?
+    }
+
+    /// Records that `connection` was opened at `at`: it moves to the top of the recent ones
+    /// and its count goes up by one.
+    pub async fn record_opened(
+        &self,
+        connection: ConnectionRef,
+        at: SystemTime,
+    ) -> Result<(), StoreError> {
+        self.call(move |db| db.record_opened(&connection, at)).await
+    }
+
+    /// Removes `connection` from the recent ones, as when it is deleted. Nothing happens if it
+    /// was not there.
+    pub async fn forget_recent(&self, connection: ConnectionRef) -> Result<(), StoreError> {
+        self.call(move |db| db.forget_recent(&connection)).await
+    }
+
+    /// The `limit` most recently opened connections, the latest first.
+    pub async fn recent(&self, limit: usize) -> Result<Vec<RecentConnection>, StoreError> {
+        self.call(move |db| db.recent(limit)).await
+    }
+}

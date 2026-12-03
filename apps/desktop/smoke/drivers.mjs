@@ -1,0 +1,235 @@
+// The two ways the smoke test drives the built app (SSH-26): Chrome DevTools Protocol for
+// WebView2 on Windows, WebDriver (tauri-driver over WebKitWebDriver) on Linux. Both give the
+// same few operations; everything else is JavaScript evaluated in the page (`page.mjs`).
+//
+// - `evaluate(expression)`: the value of a JavaScript expression in the page (a promise is
+//   awaited), as JSON.
+// - `typeInto(selector, text)`: real keystrokes into the element, as a person types.
+// - `pressEnter(selector)`: the Enter key in the element.
+// - `screenshot(file)`: a PNG of the window.
+// - `quit()`: ends the session and the app.
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+
+/** Polls `probe` until it returns a value that is not undefined, or fails after `ms`. */
+async function until(what, ms, probe) {
+  const deadline = Date.now() + ms;
+  let last;
+  while (Date.now() < deadline) {
+    try {
+      const value = await probe();
+      if (value !== undefined) return value;
+    } catch (error) {
+      last = error;
+    }
+    await sleep(250);
+  }
+  throw new Error(`timed out waiting for ${what}${last ? `: ${last.message}` : ""}`);
+}
+
+/** What the system shows when WebView2's debugging port never answers: its processes, the
+ *  ports listening, and the port its profile says it opened. */
+function diagnose(port, env, log) {
+  const run = (command, args) => {
+    try {
+      return execFileSync(command, args, { encoding: "utf8", timeout: 20_000 });
+    } catch (error) {
+      return String(error);
+    }
+  };
+  log(
+    `WebView2 processes:\n${run("powershell", [
+      "-NoProfile",
+      "-Command",
+      "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | Where-Object { $_.CommandLine -notlike '*--type=*' } | ForEach-Object { $_.CommandLine }",
+    ])}`,
+  );
+  for (const key of ["HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge", "HKCU\\SOFTWARE\\Policies\\Microsoft\\Edge"]) {
+    log(`policies ${key}:\n${run("reg", ["query", key, "/s"])}`);
+  }
+  log(`listening:\n${run("netstat", ["-ano", "-p", "tcp"]).split("\n").filter((l) => l.includes("LISTENING")).join("\n")}`);
+  const profile = env.WEBVIEW2_USER_DATA_FOLDER;
+  if (profile) {
+    for (const file of [join(profile, "DevToolsActivePort"), join(profile, "EBWebView", "DevToolsActivePort")]) {
+      if (existsSync(file)) log(`${file}: ${readFileSync(file, "utf8")}`);
+    }
+    log(`profile ${profile}: ${existsSync(profile) ? readdirSync(profile).join(", ") : "absent"}`);
+  }
+  log(`asked for port ${port}`);
+  // The whole screen, where the page cannot be reached to take its own.
+  if (process.platform === "win32" && env.SMOKE_SCREEN_FILE) {
+    const script = `Add-Type -AssemblyName System.Windows.Forms,System.Drawing;
+      $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds;
+      $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height;
+      [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size);
+      $i.Save('${env.SMOKE_SCREEN_FILE.replaceAll("'", "''")}')`;
+    log(`screen: ${run("powershell", ["-NoProfile", "-Command", script]) || env.SMOKE_SCREEN_FILE}`);
+  }
+}
+
+/** WebView2 over CDP: the app is started with a remote debugging port of its own. */
+export async function cdp({ app, env, port, log }) {
+  const child = spawn(app, [], {
+    env: {
+      ...env,
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-debugging-address=127.0.0.1`,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  child.stdout.on("data", (d) => log(`app: ${d}`));
+  child.stderr.on("data", (d) => log(`app: ${d}`));
+  const exited = new Promise((resolve) =>
+    child.on("exit", (code) => {
+      log(`the app exited with ${code}`);
+      resolve(code);
+    }),
+  );
+  let page;
+  try {
+    page = await until("the app's page over CDP", 120_000, async () => {
+      for (const host of ["127.0.0.1", "[::1]"]) {
+        try {
+          const pages = await (await fetch(`http://${host}:${port}/json`)).json();
+          const found = pages.find((p) => p.type === "page" && !p.url.startsWith("devtools:"));
+          if (found) return found;
+        } catch {
+          // Not this address.
+        }
+      }
+      return undefined;
+    });
+  } catch (error) {
+    diagnose(port, env, log);
+    throw error;
+  }
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener("open", resolve, { once: true });
+    ws.addEventListener("error", reject, { once: true });
+  });
+  let id = 0;
+  const pending = new Map();
+  ws.addEventListener("message", (event) => {
+    const message = JSON.parse(event.data);
+    const waiting = pending.get(message.id);
+    if (!waiting) return;
+    pending.delete(message.id);
+    if (message.error) waiting.reject(new Error(JSON.stringify(message.error)));
+    else waiting.resolve(message.result);
+  });
+  const call = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      const me = ++id;
+      pending.set(me, { resolve, reject });
+      ws.send(JSON.stringify({ id: me, method, params }));
+    });
+  const focus = async (selector) => {
+    const found = await call("Runtime.evaluate", {
+      expression: `(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return false; e.focus(); return true; })()`,
+      returnByValue: true,
+    });
+    if (!found.result.value) throw new Error(`no element ${selector}`);
+  };
+  return {
+    name: "CDP (WebView2)",
+    async evaluate(expression) {
+      const result = await call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+      if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
+      return result.result.value;
+    },
+    async typeInto(selector, text) {
+      await focus(selector);
+      await call("Input.insertText", { text });
+    },
+    async pressEnter(selector) {
+      await focus(selector);
+      for (const type of ["keyDown", "keyUp"]) {
+        await call("Input.dispatchKeyEvent", {
+          type,
+          key: "Enter",
+          code: "Enter",
+          windowsVirtualKeyCode: 13,
+          text: type === "keyDown" ? "\r" : undefined,
+        });
+      }
+    },
+    async screenshot(file) {
+      const result = await call("Page.captureScreenshot", { format: "png" });
+      writeFileSync(file, Buffer.from(result.data, "base64"));
+    },
+    alive: () => child.exitCode === null,
+    async quit() {
+      ws.close();
+      child.kill();
+      await Promise.race([exited, sleep(5000)]);
+    },
+  };
+}
+
+/** WebKitWebDriver through tauri-driver, started here with `env` so that the app, which it
+ *  starts, inherits it. `nativeDriver` is WebKitWebDriver's path when it is not on PATH. */
+export async function webdriver({ app, env, port, tauriDriver, nativeDriver, log }) {
+  const args = ["--port", String(port)];
+  if (nativeDriver) args.push("--native-driver", nativeDriver);
+  const server = spawn(tauriDriver, args, { env, stdio: ["ignore", "pipe", "pipe"] });
+  server.stdout.on("data", (d) => log(`tauri-driver: ${d}`));
+  server.stderr.on("data", (d) => log(`tauri-driver: ${d}`));
+  server.on("exit", (code) => log(`tauri-driver exited with ${code}`));
+  const url = `http://127.0.0.1:${port}`;
+  await until("tauri-driver", 30_000, async () => ((await fetch(`${url}/status`)).ok ? true : undefined));
+  const request = async (method, path, body) => {
+    const response = await fetch(`${url}${path}`, {
+      method,
+      headers: { "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const json = await response.json();
+    if (!response.ok || json.value?.error) {
+      throw new Error(`${method} ${path}: ${json.value?.error ?? response.status} ${json.value?.message ?? ""}`);
+    }
+    return json.value;
+  };
+  const session = await until("a WebDriver session", 120_000, () =>
+    request("POST", "/session", {
+      capabilities: { alwaysMatch: { "tauri:options": { application: app } } },
+    }),
+  );
+  const base = `/session/${session.sessionId}`;
+  log(`WebDriver session ${session.sessionId}`);
+  const element = async (selector) => {
+    const found = await request("POST", `${base}/element`, { using: "css selector", value: selector });
+    return Object.values(found)[0];
+  };
+  return {
+    name: "WebDriver (WebKitGTK)",
+    async evaluate(expression) {
+      return request("POST", `${base}/execute/async`, {
+        script: `const done = arguments[arguments.length - 1];
+                 Promise.resolve().then(() => (${expression})).then((v) => done({ ok: v }), (e) => done({ error: String(e && e.stack || e) }));`,
+        args: [],
+      }).then((value) => {
+        if (value && value.error) throw new Error(value.error);
+        return value?.ok;
+      });
+    },
+    async typeInto(selector, text) {
+      const id = await element(selector);
+      await request("POST", `${base}/element/${id}/value`, { text });
+    },
+    async pressEnter(selector) {
+      const id = await element(selector);
+      await request("POST", `${base}/element/${id}/value`, { text: "" });
+    },
+    async screenshot(file) {
+      const png = await request("GET", `${base}/screenshot`);
+      writeFileSync(file, Buffer.from(png, "base64"));
+    },
+    alive: () => server.exitCode === null,
+    async quit() {
+      await request("DELETE", base).catch(() => {});
+      server.kill();
+    },
+  };
+}

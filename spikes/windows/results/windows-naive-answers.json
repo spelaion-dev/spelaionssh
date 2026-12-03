@@ -1,0 +1,3516 @@
+{
+ "meta": {
+  "date": "2026-12-02T18:13:26.439Z",
+  "cpu": "AMD Ryzen 9 5900X 12-Core Processor, 24 threads",
+  "ramGb": 32,
+  "note": "Windows 11 on the main machine (faster than PERF budgets' reference laptop). Also running: Docker Desktop with about 37 containers of SpelaionDB's test environment (Oracle, SQL Server, Cassandra, Couchbase and others; about 5% of the CPU), a browser, an animated wallpaper, NVIDIA Broadcast, NZXT CAM and Battle.net (together about 5%). Other agent sessions idle. Every view's terminal answers reach the program (--view-answers all)."
+ },
+ "reports": [
+  {
+   "run": 1,
+   "wallSeconds": 178.14697320000002,
+   "exit": 0,
+   "ready": {
+    "w1": {
+     "sinceSpawnMs": 872,
+     "sinceMainMs": 847.6
+    },
+    "w2": {
+     "sinceSpawnMs": 4938.8,
+     "sinceMainMs": 4915.1
+    },
+    "w3": {
+     "sinceSpawnMs": 5175.2,
+     "sinceMainMs": 5151.8
+    }
+   },
+   "load": {
+    "loadAverage": null,
+    "freeMemoryGb": 6.4,
+    "dockerContainersRunning": 43
+   },
+   "args": {
+    "scenario": "move",
+    "ssh-host": "127.0.0.1",
+    "ssh-port": "2223",
+    "timeout": "900",
+    "view-answers": "all"
+   },
+   "cases": [
+    {
+     "case": "shell",
+     "extra": null,
+     "moves": [
+      {
+       "attached": {
+        "invokeMs": 7.199999995529652,
+        "liveFrom": 5375,
+        "rebuildBytes": 5375,
+        "rebuiltMs": 32.5,
+        "ringWrapped": false
+       },
+       "attachedToDrawnMs": 35.6,
+       "comparison": {
+        "bufferType": {
+         "moved": "normal",
+         "reference": "normal"
+        },
+        "cursor": {
+         "moved": [
+          16,
+          39
+         ],
+         "reference": [
+          16,
+          39
+         ]
+        },
+        "cursorEqual": true,
+        "differingRows": [],
+        "offset": 5375,
+        "rows": 40,
+        "rowsAttributesEqual": 40,
+        "rowsTextEqual": 40,
+        "screenIdentical": true,
+        "scrollbackEqual": true,
+        "scrollbackLines": {
+         "moved": 320,
+         "reference": 320
+        }
+       },
+       "from": "w2",
+       "sourceDetached": true,
+       "strategy": "replay",
+       "to": "w3"
+      },
+      {
+       "attached": {
+        "invokeMs": 9.200000002980232,
+        "liveFrom": 5375,
+        "rebuildBytes": 5375,
+        "rebuiltMs": 22.100000001490116,
+        "ringWrapped": false
+       },
+       "attachedToDrawnMs": 24,
+       "comparison": {
+        "bufferType": {
+         "moved": "normal",
+         "reference": "normal"
+        },
+        "cursor": {
+         "moved": [
+          16,
+          39
+         ],
+         "reference": [
+          16,
+          39
+         ]
+        },
+        "cursorEqual": true,
+        "differingRows": [],
+        "offset": 5415,
+        "rows": 40,
+        "rowsAttributesEqual": 40,
+        "rowsTextEqual": 40,
+        "screenIdentical": true,
+        "scrollbackEqual": true,
+        "scrollbackLines": {
+         "moved": 320,
+         "reference": 320
+        }
+       },
+       "from": "w3",
+       "sourceDetached": true,
+       "strategy": "replay-redraw",
+       "to": "w2"
+      },
+      {
+       "attached": {
+        "invokeMs": 3.799999997019768,
+        "liveFrom": 5415,
+        "rebuildBytes": 2851,
+        "rebuiltMs": 13.299999997019768,
+        "ringWrapped": false
+       },
+       "attachedToDrawnMs": 16.4,
+       "comparison": {
+        "bufferType": {
+         "moved": "normal",
+         "reference": "normal"
+        },
+        "cursor": {
+         "moved": [
+          16,
+          39
+         ],
+         "reference": [
+          16,
+          39
+         ]
+        },
+        "cursorEqual": true,
+        "differingRows": [],
+        "offset": 5415,
+        "rows": 40,
+        "rowsAttributesEqual": 40,
+        "rowsTextEqual": 40,
+        "screenIdentical": true,
+        "scrollbackEqual": false,
+        "scrollbackLines": {
+         "moved": 0,
+         "reference": 320
+        }
+       },
+       "from": "w2",
+       "sourceDetached": true,
+       "strategy": "snapshot",
+       "to": "w3"
+      },
+      {
+       "attached": {
+        "invokeMs": 2.5,
+        "liveFrom": 5415,
+        "rebuildBytes": 8278,
+        "rebuiltMs": 18.69999999552965,
+        "ringWrapped": false
+       },
+       "attachedToDrawnMs": 21.3,
+       "comparison": {
+        "bufferType": {
+         "moved": "normal",
+         "reference": "normal"
+        },
+        "cursor": {
+         "moved": [
+          16,
+          39
+         ],
+         "reference": [
+          16,
+          39
+         ]
+        },
+        "cursorEqual": true,
+        "differingRows": [],
+        "offset": 5415,
+        "rows": 40,
+        "rowsAttributesEqual": 40,
+        "rowsTextEqual": 40,
+        "screenIdentical": true,
+        "scrollbackEqual": true,
+        "scrollbackLines": {
+         "moved": 320,
+         "reference": 320
+        }
+       },
+       "from": "w3",
+       "sourceDetached": true,
+       "strategy": "replay-snapshot",
+       "to": "w2"
+      }
+     ],
+     "sessionBefore": {
+      "alternateScreen": false,
+      "attaches": 2,
+      "detaches": 0,
+      "owner": "w2",
+      "ringBytes": 5375,
+      "ringWrapped": false,
+      "total": 5375,
+      "viewInputs": [
+       {
+        "accepted": true,
+        "atOutput": 314,
+        "bytes": "\\x1b[11;17R",
+        "duringRebuild": true,
+        "view": "w1",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 537,
+        "bytes": "\\x1b[14;17R",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 537,
+        "bytes": "\\x1b[11;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 537,
+        "bytes": "\\x1b[14;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5375,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": false,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5375,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": false
+       }
+      ],
+      "views": [
+       "w1",
+       "w2"
+      ]
+     }
+    },
+    {
+     "case": "vim",
+     "extra": {
+      "screen": [
+       "nd typed after the moves",
+       "~                                                                                                                       ",
+       "~                                                                                                                       ",
+       "~                                                                                                                       ",
+       "~                                                                                                                       ",
+       "~                                                                                                                       ",
+       "~                                                                                                                       ",
+       "~                                                                                                                       ",
+       "~                                                                                                                       "
+      ],
+      "typedAfterShown": false,
+      "typedBeforeStillThere": 0
+     },
+     "moves": [
+      {
+       "attached": {
+        "invokeMs": 2.399999998509884,
+        "liveFrom": 17403,
+        "rebuildBytes": 17403,
+        "rebuiltMs": 21,
+        "ringWrapped": false
+       },
+       "attachedToDrawnMs": 22.3,
+       "comparison": {
+        "bufferType": {
+         "moved": "alternate",
+         "reference": "alternate"
+        },
+        "cursor": {
+         "moved": [
+          0,
+          0
+         ],
+         "reference": [
+          0,
+          0
+         ]
+        },
+        "cursorEqual": true,
+        "differingRows": [],
+        "offset": 17531,
+        "rows": 40,
+        "rowsAttributesEqual": 40,
+        "rowsTextEqual": 40,
+        "screenIdentical": true,
+        "scrollbackEqual": true,
+        "scrollbackLines": {
+         "moved": 321,
+         "reference": 321
+        }
+       },
+       "from": "w2",
+       "sourceDetached": true,
+       "strategy": "replay",
+       "to": "w3"
+      },
+      {
+       "attached": {
+        "invokeMs": 4.100000001490116,
+        "liveFrom": 17531,
+        "rebuildBytes": 17531,
+        "rebuiltMs": 18.399999998509884,
+        "ringWrapped": false
+       },
+       "attachedToDrawnMs": 20,
+       "comparison": {
+        "bufferType": {
+         "moved": "alternate",
+         "reference": "alternate"
+        },
+        "cursor": {
+         "moved": [
+          0,
+          0
+         ],
+         "reference": [
+          0,
+          0
+         ]
+        },
+        "cursorEqual": true,
+        "differingRows": [],
+        "offset": 27323,
+        "rows": 40,
+        "rowsAttributesEqual": 40,
+        "rowsTextEqual": 40,
+        "screenIdentical": true,
+        "scrollbackEqual": true,
+        "scrollbackLines": {
+         "moved": 321,
+         "reference": 321
+        }
+       },
+       "from": "w3",
+       "sourceDetached": true,
+       "strategy": "replay-redraw",
+       "to": "w2"
+      },
+      {
+       "attached": {
+        "invokeMs": 7.399999998509884,
+        "liveFrom": 27323,
+        "rebuildBytes": 4722,
+        "rebuiltMs": 10.299999997019768,
+        "ringWrapped": false
+       },
+       "attachedToDrawnMs": 12.3,
+       "comparison": {
+        "bufferType": {
+         "moved": "alternate",
+         "reference": "alternate"
+        },
+        "cursor": {
+         "moved": [
+          0,
+          0
+         ],
+         "reference": [
+          0,
+          0
+         ]
+        },
+        "cursorEqual": true,
+        "differingRows": [],
+        "offset": 27323,
+        "rows": 40,
+        "rowsAttributesEqual": 40,
+        "rowsTextEqual": 40,
+        "screenIdentical": true,
+        "scrollbackEqual": false,
+        "scrollbackLines": {
+         "moved": 0,
+         "reference": 321
+        }
+       },
+       "from": "w2",
+       "sourceDetached": true,
+       "strategy": "snapshot",
+       "to": "w3"
+      },
+      {
+       "attached": {
+        "invokeMs": 2.1999999955296516,
+        "liveFrom": 27323,
+        "rebuildBytes": 32049,
+        "rebuiltMs": 14.299999997019768,
+        "ringWrapped": false
+       },
+       "attachedToDrawnMs": 15.5,
+       "comparison": {
+        "bufferType": {
+         "moved": "alternate",
+         "reference": "alternate"
+        },
+        "cursor": {
+         "moved": [
+          0,
+          0
+         ],
+         "reference": [
+          0,
+          0
+         ]
+        },
+        "cursorEqual": true,
+        "differingRows": [],
+        "offset": 27463,
+        "rows": 40,
+        "rowsAttributesEqual": 40,
+        "rowsTextEqual": 40,
+        "screenIdentical": true,
+        "scrollbackEqual": true,
+        "scrollbackLines": {
+         "moved": 321,
+         "reference": 321
+        }
+       },
+       "from": "w3",
+       "sourceDetached": true,
+       "strategy": "replay-snapshot",
+       "to": "w2"
+      }
+     ],
+     "sessionBefore": {
+      "alternateScreen": true,
+      "attaches": 6,
+      "detaches": 4,
+      "owner": "w2",
+      "ringBytes": 17403,
+      "ringWrapped": false,
+      "total": 17403,
+      "viewInputs": [
+       {
+        "accepted": true,
+        "atOutput": 314,
+        "bytes": "\\x1b[11;17R",
+        "duringRebuild": true,
+        "view": "w1",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 537,
+        "bytes": "\\x1b[14;17R",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 537,
+        "bytes": "\\x1b[11;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 537,
+        "bytes": "\\x1b[14;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5375,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": false,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5375,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": false
+       },
+       {
+        "accepted": true,
+        "atOutput": 5375,
+        "bytes": "\\x1b[11;17R",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5375,
+        "bytes": "\\x1b[14;17R",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5375,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5395,
+        "bytes": "\\x1b[11;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5395,
+        "bytes": "\\x1b[14;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5395,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5415,
+        "bytes": "\\x1b[11;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5415,
+        "bytes": "\\x1b[14;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5415,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5599,
+        "bytes": "\\x1b[O",
+        "duringRebuild": false,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5599,
+        "bytes": "\\x1b[O",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": false
+       },
+       {
+        "accepted": true,
+        "atOutput": 10546,
+        "bytes": "\\x1b[2;2R",
+        "duringRebuild": false,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 10546,
+        "bytes": "\\x1b[2;2R",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": false
+       },
+       {
+        "accepted": true,
+        "atOutput": 10546,
+        "bytes": "\\x1b[3;1R",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": false
+       },
+       {
+        "accepted": true,
+        "atOutput": 10546,
+        "bytes": "\\x1b[3;1R",
+        "duringRebuild": false,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 10546,
+        "bytes": "\\x1b[>0;276;0c",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": false
+       },
+       {
+        "accepted": true,
+        "atOutput": 10546,
+        "bytes": "\\x1b[>0;276;0c",
+        "duringRebuild": false,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 10653,
+        "bytes": "\\x1b]10;rgb:d8d8/dede/e9e9\\x1b\\\\",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": false
+       },
+       {
+        "accepted": true,
+        "atOutput": 10753,
+        "bytes": "\\x1b]10;rgb:d8d8/dede/e9e9\\x1b\\\\",
+        "duringRebuild": false,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 10753,
+        "bytes": "\\x1b]11;rgb:1010/1414/1f1f\\x1b\\\\",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": false
+       },
+       {
+        "accepted": true,
+        "atOutput": 10753,
+        "bytes": "\\x1b]11;rgb:1010/1414/1f1f\\x1b\\\\",
+        "duringRebuild": false,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 15666,
+        "bytes": "\\x1b[?12;2$y",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": false
+       },
+       {
+        "accepted": true,
+        "atOutput": 15666,
+        "bytes": "\\x1b[?12;2$y",
+        "duringRebuild": false,
+        "view": "w2",
+        "wasOwner": true
+       }
+      ],
+      "views": [
+       "w1",
+       "w2"
+      ]
+     }
+    },
+    {
+     "case": "htop-fresh",
+     "extra": null,
+     "moves": [
+      {
+       "attached": {
+        "invokeMs": 6.100000001490116,
+        "liveFrom": 48245,
+        "rebuildBytes": 48245,
+        "rebuiltMs": 47.30000000447035,
+        "ringWrapped": false
+       },
+       "attachedToDrawnMs": 55,
+       "comparison": {
+        "bufferType": {
+         "moved": "alternate",
+         "reference": "alternate"
+        },
+        "cursor": {
+         "moved": [
+          81,
+          39
+         ],
+         "reference": [
+          81,
+          39
+         ]
+        },
+        "cursorEqual": true,
+        "differingRows": [],
+        "offset": 68179,
+        "rows": 40,
+        "rowsAttributesEqual": 40,
+        "rowsTextEqual": 40,
+        "screenIdentical": true,
+        "scrollbackEqual": true,
+        "scrollbackLines": {
+         "moved": 322,
+         "reference": 322
+        }
+       },
+       "from": "w2",
+       "sourceDetached": true,
+       "strategy": "replay",
+       "to": "w3"
+      },
+      {
+       "attached": {
+        "invokeMs": 2.200000002980232,
+        "liveFrom": 68179,
+        "rebuildBytes": 68179,
+        "rebuiltMs": 31.600000001490116,
+        "ringWrapped": false
+       },
+       "attachedToDrawnMs": 35.6,
+       "comparison": {
+        "bufferType": {
+         "moved": "alternate",
+         "reference": "alternate"
+        },
+        "cursor": {
+         "moved": [
+          81,
+          39
+         ],
+         "reference": [
+          81,
+          39
+         ]
+        },
+        "cursorEqual": true,
+        "differingRows": [],
+        "offset": 102727,
+        "rows": 40,
+        "rowsAttributesEqual": 40,
+        "rowsTextEqual": 40,
+        "screenIdentical": true,
+        "scrollbackEqual": true,
+        "scrollbackLines": {
+         "moved": 322,
+         "reference": 322
+        }
+       },
+       "from": "w3",
+       "sourceDetached": true,
+       "strategy": "replay-redraw",
+       "to": "w2"
+      },
+      {
+       "attached": {
+        "invokeMs": 2.700000002980232,
+        "liveFrom": 102727,
+        "rebuildBytes": 2334,
+        "rebuiltMs": 14.5,
+        "ringWrapped": false
+       },
+       "attachedToDrawnMs": 16.3,
+       "comparison": {
+        "bufferType": {
+         "moved": "alternate",
+         "reference": "alternate"
+        },
+        "cursor": {
+         "moved": [
+          81,
+          39
+         ],
+         "reference": [
+          81,
+          39
+         ]
+        },
+        "cursorEqual": true,
+        "differingRows": [],
+        "offset": 104103,
+        "rows": 40,
+        "rowsAttributesEqual": 40,
+        "rowsTextEqual": 40,
+        "screenIdentical": true,
+        "scrollbackEqual": false,
+        "scrollbackLines": {
+         "moved": 0,
+         "reference": 322
+        }
+       },
+       "from": "w2",
+       "sourceDetached": true,
+       "strategy": "snapshot",
+       "to": "w3"
+      },
+      {
+       "attached": {
+        "invokeMs": 4.9000000059604645,
+        "liveFrom": 104103,
+        "rebuildBytes": 106227,
+        "rebuiltMs": 28.200000002980232,
+        "ringWrapped": false
+       },
+       "attachedToDrawnMs": 31.4,
+       "comparison": {
+        "bufferType": {
+         "moved": "alternate",
+         "reference": "alternate"
+        },
+        "cursor": {
+         "moved": [
+          81,
+          39
+         ],
+         "reference": [
+          81,
+          39
+         ]
+        },
+        "cursorEqual": true,
+        "differingRows": [],
+        "offset": 121441,
+        "rows": 40,
+        "rowsAttributesEqual": 40,
+        "rowsTextEqual": 40,
+        "screenIdentical": true,
+        "scrollbackEqual": true,
+        "scrollbackLines": {
+         "moved": 322,
+         "reference": 322
+        }
+       },
+       "from": "w3",
+       "sourceDetached": true,
+       "strategy": "replay-snapshot",
+       "to": "w2"
+      }
+     ],
+     "sessionBefore": {
+      "alternateScreen": true,
+      "attaches": 10,
+      "detaches": 8,
+      "owner": "w2",
+      "ringBytes": 47058,
+      "ringWrapped": false,
+      "total": 47058,
+      "viewInputs": [
+       {
+        "accepted": true,
+        "atOutput": 314,
+        "bytes": "\\x1b[11;17R",
+        "duringRebuild": true,
+        "view": "w1",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 537,
+        "bytes": "\\x1b[14;17R",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 537,
+        "bytes": "\\x1b[11;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 537,
+        "bytes": "\\x1b[14;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5375,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": false,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5375,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": false
+       },
+       {
+        "accepted": true,
+        "atOutput": 5375,
+        "bytes": "\\x1b[11;17R",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5375,
+        "bytes": "\\x1b[14;17R",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5375,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5395,
+        "bytes": "\\x1b[11;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5395,
+        "bytes": "\\x1b[14;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5395,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5415,
+        "bytes": "\\x1b[11;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5415,
+        "bytes": "\\x1b[14;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5415,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5599,
+        "bytes": "\\x1b[O",
+        "duringRebuild": false,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5599,
+        "bytes": "\\x1b[O",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": false
+       },
+       {
+        "accepted": true,
+        "atOutput": 10546,
+        "bytes": "\\x1b[2;2R",
+        "duringRebuild": false,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 10546,
+        "bytes": "\\x1b[2;2R",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": false
+       },
+       {
+        "accepted": true,
+        "atOutput": 10546,
+        "bytes": "\\x1b[3;1R",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": false
+       },
+       {
+        "accepted": true,
+        "atOutput": 10546,
+        "bytes": "\\x1b[3;1R",
+        "duringRebuild": false,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 10546,
+        "bytes": "\\x1b[>0;276;0c",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": false
+       },
+       {
+        "accepted": true,
+        "atOutput": 10546,
+        "bytes": "\\x1b[>0;276;0c",
+        "duringRebuild": false,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 10653,
+        "bytes": "\\x1b]10;rgb:d8d8/dede/e9e9\\x1b\\\\",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": false
+       },
+       {
+        "accepted": true,
+        "atOutput": 10753,
+        "bytes": "\\x1b]10;rgb:d8d8/dede/e9e9\\x1b\\\\",
+        "duringRebuild": false,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 10753,
+        "bytes": "\\x1b]11;rgb:1010/1414/1f1f\\x1b\\\\",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": false
+       },
+       {
+        "accepted": true,
+        "atOutput": 10753,
+        "bytes": "\\x1b]11;rgb:1010/1414/1f1f\\x1b\\\\",
+        "duringRebuild": false,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 15666,
+        "bytes": "\\x1b[?12;2$y",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": false
+       },
+       {
+        "accepted": true,
+        "atOutput": 15666,
+        "bytes": "\\x1b[?12;2$y",
+        "duringRebuild": false,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 17403,
+        "bytes": "\\x1b[11;17R",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 17403,
+        "bytes": "\\x1b[14;17R",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 17403,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 17403,
+        "bytes": "\\x1b[O",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 17403,
+        "bytes": "\\x1b[2;2R",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 17403,
+        "bytes": "\\x1b[3;1R",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 17403,
+        "bytes": "\\x1b[>0;276;0c",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 17503,
+        "bytes": "\\x1b]10;rgb:d8d8/dede/e9e9\\x1b\\\\",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 17503,
+        "bytes": "\\x1b]11;rgb:1010/1414/1f1f\\x1b\\\\",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 17503,
+        "bytes": "\\x1b[?12;2$y",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 22294,
+        "bytes": "\\x1b[11;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 22294,
+        "bytes": "\\x1b[14;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 22294,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 22294,
+        "bytes": "\\x1b[O",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 22294,
+        "bytes": "\\x1b[2;2R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 22294,
+        "bytes": "\\x1b[3;1R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 22294,
+        "bytes": "\\x1b[>0;276;0c",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 22294,
+        "bytes": "\\x1b]10;rgb:d8d8/dede/e9e9\\x1b\\\\",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 22294,
+        "bytes": "\\x1b]11;rgb:1010/1414/1f1f\\x1b\\\\",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 22394,
+        "bytes": "\\x1b[?12;2$y",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 27323,
+        "bytes": "\\x1b[11;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 27323,
+        "bytes": "\\x1b[14;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 27323,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 27323,
+        "bytes": "\\x1b[O",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 27323,
+        "bytes": "\\x1b[2;2R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 27323,
+        "bytes": "\\x1b[3;1R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 27323,
+        "bytes": "\\x1b[>0;276;0c",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 27323,
+        "bytes": "\\x1b]10;rgb:d8d8/dede/e9e9\\x1b\\\\",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 27323,
+        "bytes": "\\x1b]11;rgb:1010/1414/1f1f\\x1b\\\\",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 27323,
+        "bytes": "\\x1b[?12;2$y",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 27891,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": false
+       },
+       {
+        "accepted": true,
+        "atOutput": 27891,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": false,
+        "view": "w2",
+        "wasOwner": true
+       }
+      ],
+      "views": [
+       "w1",
+       "w2"
+      ]
+     }
+    },
+    {
+     "case": "htop-wrapped",
+     "extra": {
+      "afterHtopQuit": {
+       "replay": {
+        "bufferType": {
+         "moved": "normal",
+         "reference": "normal"
+        },
+        "cursor": {
+         "moved": [
+          16,
+          0
+         ],
+         "reference": [
+          16,
+          39
+         ]
+        },
+        "cursorEqual": false,
+        "differingRows": [
+         {
+          "moved": "819132df94cf:~$ ",
+          "reference": "-rw-r--r--    1 root     root           524 Dec  2 17:35 group",
+          "row": 0
+         },
+         {
+          "moved": "    0[     0.0%]   3[|    9.1%]  6[     0.0%]  9[|    9.1%]  12[|    9.1%]  15[     0.0%]  18[|    9.1%] 21[     0.0%]",
+          "reference": "-rw-r--r--    1 root     root           510 Mar 25  2025 group-",
+          "row": 1
+         },
+         {
+          "moved": "    1[     0.0%]   4[||  20.0%]  7[     0.0%] 10[|   11.1%]  13[     0.0%]  16[|    9.1%]  19[     0.0%] 22[     0.0%]",
+          "reference": "-rw-r--r--    1 root     root            13 Dec  2 18:10 hostname",
+          "row": 2
+         },
+         {
+          "moved": "    2[     0.0%]   5[|    9.1%]  8[     0.0%] 11[     0.0%]  14[     0.0%]  17[     0.0%]  20[     0.0%] 23[     0.0%]",
+          "reference": "-rw-r--r--    1 root     root           172 Dec  2 18:10 hosts",
+          "row": 3
+         },
+         {
+          "moved": "  Mem[|||||||||||||||||||||||||||||||||||||||||8.31G/15.6G] Tasks: 5, 0 thr, 0 kthr; 1 running",
+          "reference": "-rw-r--r--    1 root     root           570 Mar 25  2025 inittab",
+          "row": 4
+         },
+         {
+          "moved": "  Swp[||||||||||||||                            952M/4.00G] Load average: 3.36 2.73 3.00 ",
+          "reference": "-rw-r--r--    1 root     root            51 Nov  5 09:17 issue",
+          "row": 5
+         },
+         {
+          "moved": "                                                            Uptime: 09:51:43",
+          "reference": "drwxr-xr-x    2 root     root          4096 Nov  5 09:19 logrotate.d",
+          "row": 6
+         },
+         {
+          "moved": "",
+          "reference": "drwxr-xr-x    2 root     root          4096 Nov  5 09:19 modprobe.d",
+          "row": 7
+         },
+         {
+          "moved": "  [Main] [I/O]",
+          "reference": "-rw-r--r--    1 root     root            15 Mar 25  2025 modules",
+          "row": 8
+         },
+         {
+          "moved": "RES   SHR S  CPU%▽MEM%   TIME+  Command",
+          "reference": "drwxr-xr-x    2 root     root          4096 Nov  5 09:19 modules-load.d",
+          "row": 9
+         },
+         {
+          "moved": "416  3456 S   0.0  0.0  0:00.04 sshd: /usr/sbin/sshd -D -e -o PasswordAuthentication=yes [listener] 0 of 10-100 startups",
+          "reference": "-rw-r--r--    1 root     root           284 Mar 25  2025 motd",
+          "row": 10
+         },
+         {
+          "moved": "992  4032 S   0.0  0.0  0:00.00 sshd-session: spike [priv]",
+          "reference": "lrwxrwxrwx    1 root     root            12 Dec  2 18:10 mtab -> /proc/mounts",
+          "row": 11
+         }
+        ],
+        "offset": 1164906,
+        "rows": 40,
+        "rowsAttributesEqual": 15,
+        "rowsTextEqual": 0,
+        "screenIdentical": false,
+        "scrollbackEqual": false,
+        "scrollbackLines": {
+         "moved": 0,
+         "reference": 322
+        }
+       },
+       "replay-snapshot": {
+        "bufferType": {
+         "moved": "normal",
+         "reference": "normal"
+        },
+        "cursor": {
+         "moved": [
+          16,
+          39
+         ],
+         "reference": [
+          16,
+          39
+         ]
+        },
+        "cursorEqual": true,
+        "differingRows": [
+         {
+          "moved": "",
+          "reference": "-rw-r--r--    1 root     root           524 Dec  2 17:35 group",
+          "row": 0
+         },
+         {
+          "moved": "    0[|    9.1%]   3[|   10.0%]  6[|    9.1%]  9[     0.0%]  12[     0.0%]  15[||| 27.3%]  18[     0.0%] 21[     0.0%]",
+          "reference": "-rw-r--r--    1 root     root           510 Mar 25  2025 group-",
+          "row": 1
+         },
+         {
+          "moved": "    1[     0.0%]   4[     0.0%]  7[     0.0%] 10[|    9.1%]  13[     0.0%]  16[     0.0%]  19[     0.0%] 22[||  20.0%]",
+          "reference": "-rw-r--r--    1 root     root            13 Dec  2 18:10 hostname",
+          "row": 2
+         },
+         {
+          "moved": "    2[     0.0%]   5[     0.0%]  8[|   11.1%] 11[     0.0%]  14[|    9.1%]  17[|    9.1%]  20[||  16.7%] 23[     0.0%]",
+          "reference": "-rw-r--r--    1 root     root           172 Dec  2 18:10 hosts",
+          "row": 3
+         },
+         {
+          "moved": "  Mem[|||||||||||||||||||||||||||||||||||||||||8.31G/15.6G] Tasks: 5, 0 thr, 0 kthr; 4 running",
+          "reference": "-rw-r--r--    1 root     root           570 Mar 25  2025 inittab",
+          "row": 4
+         },
+         {
+          "moved": "  Swp[||||||||||||||                            952M/4.00G] Load average: 3.36 2.73 3.00 ",
+          "reference": "-rw-r--r--    1 root     root            51 Nov  5 09:17 issue",
+          "row": 5
+         },
+         {
+          "moved": "                                                            Uptime: 09:51:42",
+          "reference": "drwxr-xr-x    2 root     root          4096 Nov  5 09:19 logrotate.d",
+          "row": 6
+         },
+         {
+          "moved": "",
+          "reference": "drwxr-xr-x    2 root     root          4096 Nov  5 09:19 modprobe.d",
+          "row": 7
+         },
+         {
+          "moved": "  [Main] [I/O]",
+          "reference": "-rw-r--r--    1 root     root            15 Mar 25  2025 modules",
+          "row": 8
+         },
+         {
+          "moved": "RES   SHR S  CPU%▽MEM%   TIME+  Command",
+          "reference": "drwxr-xr-x    2 root     root          4096 Nov  5 09:19 modules-load.d",
+          "row": 9
+         },
+         {
+          "moved": "416  3456 S   0.0  0.0  0:00.04 sshd: /usr/sbin/sshd -D -e -o PasswordAuthentication=yes [listener] 0 of 10-100 startups",
+          "reference": "-rw-r--r--    1 root     root           284 Mar 25  2025 motd",
+          "row": 10
+         },
+         {
+          "moved": "992  4032 S   0.0  0.0  0:00.00 sshd-session: spike [priv]",
+          "reference": "lrwxrwxrwx    1 root     root            12 Dec  2 18:10 mtab -> /proc/mounts",
+          "row": 11
+         }
+        ],
+        "offset": 1164906,
+        "rows": 40,
+        "rowsAttributesEqual": 14,
+        "rowsTextEqual": 0,
+        "screenIdentical": false,
+        "scrollbackEqual": false,
+        "scrollbackLines": {
+         "moved": 0,
+         "reference": 322
+        }
+       }
+      },
+      "bytesSinceHtopStarted": 1116382
+     },
+     "moves": [
+      {
+       "attached": {
+        "invokeMs": 3.299999997019768,
+        "liveFrom": 1144273,
+        "rebuildBytes": 1048576,
+        "rebuiltMs": 52.69999999552965,
+        "ringWrapped": true
+       },
+       "attachedToDrawnMs": 60.1,
+       "comparison": {
+        "bufferType": {
+         "moved": "normal",
+         "reference": "alternate"
+        },
+        "cursor": {
+         "moved": [
+          81,
+          39
+         ],
+         "reference": [
+          81,
+          39
+         ]
+        },
+        "cursorEqual": true,
+        "differingRows": [],
+        "offset": 1146532,
+        "rows": 40,
+        "rowsAttributesEqual": 40,
+        "rowsTextEqual": 40,
+        "screenIdentical": false,
+        "scrollbackEqual": false,
+        "scrollbackLines": {
+         "moved": 0,
+         "reference": 322
+        }
+       },
+       "from": "w2",
+       "sourceDetached": true,
+       "strategy": "replay",
+       "to": "w3"
+      },
+      {
+       "attached": {
+        "invokeMs": 5.800000004470348,
+        "liveFrom": 1146532,
+        "rebuildBytes": 1048576,
+        "rebuiltMs": 46.5,
+        "ringWrapped": true
+       },
+       "attachedToDrawnMs": 48.2,
+       "comparison": {
+        "bufferType": {
+         "moved": "normal",
+         "reference": "alternate"
+        },
+        "cursor": {
+         "moved": [
+          81,
+          39
+         ],
+         "reference": [
+          81,
+          39
+         ]
+        },
+        "cursorEqual": true,
+        "differingRows": [],
+        "offset": 1158649,
+        "rows": 40,
+        "rowsAttributesEqual": 40,
+        "rowsTextEqual": 40,
+        "screenIdentical": false,
+        "scrollbackEqual": false,
+        "scrollbackLines": {
+         "moved": 0,
+         "reference": 322
+        }
+       },
+       "from": "w3",
+       "sourceDetached": true,
+       "strategy": "replay-redraw",
+       "to": "w2"
+      },
+      {
+       "attached": {
+        "invokeMs": 6.699999995529652,
+        "liveFrom": 1158649,
+        "rebuildBytes": 2204,
+        "rebuiltMs": 16.299999997019768,
+        "ringWrapped": true
+       },
+       "attachedToDrawnMs": 19.1,
+       "comparison": {
+        "bufferType": {
+         "moved": "alternate",
+         "reference": "alternate"
+        },
+        "cursor": {
+         "moved": [
+          81,
+          39
+         ],
+         "reference": [
+          81,
+          39
+         ]
+        },
+        "cursorEqual": true,
+        "differingRows": [],
+        "offset": 1160890,
+        "rows": 40,
+        "rowsAttributesEqual": 40,
+        "rowsTextEqual": 40,
+        "screenIdentical": true,
+        "scrollbackEqual": false,
+        "scrollbackLines": {
+         "moved": 0,
+         "reference": 322
+        }
+       },
+       "from": "w2",
+       "sourceDetached": true,
+       "strategy": "snapshot",
+       "to": "w3"
+      },
+      {
+       "attached": {
+        "invokeMs": 3.899999998509884,
+        "liveFrom": 1160890,
+        "rebuildBytes": 1050794,
+        "rebuiltMs": 41.89999999850989,
+        "ringWrapped": true
+       },
+       "attachedToDrawnMs": 47.6,
+       "comparison": {
+        "bufferType": {
+         "moved": "alternate",
+         "reference": "alternate"
+        },
+        "cursor": {
+         "moved": [
+          81,
+          39
+         ],
+         "reference": [
+          81,
+          39
+         ]
+        },
+        "cursorEqual": true,
+        "differingRows": [],
+        "offset": 1163123,
+        "rows": 40,
+        "rowsAttributesEqual": 40,
+        "rowsTextEqual": 40,
+        "screenIdentical": true,
+        "scrollbackEqual": false,
+        "scrollbackLines": {
+         "moved": 0,
+         "reference": 322
+        }
+       },
+       "from": "w3",
+       "sourceDetached": true,
+       "strategy": "replay-snapshot",
+       "to": "w2"
+      }
+     ],
+     "sessionBefore": {
+      "alternateScreen": true,
+      "attaches": 14,
+      "detaches": 12,
+      "owner": "w2",
+      "ringBytes": 1048576,
+      "ringWrapped": true,
+      "total": 1144273,
+      "viewInputs": [
+       {
+        "accepted": true,
+        "atOutput": 314,
+        "bytes": "\\x1b[11;17R",
+        "duringRebuild": true,
+        "view": "w1",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 537,
+        "bytes": "\\x1b[14;17R",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 537,
+        "bytes": "\\x1b[11;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 537,
+        "bytes": "\\x1b[14;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5375,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": false,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5375,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": false
+       },
+       {
+        "accepted": true,
+        "atOutput": 5375,
+        "bytes": "\\x1b[11;17R",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5375,
+        "bytes": "\\x1b[14;17R",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5375,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5395,
+        "bytes": "\\x1b[11;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5395,
+        "bytes": "\\x1b[14;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5395,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5415,
+        "bytes": "\\x1b[11;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5415,
+        "bytes": "\\x1b[14;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5415,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5599,
+        "bytes": "\\x1b[O",
+        "duringRebuild": false,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 5599,
+        "bytes": "\\x1b[O",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": false
+       },
+       {
+        "accepted": true,
+        "atOutput": 10546,
+        "bytes": "\\x1b[2;2R",
+        "duringRebuild": false,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 10546,
+        "bytes": "\\x1b[2;2R",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": false
+       },
+       {
+        "accepted": true,
+        "atOutput": 10546,
+        "bytes": "\\x1b[3;1R",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": false
+       },
+       {
+        "accepted": true,
+        "atOutput": 10546,
+        "bytes": "\\x1b[3;1R",
+        "duringRebuild": false,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 10546,
+        "bytes": "\\x1b[>0;276;0c",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": false
+       },
+       {
+        "accepted": true,
+        "atOutput": 10546,
+        "bytes": "\\x1b[>0;276;0c",
+        "duringRebuild": false,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 10653,
+        "bytes": "\\x1b]10;rgb:d8d8/dede/e9e9\\x1b\\\\",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": false
+       },
+       {
+        "accepted": true,
+        "atOutput": 10753,
+        "bytes": "\\x1b]10;rgb:d8d8/dede/e9e9\\x1b\\\\",
+        "duringRebuild": false,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 10753,
+        "bytes": "\\x1b]11;rgb:1010/1414/1f1f\\x1b\\\\",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": false
+       },
+       {
+        "accepted": true,
+        "atOutput": 10753,
+        "bytes": "\\x1b]11;rgb:1010/1414/1f1f\\x1b\\\\",
+        "duringRebuild": false,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 15666,
+        "bytes": "\\x1b[?12;2$y",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": false
+       },
+       {
+        "accepted": true,
+        "atOutput": 15666,
+        "bytes": "\\x1b[?12;2$y",
+        "duringRebuild": false,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 17403,
+        "bytes": "\\x1b[11;17R",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 17403,
+        "bytes": "\\x1b[14;17R",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 17403,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 17403,
+        "bytes": "\\x1b[O",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 17403,
+        "bytes": "\\x1b[2;2R",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 17403,
+        "bytes": "\\x1b[3;1R",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 17403,
+        "bytes": "\\x1b[>0;276;0c",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 17503,
+        "bytes": "\\x1b]10;rgb:d8d8/dede/e9e9\\x1b\\\\",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 17503,
+        "bytes": "\\x1b]11;rgb:1010/1414/1f1f\\x1b\\\\",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 17503,
+        "bytes": "\\x1b[?12;2$y",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 22294,
+        "bytes": "\\x1b[11;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 22294,
+        "bytes": "\\x1b[14;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 22294,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 22294,
+        "bytes": "\\x1b[O",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 22294,
+        "bytes": "\\x1b[2;2R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 22294,
+        "bytes": "\\x1b[3;1R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 22294,
+        "bytes": "\\x1b[>0;276;0c",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 22294,
+        "bytes": "\\x1b]10;rgb:d8d8/dede/e9e9\\x1b\\\\",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 22294,
+        "bytes": "\\x1b]11;rgb:1010/1414/1f1f\\x1b\\\\",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 22394,
+        "bytes": "\\x1b[?12;2$y",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 27323,
+        "bytes": "\\x1b[11;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 27323,
+        "bytes": "\\x1b[14;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 27323,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 27323,
+        "bytes": "\\x1b[O",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 27323,
+        "bytes": "\\x1b[2;2R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 27323,
+        "bytes": "\\x1b[3;1R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 27323,
+        "bytes": "\\x1b[>0;276;0c",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 27323,
+        "bytes": "\\x1b]10;rgb:d8d8/dede/e9e9\\x1b\\\\",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 27323,
+        "bytes": "\\x1b]11;rgb:1010/1414/1f1f\\x1b\\\\",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 27323,
+        "bytes": "\\x1b[?12;2$y",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 27891,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": false,
+        "view": "w1",
+        "wasOwner": false
+       },
+       {
+        "accepted": true,
+        "atOutput": 27891,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": false,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 48245,
+        "bytes": "\\x1b[11;17R",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 48245,
+        "bytes": "\\x1b[14;17R",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 49958,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 49958,
+        "bytes": "\\x1b[O",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 50370,
+        "bytes": "\\x1b[2;2R",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 50370,
+        "bytes": "\\x1b[3;1R",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 50370,
+        "bytes": "\\x1b[>0;276;0c",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 50624,
+        "bytes": "\\x1b]10;rgb:d8d8/dede/e9e9\\x1b\\\\",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 50782,
+        "bytes": "\\x1b]11;rgb:1010/1414/1f1f\\x1b\\\\",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 50782,
+        "bytes": "\\x1b[?12;2$y",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 51194,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": true,
+        "view": "w3",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 71536,
+        "bytes": "\\x1b[11;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 71536,
+        "bytes": "\\x1b[14;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 73297,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 73297,
+        "bytes": "\\x1b[O",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 73551,
+        "bytes": "\\x1b[2;2R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 73709,
+        "bytes": "\\x1b[3;1R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 73709,
+        "bytes": "\\x1b[>0;276;0c",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 73709,
+        "bytes": "\\x1b]10;rgb:d8d8/dede/e9e9\\x1b\\\\",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 73962,
+        "bytes": "\\x1b]11;rgb:1010/1414/1f1f\\x1b\\\\",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 74533,
+        "bytes": "\\x1b[?12;2$y",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 74945,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 104103,
+        "bytes": "\\x1b[11;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 104103,
+        "bytes": "\\x1b[14;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 105181,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 105339,
+        "bytes": "\\x1b[O",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 105339,
+        "bytes": "\\x1b[2;2R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 105673,
+        "bytes": "\\x1b[3;1R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 105673,
+        "bytes": "\\x1b[>0;276;0c",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 106007,
+        "bytes": "\\x1b]10;rgb:d8d8/dede/e9e9\\x1b\\\\",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 106183,
+        "bytes": "\\x1b]11;rgb:1010/1414/1f1f\\x1b\\\\",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 106183,
+        "bytes": "\\x1b[?12;2$y",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       },
+       {
+        "accepted": true,
+        "atOutput": 106341,
+        "bytes": "\\x1b[40;17R",
+        "duringRebuild": true,
+        "view": "w2",
+        "wasOwner": true
+       }
+      ],
+      "views": [
+       "w1",
+       "w2"
+      ]
+     }
+    }
+   ],
+   "connect": {
+    "connectMs": 81.8,
+    "localAddr": "127.0.0.1:56469",
+    "ringBytes": 1048576,
+    "viewAnswers": "All"
+   },
+   "connects": 1,
+   "firstWindowUsableSinceMainMs": 847.6,
+   "host": {
+    "arch": "x86_64",
+    "debugBuild": false,
+    "env": {
+     "DISPLAY": null,
+     "GDK_BACKEND": null,
+     "GITHUB_ACTIONS": null,
+     "LIBGL_ALWAYS_SOFTWARE": null,
+     "WAYLAND_DISPLAY": null,
+     "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+     "WSL_DISTRO_NAME": null,
+     "XDG_SESSION_TYPE": null
+    },
+    "kernel": "26300",
+    "os": "windows",
+    "osVersion": "Windows 11 Pro",
+    "tauri": "2.13.0",
+    "webview": "158.0.4370.45"
+   },
+   "memory": {
+    "oneWindowWithSession": {
+     "exclusiveMb": 197.9,
+     "privateMb": 88.3,
+     "privateSpreadMb": 4.3,
+     "processCount": 7,
+     "processes": [
+      {
+       "exclusiveMb": 32.8,
+       "name": "msedgewebview2.exe",
+       "pid": 38656,
+       "privateMb": 24.6,
+       "rssMb": 111.2
+      },
+      {
+       "exclusiveMb": 37.1,
+       "name": "msedgewebview2.exe",
+       "pid": 44952,
+       "privateMb": 24.3,
+       "rssMb": 79
+      },
+      {
+       "exclusiveMb": 98.1,
+       "name": "msedgewebview2.exe",
+       "pid": 42460,
+       "privateMb": 23.8,
+       "rssMb": 75.2
+      },
+      {
+       "exclusiveMb": 11.4,
+       "name": "msedgewebview2.exe",
+       "pid": 44184,
+       "privateMb": 6.4,
+       "rssMb": 35.7
+      },
+      {
+       "exclusiveMb": 8.4,
+       "name": "spike-windows.exe",
+       "pid": 9664,
+       "privateMb": 4.9,
+       "rssMb": 28.6
+      },
+      {
+       "exclusiveMb": 7.4,
+       "name": "msedgewebview2.exe",
+       "pid": 20056,
+       "privateMb": 2.8,
+       "rssMb": 19.6
+      },
+      {
+       "exclusiveMb": 2.6,
+       "name": "msedgewebview2.exe",
+       "pid": 17956,
+       "privateMb": 1.6,
+       "rssMb": 10.2
+      }
+     ],
+     "rssMb": 359.3
+    },
+    "threeWindowsWithSession": {
+     "exclusiveMb": 312.2,
+     "privateMb": 145,
+     "privateSpreadMb": 0,
+     "processCount": 9,
+     "processes": [
+      {
+       "exclusiveMb": 37.6,
+       "name": "msedgewebview2.exe",
+       "pid": 38656,
+       "privateMb": 29.2,
+       "rssMb": 122.1
+      },
+      {
+       "exclusiveMb": 138.3,
+       "name": "msedgewebview2.exe",
+       "pid": 42460,
+       "privateMb": 27.6,
+       "rssMb": 81.5
+      },
+      {
+       "exclusiveMb": 35.3,
+       "name": "msedgewebview2.exe",
+       "pid": 48116,
+       "privateMb": 25.1,
+       "rssMb": 79.4
+      },
+      {
+       "exclusiveMb": 37.1,
+       "name": "msedgewebview2.exe",
+       "pid": 44952,
+       "privateMb": 24.3,
+       "rssMb": 79
+      },
+      {
+       "exclusiveMb": 33.4,
+       "name": "msedgewebview2.exe",
+       "pid": 35076,
+       "privateMb": 22.6,
+       "rssMb": 77
+      },
+      {
+       "exclusiveMb": 11.6,
+       "name": "msedgewebview2.exe",
+       "pid": 44184,
+       "privateMb": 6.5,
+       "rssMb": 35.9
+      },
+      {
+       "exclusiveMb": 8.6,
+       "name": "spike-windows.exe",
+       "pid": 9664,
+       "privateMb": 5.3,
+       "rssMb": 29.1
+      },
+      {
+       "exclusiveMb": 7.5,
+       "name": "msedgewebview2.exe",
+       "pid": 20056,
+       "privateMb": 2.8,
+       "rssMb": 19.7
+      },
+      {
+       "exclusiveMb": 2.6,
+       "name": "msedgewebview2.exe",
+       "pid": 17956,
+       "privateMb": 1.6,
+       "rssMb": 10.2
+      }
+     ],
+     "rssMb": 533.8
+    }
+   },
+   "noReconnect": {
+    "after": {
+     "clientConnectsSoFar": 1,
+     "connection": "172.17.0.1 46190 172.17.0.3 22",
+     "line": "pid=11 conn=172.17.0.1 46190 172.17.0.3 22 sessions=1",
+     "shellPid": "11",
+     "sshSessionsOfUser": "1"
+    },
+    "afterShownInLastView": true,
+    "before": {
+     "clientConnectsSoFar": 1,
+     "connection": "172.17.0.1 46190 172.17.0.3 22",
+     "line": "pid=11 conn=172.17.0.1 46190 172.17.0.3 22 sessions=1",
+     "shellPid": "11",
+     "sshSessionsOfUser": "1"
+    },
+    "clientConnects": 1,
+    "firstWindowDetached": true,
+    "lastView": "w2",
+    "sameShellAndConnection": true,
+    "session": {
+     "alternateScreen": false,
+     "attaches": 19,
+     "detaches": 18,
+     "owner": "w2",
+     "ringBytes": 1048576,
+     "ringWrapped": true,
+     "total": 1165127,
+     "viewInputs": [
+      {
+       "accepted": true,
+       "atOutput": 314,
+       "bytes": "\\x1b[11;17R",
+       "duringRebuild": true,
+       "view": "w1",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 537,
+       "bytes": "\\x1b[14;17R",
+       "duringRebuild": false,
+       "view": "w1",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 537,
+       "bytes": "\\x1b[11;17R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 537,
+       "bytes": "\\x1b[14;17R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 5375,
+       "bytes": "\\x1b[40;17R",
+       "duringRebuild": false,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 5375,
+       "bytes": "\\x1b[40;17R",
+       "duringRebuild": false,
+       "view": "w1",
+       "wasOwner": false
+      },
+      {
+       "accepted": true,
+       "atOutput": 5375,
+       "bytes": "\\x1b[11;17R",
+       "duringRebuild": true,
+       "view": "w3",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 5375,
+       "bytes": "\\x1b[14;17R",
+       "duringRebuild": true,
+       "view": "w3",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 5375,
+       "bytes": "\\x1b[40;17R",
+       "duringRebuild": true,
+       "view": "w3",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 5395,
+       "bytes": "\\x1b[11;17R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 5395,
+       "bytes": "\\x1b[14;17R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 5395,
+       "bytes": "\\x1b[40;17R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 5415,
+       "bytes": "\\x1b[11;17R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 5415,
+       "bytes": "\\x1b[14;17R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 5415,
+       "bytes": "\\x1b[40;17R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 5599,
+       "bytes": "\\x1b[O",
+       "duringRebuild": false,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 5599,
+       "bytes": "\\x1b[O",
+       "duringRebuild": false,
+       "view": "w1",
+       "wasOwner": false
+      },
+      {
+       "accepted": true,
+       "atOutput": 10546,
+       "bytes": "\\x1b[2;2R",
+       "duringRebuild": false,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 10546,
+       "bytes": "\\x1b[2;2R",
+       "duringRebuild": false,
+       "view": "w1",
+       "wasOwner": false
+      },
+      {
+       "accepted": true,
+       "atOutput": 10546,
+       "bytes": "\\x1b[3;1R",
+       "duringRebuild": false,
+       "view": "w1",
+       "wasOwner": false
+      },
+      {
+       "accepted": true,
+       "atOutput": 10546,
+       "bytes": "\\x1b[3;1R",
+       "duringRebuild": false,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 10546,
+       "bytes": "\\x1b[>0;276;0c",
+       "duringRebuild": false,
+       "view": "w1",
+       "wasOwner": false
+      },
+      {
+       "accepted": true,
+       "atOutput": 10546,
+       "bytes": "\\x1b[>0;276;0c",
+       "duringRebuild": false,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 10653,
+       "bytes": "\\x1b]10;rgb:d8d8/dede/e9e9\\x1b\\\\",
+       "duringRebuild": false,
+       "view": "w1",
+       "wasOwner": false
+      },
+      {
+       "accepted": true,
+       "atOutput": 10753,
+       "bytes": "\\x1b]10;rgb:d8d8/dede/e9e9\\x1b\\\\",
+       "duringRebuild": false,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 10753,
+       "bytes": "\\x1b]11;rgb:1010/1414/1f1f\\x1b\\\\",
+       "duringRebuild": false,
+       "view": "w1",
+       "wasOwner": false
+      },
+      {
+       "accepted": true,
+       "atOutput": 10753,
+       "bytes": "\\x1b]11;rgb:1010/1414/1f1f\\x1b\\\\",
+       "duringRebuild": false,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 15666,
+       "bytes": "\\x1b[?12;2$y",
+       "duringRebuild": false,
+       "view": "w1",
+       "wasOwner": false
+      },
+      {
+       "accepted": true,
+       "atOutput": 15666,
+       "bytes": "\\x1b[?12;2$y",
+       "duringRebuild": false,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 17403,
+       "bytes": "\\x1b[11;17R",
+       "duringRebuild": true,
+       "view": "w3",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 17403,
+       "bytes": "\\x1b[14;17R",
+       "duringRebuild": true,
+       "view": "w3",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 17403,
+       "bytes": "\\x1b[40;17R",
+       "duringRebuild": true,
+       "view": "w3",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 17403,
+       "bytes": "\\x1b[O",
+       "duringRebuild": true,
+       "view": "w3",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 17403,
+       "bytes": "\\x1b[2;2R",
+       "duringRebuild": true,
+       "view": "w3",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 17403,
+       "bytes": "\\x1b[3;1R",
+       "duringRebuild": true,
+       "view": "w3",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 17403,
+       "bytes": "\\x1b[>0;276;0c",
+       "duringRebuild": true,
+       "view": "w3",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 17503,
+       "bytes": "\\x1b]10;rgb:d8d8/dede/e9e9\\x1b\\\\",
+       "duringRebuild": true,
+       "view": "w3",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 17503,
+       "bytes": "\\x1b]11;rgb:1010/1414/1f1f\\x1b\\\\",
+       "duringRebuild": true,
+       "view": "w3",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 17503,
+       "bytes": "\\x1b[?12;2$y",
+       "duringRebuild": true,
+       "view": "w3",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 22294,
+       "bytes": "\\x1b[11;17R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 22294,
+       "bytes": "\\x1b[14;17R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 22294,
+       "bytes": "\\x1b[40;17R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 22294,
+       "bytes": "\\x1b[O",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 22294,
+       "bytes": "\\x1b[2;2R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 22294,
+       "bytes": "\\x1b[3;1R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 22294,
+       "bytes": "\\x1b[>0;276;0c",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 22294,
+       "bytes": "\\x1b]10;rgb:d8d8/dede/e9e9\\x1b\\\\",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 22294,
+       "bytes": "\\x1b]11;rgb:1010/1414/1f1f\\x1b\\\\",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 22394,
+       "bytes": "\\x1b[?12;2$y",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 27323,
+       "bytes": "\\x1b[11;17R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 27323,
+       "bytes": "\\x1b[14;17R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 27323,
+       "bytes": "\\x1b[40;17R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 27323,
+       "bytes": "\\x1b[O",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 27323,
+       "bytes": "\\x1b[2;2R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 27323,
+       "bytes": "\\x1b[3;1R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 27323,
+       "bytes": "\\x1b[>0;276;0c",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 27323,
+       "bytes": "\\x1b]10;rgb:d8d8/dede/e9e9\\x1b\\\\",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 27323,
+       "bytes": "\\x1b]11;rgb:1010/1414/1f1f\\x1b\\\\",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 27323,
+       "bytes": "\\x1b[?12;2$y",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 27891,
+       "bytes": "\\x1b[40;17R",
+       "duringRebuild": false,
+       "view": "w1",
+       "wasOwner": false
+      },
+      {
+       "accepted": true,
+       "atOutput": 27891,
+       "bytes": "\\x1b[40;17R",
+       "duringRebuild": false,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 48245,
+       "bytes": "\\x1b[11;17R",
+       "duringRebuild": true,
+       "view": "w3",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 48245,
+       "bytes": "\\x1b[14;17R",
+       "duringRebuild": true,
+       "view": "w3",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 49958,
+       "bytes": "\\x1b[40;17R",
+       "duringRebuild": true,
+       "view": "w3",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 49958,
+       "bytes": "\\x1b[O",
+       "duringRebuild": true,
+       "view": "w3",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 50370,
+       "bytes": "\\x1b[2;2R",
+       "duringRebuild": true,
+       "view": "w3",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 50370,
+       "bytes": "\\x1b[3;1R",
+       "duringRebuild": true,
+       "view": "w3",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 50370,
+       "bytes": "\\x1b[>0;276;0c",
+       "duringRebuild": true,
+       "view": "w3",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 50624,
+       "bytes": "\\x1b]10;rgb:d8d8/dede/e9e9\\x1b\\\\",
+       "duringRebuild": true,
+       "view": "w3",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 50782,
+       "bytes": "\\x1b]11;rgb:1010/1414/1f1f\\x1b\\\\",
+       "duringRebuild": true,
+       "view": "w3",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 50782,
+       "bytes": "\\x1b[?12;2$y",
+       "duringRebuild": true,
+       "view": "w3",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 51194,
+       "bytes": "\\x1b[40;17R",
+       "duringRebuild": true,
+       "view": "w3",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 71536,
+       "bytes": "\\x1b[11;17R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 71536,
+       "bytes": "\\x1b[14;17R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 73297,
+       "bytes": "\\x1b[40;17R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 73297,
+       "bytes": "\\x1b[O",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 73551,
+       "bytes": "\\x1b[2;2R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 73709,
+       "bytes": "\\x1b[3;1R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 73709,
+       "bytes": "\\x1b[>0;276;0c",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 73709,
+       "bytes": "\\x1b]10;rgb:d8d8/dede/e9e9\\x1b\\\\",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 73962,
+       "bytes": "\\x1b]11;rgb:1010/1414/1f1f\\x1b\\\\",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 74533,
+       "bytes": "\\x1b[?12;2$y",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 74945,
+       "bytes": "\\x1b[40;17R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 104103,
+       "bytes": "\\x1b[11;17R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 104103,
+       "bytes": "\\x1b[14;17R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 105181,
+       "bytes": "\\x1b[40;17R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 105339,
+       "bytes": "\\x1b[O",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 105339,
+       "bytes": "\\x1b[2;2R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 105673,
+       "bytes": "\\x1b[3;1R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 105673,
+       "bytes": "\\x1b[>0;276;0c",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 106007,
+       "bytes": "\\x1b]10;rgb:d8d8/dede/e9e9\\x1b\\\\",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 106183,
+       "bytes": "\\x1b]11;rgb:1010/1414/1f1f\\x1b\\\\",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 106183,
+       "bytes": "\\x1b[?12;2$y",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 106341,
+       "bytes": "\\x1b[40;17R",
+       "duringRebuild": true,
+       "view": "w2",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 1164906,
+       "bytes": "\\x1b[1;17R",
+       "duringRebuild": false,
+       "view": "w3",
+       "wasOwner": true
+      },
+      {
+       "accepted": true,
+       "atOutput": 1164906,
+       "bytes": "\\x1b[40;17R",
+       "duringRebuild": false,
+       "view": "w2",
+       "wasOwner": false
+      },
+      {
+       "accepted": true,
+       "atOutput": 1164906,
+       "bytes": "\\x1b[40;17R",
+       "duringRebuild": false,
+       "view": "w1",
+       "wasOwner": false
+      },
+      {
+       "accepted": true,
+       "atOutput": 1165127,
+       "bytes": "\\x1b[40;17R",
+       "duringRebuild": false,
+       "view": "w2",
+       "wasOwner": true
+      }
+     ],
+     "views": [
+      "w2"
+     ]
+    }
+   },
+   "scenario": "move",
+   "windowsOpened": [
+    {
+     "builtMs": 130,
+     "label": "w2",
+     "page": {
+      "pageMs": 94.10000000149012,
+      "renderer": "webgl",
+      "webglError": null
+     },
+     "usableMs": 218.2
+    },
+    {
+     "builtMs": 134.9,
+     "label": "w3",
+     "page": {
+      "pageMs": 109.10000000149012,
+      "renderer": "webgl",
+      "webglError": null
+     },
+     "usableMs": 236.7
+    }
+   ]
+  }
+ ]
+}

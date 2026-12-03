@@ -1,0 +1,139 @@
+# Transport
+
+`crates/spelaion-transport`: a route in, an authenticated SSH connection to its last hop out,
+or a byte stream to a target (ADR-003, ADR-006, ADR-007). It knows nothing of the
+configuration, the core or Tauri, so another product can use it.
+
+## State
+The types of `src/lib.rs` and `Secret`, and SpelaionDB's code under them (SSH-107, from its
+`crates/spelaion-ssh` at a named commit; the crate's `README.md` says what came, what was left
+out and what changed): `Route::connect` opens a chain of hops (or a proxy alone) with every
+authentication method and the host-key checks, and `Route::stream` gives a byte stream to a
+target behind it. On it (SSH-14, `src/connection.rs`), the contract's `connect` and
+`Connection`: `open_session` gives a `SessionChannel` (a PTY, a shell, a command or a
+subsystem, its output as `ChannelEvent`s, or the channel as a `ByteStream` for SFTP), and
+`open_direct_tcpip` a `ByteStream`; and `open_stream` (SSH-25, `src/stream.rs`), Telnet's:
+from the last hop, through the proxy alone, or a plain TCP connection, knocked first when the
+route says so, the opened `Route` kept by the stream (`ByteStream::keeping`). `known_hosts`
+is our own parser (SSH-117): the cases phase 0 found, `@revoked` in every file, and host
+certificates from a trusted `@cert-authority`. Then SSH-15 and SSH-16 (authentication),
+SSH-28 (hops), SSH-29 (proxies), SSH-30 (a hop as a command) and SSH-31
+(keyboard-interactive, certificates) review and finish what came.
+
+Port knocking (SSH-121, `src/knock.rs`): `RouteSpec::knock`, knocked by
+`Route::connect_observed` at the first hop before connecting (`knock_first_hop` in `route.rs`),
+refused with a proxy or a first hop that is a command; `knock(host, sequence)` for a caller
+that connects on its own (Telnet's `open_stream`, with no hops). Ours alone, not SpelaionDB's.
+
+**Two copies.** Until SpelaionDB depends on this crate (ADR-003), a fix to its code here is a
+fix to take to SpelaionDB's `crates/spelaion-ssh`, and the other way round: the README's table
+maps their files to ours.
+
+## Contract
+`docs/contracts.md`, "Transport → core": `connect` and `open_stream`, and a `Connection` that
+opens session channels and `direct-tcpip` channels. The types are SpelaionDB's with three
+renames, so what SSH-107 brings fits them; its README must name the commit it came from and
+what was changed.
+
+## Rules
+- `russh` on the `ring` backend: `aws-lc-rs`, its default, needs CMake and NASM on Windows.
+- Only `direct-tcpip` is asked of a hop that is not the last, never a shell.
+- Every hop's key is checked, not only the server's. A changed key is
+  `TransportError::HostKeyChanged` with the file and line of the old one; there is no path
+  that accepts it. Known hosts: the team folders' reviewed files first (a key any of them
+  pins differently blocks), then the user's and the app's own.
+- A key marked `@revoked` for the host in **any** of those files is
+  `TransportError::HostKeyRevoked` (file and line), whatever the others trust: every file is
+  read before any decides. A host certificate is trusted when an authority a file trusts for
+  the host (`@cert-authority`) signed it and it is valid for the host now; one from another
+  authority counts as the plain key in it. Certificates are asked for only when some file
+  trusts an authority for the host. Only the app's own file is written, by our code.
+- Everything that needs a person goes through `Interaction`. `NonInteractive` answers no.
+- A password asked for (`ask_password`) may be remembered: only when `password_kept(hop)`
+  says the interaction keeps that hop's, the person asked, and the server **accepted** it
+  (`remember_password`, SSH-34). A wrong one is never handed back to be kept.
+- A key's passphrase is asked at most three times per key file (after a remembered one that
+  no longer works, if any); a key is encrypted when `russh` says so, or when its header does
+  (PuTTY's `Encryption`, PKCS#8's `BEGIN ENCRYPTED PRIVATE KEY`). A PEM cipher `russh` cannot
+  read is an error that says how to rewrite the key, never a question. A rejected
+  authentication names each key file it tried.
+- With an agent and an `identity_file`, only that key is offered: offering them all hits a
+  server's `MaxAuthTries`. If that key's public key cannot be read (no `.pub`, and a key file
+  that does not hold it unencrypted), no agent key is offered, never all of them. Agents: on
+  Unix `$SSH_AUTH_SOCK`; on Windows the OpenSSH agent's pipe, then Pageant.
+- A `ConnectionState` only moves forward. Nothing is reopened or re-run.
+- A `SessionChannel` closes on the server however it ends: `close`, or dropped (its close is
+  sent from a task). A `Connection` is a handle: the route closes on `close`, or when every
+  handle **and every channel or stream opened on it** is dropped; a channel keeps its
+  connection alive. A session channel the server refuses is `SessionRefused`, never a failure
+  of the connection, and says how many were open (`Connection::sessions_open()`). The
+  transport never opens a second connection: the core asks first through
+  `Interaction::confirm_another_connection`, whose default (and `NonInteractive`) is no, and
+  every wrapper of an `Interaction` forwards it (ADR-021).
+- The `legacy_algorithms` switch (ADR-019) offers the route's **last hop alone** the legacy
+  key exchanges and ciphers (`route.rs`, `LEGACY_KEX`, `LEGACY_CIPHERS`), after every modern
+  one; a jump server never gets them. All seven work on `ring` (SSH-130, ADR-019's evidence;
+  `3des-cbc` needs russh's `des` feature). A handshake with nothing in common names both
+  sides' lists and, when the server offers what the switch adds, says so.
+  `Connection::algorithms()` is what the last key exchange agreed (a rekey updates it).
+- A hop's command never runs through a shell (SSH-30): `command_words` splits it,
+  `substitute` puts `%h`/`%p` into each argument on its own, a host beginning with `-` is
+  refused, and `HopProcess` kills it with everything it started (process group / job object).
+- A knock waits for no answer and its failure is not an error; the connection after it says
+  what happened. Knocks go only from this machine to an address it connects to itself.
+- No message of `TransportError` holds a secret. Hops are counted from 1 in messages and from
+  0 in fields.
+
+## What phase 0 found (ADR-003's evidence)
+- A shell with a PTY, SFTP and a forward share one connection through two hops, all busy at
+  once. One more channel on a live connection takes 2 to 6 ms.
+- **A dropped `russh` `Channel` is not closed**; only a `ChannelStream` closes on drop. An
+  unclosed channel keeps its session on the server. Close explicitly, or wrap it so drop does.
+- **OpenSSH's `MaxSessions`** (10 by default, some servers 1) counts shells, SFTP and
+  commands of a connection together. One more is refused as
+  `ChannelOpenFailure(ConnectFailed)` and the connection stays usable; `direct-tcpip`
+  channels are not counted. Report it as its own error (`SessionRefused`). What to do then
+  is ADR-021: the core asks the person before a second connection of the same route. The
+  transport never opens one on its own, and `NonInteractive` answers no.
+- **A session channel's first output takes about 45 ms** through a hop, and so does the first
+  channel right after authenticating; the cause is not known (SSH-110). Do not build on it
+  being fast, and do not paper over it.
+- A key with a passphrase loaded without one fails as `KeyIsEncrypted`, with a wrong one as
+  `SshKey(Crypto)`: that is how to know to ask, and to ask again.
+- **Do not rely on `russh`'s `known_hosts` helpers** (read in 0.65.4 for ADR-011's
+  experiment, which used them). `check_known_hosts_path` does not count comment lines in the
+  line it reports with `KeyChanged`, so "the file and line of the old key" can be wrong; it
+  ignores `@revoked` and `@cert-authority` lines (a revoked key looks unknown, not refused);
+  it splits fields on single spaces. `learn_known_hosts_path` begins a new file with an empty
+  line. The transport needs its own parser (SpelaionDB's, if what SSH-107 brings has one),
+  with a test for each of these. **Done** (SSH-117): SpelaionDB's parser came with SSH-107;
+  SSH-117 added what it lacked (`@revoked` across files, host certificates, its own writer)
+  and the tests.
+
+## Tests
+Against the containers of `testing/docker` (its README has the servers, ports, users and
+keys): a target behind two bastions, the same target directly and without SFTP, a SOCKS5 and
+an HTTP proxy, and a Telnet server. Addresses come from environment variables, read through
+the `spelaionssh-testing` dev-dependency; without them the tests say they were skipped, and
+skipped is not tested. Its `known_hosts` pins every server's host key, for the host-key tests. Every security rule above has a test that tries to
+get around it: a changed key, an unknown key refused, a hop that fails in each position.
+Agents on Windows (OpenSSH's and Pageant) are tried by hand; say which were.
+`tests/chains.rs` is the chain itself (ROUTE-1, ROUTE-5, AUTH-3): each hop with its own
+method, four hops, and a failure at each hop in turn named by that hop.
+`tests/agent.rs` runs with `SPELAION_TEST_SSH_AGENT` (any value on Unix, where CI's servers job
+starts an `ssh-agent`; `openssh` or `pageant` on Windows) and puts its own keys into that agent.
+
+`tests/connection.rs` writes each test's own `known_hosts` from `keys/hostkeys/<server>/`
+under the address it reaches the server by, so it does not depend on the published ports. To
+see whether the server still holds a connection's session, a command on it prints `$PPID` (the
+connection's `sshd-session` process) and a second connection looks for it in `/proc`; to see
+that a channel was closed on the server, fill the target's `MaxSessions` (10) and watch one
+come back.
+
+**OpenSSH 9.8+ penalises a source that drops connections before authenticating**
+(`PerSourcePenalties`, `noauth`, 1 s each; past 15 s accrued it refuses that address for a
+while, and the client sees `Disconnected` during the handshake). Every refused or changed host
+key, and every banner check, is such a connection, and all of the host's tests share one
+source address. testing/docker's servers turn it off (`PerSourcePenalties no`), so the tests
+can run back to back against the same containers; a server of the product's users keeps it,
+and `Disconnected` before authentication can be that.

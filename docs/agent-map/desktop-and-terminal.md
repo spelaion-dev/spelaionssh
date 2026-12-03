@@ -1,0 +1,237 @@
+# Desktop and terminal
+
+`apps/desktop`: the Tauri app and the React page (ADR-002, ADR-005). Views over the core: it
+translates calls and events, and decides nothing.
+
+## State
+The app's shell is in place (SSH-18): the window, the activity bar with one view
+(Connections), the side panel and an empty tab strip, both themes following the system's and
+English and Spanish following the system's language or the settings' choice (SSH-78). Commands are typed and answer when they
+panic (SSH-19), and CI fails when `src/bindings.ts` is stale. The connections (SSH-21, SSH-35): a
+tree of the personal folder's servers (the directories of `servers/` as folders, each server's
+environment type as a badge with its name), a filter over names, hosts, folders, tags and
+descriptions with `tag:`, `env:`, `user:`, `host:`, `name:` and `folder:` terms, a context menu,
+moves by dragging onto a folder or with "Move to…", and the option to follow the active tab;
+added, edited, duplicated, moved and deleted through `spelaionssh-config`; the editor of a Telnet connection says that Telnet is not encrypted (TERM-9). Opening one opens a
+session in the core and a terminal in a tab (SSH-20): xterm.js, a view of the session over two
+Tauri channels, WebGL while on screen and the DOM renderer otherwise or by the settings, its
+state as text under it. Its questions while it connects (SSH-22): an unknown server's key with
+its fingerprint, a key's passphrase (saying when the one before was wrong), a password, a
+proxy's password, a keyboard-interactive question and ADR-021's second connection, each a
+dialog in the window that opened it; a changed or revoked key is a blocking error in the tab,
+naming the file and line of the stored key, with nothing that accepts it. The settings (SSH-48): a floating dialog with categories, as in SpelaionDB (SSH-154), saved by the
+configuration in `ssh/settings.toml`; saving broadcasts `SettingsChanged` to every window, which
+applies the theme and the side panel's side, and sets every window's zoom to the interface
+size. The terminal's, mouse's, tabs' and connections' settings are stored for SSH-20, SSH-23,
+SSH-24 and SSH-37 to read; applying them to open sessions and other windows is SSH-149's (a
+terminal already takes a new font, size, cursor, scrollback and renderer at once). The tabs
+(SSH-23): reordered by dragging or Shift+arrows, renamed, duplicated, closed with the question
+the settings choose; the session's state written in the tab and in the status line under the
+terminal; the two options (a clean exit closes the tab; a server's title names it, made a short
+plain label); the window's title from the settings' pattern, set by `set_window_title` from the
+server's own configuration. The tab's menu reconnects a disconnected or failed session
+(SSH-37: `reconnect_session`, `canReconnect`), its questions in that window. The files are
+loaded with the settings' keepalive (`load_config` in `sessions.rs`). The smoke test is
+there (SSH-26, below).
+Copy and paste (SSH-24): each system's keys, the terminal's menu, the mouse's buttons and
+select-to-copy as the settings say, and a paste of several lines that waits for the person,
+saying so on a guarded environment. A session on legacy algorithms names them in an amber
+banner over its terminal while its tab is open (SSH-151, ADR-019), from
+`SessionEvent::LegacyAlgorithms` or the session's listing for a window that comes later.
+
+## Where things are
+- `src-tauri/`: the Tauri crate (`spelaionssh-desktop`). `lib.rs` builds the app and its
+  tauri-specta builder; `tauri.conf.json` holds the window and the Content Security Policy
+  (`csp` for the built app, `devCsp` sent by Vite's server in development, see
+  `vite.config.ts`). Its tests do not run on Windows (`test = false`): a Tauri test executable
+  lacks the app manifest there.
+- `src-tauri/src/error.rs`: `CommandError`, what every command answers when it fails, a
+  generated tagged union (`kind`) the page switches on; its texts are the page's translations.
+- `src-tauri/src/panics.rs` and `macros/` (`spelaionssh-desktop-macros`): `#[command]`, the
+  only way to declare a command. An async command's body runs inside a guard and a sync one
+  inside the invoke handler's, so a panic answers `CommandError::Internal` instead of leaving
+  the page waiting or ending the app. `npm run check` fails on `#[tauri::command]` or
+  `#[specta::specta]` written in `src-tauri/src` (`scripts/check-commands.mjs`).
+- `src-tauri/src/connections.rs`: the connections' commands and the types the page reads
+  (`ConnectionItem`, `ConnectionFields`, `ConnectionKeyItem`), each a translation of the
+  configuration's own; the configuration reads and writes every file and chooses a new
+  server's id (`Config::new_personal_id`). Only the personal folder is loaded until team folders
+  open (SSH-39).
+- `src-tauri/src/settings.rs`: the settings' commands (`get_settings`, `save_settings`,
+  `settings_limits`, `system_fonts`, the last listing the system's fixed-width fonts with
+  `fontdb`) and the `SettingsChanged` event; `src/settings.ts`, `src/theme.ts` and
+  `components/SettingsDialog.tsx` the page's side (`components/Dialog.tsx` with `closeLabel` is
+  the panel dialog it uses).
+- `src-tauri/src/sessions.rs` (SSH-20): the app's `Core`, made at start over the personal
+  folder, its events passed on to every window as `SessionEvent`, the session commands, and
+  `ChannelSink`, the `ViewSink` over two channels: raw bytes for the output (each message the
+  batch's offset, 8 bytes little-endian, then its bytes; the copy of the screen comes once on
+  the same channel with the offset 2^64 − 1, which no batch has) and typed states. `attach_view` and
+  `terminal_input` are `#[command(raw)]` (a channel of raw bytes, a raw request body, which
+  tauri-specta cannot type); their wrappers are `src/terminalIpc.ts`. `open_session` reloads
+  the files first (`Core::reload`), so a connection just added opens.
+- `src-tauri/src/prompts.rs` (SSH-22): the window's side of the core's `Prompts`.
+  `WindowAsker` emits `PromptEvent` to the window that opened the session and to no other
+  (`emit_to` its label); `answer_prompt` and `pending_prompts` take the window from the call,
+  so only that window answers; a window destroyed cancels its questions (`lib.rs`,
+  `on_window_event`). A typed secret arrives as `SecretText`, a `Secret` as soon as the request
+  is read: it prints as `***` and cannot be serialized. Which answer fits which question is the
+  core's to check, never this module's.
+- `src/prompts.ts` and `components/PromptDialog.tsx`: the queue of this window's questions,
+  one dialog at a time, and what each says (`scripts/prompts.test.mjs`). The page listens with
+  `events.promptEvent(getCurrentWebviewWindow())`: a global `listen` hears events emitted to
+  every window. A secret is read from its field when the person answers, the field emptied, and
+  it never enters React state. `src/sessionState.ts`'s `refusedKey` is the changed-key error.
+- `src/terminal.ts` (`TerminalController`) and `components/TerminalView.tsx`: one terminal,
+  mounted while its tab is open. `src/terminalFeed.ts` is what phase 0 measured, as tested code
+  (`scripts/terminal.test.mjs`): batches parsed, handed to xterm.js 32 KiB per task, and only
+  what it has drawn acknowledged, one acknowledgement in flight at a time. `src/sessionState.ts`
+  is a state's text.
+- `src/paste.ts`: copy and paste without a window, tested (`scripts/paste.test.mjs`): which keys
+  copy on each system, when a paste asks first, and what the question shows. Every paste goes
+  through `TerminalController.paste`, which asks for several lines; the page's paste listener
+  sits in the capture phase, ahead of xterm.js's own. The main window is built in `lib.rs`
+  (`"create": false` in `tauri.conf.json`) with `enable_clipboard_access`, so reading the
+  clipboard for the menu's Paste and the mouse does not make WebView2 ask for permission. A
+  terminal's listeners on its element hang on one `AbortController`, aborted when it is
+  disposed: React's development double mount otherwise left a second listener that swallowed
+  every paste.
+- `src/tabs.ts`: the tabs' logic, tested (`scripts/tabs.test.mjs`): labels, a server's title made
+  safe (`remoteLabel`: no control characters, 60 characters at most), the window's title,
+  moves, and when closing asks first.
+- `src/tree.ts`: the tree's logic, tested with `node --test` (`scripts/tree.test.mjs`): the
+  folders the ids name, the filter's terms, the rows on screen. Each server's text is lowercased
+  once when the tree is built, so filtering 2,000 servers stays within a frame (PERF-7, a test
+  measures it). Dragging uses pointer events, not HTML drag and drop, so Tauri's own file drop
+  stays available for SSH-54.
+- `src/connections.ts`: the page's side of it, tested with `node --test`
+  (`scripts/connections.test.mjs`): the list's order, the dialog's form and what it saves, the
+  open tabs, and which text a `CommandError` gets.
+- `src/components/`: `Dialog` (the native `<dialog>`), `Menu` (a context menu), the connection
+  dialog and its delete confirmation, the side panel and the tab strip.
+- `src-tauri/src/measure.rs` and `scripts/measure.mjs` (SSH-152): the measurement build of
+  PERF-5 and PERF-6, `--features measure`, never in a release the app ships (nothing builds
+  the app with it but the script). With it, `terminal_input` stamps when each input arrives
+  and `measure_keys` presses real keys (enigo) into the window and answers how long each took
+  to arrive; `measure_focus` is told by the page when it gains or loses the focus, and no key
+  is pressed while it does not have it (the spike's foreground check needed `unsafe`, which
+  the workspace forbids). The script builds it in release mode, starts it over a personal
+  folder of its own with two servers on testing/docker's target, and drives it over the
+  DevTools protocol: it opens the sessions, types the flood command, probes the page's
+  animation frames, and writes `measurements/<label>.{json,md}`. CI does not build the
+  feature.
+- `src/bindings.ts`: generated by tauri-specta (`npm run bindings`, and on every start of a
+  development build), never edited. CI's Linux "Rust" job regenerates it and fails when the
+  committed file differs.
+- `src/styles.css`: the tokens of both themes in its first two blocks, then the shell's rules.
+- `src/locales/{en,es}/`: every text, one file per namespace.
+- `scripts/`: the build's checks (translations, texts in components, tokens) and the tests
+  `node --test` runs, the page's logic included (Node strips the TypeScript types itself).
+
+## Rules
+- A Tauri command is an adapter: it calls the core and returns. No rule about host keys,
+  trust, secrets or agents lives in a command or in the page.
+- Types that cross from Rust are generated, never written by hand, and the build fails when
+  the generated file is stale.
+- A session's output never goes into React state. It goes from the core to the terminal over
+  a Tauri channel, as raw bytes: never JSON text, never base64.
+- A prompt belongs to the window that asked: the `Interaction` it gives the core is its own.
+- The interface follows SpelaionDB's `docs/ui-guidelines.md`, adapted here with the shell: its
+  tokens in both themes, one blue accent, state written as text and never shown by color
+  alone. The brand's lamp amber is the terminal's cursor and nothing else.
+- Every text has a key in English and Spanish.
+- A Content Security Policy as strict as SpelaionDB's: Tauri's IPC origin, and inline styles
+  for xterm.js. Changing it is a security change that waits for the owner (ADR-016).
+- The build fails on a text missing in a language, a text written in a component, or a color
+  or size outside the token blocks (`docs/ui-guidelines.md`, "Checks in the build").
+
+## What phase 0 found (ADR-005's and ADR-002's evidence)
+- **The limit is xterm.js, not the path from Rust.** The channel carries 60 to 100 MB/s.
+  Messages under 1,024 bytes cross as a JavaScript array, not a raw buffer: it is not a
+  problem, and not something to rely on either way.
+- **Backpressure as decided holds**: 256 KiB batches and a 1 MiB high-water mark kept at most
+  1.25 MiB sent and not drawn. The view acknowledges what it has drawn, not what it received.
+- **Hand xterm.js its input in slices of about 32 KiB, one per task**, so the page answers
+  between them.
+- **A webview keeps 16 WebGL contexts.** Only terminals on screen hold one; the rest give it
+  up, and the fallback to the DOM renderer must always work.
+- **WebGL being available does not mean it is fast.** In WSL, drawn in software, colored
+  output stalled the page for up to 0.45 s and the DOM renderer was three times faster. On a
+  Linux laptop with a real GPU WebGL was two to two and a half times faster than the DOM
+  renderer. The page cannot tell by asking (WebKitGTK names every renderer "Apple GPU"), so
+  WebGL is the default and the renderer is also a setting.
+- **One window, one transport.** While one session floods, a key typed into another session
+  of the same window takes 6 to 14 ms at p95. It comes from the IPC every session of a
+  window shares, not from the emulator, and it is not solved (SSH-112).
+- **Memory grows with scrollback lines times columns**: xterm.js keeps every row at full
+  width.
+- Measured on Windows, in WSL and on one real Linux laptop (Wayland, integrated GPU).
+  macOS, NVIDIA on Linux, an X11 session and native Wayland key presses are not measured
+  (SSH-113).
+
+## What the app measured (SSH-152)
+- On Windows (the phase 0 machine), release build: PERF-5 met (3.01 / 4.45 / 17.72 ms), a
+  key during another session's flood 10.38 ms at p95, and frame gaps with 100 MB on screen
+  up to 103.6 ms: PERF-6's 100 ms missed once, by 3.6 ms. `measurements/windows.md` has the run.
+- **The flood was slow in the app**: 3.6–3.8 MB/s from the container over SSH, where the
+  spike drew ~29 MB/s. SSH-161: the session sent one batch per SSH packet (~2.2 KB), each a
+  channel message and an acknowledgement. Gathered into batches it is 23.3–24.6 MB/s, and the
+  longest frame gap 18.2 ms (`measurements/windows-batched.md`): PERF-6 met.
+- Measured with tabs only: the flooding session was behind while keys were timed.
+
+## What phase 0 found about windows (ADR-004's evidence)
+- **Each window is one more webview renderer process.** On Windows an extra window added
+  27 MB of private working set (23 to 31) and 55 MB of commit, and was usable 210 ms after
+  it was asked for; the first window, 85 MB with no session. Closing four extra windows gave
+  back all but about 13 MB. In WSL, drawing in software, a window cost 165 MB and the first
+  406 MB (proportional set size): one `WebKitWebProcess` per window. A real Linux machine and
+  macOS are not measured yet (SSH-141).
+- **Every input from a terminal goes to the core, marked with its view.** xterm.js sends
+  the answers to a program's queries (`ESC[6n` cursor reports, device attributes, OSC 10/11
+  colors, DECRQM) and focus reports through `onData`, like keys. The page forwards them
+  all and decides nothing; the core keeps only the speaking view's input and nothing a view
+  sends while it draws a rebuilt screen (ADR-020, SSH-144). So the page calls `focus` when a
+  terminal takes the focus.
+- **A view that attaches gets its rebuilt screen in two parts** (ADR-020): the batches that
+  replay the recent output, then `ViewSink::screen`, the core's copy drawn on top, raw bytes
+  with no offset (on the channel, the offset 2^64 − 1). The page writes the copy after the
+  replay, and acknowledges where the live stream starts only once the copy is drawn.
+- A window that loses focus sends `ESC[O` when the program asked for focus reports (vim
+  does): with several windows on one session, only the owner's counts.
+- The terminals in the experiment had a fixed size (120x40): moving to a window of another
+  size, which means a resize, was not measured.
+
+## Tests
+The Tauri crate's own tests (`cargo test -p spelaionssh-desktop --lib`, Tauri's mock runtime)
+run in CI on Linux only: on Windows its test executable does not start. The page's logic that
+can be tested without a window is tested with `node --test`. What needs
+the window is the smoke test, driving the built app (WebView2 over CDP on Windows, WebDriver
+on Linux). On macOS nothing is tried by hand: say so in the pull request.
+
+### The smoke test (SSH-26)
+`smoke/run.mjs` (`npm run smoke`, after `npm run smoke:build`): it starts the
+built app with a personal folder and a WebView2 profile of its own, adds a connection through
+the dialog, cancels and then accepts the unknown host key, cancels and then answers the
+password, types a command and reads its output on a row of its own, closes the tab, cancels a
+key's passphrase, gives a wrong one and then the right one, and sees a changed key refused with
+its file and line and nothing to accept it. After each answer it checks that the secret is in
+no field and nowhere in the page. Screenshots and a log go to `smoke/out` (CI keeps them).
+- `smoke/build.mjs`: the debug build with the page inside; on Windows its window's
+  `additionalBrowserArgs` opens WebView2's debugging port. GitHub's Windows runners ignore
+  `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` and WebView2's per-app policy (seen in CI: neither
+  reached the browser's command line), so the port must come from the app's own configuration,
+  and only this build has it.
+- `smoke/drivers.mjs`: CDP (Windows; the environment variable too, for a workstation) or WebDriver (Linux, `tauri-driver`, started by the script with the test's environment,
+  which the app inherits); `smoke/page.mjs`: finding things as a person does (a button by its
+  text, a field by its label) and waiting for what the app shows.
+- The settings it writes force English and the DOM renderer: the test reads texts and the
+  terminal's rows.
+- `WEBVIEW2_USER_DATA_FOLDER` gives it a profile of its own: a profile in use by another copy of
+  the app with other switches makes WebView2 refuse to start ("the resource is in use"). Do not
+  change `LOCALAPPDATA` (Tauri does not read it for the profile) or `USERPROFILE` (WebView2 then
+  opens no debugging port). The person's `~/.ssh/known_hosts` is therefore read, as the app
+  reads it.
+- In CI (`smoke` in `ci.yml`): Linux against testing/docker's target under `xvfb-run`; Windows
+  against the runner's own OpenSSH server with a local user made for the run (Windows runners
+  do not run Linux containers), whose shell is `cmd.exe` (`SMOKE_COMMAND`). Its key with a
+  passphrase is unknown to that server, so the passphrase is asked and then the password.
