@@ -27,6 +27,10 @@ pub(crate) enum Asker {
     /// Something the app does on its own: a list of containers, following the shell's
     /// folder, a check. It reports the limit and tries again only when the person acts.
     App,
+    /// An agent's call (ADR-011, ADR-021): never asks, like the app's own work; and the
+    /// connection it used is kept for `keep` after its last channel ends, so the next call
+    /// does not log in again.
+    Agent { keep: std::time::Duration },
 }
 
 /// A session channel, on connection `number` of its route.
@@ -153,6 +157,12 @@ enum Request {
     Released {
         number: u32,
     },
+    /// A connection kept for agents has been idle for its time: closed unless a channel was
+    /// opened on it since (`generation` moved on).
+    Idle {
+        number: u32,
+        generation: u64,
+    },
 }
 
 struct Wanted {
@@ -174,6 +184,11 @@ struct Pooled {
     /// What the server refused once: how many session channels it had open then, and its
     /// message. It is this connection's, and is not written anywhere.
     limit: Option<(usize, String)>,
+    /// How long it stays open once idle, when an agent used it; `None`: it closes with its
+    /// last channel.
+    keep: Option<std::time::Duration>,
+    /// Counts the channels opened on it: an idle close scheduled before the latest one is void.
+    generation: u64,
 }
 
 impl Pooled {
@@ -220,6 +235,7 @@ impl RouteActor {
                     let _ = reply.send(opened);
                 }
                 Request::Released { number } => self.released(number).await,
+                Request::Idle { number, generation } => self.idle(number, generation).await,
             }
         }
         for pooled in self.connections.drain(..) {
@@ -247,7 +263,7 @@ impl RouteActor {
                 continue;
             }
             match pooled.connection.open_session().await {
-                Ok(channel) => return Ok(self.opened(index, channel)),
+                Ok(channel) => return Ok(self.opened(index, channel, wanted.asker)),
                 Err(error @ TransportError::SessionRefused { open, .. }) => {
                     let message = error.to_string();
                     pooled.limit = Some((open, message.clone()));
@@ -262,7 +278,7 @@ impl RouteActor {
         // With none (or none still up), the first one opens without asking.
         if let Some((limit, message, index)) = refusal {
             let asked = match wanted.asker {
-                Asker::App => false,
+                Asker::App | Asker::Agent { .. } => false,
                 Asker::Person => {
                     let request = self.connections[index].connection.another_connection(limit);
                     wanted
@@ -283,10 +299,12 @@ impl RouteActor {
             connection,
             resolved: wanted.connection.clone(),
             limit: None,
+            keep: None,
+            generation: 0,
         });
         let index = self.connections.len() - 1;
         match channel {
-            Ok(channel) => Ok(self.opened(index, channel)),
+            Ok(channel) => Ok(self.opened(index, channel, wanted.asker)),
             Err(error) => {
                 // Opened for this channel alone: it goes with it.
                 let pooled = self.connections.remove(index);
@@ -314,7 +332,12 @@ impl RouteActor {
         .map_err(Unavailable::Failed)
     }
 
-    fn opened(&self, index: usize, channel: SessionChannel) -> Opened {
+    fn opened(&mut self, index: usize, channel: SessionChannel, asker: Asker) -> Opened {
+        let pooled = &mut self.connections[index];
+        pooled.generation += 1;
+        if let Asker::Agent { keep } = asker {
+            pooled.keep = Some(pooled.keep.map_or(keep, |kept| kept.max(keep)));
+        }
         let pooled = &self.connections[index];
         Opened {
             channel,
@@ -351,9 +374,39 @@ impl RouteActor {
             return;
         };
         let pooled = &self.connections[index];
-        if pooled.connection.state() != ConnectionState::Up
-            || pooled.connection.sessions_open() == 0
-        {
+        if pooled.connection.state() != ConnectionState::Up {
+            let pooled = self.connections.remove(index);
+            pooled.connection.close().await;
+        } else if pooled.connection.sessions_open() == 0 {
+            match (pooled.keep, self.myself.upgrade()) {
+                // Used by an agent: kept for its idle time, then closed unless used again.
+                (Some(keep), Some(route)) => {
+                    let generation = pooled.generation;
+                    tokio::spawn(async move {
+                        tokio::time::sleep(keep).await;
+                        let _ = route.send(Request::Idle { number, generation });
+                    });
+                }
+                (None, _) | (_, None) => {
+                    let pooled = self.connections.remove(index);
+                    pooled.connection.close().await;
+                }
+            }
+        }
+    }
+
+    /// A kept connection's idle time is over: it closes if nothing was opened on it since and
+    /// nothing is open on it now. A running command is never cut.
+    async fn idle(&mut self, number: u32, generation: u64) {
+        let Some(index) = self
+            .connections
+            .iter()
+            .position(|pooled| pooled.number == number)
+        else {
+            return;
+        };
+        let pooled = &self.connections[index];
+        if pooled.generation == generation && pooled.connection.sessions_open() == 0 {
             let pooled = self.connections.remove(index);
             pooled.connection.close().await;
         }

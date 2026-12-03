@@ -224,6 +224,11 @@ impl McpServer {
         })
     }
 
+    /// How long a connection an agent used stays open once idle (ADR-011).
+    pub fn set_agent_idle(&self, idle: std::time::Duration) {
+        self.core.set_agent_idle(idle);
+    }
+
     /// The files as they are now: a change to agent access, or a pull, counts at the next call,
     /// with no restart.
     fn reload(&self) {
