@@ -440,7 +440,10 @@ export function checkStepText(step: CheckStep): {
 export type TabSession =
   | { readonly kind: "opening" }
   | { readonly kind: "open"; readonly session: number }
-  | { readonly kind: "refused"; readonly message: string };
+  | { readonly kind: "refused"; readonly message: string }
+  /** A tab of the server's files alone (SSH-53): no terminal, its explorer on a connection
+   *  of its own. */
+  | { readonly kind: "noTerminal" };
 
 /** One open tab: a connection's session. Its id is the window's, given when the tab opens and
  *  never reused. */
@@ -451,6 +454,8 @@ export type Tab = {
   /** The connection's name, from its file. */
   readonly name: string;
   readonly host: string;
+  /** SSH or Telnet: only an SSH server has files to show. */
+  readonly protocol: ProtocolItem;
   /** The user the connection logs in as, from its file or folders; `null` when none says. */
   readonly user: string | null;
   /** The name of its environment type when that type is guarded (asks before a paste of
@@ -464,6 +469,8 @@ export type Tab = {
   readonly remoteTitle: string | null;
   /** A quick connection's target (CONN-5): no file holds it until it is saved. */
   readonly quick: QuickItem | null;
+  /** The server's files are shown beside the terminal (SSH-53). */
+  readonly filesPanel: boolean;
 };
 
 export type QuickItem = QuickItem_Serialize;
@@ -482,6 +489,7 @@ export function opened(tabs: Tabs, connection: Connection, id: number): Tabs {
     key: connection.key,
     name: displayName(connection),
     host: listing.kind === "server" ? listing.host : "",
+    protocol: listing.kind === "server" ? listing.protocol : "ssh",
     user: listing.kind === "server" ? (listing.user ?? null) : null,
     guardedType:
       listing.kind === "server" && listing.environment?.kind === "type" && listing.environment.guarded
@@ -491,8 +499,30 @@ export function opened(tabs: Tabs, connection: Connection, id: number): Tabs {
     customName: null,
     remoteTitle: null,
     quick: null,
+    filesPanel: false,
   };
   return { tabs: [...tabs.tabs, tab], active: id };
+}
+
+/** A server's files opened on their own (SSH-53, "Open files"): a tab with no terminal, after
+ *  the others, and active. */
+export function openedFiles(tabs: Tabs, connection: Connection, id: number): Tabs {
+  const added = opened(tabs, connection, id);
+  return withSession(added, id, { kind: "noTerminal" });
+}
+
+/** The files panel of tab `id` shown or hidden; a tab with no terminal is all files already. */
+export function withFilesPanel(tabs: Tabs, id: number, shown: boolean): Tabs {
+  return {
+    ...tabs,
+    tabs: tabs.tabs.map((tab) => (tab.id === id && tab.session.kind !== "noTerminal" ? { ...tab, filesPanel: shown } : tab)),
+  };
+}
+
+/** Whether a tab can show its server's files: an SSH server's, saved (a quick connection's key
+ *  names no file the core can open files from). */
+export function hasFiles(tab: Tab): boolean {
+  return tab.protocol === "ssh" && tab.quick === null;
 }
 
 /** A quick connection's tab, its session already opened: after the others, and active. Its
@@ -504,12 +534,14 @@ export function openedQuick(tabs: Tabs, target: QuickItem, session: number, id: 
     key: { folder: null, id: `quick:${target.text}` },
     name: target.text,
     host: target.host,
+    protocol: target.protocol,
     user: target.user,
     guardedType: null,
     session: { kind: "open", session },
     customName: null,
     remoteTitle: null,
     quick: target,
+    filesPanel: false,
   };
   return { tabs: [...tabs.tabs, tab], active: id };
 }
@@ -598,6 +630,7 @@ export function errorDetail(
     case "folderNotOpened":
     case "trustNotRecorded":
     case "invalidSetting":
+    case "filesFailed":
       return { key: "errors.asGiven", values: { detail: error.detail } };
     default: {
       const unknown: never = error;
