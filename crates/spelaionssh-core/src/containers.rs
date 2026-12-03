@@ -125,6 +125,54 @@ impl ContainerAction {
     }
 }
 
+/// What a container session shows (CONT-2, CONT-3, SSH-94).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ContainerSession {
+    /// A shell in the container: the first of `bash` and `sh` its image has.
+    Shell,
+    /// Its logs, the last ones and then as they come, until it stops.
+    Logs,
+}
+
+/// A container to open a session in: which engine of its host, which container (a name or id
+/// [`container_name`] accepts) and what of it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ContainerTarget {
+    pub engine: ContainerEngine,
+    pub name: String,
+    pub session: ContainerSession,
+}
+
+/// How many lines of a container's logs a logs session starts with.
+pub const LOG_TAIL_LINES: u32 = 500;
+
+impl ContainerTarget {
+    /// The command its session runs on an exec channel with a PTY, built as ADR-022 says: the
+    /// engine and fixed options, the checked name written bare, and for a shell a fixed script
+    /// in single quotes with no backslash and no `!`, which every shell reads alike.
+    pub(crate) fn command(&self) -> Result<String, ContainerError> {
+        let name = container_name(&self.name)?;
+        let program = self.engine.program();
+        Ok(match self.session {
+            ContainerSession::Shell => format!(
+                "{program} exec -it {name} sh -c 'if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi'"
+            ),
+            ContainerSession::Logs => {
+                format!("{program} logs --follow --tail {LOG_TAIL_LINES} {name}")
+            }
+        })
+    }
+
+    /// The command that says whether the container still runs: `true` or `false`.
+    pub(crate) fn running_command(&self) -> Result<String, ContainerError> {
+        let name = container_name(&self.name)?;
+        Ok(format!(
+            "{} inspect --format '{{{{.State.Running}}}}' {name}",
+            self.engine.program()
+        ))
+    }
+}
+
 /// Why a host's containers could not be listed or changed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ContainerError {
@@ -436,6 +484,39 @@ mod tests {
                     Err(ContainerError::InvalidName { .. })
                 ),
                 "{hostile:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_session_s_command_is_fixed_parts_and_the_checked_name() {
+        let target = |engine, name: &str, session| ContainerTarget {
+            engine,
+            name: name.into(),
+            session,
+        };
+        assert_eq!(
+            target(ContainerEngine::Docker, "web", ContainerSession::Shell).command(),
+            Ok("docker exec -it web sh -c 'if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi'".into())
+        );
+        assert_eq!(
+            target(ContainerEngine::Podman, "web", ContainerSession::Logs).command(),
+            Ok("podman logs --follow --tail 500 web".into())
+        );
+        assert_eq!(
+            target(ContainerEngine::Docker, "web", ContainerSession::Logs).running_command(),
+            Ok("docker inspect --format '{{.State.Running}}' web".into())
+        );
+        // The script holds no backslash and no `!`: every shell reads it alike (ADR-022).
+        let shell = target(ContainerEngine::Docker, "web", ContainerSession::Shell)
+            .command()
+            .unwrap();
+        assert!(!shell.contains('\\') && !shell.contains('!'), "{shell}");
+        for hostile in ["web; id", "-it", "$(id)"] {
+            assert!(
+                target(ContainerEngine::Docker, hostile, ContainerSession::Shell)
+                    .command()
+                    .is_err()
             );
         }
     }

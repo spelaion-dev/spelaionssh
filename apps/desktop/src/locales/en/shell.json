@@ -291,6 +291,8 @@
     "connected": "Connected",
     "ended": "The session ended.",
     "endedWithStatus": "The session ended with status {{status}}.",
+    "containerEnded": "The container stopped.",
+    "containerEndedWithStatus": "The container stopped (status {{status}}).",
     "lost": "Connection lost: {{detail}}",
     "closed": "Closed",
     "hostKeyChanged": {

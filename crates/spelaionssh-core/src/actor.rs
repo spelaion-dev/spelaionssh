@@ -109,6 +109,8 @@ pub(crate) struct Start {
     pub(crate) log: Lines,
     pub(crate) core: CoreRef,
     pub(crate) typing: Arc<Typing>,
+    /// A container session's container (SSH-94): asked about when its program ends.
+    pub(crate) container: Option<crate::containers::ContainerTarget>,
 }
 
 /// The state a session opens in: running the person's tool before connecting, when its server
@@ -169,6 +171,7 @@ pub(crate) async fn run(start: Start) {
         log,
         core,
         typing,
+        container,
     } = start;
     let recorder = Recorder::new(session, log, core.clone());
     let mut actor = Actor {
@@ -187,6 +190,7 @@ pub(crate) async fn run(start: Start) {
         typing,
         last_sent: None,
         after_answer: crate::settle::AfterAnswer::default(),
+        container,
     };
     let mut connection = connection;
     let mut interaction = interaction;
@@ -261,6 +265,7 @@ pub(crate) async fn run_local(start: StartLocal) {
         typing,
         last_sent: None,
         after_answer: crate::settle::AfterAnswer::default(),
+        container: None,
     };
     while let Some(stopped) = actor.live_local(&program, &args).await {
         actor.recorder.stopped(&stopped);
@@ -303,6 +308,8 @@ struct Actor {
     /// The last cursor position answer a view sent: the input right after it waits a moment,
     /// so a shell that drops keys right after it (BusyBox's) gets them (SSH-184).
     after_answer: crate::settle::AfterAnswer,
+    /// A container session's container (SSH-94): asked about when its program ends.
+    container: Option<crate::containers::ContainerTarget>,
 }
 
 impl Actor {
@@ -530,6 +537,17 @@ impl Actor {
         }
         self.set_state(SessionState::Connected);
         let stopped = self.connected(&shared, channel).await;
+        let stopped = match (stopped, &self.container) {
+            (
+                Some(SessionState::Disconnected {
+                    reason: DisconnectReason::Ended { exit_status },
+                }),
+                Some(target),
+            ) => Some(SessionState::Disconnected {
+                reason: container_reason(&shared, target, exit_status).await,
+            }),
+            (stopped, _) => stopped,
+        };
         drop(lease);
         stopped
     }
@@ -1501,4 +1519,88 @@ async fn gather(
         }
     }
     (bytes, None)
+}
+
+/// How long the engine is given to say a container stopped, once a logs session's program
+/// ended: following logs ends only as the container stops, and the engine may say so only once
+/// the stop is over (a program that ignores the stop signal gets `docker stop`'s 10 seconds
+/// first; the engine can hold the container meanwhile).
+const LOGS_SETTLE: Duration = Duration::from_secs(20);
+
+/// The same for a shell, whose end is far more often the person's `exit` than a stop.
+const SHELL_SETTLE: Duration = Duration::from_secs(3);
+
+/// The pause between two questions to the engine while it settles.
+const CONTAINER_ASK_AGAIN: Duration = Duration::from_millis(150);
+
+/// What the engine said of a container right after its session's program ended.
+enum ContainerAnswer {
+    /// It does not run, or the engine no longer has it.
+    Stopped,
+    Running,
+    /// No answer: no channel, or none in time.
+    Unknown,
+}
+
+/// Why a container session's program ended (SSH-94): its container stopped, if its engine says
+/// it no longer runs (or no longer has it) within [`LOGS_SETTLE`] or [`SHELL_SETTLE`]; else the
+/// program itself ended. Asked on a channel of the same connection, with the checked name.
+async fn container_reason(
+    connection: &Connection,
+    target: &crate::containers::ContainerTarget,
+    exit_status: Option<u32>,
+) -> DisconnectReason {
+    let ended = DisconnectReason::Ended { exit_status };
+    let Ok(command) = target.running_command() else {
+        return ended;
+    };
+    let settle = match target.session {
+        crate::containers::ContainerSession::Logs => LOGS_SETTLE,
+        crate::containers::ContainerSession::Shell => SHELL_SETTLE,
+    };
+    let deadline = Instant::now() + settle;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match ask_container(connection, &command, left).await {
+            ContainerAnswer::Stopped => return DisconnectReason::ContainerEnded { exit_status },
+            ContainerAnswer::Running | ContainerAnswer::Unknown if Instant::now() < deadline => {
+                tokio::time::sleep(CONTAINER_ASK_AGAIN).await;
+            }
+            ContainerAnswer::Running | ContainerAnswer::Unknown => return ended,
+        }
+    }
+}
+
+/// Asks the engine, with `command` (its fixed `inspect`), whether the container runs, waiting at
+/// most `limit` (at least a second) for the answer.
+async fn ask_container(connection: &Connection, command: &str, limit: Duration) -> ContainerAnswer {
+    let Ok(mut channel) = connection.open_session().await else {
+        return ContainerAnswer::Unknown;
+    };
+    if channel.exec(command).await.is_err() {
+        return ContainerAnswer::Unknown;
+    }
+    let _ = channel.eof().await;
+    let (mut out, mut status) = (Vec::new(), None);
+    let asked = tokio::time::timeout(limit.max(Duration::from_secs(1)), async {
+        while let Some(event) = channel.next().await {
+            match event {
+                spelaion_transport::ChannelEvent::Data(bytes) => out.extend(bytes),
+                spelaion_transport::ChannelEvent::ExitStatus(code) => status = Some(code),
+                spelaion_transport::ChannelEvent::Stderr(_)
+                | spelaion_transport::ChannelEvent::Eof
+                | spelaion_transport::ChannelEvent::ExitSignal { .. } => {}
+            }
+        }
+    })
+    .await;
+    channel.close().await;
+    let running = String::from_utf8_lossy(&out).trim() == "true";
+    match (asked, status) {
+        (Ok(()), Some(0)) if running => ContainerAnswer::Running,
+        (Ok(()), Some(0)) => ContainerAnswer::Stopped,
+        // The engine has no such container any more.
+        (Ok(()), Some(code)) if code != 127 => ContainerAnswer::Stopped,
+        _ => ContainerAnswer::Unknown,
+    }
 }

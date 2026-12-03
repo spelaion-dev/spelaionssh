@@ -101,6 +101,12 @@ impl Recorder {
                 None => "the session ended".to_owned(),
             },
             SessionState::Disconnected {
+                reason: DisconnectReason::ContainerEnded { exit_status },
+            } => match exit_status {
+                Some(status) => format!("the container stopped (exit status {status})"),
+                None => "the container stopped".to_owned(),
+            },
+            SessionState::Disconnected {
                 reason: DisconnectReason::Lost { message },
             } => format!("the connection was lost: {message}"),
             SessionState::Connecting { .. } | SessionState::Connected | SessionState::Closed => {

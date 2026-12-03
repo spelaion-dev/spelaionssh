@@ -291,6 +291,8 @@
     "connected": "Conectada",
     "ended": "La sesión ha terminado.",
     "endedWithStatus": "La sesión ha terminado con el estado {{status}}.",
+    "containerEnded": "El contenedor se detuvo.",
+    "containerEndedWithStatus": "El contenedor se detuvo (estado {{status}}).",
     "lost": "Conexión perdida: {{detail}}",
     "closed": "Cerrada",
     "hostKeyChanged": {
