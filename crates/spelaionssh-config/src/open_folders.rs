@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::atomic;
 use crate::folder::{SERVERS_DIR, TEAM_DIR};
 use crate::model::SCHEMA_VERSION;
-use crate::problem::{FileProblem, ProblemKind};
+use crate::problem::FileProblem;
 use crate::profiles::TUNNELS_DIR;
 use crate::trust::TRUST_FILE;
 use crate::types::CONNECTION_TYPES_FILE;
@@ -197,11 +197,7 @@ fn load(personal: &Path) -> Result<OpenFoldersFile, FileProblem> {
             });
         }
         Err(error) => {
-            return Err(FileProblem::new(
-                &file,
-                ProblemKind::Unreadable,
-                format!("it could not be read: {error}"),
-            ));
+            return Err(FileProblem::unreadable(&file, &error));
         }
     };
     crate::model::check_version(&file, &text)?;

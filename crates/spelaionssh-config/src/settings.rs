@@ -659,11 +659,7 @@ pub fn load_settings(personal: &Path) -> Result<Settings, FileProblem> {
     match std::fs::read_to_string(&file) {
         Ok(text) => parse_settings(&file, &text),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Settings::default()),
-        Err(error) => Err(FileProblem::new(
-            &file,
-            ProblemKind::Unreadable,
-            format!("it could not be read: {error}"),
-        )),
+        Err(error) => Err(FileProblem::unreadable(&file, &error)),
     }
 }
 
@@ -683,7 +679,8 @@ pub fn parse_settings(file: &Path, text: &str) -> Result<Settings, FileProblem> 
                 format!(
                     "missing field `schema_version`: write `schema_version = {SETTINGS_SCHEMA_VERSION}`"
                 ),
-            ));
+            )
+            .because(crate::problem::ProblemReason::MissingSchemaVersion { expected: SETTINGS_SCHEMA_VERSION }));
         }
         Some(found) if found > i64::from(SETTINGS_SCHEMA_VERSION) => {
             return Err(FileProblem::new(
@@ -692,7 +689,8 @@ pub fn parse_settings(file: &Path, text: &str) -> Result<Settings, FileProblem> 
                 format!(
                     "a newer version of SpelaionSSH wrote it (schema_version {found}); this one reads {SETTINGS_SCHEMA_VERSION}"
                 ),
-            ));
+            )
+            .because(crate::problem::ProblemReason::NewerVersion { found, reads: SETTINGS_SCHEMA_VERSION }));
         }
         Some(_) => {}
     }
@@ -706,7 +704,11 @@ pub fn parse_settings(file: &Path, text: &str) -> Result<Settings, FileProblem> 
                 "`schema_version` is {SETTINGS_SCHEMA_VERSION}, not {}",
                 settings.schema_version
             ),
-        ));
+        )
+        .because(crate::problem::ProblemReason::WrongSchemaVersion {
+            expected: SETTINGS_SCHEMA_VERSION,
+            found: Some(i64::from(settings.schema_version)),
+        }));
     }
     if let Some(first) = settings.invalid().into_iter().next() {
         return Err(FileProblem::new(

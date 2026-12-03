@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::atomic;
 use crate::model::SCHEMA_VERSION;
-use crate::problem::{FileProblem, ProblemKind};
+use crate::problem::FileProblem;
 use crate::{FieldChange, FolderRoot};
 
 /// The file of trust, under the personal folder.
@@ -93,11 +93,7 @@ pub(crate) fn load_trust(personal: &Path) -> TrustState {
             });
         }
         Err(error) => {
-            return TrustState::Broken(FileProblem::new(
-                &file,
-                ProblemKind::Unreadable,
-                format!("it could not be read: {error}"),
-            ));
+            return TrustState::Broken(FileProblem::unreadable(&file, &error));
         }
     };
     if let Err(problem) = crate::model::check_version(&file, &text) {

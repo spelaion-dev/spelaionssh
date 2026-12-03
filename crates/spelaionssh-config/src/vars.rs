@@ -106,11 +106,7 @@ pub(crate) fn load_user_variables(personal: &Path) -> UserVariables {
             return UserVariables::Loaded(BTreeMap::new());
         }
         Err(error) => {
-            return UserVariables::Broken(FileProblem::new(
-                &file,
-                ProblemKind::Unreadable,
-                format!("it could not be read: {error}"),
-            ));
+            return UserVariables::Broken(FileProblem::unreadable(&file, &error));
         }
     };
     match parse_user_variables(&file, &text) {
@@ -143,7 +139,11 @@ fn parse_user_variables(file: &Path, text: &str) -> Result<BTreeMap<String, Stri
                         "a newer version wrote this file (schema_version {found}); this one \
                          reads up to {SCHEMA_VERSION}, and leaves the file as it is"
                     ),
-                ));
+                )
+                .because(crate::problem::ProblemReason::NewerVersion {
+                    found,
+                    reads: SCHEMA_VERSION,
+                }));
             }
             toml::Value::Integer(found) if found >= 1 => {}
             _ => {
@@ -153,7 +153,11 @@ fn parse_user_variables(file: &Path, text: &str) -> Result<BTreeMap<String, Stri
                     span,
                     ProblemKind::Invalid,
                     format!("`schema_version` is {SCHEMA_VERSION}"),
-                ));
+                )
+                .because(crate::problem::ProblemReason::WrongSchemaVersion {
+                    expected: SCHEMA_VERSION,
+                    found: None,
+                }));
             }
         }
     }

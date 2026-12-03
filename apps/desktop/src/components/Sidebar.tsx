@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { problemText } from "../problems";
 import type { ConnectionKeyItem_Serialize, EnvironmentItem } from "../bindings";
 import { commands, events } from "../bindings";
 import {
@@ -612,7 +613,7 @@ export function Sidebar({
       {loaded && tree?.teamsProblem != null && (
         <p className="sidebar-banner" role="alert">
           <Icon name="broken" />
-          <span>{t("teams.listProblem", { detail: tree.teamsProblem })}</span>
+          <span>{t("teams.listProblem", { detail: problemText(t, tree.teamsProblem) })}</span>
         </p>
       )}
       {waiting.map((team) => (
@@ -626,13 +627,13 @@ export function Sidebar({
       {selectedServer?.listing.kind === "broken" && (
         <p className="sidebar-banner" role="status">
           <Icon name="broken" />
-          <span>{selectedServer.listing.problem}</span>
+          <span>{problemText(t, selectedServer.listing.problem)}</span>
         </p>
       )}
       {current?.kind === "folder" && current.folder.problem !== null && (
         <p className="sidebar-banner" role="status">
           <Icon name="broken" />
-          <span>{t("tree.folderProblem", { detail: current.folder.problem })}</span>
+          <span>{t("tree.folderProblem", { detail: problemText(t, current.folder.problem) })}</span>
         </p>
       )}
       {notice !== null && (
@@ -930,7 +931,7 @@ function EnvironmentBadge({ environment }: { environment: EnvironmentItem }) {
       );
     case "broken":
       return (
-        <span className="badge tone-neutral" title={t("tree.typesProblem", { detail: environment.problem })}>
+        <span className="badge tone-neutral" title={t("tree.typesProblem", { detail: problemText(t, environment.problem) })}>
           {environment.label}
         </span>
       );

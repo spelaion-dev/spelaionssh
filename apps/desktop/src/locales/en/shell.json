@@ -876,5 +876,19 @@
     "failed": "Not written: {{path}}: {{message}}",
     "close": "Close",
     "filePlaceholder": "~/.ssh/config"
+  },
+  "problems": {
+    "at": "{{where}}: {{reason}}",
+    "couldNotRead": "it could not be read ({{detail}})",
+    "folderCouldNotRead": "its folder could not be read ({{detail}})",
+    "nameNotText": "its name is not valid text",
+    "unknownField": "`{{field}}` is not a field of this file",
+    "missingField": "the field `{{field}}` is missing",
+    "toml": "it is not valid TOML: {{detail}}",
+    "missingSchemaVersion": "`schema_version` is missing: write `schema_version = {{expected}}`",
+    "newerVersion": "a newer version of SpelaionSSH wrote it (schema_version {{found}}); this one reads up to {{reads}} and leaves the file as it is",
+    "wrongSchemaVersion": "`schema_version` must be {{expected}}",
+    "wrongSchemaVersionFound": "`schema_version` must be {{expected}}, not {{found}}",
+    "other": "{{detail}}"
   }
 }

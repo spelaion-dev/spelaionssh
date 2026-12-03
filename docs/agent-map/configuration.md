@@ -239,6 +239,11 @@ was written against commit `ae18589`; if a format has changed since, that is an 
   by mistake (`password = "…"`, or a misspelt `pasword = "…"`). Build a problem from the
   error's `message()` and `span()` only (`FileProblem::from_toml`), never its `Display`.
   `PasswordRef` reads through `toml::Value` so that every refusal of it is fixed text.
+- **A problem's reason is typed for the window to word it** (SSH-153): build one with
+  `FileProblem::unreadable`, `folder_unreadable`, `name_not_text` or `.because(ProblemReason::…)`;
+  `from_toml` types serde's "unknown field `x`" and "missing field `x`" and keeps the rest as the
+  reader's words. `new` alone gives `Other`, the English as written: what is not typed yet
+  (the validations of profiles, types and settings).
 - `toml` needs its `preserve_order` feature for a map to keep the file's order
   (`[session] env`); without it the variables come back sorted.
 - `toml::to_string` writes a nested struct as a `[table]`: a new file's deeper tables are made

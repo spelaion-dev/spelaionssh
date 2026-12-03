@@ -433,7 +433,10 @@ pub(crate) fn check_version(file: &Path, text: &str) -> Result<(), FileProblem> 
             file,
             ProblemKind::Invalid,
             format!("missing field `schema_version`: write `schema_version = {SCHEMA_VERSION}`"),
-        ));
+        )
+        .because(crate::problem::ProblemReason::MissingSchemaVersion {
+            expected: SCHEMA_VERSION,
+        }));
     };
     let span = Some(version.span());
     match version.into_inner() {
@@ -447,7 +450,11 @@ pub(crate) fn check_version(file: &Path, text: &str) -> Result<(), FileProblem> 
                     "a newer version of SpelaionSSH wrote this file (schema_version {found}); \
                      this one reads up to {SCHEMA_VERSION}, and leaves the file as it is"
                 ),
-            ));
+            )
+            .because(crate::problem::ProblemReason::NewerVersion {
+                found,
+                reads: SCHEMA_VERSION,
+            }));
         }
         toml::Value::Integer(found) if found >= 1 => {}
         _ => {
@@ -457,7 +464,11 @@ pub(crate) fn check_version(file: &Path, text: &str) -> Result<(), FileProblem> 
                 span,
                 ProblemKind::Invalid,
                 format!("`schema_version` is {SCHEMA_VERSION}"),
-            ));
+            )
+            .because(crate::problem::ProblemReason::WrongSchemaVersion {
+                expected: SCHEMA_VERSION,
+                found: None,
+            }));
         }
     }
     Ok(())
@@ -569,18 +580,35 @@ x11 = false
         let problem = parse("schema_version = 2\nhost = \"h\"\nnew_field = 1\n").unwrap_err();
         assert_eq!(problem.kind, ProblemKind::NewerVersion { found: 2 });
         assert_eq!(problem.line, Some(1));
+        // The window words it from its values (SSH-153).
+        let newer = crate::ProblemReason::NewerVersion {
+            found: 2,
+            reads: SCHEMA_VERSION,
+        };
+        assert_eq!(*problem.reason, newer);
 
-        for text in [
-            "host = \"h\"\n",
-            "schema_version = 0\nhost = \"h\"\n",
-            "schema_version = \"1\"\nhost = \"h\"\n",
+        let missing = crate::ProblemReason::MissingSchemaVersion {
+            expected: SCHEMA_VERSION,
+        };
+        let wrong = crate::ProblemReason::WrongSchemaVersion {
+            expected: SCHEMA_VERSION,
+            found: None,
+        };
+        for (text, reason) in [
+            ("host = \"h\"\n", &missing),
+            ("schema_version = 0\nhost = \"h\"\n", &wrong),
+            ("schema_version = \"1\"\nhost = \"h\"\n", &wrong),
         ] {
-            assert_eq!(
-                parse(text).unwrap_err().kind,
-                ProblemKind::Invalid,
-                "{text}"
-            );
+            let problem = parse(text).unwrap_err();
+            assert_eq!(problem.kind, ProblemKind::Invalid, "{text}");
+            assert_eq!(&*problem.reason, reason, "{text}");
         }
+        // An unknown field is named as a value, not inside a sentence.
+        let problem = parse("schema_version = 1\nhots = \"h\"\n").unwrap_err();
+        let unknown = crate::ProblemReason::UnknownField {
+            field: "hots".into(),
+        };
+        assert_eq!(*problem.reason, unknown);
     }
 
     #[test]
