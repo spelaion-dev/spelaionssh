@@ -293,8 +293,9 @@ first experiment (ADR-005's evidence). What stands behind them, and what does no
 - Measured on Windows (WebView2), in WSL and on a real Linux laptop (WebKitGTK). In WSL,
   where graphics are drawn in software, colored output through WebGL left the page up to
   0.45 s without drawing, so PERF-6 holds there only with the other renderer; on the laptop
-  it holds with WebGL (longest gap 82 ms). macOS is not measured yet (SSH-113); these three
-  may change when it is.
+  it holds with WebGL (longest gap 82 ms). macOS ran only on a GitHub runner (2026-12-03):
+  WKWebView works as decided, but a runner has no real GPU, display or keyboard and no
+  timing one can trust, so its figures neither confirm nor correct these three (PLAT-4).
 - PERF-4's 2,000 lines were measured on the Linux laptop only: 4.1 MB per extra session,
   about 5 MB with the core's 1 MiB, which no run had. On Windows about 10 MB is read off the
   runs at 1,000, 5,000 and 10,000 lines (5.3, 18.7 and 31.1 MB); it was not run there.
