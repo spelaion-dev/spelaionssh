@@ -30,6 +30,11 @@ fn udp(port: u16) -> Knock {
 /// When each local port heard its knock, by its place in the sequence.
 type Heard = Arc<Mutex<Vec<(usize, Instant)>>>;
 
+/// Held by each test that knocks or listens on a local port. Tests run at once, and one knocks
+/// a port it bound and let go of: another could bind that same port for a listener of its own
+/// and hear the knock (CI heard `[2, 0, 1, 2, 3]`).
+static LOCAL_PORTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn listen_tcp(place: usize, heard: Heard) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -55,6 +60,7 @@ async fn listen_udp(place: usize, heard: Heard) -> u16 {
 
 #[tokio::test]
 async fn the_ports_are_knocked_in_order_with_the_pause_after_each() {
+    let _ports = LOCAL_PORTS.lock().await;
     let heard: Heard = Arc::default();
     let first = listen_tcp(0, heard.clone()).await;
     let second = listen_udp(1, heard.clone()).await;
@@ -73,7 +79,14 @@ async fn the_ports_are_knocked_in_order_with_the_pause_after_each() {
     assert!(took < pause * 4 + Duration::from_secs(2), "{took:?}");
 
     tokio::time::sleep(Duration::from_millis(100)).await;
-    let heard = heard.lock().unwrap().clone();
+    // What reached a listener before the sequence started came from something else.
+    let heard: Vec<(usize, Instant)> = heard
+        .lock()
+        .unwrap()
+        .iter()
+        .copied()
+        .filter(|(_, at)| *at >= started)
+        .collect();
     let order: Vec<usize> = heard.iter().map(|(place, _)| *place).collect();
     assert_eq!(order, [0, 1, 2, 3], "each port once, in order");
     for pair in heard.windows(2) {
@@ -85,6 +98,7 @@ async fn the_ports_are_knocked_in_order_with_the_pause_after_each() {
 
 #[tokio::test]
 async fn a_knock_waits_for_no_answer_and_nothing_fails() {
+    let _ports = LOCAL_PORTS.lock().await;
     // A closed port refuses the TCP knock and ignores the UDP one; an address that drops
     // packets never answers: each takes the pause, and no more.
     let closed = {
@@ -144,6 +158,7 @@ fn nowhere() -> KnownHosts {
 
 #[tokio::test]
 async fn a_route_that_does_not_reach_its_first_hop_itself_cannot_knock() {
+    let _ports = LOCAL_PORTS.lock().await;
     // A listener that would hear any knock, any connection, or the proxy being tried.
     let heard: Heard = Arc::default();
     let port = listen_tcp(0, heard.clone()).await;
