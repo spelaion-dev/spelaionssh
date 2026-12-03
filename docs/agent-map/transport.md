@@ -115,6 +115,14 @@ what was changed.
   with a test for each of these. **Done** (SSH-117): SpelaionDB's parser came with SSH-107;
   SSH-117 added what it lacked (`@revoked` across files, host certificates, its own writer)
   and the tests.
+- **About one P-256 key in 512 does not load in `ssh-key` 0.7.0-rc.12** (SSH-162): OpenSSH
+  writes the private scalar as the shortest `mpint`, 31 bytes or fewer for those keys, and
+  `ssh-key` refuses any P-256 scalar under 32 bytes (`SshKey: length invalid`; `MIN_SIZE` in
+  its `private/ecdsa.rs`). `src/short_key.rs` reads them: the OpenSSH container (decrypted
+  with `ssh-key`'s own KDF and cipher when it has a passphrase), the scalar padded, and the key
+  built only if the scalar gives the file's public point. Every read of a private key goes
+  through `auth::decode_key`. Keys with a GCM cipher are not read that way. When russh's
+  `ssh-key` accepts them, `a_p256_key_with_a_short_scalar_loads` says so and the module can go.
 
 ## Tests
 Against the containers of `testing/docker` (its README has the servers, ports, users and

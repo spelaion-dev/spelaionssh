@@ -41,6 +41,7 @@ mod log;
 mod proxy;
 mod route;
 mod secret;
+mod short_key;
 mod stream;
 
 use std::path::{Path, PathBuf};
