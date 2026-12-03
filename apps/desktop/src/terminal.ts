@@ -79,6 +79,10 @@ export class TerminalController {
   private readonly listeners = new AbortController();
   private disposed = false;
 
+  /** The settings this terminal applies itself, beside xterm.js's options (SSH-149). */
+  private bell: Settings["bell"];
+  private onOutput: Settings["onOutput"];
+
   constructor(
     private readonly host: HTMLElement,
     private readonly session: number,
@@ -86,6 +90,9 @@ export class TerminalController {
     private readonly events: TerminalEvents,
   ) {
     this.renderer = settings.renderer;
+    this.bell = settings.bell;
+    this.onOutput = settings.onOutput;
+    this.showScrollbar(settings.scrollbar);
     this.mouse = { rightButton: settings.rightButton, middleButton: settings.middleButton, selectToCopy: settings.selectToCopy };
     this.term = new Terminal({
       allowProposedApi: false,
@@ -99,13 +106,20 @@ export class TerminalController {
     this.term.loadAddon(this.fit);
     this.term.open(host);
     this.feed = new Feed({
-      write: (bytes, drawn) => this.term.write(bytes, drawn),
+      // Output that arrives while scrolled up stays where the person is, or brings the view to
+      // the end, as the settings say (SSH-149).
+      write: (bytes, drawn) =>
+        this.term.write(bytes, () => {
+          if (this.onOutput === "end") this.term.scrollToBottom();
+          drawn();
+        }),
       nextTask,
       acknowledge: (offset) => (this.view === null ? Promise.resolve() : commands.acknowledgeView(this.view, offset)),
     });
     this.term.onData((data) => this.send(encoder.encode(data)));
     this.term.onBinary((data) => this.send(Uint8Array.from(data, (c) => c.charCodeAt(0))));
     this.term.onTitleChange((title) => this.events.onTitle(title));
+    this.term.onBell(() => this.ring());
     this.wireClipboard();
     this.term.textarea?.addEventListener(
       "focus",
@@ -303,7 +317,39 @@ export class TerminalController {
     this.term.options.theme = themeFromTokens(tint);
   }
 
+  /** The program rang the bell: a flash of the terminal, a short tone, or nothing. */
+  private ring(): void {
+    switch (this.bell) {
+      case "visual":
+        // Restarted on every bell: the class is taken away first, then put back.
+        this.host.classList.remove("terminal-bell");
+        void this.host.offsetWidth;
+        this.host.classList.add("terminal-bell");
+        return;
+      case "sound":
+        tone();
+        return;
+      case "none":
+        return;
+      default: {
+        const unknown: never = this.bell;
+        return unknown;
+      }
+    }
+  }
+
+  /** Shows the terminal's scrollbar, or hides it: the scrollback is kept either way. */
+  private showScrollbar(shown: boolean): void {
+    if (shown) delete this.host.dataset.scrollbar;
+    else this.host.dataset.scrollbar = "hidden";
+  }
+
+  /** The settings changed (SSH-149): every one that concerns a terminal applies at once, to the
+   *  session that is open, which is never reopened. */
   applySettings(settings: Settings): void {
+    this.bell = settings.bell;
+    this.onOutput = settings.onOutput;
+    this.showScrollbar(settings.scrollbar);
     this.mouse = { rightButton: settings.rightButton, middleButton: settings.middleButton, selectToCopy: settings.selectToCopy };
     this.term.options.fontFamily = fontFamily(settings);
     this.term.options.fontSize = settings.fontSize;
@@ -330,5 +376,22 @@ export class TerminalController {
     if (this.view !== null) void commands.detachView(this.view);
     this.webgl?.dispose();
     this.term.dispose();
+  }
+}
+
+/** A short tone for the bell, made here: the page has no sound file. */
+function tone(): void {
+  try {
+    const audio = new AudioContext();
+    const oscillator = audio.createOscillator();
+    const gain = audio.createGain();
+    oscillator.frequency.value = 880;
+    gain.gain.value = 0.08;
+    oscillator.connect(gain).connect(audio.destination);
+    oscillator.start();
+    oscillator.stop(audio.currentTime + 0.12);
+    oscillator.onended = () => void audio.close();
+  } catch {
+    // No audio: a bell that cannot sound is a bell not heard.
   }
 }

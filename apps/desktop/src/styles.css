@@ -5,6 +5,7 @@
 :root {
   --import-preview-max-h: 360px;
   --shadow-pane-focused: inset 0 0 0 var(--hairline) var(--accent);
+  --shadow-bell: inset 0 0 0 var(--edge) var(--accent);
   --shadow-pane: inset 0 0 0 var(--hairline) var(--line);
   /* Surfaces */
   --bg: #f6f7f9;
@@ -1159,6 +1160,22 @@ button {
 }
 .terminal-host .xterm {
   height: 100%;
+}
+/* The settings' scrollbar off (SSH-149): xterm.js's own, hidden; scrolling still works. */
+.terminal-host[data-scrollbar="hidden"] .xterm .xterm-scrollable-element > .scrollbar {
+  display: none;
+}
+/* The visual bell: one short flash of the terminal's edge. */
+.terminal-host.terminal-bell {
+  animation: terminal-bell var(--duration-overlay) var(--ease-out);
+}
+@keyframes terminal-bell {
+  from {
+    box-shadow: var(--shadow-bell);
+  }
+  to {
+    box-shadow: none;
+  }
 }
 .session-status {
   display: flex;

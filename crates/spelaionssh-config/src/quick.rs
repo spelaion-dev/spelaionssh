@@ -178,7 +178,12 @@ impl Config {
             endpoint,
             route: ResolvedRoute::default(),
             environment: None,
-            terminal: TerminalOptions::default(),
+            terminal: TerminalOptions {
+                term_type: self
+                    .default_terminal_type()
+                    .map_or_else(|| TerminalOptions::default().term_type, str::to_owned),
+                ..TerminalOptions::default()
+            },
             session: SessionOptions::default(),
             files: crate::FileOptions::default(),
             tools: Vec::new(),

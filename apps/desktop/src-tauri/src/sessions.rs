@@ -567,6 +567,7 @@ pub(crate) fn load_config(personal: &std::path::Path) -> spelaionssh_config::Con
     let settings = crate::settings::current();
     crate::connections::load_all(personal)
         .with_keepalive_interval(settings.connection.keepalive_interval)
+        .with_terminal_type(&settings.terminal.term_type)
         .with_session_log(settings.session_log)
         .with_x11_display(&settings.connection.x11_display)
 }
