@@ -45,10 +45,11 @@ these: their `serde` names are the wire format.
   `WANTNO` (this side never turns an option off on its own): an option is answered only when
   it changes, so two ends never loop. The opening offers `WILL NAWS`, `WILL TTYPE`, `DO SGA`,
   `DO ECHO`; anything else the device offers or asks is refused once.
-- The encoding is applied only to Telnet: the terminal speaks UTF-8, `Charset` decodes what the
-  device sends (keeping a character split across reads) and encodes what is typed (`?` for
-  what the encoding cannot hold). UTF-8 passes through untouched. An SSH session ignores
-  `terminal.encoding` for now.
+- The encoding (`terminal.encoding`) is the actor's, for SSH and Telnet alike (SSH-157): the
+  terminal speaks UTF-8, `Charset` decodes what the server sends in `emit` (keeping a character
+  split across reads), before the screen copy and the views, and encodes what is typed (`?` for
+  what the encoding cannot hold). UTF-8 passes through untouched. An encoding it does not know
+  fails the session before connecting, naming it (`tests/encoding.rs`).
 - BusyBox's `telnetd` (testing/docker) asks for NAWS but never for TTYPE: the terminal type's
   answer is tested in the unit tests only. Through hops and proxies the stream is tested in
   the transport (`tests/stream.rs`): the configuration does not read network profiles yet.

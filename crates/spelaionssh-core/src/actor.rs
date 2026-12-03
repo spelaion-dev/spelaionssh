@@ -130,6 +130,7 @@ pub(crate) async fn run(start: Start) {
         screen: ScreenCopy::new(size),
         views: Views::default(),
         size,
+        charset: Charset::Utf8,
     };
     if let Some(stopped) = actor
         .live(&connection, keychain, programs, interaction)
@@ -155,6 +156,9 @@ struct Actor {
     /// The session's one size: that of the view the person last typed in or resized. Only
     /// [`Actor::set_size`] changes it.
     size: TerminalSize,
+    /// The server's character encoding (`terminal.encoding`): what it sends is decoded to
+    /// UTF-8 before the screen copy and the views, and what is typed is encoded for it.
+    charset: Charset,
 }
 
 impl Actor {
@@ -168,6 +172,18 @@ impl Actor {
         programs: Arc<dyn Programs>,
         interaction: Arc<dyn Interaction>,
     ) -> Option<SessionState> {
+        self.charset = match Charset::for_label(&connection.terminal.encoding) {
+            Ok(charset) => charset,
+            Err(unknown) => {
+                return Some(SessionState::Failed {
+                    failure: Failure {
+                        stage: self.stage(),
+                        kind: FailureKind::Other,
+                        message: unknown.to_string(),
+                    },
+                });
+            }
+        };
         let (plan, remember_in) = match self.plan(connection, &keychain, &programs).await {
             Ok(planned) => planned,
             Err(failure) => return Some(SessionState::Failed { failure }),
@@ -297,18 +313,6 @@ impl Actor {
         interaction: Arc<dyn Interaction>,
         remembering: &KeychainInteraction,
     ) -> Option<SessionState> {
-        let charset = match Charset::for_label(&connection.terminal.encoding) {
-            Ok(charset) => charset,
-            Err(unknown) => {
-                return Some(SessionState::Failed {
-                    failure: Failure {
-                        stage: self.stage(),
-                        kind: FailureKind::Other,
-                        message: unknown.to_string(),
-                    },
-                });
-            }
-        };
         let total = hops(connection);
         let (stages_sender, mut stages) = mpsc::unbounded_channel();
         let observer = move |stage: RouteStage| {
@@ -334,7 +338,6 @@ impl Actor {
         let mut link = TelnetLink {
             writer,
             negotiation,
-            charset,
         };
         self.set_state(SessionState::Connected);
         if let Err(error) = link.writer.write_all(&first).await {
@@ -480,8 +483,7 @@ impl Actor {
                             let _ = link.writer.write_all(&received.reply).await;
                         }
                         if !received.data.is_empty() {
-                            let text = link.charset.decode(&received.data);
-                            self.emit(&text);
+                            self.emit(&received.data);
                         }
                     }
                     Err(error) => {
@@ -509,7 +511,7 @@ impl Actor {
                 {
                     self.take_telnet_size(size, link).await;
                 }
-                let encoded = link.charset.encode(&bytes);
+                let encoded = self.charset.encode(&bytes);
                 let escaped = link.negotiation.send(&encoded);
                 let _ = link.writer.write_all(&escaped).await;
             }
@@ -579,7 +581,8 @@ impl Actor {
                     self.take_size(size, channel).await;
                 }
                 // A failed write is the connection ending, which the channel reports next.
-                let _ = channel.write(&bytes).await;
+                let encoded = self.charset.encode(&bytes);
+                let _ = channel.write(&encoded).await;
             }
             Command::Resize { view, size } => {
                 if self.views.set_size(view, size) {
@@ -629,9 +632,11 @@ impl Actor {
         self.screen.resize(size);
     }
 
-    /// Output from the program: kept, drawn on the copy of the screen, and sent to every
-    /// view.
+    /// Output from the program, in the server's encoding: decoded to UTF-8, kept, drawn on the
+    /// copy of the screen, and sent to every view.
     fn emit(&mut self, bytes: &[u8]) {
+        let decoded = self.charset.decode(bytes);
+        let bytes = decoded.as_slice();
         self.screen.feed(self.output.end(), bytes);
         for batch in self.output.push(bytes) {
             let gone = self.views.output(&batch);
@@ -753,12 +758,10 @@ impl Actor {
     }
 }
 
-/// A Telnet session's way to its device: the stream's writing half, the negotiation, and the
-/// device's character encoding.
+/// A Telnet session's way to its device: the stream's writing half and the negotiation.
 struct TelnetLink {
     writer: WriteHalf<ByteStream>,
     negotiation: Negotiation,
-    charset: Charset,
 }
 
 /// The next stage reported, or never when there is nothing to report them.
