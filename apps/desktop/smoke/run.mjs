@@ -14,7 +14,8 @@
 // variable is asked, and the connection says it needs a keychain, naming its hop). And saving
 // where the person chooses (SSH-88): a personal connection moved into the team folder is one new
 // file there and needs no review; a team folder opened read-only is not offered as a place to
-// save.
+// save. And agents (SSH-64): a server's capability turned on in the settings is written to
+// the person's `ssh/agents.toml`, and the audit view is shown.
 //
 //   node smoke/run.mjs
 //
@@ -827,6 +828,24 @@ async function scenario(page) {
   await page.noSecretInPage(PASSPHRASE);
   await page.clickButton("Close");
   await page.clickButton("Close settings", { label: true });
+  step = "agent access is turned on in the settings, and the audit is shown";
+  await page.clickButton("Settings", { label: true });
+  await page.clickButton("Agents");
+  await page.waitForDialog("own permissions are the boundary");
+  const runOn = await page.mark(
+    "the box Run commands on changed",
+    `[...document.querySelectorAll('dialog[open] input[type=checkbox]')].find((e) => e.getAttribute('aria-label') === 'Run commands on changed')`,
+  );
+  await driver.evaluate(`document.querySelector(${JSON.stringify(runOn)}).click()`);
+  await page.waitFor("the box ticked", `document.querySelector(${JSON.stringify(runOn)})?.checked || undefined`);
+  const agentsFile = join(dirs.personal, "ssh", "agents.toml");
+  const written = () => existsSync(agentsFile) && /server = "changed"[\s\S]*run_commands = true/.test(readFileSync(agentsFile, "utf8"));
+  for (let waited = 0; !written() && waited < 5000; waited += 100) await new Promise((done) => setTimeout(done, 100));
+  if (!written()) throw new Error("turning agents on did not write the person's ssh/agents.toml");
+  await page.waitForDialog("No calls match.");
+  await page.shot("17-agents");
+  await page.clickButton("Close settings", { label: true });
+  await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
 
   step = "the app is still running";
   if (!driver.alive()) throw new Error("the app ended on its own");

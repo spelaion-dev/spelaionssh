@@ -34,6 +34,13 @@ entries listed; a larger file is refused with its size. Text is UTF-8; other byt
 base64 both ways (`encoding`). A transfer goes through a scratch file in the system's temporary
 folder, removed when it ends. The threat model comes with SSH-65.
 
+The app's agents page (SSH-64) is a category of Settings (`AgentsPage.tsx`, logic in
+`src/agents.ts`, commands in `src-tauri/src/agents.rs`): a box per capability per server,
+written by `Core::set_agent_access`; a guarded server asks twice in the page and the core
+refuses it without `GuardedConfirmation::GivenTwice`; a snippet for Claude Code, Claude
+Desktop and Codex that starts `spelaionssh mcp` (from beside the app when it is there,
+`mcp_setup`); and the audit, filtered by server, tool and outcome (`Core::agent_audit`).
+
 ## `spelaionssh check`
 - It uses `spelaionssh-config` alone and reads only the repository: never the personal
   folder, a secret or the keychain. It needs no trust, so it runs in any CI.

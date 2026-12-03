@@ -86,6 +86,12 @@ Rules:
   before agents get access (ADR-017).
 - **Agent access comes from the person's own file**, never from a server's: the
   configuration reads `ssh/agents.toml` and nothing in a team folder can change the answer.
+  It is written only by `spelaionssh_config::set_agent_access(personal, key, access)`, which
+  keeps every other entry and comment, removes the entry of a server that gets nothing, and
+  refuses a file that does not load (`AgentsWriteError::Broken`) instead of overwriting it.
+  `Config::agent_servers` lists every server with its access and whether it is guarded (one
+  whose type cannot be told counts as guarded); `Config::agents_problem` says why the file
+  does not load.
 - **A team's `known_hosts` comes as the person trusted it**: `ResolvedConnection::
   team_known_hosts` holds each trusted folder's file as text, every entry not trusted left
   out (ADR-014, SSH-86). The core hands it to the transport as it is, and nothing reads a
@@ -709,7 +715,8 @@ prompt `Question::ToolBeforeConnecting` (SSH-129).
 
 In code: `spelaionssh_store::{Store, StoreError, ConnectionRef, RecentConnection,
 SCHEMA_VERSION, FILE_NAME}`, and the audit (SSH-60): `Store::append_audit`, `Store::audit`,
-`AuditEntry`, `AuditRecord`, `AuditAction`, `AuditOutcome`. The workspace to restore (SSH-46):
+`AuditEntry`, `AuditRecord`, `AuditAction`, `AuditOutcome`; `Store::audit_query(AuditQuery)`
+reads the latest entries of one connection, tool or outcome (SSH-64). The workspace to restore (SSH-46):
 `Store::save_workspace` (whole, every time), `Store::workspace`, `Store::begin_run` (how the
 previous run ended: `PreviousRun::{None, Ended, CutShort}`) and `Store::end_run`, with
 `Workspace`, `SavedWindow`, `SavedTab`, `SavedLayout`, `SharedLayout`, `SavedPane` and
@@ -737,6 +744,12 @@ ended; after a crash every restored tab waits for the person.
 - `Core::agent_list_directory`, `agent_read_file` and `agent_write_file` (SSH-63) do the same for
   files, each under its capability, with `FileLimits`; a file's content is `FileContent::Text`
   or `Binary`, never guessed further.
+- **Turning agent access on is the core's** (SSH-64, MCP-8): `Core::set_agent_access(key,
+  access, GuardedConfirmation)` refuses to turn a capability on for a guarded server unless
+  the person confirmed twice (`GivenTwice`, `AgentAccessError::NeedsSecondConfirmation`);
+  turning one off never asks. The app's page asks the two questions and says so; it decides
+  nothing. `Core::agent_servers` and `Core::agent_audit(AuditQuery)` are what the page reads;
+  the core re-exports the audit's types so the app never depends on the store.
 
 ## Errors
 

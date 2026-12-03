@@ -183,7 +183,7 @@ mod tests {
 
     /// What `seed` wrote must still be readable at the latest version.
     fn check_seed(db: &mut Database, version: u32) {
-        let audit = db.audit(10).unwrap();
+        let audit = db.audit(&crate::AuditQuery::latest(10)).unwrap();
         assert_eq!(audit.len(), usize::from(version >= 2), "{audit:?}");
         let workspace = db.workspace().unwrap();
         if version >= 3 {

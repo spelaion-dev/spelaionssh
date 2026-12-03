@@ -87,6 +87,20 @@ export const commands = {
 	 *  it is never offered as a place to save, and nothing in it is changed from here.
 	 */
 	setTeamFolderReadOnly: (root: string, readOnly: boolean) => typedError<null, CommandError>(__TAURI_INVOKE("set_team_folder_read_only", { root, readOnly })),
+	/**  Every server and what agents may do on it, with the files read again first. */
+	agentServers: () => typedError<AgentServersItem_Serialize, CommandError>(__TAURI_INVOKE("agent_servers")),
+	/**
+	 *  Sets what agents may do on a server. `confirmed_twice` says the person answered the page's
+	 *  two questions for a guarded server; without it the core refuses to turn one on.
+	 */
+	setAgentAccess: (folder: string | null, id: string, access: AgentAccessItem, confirmedTwice: boolean) => typedError<null, CommandError>(__TAURI_INVOKE("set_agent_access", { folder, id, access, confirmedTwice })),
+	/**  The latest audit entries the filter keeps, the latest first. */
+	agentAudit: (filter: AuditFilterItem_Deserialize) => typedError<AuditEntryItem_Serialize[], CommandError>(__TAURI_INVOKE("agent_audit", { filter })),
+	/**
+	 *  How an MCP client starts SpelaionSSH's server: `spelaionssh mcp`, from beside the app when
+	 *  it is there.
+	 */
+	mcpSetup: () => typedError<McpSetupItem, CommandError>(__TAURI_INVOKE("mcp_setup")),
 	/**  Every `known_hosts`, line by line, read now. */
 	knownHosts: () => typedError<KnownHostsItem_Serialize, CommandError>(__TAURI_INVOKE("known_hosts")),
 	/**
@@ -324,6 +338,13 @@ export const events = {
 };
 
 /* Types */
+/**  What agents may do on a server, each capability alone. */
+export type AgentAccessItem = {
+	runCommands: boolean,
+	readFiles: boolean,
+	writeFiles: boolean,
+};
+
 export type AgentItem = {
 	kind: AgentKindItem,
 	state: AgentStateItem,
@@ -343,6 +364,48 @@ export type AgentKindItem =
 "sshAgent" | 
 /**  Windows' OpenSSH agent (the `ssh-agent` service). */
 "openSsh" | "pageant";
+
+/**  A server, as the page lists it. */
+export type AgentServerItem = AgentServerItem_Serialize | AgentServerItem_Deserialize;
+
+/**  A server, as the page lists it. */
+export type AgentServerItem_Deserialize = {
+	/**  Its team folder's root; `null` for a personal server. */
+	folder?: string | null,
+	id: string,
+	access: AgentAccessItem,
+	/**  Turning a capability on is asked twice (MCP-8). */
+	guarded: boolean,
+	/**  Its environment type's name, when it resolves to one. */
+	environment?: string | null,
+};
+
+/**  A server, as the page lists it. */
+export type AgentServerItem_Serialize = {
+	/**  Its team folder's root; `null` for a personal server. */
+	folder: string | null,
+	id: string,
+	access: AgentAccessItem,
+	/**  Turning a capability on is asked twice (MCP-8). */
+	guarded: boolean,
+	/**  Its environment type's name, when it resolves to one. */
+	environment: string | null,
+};
+
+/**  Every server, and why the person's file does not load, when it does not. */
+export type AgentServersItem = AgentServersItem_Serialize | AgentServersItem_Deserialize;
+
+/**  Every server, and why the person's file does not load, when it does not. */
+export type AgentServersItem_Deserialize = {
+	servers: AgentServerItem_Deserialize[],
+	problem?: string | null,
+};
+
+/**  Every server, and why the person's file does not load, when it does not. */
+export type AgentServersItem_Serialize = {
+	servers: AgentServerItem_Serialize[],
+	problem: string | null,
+};
 
 /**  What an agent said. */
 export type AgentStateItem = { state: "answering"; keys: AgentKeyItem[] } | { state: "notRunning"; why: string } | { state: "failed"; message: string };
@@ -364,6 +427,79 @@ export type AnswerItem = { kind: "cancel" } |
  *  only for a question that offers it (`canKeep`).
  */
 { kind: "secretUntilClosed"; secret: SecretText };
+
+/**  A connection, as an audit entry names it. */
+export type AuditConnectionItem = AuditConnectionItem_Serialize | AuditConnectionItem_Deserialize;
+
+/**  A connection, as an audit entry names it. */
+export type AuditConnectionItem_Deserialize = {
+	folder?: string | null,
+	id: string,
+};
+
+/**  A connection, as an audit entry names it. */
+export type AuditConnectionItem_Serialize = {
+	folder: string | null,
+	id: string,
+};
+
+/**  One call of an agent. */
+export type AuditEntryItem = AuditEntryItem_Serialize | AuditEntryItem_Deserialize;
+
+/**  One call of an agent. */
+export type AuditEntryItem_Deserialize = {
+	/**  Counted from 1, in the order calls were recorded. */
+	sequence: number,
+	/**  When, in milliseconds since the Unix epoch. */
+	atMs: number | null,
+	client: string,
+	connection?: AuditConnectionItem_Deserialize | null,
+	tool: AuditToolItem,
+	/**  The command or path, as the agent sent it. */
+	request: string,
+	outcome: AuditOutcomeItem,
+	/**  The core's words for how it ended: an exit status, a size, why it was refused. */
+	message: string,
+};
+
+/**  One call of an agent. */
+export type AuditEntryItem_Serialize = {
+	/**  Counted from 1, in the order calls were recorded. */
+	sequence: number,
+	/**  When, in milliseconds since the Unix epoch. */
+	atMs: number | null,
+	client: string,
+	connection: AuditConnectionItem_Serialize | null,
+	tool: AuditToolItem,
+	/**  The command or path, as the agent sent it. */
+	request: string,
+	outcome: AuditOutcomeItem,
+	/**  The core's words for how it ended: an exit status, a size, why it was refused. */
+	message: string,
+};
+
+/**  Which entries the audit view shows: the latest `limit` that match every filter given. */
+export type AuditFilterItem = AuditFilterItem_Serialize | AuditFilterItem_Deserialize;
+
+/**  Which entries the audit view shows: the latest `limit` that match every filter given. */
+export type AuditFilterItem_Deserialize = {
+	connection?: AuditConnectionItem_Deserialize | null,
+	tool?: AuditToolItem | null,
+	outcome?: AuditOutcomeItem | null,
+	limit: number,
+};
+
+/**  Which entries the audit view shows: the latest `limit` that match every filter given. */
+export type AuditFilterItem_Serialize = {
+	connection: AuditConnectionItem_Serialize | null,
+	tool: AuditToolItem | null,
+	outcome: AuditOutcomeItem | null,
+	limit: number,
+};
+
+export type AuditOutcomeItem = "done" | "failed" | "refused";
+
+export type AuditToolItem = "listConnections" | "runCommand" | "listDirectory" | "readFile" | "writeFile";
 
 /**  A way to authenticate, as a server's file writes it. */
 export type AuthMethodItem = "agent" | "key" | "password" | "keyboardInteractive";
@@ -1163,6 +1299,17 @@ export type LoginTriedItem_Serialize = { kind: "password" } | { kind: "keyboardI
 export type MadeKeyItem = {
 	path: string,
 	publicLine: string,
+};
+
+/**  How an MCP client starts SpelaionSSH's server: the program and its arguments. */
+export type McpSetupItem = {
+	command: string,
+	args: string[],
+	/**
+	 *  The `spelaionssh` program was found beside the app; when not, `command` is its bare
+	 *  name, for one installed where the client can find it.
+	 */
+	found: boolean,
 };
 
 export type MiddleButtonItem = "paste" | "nothing";

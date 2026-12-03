@@ -18,7 +18,7 @@ use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
 use spelaionssh_config::{AgentAccess, ConnectionKey, ResolveError, ResolvedConnection};
-use spelaionssh_store::{AuditAction, AuditEntry, AuditOutcome, ConnectionRef, Store};
+use spelaionssh_store::{AuditEntry, Store};
 
 use crate::Core;
 
@@ -608,5 +608,116 @@ impl Core {
             Ok(Written(written))
         })
         .await
+    }
+}
+
+pub use spelaionssh_config::{AgentServer, AgentsWriteError};
+pub use spelaionssh_store::{
+    AuditAction, AuditOutcome, AuditQuery, AuditRecord, ConnectionRef, StoreError,
+};
+
+/// Whether the person confirmed, twice, turning agents on for a guarded server (MCP-8). The
+/// page asks; the core refuses a guarded server without it, whichever adapter calls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuardedConfirmation {
+    /// Not asked, or not answered twice.
+    NotGiven,
+    /// The person confirmed twice, knowing the server's environment type.
+    GivenTwice,
+}
+
+/// Why agent access was not changed.
+#[derive(Debug, thiserror::Error)]
+pub enum AgentAccessError {
+    #[error("there is no server {0} here")]
+    UnknownServer(String),
+    /// A guarded server (or one whose environment type cannot be told now) turns a capability
+    /// on: the person must confirm twice.
+    #[error(
+        "{server} is a server of a guarded environment type{}: turning agents on for it needs a \
+         second, explicit confirmation",
+        environment.as_deref().map(|name| format!(" ({name})")).unwrap_or_default()
+    )]
+    NeedsSecondConfirmation {
+        server: String,
+        environment: Option<String>,
+    },
+    #[error(transparent)]
+    Write(#[from] AgentsWriteError),
+}
+
+/// What the agents page shows: every server and what agents may do on it, and why the
+/// person's file does not load, when it does not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentServers {
+    pub servers: Vec<AgentServer>,
+    /// `ssh/agents.toml` does not load: no agent gets anything, and it is not written.
+    pub problem: Option<String>,
+}
+
+fn shown(key: &ConnectionKey) -> String {
+    match &key.folder {
+        Some(folder) => format!("{} of {}", key.id, folder.as_path().display()),
+        None => key.id.to_string(),
+    }
+}
+
+impl Core {
+    /// Every server, with what agents may do on it, as the configuration last loaded says.
+    pub fn agent_servers(&self) -> AgentServers {
+        self.with_config(|config| AgentServers {
+            servers: config.agent_servers(),
+            problem: config.agents_problem().map(ToString::to_string),
+        })
+    }
+
+    /// Sets what agents may do on `key`, in the person's `ssh/agents.toml` (MCP-2). Turning a
+    /// capability on for a guarded server is refused unless `confirmation` is
+    /// [`GuardedConfirmation::GivenTwice`] (MCP-8); turning one off never asks. The caller
+    /// reloads the configuration afterwards.
+    pub fn set_agent_access(
+        &self,
+        key: &ConnectionKey,
+        access: AgentAccess,
+        confirmation: GuardedConfirmation,
+    ) -> Result<(), AgentAccessError> {
+        let (server, personal) = self.with_config(|config| {
+            (
+                config
+                    .agent_servers()
+                    .into_iter()
+                    .find(|server| &server.key == key),
+                config.personal_folder().to_path_buf(),
+            )
+        });
+        let server = server.ok_or_else(|| AgentAccessError::UnknownServer(shown(key)))?;
+        let before = server.access;
+        let turns_on = (access.run_commands && !before.run_commands)
+            || (access.read_files && !before.read_files)
+            || (access.write_files && !before.write_files);
+        match confirmation {
+            GuardedConfirmation::GivenTwice => {}
+            GuardedConfirmation::NotGiven if turns_on && server.guarded => {
+                return Err(AgentAccessError::NeedsSecondConfirmation {
+                    server: shown(key),
+                    environment: server.environment,
+                });
+            }
+            GuardedConfirmation::NotGiven => {}
+        }
+        spelaionssh_config::set_agent_access(&personal, key, access)?;
+        Ok(())
+    }
+
+    /// The audit's latest entries `query` keeps, the latest first, from the person's local
+    /// store: what agents asked, and how each call ended (MCP-5).
+    pub async fn agent_audit(&self, query: AuditQuery) -> Result<Vec<AuditRecord>, StoreError> {
+        let file = self.with_config(|config| {
+            config
+                .personal_folder()
+                .join("ssh")
+                .join(spelaionssh_store::FILE_NAME)
+        });
+        Store::open(file).await?.audit_query(query).await
     }
 }
