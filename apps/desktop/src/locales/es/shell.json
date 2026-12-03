@@ -225,7 +225,8 @@
       "ended": "Terminada",
       "lost": "Perdida",
       "failed": "Fallida"
-    }
+    },
+    "legacyAlgorithms": "Esta sesión usa algoritmos heredados ({{algorithms}}), que permite el ajuste legacy_algorithms de este servidor: alguien en su camino capaz de romperlos podría leer o cambiar lo que envía."
   },
   "prompts": {
     "unknownHost": {

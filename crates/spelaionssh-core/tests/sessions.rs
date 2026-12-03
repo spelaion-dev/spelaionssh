@@ -642,6 +642,7 @@ fn announced(events: &[CoreEvent], session: SessionId) -> Vec<SessionState> {
                 (*id == session).then(|| state.clone())
             }
             CoreEvent::SessionOnConnection { .. }
+            | CoreEvent::LegacyAlgorithms { .. }
             | CoreEvent::SessionRemoved { .. }
             | CoreEvent::GroupChanged { .. }
             | CoreEvent::SecretNotSaved { .. } => None,
@@ -1701,4 +1702,192 @@ impl Interaction for WrongPassword {
     async fn ask_secret(&self, _request: &SecretRequest) -> Option<Secret> {
         Some(Secret::new(WRONG_PASSWORD))
     }
+}
+
+/// A local port that leads to bastion2's `port`: each connection to it is a new stream over one
+/// route to bastion1, made by the transport. The configuration cannot send a server through a
+/// bastion yet (network profiles), and bastion2 is not reachable from here otherwise.
+async fn through_bastion1(bastion: &(String, u16), keys: &Path, port: u16) -> u16 {
+    let spec = spelaion_transport::RouteSpec {
+        hops: vec![spelaion_transport::HopSpec {
+            host: bastion.0.clone(),
+            port: bastion.1,
+            user: env::SSH_USER.into(),
+            auth: vec![spelaion_transport::AuthMethod::Key],
+            identity_file: Some(keys.join("id_ed25519")),
+            password: None,
+            command: None,
+        }],
+        ..Default::default()
+    };
+    let known = KnownHosts {
+        team_files: Vec::new(),
+        user_file: None,
+        app_file: keys.join("known_hosts"),
+    };
+    let route = spelaion_transport::Route::connect(&spec, &known, Arc::new(NonInteractive))
+        .await
+        .expect("bastion1 reached");
+    let route = Arc::new(route);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a local port");
+    let local = listener.local_addr().expect("its address").port();
+    tokio::spawn(async move {
+        while let Ok((mut accepted, _)) = listener.accept().await {
+            let route = Arc::clone(&route);
+            tokio::spawn(async move {
+                let target = spelaion_transport::Target {
+                    host: "bastion2".into(),
+                    port,
+                };
+                if let Ok(mut stream) = route.stream(&target).await {
+                    let _ = tokio::io::copy_bidirectional(&mut accepted, &mut stream).await;
+                }
+            });
+        }
+    });
+    local
+}
+
+/// A core whose servers are bastion2's listeners, each reached by a local port that leads
+/// there through bastion1, with the `legacy_algorithms` switch on (ADR-019): `legacy` is
+/// 2210, which speaks only legacy key exchanges and ciphers, and `modern` is bastion2's own
+/// port, which offers better. Both have bastion2's host key.
+async fn legacy_fixture() -> Option<Fixture> {
+    let bastion = split(&env::address(env::SSH_BASTION)?);
+    let keys = env::keys()?;
+    let dir = tempfile::tempdir().expect("a temporary folder");
+    let root = dir.path();
+    let identity = keys.join("id_ed25519");
+    let bastion2 = host_key(&keys, "bastion2");
+    let mut lines = String::new();
+    for (id, listener) in [("legacy", 2210), ("modern", 22)] {
+        let local = through_bastion1(&bastion, &keys, listener).await;
+        let mut text = server("127.0.0.1", local, "[\"key\"]", Some(&identity));
+        text.push_str("legacy_algorithms = true\n");
+        write(root, &format!("servers/{id}.toml"), &text);
+        lines.push_str(&format!("[127.0.0.1]:{local} {bastion2}\n"));
+    }
+    let known_hosts = root.join("known_hosts");
+    std::fs::write(&known_hosts, lines).expect("known_hosts written");
+    let core = Core::new(
+        Config::load(root, &[]),
+        KnownHosts {
+            team_files: Vec::new(),
+            user_file: None,
+            app_file: known_hosts,
+        },
+    );
+    Some(Fixture { core, _dir: dir })
+}
+
+/// Opens `id` and returns the events of its session until its terminal was refused: bastion2
+/// is a jump server, which refuses a terminal, so the session ends `Failed` there, after its
+/// connection agreed its algorithms.
+async fn events_of(
+    core: &Core,
+    id: &str,
+    events: &mut Subscription<CoreEvent>,
+) -> (SessionId, Vec<CoreEvent>) {
+    let session = core
+        .open(&key(id), SIZE, Arc::new(NonInteractive))
+        .await
+        .expect("the server resolves");
+    let mut seen = Vec::new();
+    events_until(events, &mut seen, "its terminal refused", |event| {
+        matches!(
+            event,
+            CoreEvent::SessionChanged {
+                session: id,
+                state: SessionState::Failed { failure },
+            } if *id == session && failure.stage == ConnectStage::Opening
+        )
+    })
+    .await;
+    let seen = seen
+        .into_iter()
+        .filter(|event| match event {
+            CoreEvent::SessionOpened { session: id, .. }
+            | CoreEvent::SessionChanged { session: id, .. }
+            | CoreEvent::LegacyAlgorithms { session: id, .. }
+            | CoreEvent::SessionOnConnection { session: id, .. }
+            | CoreEvent::SecretNotSaved { session: id, .. }
+            | CoreEvent::SessionRemoved { session: id } => *id == session,
+            CoreEvent::GroupChanged { .. } => false,
+        })
+        .collect();
+    (session, seen)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_with_a_legacy_algorithm_names_it_and_one_that_uses_none_says_nothing() {
+    let Some(fixture) = legacy_fixture().await else {
+        return;
+    };
+    let core = &fixture.core;
+    let mut events = core.subscribe();
+
+    // Old equipment: the first legacy key exchange and cipher in the app's order, named once,
+    // as soon as the connection is up and before its terminal is asked for.
+    let (legacy, seen) = events_of(core, "legacy", &mut events).await;
+    let expected = vec![
+        "diffie-hellman-group14-sha1".to_string(),
+        "aes256-cbc".to_string(),
+    ];
+    let named: Vec<usize> = seen
+        .iter()
+        .enumerate()
+        .filter(|(_, event)| matches!(event, CoreEvent::LegacyAlgorithms { .. }))
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(named.len(), 1, "announced once: {seen:?}");
+    assert_eq!(
+        seen[named[0]],
+        CoreEvent::LegacyAlgorithms {
+            session: legacy,
+            algorithms: expected.clone(),
+        }
+    );
+    let opening = seen
+        .iter()
+        .position(|event| {
+            matches!(
+                event,
+                CoreEvent::SessionChanged {
+                    state: SessionState::Connecting {
+                        stage: ConnectStage::Opening
+                    },
+                    ..
+                }
+            )
+        })
+        .expect("its terminal was asked for");
+    assert!(named[0] < opening, "before the terminal: {seen:?}");
+    let listed = core.sessions();
+    let summary = listed
+        .iter()
+        .find(|summary| summary.session == legacy)
+        .expect("listed");
+    assert_eq!(
+        summary.legacy_algorithms, expected,
+        "a window that comes later learns it"
+    );
+
+    // The switch on and a server that offers better: nothing legacy is used, nothing is said.
+    let (modern, seen) = events_of(core, "modern", &mut events).await;
+    assert!(
+        !seen
+            .iter()
+            .any(|event| matches!(event, CoreEvent::LegacyAlgorithms { .. })),
+        "{seen:?}"
+    );
+    let listed = core.sessions();
+    let summary = listed
+        .iter()
+        .find(|summary| summary.session == modern)
+        .expect("listed");
+    assert!(summary.legacy_algorithms.is_empty());
+    core.close(legacy);
+    core.close(modern);
 }

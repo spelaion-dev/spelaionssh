@@ -225,7 +225,8 @@
       "ended": "Ended",
       "lost": "Lost",
       "failed": "Failed"
-    }
+    },
+    "legacyAlgorithms": "This session uses legacy algorithms ({{algorithms}}), allowed by this server's legacy_algorithms setting: someone on its path who can break them could read or change what it sends."
   },
   "prompts": {
     "unknownHost": {

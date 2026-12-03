@@ -50,7 +50,8 @@ spelaionssh-testing.workspace = true
 tempfile.workspace = true
 # The tests' views keep a screen too, to compare a rebuilt view with one that watched.
 vt100.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+# `net`: a test reaches bastion2 through a local port.
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "net"] }
 
 [lints]
 workspace = true

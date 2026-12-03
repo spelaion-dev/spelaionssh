@@ -176,6 +176,8 @@ the tab strip over the sessions.
   is selected and is the terminal's ^C otherwise, as Windows Terminal does; ⌘C on macOS. The
   right button opens the terminal's menu or pastes, the middle button pastes or does nothing,
   and selecting can copy, as Settings says.
+- **A session weaker than it should be says so above its terminal**, in an amber banner with
+  the unencrypted icon, for as long as its tab is open: legacy algorithms, named (ADR-019).
 - **A paste of several lines asks first**, from the keys, the menu or a mouse button alike: the
   lines as they will be sent (12 at most, each cut to 200 characters, the rest counted) and
   Cancel with the focus. On a server whose environment type is guarded it says so and its
