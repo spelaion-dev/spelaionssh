@@ -73,8 +73,16 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   (`[[hops]]` table by table when their number is unchanged); `delete_personal_profile`
   refuses while `servers_naming_profile` names any.
 
-Still to come: SSH-83 (the other secret references, and a profile's), SSH-39 (team folders
-and trust), SSH-60 (`ssh/agents.toml`) and SSH-87 (`check`).
+- `references.rs` (SSH-83): `secret_reference(text, &SecretOwner)` turns a reference's text
+  into a `SecretRef` and names its entry: the owner's own (`SecretOwner::own_entry`: a
+  server's `ssh~/…` or `ssh-repo:<folder>/…`, a profile's hop or proxy with SpelaionDB's
+  `~/tunnel/…` or `repo:<folder>/tunnel/…`), a named one (raw in the personal layer,
+  `repo:<folder>/<name>` in a team folder), refusing names with another entry's prefix and,
+  from a team folder, `op://` and `cmd:` until trust (SSH-39). No message repeats the text.
+  The core reads them (`spelaionssh_core::secrets`, `Programs` for `op` and `cmd:`).
+
+Still to come: SSH-39 (team folders and trust), SSH-60 (`ssh/agents.toml`) and SSH-87
+(`check`).
 
 ## Contract
 `docs/contracts.md`, "Configuration → core": `load`, `list`, `resolve`. `resolve` refuses in a

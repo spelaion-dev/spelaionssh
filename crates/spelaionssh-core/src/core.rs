@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard, RwLock, Weak};
 
 use spelaion_transport::{Interaction, KnownHosts};
 
-use crate::secrets::{Keychain, SystemKeychain};
+use crate::secrets::{Keychain, Programs, SystemKeychain, SystemPrograms};
 use spelaionssh_config::{Config, ConnectionKey, ResolveError, ResolvedEndpoint};
 use tokio::sync::mpsc;
 
@@ -64,6 +64,8 @@ pub(crate) struct Shared {
     config: RwLock<Config>,
     /// Where `password = { secret = "keychain" }` is read, and remembered.
     keychain: Arc<dyn Keychain>,
+    /// What runs `op://` and `cmd:` password references.
+    programs: Arc<dyn Programs>,
     routes: Routes,
     next_session: AtomicU64,
     next_view: AtomicU64,
@@ -95,10 +97,22 @@ impl Core {
         known_hosts: KnownHosts,
         keychain: Arc<dyn Keychain>,
     ) -> Self {
+        Self::with_secrets(config, known_hosts, keychain, Arc::new(SystemPrograms))
+    }
+
+    /// [`Core::new`], with the secrets of `keychain` and the password programs (`op://`,
+    /// `cmd:`) of `programs` instead of the system's.
+    pub fn with_secrets(
+        config: Config,
+        known_hosts: KnownHosts,
+        keychain: Arc<dyn Keychain>,
+        programs: Arc<dyn Programs>,
+    ) -> Self {
         Self {
             shared: Arc::new(Shared {
                 config: RwLock::new(config),
                 keychain,
+                programs,
                 routes: Routes::new(known_hosts),
                 next_session: AtomicU64::new(1),
                 next_view: AtomicU64::new(1),
@@ -174,6 +188,7 @@ impl Core {
             connection,
             routes: self.shared.routes.clone(),
             keychain: self.shared.keychain.clone(),
+            programs: self.shared.programs.clone(),
             interaction,
             size,
             recent_output_bytes: RECENT_OUTPUT_DEFAULT_BYTES,

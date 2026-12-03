@@ -125,6 +125,11 @@ Service over libdbus) in the brand's service `Spelaion`; tests use one in memory
 `Core::with_keychain` takes it. No keychain at all is `KeychainError::Unavailable`, whose
 message names a key, an agent and `prompt`.
 
+`op://` and `cmd:` (SSH-83) run through the `Programs` trait (`SystemPrograms`: `op read
+<reference>`, `sh -c` or `cmd /C`), on a blocking thread with the rest of the reading
+(`Actor::plan`). A failure says how the program ended and what it wrote on its error output,
+never its standard output (the password) nor the command line (`tests/references.rs`).
+
 `tests/secrets.rs` tries every way out: `Debug`, serde, error messages, a keychain that fails,
 forgets or garbles, and every `log` record of a real login (russh logs through `log`).
 `the_system_keychain_keeps_reads_and_forgets_an_entry` uses this machine's keychain and skips,

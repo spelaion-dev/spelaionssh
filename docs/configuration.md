@@ -400,7 +400,27 @@ variable never chooses what it names. `description` and `tags` are shown as writ
 | `cmd:<command>` | A command's output: your team's secret manager |
 
 The app reads the value when it connects and keeps it only in memory. `op://` and `cmd:` run
-a program: from a team folder, only once you have trusted it.
+a program: from a team folder, only once you have trusted it. A command's output is never
+shown, nor the command itself when it fails: only how it ended and what it said on its error
+output. Variables are not replaced in a reference: it is read as written.
+
+Which keychain entry a reference reads, all in the keychain service `Spelaion`, shared with
+SpelaionDB:
+
+- `keychain` is the entry of that one server: `ssh~/<id>/password` for a personal server,
+  `ssh-repo:<folder>/<id>/password` for a team folder's, with the folder's path. A network
+  profile's hop or proxy uses SpelaionDB's own names (`~/tunnel/<profile>/<n>/password`,
+  `~/tunnel/<profile>/proxy/password`, or `repo:<folder>/tunnel/…` in a team folder), so a
+  bastion's password is typed once for both products.
+- `keychain:<name>` in **your personal files** is the entry `<name>`, exactly the one
+  SpelaionDB reads: one name is one secret in both products.
+- `keychain:<name>` in **a team folder's files** is the entry `repo:<folder>/<name>`, with the
+  folder's path. A repository's files cannot choose that path, so two repositories never share
+  an entry, and one cannot read another's password by naming it (ADR-008). SpelaionDB reads
+  the bare `<name>` in every layer, so a team's named secret is not shared with it.
+- A name that starts the way another kind of entry does (`~/`, `repo:`, `key:`, `ssh~/`,
+  `ssh-repo:`) is refused in every file: no file can name an entry that is not its own, such as
+  another repository's, a personal server's or a key's remembered passphrase.
 
 ## What a server inherits
 

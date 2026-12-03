@@ -343,11 +343,10 @@ fn what_is_not_read_yet_is_refused_never_used_in_part() {
             "there is no network profile of that name",
         ),
         (
-            // Only `keychain` is read today (SSH-34); the rest is SSH-83's. The message never
-            // repeats the reference: a password written there by mistake would be shown.
+            // A password typed where its reference goes: refused, and never repeated.
             "password",
-            "host = \"h\"\nuser = \"u\"\nauth = [\"password\"]\npassword = { secret = \"env:PASS_hunter2\" }\n",
-            "this kind of password reference cannot be used yet: only `password = { secret = \"keychain\" }` can",
+            "host = \"h\"\nuser = \"u\"\nauth = [\"password\"]\npassword = { secret = \"hunter2\" }\n",
+            "`password`: not a secret reference",
         ),
     ];
     for (id, body, _) in &cases {
