@@ -732,6 +732,7 @@ export function errorDetail(
     case "folderNotOpened":
     case "trustNotRecorded":
     case "invalidSetting":
+    case "xServerNotStarted":
       return { key: "errors.asGiven", values: { detail: error.detail } };
     default: {
       const unknown: never = error;

@@ -112,8 +112,8 @@ pub use settings::{
     MAX_LOCK_UNUSED_KEYS_AFTER, MAX_SCROLLBACK, MAX_WINDOW_TITLE, MiddleButton, Mouse, OnOutput,
     Renderer, RightButton, SETTINGS_FILE, SETTINGS_SCHEMA_URL, SETTINGS_SCHEMA_VERSION, Scrolling,
     Settings, SettingsError, SidebarSide, TabSettings, TerminalSettings, Theme, TreeSettings,
-    UpdateSettings, WINDOW_TITLE_PLACEHOLDERS, load_settings, parse_settings, save_settings,
-    settings_path, settings_schema,
+    UpdateSettings, WINDOW_TITLE_PLACEHOLDERS, XServerSettings, XServerStart, load_settings,
+    parse_settings, save_settings, settings_path, settings_schema,
 };
 pub use tools::{
     PLACEHOLDERS, TOOLS_FILE, ToolDefinition, argument_problem, built_in as built_in_tools,

@@ -378,7 +378,8 @@ impl Actor {
             stage: ConnectStage::Opening,
         });
         let requested = self.size;
-        let starting = start_shell(channel, connection, requested);
+        let x_server = self.core.upgrade().map(|core| core.x_server());
+        let starting = start_shell(channel, connection, requested, x_server);
         // A channel that does not start is dropped here, and then its lease: the connection
         // closes if it was its last.
         let channel = match self.while_connecting(starting, None, total).await {
@@ -1105,6 +1106,7 @@ async fn start_shell(
     mut channel: SessionChannel,
     connection: &ResolvedConnection,
     size: TerminalSize,
+    x_server: Option<crate::x_server::XServer>,
 ) -> Result<(SessionChannel, Vec<SessionNotice>), TransportError> {
     let mut notices = Vec::new();
     let mut refused = Vec::new();
@@ -1124,7 +1126,7 @@ async fn start_shell(
         });
     }
     if connection.session.x11 {
-        notices.push(x11(&mut channel, connection).await?);
+        notices.push(x11(&mut channel, connection, x_server).await?);
     }
     channel
         .request_pty(
@@ -1144,21 +1146,38 @@ async fn start_shell(
 const X11_ANSWER: Duration = Duration::from_secs(2);
 
 /// Asks for X11 forwarding (SSH-72), to the display of the person's settings or, when they
-/// set none, the app's `DISPLAY`, once it answers. Nothing is asked of the server when there is
-/// no display or it does not answer: the session opens without it, saying why.
+/// set none, the app's `DISPLAY`, once it answers. When the settings have the app start the
+/// person's X server for a session, it is started first (SSH-133). Nothing is asked of the
+/// server when there is no display or it does not answer: the session opens without it, saying
+/// why and what to install.
 async fn x11(
     channel: &mut SessionChannel,
     connection: &ResolvedConnection,
+    x_server: Option<crate::x_server::XServer>,
 ) -> Result<SessionNotice, TransportError> {
-    let text = connection.session.x11_display.clone().or_else(|| {
+    let mut text = connection.session.x11_display.clone().or_else(|| {
         std::env::var("DISPLAY")
             .ok()
             .filter(|display| !display.trim().is_empty())
     });
+    if let Some(x_server) = x_server {
+        match x_server.for_session().await {
+            crate::x_server::ForSession::NotStarted => {}
+            crate::x_server::ForSession::Answers { display } => text = Some(display),
+            crate::x_server::ForSession::Unavailable { display, why } => {
+                return Ok(SessionNotice::X11Unavailable {
+                    display: Some(display),
+                    why,
+                });
+            }
+        }
+    }
     let Some(text) = text else {
         return Ok(SessionNotice::X11Unavailable {
             display: None,
-            why: "no display is set in the settings, and the app has no DISPLAY".into(),
+            why: crate::x_server::no_x_server(
+                "no display is set in the settings, and the app has no DISPLAY",
+            ),
         });
     };
     let display = match spelaion_transport::X11Display::parse(&text) {
@@ -1173,7 +1192,7 @@ async fn x11(
     if let Err(why) = display.answers(X11_ANSWER).await {
         return Ok(SessionNotice::X11Unavailable {
             display: Some(text),
-            why,
+            why: crate::x_server::no_x_server(&why),
         });
     }
     Ok(if channel.request_x11(&display).await? {

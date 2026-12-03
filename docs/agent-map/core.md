@@ -34,7 +34,11 @@ agent forwarding before the terminal, the terminal of `[terminal] type`, then th
 the shell; what was refused, and a forwarded agent, are `SessionNotice`s announced once
 (`tests/session_options.rs`). X11 (SSH-72): `actor::x11` takes the display from
 `SessionOptions::x11_display` (the settings) or `DISPLAY`, checks it answers in 2 s, and only
-then asks for X11; otherwise the session opens with `X11Unavailable` (`tests/x11.rs`). External tools (SSH-127, `src/tools.rs`): `Core::start_tool`
+then asks for X11; otherwise the session opens with `X11Unavailable` (`tests/x11.rs`). The
+person's X server (SSH-133, `src/x_server.rs`): `XServer` holds the settings and the child it
+started (`kill_on_drop`) behind a tokio `Mutex`, so two sessions never start two; `actor::x11`
+calls `for_session` first. `tests/x_server.rs`'s X server is the test binary listening on a TCP
+display. External tools (SSH-127, `src/tools.rs`): `Core::start_tool`
 resolves the server, its tool and the tool's program (`find_program`, `PATHEXT` on Windows),
 and with a route opens `Route::connect_observed` to the jump servers, where each local
 connection is a `Route::stream` to the server's port. The forward goes in `Forwards` with

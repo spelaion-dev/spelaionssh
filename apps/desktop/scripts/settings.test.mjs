@@ -1,7 +1,7 @@
 // The settings' logic that needs no window (src/settings.ts, src/theme.ts, SSH-48).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fieldOf, numberRange, SETTINGS_CATEGORIES, wholeNumber, withField } from "../src/settings.ts";
+import { argumentsOf, argumentsText, fieldOf, numberRange, SETTINGS_CATEGORIES, wholeNumber, withField } from "../src/settings.ts";
 
 // theme.ts reads the system's scheme when it loads: Node has no window.
 globalThis.window = { matchMedia: () => ({ matches: false, addEventListener() {} }) };
@@ -45,4 +45,18 @@ test("the theme follows the system unless one is chosen", () => {
 
 test("the Settings dialog lists its categories in order, appearance first", () => {
   assert.deepEqual([...SETTINGS_CATEGORIES], ["appearance", "terminal", "scrolling", "mouse", "tabs", "connections", "keys", "values", "knownHosts", "shortcuts", "updates"]);
+});
+
+test("an X server's arguments are one line, split at spaces outside double quotes", () => {
+  assert.deepEqual(argumentsOf(":0 -multiwindow  -clipboard"), [":0", "-multiwindow", "-clipboard"]);
+  assert.deepEqual(argumentsOf('-logfile "C:/My Logs/x.log" ""'), ["-logfile", "C:/My Logs/x.log", ""]);
+  assert.deepEqual(argumentsOf('-title "say \\"hi\\""'), ["-title", 'say "hi"']);
+  assert.deepEqual(argumentsOf("   "), []);
+  // A shell's characters are only characters: nothing reads them.
+  assert.deepEqual(argumentsOf(":0 ; calc & del"), [":0", ";", "calc", "&", "del"]);
+  for (const args of [[":0", "-multiwindow"], ["-logfile", "C:/My Logs/x.log", ""], ["-title", 'say "hi"']]) {
+    assert.deepEqual(argumentsOf(argumentsText(args)), args);
+  }
+  assert.equal(fieldOf("x_server.program"), "xServerProgram");
+  assert.equal(fieldOf("x_server.args"), "xServerArgs");
 });

@@ -303,7 +303,7 @@ keepalive_interval = 15         # seconds, for a server that sets none; 0 sends 
 lock_unused_keys_after = 0      # minutes a key unlocked until the app closes may go unused
                                 # before it is locked again; 0 keeps it until "Lock keys"
 x11_display = ""                # where servers with `session.x11` show windows, such as ":0";
-                                # empty, the app's DISPLAY. The app brings no X server
+                                # empty, the app's DISPLAY, else ":0" when an X server is set
 
 [tree]
 follow_active_tab = false       # the tree selects the server of the tab in front
@@ -317,10 +317,29 @@ every_session = false           # a server or folder can still turn its own on o
 directory = ""                  # a full path; empty is ssh/logs in this folder
 file_name = "{name}_{date}_{time}.log"  # {name}, {host}, {date}, {time}; no folders
 format = "text"                 # text (as shown) or raw (the bytes the server sent)
+
+[x_server]                      # your own X server, which the app may start and stop (SSH-133)
+program = ""                    # a path or a name on the PATH, such as
+                                # "C:/Program Files/VcXsrv/vcxsrv.exe"; empty: none
+args = []                       # each one, such as [":0", "-multiwindow", "-clipboard"]
+start = "first_session"         # first_session, with_app or never
 [shortcuts]                     # your own keys for the app's commands; the rest keep theirs
 toggle_side_panel = "Ctrl+Shift+B"
 full_screen = ""                # "" takes a command's keys away
 ```
+
+`[x_server]` is one more of your own tools (ADR-018): only these settings name it, never a
+team folder, and it runs from its list of arguments, never a shell line. The app downloads and
+installs nothing.
+
+- **When it starts:** `first_session` (the default), when a session with X11 forwarding opens
+  and no X server answers at the display; `with_app`, when the app starts (and for a session, if
+  it is not running then); `never`, only with Settings' Start.
+- **It is given 10 seconds to answer** at the display. One that does not is stopped, and the
+  session opens without X11, saying why.
+- **Only what the app started is stopped:** by Settings' Stop, and when the app closes. An X
+  server that was already running is used and left alone.
+- With no program set and no X server answering, the session says what to install.
 
 `[shortcuts]` names a command by its id, as Settings' Shortcuts and the command palette list
 them (`command_palette`, `toggle_side_panel`, `full_screen`, `close_tab`…). Keys are `Ctrl`,
