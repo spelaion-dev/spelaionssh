@@ -547,6 +547,9 @@ adds its functions there.
   command for an agent through `agent_call`: its own channel, no PTY, no input, never asking
   (`NonInteractive`, and a server out of sessions refuses at once). `spelaionssh-mcp` turns
   its `CommandOutput` into a tool result, marked as data.
+- `Core::agent_list_directory`, `agent_read_file` and `agent_write_file` (SSH-63) do the same for
+  files, each under its capability, with `FileLimits`; a file's content is `FileContent::Text`
+  or `Binary`, never guessed further.
 
 ## Errors
 
