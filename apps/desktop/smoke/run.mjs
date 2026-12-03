@@ -381,9 +381,11 @@ async function settingsLive(page) {
   await page.waitFor("the open terminal's new font size", `${FONT} === '17px'`);
   await page.waitFor("its scrollbar hidden", `${TERMINAL}.dataset.scrollbar === 'hidden'`);
   await page.waitFor("this window's new theme", `document.documentElement.dataset.theme === '${other}'`);
-  // The other window hears the change on its own, a moment later: wait for it there.
+  // The other window hears the change on its own, a moment later: wait for it there, however
+  // slow the machine (a window still opening reads the settings again once it listens).
   let there = null;
-  for (let tries = 0; tries < 50 && there !== other; tries += 1) {
+  const deadline = Date.now() + 20_000;
+  while (there !== other && Date.now() < deadline) {
     there = await driver.evaluateIn("window-2", "document.documentElement.dataset.theme");
     if (there !== other) await new Promise((done) => setTimeout(done, 200));
   }
