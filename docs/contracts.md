@@ -84,6 +84,10 @@ Rules:
   before agents get access (ADR-017).
 - **Agent access comes from the person's own file**, never from a server's: the
   configuration reads `ssh/agents.toml` and nothing in a team folder can change the answer.
+- **A team's `known_hosts` comes as the person trusted it**: `ResolvedConnection::
+  team_known_hosts` holds each trusted folder's file as text, every entry not trusted left
+  out (ADR-014, SSH-86). The core hands it to the transport as it is, and nothing reads a
+  team's file from disk after the configuration did.
 - **Shared files keep SpelaionDB's format.** The configuration never writes a field of its
   own to a network profile, `user.toml`, `known_hosts` or the environment types, and keeps
   what it does not read when it edits one.
@@ -111,8 +115,9 @@ the switch offers.
 
 `connect` and `Connection` are there (SSH-14), with `SessionChannel` (a PTY, a shell, a
 command or a subsystem; its output as `ChannelEvent`s) and `KnownHosts`, which `connect` takes
-too: the files a route's host keys are checked against (the trusted team folders', the user's,
-the app's own), resolved by the core for each connection. `open_stream` is there too
+too: the files a route's host keys are checked against (the trusted team folders' as
+`TeamFile`s, their text as the person trusted it; the user's; the app's own), resolved by the
+core for each connection. `open_stream` is there too
 (SSH-25, `src/stream.rs`): what a Telnet session speaks over, the route kept alive as long as
 the stream.
 

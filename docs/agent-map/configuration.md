@@ -85,11 +85,14 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   servers, folder files and profiles as flattened `field = TOML value` pairs, the types'
   safeguards, `known_hosts` entries). `Config::resolve_with` gates a team server: not in the
   file is `Untrusted`; `Config::review` compares the server, every `_folder.toml` above it,
-  its profile in the folder and the types, and any difference is `NeedsReview` before
-  anything else is read. `trust_folder` and `accept_review` read the file again from disk,
+  its profile in the folder, the types and the folder's `known_hosts` (entry by entry), and
+  any difference is `NeedsReview` before anything else is read. `trust_folder` and `accept_review` read the file again from disk,
   refuse one that does not load, and write it atomically. A team profile is used by a
-  personal server only while trusted and unchanged. `trusted_known_hosts` gives the folder's
-  `known_hosts` only while it is as trusted; the core does not pass it to the transport yet.
+  personal server only while trusted and unchanged. `trusted_known_hosts` (SSH-86) gives a
+  trusted folder's `known_hosts` as `TeamKnownHosts`: its text read once, every entry not
+  trusted left out as an empty line (lines keep their numbers). `resolve_with` puts them in
+  `ResolvedConnection::team_known_hosts`: a team server its own folder's, a personal server
+  every open trusted folder's. The core passes them to the transport as they are.
   A team folder's file never chooses a program: `cmd:`, `op://` and a hop's `command` are
   refused from one even trusted (AGENTS.md).
 

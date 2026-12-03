@@ -22,15 +22,26 @@ use crate::{HostInfo, HostKeyVerdict, Interaction, LogEvent, TransportError};
 #[derive(Debug, Clone)]
 pub struct KnownHosts {
     /// The team folders' `known_hosts`, reviewed in git: looked up first, so a newcomer's first
-    /// connection is already verified. Read, never written. The caller passes each only from a
-    /// trusted folder and only as the user trusted it: a folder's connection its own folder's,
-    /// a personal one every open folder's (SpelaionDB's ADR-022 and ADR-075). Every one is
-    /// read, and a key any of them pins differently blocks.
-    pub team_files: Vec<PathBuf>,
+    /// connection is already verified. Never written, and never read from disk here: the caller
+    /// passes each one's text, only from a trusted folder and only as the user trusted it
+    /// (ADR-014): a folder's connection its own folder's, a personal one every open folder's
+    /// (SpelaionDB's ADR-022 and ADR-075). Every one is checked, and a key any of them pins
+    /// differently blocks.
+    pub team_files: Vec<TeamFile>,
     /// The user's `~/.ssh/known_hosts`: read, never written.
     pub user_file: Option<PathBuf>,
     /// The app's own file, where accepted fingerprints are stored.
     pub app_file: PathBuf,
+}
+
+/// A team folder's `known_hosts` as its caller trusted it (ADR-014).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TeamFile {
+    /// The file, for the messages that name it and a line of it.
+    pub file: PathBuf,
+    /// What of it is used: its text with every entry not trusted left out as an empty line,
+    /// so every line keeps its number.
+    pub text: String,
 }
 
 impl KnownHosts {
@@ -46,15 +57,49 @@ impl KnownHosts {
         }
     }
 
-    /// In order: the teams', the user's, the app's (what `verify` reads).
-    fn files(&self) -> impl Iterator<Item = &PathBuf> {
-        self.team_files.iter().chain(self.own_files())
-    }
-
     /// The user's and the app's: after the teams', the first that names the host decides.
     fn own_files(&self) -> impl Iterator<Item = &PathBuf> {
         self.user_file.iter().chain(std::iter::once(&self.app_file))
     }
+
+    /// Every file's entries for one check, as `host_fields` gives them, in order: the teams'
+    /// (from the text the caller gave), then the user's and the app's (read now, each once).
+    /// A file that does not exist is left out.
+    fn read(&self, hop: usize, host: &str) -> Result<Vec<Read>, TransportError> {
+        let invalid = |file: &Path, line: usize| TransportError::Hop {
+            hop,
+            host: host.to_string(),
+            message: format!("{}:{line}: invalid host key entry", file.display()),
+        };
+        let mut read = Vec::new();
+        for team in &self.team_files {
+            let content =
+                host_fields(team.text.as_bytes()).map_err(|line| invalid(&team.file, line))?;
+            read.push(Read {
+                file: team.file.clone(),
+                team: true,
+                content,
+            });
+        }
+        for file in self.own_files() {
+            if let Some(content) = read_file(file, hop, host)? {
+                read.push(Read {
+                    file: file.clone(),
+                    team: false,
+                    content,
+                });
+            }
+        }
+        Ok(read)
+    }
+}
+
+/// One file's entries, read once for a check.
+struct Read {
+    file: PathBuf,
+    /// A team folder's: every team's file is checked before the person's own.
+    team: bool,
+    content: String,
 }
 
 /// What one file says about the key a server presented.
@@ -265,16 +310,11 @@ pub(crate) struct HostKeyTypes {
 pub(crate) fn host_key_types(known: &KnownHosts, host: &str, port: u16) -> HostKeyTypes {
     let mut types = HostKeyTypes::default();
     let mut decided = false;
-    for file in known.files() {
-        let bytes = match std::fs::read(file) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(_) => return HostKeyTypes::default(),
-        };
-        let Ok(content) = host_fields(&bytes) else {
-            return HostKeyTypes::default();
-        };
-        let file_types = types_in(&content, host, port);
+    let Ok(read) = known.read(0, host) else {
+        return HostKeyTypes::default();
+    };
+    for file in &read {
+        let file_types = types_in(&file.content, host, port);
         types.certificates |= file_types.certificates;
         if !decided && let Some(pinned) = file_types.pinned {
             types.pinned = pinned;
@@ -598,23 +638,19 @@ async fn decide_key(
 
     // Every file is read first, and a revoked key is refused whichever file revokes it and
     // whatever the others say: no pin or authority elsewhere can bring it back.
-    let mut contents = Vec::new();
-    for file in known.files() {
-        match read_file(file, hop, host) {
-            Ok(Some(content)) => contents.push((file, content)),
-            Ok(None) => {}
-            Err(error) => return stop(error),
-        }
-    }
+    let contents = match known.read(hop, host) {
+        Ok(contents) => contents,
+        Err(error) => return stop(error),
+    };
     let keys = presented.revocable();
-    for (file, content) in &contents {
+    for Read { file, content, .. } in &contents {
         match revoked_in(content, host, port, &keys) {
             None => {}
             Some(Revocation::Revoked(line)) => {
                 return stop(TransportError::HostKeyRevoked {
                     hop,
                     host: host.to_string(),
-                    file: (*file).clone(),
+                    file: file.clone(),
                     line,
                 });
             }
@@ -628,10 +664,8 @@ async fn decide_key(
         }
     }
 
-    let decide = |file: &PathBuf| -> Decision {
-        let Some((_, content)) = contents.iter().find(|(read, _)| *read == file) else {
-            return Decision::Unknown;
-        };
+    let decide = |read: &Read| -> Decision {
+        let Read { file, content, .. } = read;
         match check_contents(content, host, port, &presented) {
             HostFile::Trusted => {
                 if let Some(line) = trusted_line(content, host, port, &presented) {
@@ -666,7 +700,7 @@ async fn decide_key(
     // blocks even when another pins the one presented, so no open folder's pins can be
     // outvoted. With one folder open this is the first file, as before.
     let mut pinned_by_a_team = false;
-    for file in &known.team_files {
+    for file in contents.iter().filter(|read| read.team) {
         match decide(file) {
             Decision::Trusted => pinned_by_a_team = true,
             Decision::Unknown => {}
@@ -677,7 +711,7 @@ async fn decide_key(
         return true;
     }
     // Then the user's and the app's: the first that names the host decides.
-    for file in known.own_files() {
+    for file in contents.iter().filter(|read| !read.team) {
         match decide(file) {
             Decision::Trusted => return true,
             Decision::Unknown => {}
@@ -752,8 +786,8 @@ fn learn(file: &Path, host: &str, port: u16, key: &PublicKey) -> std::io::Result
 #[cfg(test)]
 mod tests {
     use super::{
-        HostFile, HostKeyTypes, KnownHosts, Presented, Revocation, check_contents, host_fields,
-        host_key_types, revoked_in, types_in,
+        HostFile, HostKeyTypes, KnownHosts, Presented, Revocation, TeamFile, check_contents,
+        host_fields, host_key_types, revoked_in, types_in,
     };
     use crate::TransportError;
     use russh::keys::ssh_key::certificate::{Builder, CertType};
@@ -1307,7 +1341,7 @@ mod tests {
             ),
         );
         let known = KnownHosts {
-            team_files: vec![team],
+            team_files: vec![team_file(team)],
             user_file: Some(user),
             app_file: dir.0.join("missing"),
         };
@@ -1389,13 +1423,63 @@ mod tests {
         }
     }
 
+    /// A team's file as a caller that trusts all of it passes it: its text as it is on disk.
+    fn team_file(file: PathBuf) -> TeamFile {
+        TeamFile {
+            text: std::fs::read_to_string(&file).unwrap(),
+            file,
+        }
+    }
+
+    /// A team's file is checked as its caller gave it, never read from disk: what the caller
+    /// left out (an entry not trusted, as an empty line) pins nothing, and lines keep their
+    /// numbers. An entry added to the file on disk after it was given is not used either.
+    #[tokio::test]
+    async fn a_teams_file_is_checked_as_given_never_read_from_disk() {
+        let dir = Dir::new("team-as-given");
+        let user = dir.write("user", format!("server ssh-ed25519 {ED}\n"));
+        // On disk the team pins another key; the caller trusted none of it.
+        let file = dir.write("team", format!("server ssh-ed25519 {OTHER}\n"));
+        let known = |text: String| KnownHosts {
+            team_files: vec![TeamFile {
+                file: file.clone(),
+                text,
+            }],
+            user_file: Some(user.clone()),
+            app_file: dir.0.join("missing"),
+        };
+        // The entry not trusted is an empty line: the user's file decides.
+        verify_with(&known("\n".into()), &ed(), false)
+            .await
+            .0
+            .unwrap();
+        // What was given decides, with its own line numbers, whatever the disk says.
+        let given = format!("# reviewed\n\nserver ssh-ed25519 {OTHER}\n");
+        match verify_with(&known(given), &ed(), false).await.0 {
+            Err(TransportError::HostKeyChanged {
+                file: named, line, ..
+            }) => assert_eq!((named, line), (file.clone(), 3)),
+            other => panic!("expected the team's pin at line 3, got {other:?}"),
+        }
+        // A pin given verifies the host even though the file on disk is gone.
+        std::fs::remove_file(&file).unwrap();
+        let given = format!("server ssh-ed25519 {ED}\n");
+        let known = KnownHosts {
+            user_file: None,
+            ..known(given)
+        };
+        let (result, asked) = verify_with(&known, &ed(), true).await;
+        result.unwrap();
+        assert_eq!(asked, 0, "the team's pin verified it");
+    }
+
     /// What `verify` says of the key `ED` for `server`, with these teams' files (in order) and
     /// a user's file that pins `ED`; an unknown host is refused (no dialog).
     async fn verdict(team_files: Vec<PathBuf>, dir: &Path) -> Result<(), TransportError> {
         let user = dir.join("user");
         std::fs::write(&user, format!("server ssh-ed25519 {ED}\n")).unwrap();
         let known = KnownHosts {
-            team_files,
+            team_files: team_files.into_iter().map(team_file).collect(),
             user_file: Some(user),
             app_file: dir.join("missing"),
         };
@@ -1462,7 +1546,7 @@ mod tests {
         let team = dir.write("team", &pin);
         let user = dir.write("user", &revoke);
         let known = KnownHosts {
-            team_files: vec![team],
+            team_files: vec![team_file(team)],
             user_file: Some(user.clone()),
             app_file: dir.0.join("app"),
         };
@@ -1482,7 +1566,7 @@ mod tests {
         let team = dir.write("team", &revoke);
         let nothing = dir.0.join("nothing");
         let known = KnownHosts {
-            team_files: vec![team.clone()],
+            team_files: vec![team_file(team.clone())],
             user_file: None,
             app_file: nothing.clone(),
         };
@@ -1522,7 +1606,7 @@ mod tests {
         let cert = PublicKeyOrCertificate::Certificate(certificate(&host_key, &ca, VALID));
         let team = dir.write("team", format!("@cert-authority server {}\n", openssh(&ca)));
         let known = |user: PathBuf| KnownHosts {
-            team_files: vec![team.clone()],
+            team_files: vec![team_file(team.clone())],
             user_file: Some(user),
             app_file: dir.0.join("app"),
         };

@@ -20,7 +20,7 @@ use russh::keys::{Algorithm, EcdsaCurve, HashAlg, PublicKeyOrCertificate};
 use spelaion_transport::{
     AuthMethod, ByteStream, ConnectOptions, ConnectionState, HopSpec, HostInfo, Interaction,
     KnownHosts, NonInteractive, ProxyKind, ProxySpec, Route, RouteSpec, Secret, SecretRequest,
-    Target, TransportError,
+    Target, TeamFile, TransportError,
 };
 use spelaionssh_testing as env;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -83,7 +83,10 @@ impl TempKnownHosts {
         let team = self.0.join("team_known_hosts");
         std::fs::write(&team, content).unwrap();
         KnownHosts {
-            team_files: vec![team],
+            team_files: vec![TeamFile {
+                file: team,
+                text: content.to_owned(),
+            }],
             ..self.known()
         }
     }

@@ -41,7 +41,9 @@ what was changed.
 - Every hop's key is checked, not only the server's. A changed key is
   `TransportError::HostKeyChanged` with the file and line of the old one; there is no path
   that accepts it. Known hosts: the team folders' reviewed files first (a key any of them
-  pins differently blocks), then the user's and the app's own.
+  pins differently blocks), then the user's and the app's own. A team's file is
+  `KnownHosts::team_files` as its text (`TeamFile`), given by the caller as the person
+  trusted it: the transport never reads a team's file from disk.
 - A key marked `@revoked` for the host in **any** of those files is
   `TransportError::HostKeyRevoked` (file and line), whatever the others trust: every file is
   read before any decides. A host certificate is trusted when an authority a file trusts for

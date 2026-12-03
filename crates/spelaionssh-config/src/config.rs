@@ -10,16 +10,16 @@ use crate::model::{FolderFile, Protocol, ServerFile, parse_folder, parse_server}
 use crate::problem::FileProblem;
 use crate::profiles::{self, ProfileError, ProfileFile, TUNNELS_DIR, find_profiles};
 use crate::trust::{
-    Snapshot, TrustError, TrustFile, TrustState, TrustedFolder, changes, known_hosts_entries,
-    load_trust, save_trust, snapshot_of,
+    Snapshot, TrustError, TrustFile, TrustState, TrustedFolder, changes, known_hosts_changes,
+    known_hosts_entries, load_trust, save_trust, snapshot_of, trusted_text,
 };
 use crate::types::{TypeRefusal, TypesLayer, load_types, resolve_type, safeguards_snapshot};
 use crate::vars::{self, Piece, UserVariables, load_user_variables};
 use crate::{
     AgentAccess, AuthMethod, ConnectionId, ConnectionKey, FieldChange, FolderRoot, Knock,
     KnockProtocol, NetworkOptions, PortKnock, ResolveError, ResolvedConnection, ResolvedEndpoint,
-    ResolvedHop, ResolvedRoute, SecretOwner, SecretRef, SessionOptions, TerminalOptions,
-    secret_reference,
+    ResolvedHop, ResolvedRoute, SecretOwner, SecretRef, SessionOptions, TeamKnownHosts,
+    TerminalOptions, secret_reference,
 };
 
 /// The personal folder and the open team folders, loaded. A file that does not load is a
@@ -499,7 +499,7 @@ impl Config {
             .and_then(|folder| self.team_types(folder))
             .into_iter()
             .collect();
-        resolve_server(
+        let mut resolved = resolve_server(
             key,
             &inherited.with_server(replaced),
             &teams,
@@ -507,7 +507,18 @@ impl Config {
             route,
             self.network_defaults,
         )
-        .map_err(invalid)
+        .map_err(invalid)?;
+        // A team server checks keys against its own folder's file, a personal one against every
+        // open folder's (SpelaionDB's ADR-022 and ADR-075).
+        resolved.team_known_hosts = match &key.folder {
+            Some(folder) => self.trusted_known_hosts(folder).into_iter().collect(),
+            None => self
+                .team_types
+                .iter()
+                .filter_map(|(root, _)| self.trusted_known_hosts(root))
+                .collect(),
+        };
+        Ok(resolved)
     }
 
     /// The network profile `name`, for a server of `layer` (ADR-017): a team's server looks in
@@ -665,6 +676,10 @@ impl Config {
             trusted.connection_types.as_ref(),
             types_now.as_ref(),
         ));
+        found.extend(known_hosts_changes(
+            trusted.known_hosts.as_deref(),
+            team_known_hosts_entries(folder).as_deref(),
+        ));
         found
     }
 
@@ -724,18 +739,16 @@ impl Config {
             }
         }
         folder.connection_types = self.team_types(root).and_then(safeguards_snapshot);
-        folder.known_hosts =
-            std::fs::read_to_string(root.as_path().join(TEAM_DIR).join("known_hosts"))
-                .ok()
-                .map(|text| known_hosts_entries(&text));
+        folder.known_hosts = team_known_hosts_entries(root);
         trust.folders.retain(|trusted| trusted.root != folder.root);
         trust.folders.push(folder);
         save_trust(&self.personal, &trust)
     }
 
     /// Accepts the change a team server's review showed: records the new snapshots of the
-    /// server, every `_folder.toml` above it, its profile in the folder and the environment
-    /// types, and nothing else. Load the configuration again to use it.
+    /// server, every `_folder.toml` above it, its profile in the folder, the environment
+    /// types and the folder's `known_hosts`, and nothing else. Load the configuration again to
+    /// use it.
     pub fn accept_review(&self, key: &ConnectionKey) -> Result<PathBuf, TrustError> {
         let Some(root) = &key.folder else {
             return Err(TrustError::NotTrusted(FolderRoot::new("")));
@@ -787,18 +800,23 @@ impl Config {
             }
         }
         folder.connection_types = self.team_types(root).and_then(safeguards_snapshot);
+        folder.known_hosts = team_known_hosts_entries(root);
         save_trust(&self.personal, &trust)
     }
 
     /// The team folder's reviewed `known_hosts`, for the transport to check before the
-    /// person's own: only while the folder is trusted and the file is as it was then.
-    pub fn trusted_known_hosts(&self, root: &FolderRoot) -> Option<PathBuf> {
+    /// person's own (ADR-014): only from a trusted folder, and only the entries the person
+    /// trusted; one that is new or changed since waits for review. `None` when the folder is
+    /// not trusted or has no file.
+    pub fn trusted_known_hosts(&self, root: &FolderRoot) -> Option<TeamKnownHosts> {
         let trusted = self.trust.folder(root)?;
-        let file = root.as_path().join(TEAM_DIR).join("known_hosts");
-        let now = std::fs::read_to_string(&file)
-            .ok()
-            .map(|text| known_hosts_entries(&text));
-        (now.is_some() && now == trusted.known_hosts).then_some(file)
+        let file = team_known_hosts_file(root);
+        let text = std::fs::read_to_string(&file).ok()?;
+        let entries = trusted.known_hosts.as_deref().unwrap_or_default();
+        Some(TeamKnownHosts {
+            text: trusted_text(&text, entries),
+            file,
+        })
     }
 
     /// The servers whose route is the personal network profile `name`: every personal server
@@ -1226,6 +1244,8 @@ fn resolve_server(
         // Only the person's `ssh/agents.toml` turns it on (SSH-60): never a server's file,
         // nor a folder's.
         agent_access: AgentAccess::default(),
+        // Set by `resolve_with`, from the trust of the folders.
+        team_known_hosts: Vec::new(),
     })
 }
 
@@ -1431,6 +1451,19 @@ fn network_options(
         keepalive_count: server.keepalive_count.unwrap_or(defaults.keepalive_count),
         connect_timeout,
     }
+}
+
+/// A team folder's `known_hosts`.
+fn team_known_hosts_file(root: &FolderRoot) -> PathBuf {
+    root.as_path().join(TEAM_DIR).join("known_hosts")
+}
+
+/// The entries of a team folder's `known_hosts` now; `None` when it has none (or it cannot be
+/// read as text).
+fn team_known_hosts_entries(root: &FolderRoot) -> Option<Vec<String>> {
+    std::fs::read_to_string(team_known_hosts_file(root))
+        .ok()
+        .map(|text| known_hosts_entries(&text))
 }
 
 #[cfg(test)]

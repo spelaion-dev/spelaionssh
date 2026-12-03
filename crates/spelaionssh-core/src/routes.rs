@@ -195,6 +195,8 @@ fn same_route(one: &ResolvedConnection, other: &ResolvedConnection) -> bool {
         && one.route == other.route
         && one.network == other.network
         && one.knock == other.knock
+        // Its keys were checked against these: other trusted entries get their own connection.
+        && one.team_known_hosts == other.team_known_hosts
 }
 
 struct RouteActor {
@@ -305,7 +307,7 @@ impl RouteActor {
         };
         spelaion_transport::connect(
             &wanted.route,
-            &self.known_hosts,
+            &crate::route::known_hosts_for(&self.known_hosts, &wanted.connection),
             wanted.interaction.clone(),
             observer,
         )
