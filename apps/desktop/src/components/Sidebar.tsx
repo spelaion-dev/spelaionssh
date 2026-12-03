@@ -108,7 +108,7 @@ export function Sidebar({
   activeKey: ConnectionKey | null;
   followActiveTab: boolean;
   /** Opens a quick connection (CONN-5): `null`, or why what was typed is not one. */
-  onQuick: (text: string) => Promise<string | null>;
+  onQuick: (text: string, legacy: boolean) => Promise<string | null>;
   /** A connection saved elsewhere (a quick connection's tab): the tree reloads and selects it. */
   reloadTo: { readonly key: ConnectionKey; readonly n: number } | null;
   /** A dialog a command asked for: New connection, Open a team folder, Network profiles, or the
@@ -192,13 +192,19 @@ export function Sidebar({
   const [quick, setQuick] = useState("");
   const [quickProblem, setQuickProblem] = useState<string | null>(null);
   const [quickOpening, setQuickOpening] = useState(false);
+  // The legacy algorithms for this quick connection alone (ADR-019): the person's tick, never
+  // what was typed; it goes back off once a session opens.
+  const [quickLegacy, setQuickLegacy] = useState(false);
   const submitQuick = async () => {
     if (quickOpening || quick.trim() === "") return;
     setQuickOpening(true);
-    const problem = await onQuick(quick);
+    const problem = await onQuick(quick, quickLegacy);
     setQuickOpening(false);
     setQuickProblem(problem);
-    if (problem === null) setQuick("");
+    if (problem === null) {
+      setQuick("");
+      setQuickLegacy(false);
+    }
   };
 
   // The tree follows the tab in front, when the settings say so.
@@ -527,6 +533,18 @@ export function Sidebar({
             }}
           />
         </div>
+        {quick.trim() !== "" && !quick.trim().toLowerCase().startsWith("telnet://") && (
+          <label className="check-field quick-connect-legacy">
+            <input
+              type="checkbox"
+              className="checkbox"
+              checked={quickLegacy}
+              onChange={(event) => setQuickLegacy(event.target.checked)}
+            />
+            <span>{t("quick.legacy")}</span>
+          </label>
+        )}
+        {quickLegacy && <p className="dialog-warning quick-connect-warning">{t("legacy.warning")}</p>}
         {quickProblem !== null && (
           <p id="quick-connect-problem" className="field-error quick-connect-problem">
             <Icon name="error" />

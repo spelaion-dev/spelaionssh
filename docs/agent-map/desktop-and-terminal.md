@@ -19,8 +19,8 @@ network profile by name, the connect timeout, port knocking), Terminal and Sessi
 environment variables, agent and X11 forwarding, keepalive). A value a folder gives is shown as
 its placeholder, with the file it comes from (`connection_inherited`); a section the server's
 own file says nothing in starts closed and says so. The fields later items bring (start
-directory, login commands, files, forwards, `legacy_algorithms`: SSH-120, SSH-121,
-SSH-123, SSH-73, SSH-67, SSH-159) are not there, and what the editor does not show is
+directory, login commands, files, forwards: SSH-120, SSH-121, SSH-123, SSH-73,
+SSH-67) are not there, and what the editor does not show is
 kept as the file says it. The network profiles (SSH-36): a list and an editor (`ProfilesDialog`),
 from the side panel's header or a server's Route section, writing SpelaionDB's file through the
 configuration (its SSM and Kubernetes tables kept). "Test connection" in either editor saves
@@ -69,6 +69,11 @@ so `moved`, `cycled` and `closed` work on the strip; closing a leader passes the
 next pane. `components/Panes.tsx` draws the layout with draggable dividers; a terminal refits
 on its own (`ResizeObserver`). The panes' keys (`PANE_KEYS` in `shortcuts.ts`) are let through
 by a focused terminal's key handler instead of being sent, and the window acts on them.
+The legacy algorithms switch (SSH-159, ADR-019): the server editor's Route section has it (a
+folder's value shown as inherited), and says what it costs wherever it is on; a quick
+connection has a tick under the field for that session alone (`open_quick_session`'s
+`legacyAlgorithms`, never read from what was typed), off again once a session opens, and its
+own `quick:legacy:` key, so it never shares a connection with one without.
 Copy and paste (SSH-24): each system's keys, the terminal's menu, the mouse's buttons and
 select-to-copy as the settings say, and a paste of several lines that waits for the person,
 saying so on a guarded environment. A session on legacy algorithms names them in an amber

@@ -109,7 +109,7 @@ export const commands = {
 	 *  Opens a quick connection (CONN-5): `text` is `user@host:port`, `ssh://…` or `telnet://…`,
 	 *  read by the configuration. No file is saved. Its questions are asked in this window.
 	 */
-	openQuickSession: (text: string, size: TerminalSizeItem) => typedError<QuickOpened_Serialize, CommandError>(__TAURI_INVOKE("open_quick_session", { text, size })),
+	openQuickSession: (text: string, legacyAlgorithms: boolean, size: TerminalSizeItem) => typedError<QuickOpened_Serialize, CommandError>(__TAURI_INVOKE("open_quick_session", { text, legacyAlgorithms, size })),
 	/**  Ends the session, whatever its state. */
 	closeSession: (session: SessionIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("close_session", { session })),
 	/**
@@ -509,6 +509,11 @@ export type ConnectionFields_Deserialize = {
 	filesNameEncoding?: string | null,
 	/**  `[session] log`: the session's output written to a file, where the settings say. */
 	sessionLog?: boolean | null,
+	/**
+	 *  The legacy key exchanges and ciphers, offered after the modern ones (ADR-019). It
+	 *  weakens the connection.
+	 */
+	legacyAlgorithms?: boolean | null,
 };
 
 /**
@@ -553,6 +558,11 @@ export type ConnectionFields_Serialize = {
 	filesNameEncoding: string | null,
 	/**  `[session] log`: the session's output written to a file, where the settings say. */
 	sessionLog: boolean | null,
+	/**
+	 *  The legacy key exchanges and ciphers, offered after the modern ones (ADR-019). It
+	 *  weakens the connection.
+	 */
+	legacyAlgorithms: boolean | null,
 };
 
 /**  One connection of the list. Nothing in it is resolved: a host may name a variable. */
@@ -1261,6 +1271,8 @@ export type QuickItem_Deserialize = {
 	host: string,
 	/**  Written only when it was typed; the protocol's own otherwise. */
 	port?: number | null,
+	/**  The person turned the legacy algorithms on for it (ADR-019). */
+	legacyAlgorithms: boolean,
 };
 
 /**
@@ -1275,6 +1287,8 @@ export type QuickItem_Serialize = {
 	host: string,
 	/**  Written only when it was typed; the protocol's own otherwise. */
 	port: number | null,
+	/**  The person turned the legacy algorithms on for it (ADR-019). */
+	legacyAlgorithms: boolean,
 };
 
 /**  A quick connection opened: its session, and what it reaches. */
