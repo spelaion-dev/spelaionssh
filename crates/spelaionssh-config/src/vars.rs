@@ -314,6 +314,51 @@ pub fn set_user_variables(
     Ok(file)
 }
 
+/// Removes `${user.<name>}`'s value from `personal/user.toml`, keeping everything else the
+/// file says, its comments and its order (it is SpelaionDB's file too). A file that does not
+/// load is never rewritten; a variable that is not there changes nothing.
+pub fn remove_user_variable(personal: &Path, name: &str) -> Result<PathBuf, UserFileError> {
+    let file = personal.join(USER_FILE);
+    let io_error = |source| UserFileError::Io {
+        file: file.clone(),
+        source,
+    };
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(file),
+        Err(error) => return Err(io_error(error)),
+    };
+    parse_user_variables(&file, &text).map_err(UserFileError::Refused)?;
+    let mut document =
+        text.parse::<DocumentMut>()
+            .map_err(|error| UserFileError::WouldNotReadBack {
+                file: file.clone(),
+                detail: error.message().to_owned(),
+            })?;
+    let removed = document
+        .get_mut("vars")
+        .and_then(toml_edit::Item::as_table_like_mut)
+        .and_then(|vars| vars.remove(name))
+        .is_some();
+    if !removed {
+        return Ok(file);
+    }
+    let after = document.to_string();
+    let read_back =
+        parse_user_variables(&file, &after).map_err(|problem| UserFileError::WouldNotReadBack {
+            file: file.clone(),
+            detail: problem.message,
+        })?;
+    if read_back.contains_key(name) {
+        return Err(UserFileError::WouldNotReadBack {
+            file,
+            detail: format!("`{name}` is still there"),
+        });
+    }
+    atomic::replace(&file, after.as_bytes()).map_err(io_error)?;
+    Ok(file)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

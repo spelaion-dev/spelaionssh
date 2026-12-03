@@ -63,7 +63,7 @@ pub use added_keys::{AddedKeysError, KEYS_FILE, add_key_file, added_keys, remove
 pub use check::{CheckError, CheckReport, Finding, Severity, check_team_folder};
 pub use config::{
     Config, ConnectionSummary, FolderListing, FolderSummary, FolderTrust, ItemReview, Listing,
-    ProfileResolveError, ProfileSummary, ReviewItem, ServerOverview,
+    NamedSecret, Needs, ProfileResolveError, ProfileSummary, ReviewItem, ServerOverview,
 };
 pub use folder::{
     SERVERS_DIR, TEAM_DIR, USER_DIR_VARIABLE, default_personal_folder, invalid_id_reason,
@@ -98,7 +98,9 @@ pub use settings::{
 pub use tree::{EnvironmentBadge, MoveError, move_personal_server};
 pub use trust::{TRUST_FILE, TrustError};
 pub use types::CONNECTION_TYPES_FILE;
-pub use vars::{USER_FILE, UserFileError, set_user_variables, valid_variable_name};
+pub use vars::{
+    USER_FILE, UserFileError, remove_user_variable, set_user_variables, valid_variable_name,
+};
 
 /// A connection's id inside its layer: its path under `servers/` without the extension, with
 /// `/` between folders (`prod/web-1`). It never holds the team folder.

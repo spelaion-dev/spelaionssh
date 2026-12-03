@@ -108,6 +108,13 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   takes the items as they were shown, compares them with the review against the trust file
   on disk, and refuses them all (`TrustError::ChangedSinceShown`) when one differs: a file
   changed again, an item accepted elsewhere, a forged list. A broken file is not an item.
+- `Config::needs` and `named_secrets` (SSH-85): what a connection needs that may be missing,
+  without reading a secret. Variables come from `resolve_with`'s `MissingVariables` (so the
+  same gate applies first); named secrets from the inherited server's `password` and its
+  route's hops and proxy, each as `NamedSecret { name, entry }` via `secret_reference`. A route
+  named by a missing variable is not known yet: its secrets come on the next ask.
+  `remove_user_variable` drops one key of `[vars]` with `toml_edit`, keeping the rest of the
+  file (SpelaionDB's too) and never rewriting one that does not load.
 - `open_folders.rs` (SSH-84): `ssh/team-folders.toml`, the open team folders by canonical
   root (`team_folder_root`: a directory with a `.spelaion` directory, Windows' `\\?\` drive
   prefix dropped). Opening trusts nothing, closing keeps the trust, a broken file opens none

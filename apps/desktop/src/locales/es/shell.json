@@ -82,7 +82,10 @@
       "closeFolder": "cerrar la carpeta de equipo",
       "trust": "confiar en la carpeta de equipo",
       "review": "leer los cambios",
-      "accept": "aceptar los cambios"
+      "accept": "aceptar los cambios",
+      "saveValues": "guardar los valores",
+      "readValues": "leer tus valores",
+      "forgetValue": "quitar el valor"
     },
     "internal": "un error interno en {{command}}. Vuelve a intentarlo; si se repite, avísanos.",
     "noPersonalFolder": "no se encontró la carpeta personal. Indica en SPELAION_USER_DIR qué carpeta usar.",
@@ -194,7 +197,8 @@
     "keysLocked": "Claves bloqueadas: {{count}}. La próxima conexión que use una pedirá su frase de paso.",
     "keys": "Claves y agentes",
     "lockUnusedKeys": "Bloquear una clave sin usar tras, en minutos",
-    "lockUnusedKeysHelp": "Una clave desbloqueada hasta cerrar SpelaionSSH se vuelve a bloquear tras este tiempo sin usarse, y la próxima conexión que la use pide su frase de paso. 0 la mantiene hasta que la bloquees o se cierre la aplicación."
+    "lockUnusedKeysHelp": "Una clave desbloqueada hasta cerrar SpelaionSSH se vuelve a bloquear tras este tiempo sin usarse, y la próxima conexión que la use pide su frase de paso. 0 la mantiene hasta que la bloquees o se cierre la aplicación.",
+    "values": "Variables y secretos"
   },
   "tree": {
     "filter": "Filtrar las conexiones",
@@ -513,5 +517,25 @@
     "new": "Nuevo",
     "gone": "Eliminado",
     "changed": "Cambiado"
+  },
+  "values": {
+    "title": "Valores para {{name}}",
+    "intro": "Esta conexión necesita valores que aún no has dado. Das cada uno una vez, y todas las conexiones que lo usan lo reciben.",
+    "variablesHelp": "Las variables se escriben como texto en tu user.toml: son para nombres y rutas, nunca para contraseñas.",
+    "secretsHelp": "Los secretos con nombre se guardan en el llavero del sistema, y todas las conexiones que nombran uno usan el mismo. No se vuelven a mostrar.",
+    "secretEmpty": "Escribe todos los secretos antes de guardar.",
+    "save": "Guardar y conectar",
+    "loading": "Leyendo tus valores…",
+    "variables": "Variables",
+    "secrets": "Secretos con nombre",
+    "noVariables": "Aún no has dado ninguna variable. La conexión que necesite una la pedirá.",
+    "noSecrets": "Ninguna de tus conexiones nombra un secreto.",
+    "variablesProblem": "Tu user.toml no carga, así que no se usan sus variables y no se escribe nada encima: {{detail}}",
+    "change": "Cambiar",
+    "remove": "Quitar",
+    "kept": "Guardado",
+    "missing": "Sin dar",
+    "unknown": "Llavero no disponible",
+    "newSecret": "Nuevo valor"
   }
 }

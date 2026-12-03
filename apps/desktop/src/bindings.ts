@@ -147,6 +147,23 @@ export const commands = {
 	 *  (SSH-23): from the server's own configuration only, never from what a server sent.
 	 */
 	setWindowTitle: (title: string) => typedError<null, CommandError>(__TAURI_INVOKE("set_window_title", { title })),
+	/**  What the connection needs that the person has not given, with the files as they are now. */
+	missingValues: (key: ConnectionKeyItem_Deserialize) => typedError<MissingValuesItem, CommandError>(__TAURI_INVOKE("missing_values", { key })),
+	/**
+	 *  Saves what the person typed for the connection's missing values: variables to `user.toml`,
+	 *  secrets to the keychain. A value the connection does not ask for now saves nothing.
+	 */
+	giveValues: (key: ConnectionKeyItem_Deserialize, variables: { [key in string]: string }, secrets: GivenSecret[]) => typedError<null, CommandError>(__TAURI_INVOKE("give_values", { key, variables, secrets })),
+	/**  This person's variables and the named secrets their connections use (never a value). */
+	userValues: () => typedError<UserValuesItem_Serialize, CommandError>(__TAURI_INVOKE("user_values")),
+	/**  Gives a variable a new value in `user.toml`, keeping the rest of the file. */
+	setVariable: (name: string, value: string) => typedError<null, CommandError>(__TAURI_INVOKE("set_variable", { name, value })),
+	/**  Removes a variable from `user.toml`: it is asked again when a connection names it. */
+	forgetVariable: (name: string) => typedError<null, CommandError>(__TAURI_INVOKE("forget_variable", { name })),
+	/**  Changes a named secret, for every connection that names it. */
+	setNamedSecret: (entry: string, secret: SecretText) => typedError<null, CommandError>(__TAURI_INVOKE("set_named_secret", { entry, secret })),
+	/**  Removes a named secret from the keychain: it is asked again when a connection needs it. */
+	forgetNamedSecret: (entry: string) => typedError<null, CommandError>(__TAURI_INVOKE("forget_named_secret", { entry })),
 	getSettings: () => typedError<SettingsState_Serialize, CommandError>(__TAURI_INVOKE("get_settings")),
 	settingsLimits: () => typedError<SettingsLimits, CommandError>(__TAURI_INVOKE("settings_limits")),
 	/**
@@ -562,6 +579,12 @@ export type FolderItem_Serialize = {
 	problem: string | null,
 };
 
+/**  A value typed for a named secret. */
+export type GivenSecret = {
+	entry: string,
+	secret: SecretText,
+};
+
 /**  One hop as the editor shows it. */
 export type HopFields = HopFields_Serialize | HopFields_Deserialize;
 
@@ -636,6 +659,22 @@ export type KnockItem = {
 export type LanguageItem = "system" | "en" | "es";
 
 export type MiddleButtonItem = "paste" | "nothing";
+
+/**  What a connection needs that the person has not given: asked together, once. */
+export type MissingValuesItem = {
+	/**  `${user.<name>}` variables with no value, by name. */
+	variables: string[],
+	/**  Named secrets not in the keychain. */
+	secrets: NamedSecretItem[],
+};
+
+/**  A secret named in a file (`keychain:<name>`), shared by every connection that names it. */
+export type NamedSecretItem = {
+	/**  As the file names it. */
+	name: string,
+	/**  Its keychain entry: what the page sends back with the value typed. */
+	entry: string,
+};
 
 /**  An offset in a session's output stream, counted from 0. Exact up to 2^53 bytes (8 PiB). */
 export type OffsetItem = number;
@@ -1009,6 +1048,11 @@ export type SettingsState_Serialize = {
 
 export type SidebarSideItem = "left" | "right";
 
+/**  Whether the keychain holds a named secret. */
+export type StoredItem = "kept" | "missing" | 
+/**  The keychain could not say: there is none here, or it failed. */
+"unknown";
+
 /**
  *  Where a `known_hosts` holds the key a server's key was refused for (AUTH-4): the file and
  *  its line, counted from 1, for the person to remove deliberately.
@@ -1017,6 +1061,12 @@ export type StoredKeyItem = {
 	host: string,
 	file: string,
 	line: number,
+};
+
+export type StoredSecretItem = {
+	name: string,
+	entry: string,
+	stored: StoredItem,
 };
 
 /**  An open team folder: a group of the tree. */
@@ -1045,6 +1095,37 @@ export type ThemeItem = "system" | "light" | "dark";
 
 /**  The fixed palette of an environment type's badge. */
 export type ToneItem = "neutral" | "green" | "blue" | "amber" | "red";
+
+/**  This person's values: their variables and the named secrets their connections use. */
+export type UserValuesItem = UserValuesItem_Serialize | UserValuesItem_Deserialize;
+
+/**  This person's values: their variables and the named secrets their connections use. */
+export type UserValuesItem_Deserialize = {
+	variables: VariableItem[],
+	secrets: StoredSecretItem[],
+	/**
+	 *  `user.toml` does not load: why. Its variables are not listed, and nothing is written
+	 *  over it.
+	 */
+	variablesProblem?: string | null,
+};
+
+/**  This person's values: their variables and the named secrets their connections use. */
+export type UserValuesItem_Serialize = {
+	variables: VariableItem[],
+	secrets: StoredSecretItem[],
+	/**
+	 *  `user.toml` does not load: why. Its variables are not listed, and nothing is written
+	 *  over it.
+	 */
+	variablesProblem: string | null,
+};
+
+/**  A variable of `user.toml`, as this person gave it. */
+export type VariableItem = {
+	name: string,
+	value: string,
+};
 
 /**  A view's id on the page. */
 export type ViewIdItem = number;

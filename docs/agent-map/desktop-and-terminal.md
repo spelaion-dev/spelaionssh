@@ -98,6 +98,13 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
   keys (a test serializes it and finds no private key material); `lock_key` locks one key;
   `load_key_into_agent` loads one of the listed keys, after the page asked, naming the agent.
   `src/keysPage.ts` is its logic that needs no window (`scripts/keys.test.mjs`).
+- `src-tauri/src/onboarding.rs` (SSH-85): `missing_values`, `give_values` (secrets as
+  `SecretText`), and the settings' `user_values`, `set_variable`, `forget_variable`,
+  `set_named_secret`, `forget_named_secret`; the core decides what is asked and what is saved.
+  `components/MissingValues.tsx` asks before `openConnection` opens a tab (a refusal the core
+  gives, such as an untrusted folder, opens the tab, which says why);
+  `components/UserValues.tsx` is Settings → Variables and secrets. Secret fields are read when
+  saved, emptied, and never enter React state (`src/values.ts`, `scripts/values.test.mjs`).
 - `src-tauri/src/settings.rs`: the settings' commands (`get_settings`, `save_settings`,
   `settings_limits`, `system_fonts`, the last listing the system's fixed-width fonts with
   `fontdb`) and the `SettingsChanged` event; `src/settings.ts`, `src/theme.ts` and

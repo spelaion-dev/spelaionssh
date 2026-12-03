@@ -82,7 +82,10 @@
       "closeFolder": "close the team folder",
       "trust": "trust the team folder",
       "review": "read the changes",
-      "accept": "accept the changes"
+      "accept": "accept the changes",
+      "saveValues": "save the values",
+      "readValues": "read your values",
+      "forgetValue": "remove the value"
     },
     "internal": "an internal error in {{command}}. Try again; if it happens again, please report it.",
     "noPersonalFolder": "the personal folder was not found. Set SPELAION_USER_DIR to the folder to use.",
@@ -194,7 +197,8 @@
     "keysLocked": "Keys locked: {{count}}. The next connection that uses one asks for its passphrase.",
     "keys": "Keys and agents",
     "lockUnusedKeys": "Lock an unused key after, in minutes",
-    "lockUnusedKeysHelp": "A key unlocked until SpelaionSSH closes is locked again after this long without use, and the next connection that uses it asks for its passphrase. 0 keeps it until you lock it or the app closes."
+    "lockUnusedKeysHelp": "A key unlocked until SpelaionSSH closes is locked again after this long without use, and the next connection that uses it asks for its passphrase. 0 keeps it until you lock it or the app closes.",
+    "values": "Variables and secrets"
   },
   "tree": {
     "filter": "Filter the connections",
@@ -513,5 +517,25 @@
     "new": "New",
     "gone": "Removed",
     "changed": "Changed"
+  },
+  "values": {
+    "title": "Values for {{name}}",
+    "intro": "This connection needs values you have not given yet. You give each one once, and every connection that uses it gets it.",
+    "variablesHelp": "Variables are written as plain text in your user.toml: they are for names and paths, never for passwords.",
+    "secretsHelp": "Named secrets are kept in your system's keychain, and every connection that names one uses the same. They are never shown again.",
+    "secretEmpty": "Type every secret before saving.",
+    "save": "Save and connect",
+    "loading": "Reading your values…",
+    "variables": "Variables",
+    "secrets": "Named secrets",
+    "noVariables": "You have given no variable yet. A connection that needs one asks for it.",
+    "noSecrets": "None of your connections names a secret.",
+    "variablesProblem": "Your user.toml does not load, so its variables are not used and nothing is written over it: {{detail}}",
+    "change": "Change",
+    "remove": "Remove",
+    "kept": "Kept",
+    "missing": "Not given",
+    "unknown": "Keychain unavailable",
+    "newSecret": "New value"
   }
 }

@@ -28,6 +28,7 @@ mod core;
 pub mod event;
 pub mod files;
 pub mod keys;
+pub mod onboarding;
 mod output;
 pub mod prompt;
 pub mod route;

@@ -1566,3 +1566,20 @@ button {
   display: flex;
   align-items: flex-end;
 }
+
+/* ---------------------------------------------------------------- values */
+/* Settings → Variables and secrets (SSH-85): a heading per kind, a row per value. */
+.values-heading {
+  margin: var(--space-lg) 0 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+.values-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+.values-row .input {
+  flex: 1;
+  min-width: 0;
+}

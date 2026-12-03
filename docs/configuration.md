@@ -232,6 +232,14 @@ spelaion/
 Your value for each variable the shared files name. The app asks for a missing one the first
 time it is needed and writes it here. Not for passwords.
 
+Before a connection opens, the app asks in one dialog for every value it needs that you have
+not given (SSH-85): its variables with no value, written here, and the named secrets
+(`keychain:<name>`) it and its network profile use that are not in your keychain, saved there.
+A second connection that names the same ones asks nothing. Settings → Variables and secrets
+lists your variables, to change or remove, and the named secrets of your connections (personal
+ones, and trusted team folders' with no change waiting), saying whether each is kept, to
+change or remove; a secret's value is never shown.
+
 ```toml
 [vars]
 name = "ana"
