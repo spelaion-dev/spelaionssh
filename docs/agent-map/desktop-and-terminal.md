@@ -271,6 +271,13 @@ and user keys are classical, and the indicator's detail says so.
   argument), `edit_resolve` answers a conflict, `edit_close` stops; `EditChanged` goes to every
   window. Closing an explorer closes its edits (`files_close`), and the app's exit all of them.
   The explorer lists its edits over its columns, says each upload, and asks about a conflict.
+- `src-tauri/src/forwards.rs` (SSH-68, FWD-2): "Start forwards" in a server's menu in the tree
+  starts its files' checked `[[forwards]]` (`forwards_start`, through `Core::open_forward`, its
+  questions in this window); the Forwards view of the side panel lists the core's forwards with
+  their state (where each listens, or why it failed, in the core's words), Stop and "Clear
+  stopped and failed"; `ForwardChanged` and `ForwardsCleared` go to every window, kept with the
+  transfers' `QueueKeeper`. The editor's Forwards section edits a server's own list.
+  `src/forwards.ts` is the logic that needs no window (`scripts/forwards.test.mjs`).
 - `src-tauri/src/transfers.rs` (SSH-55): the queue's commands and its two events.
   `src/transfers.ts` is the panel's logic that needs no window (`scripts/transfers.test.mjs`);
   `components/TransfersPanel.tsx` the panel and `useTransfers`.

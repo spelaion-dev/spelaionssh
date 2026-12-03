@@ -12,7 +12,9 @@ use crate::clusters::{
 use crate::folder::{self, SERVERS_DIR, TEAM_DIR, invalid_id_reason};
 use crate::inherit::{Field, InheritedServer, inherit};
 use crate::model::PasswordRef;
-use crate::model::{FolderFile, Protocol, ServerFile, parse_folder, parse_server};
+use crate::model::{
+    FolderFile, ForwardEntry, ForwardKind, Protocol, ServerFile, parse_folder, parse_server,
+};
 use crate::open_folders::is_read_only;
 use crate::problem::FileProblem;
 use crate::profiles::{self, ProfileError, ProfileFile, TUNNELS_DIR, find_profiles};
@@ -2259,6 +2261,7 @@ pub(crate) fn check_server(
     // A server that opens in a tool needs no SSH on its target (ADR-018): no user is asked of
     // it, and its terminal is never opened.
     let opens_in_tool = tools.iter().any(|tool| tool.opens);
+    let forwards = checked_forwards(server, protocol, &mut problems);
 
     let endpoint = match protocol {
         Protocol::Ssh => ssh_endpoint(key, server, host, port, opens_in_tool, &mut problems),
@@ -2345,6 +2348,7 @@ pub(crate) fn check_server(
         before_connect,
         network,
         knock,
+        forwards,
         // A folder's reaches only SSH servers (`ssh_only`), and a Telnet server's own is
         // refused above.
         legacy_algorithms: protocol == Protocol::Ssh && server.legacy_algorithms.unwrap_or(false),
@@ -2651,6 +2655,51 @@ fn before_connect(
         name: name.to_owned(),
         definition: None,
     })
+}
+
+/// The server's forwards (SSH-68), each with what its kind needs: a local or remote forward
+/// says where it goes (`to_host`, `to_port` from 1), a dynamic one does not. A Telnet server has
+/// none: its own `[[forwards]]` is refused.
+fn checked_forwards(
+    server: &ServerFile,
+    protocol: Protocol,
+    problems: &mut Problems,
+) -> Vec<ForwardEntry> {
+    let Some(forwards) = server
+        .forwards
+        .as_ref()
+        .filter(|forwards| !forwards.is_empty())
+    else {
+        return Vec::new();
+    };
+    if protocol == Protocol::Telnet {
+        problems.push(Field::Forwards, "a Telnet server has no forwards");
+        return Vec::new();
+    }
+    let mut checked = Vec::new();
+    for (number, forward) in forwards.iter().enumerate() {
+        let number = number + 1;
+        let target = forward
+            .to_host
+            .as_deref()
+            .map(str::trim)
+            .filter(|host| !host.is_empty());
+        match (forward.kind, target, forward.to_port) {
+            (ForwardKind::Local | ForwardKind::Remote, Some(_), Some(port)) if port > 0 => {
+                checked.push(forward.clone());
+            }
+            (ForwardKind::Local | ForwardKind::Remote, _, _) => problems.push(
+                Field::Forwards,
+                format!("forward {number}: a local or remote forward needs `to_host` and `to_port`"),
+            ),
+            (ForwardKind::Dynamic, None, None) => checked.push(forward.clone()),
+            (ForwardKind::Dynamic, _, _) => problems.push(
+                Field::Forwards,
+                format!("forward {number}: a dynamic forward goes where each connection asks: no `to_host` or `to_port`"),
+            ),
+        }
+    }
+    checked
 }
 
 /// The knock sequence, knocked at the first address `route` reaches. Knocking opens a port to

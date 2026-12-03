@@ -1176,6 +1176,7 @@ pub fn setup(app: &tauri::App) {
         sessions.announce_to(app.handle().clone());
         crate::transfers::announce_to(sessions, app.handle().clone());
         crate::edits::announce_to(sessions, app.handle().clone());
+        crate::forwards::announce_to(sessions, app.handle().clone());
     }
     app.manage(sessions);
 }

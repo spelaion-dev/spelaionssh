@@ -215,6 +215,7 @@ impl Config {
             before_connect: None,
             network: self.network_defaults(),
             knock: None,
+            forwards: Vec::new(),
             // The person's switch, for the server alone: a Telnet device has no algorithms.
             legacy_algorithms: target.protocol == Protocol::Ssh && target.legacy_algorithms,
             agent_access: AgentAccess::default(),

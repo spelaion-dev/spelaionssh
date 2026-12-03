@@ -147,6 +147,23 @@ export const commands = {
 	editResolve: (id: EditIdItem, resolution: ResolutionItem) => typedError<null, CommandError>(__TAURI_INVOKE("edit_resolve", { id, resolution })),
 	/**  "Stop editing": stops watching, and deletes the local copy. */
 	editClose: (id: EditIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("edit_close", { id })),
+	/**  Every forward the core has, oldest first. */
+	forwardsList: () => typedError<ForwardRunItem_Serialize[], CommandError>(__TAURI_INVOKE("forwards_list")),
+	/**
+	 *  The forwards a connection's files give, checked, with the files read again first: what
+	 *  "Start forwards" starts. Refused, with why, when the connection does not resolve.
+	 */
+	connectionForwards: (key: ConnectionKeyItem_Deserialize) => typedError<ForwardItem_Serialize[], CommandError>(__TAURI_INVOKE("connection_forwards", { key })),
+	/**
+	 *  "Start forwards": every forward of a connection's files, on its server's connection,
+	 *  connecting as a session would (its questions in this window) when there is none. Returns
+	 *  them at once, `Opening`; each goes `Listening` or `Failed`.
+	 */
+	forwardsStart: (key: ConnectionKeyItem_Deserialize) => typedError<ForwardIdItem[], CommandError>(__TAURI_INVOKE("forwards_start", { key })),
+	/**  Stops a forward: its listener closes and its connections end. */
+	forwardStop: (id: ForwardIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("forward_stop", { id })),
+	/**  Forgets the stopped and failed forwards, in every window. Returns how many. */
+	forwardsClearFinished: () => typedError<number, CommandError>(__TAURI_INVOKE("forwards_clear_finished")),
 	/**  Every transfer, oldest first. */
 	transfersList: () => typedError<TransferItem_Serialize[], CommandError>(__TAURI_INVOKE("transfers_list")),
 	transferCancel: (id: TransferIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("transfer_cancel", { id })),
@@ -400,6 +417,8 @@ export const commands = {
 export const events = {
 	connectionsChanged: makeEvent<ConnectionsChanged, ConnectionsChanged>("connections-changed"),
 	editChanged: makeEvent<EditChanged, EditChanged>("edit-changed"),
+	forwardChanged: makeEvent<ForwardChanged, ForwardChanged>("forward-changed"),
+	forwardsCleared: makeEvent<ForwardsCleared, ForwardsCleared>("forwards-cleared"),
 	promptEvent: makeEvent<PromptEvent, PromptEvent>("prompt-event"),
 	sessionEvent: makeEvent<SessionEvent_Serialize, SessionEvent_Deserialize>("session-event"),
 	settingsChanged: makeEvent<SettingsChanged_Serialize, SettingsChanged_Deserialize>("settings-changed"),
@@ -753,6 +772,8 @@ export type ConnectionFields_Deserialize = {
 	/**  `[]` knocks nothing whatever a folder says. */
 	knock?: KnockItem[] | null,
 	knockPauseMs?: number | null,
+	/**  The server's own `[[forwards]]` (SSH-68); `[]` is none whatever a folder says. */
+	forwards?: ForwardItem_Deserialize[] | null,
 	connectTimeout?: number | null,
 	keepaliveInterval?: number | null,
 	keepaliveCount?: number | null,
@@ -804,6 +825,8 @@ export type ConnectionFields_Serialize = {
 	/**  `[]` knocks nothing whatever a folder says. */
 	knock: KnockItem[] | null,
 	knockPauseMs: number | null,
+	/**  The server's own `[[forwards]]` (SSH-68); `[]` is none whatever a folder says. */
+	forwards: ForwardItem_Serialize[] | null,
 	connectTimeout: number | null,
 	keepaliveInterval: number | null,
 	keepaliveCount: number | null,
@@ -1227,6 +1250,95 @@ export type FolderItem_Serialize = {
 	problem: FileProblemItem_Serialize | null,
 };
 
+/**  A forward changed, told to every window. */
+export type ForwardChanged = {
+	id: ForwardIdItem,
+	state: ForwardStateItem,
+};
+
+/**  A forward's id on the page. */
+export type ForwardIdItem = number;
+
+/**
+ *  One of a server's `[[forwards]]` (SSH-68): its kind, the port to listen on, and where each
+ *  connection goes (not for a dynamic one).
+ */
+export type ForwardItem = ForwardItem_Serialize | ForwardItem_Deserialize;
+
+/**
+ *  One of a server's `[[forwards]]` (SSH-68): its kind, the port to listen on, and where each
+ *  connection goes (not for a dynamic one).
+ */
+export type ForwardItem_Deserialize = {
+	kind: ForwardKindItem,
+	port: number,
+	toHost?: string | null,
+	toPort?: number | null,
+};
+
+/**
+ *  One of a server's `[[forwards]]` (SSH-68): its kind, the port to listen on, and where each
+ *  connection goes (not for a dynamic one).
+ */
+export type ForwardItem_Serialize = {
+	kind: ForwardKindItem,
+	port: number,
+	toHost: string | null,
+	toPort: number | null,
+};
+
+/**  What a forward does (SSH-68). */
+export type ForwardKindItem = "local" | "remote" | "dynamic";
+
+/**
+ *  Whose forward it is: a server's, on its connection, or a cluster's, through `kubectl`
+ *  (`ForwardOwner`).
+ */
+export type ForwardOwnerItem = ForwardOwnerItem_Serialize | ForwardOwnerItem_Deserialize;
+
+/**
+ *  Whose forward it is: a server's, on its connection, or a cluster's, through `kubectl`
+ *  (`ForwardOwner`).
+ */
+export type ForwardOwnerItem_Deserialize = { kind: "connection"; key: ConnectionKeyItem_Deserialize } | 
+/**  A cluster, by the kubeconfig context its forward names. */
+{ kind: "cluster"; context: string };
+
+/**
+ *  Whose forward it is: a server's, on its connection, or a cluster's, through `kubectl`
+ *  (`ForwardOwner`).
+ */
+export type ForwardOwnerItem_Serialize = { kind: "connection"; key: ConnectionKeyItem_Serialize } | 
+/**  A cluster, by the kubeconfig context its forward names. */
+{ kind: "cluster"; context: string };
+
+/**  A running (or finished) forward, as the window lists it. */
+export type ForwardRunItem = ForwardRunItem_Serialize | ForwardRunItem_Deserialize;
+
+/**  A running (or finished) forward, as the window lists it. */
+export type ForwardRunItem_Deserialize = {
+	id: ForwardIdItem,
+	owner: ForwardOwnerItem_Deserialize,
+	forward: RunningForwardItem_Deserialize,
+	state: ForwardStateItem,
+};
+
+/**  A running (or finished) forward, as the window lists it. */
+export type ForwardRunItem_Serialize = {
+	id: ForwardIdItem,
+	owner: ForwardOwnerItem_Serialize,
+	forward: RunningForwardItem_Serialize,
+	state: ForwardStateItem,
+};
+
+/**  A forward's lifecycle, as the core has it (`ForwardState`). */
+export type ForwardStateItem = { kind: "opening" } | 
+/**  Listening on this machine's `127.0.0.1:port`, or on the server's for a remote forward. */
+{ kind: "listening"; port: number } | { kind: "failed"; message: string } | { kind: "stopped" };
+
+/**  The finished forwards were cleared, told to every window: each lists them again. */
+export type ForwardsCleared = null;
+
 /**  A value typed for a named secret. */
 export type GivenSecret = {
 	entry: string,
@@ -1507,6 +1619,9 @@ export type KnownHostsItem_Serialize = {
 	user: HostsFileItem_Serialize | null,
 	teams: HostsFileItem_Serialize[],
 };
+
+/**  What a Kubernetes forward reaches, as `kubectl` names it. */
+export type KubeTargetItem = { kind: "pod"; name: string } | { kind: "service"; name: string };
 
 export type LanguageItem = "system" | "en" | "es";
 
@@ -1934,6 +2049,24 @@ export type ReviewItemView_Serialize = {
 };
 
 export type RightButtonItem = "menu" | "paste";
+
+/**
+ *  What a running forward does: one of a server's (local, remote or dynamic, as its files say
+ *  them) or `kubectl port-forward` to a pod or a service (SSH-103).
+ */
+export type RunningForwardItem = RunningForwardItem_Serialize | RunningForwardItem_Deserialize;
+
+/**
+ *  What a running forward does: one of a server's (local, remote or dynamic, as its files say
+ *  them) or `kubectl port-forward` to a pod or a service (SSH-103).
+ */
+export type RunningForwardItem_Deserialize = { via: "server"; forward: ForwardItem_Deserialize } | { via: "kubernetes"; port: number; namespace: string; target: KubeTargetItem; toPort: number };
+
+/**
+ *  What a running forward does: one of a server's (local, remote or dynamic, as its files say
+ *  them) or `kubectl port-forward` to a pod or a service (SSH-103).
+ */
+export type RunningForwardItem_Serialize = { via: "server"; forward: ForwardItem_Serialize } | { via: "kubernetes"; port: number; namespace: string; target: KubeTargetItem; toPort: number };
 
 /**  How a saved container is found: by its name, or by a label `key=value`. */
 export type SavedContainerByItem = { kind: "name"; name: string } | { kind: "label"; label: string };

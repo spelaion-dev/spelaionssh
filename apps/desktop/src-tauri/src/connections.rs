@@ -329,6 +329,57 @@ pub struct KnockItem {
     pub udp: bool,
 }
 
+/// What a forward does (SSH-68).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ForwardKindItem {
+    Local,
+    Remote,
+    Dynamic,
+}
+
+impl From<spelaionssh_config::ForwardKind> for ForwardKindItem {
+    fn from(kind: spelaionssh_config::ForwardKind) -> Self {
+        match kind {
+            spelaionssh_config::ForwardKind::Local => Self::Local,
+            spelaionssh_config::ForwardKind::Remote => Self::Remote,
+            spelaionssh_config::ForwardKind::Dynamic => Self::Dynamic,
+        }
+    }
+}
+
+impl From<ForwardKindItem> for spelaionssh_config::ForwardKind {
+    fn from(kind: ForwardKindItem) -> Self {
+        match kind {
+            ForwardKindItem::Local => Self::Local,
+            ForwardKindItem::Remote => Self::Remote,
+            ForwardKindItem::Dynamic => Self::Dynamic,
+        }
+    }
+}
+
+/// One of a server's `[[forwards]]` (SSH-68): its kind, the port to listen on, and where each
+/// connection goes (not for a dynamic one).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ForwardItem {
+    pub kind: ForwardKindItem,
+    pub port: u16,
+    pub to_host: Option<String>,
+    pub to_port: Option<u16>,
+}
+
+impl From<&spelaionssh_config::ForwardEntry> for ForwardItem {
+    fn from(entry: &spelaionssh_config::ForwardEntry) -> Self {
+        Self {
+            kind: entry.kind.into(),
+            port: entry.port,
+            to_host: entry.to_host.clone(),
+            to_port: entry.to_port,
+        }
+    }
+}
+
 /// One environment variable of `[session] env`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct EnvVarItem {
@@ -362,6 +413,9 @@ pub struct ConnectionFields {
     /// `[]` knocks nothing whatever a folder says.
     pub knock: Option<Vec<KnockItem>>,
     pub knock_pause_ms: Option<u32>,
+    /// The server's own `[[forwards]]` (SSH-68); `[]` is none whatever a folder says.
+    #[serde(default)]
+    pub forwards: Option<Vec<ForwardItem>>,
     pub connect_timeout: Option<u32>,
     pub keepalive_interval: Option<u32>,
     pub keepalive_count: Option<u32>,
@@ -420,6 +474,10 @@ impl ConnectionFields {
                     .collect()
             }),
             knock_pause_ms: server.knock_pause_ms,
+            forwards: server
+                .forwards
+                .as_ref()
+                .map(|forwards| forwards.iter().map(ForwardItem::from).collect()),
             connect_timeout: server.connect_timeout,
             keepalive_interval: server.keepalive_interval,
             keepalive_count: server.keepalive_count,
@@ -478,6 +536,20 @@ impl ConnectionFields {
                 .collect()
         });
         server.knock_pause_ms = self.knock_pause_ms;
+        server.forwards = self.forwards.map(|forwards| {
+            forwards
+                .into_iter()
+                .map(|forward| spelaionssh_config::ForwardEntry {
+                    kind: forward.kind.into(),
+                    port: forward.port,
+                    to_host: forward
+                        .to_host
+                        .map(|host| host.trim().to_owned())
+                        .filter(|host| !host.is_empty()),
+                    to_port: forward.to_port,
+                })
+                .collect()
+        });
         server.connect_timeout = self.connect_timeout;
         server.keepalive_interval = self.keepalive_interval;
         server.keepalive_count = self.keepalive_count;
@@ -608,10 +680,30 @@ fn shown(server: &ServerFile, field: &Field) -> Option<String> {
                 .collect::<Vec<_>>()
                 .join(", ")
         }),
+        Field::Forwards => server.forwards.as_ref().map(|forwards| {
+            forwards
+                .iter()
+                .map(forward_text)
+                .collect::<Vec<_>>()
+                .join(", ")
+        }),
     }
 }
 
 /// A text the person left empty is not said.
+/// A forward as the editor shows an inherited one: `local 8080 → db:5432`, `dynamic 1080`.
+fn forward_text(forward: &spelaionssh_config::ForwardEntry) -> String {
+    let kind = match forward.kind {
+        spelaionssh_config::ForwardKind::Local => "local",
+        spelaionssh_config::ForwardKind::Remote => "remote",
+        spelaionssh_config::ForwardKind::Dynamic => "dynamic",
+    };
+    match (&forward.to_host, forward.to_port) {
+        (Some(host), Some(port)) => format!("{kind} {} → {host}:{port}", forward.port),
+        _ => format!("{kind} {}", forward.port),
+    }
+}
+
 fn said(text: Option<String>) -> Option<String> {
     text.map(|text| text.trim().to_owned())
         .filter(|text| !text.is_empty())

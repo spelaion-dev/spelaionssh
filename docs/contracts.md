@@ -78,7 +78,9 @@ Rules:
   configuration computes the entry's full name, which carries the team folder's path, and
   the core only reads it.
 - **`ResolvedConnection` is complete**: inheritance applied, variables replaced, the route
-  written in full (ADR-006). The core asks the configuration nothing else to open it.
+  written in full (ADR-006). The core asks the configuration nothing else to open it. Its
+  `forwards` (SSH-68) are the server's `[[forwards]]`, checked; the app starts them with
+  `Core::open_forward`.
 - For SSH the server is the `ResolvedEndpoint`, not a hop of `ResolvedRoute`: the route is
   only how to get near it.
 - **What asks first is `ResolvedConnection::guarded`**, never the tone: the core and the

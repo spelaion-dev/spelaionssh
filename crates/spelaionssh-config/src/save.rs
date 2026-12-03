@@ -214,7 +214,19 @@ pub(crate) fn merge_tables(old: &mut dyn TableLike, new: &dyn TableLike, inline:
     }
     for (key, new_item) in new.iter() {
         match old.get_mut(key) {
-            Some(old_item) => merge_item(old_item, new_item),
+            Some(old_item) => {
+                // `[[forwards]]` tables written as `forwards = [{ … }]`: the key loses the
+                // header's spacing and takes the usual one.
+                let was_header = old_item.is_table() || old_item.is_array_of_tables();
+                merge_item(old_item, new_item);
+                let now_value = old.get(key).is_some_and(Item::is_value);
+                if was_header
+                    && now_value
+                    && let Some(mut key) = old.key_mut(key)
+                {
+                    key.fmt();
+                }
+            }
             None => {
                 let item = if inline {
                     match new_item.clone().into_value() {
@@ -295,6 +307,25 @@ mod tests {
 
     fn read(path: &Path) -> String {
         fs::read_to_string(path).unwrap()
+    }
+
+    #[test]
+    fn tables_of_a_list_saved_again_are_written_as_one_line_with_the_usual_spacing() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("web.toml");
+        fs::write(
+            &file,
+            "schema_version = 1\nhost = \"h\"\n\n[[forwards]]\ntype = \"dynamic\"\nport = 1080\n",
+        )
+        .unwrap();
+        let mut server = crate::model::parse_server(&file, &read(&file)).unwrap();
+        server.port = Some(2222);
+        save_server(dir.path(), &id("web"), &server).unwrap();
+        let text = read(&file);
+        assert!(
+            text.contains("forwards = [{ type = \"dynamic\", port = 1080 }]"),
+            "{text}"
+        );
     }
 
     /// The lines of `before` that are not in `after`, and those of `after` not in `before`,
