@@ -244,7 +244,7 @@ in. A new action is added to this table in the same change.
 | A folder's menu in the tree | the folder | Expand or Collapse |
 | The tree itself | moving a server | drag a server onto a folder, or onto the tree's empty space for the top (the same as Move to…) |
 | Tab strip | sessions and their tabs: a middle click closes, dragging reorders | Close |
-| A tab's menu (right click, the menu key, Shift+F10) | what acts on that tab | Rename…, Duplicate, Split to the right, Split down, Tile panes (a split tab), Close other tabs, Close |
+| A tab's menu (right click, the menu key, Shift+F10) | what acts on that tab | Rename…, Duplicate, Reconnect, Connection log (SSH-156), Split to the right, Split down, Tile panes (a split tab), Close other tabs, Close |
 | Settings' Known hosts | what the app trusts about servers (SSH-132) | Remove… a key or an authority of the app's own file, Add authority…; the person's and the team folders' files read-only |
 | A changed or revoked key's error, in its tab | the line that blocks | Open known hosts… (searching for its host; never accepting the new key) |
 | A split tab's panes (SSH-40) | the panes | drag a divider to resize; a click gives a pane the focus |

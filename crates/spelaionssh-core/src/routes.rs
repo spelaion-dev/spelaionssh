@@ -114,6 +114,7 @@ impl Routes {
         asker: Asker,
         interaction: Arc<dyn Interaction>,
         stages: Option<mpsc::UnboundedSender<RouteStage>>,
+        log: Option<TransportLog>,
     ) -> Result<Opened, Unavailable> {
         let (reply, answer) = oneshot::channel();
         let wanted = Wanted {
@@ -122,6 +123,7 @@ impl Routes {
             asker,
             interaction,
             stages,
+            log,
         };
         let request = Request::Session {
             wanted: Box::new(wanted),
@@ -153,6 +155,7 @@ impl Routes {
             asker,
             interaction,
             stages: None,
+            log: None,
         };
         let request = Request::Hold {
             wanted: Box::new(wanted),
@@ -219,7 +222,12 @@ struct Wanted {
     asker: Asker,
     interaction: Arc<dyn Interaction>,
     stages: Option<mpsc::UnboundedSender<RouteStage>>,
+    /// Told what each hop does when a connection is opened for it (the connection log).
+    log: Option<TransportLog>,
 }
+
+/// Where the transport tells what a connection does (TERM-12).
+pub(crate) type TransportLog = Arc<dyn Fn(spelaion_transport::LogEvent) + Send + Sync>;
 
 /// One connection of a route.
 struct Pooled {
@@ -379,11 +387,17 @@ impl RouteActor {
                 let _ = stages.send(stage);
             }
         };
-        spelaion_transport::connect(
+        let log = wanted.log.clone();
+        spelaion_transport::connect_logged(
             &wanted.route,
             &crate::route::known_hosts_for(&self.known_hosts, &wanted.connection),
             wanted.interaction.clone(),
             observer,
+            move |event| {
+                if let Some(log) = &log {
+                    log(event);
+                }
+            },
         )
         .await
         .map_err(Unavailable::Failed)
@@ -630,9 +644,9 @@ mod tests {
             let Plan::Connection { route } = route::plan(&self.connection, no_secrets) else {
                 panic!("an SSH server");
             };
-            let request = self
-                .routes
-                .session(&self.connection, route, asker, interaction, None);
+            let request =
+                self.routes
+                    .session(&self.connection, route, asker, interaction, None, None);
             tokio::time::timeout(LIMIT, request)
                 .await
                 .expect("an answer in time")

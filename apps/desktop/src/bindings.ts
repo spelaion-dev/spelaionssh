@@ -110,6 +110,13 @@ export const commands = {
 	 *  read by the configuration. No file is saved. Its questions are asked in this window.
 	 */
 	openQuickSession: (text: string, size: TerminalSizeItem) => typedError<QuickOpened_Serialize, CommandError>(__TAURI_INVOKE("open_quick_session", { text, size })),
+	/**  A session's connection log so far (TERM-12), each line as the panel shows it. */
+	sessionLog: (session: SessionIdItem) => typedError<string[], CommandError>(__TAURI_INVOKE("session_log", { session })),
+	/**
+	 *  Saves a session's connection log, as the panel shows it, to a new file of the personal
+	 *  folder's `ssh/logs/`, and only when the person asks: its path. The log holds no secret.
+	 */
+	saveSessionLog: (session: SessionIdItem) => typedError<string, CommandError>(__TAURI_INVOKE("save_session_log", { session })),
 	/**  Ends the session, whatever its state. */
 	closeSession: (session: SessionIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("close_session", { session })),
 	/**
@@ -1092,7 +1099,9 @@ export type SessionEvent_Deserialize = { event: "opened"; session: SessionItem_D
  *  A password the person asked to remember was not saved in the system keychain;
  *  `message` says why, never the password. The session goes on.
  */
-{ event: "secretNotSaved"; session: SessionIdItem; message: string };
+{ event: "secretNotSaved"; session: SessionIdItem; message: string } | 
+/**  One more line of the session's connection log, as the panel shows it. */
+{ event: "logLine"; session: SessionIdItem; line: string };
 
 /**  What the core announced, told to every window. */
 export type SessionEvent_Serialize = { event: "opened"; session: SessionItem_Serialize } | { event: "changed"; session: SessionIdItem; state: SessionStateItem_Serialize } | 
@@ -1106,7 +1115,9 @@ export type SessionEvent_Serialize = { event: "opened"; session: SessionItem_Ser
  *  A password the person asked to remember was not saved in the system keychain;
  *  `message` says why, never the password. The session goes on.
  */
-{ event: "secretNotSaved"; session: SessionIdItem; message: string };
+{ event: "secretNotSaved"; session: SessionIdItem; message: string } | 
+/**  One more line of the session's connection log, as the panel shows it. */
+{ event: "logLine"; session: SessionIdItem; line: string };
 
 /**  A session's id on the page. Exact up to 2^53, far past any run of the app. */
 export type SessionIdItem = number;

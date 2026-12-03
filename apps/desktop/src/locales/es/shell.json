@@ -94,7 +94,8 @@
       "removeKnownHost": "quitar la línea",
       "trustAuthority": "confiar en la autoridad",
       "export": "exportar las conexiones",
-      "import": "importar las conexiones"
+      "import": "importar las conexiones",
+      "saveLog": "guardar el registro de la conexión"
     },
     "internal": "un error interno en {{command}}. Vuelve a intentarlo; si se repite, avísanos.",
     "noPersonalFolder": "no se encontró la carpeta personal. Indica en SPELAION_USER_DIR qué carpeta usar.",
@@ -661,5 +662,14 @@
     "replaced": "Reemplazado",
     "skipped": "Se mantiene como estaba",
     "failed": "No importado, no ha cambiado nada: {{reason}}"
+  },
+  "log": {
+    "title": "Registro de la conexión",
+    "save": "Guardar en un archivo",
+    "close": "Cerrar el registro de la conexión",
+    "help": "Lo que hizo cada salto, según el transporte, y por qué paró la sesión. No contiene ninguna contraseña ni respuesta. No aparece un keepalive sin respuesta: la biblioteca SSH no los comunica.",
+    "empty": "Todavía nada.",
+    "saved": "Guardado en {{path}}",
+    "menu": "Registro de la conexión"
   }
 }

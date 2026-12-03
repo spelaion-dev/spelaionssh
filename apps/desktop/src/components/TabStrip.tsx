@@ -32,6 +32,7 @@ export function TabStrip({
   onSplit,
   onTile,
   splitTabs,
+  onLog,
 }: {
   tabs: Tabs;
   /** Each session's state, as the core announced it. */
@@ -52,6 +53,8 @@ export function TabStrip({
   onTile: (id: number) => void;
   /** The tabs that are split into panes. */
   splitTabs: ReadonlySet<number>;
+  /** Opens or closes the session's connection log (SSH-156). */
+  onLog: (id: number) => void;
 }) {
   const { t } = useTranslation("shell");
   const [menu, setMenu] = useState<{ readonly tab: Tab; readonly x: number; readonly y: number } | null>(null);
@@ -102,6 +105,7 @@ export function TabStrip({
       disabled: !canReconnect(sessionStateOf(tab)),
       onSelect: () => onReconnect(tab.id),
     },
+    { id: "log", label: t("log.menu"), disabled: sessionOf(tab) === null, onSelect: () => onLog(tab.id) },
     { id: "closeOthers", label: t("tabs.closeOthers"), disabled: tabs.tabs.length < 2, onSelect: () => onCloseOthers(tab.id) },
     { id: "close", label: t("tabs.closeTab"), onSelect: () => onClose(tab.id) },
   ];

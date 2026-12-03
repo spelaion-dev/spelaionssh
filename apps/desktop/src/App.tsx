@@ -8,6 +8,7 @@ import { EmptyState } from "./components/EmptyState";
 import { Icon } from "./components/Icons";
 import { MissingValues } from "./components/MissingValues";
 import { Panes } from "./components/Panes";
+import { LogPanel } from "./components/LogPanel";
 import { Prompts } from "./components/PromptDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
@@ -80,6 +81,17 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       next.delete(session);
       return next;
     });
+  // Each session's connection log as this window heard it (SSH-156), and whose panel is open.
+  const [logs, setLogs] = useState<ReadonlyMap<number, readonly string[]>>(new Map());
+  const [logsOpen, setLogsOpen] = useState<ReadonlySet<number>>(new Set());
+  const toggleLog = (session: number) =>
+    setLogsOpen((current) => {
+      const next = new Set(current);
+      if (next.has(session)) next.delete(session);
+      else next.add(session);
+      return next;
+    });
+  const setLogOf = (session: number, lines: readonly string[]) => setLogs((current) => new Map(current).set(session, lines));
   const nextTab = useRef(1);
   const newTabId = () => nextTab.current++;
   /** The Settings dialog, open on a category, or closed (`null`). */
@@ -173,8 +185,17 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         setNotSaved((current) => new Map(current).set(payload.session, payload.message));
         return;
       }
+      if (payload.event === "logLine") {
+        setLogs((current) => new Map(current).set(payload.session, [...(current.get(payload.session) ?? []), payload.line]));
+        return;
+      }
       if (payload.event === "removed") {
         dismissNotSaved(payload.session);
+        setLogs((current) => {
+          const next = new Map(current);
+          next.delete(payload.session);
+          return next;
+        });
         setLegacy((current) => {
           if (!current.has(payload.session)) return current;
           const next = new Map(current);
@@ -441,6 +462,11 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           onRename={setRenaming}
           onDuplicate={duplicateTab}
           onReconnect={reconnectTab}
+          onLog={(id) => {
+            const tab = tabsRef.current.tabs.find((candidate) => candidate.id === id);
+            const session = tab ? sessionOf(tab) : null;
+            if (session !== null) toggleLog(session);
+          }}
           onSplit={splitPane}
           onTile={tilePanes}
           splitTabs={new Set(tabs.groups.keys())}
@@ -463,6 +489,10 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                     legacy={legacy}
                     notSaved={notSaved}
                     onDismissNotSaved={dismissNotSaved}
+                    logs={logs}
+                    logsOpen={logsOpen}
+                    onToggleLog={toggleLog}
+                    onLog={setLogOf}
                     settings={settings}
                     onTitle={(session, text) => setTabs((current) => withRemoteTitle(current, session, text))}
                     onSaveQuick={(target) => setSavingQuick({ tab: paneId, target })}
@@ -671,6 +701,10 @@ function TabContent({
   legacy,
   notSaved,
   onDismissNotSaved,
+  logs,
+  logsOpen,
+  onToggleLog,
+  onLog,
   settings,
   onTitle,
   onSaveQuick,
@@ -685,6 +719,10 @@ function TabContent({
   /** Why the keychain did not keep the password a session's person asked to remember. */
   notSaved: ReadonlyMap<number, string>;
   onDismissNotSaved: (session: number) => void;
+  logs: ReadonlyMap<number, readonly string[]>;
+  logsOpen: ReadonlySet<number>;
+  onToggleLog: (session: number) => void;
+  onLog: (session: number, lines: readonly string[]) => void;
   settings: Settings | null;
   /** The program of session `session` set its terminal's title. */
   onTitle: (session: number, title: string) => void;
@@ -769,6 +807,14 @@ function TabContent({
               label={tab.name}
               guardedType={tab.guardedType}
               onTitle={(title) => onTitle(session.session, title)}
+            />
+          )}
+          {logsOpen.has(session.session) && (
+            <LogPanel
+              session={session.session}
+              lines={logs.get(session.session) ?? []}
+              onLines={(lines) => onLog(session.session, lines)}
+              onClose={() => onToggleLog(session.session)}
             />
           )}
           {state && text && (

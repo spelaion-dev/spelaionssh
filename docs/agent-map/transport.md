@@ -38,6 +38,8 @@ what was changed.
 ## Rules
 - `russh` on the `ring` backend: `aws-lc-rs`, its default, needs CMake and NASM on Windows.
 - Only `direct-tcpip` is asked of a hop that is not the last, never a shell.
+- `open_stream_logged` is `open_stream` telling the connection log, as `connect_logged` does
+  (SSH-156).
 - Every hop's key is checked, not only the server's. A changed key is
   `TransportError::HostKeyChanged` with the file and line of the old one; there is no path
   that accepts it. Known hosts: the team folders' reviewed files first (a key any of them

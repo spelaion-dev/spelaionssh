@@ -149,7 +149,8 @@ async fn settled(core: &Core, session: SessionId) -> SessionState {
                 | CoreEvent::SessionRemoved { .. }
                 | CoreEvent::LegacyAlgorithms { .. }
                 | CoreEvent::GroupChanged { .. }
-                | CoreEvent::SecretNotSaved { .. } => {}
+                | CoreEvent::SecretNotSaved { .. }
+                | CoreEvent::SessionLog { .. } => {}
             }
         }
     })

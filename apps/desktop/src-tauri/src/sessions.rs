@@ -335,6 +335,11 @@ pub enum SessionEvent {
         session: SessionIdItem,
         message: String,
     },
+    /// One more line of the session's connection log, as the panel shows it.
+    LogLine {
+        session: SessionIdItem,
+        line: String,
+    },
 }
 
 impl From<CoreEvent> for SessionEvent {
@@ -382,6 +387,10 @@ impl From<CoreEvent> for SessionEvent {
             CoreEvent::SecretNotSaved { session, message } => Self::SecretNotSaved {
                 session: SessionIdItem(session.0),
                 message,
+            },
+            CoreEvent::SessionLog { session, line } => Self::LogLine {
+                session: SessionIdItem(session.0),
+                line: line.to_string(),
             },
         }
     }
@@ -496,6 +505,67 @@ pub async fn open_quick_session(
             port: target.port,
         },
     })
+}
+
+/// A session's connection log so far (TERM-12), each line as the panel shows it.
+#[command]
+pub async fn session_log(
+    session: SessionIdItem,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<Vec<String>> {
+    Ok(core(&state)?
+        .session_log(spelaionssh_core::SessionId(session.0))
+        .iter()
+        .map(ToString::to_string)
+        .collect())
+}
+
+/// Saves a session's connection log, as the panel shows it, to a new file of the personal
+/// folder's `ssh/logs/`, and only when the person asks: its path. The log holds no secret.
+#[command]
+pub async fn save_session_log(
+    session: SessionIdItem,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<String> {
+    let core = core(&state)?;
+    let id = spelaionssh_core::SessionId(session.0);
+    let name = core
+        .sessions()
+        .into_iter()
+        .find(|summary| summary.session == id)
+        .map(|summary| summary.name)
+        .ok_or(CommandError::NotFound)?;
+    let lines: Vec<String> = core
+        .session_log(id)
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
+    let folder = personal.join("ssh").join("logs");
+    // A file's name of the session's name: letters, digits, `.`, `_` and `-`, the rest `-`.
+    let safe: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or_default();
+    let file = folder.join(format!("{safe}-{seconds}.log"));
+    let not_saved = |error: std::io::Error| CommandError::NotSaved {
+        detail: format!("{}: {error}", file.display()),
+    };
+    std::fs::create_dir_all(&folder).map_err(not_saved)?;
+    let mut text = lines.join("\n");
+    text.push('\n');
+    std::fs::write(&file, text).map_err(not_saved)?;
+    Ok(file.display().to_string())
 }
 
 /// The personal folder's files and the open team folders', with the settings' keepalive for

@@ -70,7 +70,7 @@ pub use known_hosts_page::{
 pub use log::{AuthOutcome, ChannelKind, HostKeyVerdict, LogEvent, Via};
 pub use route::{ByteStream, Route};
 pub use secret::Secret;
-pub use stream::open_stream;
+pub use stream::{open_stream, open_stream_logged};
 
 /// A route: an optional proxy, then hops in order. Each hop is reached through the one
 /// before it; the first, through the proxy when there is one.

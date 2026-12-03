@@ -645,7 +645,8 @@ fn announced(events: &[CoreEvent], session: SessionId) -> Vec<SessionState> {
             | CoreEvent::LegacyAlgorithms { .. }
             | CoreEvent::SessionRemoved { .. }
             | CoreEvent::GroupChanged { .. }
-            | CoreEvent::SecretNotSaved { .. } => None,
+            | CoreEvent::SecretNotSaved { .. }
+            | CoreEvent::SessionLog { .. } => None,
         })
         .collect()
 }
@@ -2023,6 +2024,7 @@ async fn events_of(
             | CoreEvent::LegacyAlgorithms { session: id, .. }
             | CoreEvent::SessionOnConnection { session: id, .. }
             | CoreEvent::SecretNotSaved { session: id, .. }
+            | CoreEvent::SessionLog { session: id, .. }
             | CoreEvent::SessionRemoved { session: id } => *id == session,
             CoreEvent::GroupChanged { .. } => false,
         })

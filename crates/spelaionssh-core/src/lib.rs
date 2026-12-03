@@ -25,6 +25,7 @@ mod actor;
 pub mod agents;
 mod charset;
 pub mod check;
+mod connection_log;
 mod core;
 pub mod event;
 pub mod files;
@@ -47,6 +48,7 @@ mod views;
 
 pub use crate::core::{CheckError, Core, Subscription};
 pub use check::{CheckOutcome, CheckPart, CheckStep, ConnectionCheck};
+pub use connection_log::LogLine;
 pub use event::CoreEvent;
 pub use prompt::{Answer, AnswerError, Asker, AskerGone, Prompt, PromptId, Prompts, Question};
 pub use session::{

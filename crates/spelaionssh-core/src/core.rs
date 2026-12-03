@@ -24,6 +24,7 @@ use spelaionssh_config::{
 use tokio::sync::mpsc;
 
 use crate::actor::{self, Again, Command, Start};
+use crate::connection_log::{Lines, LogLine};
 use crate::event::CoreEvent;
 use crate::routes::Routes;
 use crate::session::{SessionId, SessionKind, SessionSummary, TerminalSize, ViewId};
@@ -141,6 +142,8 @@ struct Entry {
     /// A quick connection's target (CONN-5): what it is resolved from again to reconnect, since
     /// no file holds it.
     quick: Option<QuickTarget>,
+    /// Its connection log, for as long as the session exists.
+    log: Lines,
 }
 
 /// The command "Install on a server" runs (SSH-136): fixed, the key read from its standard
@@ -368,6 +371,7 @@ impl Core {
         };
         let session = SessionId(self.shared.next_session.fetch_add(1, Ordering::Relaxed));
         let (commands, receiver) = mpsc::unbounded_channel();
+        let log: Lines = Arc::default();
         let state = actor::first_state(&connection);
         let summary = SessionSummary {
             session,
@@ -393,6 +397,7 @@ impl Core {
                     summary,
                     commands,
                     quick,
+                    log: log.clone(),
                 },
             );
         }
@@ -406,6 +411,7 @@ impl Core {
             size,
             recent_output_bytes: RECENT_OUTPUT_DEFAULT_BYTES,
             commands: receiver,
+            log,
             core: Arc::downgrade(&self.shared),
         }));
         session
@@ -693,6 +699,7 @@ impl Core {
                 crate::routes::Asker::Person,
                 interaction,
                 None,
+                None,
             )
             .await
             .map_err(|unavailable| match unavailable {
@@ -784,6 +791,7 @@ impl Core {
                 },
                 Arc::new(spelaion_transport::NonInteractive),
                 None,
+                None,
             )
             .await
             .map_err(|unavailable| match unavailable {
@@ -871,6 +879,23 @@ impl Core {
     /// window, each on an SFTP channel of its own.
     pub fn transfers(&self) -> &crate::transfers::Transfers {
         &self.shared.transfers
+    }
+
+    /// The session's connection log so far (TERM-12): every line, in order. Empty for a session
+    /// that does not exist.
+    pub fn session_log(&self, session: SessionId) -> Vec<LogLine> {
+        self.shared
+            .directory()
+            .sessions
+            .get(&session)
+            .map(|entry| {
+                entry
+                    .log
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clone()
+            })
+            .unwrap_or_default()
     }
 
     /// Ends the session, whatever its state, and removes it. Its views are detached.
@@ -984,7 +1009,8 @@ impl Shared {
             }
             CoreEvent::SessionOpened { .. }
             | CoreEvent::GroupChanged { .. }
-            | CoreEvent::SecretNotSaved { .. } => {}
+            | CoreEvent::SecretNotSaved { .. }
+            | CoreEvent::SessionLog { .. } => {}
         }
         directory.announce(event);
     }

@@ -69,6 +69,11 @@ so `moved`, `cycled` and `closed` work on the strip; closing a leader passes the
 next pane. `components/Panes.tsx` draws the layout with draggable dividers; a terminal refits
 on its own (`ResizeObserver`). The panes' keys (`PANE_KEYS` in `shortcuts.ts`) are let through
 by a focused terminal's key handler instead of being sent, and the window acts on them.
+The connection log (SSH-156): the tab's menu's "Connection log" opens a panel over the status
+line (its text stays as it was: the smoke test reads it), with
+the core's lines (`session_log`, then `SessionEvent::LogLine` as they come) and "Save to a
+file", which writes exactly those lines to the personal folder's `ssh/logs/` and says where
+(`save_session_log`). Nothing is written unless the person asks.
 Copy and paste (SSH-24): each system's keys, the terminal's menu, the mouse's buttons and
 select-to-copy as the settings say, and a paste of several lines that waits for the person,
 saying so on a guarded environment. A session on legacy algorithms names them in an amber
