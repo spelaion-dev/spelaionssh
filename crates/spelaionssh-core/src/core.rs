@@ -85,6 +85,8 @@ pub(crate) struct Shared {
     /// What runs `op://` and `cmd:` password references.
     programs: Arc<dyn Programs>,
     routes: Routes,
+    /// Uploads and downloads, for every window (SSH-52).
+    transfers: crate::transfers::Transfers,
     next_session: AtomicU64,
     next_view: AtomicU64,
     directory: Mutex<Directory>,
@@ -132,6 +134,7 @@ impl Core {
                 keychain,
                 programs,
                 routes: Routes::new(known_hosts),
+                transfers: crate::transfers::Transfers::new(),
                 next_session: AtomicU64::new(1),
                 next_view: AtomicU64::new(1),
                 directory: Mutex::new(Directory::default()),
@@ -447,6 +450,12 @@ impl Core {
             return Err(FilesError::NotSsh);
         };
         crate::files::Files::open(self.shared.routes.clone(), connection, route, interaction).await
+    }
+
+    /// The transfer queue (SSH-52): uploads and downloads of files and folders, for every
+    /// window, each on an SFTP channel of its own.
+    pub fn transfers(&self) -> &crate::transfers::Transfers {
+        &self.shared.transfers
     }
 
     /// Ends the session, whatever its state, and removes it. Its views are detached.

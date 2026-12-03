@@ -1,0 +1,831 @@
+//! The transfer queue (FILE-4, ADR-010, ADR-021, SSH-52): uploads and downloads of files and
+//! folders as jobs of the core, each with one lifecycle ([`TransferState`]), progress and speed,
+//! cancel, pause, resume and retry.
+//!
+//! - **Each running transfer has an SFTP channel of its own**, asked as the app's work: a
+//!   connection that is full is a refusal, never a second login. Such a transfer goes back to
+//!   the head of the queue, waiting for a free session, and says why (ADR-021).
+//! - **At most two run at once per server's connection** ([`RUNNING_PER_CONNECTION`]).
+//! - **Resuming** continues from what is already there: a download appends to the local file,
+//!   an upload to its partial file on the server (`<name>.spelaion-part`), which is renamed over
+//!   the name only once whole. A cancelled upload removes its partial file.
+//! - **When a file exists**, the window asked once for the batch ([`WhenExists`]).
+//! - File contents go between the disk and the server here, never through a page.
+
+use std::collections::{HashMap, VecDeque};
+use std::io::SeekFrom;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use russh_sftp::client::SftpSession;
+use russh_sftp::protocol::OpenFlags;
+use spelaionssh_config::ConnectionKey;
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use tokio::sync::mpsc;
+
+use crate::files::{EntryKind, Files, FilesError, RemotePath};
+
+/// How many transfers run at once on one server's connection (ADR-021).
+pub const RUNNING_PER_CONNECTION: usize = 2;
+
+/// How long a transfer waiting for a free session waits before it tries again.
+const RETRY_FREE_SESSION: Duration = Duration::from_secs(2);
+
+/// Bytes read and written at a time.
+const CHUNK: usize = 256 * 1024;
+
+const PART: &[u8] = b".spelaion-part";
+
+/// A transfer, as the queue names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TransferId(pub u64);
+
+/// What to transfer: a file or a folder (its whole tree), one way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Job {
+    Download { remote: RemotePath, local: PathBuf },
+    Upload { local: PathBuf, remote: RemotePath },
+}
+
+/// What to do with a file that already exists where it goes: the window asked once for the
+/// batch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WhenExists {
+    Replace,
+    Skip,
+    /// Continue it: what is there is taken as the start of the file.
+    Resume,
+}
+
+/// Why a transfer waits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Waiting {
+    /// Behind others: two already run on its server's connection.
+    InLine,
+    /// The server allows no more sessions on its connection; it starts when one is free. Never
+    /// fails for this, and never opens a second connection by itself (ADR-021).
+    NoFreeSession { message: String },
+}
+
+/// A transfer's lifecycle: one enum, its transitions in [`Transfers`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TransferState {
+    Queued {
+        waiting: Waiting,
+    },
+    Running {
+        done: u64,
+        /// `None` until the folder's size is known.
+        total: Option<u64>,
+        bytes_per_second: u64,
+    },
+    /// Stopped by the person; resuming continues from `done`.
+    Paused {
+        done: u64,
+        total: Option<u64>,
+    },
+    Done {
+        bytes: u64,
+        files: u64,
+    },
+    Failed {
+        message: String,
+    },
+    Cancelled,
+}
+
+impl TransferState {
+    fn is_finished(&self) -> bool {
+        match self {
+            TransferState::Done { .. }
+            | TransferState::Failed { .. }
+            | TransferState::Cancelled => true,
+            TransferState::Queued { .. }
+            | TransferState::Running { .. }
+            | TransferState::Paused { .. } => false,
+        }
+    }
+}
+
+/// A transfer, as a window lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferSummary {
+    pub id: TransferId,
+    pub connection: ConnectionKey,
+    pub job: Job,
+    pub state: TransferState,
+}
+
+/// A transfer's state changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferEvent {
+    pub id: TransferId,
+    pub state: TransferState,
+}
+
+struct Entry {
+    connection: ConnectionKey,
+    files: Arc<Files>,
+    job: Job,
+    exists: WhenExists,
+    state: TransferState,
+    /// Set while running: asks the running task to stop (pause or cancel).
+    stop: Option<Arc<Stop>>,
+}
+
+#[derive(Default)]
+struct Stop {
+    requested: AtomicBool,
+    /// What the stop means once the task stopped.
+    cancel: AtomicBool,
+}
+
+#[derive(Default)]
+struct Queue {
+    next: u64,
+    entries: HashMap<TransferId, Entry>,
+    /// Queued transfers, oldest first.
+    order: VecDeque<TransferId>,
+    listeners: Vec<mpsc::UnboundedSender<TransferEvent>>,
+}
+
+/// The core's transfers, for every window. Cloning it shares them.
+#[derive(Clone, Default)]
+pub struct Transfers {
+    queue: Arc<Mutex<Queue>>,
+}
+
+impl Transfers {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Queue> {
+        self.queue
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Every change of every transfer, from now on.
+    pub fn subscribe(&self) -> mpsc::UnboundedReceiver<TransferEvent> {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        self.lock().listeners.push(sender);
+        receiver
+    }
+
+    /// Every transfer, oldest first.
+    pub fn list(&self) -> Vec<TransferSummary> {
+        let queue = self.lock();
+        let mut list: Vec<TransferSummary> = queue
+            .entries
+            .iter()
+            .map(|(id, entry)| TransferSummary {
+                id: *id,
+                connection: entry.connection.clone(),
+                job: entry.job.clone(),
+                state: entry.state.clone(),
+            })
+            .collect();
+        list.sort_by_key(|summary| summary.id);
+        list
+    }
+
+    pub fn state(&self, id: TransferId) -> Option<TransferState> {
+        self.lock()
+            .entries
+            .get(&id)
+            .map(|entry| entry.state.clone())
+    }
+
+    /// Adds a transfer on `files`' connection (`connection` names it), queued; it starts when
+    /// its connection has room.
+    pub fn add(
+        &self,
+        connection: ConnectionKey,
+        files: Arc<Files>,
+        job: Job,
+        exists: WhenExists,
+    ) -> TransferId {
+        let id = {
+            let mut queue = self.lock();
+            queue.next += 1;
+            let id = TransferId(queue.next);
+            let state = TransferState::Queued {
+                waiting: Waiting::InLine,
+            };
+            queue.entries.insert(
+                id,
+                Entry {
+                    connection,
+                    files,
+                    job,
+                    exists,
+                    state: state.clone(),
+                    stop: None,
+                },
+            );
+            queue.order.push_back(id);
+            announce(&mut queue, id, state);
+            id
+        };
+        self.schedule();
+        id
+    }
+
+    /// Cancels a transfer: a queued or paused one at once, a running one once it stopped (an
+    /// upload's partial file is removed). A finished one is left as it is.
+    pub fn cancel(&self, id: TransferId) {
+        self.stop(id, true);
+    }
+
+    /// Pauses a running or queued transfer; [`Transfers::resume`] continues it.
+    pub fn pause(&self, id: TransferId) {
+        self.stop(id, false);
+    }
+
+    fn stop(&self, id: TransferId, cancel: bool) {
+        let mut queue = self.lock();
+        let Some(entry) = queue.entries.get_mut(&id) else {
+            return;
+        };
+        let next = match (&entry.state, &entry.stop) {
+            (TransferState::Running { .. }, Some(stop)) => {
+                stop.cancel.store(cancel, Ordering::SeqCst);
+                stop.requested.store(true, Ordering::SeqCst);
+                None
+            }
+            (TransferState::Queued { .. } | TransferState::Paused { .. }, _) => Some(if cancel {
+                TransferState::Cancelled
+            } else {
+                match entry.state {
+                    TransferState::Paused { done, total } => TransferState::Paused { done, total },
+                    _ => TransferState::Paused {
+                        done: 0,
+                        total: None,
+                    },
+                }
+            }),
+            (
+                TransferState::Running { .. }
+                | TransferState::Done { .. }
+                | TransferState::Failed { .. }
+                | TransferState::Cancelled,
+                _,
+            ) => None,
+        };
+        if let Some(state) = next {
+            let partial = cancel.then(|| (entry.files.clone(), entry.job.clone()));
+            entry.state = state.clone();
+            queue.order.retain(|queued| *queued != id);
+            announce(&mut queue, id, state);
+            drop(queue);
+            if let Some((files, Job::Upload { remote, .. })) = partial {
+                tokio::spawn(async move {
+                    let _ = files.remove_file(&partial_of(&remote)).await;
+                });
+            }
+        }
+    }
+
+    /// Continues a paused transfer, or tries a failed one again, from what is already there.
+    pub fn resume(&self, id: TransferId) {
+        {
+            let mut queue = self.lock();
+            let Some(entry) = queue.entries.get_mut(&id) else {
+                return;
+            };
+            match entry.state {
+                TransferState::Paused { .. } | TransferState::Failed { .. } => {
+                    entry.exists = WhenExists::Resume;
+                    let state = TransferState::Queued {
+                        waiting: Waiting::InLine,
+                    };
+                    entry.state = state.clone();
+                    queue.order.push_back(id);
+                    announce(&mut queue, id, state);
+                }
+                TransferState::Queued { .. }
+                | TransferState::Running { .. }
+                | TransferState::Done { .. }
+                | TransferState::Cancelled => return,
+            }
+        }
+        self.schedule();
+    }
+
+    /// Starts every queued transfer whose connection has room, in queue order.
+    fn schedule(&self) {
+        let mut queue = self.lock();
+        let mut running: HashMap<ConnectionKey, usize> = HashMap::new();
+        for entry in queue.entries.values() {
+            if matches!(entry.state, TransferState::Running { .. }) {
+                *running.entry(entry.connection.clone()).or_default() += 1;
+            }
+        }
+        let queued: Vec<TransferId> = queue.order.iter().copied().collect();
+        for id in queued {
+            let Some(entry) = queue.entries.get_mut(&id) else {
+                continue;
+            };
+            let count = running.entry(entry.connection.clone()).or_default();
+            if *count >= RUNNING_PER_CONNECTION {
+                continue;
+            }
+            *count += 1;
+            let stop = Arc::new(Stop::default());
+            entry.stop = Some(stop.clone());
+            let state = TransferState::Running {
+                done: 0,
+                total: None,
+                bytes_per_second: 0,
+            };
+            entry.state = state.clone();
+            let work = Work {
+                files: entry.files.clone(),
+                job: entry.job.clone(),
+                exists: entry.exists,
+                stop,
+                progress: Arc::new(Progress::default()),
+            };
+            queue.order.retain(|queued| *queued != id);
+            announce(&mut queue, id, state);
+            let transfers = self.clone();
+            tokio::spawn(async move { transfers.run(id, work).await });
+        }
+    }
+
+    async fn run(&self, id: TransferId, work: Work) {
+        let reporter = {
+            let transfers = self.clone();
+            let progress = work.progress.clone();
+            tokio::spawn(async move { transfers.report(id, progress).await })
+        };
+        let result = work.run().await;
+        reporter.abort();
+        let done = work.progress.done.load(Ordering::SeqCst);
+        let total = work.progress.total();
+        let next = {
+            let mut queue = self.lock();
+            let Some(entry) = queue.entries.get_mut(&id) else {
+                return;
+            };
+            entry.stop = None;
+            let state = match result {
+                Ok(Finished::Whole) => TransferState::Done {
+                    bytes: done,
+                    files: work.progress.files.load(Ordering::SeqCst),
+                },
+                Ok(Finished::Stopped) if work.stop.cancel.load(Ordering::SeqCst) => {
+                    TransferState::Cancelled
+                }
+                Ok(Finished::Stopped) => TransferState::Paused { done, total },
+                Err(FilesError::NoFreeSession(message)) => {
+                    // Back to the head of the queue: waiting never fails it (ADR-021).
+                    queue.order.push_front(id);
+                    TransferState::Queued {
+                        waiting: Waiting::NoFreeSession { message },
+                    }
+                }
+                Err(error) => TransferState::Failed {
+                    message: error.to_string(),
+                },
+            };
+            let waiting = matches!(state, TransferState::Queued { .. });
+            if let Some(entry) = queue.entries.get_mut(&id) {
+                entry.state = state.clone();
+            }
+            announce(&mut queue, id, state.clone());
+            (state, waiting)
+        };
+        if let (TransferState::Cancelled, Job::Upload { remote, .. }) = (&next.0, &work.job) {
+            let _ = work.files.remove_file(&partial_of(remote)).await;
+        }
+        if next.1 {
+            // A free session is looked for again shortly; the others may start meanwhile.
+            let transfers = self.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(RETRY_FREE_SESSION).await;
+                transfers.schedule();
+            });
+        }
+        self.schedule();
+    }
+
+    /// Says how a running transfer goes, twice a second, with its speed over the last second.
+    async fn report(&self, id: TransferId, progress: Arc<Progress>) {
+        let mut last = (Instant::now(), progress.done.load(Ordering::SeqCst));
+        loop {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let done = progress.done.load(Ordering::SeqCst);
+            let elapsed = last.0.elapsed().as_secs_f64().max(0.001);
+            let speed = ((done.saturating_sub(last.1)) as f64 / elapsed) as u64;
+            last = (Instant::now(), done);
+            let mut queue = self.lock();
+            let Some(entry) = queue.entries.get_mut(&id) else {
+                return;
+            };
+            if !matches!(entry.state, TransferState::Running { .. }) {
+                return;
+            }
+            let state = TransferState::Running {
+                done,
+                total: progress.total(),
+                bytes_per_second: speed,
+            };
+            entry.state = state.clone();
+            announce(&mut queue, id, state);
+        }
+    }
+
+    /// Waits until every transfer is finished (done, failed or cancelled) or paused.
+    pub async fn settled(&self) {
+        let mut events = self.subscribe();
+        loop {
+            let busy = self.lock().entries.values().any(|entry| {
+                matches!(
+                    entry.state,
+                    TransferState::Queued { .. } | TransferState::Running { .. }
+                )
+            });
+            if !busy {
+                return;
+            }
+            if events.recv().await.is_none() {
+                return;
+            }
+        }
+    }
+
+    /// Forgets the finished transfers. Returns how many.
+    pub fn clear_finished(&self) -> usize {
+        let mut queue = self.lock();
+        let before = queue.entries.len();
+        queue.entries.retain(|_, entry| !entry.state.is_finished());
+        before - queue.entries.len()
+    }
+}
+
+fn announce(queue: &mut Queue, id: TransferId, state: TransferState) {
+    queue.listeners.retain(|listener| {
+        listener
+            .send(TransferEvent {
+                id,
+                state: state.clone(),
+            })
+            .is_ok()
+    });
+}
+
+fn partial_of(remote: &RemotePath) -> RemotePath {
+    let mut bytes = remote.as_bytes().to_vec();
+    bytes.extend_from_slice(PART);
+    RemotePath::new(bytes)
+}
+
+#[derive(Default)]
+struct Progress {
+    done: AtomicU64,
+    /// `u64::MAX` while not known.
+    total: AtomicU64,
+    files: AtomicU64,
+}
+
+impl Progress {
+    fn total(&self) -> Option<u64> {
+        match self.total.load(Ordering::SeqCst) {
+            u64::MAX => None,
+            total => Some(total),
+        }
+    }
+}
+
+enum Finished {
+    Whole,
+    Stopped,
+}
+
+/// One transfer's work, on a channel of its own.
+struct Work {
+    files: Arc<Files>,
+    job: Job,
+    exists: WhenExists,
+    stop: Arc<Stop>,
+    progress: Arc<Progress>,
+}
+
+impl Work {
+    fn stopped(&self) -> bool {
+        self.stop.requested.load(Ordering::SeqCst)
+    }
+
+    async fn run(&self) -> Result<Finished, FilesError> {
+        self.progress.total.store(u64::MAX, Ordering::SeqCst);
+        let session = self.files.queued_transfer_session().await?;
+        let result = match &self.job {
+            Job::Download { remote, local } => self.download(&session, remote, local).await,
+            Job::Upload { local, remote } => self.upload(&session, local, remote).await,
+        };
+        let _ = session.close().await;
+        result
+    }
+
+    /// Every regular file under `remote` (itself, if it is one) with its size, and the
+    /// folders to make, walked on the explorer's channel. Nothing that is not a regular file is
+    /// transferred.
+    async fn remote_tree(
+        &self,
+        remote: &RemotePath,
+    ) -> Result<(Vec<RemotePath>, Vec<(RemotePath, u64)>), FilesError> {
+        let metadata = self.files.lstat(remote).await?;
+        match metadata.kind {
+            EntryKind::File => {
+                return Ok((
+                    Vec::new(),
+                    vec![(remote.clone(), metadata.size.unwrap_or(0))],
+                ));
+            }
+            EntryKind::Folder => {}
+            kind => {
+                return Err(FilesError::NotARegularFile {
+                    path: remote.display(),
+                    kind,
+                });
+            }
+        }
+        let (mut folders, mut files) = (vec![remote.clone()], Vec::new());
+        let mut pending = vec![remote.clone()];
+        while let Some(folder) = pending.pop() {
+            for entry in self.files.list_all(&folder).await? {
+                let path = folder.join(&entry.name);
+                match entry.metadata.kind {
+                    EntryKind::Folder => {
+                        folders.push(path.clone());
+                        pending.push(path);
+                    }
+                    EntryKind::File => files.push((path, entry.metadata.size.unwrap_or(0))),
+                    // Links, FIFOs, sockets and devices are left: never opened.
+                    EntryKind::Link
+                    | EntryKind::Fifo
+                    | EntryKind::Socket
+                    | EntryKind::CharDevice
+                    | EntryKind::BlockDevice
+                    | EntryKind::Unknown => {}
+                }
+            }
+        }
+        Ok((folders, files))
+    }
+
+    async fn download(
+        &self,
+        session: &SftpSession,
+        remote: &RemotePath,
+        local: &Path,
+    ) -> Result<Finished, FilesError> {
+        let (folders, files) = self.remote_tree(remote).await?;
+        self.progress
+            .total
+            .store(files.iter().map(|(_, size)| size).sum(), Ordering::SeqCst);
+        let local_of = |path: &RemotePath| -> PathBuf {
+            let relative = &path.as_bytes()[remote.as_bytes().len()..];
+            let mut target = local.to_path_buf();
+            for part in relative
+                .split(|byte| *byte == b'/')
+                .filter(|part| !part.is_empty())
+            {
+                target.push(String::from_utf8_lossy(part).as_ref());
+            }
+            target
+        };
+        for folder in &folders {
+            let target = local_of(folder);
+            tokio::fs::create_dir_all(&target)
+                .await
+                .map_err(|error| local_error(&target, &error))?;
+        }
+        for (path, size) in files {
+            if self.stopped() {
+                return Ok(Finished::Stopped);
+            }
+            let target = local_of(&path);
+            let existing = tokio::fs::metadata(&target).await.ok().map(|m| m.len());
+            let start = match (existing, self.exists) {
+                (None, _) | (Some(_), WhenExists::Replace) => 0,
+                (Some(_), WhenExists::Skip) => {
+                    self.progress.done.fetch_add(size, Ordering::SeqCst);
+                    continue;
+                }
+                (Some(have), WhenExists::Resume) => have.min(size),
+            };
+            self.progress.done.fetch_add(start, Ordering::SeqCst);
+            let mut input = session
+                .open_with_flags(path.as_bytes(), OpenFlags::READ)
+                .await
+                .map_err(|error| sftp_error(&path, &error))?;
+            if start > 0 {
+                input
+                    .seek(SeekFrom::Start(start))
+                    .await
+                    .map_err(|error| io_error(&path, &error))?;
+            }
+            let mut output = if start > 0 {
+                tokio::fs::OpenOptions::new()
+                    .append(true)
+                    .open(&target)
+                    .await
+            } else {
+                tokio::fs::File::create(&target).await
+            }
+            .map_err(|error| local_error(&target, &error))?;
+            let mut buffer = vec![0u8; CHUNK];
+            loop {
+                if self.stopped() {
+                    output
+                        .flush()
+                        .await
+                        .map_err(|error| local_error(&target, &error))?;
+                    return Ok(Finished::Stopped);
+                }
+                let read = input
+                    .read(&mut buffer)
+                    .await
+                    .map_err(|error| io_error(&path, &error))?;
+                if read == 0 {
+                    break;
+                }
+                output
+                    .write_all(&buffer[..read])
+                    .await
+                    .map_err(|error| local_error(&target, &error))?;
+                self.progress.done.fetch_add(read as u64, Ordering::SeqCst);
+            }
+            output
+                .flush()
+                .await
+                .map_err(|error| local_error(&target, &error))?;
+            self.progress.files.fetch_add(1, Ordering::SeqCst);
+        }
+        Ok(Finished::Whole)
+    }
+
+    async fn upload(
+        &self,
+        session: &SftpSession,
+        local: &Path,
+        remote: &RemotePath,
+    ) -> Result<Finished, FilesError> {
+        let (folders, files) = local_tree(local).await?;
+        self.progress
+            .total
+            .store(files.iter().map(|(_, size)| size).sum(), Ordering::SeqCst);
+        let remote_of = |path: &Path| -> RemotePath {
+            let mut target = remote.clone();
+            if let Ok(relative) = path.strip_prefix(local) {
+                for part in relative.components() {
+                    target = target.join(part.as_os_str().to_string_lossy().as_bytes());
+                }
+            }
+            target
+        };
+        for folder in &folders {
+            let target = remote_of(folder);
+            if self.files.lstat(&target).await.is_err() {
+                self.files.make_folder(&target).await?;
+            }
+        }
+        for (path, size) in files {
+            if self.stopped() {
+                return Ok(Finished::Stopped);
+            }
+            let target = remote_of(&path);
+            let partial = partial_of(&target);
+            let exists = self.files.lstat(&target).await.is_ok();
+            let had_partial = self.files.lstat(&partial).await.ok().and_then(|m| m.size);
+            let start = match (exists, self.exists) {
+                (true, WhenExists::Skip) => {
+                    self.progress.done.fetch_add(size, Ordering::SeqCst);
+                    continue;
+                }
+                (_, WhenExists::Resume) => had_partial.unwrap_or(0).min(size),
+                (true, WhenExists::Replace) | (false, _) => 0,
+            };
+            self.progress.done.fetch_add(start, Ordering::SeqCst);
+            let mut input = tokio::fs::File::open(&path)
+                .await
+                .map_err(|error| local_error(&path, &error))?;
+            let flags = if start > 0 {
+                OpenFlags::WRITE
+            } else {
+                OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE
+            };
+            let mut output = session
+                .open_with_flags(partial.as_bytes(), flags)
+                .await
+                .map_err(|error| sftp_error(&partial, &error))?;
+            if start > 0 {
+                input
+                    .seek(SeekFrom::Start(start))
+                    .await
+                    .map_err(|error| local_error(&path, &error))?;
+                output
+                    .seek(SeekFrom::Start(start))
+                    .await
+                    .map_err(|error| io_error(&partial, &error))?;
+            }
+            let mut buffer = vec![0u8; CHUNK];
+            loop {
+                if self.stopped() {
+                    output
+                        .shutdown()
+                        .await
+                        .map_err(|error| io_error(&partial, &error))?;
+                    return Ok(Finished::Stopped);
+                }
+                let read = input
+                    .read(&mut buffer)
+                    .await
+                    .map_err(|error| local_error(&path, &error))?;
+                if read == 0 {
+                    break;
+                }
+                output
+                    .write_all(&buffer[..read])
+                    .await
+                    .map_err(|error| io_error(&partial, &error))?;
+                self.progress.done.fetch_add(read as u64, Ordering::SeqCst);
+            }
+            output
+                .shutdown()
+                .await
+                .map_err(|error| io_error(&partial, &error))?;
+            self.files.rename(&partial, &target, true).await?;
+            self.progress.files.fetch_add(1, Ordering::SeqCst);
+        }
+        Ok(Finished::Whole)
+    }
+}
+
+/// Every regular file under `local` (itself, if it is one) with its size, and the folders to
+/// make. Links are not followed.
+async fn local_tree(local: &Path) -> Result<(Vec<PathBuf>, Vec<(PathBuf, u64)>), FilesError> {
+    let metadata = tokio::fs::symlink_metadata(local)
+        .await
+        .map_err(|error| local_error(local, &error))?;
+    if metadata.is_file() {
+        return Ok((Vec::new(), vec![(local.to_path_buf(), metadata.len())]));
+    }
+    let (mut folders, mut files) = (vec![local.to_path_buf()], Vec::new());
+    let mut pending = vec![local.to_path_buf()];
+    while let Some(folder) = pending.pop() {
+        let mut entries = tokio::fs::read_dir(&folder)
+            .await
+            .map_err(|error| local_error(&folder, &error))?;
+        while let Some(entry) = entries
+            .next_entry()
+            .await
+            .map_err(|error| local_error(&folder, &error))?
+        {
+            let path = entry.path();
+            let kind = entry
+                .file_type()
+                .await
+                .map_err(|error| local_error(&path, &error))?;
+            if kind.is_dir() {
+                folders.push(path.clone());
+                pending.push(path);
+            } else if kind.is_file() {
+                let size = entry
+                    .metadata()
+                    .await
+                    .map_err(|error| local_error(&path, &error))?
+                    .len();
+                files.push((path, size));
+            }
+        }
+    }
+    folders.sort();
+    Ok((folders, files))
+}
+
+fn local_error(path: &Path, error: &std::io::Error) -> FilesError {
+    FilesError::Local {
+        path: path.display().to_string(),
+        message: error.to_string(),
+    }
+}
+
+fn io_error(path: &RemotePath, error: &std::io::Error) -> FilesError {
+    FilesError::Failed {
+        path: path.display(),
+        message: error.to_string(),
+    }
+}
+
+fn sftp_error(path: &RemotePath, error: &russh_sftp::client::error::Error) -> FilesError {
+    FilesError::Failed {
+        path: path.display(),
+        message: error.to_string(),
+    }
+}

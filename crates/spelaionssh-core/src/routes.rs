@@ -26,7 +26,6 @@ pub(crate) enum Asker {
     Person,
     /// Something the app does on its own: a list of containers, following the shell's
     /// folder, a check. It reports the limit and tries again only when the person acts.
-    #[cfg_attr(not(test), allow(dead_code))]
     App,
 }
 

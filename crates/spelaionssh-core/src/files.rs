@@ -145,6 +145,10 @@ pub enum FilesError {
     NotSsh,
     #[error("the server could not be reached for its files: {0}")]
     Unavailable(String),
+    /// The server refused one more session on its connection, and nothing asked for a second
+    /// one (a queued transfer waits for a free session; ADR-021). The server's message.
+    #[error("the server allows no more sessions on this connection: {0}")]
+    NoFreeSession(String),
     #[error("the server has no SFTP subsystem: {0}")]
     NoSftp(String),
     #[error("{path}: no such file or folder")]
@@ -209,20 +213,20 @@ impl Opener {
         }
     }
 
-    async fn channel(&self, route: RouteSpec) -> Result<Channel, FilesError> {
+    async fn channel(&self, route: RouteSpec, asker: Asker) -> Result<Channel, FilesError> {
         let opened = self
             .routes
             .session(
                 &self.connection,
                 route,
-                Asker::Person,
+                asker,
                 self.interaction.clone(),
                 None,
             )
             .await
             .map_err(|unavailable| match unavailable {
                 Unavailable::Failed(error) => FilesError::Unavailable(error.to_string()),
-                Unavailable::Refused(message) => FilesError::Unavailable(message),
+                Unavailable::Refused(message) => FilesError::NoFreeSession(message),
             })?;
         let mut channel = opened.channel;
         channel
@@ -290,7 +294,7 @@ impl Files {
             connection,
             interaction,
         };
-        let channel = opener.channel(route).await?;
+        let channel = opener.channel(route, Asker::Person).await?;
         let number = channel.number;
         let (explorer, version) = start(channel).await?;
         let offers = |name: &str| version.extensions.contains_key(name);
@@ -332,7 +336,7 @@ impl Files {
         let Ok(route) = self.opener.route() else {
             return;
         };
-        if let Ok(channel) = self.opener.channel(route).await
+        if let Ok(channel) = self.opener.channel(route, Asker::Person).await
             && let Ok((explorer, _)) = start(channel).await
         {
             *self
@@ -652,13 +656,24 @@ impl Files {
     }
 
     /// A transfer's own SFTP session, on a channel of its own: a listing in the explorer never
-    /// waits behind its reads (ADR-010's evidence). Writes are raised to what phase 0 found
-    /// fast through hops.
+    /// waits behind its reads (ADR-010's evidence). Writes in flight are raised to 64 of
+    /// russh-sftp's 32 KiB packets, as phase 0 found fast through hops; raising the packet size
+    /// too (SSH-52 measured it) put 16 MB ahead of the shell's keys, which then echoed in 31 ms
+    /// instead of 10.
     async fn transfer_session(&self) -> Result<SftpSession, FilesError> {
-        let channel = self.opener.channel(self.opener.route()?).await?;
+        self.transfer_session_for(Asker::Person).await
+    }
+
+    /// A transfer's session for the queue (SSH-52): asked as the app's work, so a full
+    /// connection is a refusal (`FilesError::NoFreeSession`) and never a second login.
+    pub(crate) async fn queued_transfer_session(&self) -> Result<SftpSession, FilesError> {
+        self.transfer_session_for(Asker::App).await
+    }
+
+    async fn transfer_session_for(&self, asker: Asker) -> Result<SftpSession, FilesError> {
+        let channel = self.opener.channel(self.opener.route()?, asker).await?;
         let config = SftpConfig {
             max_concurrent_writes: 64,
-            max_write_packet_len: 261_120,
             request_timeout_secs: REQUEST_TIMEOUT_SECS,
             ..SftpConfig::default()
         };
