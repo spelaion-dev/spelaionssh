@@ -113,6 +113,16 @@ Only the rows in view are drawn (`rowWindow`, rows `--row-h` tall), so a folder 
 entries is as quick as one of fifty; every action has a key (arrows, Page Up/Down, Home/End,
 Enter, Backspace, F2, Delete, F5, Ctrl+Shift+N, Ctrl+., the menu key). A delete is always asked,
 naming what goes. A server without SFTP says so in the explorer's status line (SSH-57).
+The transfers panel (SSH-55, FILE-4): a view of the side panel, "Transfers" in the activity bar
+with the count of jobs that still have work. It lists the core's queue (`transfers_list`) and
+keeps it from `TransferChanged`, which every window receives; `QueueKeeper` in
+`src/transfers.ts` makes sure a listing that answers late never brings back an older state.
+Pause, resume, retry (the core's resume of a failed job), cancel, and "Clear finished", which
+tells every window (`TransfersCleared`). The explorer's "Download" queues a file or a folder to
+the system's Downloads folder under its remote name: Rust picks the local path
+(`transfers::local_name` refuses a name that would be a path or a device here), and asks first,
+once, when something is there already (replace, continue, skip). The queue's commands are
+async: the core starts its transfers as tasks of the runtime.
 Copy and paste (SSH-24): each system's keys, the terminal's menu, the mouse's buttons and
 select-to-copy as the settings say, and a paste of several lines that waits for the person,
 saying so on a guarded environment. A session on legacy algorithms names them in an amber
@@ -227,6 +237,9 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
   reads it again and writes through `save_openssh_import` under `openssh/`, keeping what is
   there. `components/ImportOpenSsh.tsx` shows the servers, profiles and the report line by line;
   `src/importOpenssh.ts` is its logic (`scripts/importOpenssh.test.mjs`).
+- `src-tauri/src/transfers.rs` (SSH-55): the queue's commands and its two events.
+  `src/transfers.ts` is the panel's logic that needs no window (`scripts/transfers.test.mjs`);
+  `components/TransfersPanel.tsx` the panel and `useTransfers`.
 - `src-tauri/src/files.rs` (SSH-53): the explorer's commands, by a handle the page holds
   (`files_open`, `files_list`, `files_make_folder`, `files_rename` (never replacing),
   `files_delete`, `files_set_permissions`, `files_close`). A name that is not UTF-8 is listed

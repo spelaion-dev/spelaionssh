@@ -137,6 +137,24 @@ export const commands = {
 	filesDelete: (handle: number, path: string, folder: boolean) => typedError<null, CommandError>(__TAURI_INVOKE("files_delete", { handle, path, folder })),
 	/**  Sets `path`'s permission bits (`0o7777`). */
 	filesSetPermissions: (handle: number, path: string, mode: number) => typedError<null, CommandError>(__TAURI_INVOKE("files_set_permissions", { handle, path, mode })),
+	/**  Every transfer, oldest first. */
+	transfersList: () => typedError<TransferItem_Serialize[], CommandError>(__TAURI_INVOKE("transfers_list")),
+	transferCancel: (id: TransferIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("transfer_cancel", { id })),
+	transferPause: (id: TransferIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("transfer_pause", { id })),
+	/**  Continues a paused transfer, or tries a failed one again from what is already there. */
+	transferResume: (id: TransferIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("transfer_resume", { id })),
+	/**  Forgets the finished transfers, in every window. Returns how many. */
+	transfersClearFinished: () => typedError<number, CommandError>(__TAURI_INVOKE("transfers_clear_finished")),
+	/**
+	 *  Where downloading `remote` would put it, and whether something is there already: the page
+	 *  asks what to do then, once.
+	 */
+	downloadPlace: (remote: string) => typedError<DownloadPlaceItem, CommandError>(__TAURI_INVOKE("download_place", { remote })),
+	/**
+	 *  Queues the download of `remote` (a file or a folder's tree), from explorer `handle`'s
+	 *  server, to the Downloads folder under its own name.
+	 */
+	transferDownload: (handle: number, remote: string, exists: WhenExistsItem) => typedError<TransferIdItem, CommandError>(__TAURI_INVOKE("transfer_download", { handle, remote, exists })),
 	/**
 	 *  Opens a quick connection (CONN-5): `text` is `user@host:port`, `ssh://…` or `telnet://…`,
 	 *  read by the configuration. No file is saved. Its questions are asked in this window.
@@ -369,6 +387,8 @@ export const events = {
 	sessionEvent: makeEvent<SessionEvent_Serialize, SessionEvent_Deserialize>("session-event"),
 	settingsChanged: makeEvent<SettingsChanged_Serialize, SettingsChanged_Deserialize>("settings-changed"),
 	tabsArriving: makeEvent<TabsArriving, TabsArriving>("tabs-arriving"),
+	transferChanged: makeEvent<TransferChanged_Serialize, TransferChanged_Deserialize>("transfer-changed"),
+	transfersCleared: makeEvent<TransfersCleared, TransfersCleared>("transfers-cleared"),
 	updateProgress: makeEvent<UpdateProgress_Serialize, UpdateProgress_Deserialize>("update-progress"),
 	windowCloseRequested: makeEvent<WindowCloseRequested, WindowCloseRequested>("window-close-requested"),
 	windowsChanged: makeEvent<WindowsChanged, WindowsChanged>("windows-changed"),
@@ -905,6 +925,12 @@ export type DisconnectReasonItem_Deserialize = { kind: "ended"; exit_status?: nu
 export type DisconnectReasonItem_Serialize = { kind: "ended"; exit_status: number | null } | { kind: "lost"; message: string } | 
 /**  A container session's container is no longer running (SSH-94). */
 { kind: "containerEnded"; exit_status: number | null };
+
+/**  Where a download would go, and whether something is there already. */
+export type DownloadPlaceItem = {
+	local: string,
+	exists: boolean,
+};
 
 /**  One entry of a folder, as the explorer lists it. */
 export type EntryItem = EntryItem_Serialize | EntryItem_Deserialize;
@@ -2299,6 +2325,74 @@ export type ThemeItem = "system" | "light" | "dark";
  */
 export type ToneItem = "neutral" | "green" | "blue" | "amber" | "red";
 
+/**  A transfer changed, told to every window: the panel of each shows the same queue. */
+export type TransferChanged = TransferChanged_Serialize | TransferChanged_Deserialize;
+
+/**  A transfer changed, told to every window: the panel of each shows the same queue. */
+export type TransferChanged_Deserialize = {
+	id: TransferIdItem,
+	state: TransferStateItem_Deserialize,
+};
+
+/**  A transfer changed, told to every window: the panel of each shows the same queue. */
+export type TransferChanged_Serialize = {
+	id: TransferIdItem,
+	state: TransferStateItem_Serialize,
+};
+
+export type TransferDirectionItem = "download" | "upload";
+
+/**  A transfer's id on the page. Exact up to 2^53, far past any run of the app. */
+export type TransferIdItem = number;
+
+/**  One transfer, as the panel lists it. */
+export type TransferItem = TransferItem_Serialize | TransferItem_Deserialize;
+
+/**  One transfer, as the panel lists it. */
+export type TransferItem_Deserialize = {
+	id: TransferIdItem,
+	connection: ConnectionKeyItem_Deserialize,
+	direction: TransferDirectionItem,
+	/**  The path on the server, as its bytes read as text. */
+	remote: string,
+	/**  The path on this computer. */
+	local: string,
+	state: TransferStateItem_Deserialize,
+};
+
+/**  One transfer, as the panel lists it. */
+export type TransferItem_Serialize = {
+	id: TransferIdItem,
+	connection: ConnectionKeyItem_Serialize,
+	direction: TransferDirectionItem,
+	/**  The path on the server, as its bytes read as text. */
+	remote: string,
+	/**  The path on this computer. */
+	local: string,
+	state: TransferStateItem_Serialize,
+};
+
+/**
+ *  A transfer's lifecycle, as the core has it (`TransferState`). Byte counts are exact up to
+ *  2^53 (8 PiB).
+ */
+export type TransferStateItem = TransferStateItem_Serialize | TransferStateItem_Deserialize;
+
+/**
+ *  A transfer's lifecycle, as the core has it (`TransferState`). Byte counts are exact up to
+ *  2^53 (8 PiB).
+ */
+export type TransferStateItem_Deserialize = { kind: "queued"; waiting: WaitingItem } | { kind: "running"; done: number; total?: number | null; bytesPerSecond: number } | { kind: "paused"; done: number; total?: number | null } | { kind: "done"; bytes: number; files: number } | { kind: "failed"; message: string } | { kind: "cancelled" };
+
+/**
+ *  A transfer's lifecycle, as the core has it (`TransferState`). Byte counts are exact up to
+ *  2^53 (8 PiB).
+ */
+export type TransferStateItem_Serialize = { kind: "queued"; waiting: WaitingItem } | { kind: "running"; done: number; total: number | null; bytesPerSecond: number } | { kind: "paused"; done: number; total: number | null } | { kind: "done"; bytes: number; files: number } | { kind: "failed"; message: string } | { kind: "cancelled" };
+
+/**  The finished transfers were cleared, told to every window: each lists the queue again. */
+export type TransfersCleared = null;
+
 /**  What a check found. */
 export type UpdateCheckItem = UpdateCheckItem_Serialize | UpdateCheckItem_Deserialize;
 
@@ -2380,6 +2474,16 @@ export type VariableItem = {
 
 /**  A view's id on the page. */
 export type ViewIdItem = number;
+
+/**  Why a queued transfer waits. */
+export type WaitingItem = 
+/**  Behind others: two already run on its server's connection. */
+{ kind: "inLine" } | 
+/**  The server takes no more sessions on its connection; it starts when one is free. */
+{ kind: "noFreeSession"; message: string };
+
+/**  What to do with a file that already exists where it goes, asked once for the batch. */
+export type WhenExistsItem = "replace" | "skip" | "resume";
 
 /**
  *  The person asked to close this window: its page closes its tabs, asking first as the

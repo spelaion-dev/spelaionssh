@@ -5,6 +5,7 @@
 // (the control around it carries the name). Only the icons listed here reach the bundle.
 import {
   ArrowDown,
+  ArrowDownUp,
   ArrowUp,
   ChevronDown,
   ChevronRight,
@@ -12,6 +13,7 @@ import {
   CircleCheck,
   CircleMinus,
   CircleX,
+  Download,
   Ellipsis,
   File,
   FileWarning,
@@ -23,7 +25,10 @@ import {
   Link,
   type LucideIcon,
   PanelLeftClose,
+  Pause,
+  Play,
   Plus,
+  RotateCw,
   Route,
   Search,
   Server,
@@ -32,11 +37,13 @@ import {
   SquareTerminal,
   Trash2,
   TriangleAlert,
+  Upload,
   X,
 } from "lucide-react";
 
 const ICONS = {
   add: Plus,
+  download: Download,
   broken: FileWarning,
   chevronClosed: ChevronRight,
   chevronOpen: ChevronDown,
@@ -56,15 +63,20 @@ const ICONS = {
   moveDown: ArrowDown,
   moveUp: ArrowUp,
   notTried: CircleMinus,
+  pause: Pause,
+  play: Play,
   profiles: Route,
   reached: CircleCheck,
   remove: Trash2,
+  retry: RotateCw,
   failed: CircleX,
   search: Search,
   session: SquareTerminal,
   settings: Settings,
   teamFolder: FolderGit2,
+  transfers: ArrowDownUp,
   unencrypted: TriangleAlert,
+  upload: Upload,
 } as const satisfies Record<string, LucideIcon>;
 
 export type IconName = keyof typeof ICONS;
