@@ -245,6 +245,8 @@ in. A new action is added to this table in the same change.
 | The tree itself | moving a server | drag a server onto a folder, or onto the tree's empty space for the top (the same as Move to…) |
 | Tab strip | sessions and their tabs: a middle click closes, dragging reorders | Close |
 | A tab's menu (right click, the menu key, Shift+F10) | what acts on that tab | Rename…, Duplicate, Close other tabs, Close |
+| Settings' Known hosts | what the app trusts about servers (SSH-132) | Remove… a key or an authority of the app's own file, Add authority…; the person's and the team folders' files read-only |
+| A changed or revoked key's error, in its tab | the line that blocks | Open known hosts… (searching for its host; never accepting the new key) |
 | A terminal's menu (right click, unless Settings makes it paste) | what acts on that terminal's view | Copy, Paste, Select all, Search… (SSH-49), Clear |
 
 - An option of one connection belongs in its form, one of one session in that session's tab,

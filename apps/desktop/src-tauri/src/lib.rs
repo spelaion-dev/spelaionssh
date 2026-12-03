@@ -9,6 +9,7 @@
 mod connections;
 mod error;
 mod keys;
+mod known_hosts;
 #[cfg(feature = "measure")]
 mod measure;
 mod onboarding;
@@ -46,6 +47,9 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             connections::team_folder_review,
             connections::accept_team_changes,
             connections::set_team_folder_read_only,
+            known_hosts::known_hosts,
+            known_hosts::forget_known_host,
+            known_hosts::trust_host_authority,
             sessions::list_sessions,
             sessions::open_session,
             sessions::open_quick_session,

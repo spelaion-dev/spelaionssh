@@ -63,6 +63,11 @@ impl Sessions {
         Ok(self.core.keys(&self.prompts))
     }
 
+    /// The core, for the commands of other modules.
+    pub(crate) fn core(&self) -> Core {
+        self.core.clone()
+    }
+
     /// Tells every window of every change the core announces, in order.
     pub fn announce_to(&self, app: tauri::AppHandle) {
         let mut events = self.core.subscribe();

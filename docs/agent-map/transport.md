@@ -44,6 +44,13 @@ what was changed.
   pins differently blocks), then the user's and the app's own. A team's file is
   `KnownHosts::team_files` as its text (`TeamFile`), given by the caller as the person
   trusted it: the transport never reads a team's file from disk.
+- The known hosts page (`src/known_hosts_page.rs`, SSH-132): `KnownHosts::listing` reads every
+  file line by line (`read_lines`: its number, kind, hosts or "hashed", type and fingerprint);
+  `forget_line` removes one line of the app's own file only if it still says what the page
+  showed, keeping every other byte, written beside it and renamed over it; `trust_authority`
+  appends one `@cert-authority` line. Both refuse when the app's file is the person's own, and
+  take no path: nothing can name another file. Every write of the app's file, `learn`
+  included, holds one lock, so a key learned during a removal is not lost.
 - A key marked `@revoked` for the host in **any** of those files is
   `TransportError::HostKeyRevoked` (file and line), whatever the others trust: every file is
   read before any decides. A host certificate is trusted when an authority a file trusts for

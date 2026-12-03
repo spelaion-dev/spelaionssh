@@ -1625,3 +1625,90 @@ button {
 .session-quick > span {
   flex: 1;
 }
+
+/* ---------------------------------------------------------------- known hosts */
+/* The known hosts page in Settings (SSH-132): the app's keys and authorities, revoked keys, and
+   the read-only files, each line its hosts, its key and where it is. */
+.known-hosts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xl);
+}
+.known-hosts-filter {
+  margin: 0;
+}
+.host-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+.host-group-title {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: var(--leading-xs);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+.host-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.host-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  padding: var(--space-sm) 0;
+  border-bottom: var(--hairline) solid var(--line);
+}
+.host-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  min-width: 0;
+}
+.host-hosts {
+  font-family: var(--font-code);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.host-key,
+.host-where {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.host-key {
+  font-family: var(--font-code);
+}
+.host-problem {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  color: var(--danger-fg);
+  font-size: var(--text-sm);
+}
+.host-remove-note {
+  margin-top: var(--space-lg);
+}
+.known-hosts-add {
+  padding: var(--space-lg);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+}
+.known-hosts-key {
+  height: auto;
+  min-height: calc(3 * var(--control-md));
+  padding: var(--space-sm) var(--space-md);
+  resize: vertical;
+}
+.known-hosts-add-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-md);
+}

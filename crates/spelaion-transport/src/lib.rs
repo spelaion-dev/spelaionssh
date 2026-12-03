@@ -38,6 +38,7 @@ mod connection;
 mod hostkeys;
 mod keygen;
 mod knock;
+mod known_hosts_page;
 mod log;
 mod proxy;
 mod route;
@@ -61,6 +62,9 @@ pub use keygen::{
     save_as_openssh,
 };
 pub use knock::{Knock, KnockProtocol, KnockSequence, knock};
+pub use known_hosts_page::{
+    HostPatterns, HostsFile, KnownHostLine, KnownHostsError, KnownHostsListing, LineKind,
+};
 pub use log::{AuthOutcome, ChannelKind, HostKeyVerdict, LogEvent, Via};
 pub use route::{ByteStream, Route};
 pub use secret::Secret;

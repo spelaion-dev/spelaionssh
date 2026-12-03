@@ -266,6 +266,17 @@ impl Core {
         interaction: Arc<dyn Interaction>,
     ) -> Result<ConnectionCheck, CheckError>;
 
+    /// Every `known_hosts` checked against, line by line (SSH-132): the app's own, the
+    /// person's, each trusted team folder's.
+    pub fn known_hosts(&self) -> KnownHostsListing;
+    /// Removes line `line` of the app's own `known_hosts`, only if it still says `text`. The
+    /// next connection to that host asks for its key as a first-time one. Nothing connects; no
+    /// other file can be named.
+    pub fn forget_host_key(&self, line: usize, text: &str) -> Result<(), KnownHostsError>;
+    /// One `@cert-authority` line in the app's own file: the host certificates `key` signs are
+    /// trusted for `hosts`.
+    pub fn trust_host_authority(&self, hosts: &str, key: &str) -> Result<(), KnownHostsError>;
+
     pub fn attach(&self, session: SessionId, sink: Arc<dyn ViewSink>) -> Option<ViewId>;
     pub fn detach(&self, view: ViewId);
     /// The view has drawn the session's output up to `offset`.

@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, Weak};
 
-use spelaion_transport::{Interaction, KnownHosts};
+use spelaion_transport::{Interaction, KnownHosts, KnownHostsError, KnownHostsListing};
 
 use crate::check::{self, ConnectionCheck};
 use crate::secrets::{
@@ -409,6 +409,24 @@ impl Core {
         })?;
         let subject = check::of_profile(&route, network, read.secrets);
         Ok(check::run(subject, self.shared.routes.known_hosts(), interaction).await)
+    }
+
+    /// Every `known_hosts` the core checks servers against, line by line (SSH-132): the app's
+    /// own, the person's, each trusted team folder's.
+    pub fn known_hosts(&self) -> KnownHostsListing {
+        self.shared.routes.known_hosts().listing()
+    }
+
+    /// Removes line `line` of the app's own `known_hosts`, only if it still says `text`: how a
+    /// server whose key really changed is reached again, and the next connection asks for its
+    /// key as a first-time one. Only the app's own file is written; nothing connects.
+    pub fn forget_host_key(&self, line: usize, text: &str) -> Result<(), KnownHostsError> {
+        self.shared.routes.known_hosts().forget_line(line, text)
+    }
+
+    /// Trusts the host certificates `key` signs for `hosts`, in the app's own `known_hosts`.
+    pub fn trust_host_authority(&self, hosts: &str, key: &str) -> Result<(), KnownHostsError> {
+        self.shared.routes.known_hosts().trust_authority(hosts, key)
     }
 
     /// The files as they are now, loaded again by the adapter (a connection was added or
