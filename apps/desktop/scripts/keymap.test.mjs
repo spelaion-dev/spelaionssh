@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { flatten, LOCALES } from "./check-i18n.mjs";
-import { bindings, COMMANDS, commandFor, conflictOf, filtered, isShellKey, isShortcut, keysOf, keysText, overridesWith, RESERVED } from "../src/keymap.ts";
+import { bindings, COMMANDS, commandFor, conflictOf, filtered, fixedKeys, isShellKey, isShortcut, keysOf, keysText, needsTab, overridesWith, RESERVED } from "../src/keymap.ts";
 
 const press = (key, mods = {}) => ({ ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, key, ...mods });
 
@@ -45,6 +45,14 @@ test("two commands never share keys, and the panes' and windows' keys are taken"
   const defaults = COMMANDS.map((command) => command.keys).filter((keys) => keys !== "");
   assert.equal(new Set(defaults).size, defaults.length, "no two defaults are the same");
   assert.ok(defaults.every((keys) => !RESERVED.includes(keys)));
+});
+
+test("the scrollback search is in the palette with the terminal's own keys, which no command takes", () => {
+  assert.ok(COMMANDS.some((command) => command.id === "search_scrollback"));
+  assert.ok(needsTab("search_scrollback"), "it searches the tab in front");
+  assert.equal(fixedKeys("search_scrollback", false), "Ctrl+Shift+F");
+  assert.equal(keysText(fixedKeys("search_scrollback", true), true), "⌘F", "⌘F on macOS");
+  assert.equal(conflictOf("full_screen", "Ctrl+Shift+F", bindings({})), "reserved");
 });
 
 test("a focused terminal keeps what a shell reads; Ctrl+Shift, function keys and Ctrl+, are the app's", () => {

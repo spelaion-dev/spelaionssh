@@ -5,7 +5,7 @@ import {
   COMMANDS,
   type CommandId,
   conflictOf,
-  FIXED_KEYS,
+  fixedKeys,
   isShellKey,
   isShortcut,
   keysOf,
@@ -75,7 +75,7 @@ export function ShortcutsPage({ settings, onSave }: { settings: Settings; onSave
       <ul className="shortcut-list">
         {COMMANDS.map((command) => {
           const own = current.get(command.id) ?? "";
-          const fixed = FIXED_KEYS[command.id];
+          const fixed = fixedKeys(command.id, mac);
           const keys = own !== "" ? keysText(own, mac) : fixed ? t("palette.fixed", { keys: keysText(fixed, mac) }) : t("palette.noShortcut");
           return (
             <li key={command.id} className="shortcut-item">

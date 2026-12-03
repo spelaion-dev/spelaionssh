@@ -225,6 +225,7 @@ x11 = true
         TerminalOptions {
             term_type: "vt220".into(),
             encoding: "iso-8859-15".into(),
+            scheme: None,
         }
     );
     assert_eq!(

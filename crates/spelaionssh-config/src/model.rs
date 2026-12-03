@@ -282,6 +282,11 @@ pub struct TerminalSection {
     /// The character encoding of what the server sends. `utf-8` when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encoding: Option<String>,
+    /// The color scheme (TERM-4, SSH-49): one of the person's own (`ssh/schemes/<name>.toml`) or
+    /// a built-in one (`light`, `dark`). The person's default when absent; a name they do not
+    /// have falls back to it, saying so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheme: Option<String>,
 }
 
 /// `[session]`.

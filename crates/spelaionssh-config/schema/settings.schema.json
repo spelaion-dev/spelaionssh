@@ -96,6 +96,7 @@
         "environment_tint": false,
         "font_size": 13,
         "renderer": "webgl",
+        "scheme": "system",
         "scrollback": 2000,
         "scrollbar": true,
         "type": "xterm-256color"
@@ -477,6 +478,11 @@
           "description": "What draws the terminals. WebGL being available does not mean it is fast: drawn in\nsoftware (as in WSL) the DOM renderer was three times faster (ADR-005's evidence).",
           "$ref": "#/$defs/Renderer",
           "default": "webgl"
+        },
+        "scheme": {
+          "description": "The color scheme of a server whose files name none (SSH-49): `system` for the app's own\nof its theme, `light`, `dark`, or one of `ssh/schemes/`.",
+          "type": "string",
+          "default": "system"
         },
         "scrollback": {
           "description": "Lines kept above the screen, up to 1,000,000 (TERM-2).",

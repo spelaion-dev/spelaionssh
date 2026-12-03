@@ -71,6 +71,7 @@ const NOTHING_SAID = {
   keepaliveCount: null,
   terminalType: null,
   terminalEncoding: null,
+  terminalScheme: null,
   sessionCommand: null,
   sessionEnv: null,
   agentForwarding: null,
@@ -379,4 +380,11 @@ test("the legacy algorithms switch is saved for an SSH server, and never for a T
   assert.equal(fieldsOf({ ...on, protocol: "telnet" }).ok.legacyAlgorithms, null);
   assert.equal(formOf({ ...NOTHING_SAID, legacyAlgorithms: true }).legacy, "on");
   assert.deepEqual([...sectionsSaid({ ...NOTHING_SAID, legacyAlgorithms: true })], ["general", "route"]);
+});
+
+test("a server's color scheme is saved by its id, and empty leaves a folder's or the default", () => {
+  assert.equal(fieldsOf({ ...EMPTY_FORM, host: "h", terminalScheme: " prod-red " }).ok.terminalScheme, "prod-red");
+  assert.equal(fieldsOf({ ...EMPTY_FORM, host: "h" }).ok.terminalScheme, null);
+  assert.equal(formOf({ ...NOTHING_SAID, terminalScheme: "prod-red" }).terminalScheme, "prod-red");
+  assert.deepEqual([...sectionsSaid({ ...NOTHING_SAID, terminalScheme: "prod-red" })], ["general", "terminal"]);
 });
