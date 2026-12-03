@@ -883,3 +883,44 @@ fn a_folder_file_has_no_field_for_agent_access_and_no_password_as_text() {
         }
     }
 }
+
+#[test]
+fn a_production_folder_has_its_own_color_scheme_and_a_server_may_name_another() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "servers/prod/_folder.toml",
+        "schema_version = 1\n\n[terminal]\nscheme = \"prod-red\"\n",
+    );
+    write(
+        dir.path(),
+        "servers/prod/web.toml",
+        "schema_version = 1\nhost = \"web\"\nuser = \"ana\"\n",
+    );
+    write(
+        dir.path(),
+        "servers/prod/db.toml",
+        "schema_version = 1\nhost = \"db\"\nuser = \"ana\"\n\n[terminal]\nscheme = \"calm\"\n",
+    );
+    write(
+        dir.path(),
+        "servers/lab.toml",
+        "schema_version = 1\nhost = \"lab\"\nuser = \"ana\"\n",
+    );
+    let config = Config::load(dir.path(), &[]);
+    let scheme = |id: &str| {
+        config
+            .resolve_with(&personal(id), &|_| None)
+            .unwrap()
+            .terminal
+            .scheme
+    };
+    assert_eq!(scheme("prod/web").as_deref(), Some("prod-red"));
+    assert_eq!(scheme("prod/db").as_deref(), Some("calm"));
+    assert_eq!(scheme("lab"), None, "the person's default");
+    let inherited = config.inherited(&personal("prod/web")).unwrap();
+    assert_eq!(
+        inherited.origin(&Field::TerminalScheme),
+        Some(native(dir.path(), "servers/prod/_folder.toml").as_path())
+    );
+}

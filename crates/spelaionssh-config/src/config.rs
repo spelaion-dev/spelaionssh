@@ -2235,6 +2235,11 @@ fn terminal_options(server: &ServerFile, problems: &mut Problems<'_>) -> Termina
             None => {}
         }
     }
+    match terminal.scheme.as_deref().map(str::trim) {
+        Some("") => problems.push(Field::TerminalScheme, "`terminal.scheme` is empty"),
+        Some(name) => options.scheme = Some(name.to_owned()),
+        None => {}
+    }
     options
 }
 

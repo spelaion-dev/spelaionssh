@@ -95,7 +95,9 @@
       "trustAuthority": "confiar en la autoridad",
       "export": "exportar las conexiones",
       "import": "importar las conexiones",
-      "saveLog": "guardar el registro de la conexión"
+      "saveLog": "guardar el registro de la conexión",
+      "saveScheme": "guardar el esquema de color",
+      "deleteScheme": "eliminar el esquema de color"
     },
     "internal": "un error interno en {{command}}. Vuelve a intentarlo; si se repite, avísanos.",
     "noPersonalFolder": "no se encontró la carpeta personal. Indica en SPELAION_USER_DIR qué carpeta usar.",
@@ -211,7 +213,8 @@
     "lockUnusedKeys": "Bloquear una clave sin usar tras, en minutos",
     "lockUnusedKeysHelp": "Una clave desbloqueada hasta cerrar SpelaionSSH se vuelve a bloquear tras este tiempo sin usarse, y la próxima conexión que la use pide su frase de paso. 0 la mantiene hasta que la bloquees o se cierre la aplicación.",
     "values": "Variables y secretos",
-    "knownHosts": "Hosts conocidos"
+    "knownHosts": "Hosts conocidos",
+    "schemes": "Esquemas de color"
   },
   "tree": {
     "filter": "Filtrar las conexiones",
@@ -677,5 +680,61 @@
     "warning": "Los algoritmos heredados debilitan la conexión: alguien en su camino que pueda romperlos podría leerla o alterarla. Actívalos solo para equipos antiguos que no hablan nada más nuevo.",
     "label": "Algoritmos heredados",
     "help": "Ofrece también intercambios de claves y cifrados antiguos (SHA-1, CBC, 3DES), después de los modernos, solo a este servidor; nunca a los saltos de su perfil."
+  },
+  "schemes": {
+    "label": "Esquema de color",
+    "yourDefault": "Tu predeterminado",
+    "help": "Los colores de su terminal. Una carpeta de equipo puede nombrar uno que no tienes: entonces se usa tu predeterminado, y la pestaña lo dice.",
+    "notYours": "{{name}} (no es tuyo)",
+    "missing": "El esquema de color {{name}} no es tuyo: se usa tu predeterminado.",
+    "defaultLabel": "Esquema de color",
+    "defaultHelp": "Para cada servidor cuyos archivos no nombran ninguno. Una carpeta o un servidor pueden tener el suyo.",
+    "system": "Seguir el tema de la aplicación",
+    "scheme": "Esquema",
+    "duplicate": "Duplicar",
+    "copyName": "{{name}} (copia)",
+    "builtinName": "{{name}} (de la aplicación)",
+    "builtinHelp": "Uno de los de la aplicación: duplícalo para tener uno que puedas cambiar.",
+    "ownHelp": "Tuyo, en ssh/schemes/{{id}}.toml. Sus cambios se ven al momento en las sesiones que lo usan; guárdalo para conservarlos.",
+    "preview": "Cómo se ve el esquema",
+    "previewSelected": "texto seleccionado",
+    "name": "Nombre",
+    "background": "Fondo",
+    "foreground": "Texto",
+    "cursor": "Cursor",
+    "selection": "Selección",
+    "ansi": {
+      "black": "Negro",
+      "red": "Rojo",
+      "green": "Verde",
+      "yellow": "Amarillo",
+      "blue": "Azul",
+      "magenta": "Magenta",
+      "cyan": "Cian",
+      "white": "Blanco",
+      "brightBlack": "Negro brillante",
+      "brightRed": "Rojo brillante",
+      "brightGreen": "Verde brillante",
+      "brightYellow": "Amarillo brillante",
+      "brightBlue": "Azul brillante",
+      "brightMagenta": "Magenta brillante",
+      "brightCyan": "Cian brillante",
+      "brightWhite": "Blanco brillante"
+    },
+    "delete": "Eliminar…",
+    "deleteTitle": "¿Eliminar este esquema?",
+    "deleteBody": "{{name}} se elimina de tu carpeta. Las sesiones que lo usan vuelven a tu predeterminado. No se puede deshacer.",
+    "deleteConfirm": "Eliminar esquema",
+    "revert": "Deshacer los cambios",
+    "save": "Guardar esquema",
+    "previewPrompt": "ana@web-1:~$ ls"
+  },
+  "search": {
+    "label": "Buscar en el historial",
+    "matchCase": "Distinguir mayúsculas",
+    "none": "Sin coincidencias",
+    "previous": "Coincidencia anterior (Mayús+Intro)",
+    "next": "Coincidencia siguiente (Intro)",
+    "close": "Cerrar la búsqueda (Escape)"
   }
 }

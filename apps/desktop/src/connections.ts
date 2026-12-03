@@ -144,6 +144,8 @@ export type Form = {
   readonly keepaliveCount: string;
   readonly terminalType: string;
   readonly terminalEncoding: string;
+  /** A color scheme's id; empty for a folder's, else the person's default (SSH-49). */
+  readonly terminalScheme: string;
   readonly sessionCommand: string;
   readonly sessionEnv: readonly EnvRow[];
   readonly agentForwarding: Switch;
@@ -182,6 +184,7 @@ export const EMPTY_FORM: Form = {
   keepaliveCount: "",
   terminalType: "",
   terminalEncoding: "",
+  terminalScheme: "",
   sessionCommand: "",
   sessionEnv: [],
   agentForwarding: "default",
@@ -246,6 +249,7 @@ export function formOf(fields: ConnectionFields_Serialize): Form {
     keepaliveCount: number(fields.keepaliveCount),
     terminalType: text(fields.terminalType),
     terminalEncoding: text(fields.terminalEncoding),
+    terminalScheme: text(fields.terminalScheme),
     sessionCommand: text(fields.sessionCommand),
     sessionEnv: (fields.sessionEnv ?? []).map((variable) => ({ name: variable.name, value: variable.value })),
     agentForwarding: switchOf(fields.agentForwarding),
@@ -336,6 +340,7 @@ export function fieldsOf(form: Form): { readonly ok: ConnectionFields_Deserializ
       keepaliveCount: numbers.keepaliveCount ?? null,
       terminalType: said(form.terminalType),
       terminalEncoding: said(form.terminalEncoding),
+      terminalScheme: said(form.terminalScheme),
       sessionCommand: ssh ? said(form.sessionCommand) : null,
       sessionEnv: ssh && env.length > 0 ? env.map((v) => ({ name: v.name.trim(), value: v.value })) : null,
       agentForwarding: ssh ? flagOf(form.agentForwarding) : null,
@@ -424,7 +429,9 @@ export function sectionsSaid(fields: ConnectionFields_Serialize): Set<Section> {
   ) {
     said.add("route");
   }
-  if (fields.terminalType !== null || fields.terminalEncoding !== null) said.add("terminal");
+  if (fields.terminalType !== null || fields.terminalEncoding !== null || (fields.terminalScheme ?? null) !== null) {
+    said.add("terminal");
+  }
   if (
     fields.sessionCommand !== null ||
     fields.sessionEnv !== null ||

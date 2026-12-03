@@ -68,6 +68,13 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   `Config::resolve_quick` makes it a connection with every default: the agent, then a password
   or the server's questions; no profile, type or secret reference; every trusted folder's
   `known_hosts` as for a personal server.
+- `schemes.rs` (SSH-49, TERM-4): the app's two color schemes (`builtin_schemes`, the
+  family's light and dark looks) and the person's, one file each in `ssh/schemes/`
+  (`load_schemes`, `save_scheme`, `delete_scheme`): colors only, `#rrggbb` or `#rrggbbaa`, with
+  `deny_unknown_fields`. `choose_scheme` picks a session's: its files' `[terminal] scheme`, else
+  the settings' `terminal.scheme` (`system` follows the app's theme); a name the person does
+  not have falls back and is reported. `[terminal] scheme` is inherited as the other
+  `[terminal]` fields (`Field::TerminalScheme`).
 - `profiles.rs` (SSH-33): `ProfileFile`, a mirror of SpelaionDB's `TunnelFile` (every field,
   its order, its defaults and what it leaves out when writing), checked as its
   `validate_tunnel` (with `check_ssm` and `check_kubernetes_profile`). `Config` loads every

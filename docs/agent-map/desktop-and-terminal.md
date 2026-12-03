@@ -79,6 +79,16 @@ folder's value shown as inherited), and says what it costs wherever it is on; a 
 connection has a tick under the field for that session alone (`open_quick_session`'s
 `legacyAlgorithms`, never read from what was typed), off again once a session opens, and its
 own `quick:legacy:` key, so it never shares a connection with one without.
+Scrollback search, links and color schemes (SSH-49): Ctrl+Shift+F (⌘F) or the terminal's menu
+opens a search bar over the terminal (`@xterm/addon-search`; Enter, Shift+Enter, Escape); a
+link opens on Ctrl+click (`@xterm/addon-web-links`) through `open_link`, which opens only http
+and https URLs with a host (`links.rs`, the `open` crate's `that_detached`, the URL one
+argument: the page cannot open anything itself). Color schemes: `schemes.rs` lists, saves
+and deletes them, and `connection_scheme` gives the one a connection's files name; App keeps
+the list and each tab's choice (`src/schemes.ts`'s `chooseScheme`), and a terminal takes its
+scheme at once (`TerminalController::setScheme`), so a scheme edited in Settings' Color schemes
+shows in the open sessions that use it as it is edited. A name the person lacks says so in the
+tab. The server editor's Terminal section and Settings' Terminal (the default) choose one.
 Copy and paste (SSH-24): each system's keys, the terminal's menu, the mouse's buttons and
 select-to-copy as the settings say, and a paste of several lines that waits for the person,
 saying so on a guarded environment. A session on legacy algorithms names them in an amber

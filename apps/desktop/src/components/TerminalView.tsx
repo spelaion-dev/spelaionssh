@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { TerminalColors } from "../schemes";
 import { pastePreview } from "../paste";
 import type { Settings } from "../settings";
 import { TerminalController } from "../terminal";
@@ -13,6 +14,7 @@ import { Menu } from "./Menu";
  *  menu and the question before pasting several lines are its own (SSH-24). */
 export function TerminalView({
   session,
+  colors,
   visible,
   focused,
   settings,
@@ -21,6 +23,8 @@ export function TerminalView({
   onTitle,
 }: {
   session: number;
+  /** Its color scheme's colors (SSH-49); `null` for the app's own of its theme. */
+  colors: TerminalColors | null;
   visible: boolean;
   /** Its tab's focused pane (SSH-40): it takes the keys when it is shown. */
   focused: boolean;
@@ -40,6 +44,24 @@ export function TerminalView({
   titleHandler.current = onTitle;
   const [menu, setMenu] = useState<{ readonly x: number; readonly y: number; readonly selection: boolean } | null>(null);
   const [question, setQuestion] = useState<{ readonly text: string; readonly paste: () => void } | null>(null);
+  // Search in the scrollback (SSH-49): open or not, what is looked for, and how it went.
+  const [searching, setSearching] = useState(false);
+  const [term, setTerm] = useState("");
+  const [caseSensitive, setCaseSensitive] = useState(false);
+  const [found, setFound] = useState<boolean | null>(null);
+  const searchField = useRef<HTMLInputElement>(null);
+  const find = (backwards: boolean, text = term, sensitive = caseSensitive) => {
+    const result = controller.current?.find(text, backwards, sensitive) ?? false;
+    setFound(text === "" ? null : result);
+  };
+  const closeSearch = () => {
+    setSearching(false);
+    setFound(null);
+    controller.current?.endSearch();
+  };
+  useEffect(() => {
+    if (searching) searchField.current?.focus();
+  }, [searching]);
 
   useEffect(() => {
     const element = host.current;
@@ -51,6 +73,10 @@ export function TerminalView({
       onTitle: (title) => titleHandler.current(title),
       onPasteQuestion: (text, paste) => setQuestion({ text, paste }),
       onMenu: (x, y) => setMenu({ x, y, selection: terminal.hasSelection() }),
+      onSearch: () => {
+        setSearching(true);
+        searchField.current?.focus();
+      },
     });
     controller.current = terminal;
     return () => {
@@ -67,6 +93,12 @@ export function TerminalView({
     controller.current?.applySettings(settings);
   }, [settings]);
 
+  // Its scheme, at once and whenever it changes: a scheme edited applies to what is open.
+  // `session` is listed so a new terminal gets it too.
+  useEffect(() => {
+    controller.current?.setScheme(colors);
+  }, [colors, session]);
+
   const closeQuestion = () => {
     setQuestion(null);
     controller.current?.focus();
@@ -74,6 +106,56 @@ export function TerminalView({
 
   return (
     <>
+      {searching && visible && (
+        <search className="terminal-search">
+          <input
+            ref={searchField}
+            className="input terminal-search-input"
+            type="search"
+            aria-label={t("search.label")}
+            placeholder={t("search.label")}
+            value={term}
+            aria-invalid={found === false ? true : undefined}
+            onChange={(event) => {
+              setTerm(event.target.value);
+              find(true, event.target.value);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                find(!event.shiftKey);
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                closeSearch();
+              }
+            }}
+          />
+          <label className="check-field terminal-search-case">
+            <input
+              type="checkbox"
+              className="checkbox"
+              checked={caseSensitive}
+              onChange={(event) => {
+                setCaseSensitive(event.target.checked);
+                find(true, term, event.target.checked);
+              }}
+            />
+            <span>{t("search.matchCase")}</span>
+          </label>
+          <span className="terminal-search-result" role="status">
+            {found === false ? t("search.none") : ""}
+          </span>
+          <button type="button" className="icon-button" aria-label={t("search.previous")} title={t("search.previous")} onClick={() => find(true)}>
+            <Icon name="moveUp" />
+          </button>
+          <button type="button" className="icon-button" aria-label={t("search.next")} title={t("search.next")} onClick={() => find(false)}>
+            <Icon name="moveDown" />
+          </button>
+          <button type="button" className="icon-button" aria-label={t("search.close")} title={t("search.close")} onClick={closeSearch}>
+            <Icon name="close" />
+          </button>
+        </search>
+      )}
       <div ref={host} className="terminal-host" role="group" aria-label={label} hidden={!visible} />
       {menu && (
         <Menu
@@ -85,7 +167,7 @@ export function TerminalView({
             { id: "paste", label: t("terminalMenu.paste"), onSelect: () => void controller.current?.pasteFromClipboard() },
             { id: "selectAll", label: t("terminalMenu.selectAll"), onSelect: () => controller.current?.selectAll() },
             // Searching the scrollback arrives with SSH-49.
-            { id: "search", label: t("terminalMenu.search"), disabled: true, onSelect: () => undefined },
+            { id: "search", label: t("terminalMenu.search"), onSelect: () => setSearching(true) },
             { id: "clear", label: t("terminalMenu.clear"), onSelect: () => controller.current?.clear() },
           ]}
           onClose={() => setMenu(null)}

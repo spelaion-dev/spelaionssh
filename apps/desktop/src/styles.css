@@ -1813,3 +1813,106 @@ button {
   margin: var(--space-xs) var(--space-md) 0;
   font-size: var(--text-sm);
 }
+
+/* ---------------------------------------------------------------- color schemes */
+/* The color schemes (SSH-49): the editor in Settings, its preview, and a tab's note when its
+   scheme is not one of the person's. */
+.scheme-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+}
+.scheme-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  padding: var(--space-md) var(--space-lg);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+  font-family: var(--font-code);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+.scheme-preview-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+.scheme-preview-cursor {
+  display: inline-block;
+  width: var(--space-sm);
+  height: var(--leading-sm);
+}
+.scheme-preview-chip::before {
+  content: "■";
+}
+.scheme-colors {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-sm) var(--space-lg);
+}
+.scheme-color {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+.scheme-swatch {
+  flex: none;
+  width: var(--control-md);
+  height: var(--control-md);
+  padding: 0;
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: transparent;
+  cursor: pointer;
+}
+.scheme-color-label {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-sm);
+}
+.scheme-hex {
+  flex: none;
+  width: var(--field-port-w);
+}
+.scheme-actions,
+.scheme-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-md);
+}
+.scheme-confirm > span {
+  flex: 1;
+}
+.session-scheme {
+  color: var(--muted);
+  background: var(--panel);
+}
+/* Search in a terminal's scrollback (SSH-49): a bar over its terminal. */
+.terminal-search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-xs) var(--space-md);
+  border-bottom: var(--hairline) solid var(--line);
+  background: var(--panel);
+}
+.terminal-search-input {
+  width: var(--settings-field-w);
+  height: var(--control-sm);
+}
+.terminal-search-case {
+  align-items: center;
+  font-size: var(--text-sm);
+}
+.terminal-search-case .checkbox {
+  margin: 0;
+}
+.terminal-search-result {
+  flex: 1;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}

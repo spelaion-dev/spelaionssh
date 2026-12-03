@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { SettingsLimits } from "../bindings";
+import type { SchemeColors, SchemeItem, SettingsLimits } from "../bindings";
 import { commands } from "../bindings";
 import { errorText } from "../errorText";
 import { fieldOf, numberRange, SETTINGS_CATEGORIES, type Settings, type SettingsCategory, wholeNumber, withField } from "../settings";
@@ -9,6 +9,7 @@ import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
 import { MoveConnections } from "./MoveConnections";
 import { KeysPage } from "./KeysPage";
+import { SchemeEditor } from "./SchemeEditor";
 import { UserValues } from "./UserValues";
 import { KnownHostsPage } from "./KnownHostsPage";
 
@@ -24,6 +25,9 @@ export function SettingsDialog({
   onCategory,
   onClose,
   knownHostsQuery = "",
+  schemes,
+  onSchemeDraft,
+  onSchemesChanged,
 }: {
   settings: Settings;
   problem: string | null;
@@ -32,6 +36,10 @@ export function SettingsDialog({
   onClose: () => void;
   /** What the known hosts page searches for when it opens: the changed-key error's host. */
   knownHostsQuery?: string;
+  /** The color schemes, as App holds them (SSH-49). */
+  schemes: readonly SchemeItem[];
+  onSchemeDraft: (id: string, colors: SchemeColors) => void;
+  onSchemesChanged: () => void;
 }) {
   const { t } = useTranslation("shell");
   const [limits, setLimits] = useState<SettingsLimits | null>(null);
@@ -82,6 +90,8 @@ export function SettingsDialog({
         return t("settings.values");
       case "knownHosts":
         return t("settings.knownHosts");
+      case "schemes":
+        return t("settings.schemes");
       default: {
         const unknown: never = which;
         return unknown;
@@ -149,6 +159,20 @@ export function SettingsDialog({
         return (
           <>
             <p className="settings-note">{t("settings.terminalNote")}</p>
+            <Choice
+              id={`${id}-scheme`}
+              label={t("schemes.defaultLabel")}
+              help={t("schemes.defaultHelp")}
+              value={settings.scheme}
+              options={[
+                ["system", t("schemes.system")],
+                ...schemes.map((scheme) => [scheme.id, scheme.colors.name] as const),
+                ...(settings.scheme !== "system" && !schemes.some((scheme) => scheme.id === settings.scheme)
+                  ? [[settings.scheme, t("schemes.notYours", { name: settings.scheme })] as const]
+                  : []),
+              ]}
+              onChange={(value) => change("scheme", value)}
+            />
             <TypedText
               id={`${id}-font`}
               label={t("settings.font")}
@@ -359,6 +383,8 @@ export function SettingsDialog({
       case "knownHosts":
         // Not a setting of `ssh/settings.toml`: the page is drawn on its own below.
         return null;
+      case "schemes":
+        return <SchemeEditor schemes={schemes} onDraft={onSchemeDraft} onSaved={onSchemesChanged} />;
       default: {
         const unknown: never = category;
         return unknown;
@@ -402,7 +428,8 @@ export function SettingsDialog({
             <KnownHostsPage query={knownHostsQuery} />
           ) : (
             <>
-              <p className="settings-intro">{t("settings.intro")}</p>
+              {/* A scheme is saved with its own button, not as it is changed. */}
+              {category !== "schemes" && <p className="settings-intro">{t("settings.intro")}</p>}
               {problem !== null && (
                 <p className="settings-banner" role="alert">
                   <Icon name="error" />
