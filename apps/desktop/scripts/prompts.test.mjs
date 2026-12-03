@@ -96,3 +96,11 @@ test("a key's passphrase may also be remembered in the keychain, only where offe
   const noKeychain = { ...QUESTIONS[1], canRemember: false };
   assert.equal(promptTexts("c", noKeychain).remember, null);
 });
+
+test("a password whose reference is the keychain may be remembered there, unticked, only where offered", () => {
+  const offered = { kind: "password", hop: 0, user: "ops", host: "db-1", canRemember: true };
+  const notOffered = { ...offered, canRemember: false };
+  assert.equal(promptTexts("c", offered).remember?.key, "prompts.password.remember");
+  assert.equal(promptTexts("c", offered).keep, null, "a password is not a key to keep unlocked");
+  assert.equal(promptTexts("c", notOffered).remember, null);
+});

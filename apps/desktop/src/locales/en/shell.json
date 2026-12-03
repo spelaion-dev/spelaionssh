@@ -258,7 +258,9 @@
       "lost": "Lost",
       "failed": "Failed"
     },
-    "legacyAlgorithms": "This session uses legacy algorithms ({{algorithms}}), allowed by this server's legacy_algorithms setting: someone on its path who can break them could read or change what it sends."
+    "legacyAlgorithms": "This session uses legacy algorithms ({{algorithms}}), allowed by this server's legacy_algorithms setting: someone on its path who can break them could read or change what it sends.",
+    "secretNotSaved": "Your password was not saved in the system keychain: {{detail}}. The session goes on; you will be asked for it next time.",
+    "dismiss": "Dismiss"
   },
   "prompts": {
     "unknownHost": {
@@ -281,7 +283,8 @@
       "title": "Password",
       "body": "{{connection}}: the password of {{user}} at {{host}} (hop {{hop}}).",
       "field": "Password",
-      "logIn": "Log in"
+      "logIn": "Log in",
+      "remember": "Remember it in the system keychain once the server accepts it"
     },
     "proxyPassword": {
       "title": "Proxy password",

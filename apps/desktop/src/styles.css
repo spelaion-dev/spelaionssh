@@ -1598,3 +1598,11 @@ button {
   padding: 0;
   border: 0;
 }
+
+/* A password the keychain did not keep (SSH-155): said over the terminal until dismissed. */
+.session-notice {
+  align-items: center;
+}
+.session-notice > span {
+  flex: 1;
+}

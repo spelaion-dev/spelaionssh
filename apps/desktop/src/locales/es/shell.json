@@ -258,7 +258,9 @@
       "lost": "Perdida",
       "failed": "Fallida"
     },
-    "legacyAlgorithms": "Esta sesión usa algoritmos heredados ({{algorithms}}), que permite el ajuste legacy_algorithms de este servidor: alguien en su camino capaz de romperlos podría leer o cambiar lo que envía."
+    "legacyAlgorithms": "Esta sesión usa algoritmos heredados ({{algorithms}}), que permite el ajuste legacy_algorithms de este servidor: alguien en su camino capaz de romperlos podría leer o cambiar lo que envía.",
+    "secretNotSaved": "Tu contraseña no se guardó en el llavero del sistema: {{detail}}. La sesión sigue; se te preguntará la próxima vez.",
+    "dismiss": "Descartar"
   },
   "prompts": {
     "unknownHost": {
@@ -281,7 +283,8 @@
       "title": "Contraseña",
       "body": "{{connection}}: la contraseña de {{user}} en {{host}} (salto {{hop}}).",
       "field": "Contraseña",
-      "logIn": "Iniciar sesión"
+      "logIn": "Iniciar sesión",
+      "remember": "Recordarla en el llavero del sistema cuando el servidor la acepte"
     },
     "proxyPassword": {
       "title": "Contraseña del proxy",
