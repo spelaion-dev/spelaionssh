@@ -422,8 +422,10 @@ installer is and what people see while they are not signed by the operating syst
   PERF-8 in the release notes. `launch` times the built app's start to its page's
   `page_ready` (`src-tauri/src/startup.rs`, which writes `READY_LINE` on stderr only with
   `SPELAION_REPORT_STARTUP` set) and reads the memory of the app and every process below it;
-  `tree` times the filter; `report` holds the budgets. What it cannot measure keeps the figure
-  measured by hand in `BY_HAND`: update it when a new measurement is taken.
+  `tree` times the filter; `report` fails on any miss that is not in
+  `scripts/budgets-known-misses.json` (misses the owner knows about, each with its item). What
+  it cannot measure keeps the figure measured by hand in `BY_HAND`: update it when a new
+  measurement is taken.
 - `scripts/start-in-container.sh`: installs one Linux installer in a fresh container and
   starts the app under a virtual display. WebKitGTK's sandbox is off there only.
 - Found on the way: the NSIS installer is 4.9 MB, and installs into

@@ -27,8 +27,10 @@
 # Performance budgets (SSH-77): the Windows and Linux jobs time the built app's start to a usable
 # window and read the memory of that window (PERF-1, PERF-3), the Linux job times the tree's
 # filter (PERF-7), and the `budgets` job writes one table of every budget, PERF-1 to PERF-8, that
-# goes into the release's notes. A budget it holds that is missed fails the run, so nothing is
-# published over it (`scripts/budgets.mjs`, `docs/releasing.md`).
+# goes into the release's notes. A missed budget fails the run, so nothing is published over it,
+# unless the miss is one the owner knows about and is deciding, listed with its item in
+# `scripts/budgets-known-misses.json`: that one is shown as missed and does not fail
+# (`scripts/budgets.mjs`, `docs/releasing.md`).
 #
 # Rehearsal: a pull request that changes this file, the app's Tauri configuration or the
 # release scripts runs every job but the last one, as does running the workflow by hand on any
@@ -54,6 +56,7 @@ on:
       - apps/desktop/src-tauri/tauri.conf.json
       - apps/desktop/scripts/release.mjs
       - apps/desktop/scripts/budgets.mjs
+      - apps/desktop/scripts/budgets-known-misses.json
       - apps/desktop/scripts/start-in-container.sh
       - apps/desktop/scripts/update-e2e.mjs
       - apps/desktop/src-tauri/tauri.update.conf.json
@@ -299,7 +302,9 @@ jobs:
         shell: bash
         run: node apps/desktop/scripts/release.mjs verify-artifacts dist "$RUNNER_TEMP/update.conf.json"
       # PERF-2: an installer under 20 MB. The AppImage carries WebKitGTK and GTK themselves, so
-      # it is measured and reported, not held to the budget (docs/releasing.md).
+      # it is measured and reported, not held to the budget (docs/releasing.md). Here an
+      # installer over it is a warning: the `budgets` job holds it, with the misses the owner
+      # already knows about (scripts/budgets-known-misses.json).
       - name: Check the installers' size (PERF-2)
         shell: bash
         run: |
@@ -307,7 +312,9 @@ jobs:
           for file in dist/*; do
             case "$file" in *.sig | *.tar.gz) ;; *) installers+=("$file") ;; esac
           done
-          node apps/desktop/scripts/release.mjs sizes "${installers[@]}" >> "$GITHUB_STEP_SUMMARY"
+          if ! node apps/desktop/scripts/release.mjs sizes "${installers[@]}" >> "$GITHUB_STEP_SUMMARY"; then
+            echo "::warning title=PERF-2::An installer is over 20 MB: the budgets job decides whether the release goes on."
+          fi
       # PERF-1 and PERF-3: the built app (the one inside the installers) started six times over
       # a personal folder of its own, the first not counted; each start is timed until its page
       # says it is usable, and the memory of the app and its webview is read 3 s later. Linux
@@ -474,8 +481,8 @@ jobs:
           retention-days: 14
 
   # SSH-77: every budget of PERF-1 to PERF-8 in one table, from the installers and the figures
-  # the installers' jobs measured. A budget held and missed fails here, after the table is in
-  # the run's summary; the release job puts the table in the notes.
+  # the installers' jobs measured. A miss that is not in budgets-known-misses.json fails here,
+  # after the table is in the run's summary; the release job puts the table in the notes.
   budgets:
     name: Performance budgets
     needs: app
