@@ -23,6 +23,7 @@
 
 mod actor;
 pub mod agents;
+mod before_connect;
 mod charset;
 pub mod check;
 pub mod containers;
@@ -57,9 +58,9 @@ pub use check::{CheckOutcome, CheckPart, CheckStep, ConnectionCheck};
 pub use event::{CoreEvent, SessionNotice};
 pub use prompt::{Answer, AnswerError, Asker, AskerGone, Prompt, PromptId, Prompts, Question};
 pub use session::{
-    ConnectStage, DisconnectReason, FailedHop, FailedPlace, Failure, FailureKind, GroupId,
-    LoginTried, ProxyProblem, SessionId, SessionKind, SessionState, SessionSummary, StoredKey,
-    TerminalSize, ViewId,
+    BeforeConnectProblem, ConnectStage, DisconnectReason, FailedHop, FailedPlace, Failure,
+    FailureKind, GroupId, LoginTried, ProxyProblem, SessionId, SessionKind, SessionState,
+    SessionSummary, StoredKey, TerminalSize, ViewId,
 };
 pub use unlocked::UnlockedKeys;
 pub use view::{
@@ -72,6 +73,7 @@ pub use spelaion_transport::{
     AgentError, AgentKey, AgentKind, AgentState, AnotherConnection, HostInfo, HostPatterns,
     HostsFile, Interaction, KeyFile, KeyFileError, KeyPassphraseAnswer, KnownHostLine, KnownHosts,
     KnownHostsError, KnownHostsListing, LineKind, NonInteractive, Secret, SecretRequest,
-    add_key_file, agent_state, change_passphrase, generate_key, public_line, save_as_openssh,
+    ToolBeforeConnecting, add_key_file, agent_state, change_passphrase, generate_key, public_line,
+    save_as_openssh,
 };
 pub use spelaionssh_config::{Config, ConnectionKey, FieldChange, ResolveError};

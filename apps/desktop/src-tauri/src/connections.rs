@@ -543,6 +543,7 @@ fn shown(server: &ServerFile, field: &Field) -> Option<String> {
         Field::FilesPort => files.port.map(|port| port.to_string()),
         Field::FilesNameEncoding => files.name_encoding,
         Field::SessionLog => flag(session.log),
+        Field::BeforeConnect => server.before_connect.clone(),
         Field::Tools => server.tools.as_ref().map(|tools| {
             tools
                 .iter()

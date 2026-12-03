@@ -283,6 +283,7 @@
     "opening": "Opening the session…",
     "connecting": "Connecting…",
     "connectingProxy": "Connecting through the proxy…",
+    "beforeConnect": "Running {{tool}} before connecting…",
     "connectingHop": "Connecting to hop {{hop}} of {{total}}…",
     "connected": "Connected",
     "ended": "The session ended.",
@@ -344,7 +345,16 @@
         "protocol": "{{proxy}} did not answer as a SOCKS or HTTP proxy: {{detail}}"
       },
       "sessionRefused": "Hop {{hop}} ({{host}}) would not open one more session, with {{open}} open: it may limit the sessions of one connection, and no second connection was opened.",
-      "other": "Could not connect: {{detail}}"
+      "other": "Could not connect: {{detail}}",
+      "beforeConnect": {
+        "notDefined": "Not connected: {{tool}}, which runs before connecting, is not one of your tools. Define it in your ssh/tools.toml (a tool the app brings never runs before connecting).",
+        "exited": "Not connected: {{tool}}, which runs before connecting, ended with exit status {{code}}. Its output is above.",
+        "ended": "Not connected: {{tool}}, which runs before connecting, was ended by a signal. Its output is above.",
+        "timedOut": "Not connected: {{tool}}, which runs before connecting, did not end within {{seconds}} s and was stopped. Its output is above.",
+        "notStarted": "Not connected: {{tool}}, which runs before connecting, could not start: {{detail}}",
+        "answerNotKept": "Not connected: you allowed {{tool}} for this team folder, and the answer could not be kept: {{detail}}",
+        "answersUnreadable": "Not connected: whether this team folder may run {{tool}} is not known, because your answers do not load: {{detail}}"
+      }
     }
   },
   "prompts": {
@@ -386,6 +396,12 @@
       "title": "Open another connection?",
       "body": "{{connection}}: {{host}} will not open one more session on the connection it has ({{limit}} open). Another connection logs in again as {{user}} at {{host}}, port {{port}}.",
       "open": "Open another connection"
+    },
+    "toolBeforeConnecting": {
+      "title": "Run {{tool}} before connecting?",
+      "body": "{{connection}}: the team folder {{folder}} asks to run your tool {{tool}} before its servers connect. It runs on this computer, as you. If you allow it, this folder may run {{tool}} from now on without asking.",
+      "program": "It starts: {{program}}",
+      "allow": "Allow and run"
     }
   },
   "closeSessions": {

@@ -241,6 +241,19 @@ pub struct AnotherConnection {
     pub limit: usize,
 }
 
+/// What the person is asked the first time a team folder asks for one of their own tools to
+/// run before its servers connect (ADR-018). The transport never asks it: the core does,
+/// before the route opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolBeforeConnecting {
+    /// The tool's name, in the person's `ssh/tools.toml`.
+    pub tool: String,
+    /// The program it starts, as the person's definition names it.
+    pub program: String,
+    /// The team folder that asks: its root.
+    pub folder: PathBuf,
+}
+
 /// Something to ask the person while a route opens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SecretRequest {
@@ -335,6 +348,13 @@ pub trait Interaction: Send + Sync {
     /// asks this nor opens one. By default it answers no, so an interaction that does not
     /// override it (the MCP server's, the command line's) never opens a second connection.
     async fn confirm_another_connection(&self, _request: &AnotherConnection) -> bool {
+        false
+    }
+    /// A team folder asks for one of the person's own tools to run before its server
+    /// connects, for the first time: `true` lets it run, now and from then on (ADR-018). By
+    /// default it answers no, so an interaction that does not override it (the MCP server's,
+    /// the command line's) never runs one.
+    async fn confirm_tool_before_connecting(&self, _request: &ToolBeforeConnecting) -> bool {
         false
     }
     /// Asks for a hop's password ([`SecretRequest::Password`]); `None` cancels. By default it

@@ -90,6 +90,28 @@ export function failureText(kind: FailureKindItem): StateText {
         key: "session.failure.sessionRefused",
         values: { hop: String(kind.hop.number), host: kind.hop.host, open: String(kind.open) },
       };
+    // Its output is in the terminal, above.
+    case "beforeConnect": {
+      const problem = kind.problem;
+      const tool = kind.tool;
+      switch (problem.kind) {
+        case "notDefined":
+        case "ended":
+          return { key: `session.failure.beforeConnect.${problem.kind}`, values: { tool } };
+        case "exited":
+          return { key: "session.failure.beforeConnect.exited", values: { tool, code: String(problem.code) } };
+        case "timedOut":
+          return { key: "session.failure.beforeConnect.timedOut", values: { tool, seconds: String(problem.seconds) } };
+        case "notStarted":
+        case "answerNotKept":
+        case "answersUnreadable":
+          return { key: `session.failure.beforeConnect.${problem.kind}`, values: { tool, detail: problem.detail } };
+        default: {
+          const unknown: never = problem;
+          return unknown;
+        }
+      }
+    }
     case "other":
       return { key: "session.failure.other", values: { detail: kind.detail } };
     default: {
@@ -105,6 +127,8 @@ export function stateText(state: SessionStateItem): StateText {
     case "connecting": {
       const stage = state.stage;
       switch (stage.kind) {
+        case "beforeConnect":
+          return { key: "session.beforeConnect", values: { tool: stage.tool } };
         case "proxy":
           return { key: "session.connectingProxy", values: {} };
         case "hop":
@@ -177,6 +201,7 @@ export function refusedKey(state: SessionStateItem): {
     case "proxy":
     case "sessionRefused":
     case "cancelled":
+    case "beforeConnect":
     case "other":
       return null;
     default: {

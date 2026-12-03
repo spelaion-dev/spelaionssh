@@ -42,6 +42,7 @@ use serde::{Deserialize, Serialize};
 mod added_keys;
 mod agents;
 mod atomic;
+mod before_connect;
 mod check;
 mod config;
 mod folder;
@@ -69,6 +70,9 @@ pub use added_keys::{
     AddedKeysError, KEYS_FILE, add_key_file, added_keys, expand_home, remove_key_file,
 };
 pub use agents::AGENTS_FILE;
+pub use before_connect::{
+    BEFORE_CONNECT_FILE, BeforeConnectError, allow_before_connect, before_connect_allowed,
+};
 pub use check::{CheckError, CheckReport, Finding, Severity, check_team_folder};
 pub use config::{
     Config, ConnectionSummary, FolderListing, FolderSummary, FolderTrust, ItemReview, LayerError,
@@ -116,8 +120,8 @@ pub use settings::{
     parse_settings, save_settings, settings_path, settings_schema,
 };
 pub use tools::{
-    PLACEHOLDERS, TOOLS_FILE, ToolDefinition, argument_problem, built_in as built_in_tools,
-    valid_tool_name,
+    DEFAULT_TIME_LIMIT, MAX_TIME_LIMIT, PLACEHOLDERS, TOOLS_FILE, ToolDefinition, argument_problem,
+    built_in as built_in_tools, valid_tool_name,
 };
 pub use transfer::{
     CheckedItem, ItemKind, ItemText, PersonalItems, TransferFileError, UsedItem, check_item,
@@ -271,6 +275,15 @@ impl Default for FileOptions {
             name_encoding: "utf-8".into(),
         }
     }
+}
+
+/// The person's tool a server runs to its end before its session connects (ADR-018).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedBeforeConnect {
+    pub name: String,
+    /// The person's own definition, from their `ssh/tools.toml`; `None` when it has no tool of
+    /// that name. One the app brings never runs this way.
+    pub definition: Option<ToolDefinition>,
 }
 
 /// A tool a server opens in (ADR-018), with what the person's machine has for it.
@@ -490,6 +503,9 @@ pub struct ResolvedConnection {
     pub files: FileOptions,
     /// The tools it opens in (ADR-018), in its file's order.
     pub tools: Vec<ResolvedTool>,
+    /// The person's tool that runs before its session connects (ADR-018); `None` for none.
+    /// A team server's needs the person's yes first ([`before_connect_allowed`]).
+    pub before_connect: Option<ResolvedBeforeConnect>,
     pub network: NetworkOptions,
     /// Ports to knock before connecting; `None` for none.
     pub knock: Option<PortKnock>,
@@ -644,6 +660,7 @@ mod tests {
             session: SessionOptions::default(),
             files: FileOptions::default(),
             tools: Vec::new(),
+            before_connect: None,
             network: NetworkOptions::default(),
             knock: None,
             legacy_algorithms: false,

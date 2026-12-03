@@ -19,6 +19,12 @@ use crate::problem::{FileProblem, ProblemKind};
 /// The person's tools, under the personal folder.
 pub const TOOLS_FILE: &str = "ssh/tools.toml";
 
+/// Seconds a tool that runs before connecting may take when its definition says none.
+pub const DEFAULT_TIME_LIMIT: u32 = 60;
+
+/// The most seconds a tool that runs before connecting may be given.
+pub const MAX_TIME_LIMIT: u32 = 3600;
+
 /// The placeholders a tool's argument may hold.
 pub const PLACEHOLDERS: [&str; 5] = ["name", "host", "port", "user", "tags"];
 
@@ -41,6 +47,9 @@ struct ToolEntry {
     /// The server's port it reaches when the server's file names none.
     #[serde(default)]
     port: Option<u16>,
+    /// Seconds it may run when it runs before a session connects.
+    #[serde(default)]
+    time_limit: Option<u32>,
 }
 
 /// A tool: what program it starts, with which arguments.
@@ -59,6 +68,9 @@ pub struct ToolDefinition {
     /// The program hands the server to another and returns at once (a system's opener of
     /// URLs): a forward made for it stays until the person closes it, not until it ends.
     pub detaches: bool,
+    /// Seconds it may run when it runs before a session connects (ADR-018): past them it is
+    /// stopped, and the connection does not start.
+    pub time_limit: u32,
 }
 
 /// `ssh/tools.toml` as loaded, with the app's own tools.
@@ -182,6 +194,12 @@ pub(crate) fn load_tools(personal: &Path) -> ToolsState {
         if tools.iter().any(|tool: &ToolDefinition| tool.name == name) {
             return invalid(format!("the tool `{name}` is defined twice"));
         }
+        let time_limit = entry.time_limit.unwrap_or(DEFAULT_TIME_LIMIT);
+        if !(1..=MAX_TIME_LIMIT).contains(&time_limit) {
+            return invalid(format!(
+                "the tool `{name}`: `time_limit` is seconds, from 1 to {MAX_TIME_LIMIT}"
+            ));
+        }
         tools.push(ToolDefinition {
             name,
             program: entry.program.trim().to_owned(),
@@ -189,6 +207,7 @@ pub(crate) fn load_tools(personal: &Path) -> ToolsState {
             port: entry.port.filter(|port| *port > 0),
             built_in: false,
             detaches: false,
+            time_limit,
         });
     }
     ToolsState::Loaded(tools)
@@ -204,6 +223,7 @@ pub fn built_in() -> Vec<ToolDefinition> {
             port: Some(port),
             built_in: true,
             detaches,
+            time_limit: DEFAULT_TIME_LIMIT,
         };
     if cfg!(windows) {
         vec![

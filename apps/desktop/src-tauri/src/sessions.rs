@@ -14,10 +14,10 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_config::personal_folder;
 use spelaionssh_core::{
-    ConnectStage, Core, CoreEvent, DisconnectReason, FailedHop, FailedPlace, Failure, FailureKind,
-    InputOrigin, KnownHosts, LoginTried, OutputBatch, Prompts, ProxyProblem, ResolveError,
-    SessionId, SessionKind, SessionNotice, SessionState, SessionSummary, StoredKey, TerminalSize,
-    ViewGone, ViewId, ViewSink,
+    BeforeConnectProblem, ConnectStage, Core, CoreEvent, DisconnectReason, FailedHop, FailedPlace,
+    Failure, FailureKind, InputOrigin, KnownHosts, LoginTried, OutputBatch, Prompts, ProxyProblem,
+    ResolveError, SessionId, SessionKind, SessionNotice, SessionState, SessionSummary, StoredKey,
+    TerminalSize, ViewGone, ViewId, ViewSink,
 };
 use spelaionssh_desktop_macros::command;
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody};
@@ -122,9 +122,13 @@ impl From<SessionKind> for SessionKindItem {
 }
 
 /// The part of connecting a session is on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ConnectStageItem {
+    /// Running the person's tool `tool` before connecting (ADR-018).
+    BeforeConnect {
+        tool: String,
+    },
     Proxy,
     /// `index` from 0, `total` counting the server.
     Hop {
@@ -141,6 +145,7 @@ fn small(n: usize) -> u32 {
 impl From<ConnectStage> for ConnectStageItem {
     fn from(stage: ConnectStage) -> Self {
         match stage {
+            ConnectStage::BeforeConnect { tool } => Self::BeforeConnect { tool },
             ConnectStage::Proxy => Self::Proxy,
             ConnectStage::Hop { index, total } => Self::Hop {
                 index: small(index),
@@ -224,10 +229,59 @@ pub enum FailureKindItem {
         open: u32,
     },
     Cancelled,
+    /// The person's tool that runs before connecting stopped the connection: its output is in
+    /// the terminal.
+    BeforeConnect {
+        tool: String,
+        problem: BeforeConnectProblemItem,
+    },
     Other {
         /// What failed, in the transport's or the system's words.
         detail: String,
     },
+}
+
+/// How the person's tool that runs before connecting stopped the connection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum BeforeConnectProblemItem {
+    /// Not one of the person's own tools.
+    NotDefined,
+    Exited {
+        code: i32,
+    },
+    /// Ended by a signal.
+    Ended,
+    TimedOut {
+        seconds: u32,
+    },
+    NotStarted {
+        detail: String,
+    },
+    /// Allowed for a team folder, and the answer could not be kept.
+    AnswerNotKept {
+        detail: String,
+    },
+    /// The person's answers to team folders do not load.
+    AnswersUnreadable {
+        detail: String,
+    },
+}
+
+impl From<BeforeConnectProblem> for BeforeConnectProblemItem {
+    fn from(problem: BeforeConnectProblem) -> Self {
+        match problem {
+            BeforeConnectProblem::NotDefined => Self::NotDefined,
+            BeforeConnectProblem::Exited { code } => Self::Exited { code },
+            BeforeConnectProblem::Ended => Self::Ended,
+            BeforeConnectProblem::TimedOut { seconds } => Self::TimedOut { seconds },
+            BeforeConnectProblem::NotStarted { detail } => Self::NotStarted { detail },
+            BeforeConnectProblem::AnswerNotKept { detail } => Self::AnswerNotKept { detail },
+            BeforeConnectProblem::AnswersUnreadable { detail } => {
+                Self::AnswersUnreadable { detail }
+            }
+        }
+    }
 }
 
 /// A hop of a route, counted from 1, and its host.
@@ -329,6 +383,10 @@ impl From<FailureKind> for FailureKindItem {
                 open,
             },
             FailureKind::Cancelled => Self::Cancelled,
+            FailureKind::BeforeConnect { tool, problem } => Self::BeforeConnect {
+                tool,
+                problem: problem.into(),
+            },
             FailureKind::Other { detail } => Self::Other { detail },
         }
     }

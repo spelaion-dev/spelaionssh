@@ -282,6 +282,7 @@
   "session": {
     "opening": "Abriendo la sesión…",
     "connecting": "Conectando…",
+    "beforeConnect": "Ejecutando {{tool}} antes de conectar…",
     "connectingProxy": "Conectando a través del proxy…",
     "connectingHop": "Conectando al salto {{hop}} de {{total}}…",
     "connected": "Conectada",
@@ -344,7 +345,16 @@
         "protocol": "{{proxy}} no respondió como un proxy SOCKS o HTTP: {{detail}}"
       },
       "sessionRefused": "El salto {{hop}} ({{host}}) no quiso abrir una sesión más, con {{open}} abiertas: puede limitar las sesiones de una conexión, y no se abrió una segunda conexión.",
-      "other": "No se pudo conectar: {{detail}}"
+      "other": "No se pudo conectar: {{detail}}",
+      "beforeConnect": {
+        "notDefined": "No conectada: {{tool}}, que se ejecuta antes de conectar, no es una de tus herramientas. Defínela en tu ssh/tools.toml (una herramienta que trae la app nunca se ejecuta antes de conectar).",
+        "exited": "No conectada: {{tool}}, que se ejecuta antes de conectar, terminó con el código de salida {{code}}. Su salida está arriba.",
+        "ended": "No conectada: {{tool}}, que se ejecuta antes de conectar, terminó por una señal. Su salida está arriba.",
+        "timedOut": "No conectada: {{tool}}, que se ejecuta antes de conectar, no terminó en {{seconds}} s y se paró. Su salida está arriba.",
+        "notStarted": "No conectada: {{tool}}, que se ejecuta antes de conectar, no pudo arrancar: {{detail}}",
+        "answerNotKept": "No conectada: permitiste {{tool}} para esta carpeta de equipo y no se pudo guardar la respuesta: {{detail}}",
+        "answersUnreadable": "No conectada: no se sabe si esta carpeta de equipo puede ejecutar {{tool}}, porque tus respuestas no cargan: {{detail}}"
+      }
     }
   },
   "prompts": {
@@ -386,6 +396,12 @@
       "title": "¿Abrir otra conexión?",
       "body": "{{connection}}: {{host}} no abre ninguna sesión más en la conexión que tiene ({{limit}} abiertas). Otra conexión vuelve a iniciar sesión como {{user}} en {{host}}, puerto {{port}}.",
       "open": "Abrir otra conexión"
+    },
+    "toolBeforeConnecting": {
+      "title": "¿Ejecutar {{tool}} antes de conectar?",
+      "body": "{{connection}}: la carpeta de equipo {{folder}} pide ejecutar tu herramienta {{tool}} antes de que sus servidores conecten. Se ejecuta en este equipo, como tú. Si lo permites, esta carpeta podrá ejecutar {{tool}} desde ahora sin preguntar.",
+      "program": "Inicia: {{program}}",
+      "allow": "Permitir y ejecutar"
     }
   },
   "closeSessions": {

@@ -128,7 +128,13 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   name wins. A server's `[[tools]]` (`ToolUse`: a name, a port and `open`) is checked in
   `check_server::tool_uses`; a server that opens in a tool needs no `user`. Its definitions
   are looked up in `resolve_with`, never from a team folder's files. `Field::Tools` is a
-  list, replaced whole.
+  list, replaced whole. A tool's `time_limit` (seconds, 1 to 3600, 60 by default) is for
+  running before connecting.
+- `before_connect.rs` (SSH-129): a server's `before_connect` (`Field::BeforeConnect`, a single
+  value; `""` is none) is checked in `config::before_connect`, and its definition is looked up
+  in `resolve_with` among the person's own tools only (`!built_in`). `ssh/before-connect.toml`
+  keeps the person's yes to a team folder (`before_connect_allowed`, `allow_before_connect`);
+  a file that does not load allows none and is never written over.
 - `agents.rs` (SSH-60): `ssh/agents.toml` in the personal folder, `deny_unknown_fields`;
   a folder written in it is made canonical (`team_folder_root`) when it can be, so it matches
   the root the app names a team folder by. A file that does not load turns access off for

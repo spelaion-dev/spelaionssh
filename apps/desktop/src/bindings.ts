@@ -347,6 +347,17 @@ export type AnswerItem = { kind: "cancel" } |
 /**  A way to authenticate, as a server's file writes it. */
 export type AuthMethodItem = "agent" | "key" | "password" | "keyboardInteractive";
 
+/**  How the person's tool that runs before connecting stopped the connection. */
+export type BeforeConnectProblemItem = 
+/**  Not one of the person's own tools. */
+{ kind: "notDefined" } | { kind: "exited"; code: number } | 
+/**  Ended by a signal. */
+{ kind: "ended" } | { kind: "timedOut"; seconds: number } | { kind: "notStarted"; detail: string } | 
+/**  Allowed for a team folder, and the answer could not be kept. */
+{ kind: "answerNotKept"; detail: string } | 
+/**  The person's answers to team folders do not load. */
+{ kind: "answersUnreadable"; detail: string };
+
 export type BellItem = "visual" | "sound" | "none";
 
 export type CheckOutcomeItem = { kind: "reached" } | 
@@ -467,7 +478,9 @@ command: string } |
 { kind: "xServerNotStarted"; detail: string };
 
 /**  The part of connecting a session is on. */
-export type ConnectStageItem = { kind: "proxy" } | 
+export type ConnectStageItem = 
+/**  Running the person's tool `tool` before connecting (ADR-018). */
+{ kind: "beforeConnect"; tool: string } | { kind: "proxy" } | 
 /**  `index` from 0, `total` counting the server. */
 { kind: "hop"; index: number; total: number } | { kind: "opening" };
 
@@ -733,7 +746,12 @@ export type FailureKindItem_Deserialize =
 /**  What the system said, as it said it. */
 detail: string } | { kind: "timeout"; hop: FailedHopItem; seconds: number } | { kind: "proxy"; proxy: string; problem: ProxyProblemItem; 
 /**  What the proxy or the system said, as it said it. */
-detail: string } | { kind: "sessionRefused"; hop: FailedHopItem; open: number } | { kind: "cancelled" } | { kind: "other"; 
+detail: string } | { kind: "sessionRefused"; hop: FailedHopItem; open: number } | { kind: "cancelled" } | 
+/**
+ *  The person's tool that runs before connecting stopped the connection: its output is in
+ *  the terminal.
+ */
+{ kind: "beforeConnect"; tool: string; problem: BeforeConnectProblemItem } | { kind: "other"; 
 /**  What failed, in the transport's or the system's words. */
 detail: string };
 
@@ -743,7 +761,12 @@ export type FailureKindItem_Serialize =
 /**  What the system said, as it said it. */
 detail: string } | { kind: "timeout"; hop: FailedHopItem; seconds: number } | { kind: "proxy"; proxy: string; problem: ProxyProblemItem; 
 /**  What the proxy or the system said, as it said it. */
-detail: string } | { kind: "sessionRefused"; hop: FailedHopItem; open: number } | { kind: "cancelled" } | { kind: "other"; 
+detail: string } | { kind: "sessionRefused"; hop: FailedHopItem; open: number } | { kind: "cancelled" } | 
+/**
+ *  The person's tool that runs before connecting stopped the connection: its output is in
+ *  the terminal.
+ */
+{ kind: "beforeConnect"; tool: string; problem: BeforeConnectProblemItem } | { kind: "other"; 
 /**  What failed, in the transport's or the system's words. */
 detail: string };
 
@@ -1300,7 +1323,13 @@ canRemember: boolean } | { kind: "password"; hop: number; user: string; host: st
  */
 canRemember: boolean } | { kind: "proxyPassword"; user: string; host: string } | 
 /**  A keyboard-interactive question; `echo` says whether what is typed may be shown. */
-{ kind: "challenge"; hop: number; host: string; instructions: string; prompt: string; echo: boolean } | { kind: "anotherConnection"; host: string; port: number; user: string; limit: number };
+{ kind: "challenge"; hop: number; host: string; instructions: string; prompt: string; echo: boolean } | { kind: "anotherConnection"; host: string; port: number; user: string; limit: number } | 
+/**
+ *  A team folder asks, for the first time, to run the person's own tool `tool` (which
+ *  starts `program`) before its server connects (ADR-018): accepting lets that folder run
+ *  that tool from then on.
+ */
+{ kind: "toolBeforeConnecting"; tool: string; program: string; folder: string };
 
 /**
  *  A quick connection's target as the page shows it (CONN-5); it moves with its tab to another

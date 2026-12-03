@@ -15,6 +15,13 @@
         "$ref": "#/$defs/AuthMethod"
       }
     },
+    "before_connect": {
+      "description": "One of the person's own tools (`ssh/tools.toml`), by name, that runs to its end before\nthe session connects (ADR-018): never a program, never a tool the app brings. The first\ntime a team folder asks for a given tool, the person is asked. `\"\"` for none, whatever\na folder says.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "certificate": {
       "description": "An OpenSSH certificate of `identity_file`'s key, when it is not beside the key\n(`<key>-cert.pub`, which is found without this). This server's own: a folder cannot\nsay it. `~/` is the home folder. Not for Telnet.",
       "type": [
