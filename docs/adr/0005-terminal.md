@@ -178,3 +178,33 @@ at that low rate. SSH-161 found it: the session sent one batch per SSH packet (a
 gathering what the server has already sent, up to a batch, took 100 MB to 23.3–24.6 MB/s,
 with the longest frame gaps 12.3 / 18.2 / 6.5 ms (PERF-6 met) and a key during a flood at
 8.54 ms at the 95th percentile (`apps/desktop/measurements/windows-batched.md`).
+
+**A key typed during another session's flood (SSH-112, 2026-12-03).** Measured with the spike
+(new scenarios `latency-during-flood-typing-ceiling` and
+`latency-during-channel-only-flood-typing-ceiling`, `spikes/terminal/results/*typing-ceiling*`):
+for 250 ms after each key typed into another session, the flooding session sends at most one
+batch per frame, of at most 128 KiB. The 95th percentile of the key, against the same scenario
+without the ceiling:
+
+| | Windows, WebView2, from the page | Linux runner 1, real keys | Linux runner 2, real keys |
+|---|---|---|---|
+| Nothing else running | 4.6 ms | 1.3 ms | 1.5 ms |
+| Another session flooding, drawn | 13.1 → 5.6 ms | 15.2 → 14.1 ms | 10.0 → 8.9 ms |
+| Another session flooding, over the channel only | 13.0 → 4.4 ms | 12.0 → 1.9 ms | 3.8 → 1.7 ms |
+| The flood while a key is typed every 40 ms | 27 → 4.5 MB/s | 11.5 → 7.3 MB/s | 18.7 → 7.4 MB/s |
+
+On Windows the four previous runs agree (13.3 to 16.0 ms without the ceiling, 5.3 to 7.7 ms
+with it). One message per frame is what matters: 16, 64 and 128 KiB per frame gave the same
+latency on Windows, and 256 KiB per frame (pacing alone) 5.5 to 7.1 ms. The Linux runners have
+no GPU: there a drawn flood costs the page's thread its drawing in software, which no ceiling
+changes (32 and 64 KiB: 9.8 and 10.9 ms), while the flood over the channel alone, the shared
+way this ceiling relieves, drops to the idle figure. Windows was measured from the page
+(`--no-os-keys`): the machine was in use, and injected keys go to whatever window is in front.
+
+The app does this since SSH-112 (`spelaionssh-core`'s `pacing`): it is ADR-005's "at most one
+batch per frame", applied while it matters, where before the app sent a batch as soon as
+backpressure allowed. The cost is the flooding session's speed while the person types
+elsewhere; it reads less from the network meanwhile, so nothing is lost. Not measured: the app
+itself with real keys (`apps/desktop/scripts/measure.mjs`), and a real Linux machine with a
+GPU, which is where the drawn case would show whether the ceiling helps there. PERF-6 stays as
+it is until that run.

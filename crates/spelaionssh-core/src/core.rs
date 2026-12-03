@@ -152,6 +152,8 @@ pub(crate) struct Shared {
     forwards: crate::forwards::Forwards,
     next_session: AtomicU64,
     next_view: AtomicU64,
+    /// The last key the person typed, which sets the other sessions' pace (SSH-112).
+    typing: Arc<crate::pacing::Typing>,
     /// How long a connection an agent used stays open once idle, in milliseconds (ADR-011).
     agent_idle_ms: AtomicU64,
     directory: Mutex<Directory>,
@@ -215,6 +217,7 @@ impl Core {
                 forwards: crate::forwards::Forwards::new(),
                 next_session: AtomicU64::new(1),
                 next_view: AtomicU64::new(1),
+                typing: Arc::new(crate::pacing::Typing::new()),
                 agent_idle_ms: AtomicU64::new(AGENT_IDLE_DEFAULT.as_millis() as u64),
                 directory: Mutex::new(Directory::default()),
             }),
@@ -437,6 +440,7 @@ impl Core {
             recent_output_bytes: RECENT_OUTPUT_DEFAULT_BYTES,
             commands: receiver,
             core: Arc::downgrade(&self.shared),
+            typing: self.shared.typing.clone(),
         }));
         session
     }

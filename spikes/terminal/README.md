@@ -83,6 +83,7 @@ runner **cannot** show:
 | `flood-webgl-plain-one-batch-per-frame` | ADR-005's batching taken literally: never two batches in one frame. |
 | `latency-idle` | From a real key press (injected into the system's input queue) to its byte in the Rust command that would hand it to the network; and the same path measured from the page. |
 | `latency-during-flood`, `-whole-batches`, `-channel-only-flood` | The same while another session of the window floods. |
+| `latency-during-flood-typing-ceiling`, `latency-during-channel-only-flood-typing-ceiling`, `-typing-ceiling-64k`, `-32k` | The same, with the flooding session held to one batch of at most 128 KiB (64, 32) per frame for 250 ms after each key typed into another session (SSH-112; `SPIKE_TYPING_CEILING` and `SPIKE_TYPING_WINDOW_MS` set it by hand). What the app does since. |
 | `sessions-scrollback-N` | Memory of the window with no terminal, with one session and with 20, each with a full scrollback of N lines at 120x40. 19 of the 20 are hidden, as tabs. |
 | `webgl-max` | How many terminals keep a WebGL context when 20 draw at once. |
 | `flood-ssh`, `latency-ssh` (with `--ssh`) | The flood from `cat` of a 100 MB file in a real SSH shell (russh, a PTY) against the container in `ssh-server/`, and typing into that shell, where the echo is the server's. Needs Docker; the script builds the image, publishes it on 127.0.0.1 only and removes the container when done. |
@@ -110,4 +111,6 @@ npm run build && cargo run --release --manifest-path src-tauri/Cargo.toml
 ## Results
 
 `results/` holds the runs behind the figures in ADR-005: one `.json` and one `.md` per
-system.
+system. `windows-typing-ceiling.*` and `linux-runner-typing-ceiling-1.*`, `-2.*` are SSH-112's
+(the typing ceiling): Windows measured from the page only (no key injected, the machine being
+in use), the Linux ones on GitHub's Ubuntu runners under Xvfb, with no GPU.

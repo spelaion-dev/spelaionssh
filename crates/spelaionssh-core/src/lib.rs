@@ -33,6 +33,7 @@ pub mod forwards;
 pub mod keys;
 pub mod onboarding;
 mod output;
+mod pacing;
 pub mod prompt;
 pub mod route;
 mod routes;

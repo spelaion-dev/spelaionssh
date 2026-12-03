@@ -90,6 +90,14 @@ these: their `serde` names are the wire format.
 - A batch is at most `BATCH_MAX_BYTES` and leaves when it is full or when the view's frame
   ends, whichever comes first (ADR-005's evidence: taken literally, "one per frame" was not
   what was measured).
+- `pacing` (SSH-112): for `TYPING_WINDOW` (250 ms) after the person types into a session from
+  a view, every other session sends at most one batch per `FRAME` (16 ms), of at most
+  `TYPING_BATCH_MAX_BYTES` (128 KiB): a window's sessions share one way to the page, and a
+  flood's batches back to back are what that key waited behind (13 ms at p95 on Windows, 5.6
+  with the pace; ADR-005's evidence). The session typed into is never held back, and an
+  agent's input or the command bar's does not count. The shared `Typing` is one per core, not
+  per window: typing in one window also slows a flood in another, briefly. Tested against a
+  real server in `tests/sessions.rs` (`while_one_session_is_typed_into_another_...`).
 
 ## Views and moves: what phase 0 found (ADR-004's evidence)
 - **Moving a view does not touch the connection**: across 19 attaches and 18 detaches and

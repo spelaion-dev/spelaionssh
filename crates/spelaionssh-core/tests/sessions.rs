@@ -2238,3 +2238,147 @@ async fn written(file: &Path, needle: &str) -> String {
         )
     })
 }
+
+/// What a flooding session's view got and when: its batches' sizes and arrival times. It
+/// acknowledges each at once, so only the pace of the session holds it back.
+struct Timed {
+    core: Core,
+    view: std::sync::OnceLock<ViewId>,
+    seen: mpsc::UnboundedSender<(std::time::Instant, usize)>,
+}
+
+impl ViewSink for Timed {
+    fn output(&self, batch: OutputBatch) -> Result<(), ViewGone> {
+        let at = std::time::Instant::now();
+        if let Some(view) = self.view.get() {
+            self.core.acknowledge(*view, batch.end());
+        }
+        self.seen
+            .send((at, batch.bytes.len()))
+            .map_err(|_| ViewGone)
+    }
+
+    fn state(&self, _: &SessionState) -> Result<(), ViewGone> {
+        Ok(())
+    }
+
+    fn screen(&self, _: Vec<u8>) -> Result<(), ViewGone> {
+        Ok(())
+    }
+}
+
+/// SSH-112: while the person types into one session, another that floods sends at most one
+/// batch of 128 KiB per frame, so the key does not wait behind its batches; the session typed
+/// into is not held back; and once typing stops, the flood goes back to full speed.
+#[tokio::test(flavor = "multi_thread")]
+async fn while_one_session_is_typed_into_another_floods_at_a_gentler_pace() {
+    let Some(servers) = servers() else { return };
+    let fixture = fixture(&servers);
+    let core = &fixture.core;
+    let flooding = core
+        .open(&key("target"), SIZE, Arc::new(NonInteractive))
+        .await
+        .expect("the target resolves");
+    let typed = core
+        .open(&key("target"), SIZE, Arc::new(NonInteractive))
+        .await
+        .expect("the target resolves");
+    let mut waiting = View::attach(core, flooding, true);
+    waiting.until_connected().await;
+    let mut typing = View::attach(core, typed, true);
+    typing.until_connected().await;
+
+    let (sender, mut batches) = mpsc::unbounded_channel();
+    let sink = Arc::new(Timed {
+        core: core.clone(),
+        view: std::sync::OnceLock::new(),
+        seen: sender,
+    });
+    let timed = core
+        .attach(flooding, sink.clone())
+        .expect("the session exists");
+    let _ = sink.view.set(timed);
+    core.detach(waiting.id);
+    command_bar(
+        core,
+        flooding,
+        "head -c 400000000 /dev/zero | tr '\0' x; echo",
+    );
+    let started = tokio::time::timeout(LIMIT, async {
+        let mut total = 0;
+        while total < 4 * BATCH_MAX_BYTES {
+            total += batches.recv().await.expect("the view is there").1;
+        }
+    })
+    .await;
+    assert!(started.is_ok(), "the flood did not start");
+
+    // A key every 40 ms into the other session, for two seconds.
+    let typing_started = std::time::Instant::now();
+    let mut paced = Vec::new();
+    while typing_started.elapsed() < Duration::from_secs(2) {
+        core.write(typed, b"x".to_vec(), InputOrigin::View(typing.id));
+        let next = tokio::time::Instant::now() + Duration::from_millis(40);
+        while let Ok(Some(batch)) = tokio::time::timeout_at(next, batches.recv()).await {
+            // A batch already on its way when the first key came is not the new pace's.
+            if typing_started.elapsed() > Duration::from_millis(100) {
+                paced.push(batch);
+            }
+        }
+        typing.drain();
+    }
+    assert!(paced.len() >= 20, "{} batches while typing", paced.len());
+    let largest = paced.iter().map(|(_, len)| *len).max().unwrap_or(0);
+    assert!(
+        largest <= 128 * 1024,
+        "a batch of {largest} bytes while another session was typed into"
+    );
+    // A frame apart, as the core sends them; where the test sees them arrive, a loaded machine
+    // can deliver one late and the next on time, so the median is held to the frame and the
+    // shortest only to what back-to-back batches (about 1 ms apart without the pace) are not.
+    let mut gaps: Vec<Duration> = paced
+        .windows(2)
+        .map(|pair| pair[1].0.duration_since(pair[0].0))
+        .collect();
+    gaps.sort();
+    let median = gaps[gaps.len() / 2];
+    assert!(
+        median >= Duration::from_millis(14),
+        "batches {median:?} apart in the median while another session was typed into"
+    );
+    assert!(
+        gaps[0] >= Duration::from_millis(4),
+        "two batches {:?} apart while another session was typed into",
+        gaps[0]
+    );
+    // The session typed into echoed every key meanwhile.
+    typing
+        .until("the keys' echo", |view| {
+            view.text().matches('x').count() >= 40
+        })
+        .await;
+
+    // Typing stopped: past the window, batches come back to back again.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    while batches.try_recv().is_ok() {}
+    let mut free = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(1), async {
+        while let Some(batch) = batches.recv().await {
+            free.push(batch);
+        }
+    })
+    .await;
+    let fastest = free
+        .windows(2)
+        .map(|pair| pair[1].0.duration_since(pair[0].0))
+        .min()
+        .unwrap_or(Duration::MAX);
+    let biggest = free.iter().map(|(_, len)| *len).max().unwrap_or(0);
+    assert!(
+        fastest < Duration::from_millis(14) || biggest > 128 * 1024,
+        "the flood stayed slow once typing stopped: {} batches, {fastest:?} apart at the least, {biggest} bytes at the most",
+        free.len()
+    );
+    core.close(flooding);
+    core.close(typed);
+}
