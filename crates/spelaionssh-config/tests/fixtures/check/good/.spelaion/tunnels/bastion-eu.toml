@@ -1,0 +1,5 @@
+schema_version = 1
+[[hops]]
+host = "bastion.eu.internal"
+user = "${user.name}"
+password = { secret = "keychain" }

@@ -1,0 +1,4 @@
+schema_version = 1
+host = "web.internal"
+user = "deploy"
+password = { secret = "cmd:echo hunter2-in-a-command" }

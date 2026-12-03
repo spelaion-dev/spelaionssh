@@ -904,17 +904,17 @@ fn from(inherited: &InheritedServer, field: &Field) -> String {
 }
 
 /// The reasons a server is not valid, each naming the folder file its value came from when it
-/// is not the server's own.
+/// is not the server's own, with the field it is about (`check` points at its line).
 struct Problems<'a> {
     inherited: &'a InheritedServer,
-    list: Vec<String>,
+    list: Vec<(Option<Field>, String)>,
 }
 
 impl Problems<'_> {
     fn push(&mut self, field: Field, message: impl Into<String>) {
         let message = message.into();
         let from = from(self.inherited, &field);
-        self.list.push(format!("{message}{from}"));
+        self.list.push((Some(field), format!("{message}{from}")));
     }
 }
 
@@ -922,7 +922,7 @@ impl Problems<'_> {
 /// `password`: a secret reference is read as written (as SpelaionDB does), so a variable can
 /// never choose what it names, nor a program to run. Not `description` nor `tags` either:
 /// they are for people, and shown as written.
-fn texts_mut(server: &mut ServerFile) -> Vec<(Field, &mut String)> {
+pub(crate) fn texts_mut(server: &mut ServerFile) -> Vec<(Field, &mut String)> {
     let ServerFile {
         name,
         host,
@@ -1064,9 +1064,9 @@ fn replace_variables(
     (server, incomplete)
 }
 
-/// A personal server with its folders' defaults applied and its variables replaced, or every
-/// reason it is not valid. `types` is the personal layer of environment types; no team
-/// folder is trusted yet, so no team layer counts (SSH-39 adds the trusted ones).
+/// A server with its folders' defaults applied and its variables replaced, or every reason it
+/// is not valid. `types` is the personal layer of environment types, `team_types` the layers
+/// of the trusted folders the server sees.
 fn resolve_server(
     key: &ConnectionKey,
     inherited: &InheritedServer,
@@ -1075,6 +1075,20 @@ fn resolve_server(
     route: Option<Result<(ResolvedRoute, NetworkOptions), Vec<String>>>,
     network_defaults: NetworkOptions,
 ) -> Result<ResolvedConnection, Vec<String>> {
+    check_server(key, inherited, team_types, types, route, network_defaults)
+        .map_err(|problems| problems.into_iter().map(|(_, message)| message).collect())
+}
+
+/// [`resolve_server`], with each reason's field when it is about one: `check` points at the
+/// line that says it.
+pub(crate) fn check_server(
+    key: &ConnectionKey,
+    inherited: &InheritedServer,
+    team_types: &[&TypesLayer],
+    types: &TypesLayer,
+    route: Option<Result<(ResolvedRoute, NetworkOptions), Vec<String>>>,
+    network_defaults: NetworkOptions,
+) -> Result<ResolvedConnection, Vec<(Option<Field>, String)>> {
     let server = inherited.server();
     let mut problems = Problems {
         inherited,
@@ -1181,10 +1195,11 @@ fn resolve_server(
                 }
             }
             if server.session.is_some() {
-                problems.list.push(
+                problems.list.push((
+                    None,
                     "`[session]` is not for a Telnet server: the device asks, and the person answers"
                         .into(),
-                );
+                ));
             }
             ResolvedEndpoint::Telnet {
                 host: host.to_owned(),
@@ -1499,7 +1514,7 @@ mod tests {
             match expected {
                 Some(expected) => {
                     assert_eq!(problems.list.len(), 1, "{:?}", problems.list);
-                    assert!(problems.list[0].contains(expected), "{:?}", problems.list);
+                    assert!(problems.list[0].1.contains(expected), "{:?}", problems.list);
                 }
                 None => assert!(problems.list.is_empty(), "{:?}", problems.list),
             }

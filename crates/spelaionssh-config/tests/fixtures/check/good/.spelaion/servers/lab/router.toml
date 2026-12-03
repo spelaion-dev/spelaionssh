@@ -1,0 +1,3 @@
+schema_version = 1
+protocol = "telnet"
+host = "10.0.0.1"

@@ -1,0 +1,4 @@
+schema_version = 1
+host = "b.internal"
+user = "deploy"
+tunnel = "aws/ssm"

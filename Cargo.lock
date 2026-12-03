@@ -4379,11 +4379,16 @@ dependencies = [
 [[package]]
 name = "spelaionssh-cli"
 version = "0.1.0"
+dependencies = [
+ "spelaionssh-config",
+ "tempfile",
+]
 
 [[package]]
 name = "spelaionssh-config"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "indexmap 2.14.2",
  "schemars 1.2.3",
  "serde",

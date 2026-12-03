@@ -4,14 +4,27 @@
 repository's CI and `mcp`, the server agents talk to (ADR-011, ADR-014).
 
 ## State
-Empty. `check` arrives with SSH-87; the audit and agent access in the core with SSH-60; the
+`spelaionssh check` is there (SSH-87): `check_team_folder` in `spelaionssh-config`
+(`check.rs`), printed by `apps/cli` with hand-written argument parsing (one command so far, no
+dependency for it). The audit and agent access in the core with SSH-60; the
 server and its first tools with SSH-61, its non-interactive policy with SSH-62, the file
 tools with SSH-63, the threat model with SSH-65.
 
 ## `spelaionssh check`
 - It uses `spelaionssh-config` alone and reads only the repository: never the personal
   folder, a secret or the keychain. It needs no trust, so it runs in any CI.
-- Errors exit with 1; warnings only with `--strict`. One fixture per error and per warning.
+- Errors exit with 1; warnings only with `--strict`; 2 when nothing could be checked (no
+  `.spelaion/`, a wrong argument). One fixture per error and per warning, in
+  `crates/spelaionssh-config/tests/fixtures/check/`; the private keys are written at run time,
+  so that no file of the repository looks like a leaked key.
+- Each finding is `<file>:<line>:<column>: error|warning: <message>`, the file relative to the
+  repository, at the line of the file the value came from (a folder file's default is named
+  there, once).
+- A team server's `tunnel` must name a profile of its own folder: `check` cannot see a
+  person's personal profiles, so one it does not find is an error (ADR-014's "a route that
+  names something missing").
+- No message repeats a value that may be a secret (`FileProblem` and `secret_reference`
+  already hold to it); the tests look for the fixtures' passwords in the output.
 
 ## `spelaionssh mcp`
 - Over standard input and output, with the `rmcp` crate. No daemon, no network listener, and

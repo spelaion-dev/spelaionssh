@@ -1,0 +1,2 @@
+[servers."web"]
+run_commands = true

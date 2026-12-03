@@ -21,6 +21,9 @@
 //! folders' trust arrive with their own items: until then `resolve` refuses what needs them,
 //! saying what.
 //!
+//! [`check_team_folder`] is `spelaionssh check`: a team folder validated for its repository's
+//! CI, reading nothing outside the repository.
+//!
 //! # Rules this crate guarantees
 //!
 //! - It never holds a secret's value: a password is a [`SecretRef`], read by the core when
@@ -37,6 +40,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 mod atomic;
+mod check;
 mod config;
 mod folder;
 mod inherit;
@@ -53,6 +57,7 @@ mod trust;
 mod types;
 mod vars;
 
+pub use check::{CheckError, CheckReport, Finding, Severity, check_team_folder};
 pub use config::{
     Config, ConnectionSummary, FolderListing, FolderSummary, Listing, ServerOverview,
 };
