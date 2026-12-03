@@ -334,6 +334,9 @@ pub struct ConnectionFields {
     pub files_name_encoding: Option<String>,
     /// `[session] log`: the session's output written to a file, where the settings say.
     pub session_log: Option<bool>,
+    /// The legacy key exchanges and ciphers, offered after the modern ones (ADR-019). It
+    /// weakens the connection.
+    pub legacy_algorithms: Option<bool>,
 }
 
 impl ConnectionFields {
@@ -388,6 +391,7 @@ impl ConnectionFields {
             files_port: files.port,
             files_name_encoding: files.name_encoding,
             session_log: session.log,
+            legacy_algorithms: server.legacy_algorithms,
         }
     }
 
@@ -456,6 +460,7 @@ impl ConnectionFields {
             name_encoding: said(self.files_name_encoding),
         };
         server.files = (files != FilesSection::default()).then_some(files);
+        server.legacy_algorithms = self.legacy_algorithms;
         if server.protocol == Some(Protocol::Telnet) {
             server.user = None;
             server.auth = None;

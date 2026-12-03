@@ -360,8 +360,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
 
   /** Opens a quick connection (CONN-5) in a new tab: `null`, or why what was typed is not one
    *  (said under the field, where it was typed). */
-  const openQuick = async (text: string): Promise<string | null> => {
-    const result = await commands.openQuickSession(text, OPENING_SIZE);
+  const openQuick = async (text: string, legacy: boolean): Promise<string | null> => {
+    const result = await commands.openQuickSession(text, legacy, OPENING_SIZE);
     if (result.status === "error") return errorText(t, "open", result.error);
     const id = newTabId();
     setTabs((current) => openedQuick(current, result.data.target, result.data.session, id));
@@ -395,7 +395,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     if (!tab) return;
     if (tab.quick) {
       // A quick connection is opened again from what was typed.
-      void openQuick(tab.quick.text);
+      void openQuick(tab.quick.text, tab.quick.legacyAlgorithms);
       return;
     }
     const copy = newTabId();
@@ -415,7 +415,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     setTabs((now) => splitTab(now, focused, direction, pane));
     if (of.quick) {
       // A quick connection's pane is opened again from what was typed: no file holds it.
-      void commands.openQuickSession(of.quick.text, OPENING_SIZE).then((result) => {
+      void commands.openQuickSession(of.quick.text, of.quick.legacyAlgorithms, OPENING_SIZE).then((result) => {
         setTabs((now) =>
           withSession(
             now,

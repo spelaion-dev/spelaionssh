@@ -712,7 +712,8 @@
     "label": "Conexión rápida",
     "placeholder": "usuario@host:puerto, ssh:// o telnet://",
     "notSaved": "{{target}} es una conexión rápida: no está guardada.",
-    "save": "Guardar la conexión…"
+    "save": "Guardar la conexión…",
+    "legacy": "Algoritmos heredados, solo para esta sesión"
   },
   "knownHosts": {
     "open": "Abrir los hosts conocidos…",
@@ -904,5 +905,10 @@
     "empty": "Todavía nada.",
     "saved": "Guardado en {{path}}",
     "menu": "Registro de la conexión"
+  },
+  "legacy": {
+    "warning": "Los algoritmos heredados debilitan la conexión: alguien en su camino que pueda romperlos podría leerla o alterarla. Actívalos solo para equipos antiguos que no hablan nada más nuevo.",
+    "label": "Algoritmos heredados",
+    "help": "Ofrece también intercambios de claves y cifrados antiguos (SHA-1, CBC, 3DES), después de los modernos, solo a este servidor; nunca a los saltos de su perfil."
   }
 }

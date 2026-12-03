@@ -712,7 +712,8 @@
     "label": "Quick connect",
     "placeholder": "user@host:port, ssh:// or telnet://",
     "notSaved": "{{target}} is a quick connection: it is not saved.",
-    "save": "Save connection…"
+    "save": "Save connection…",
+    "legacy": "Legacy algorithms, for this session only"
   },
   "knownHosts": {
     "open": "Open known hosts…",
@@ -904,5 +905,10 @@
     "empty": "Nothing yet.",
     "saved": "Saved to {{path}}",
     "menu": "Connection log"
+  },
+  "legacy": {
+    "warning": "Legacy algorithms weaken the connection: someone on its path who can break them could read or change it. Turn them on only for old equipment that speaks nothing newer.",
+    "label": "Legacy algorithms",
+    "help": "Also offers old key exchanges and ciphers (SHA-1, CBC, 3DES), after the modern ones, for this server alone; never its profile's hops."
   }
 }
