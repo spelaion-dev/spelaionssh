@@ -40,7 +40,9 @@ Several agents build these crates at the same time; this is what lets their work
   know each other, so each has its own `AuthMethod` and `ProxyKind`, and the core's `route`
   module is the one place where one becomes the other, with exhaustive matches.
 - An adapter gets the transport's prompt types through the core's re-exports
-  (`spelaionssh_core::Interaction` and the rest), never by depending on the transport.
+  (`spelaionssh_core::Interaction` and the rest), never by depending on the transport. The key
+  files' functions come the same way (`spelaionssh_core::{generate_key, change_passphrase,
+  save_as_openssh, public_line, KeyFileError}`, SSH-164).
 - Tests that need a real server read its address through `spelaionssh-testing`, which skips
   them loudly when the variable is not set (`testing/docker/README.md`).
 - `spelaionssh check` uses only `spelaionssh-config`, which cannot read a secret: that is why

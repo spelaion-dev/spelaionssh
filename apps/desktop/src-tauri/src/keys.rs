@@ -7,14 +7,17 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use spelaionssh_config::expand_home;
 use spelaionssh_core::keys::{KeyEntry, canonical};
 use spelaionssh_core::{
-    AgentError, AgentKey, AgentKind, AgentState, KeyFile, add_key_file, agent_state,
+    AgentError, AgentKey, AgentKind, AgentState, KeyFile, Secret, add_key_file, agent_state,
+    change_passphrase, generate_key, public_line, save_as_openssh,
 };
 use spelaionssh_desktop_macros::command;
 use tauri::{State, WebviewWindow};
 
 use crate::error::{CmdResult, CommandError};
+use crate::prompts::SecretText;
 use crate::sessions::Sessions;
 
 /// An agent the app looks for.
@@ -275,6 +278,170 @@ pub async fn load_key_into_agent(
             detail: error.to_string(),
         }),
     }
+}
+
+/// A key file could not be made or changed: the transport's reason, which never holds a
+/// passphrase or a key.
+fn key_file_failed(error: spelaionssh_core::KeyFileError) -> CommandError {
+    CommandError::NotSaved {
+        detail: error.to_string(),
+    }
+}
+
+/// A passphrase the page sent, or none: an empty one is none.
+fn passphrase(text: Option<SecretText>) -> Option<Secret> {
+    text.map(SecretText::into_secret)
+        .filter(|secret| !secret.expose().is_empty())
+}
+
+/// Where "Generate a key…" proposes to write: the first of `~/.ssh/id_ed25519`,
+/// `~/.ssh/id_ed25519_2`… that does not exist, as the person reads it.
+#[command]
+pub async fn suggested_key_path() -> CmdResult<String> {
+    let taken = |shown: &str| {
+        let path = expand_home(shown);
+        let mut public = path.clone().into_os_string();
+        public.push(".pub");
+        path.exists() || PathBuf::from(public).exists()
+    };
+    let first = "~/.ssh/id_ed25519".to_owned();
+    if !taken(&first) {
+        return Ok(first);
+    }
+    Ok((2..1000)
+        .map(|n| format!("~/.ssh/id_ed25519_{n}"))
+        .find(|shown| !taken(shown))
+        .unwrap_or(first))
+}
+
+/// A key made and written: its private file's path as written, and its public line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MadeKeyItem {
+    pub path: String,
+    pub public_line: String,
+}
+
+/// "Generate a key…" (AUTH-9): a new Ed25519 key at `path` (`~/` is the home folder), with
+/// `passphrase` or none, and its `.pub` beside it. Nothing existing is written over. The key is
+/// added to the page's list.
+#[command]
+pub async fn generate_key_file(
+    path: String,
+    passphrase: Option<SecretText>,
+    comment: String,
+) -> CmdResult<MadeKeyItem> {
+    let file = expand_home(path.trim());
+    let passphrase = self::passphrase(passphrase);
+    let comment: String = comment.chars().filter(|c| !c.is_control()).collect();
+    if let Some(folder) = file
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+    {
+        make_private_folder(folder)?;
+    }
+    let line = generate_key(&file, passphrase.as_ref(), comment.trim()).map_err(key_file_failed)?;
+    remember_on_page(&file)?;
+    Ok(MadeKeyItem {
+        path: file.display().to_string(),
+        public_line: line,
+    })
+}
+
+/// Makes the folder a key goes in when it is missing: on Unix readable by its owner alone, as
+/// `ssh` wants `~/.ssh`.
+fn make_private_folder(folder: &Path) -> CmdResult<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+        .create(folder)
+        .map_err(|error| CommandError::NotSaved {
+            detail: format!("{}: {error}", folder.display()),
+        })
+}
+
+/// Lists a key file on the page, unless it is listed already.
+fn remember_on_page(file: &Path) -> CmdResult<()> {
+    let personal = spelaionssh_config::personal_folder().ok_or(CommandError::NoPersonalFolder)?;
+    spelaionssh_config::add_key_file(&personal, &file.display().to_string())
+        .map(|_| ())
+        .map_err(|error| CommandError::NotSaved {
+            detail: error.to_string(),
+        })
+}
+
+/// "Copy public key": the key's public line (`ssh-ed25519 AAAA… comment`), read from its file
+/// or its `.pub`. A key whose public half needs its passphrase is refused, saying so.
+#[command]
+pub async fn key_public_line(path: String) -> CmdResult<String> {
+    public_line(Path::new(&path)).map_err(key_file_failed)
+}
+
+/// "Change passphrase…": rewrites the key with `next` (or none), once `current` opens it. The file
+/// is replaced only once what was written reads back with the new one.
+#[command]
+pub async fn change_key_passphrase(
+    path: String,
+    current: Option<SecretText>,
+    next: Option<SecretText>,
+) -> CmdResult<()> {
+    change_passphrase(
+        Path::new(&path),
+        passphrase(current).as_ref(),
+        passphrase(next).as_ref(),
+    )
+    .map_err(key_file_failed)
+}
+
+/// "Save as OpenSSH…": writes a PuTTY `.ppk` key as an OpenSSH file at `to` (`~/` is the home
+/// folder), with the same passphrase; nothing existing is written over. The new file is added to
+/// the page's list.
+#[command]
+pub async fn save_key_as_openssh(
+    from: String,
+    passphrase: Option<SecretText>,
+    to: String,
+) -> CmdResult<MadeKeyItem> {
+    let file = expand_home(to.trim());
+    let line = save_as_openssh(
+        Path::new(&from),
+        self::passphrase(passphrase).as_ref(),
+        &file,
+    )
+    .map_err(key_file_failed)?;
+    remember_on_page(&file)?;
+    Ok(MadeKeyItem {
+        path: file.display().to_string(),
+        public_line: line,
+    })
+}
+
+/// "Install on a server…": adds the key's public line to the login account's
+/// `authorized_keys` on `server`, once (`Core::install_public_key`). The page asked the person
+/// first, naming the server and the account, twice on a guarded environment; this is a command
+/// of the window only, never offered to an agent. Returns whether a line was added.
+#[command]
+pub async fn install_key_on_server(
+    path: String,
+    server: crate::connections::ConnectionKeyItem,
+    window: WebviewWindow,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<bool> {
+    let sessions = state.as_ref().ok_or(CommandError::NoPersonalFolder)?;
+    let line = public_line(Path::new(&path)).map_err(key_file_failed)?;
+    let core = sessions.reloaded_core()?;
+    let key: spelaionssh_core::ConnectionKey = server.into();
+    let interaction = crate::prompts::interaction(&sessions.prompts, &window, key.id.to_string());
+    core.install_public_key(&key, &line, interaction)
+        .await
+        .map_err(|error| CommandError::NotSaved {
+            detail: error.to_string(),
+        })
 }
 
 #[cfg(test)]

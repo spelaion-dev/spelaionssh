@@ -64,7 +64,9 @@ mod trust;
 mod types;
 mod vars;
 
-pub use added_keys::{AddedKeysError, KEYS_FILE, add_key_file, added_keys, remove_key_file};
+pub use added_keys::{
+    AddedKeysError, KEYS_FILE, add_key_file, added_keys, expand_home, remove_key_file,
+};
 pub use agents::AGENTS_FILE;
 pub use check::{CheckError, CheckReport, Finding, Severity, check_team_folder};
 pub use config::{

@@ -81,6 +81,11 @@ pub fn added_keys(personal: &Path) -> Result<Vec<PathBuf>, FileProblem> {
 }
 
 fn expand(path: &str) -> PathBuf {
+    expand_home(path)
+}
+
+/// `path` with a leading `~/` (or `~\`) as the person's home folder; any other path as it is.
+pub fn expand_home(path: &str) -> PathBuf {
     match path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
         Some(rest) => {
             crate::folder::home_dir().map_or_else(|| PathBuf::from(path), |home| home.join(rest))

@@ -3,7 +3,8 @@ import { useTranslation } from "react-i18next";
 import type { AgentKindItem, CommandError, KeyItem, KeysPage as Page } from "../bindings";
 import { commands } from "../bindings";
 import { errorDetail } from "../connections";
-import { agentName, agentStatus, keyFileText, keyUseText, loadableInto, noAgentHelp, type Text } from "../keysPage";
+import { agentName, agentStatus, keyActions, keyFileText, keyUseText, loadableInto, noAgentHelp, type Text } from "../keysPage";
+import { ChangePassphrase, GenerateKey, InstallKey, SaveAsOpenSsh } from "./KeyActions";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
 
@@ -19,6 +20,24 @@ export function KeysPage() {
   const [failure, setFailure] = useState<string | null>(null);
   const [loading, setLoading] = useState<{ key: KeyItem; agent: AgentKindItem } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** The key action open in a dialog (SSH-164). */
+  const [acting, setActing] = useState<
+    | { readonly kind: "generate" }
+    | { readonly kind: "change" | "saveAs" | "install"; readonly key: KeyItem }
+    | null
+  >(null);
+  const copy = async (key: KeyItem) => {
+    const result = await commands.keyPublicLine(key.path);
+    if (result.status === "ok") {
+      await navigator.clipboard.writeText(result.data);
+      setNotice(t("keys.copied", { file: key.path }));
+    } else setNotice(t("keys.notChanged", { detail: commandDetail(result.error) }));
+  };
+  const acted = (text: string) => {
+    setActing(null);
+    setNotice(text);
+    void refresh();
+  };
   const addId = useId();
 
   const refresh = useCallback(async () => {
@@ -86,7 +105,12 @@ export function KeysPage() {
   return (
     <>
       <div className="field">
-        <span className="field-label">{t("keys.keysTitle")}</span>
+        <div className="key-heading">
+          <span className="field-label">{t("keys.keysTitle")}</span>
+          <button type="button" className="button" onClick={() => setActing({ kind: "generate" })}>
+            {t("keys.generate")}
+          </button>
+        </div>
         {page.keys.length === 0 ? (
           <p className="field-help">{t("keys.none")}</p>
         ) : (
@@ -122,6 +146,26 @@ export function KeysPage() {
                         {t("keys.lock")}
                       </button>
                     </>
+                  )}
+                  {keyActions(key).copy && (
+                    <button type="button" className="button" onClick={() => void copy(key)}>
+                      {t("keys.copyPublic")}
+                    </button>
+                  )}
+                  {keyActions(key).changePassphrase && (
+                    <button type="button" className="button" onClick={() => setActing({ kind: "change", key })}>
+                      {t("keys.changePassphrase")}
+                    </button>
+                  )}
+                  {keyActions(key).saveAsOpenSsh && (
+                    <button type="button" className="button" onClick={() => setActing({ kind: "saveAs", key })}>
+                      {t("keys.saveAsOpenSsh")}
+                    </button>
+                  )}
+                  {keyActions(key).install && (
+                    <button type="button" className="button" onClick={() => setActing({ kind: "install", key })}>
+                      {t("keys.install")}
+                    </button>
                   )}
                   {loadableInto(key, page.agents).map((agent) => (
                     <button
@@ -192,6 +236,10 @@ export function KeysPage() {
           {notice}
         </p>
       )}
+      {acting?.kind === "generate" && <GenerateKey onCancel={() => setActing(null)} onDone={acted} />}
+      {acting?.kind === "change" && <ChangePassphrase path={acting.key.path} onCancel={() => setActing(null)} onDone={acted} />}
+      {acting?.kind === "saveAs" && <SaveAsOpenSsh path={acting.key.path} onCancel={() => setActing(null)} onDone={acted} />}
+      {acting?.kind === "install" && <InstallKey path={acting.key.path} onCancel={() => setActing(null)} onDone={acted} />}
       {loading !== null && (
         <LoadKey
           path={loading.key.path}

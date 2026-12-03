@@ -5,7 +5,21 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { flatten, LOCALES } from "./check-i18n.mjs";
-import { agentName, agentStatus, keyFileText, keyUseText, loadableInto, noAgentHelp } from "../src/keysPage.ts";
+import {
+  agentName,
+  agentStatus,
+  installQuestions,
+  installTargets,
+  isPpk,
+  keyActions,
+  keyFileText,
+  keyUseText,
+  loadableInto,
+  noAgentHelp,
+  openSshPathFor,
+  passphraseProblem,
+  validVariableName,
+} from "../src/keysPage.ts";
 
 const read = { kind: "read", algorithm: "ssh-ed25519", fingerprint: "SHA256:abc" };
 const KEYS = [
@@ -57,4 +71,73 @@ test("with no agent answering the page says how to start the system's own, for t
   assert.equal(noAgentHelp(AGENTS), null);
   assert.equal(noAgentHelp([AGENTS[1]])?.key, "keys.noAgentWindows");
   assert.equal(noAgentHelp([AGENTS[2]])?.key, "keys.noAgentUnix");
+});
+
+// SSH-164: making, changing, converting and installing a key.
+const server = (id, user, environment = null, protocol = "ssh") => ({
+  key: { folder: null, id },
+  listing: { kind: "server", name: id.toUpperCase(), description: null, tags: [], protocol, host: `${id}.example`, user, environment },
+});
+const PROD = { kind: "type", id: "prod", name: "Production", tone: "red", guarded: true };
+const DEV = { kind: "type", id: "dev", name: "Development", tone: "green", guarded: false };
+
+test("the texts of making, changing, converting and installing a key exist in both languages", () => {
+  const shown = [
+    passphraseProblem("", "", false),
+    passphraseProblem("a", "b", false),
+    ...installQuestions("/k/a", server("web", "ana", PROD)),
+    ...installQuestions("/k/a", server("web", null)),
+  ];
+  const fixed = [
+    "generate", "generateTitle", "generatePath", "generateComment", "generateConfirm", "generated",
+    "passphrase", "passphraseAgain", "noPassphrase", "noPassphraseHelp",
+    "copyPublic", "copied", "publicLine",
+    "changePassphrase", "changeTitle", "currentPassphrase", "currentPassphraseHelp", "newPassphrase", "changeConfirm", "changed",
+    "saveAsOpenSsh", "saveAsTitle", "saveAsPath", "saveAsConfirm", "savedAs",
+    "install", "installTitle", "installServer", "installNoServers", "installConfirm", "installGuardedConfirm", "installed", "installedAlready",
+    "variable", "variableHelp", "variableSave", "variableSaved", "variableInvalid", "done", "notChanged",
+  ];
+  for (const locale of LOCALES) {
+    const texts = flatten(JSON.parse(readFileSync(resolve(import.meta.dirname, `../src/locales/${locale}/shell.json`), "utf8")));
+    for (const part of shown) {
+      assert.ok(texts[part.key], `${locale}: ${part.key}`);
+      for (const name of Object.keys(part.values)) assert.ok(texts[part.key].includes(`{{${name}}}`), `${locale}: ${part.key} {{${name}}}`);
+    }
+    for (const key of fixed) assert.ok(texts[`keys.${key}`], `${locale}: keys.${key}`);
+  }
+});
+
+test("installing on a guarded environment asks a second time, naming it; elsewhere once", () => {
+  const guarded = installQuestions("/k/id_ed25519", server("db", "root", PROD));
+  assert.equal(guarded.length, 2);
+  assert.deepEqual(guarded[0].values, { file: "/k/id_ed25519", server: "DB", account: "root" });
+  assert.deepEqual(guarded[1], { key: "keys.installAskGuarded", values: { server: "DB", environment: "Production" } });
+  assert.equal(installQuestions("/k/a", server("dev", "ana", DEV)).length, 1, "an environment that is not guarded asks once");
+  assert.equal(installQuestions("/k/a", server("web", null))[0].key, "keys.installAskNoUser");
+});
+
+test("only SSH servers that load are offered to install a key on, by name", () => {
+  const tree = {
+    connections: [server("zeta", "a"), server("telnet", "a", null, "telnet"), { key: { folder: null, id: "bad" }, listing: { kind: "broken", problem: "x" } }, server("alpha", "a")],
+    folders: [],
+    teams: [],
+  };
+  assert.deepEqual(installTargets(tree, "en").map((item) => item.key.id), ["alpha", "zeta"]);
+});
+
+test("each key offers what its file allows: a .ppk is saved as OpenSSH, never changed in place", () => {
+  assert.deepEqual(keyActions(KEYS[0]), { copy: true, changePassphrase: true, saveAsOpenSsh: false, install: true });
+  assert.deepEqual(keyActions({ ...KEYS[0], path: "C:\keys\work.PPK" }), { copy: true, changePassphrase: false, saveAsOpenSsh: true, install: true });
+  assert.deepEqual(keyActions(KEYS[1]), { copy: false, changePassphrase: false, saveAsOpenSsh: false, install: false });
+  assert.ok(isPpk("a.ppk ") && !isPpk("a.ppk.bak"));
+  assert.equal(openSshPathFor("C:\keys\work.ppk"), "C:\keys\work");
+  assert.equal(openSshPathFor("/k/.ppk"), "/k/.ppk_openssh");
+});
+
+test("a new passphrase is typed twice the same, unless the key is to have none", () => {
+  assert.equal(passphraseProblem("", "", true), null);
+  assert.equal(passphraseProblem("", "", false)?.key, "keys.passphraseEmpty");
+  assert.equal(passphraseProblem("s3cret", "s3cret ", false)?.key, "keys.passphraseMismatch");
+  assert.equal(passphraseProblem("s3cret", "s3cret", false), null);
+  assert.ok(validVariableName("deploy_key") && validVariableName("work.key") && !validVariableName("1key") && !validVariableName("a b") && !validVariableName(""));
 });
