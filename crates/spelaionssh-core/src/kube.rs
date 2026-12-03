@@ -1,0 +1,690 @@
+//! Kubernetes through the person's own `kubectl` (CONT-7, ADR-015, SSH-99): contexts,
+//! namespaces, workloads (deployments, stateful sets, daemon sets, jobs), their pods and
+//! containers, read from `kubectl`'s JSON.
+//!
+//! - **`kubectl` runs from a list of arguments, never a shell line.** It is found as every
+//!   program is ([`crate::tools::find_program`]): on Windows by its `.exe`, with `PATHEXT`.
+//! - **Only the personal layer names the program and the kubeconfig** (the settings'
+//!   `[kubernetes]`). The kubeconfig named is passed both as `--kubeconfig` and as
+//!   `KUBECONFIG`, so a `KUBECONFIG` of the app's own environment is never read in its place;
+//!   with none named, `kubectl` reads its own default, as in the person's terminal.
+//! - **Every call names its context** (`--context=`), and nothing ever changes the current
+//!   context or writes a kubeconfig: only `get` and `config get-contexts` run.
+//! - **Names are checked, then passed as `--flag=value` arguments.** A context, a namespace or a
+//!   label that could be read as something else is refused before anything runs.
+//! - **Listings are asked for, never polled:** each call runs `kubectl` once, within
+//!   [`LIMIT`].
+//! - A missing `kubectl`, credentials the cluster refuses, a namespace the account may not read
+//!   and a cluster that does not answer are states of their own, with `kubectl`'s own words.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::Value;
+use spelaionssh_config::KubernetesSettings;
+
+/// How long one call of `kubectl` may take before it is stopped.
+pub const LIMIT: Duration = Duration::from_secs(30);
+
+/// What `kubectl` is asked to wait for the cluster, inside [`LIMIT`].
+const REQUEST_TIMEOUT: &str = "--request-timeout=20s";
+
+/// The most of `kubectl`'s own message that is kept.
+const MESSAGE_KEPT: usize = 2048;
+
+/// Why a listing is not there, in the person's terms; `message` is `kubectl`'s own.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum KubeError {
+    #[error("kubectl is not on this machine ({why}): install it, or set its path in the settings")]
+    NotInstalled { why: String },
+    #[error("`{name}` cannot be a {what}: nothing was run")]
+    BadName { what: &'static str, name: String },
+    /// The cluster refused the credentials: expired, revoked, or none.
+    #[error("the cluster refused the credentials: {message}")]
+    Unauthorized { message: String },
+    /// The account may not read this.
+    #[error("not allowed: {message}")]
+    Forbidden { message: String },
+    #[error("the cluster does not answer: {message}")]
+    Unreachable { message: String },
+    #[error("kubectl did not answer within {} s, and was stopped", LIMIT.as_secs())]
+    TimedOut,
+    #[error("kubectl failed: {message}")]
+    Failed { message: String },
+    /// `kubectl` answered something that is not the JSON it gives.
+    #[error("kubectl's answer could not be read: {why}")]
+    Unreadable { why: String },
+}
+
+/// A namespace and whether it is in use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Namespace {
+    pub name: String,
+    pub phase: NamespacePhase,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NamespacePhase {
+    Active,
+    /// Being deleted.
+    Terminating,
+    /// A phase this version does not know.
+    Unknown,
+}
+
+/// The kinds of workload listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum WorkloadKind {
+    Deployment,
+    StatefulSet,
+    DaemonSet,
+    Job,
+}
+
+/// A workload: how many of its pods are ready of how many it wants, and the labels that
+/// select its pods. For a job, `ready` counts the pods that succeeded, and `desired` its
+/// completions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Workload {
+    pub kind: WorkloadKind,
+    pub name: String,
+    pub desired: u32,
+    pub ready: u32,
+    pub selector: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PodPhase {
+    Pending,
+    Running,
+    Succeeded,
+    Failed,
+    Unknown,
+}
+
+/// A pod and its containers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pod {
+    pub name: String,
+    pub phase: PodPhase,
+    pub containers: Vec<Container>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Container {
+    pub name: String,
+    pub image: String,
+    pub ready: bool,
+    pub restarts: u32,
+    pub state: ContainerState,
+}
+
+/// A container's state, as the cluster reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContainerState {
+    Waiting {
+        reason: String,
+    },
+    Running,
+    Terminated {
+        exit_code: i32,
+        reason: String,
+    },
+    /// Not reported yet.
+    Unknown,
+}
+
+/// The person's `kubectl`, with the kubeconfig it reads.
+#[derive(Debug, Clone)]
+pub struct Kubectl {
+    program: PathBuf,
+    kubeconfig: Option<PathBuf>,
+}
+
+impl Kubectl {
+    /// The settings' `kubectl` and kubeconfig. `NotInstalled` when the program is not on this
+    /// machine.
+    pub fn from_settings(settings: &KubernetesSettings) -> Result<Self, KubeError> {
+        Self::new(settings.program(), settings.kubeconfig_path())
+    }
+
+    /// `program` (a path, or a name on the `PATH`) reading `kubeconfig`, or its own default.
+    pub fn new(program: &str, kubeconfig: Option<PathBuf>) -> Result<Self, KubeError> {
+        if program.trim().is_empty() || program.chars().any(char::is_control) {
+            return Err(KubeError::NotInstalled {
+                why: format!("`{program}` is not a program"),
+            });
+        }
+        let program = crate::tools::find_program(program.trim())
+            .map_err(|why| KubeError::NotInstalled { why })?;
+        Ok(Self {
+            program,
+            kubeconfig,
+        })
+    }
+
+    /// The program that runs, found on this machine.
+    pub fn program(&self) -> &Path {
+        &self.program
+    }
+
+    /// The kubeconfig's contexts, by name.
+    pub async fn contexts(&self) -> Result<Vec<String>, KubeError> {
+        let out = self
+            .run(vec![
+                "config".into(),
+                "get-contexts".into(),
+                "--output=name".into(),
+            ])
+            .await?;
+        Ok(String::from_utf8_lossy(&out)
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_owned)
+            .collect())
+    }
+
+    /// The cluster's namespaces, in `context`.
+    pub async fn namespaces(&self, context: &str) -> Result<Vec<Namespace>, KubeError> {
+        let mut args = vec!["get".into(), "namespaces".into()];
+        args.push(context_arg(context)?);
+        let json = self.json(args).await?;
+        items(&json)?
+            .iter()
+            .map(|item| {
+                Ok(Namespace {
+                    name: name_of(item)?,
+                    phase: match item.pointer("/status/phase").and_then(Value::as_str) {
+                        Some("Active") => NamespacePhase::Active,
+                        Some("Terminating") => NamespacePhase::Terminating,
+                        _ => NamespacePhase::Unknown,
+                    },
+                })
+            })
+            .collect()
+    }
+
+    /// The deployments, stateful sets, daemon sets and jobs of `namespace`, in `context`.
+    pub async fn workloads(
+        &self,
+        context: &str,
+        namespace: &str,
+    ) -> Result<Vec<Workload>, KubeError> {
+        let mut args = vec![
+            "get".into(),
+            "deployments.apps,statefulsets.apps,daemonsets.apps,jobs.batch".into(),
+        ];
+        args.push(context_arg(context)?);
+        args.push(namespace_arg(namespace)?);
+        let json = self.json(args).await?;
+        let mut workloads: Vec<Workload> = items(&json)?
+            .iter()
+            .map(workload_of)
+            .collect::<Result<_, _>>()?;
+        workloads.sort_by(|a, b| (a.kind, &a.name).cmp(&(b.kind, &b.name)));
+        Ok(workloads)
+    }
+
+    /// The pods of `namespace`, in `context`; with `selector`, only those it selects.
+    pub async fn pods(
+        &self,
+        context: &str,
+        namespace: &str,
+        selector: Option<&BTreeMap<String, String>>,
+    ) -> Result<Vec<Pod>, KubeError> {
+        let mut args = vec!["get".into(), "pods".into()];
+        args.push(context_arg(context)?);
+        args.push(namespace_arg(namespace)?);
+        if let Some(selector) = selector {
+            args.push(selector_arg(selector)?);
+        }
+        let json = self.json(args).await?;
+        let mut pods: Vec<Pod> = items(&json)?.iter().map(pod_of).collect::<Result<_, _>>()?;
+        pods.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(pods)
+    }
+
+    /// The pods of `workload`: those its selector selects.
+    pub async fn pods_of(
+        &self,
+        context: &str,
+        namespace: &str,
+        workload: &Workload,
+    ) -> Result<Vec<Pod>, KubeError> {
+        if workload.selector.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.pods(context, namespace, Some(&workload.selector))
+            .await
+    }
+
+    async fn json(&self, mut args: Vec<String>) -> Result<Value, KubeError> {
+        args.push("--output=json".into());
+        args.push(REQUEST_TIMEOUT.into());
+        let out = self.run(args).await?;
+        serde_json::from_slice(&out).map_err(|error| KubeError::Unreadable {
+            why: error.to_string(),
+        })
+    }
+
+    /// Runs `kubectl` once with `args`, after the kubeconfig named: its standard output, or why
+    /// it failed.
+    async fn run(&self, args: Vec<String>) -> Result<Vec<u8>, KubeError> {
+        let mut command = tokio::process::Command::new(&self.program);
+        if let Some(kubeconfig) = &self.kubeconfig {
+            // Both, so neither the app's KUBECONFIG nor kubectl's default is read instead.
+            command.arg(format!("--kubeconfig={}", kubeconfig.display()));
+            command.env("KUBECONFIG", kubeconfig);
+        }
+        command
+            .args(&args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        command.creation_flags(0x0800_0000);
+        let output = match tokio::time::timeout(LIMIT, command.output()).await {
+            Err(_) => return Err(KubeError::TimedOut),
+            Ok(Err(error)) => {
+                return Err(KubeError::NotInstalled {
+                    why: format!("{} could not start: {error}", self.program.display()),
+                });
+            }
+            Ok(Ok(output)) => output,
+        };
+        if output.status.success() {
+            return Ok(output.stdout);
+        }
+        Err(classify(&String::from_utf8_lossy(&output.stderr)))
+    }
+}
+
+/// What `kubectl`'s message on its standard error says went wrong.
+fn classify(stderr: &str) -> KubeError {
+    let message = kept(stderr);
+    let lower = stderr.to_ascii_lowercase();
+    if lower.contains("(forbidden)") || lower.contains(" is forbidden:") {
+        KubeError::Forbidden { message }
+    } else if lower.contains("unauthorized")
+        || lower.contains("you must be logged in")
+        || lower.contains("provide credentials")
+        || lower.contains("has expired")
+    {
+        KubeError::Unauthorized { message }
+    } else if lower.contains("unable to connect to the server")
+        || lower.contains("connection refused")
+        || lower.contains("no such host")
+        || lower.contains("i/o timeout")
+        || lower.contains("deadline exceeded")
+        || lower.contains("connectex")
+    {
+        KubeError::Unreachable { message }
+    } else {
+        KubeError::Failed { message }
+    }
+}
+
+/// `kubectl`'s message, trimmed to what is worth showing.
+fn kept(stderr: &str) -> String {
+    let text = stderr.trim();
+    if text.len() <= MESSAGE_KEPT {
+        return text.to_owned();
+    }
+    let mut end = MESSAGE_KEPT;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &text[..end])
+}
+
+fn context_arg(context: &str) -> Result<String, KubeError> {
+    let fits = !context.is_empty()
+        && context.len() <= 253
+        && !context.starts_with('-')
+        && !context.chars().any(char::is_control);
+    if !fits {
+        return Err(KubeError::BadName {
+            what: "context",
+            name: context.to_owned(),
+        });
+    }
+    Ok(format!("--context={context}"))
+}
+
+fn namespace_arg(namespace: &str) -> Result<String, KubeError> {
+    if !dns_label(namespace) {
+        return Err(KubeError::BadName {
+            what: "namespace",
+            name: namespace.to_owned(),
+        });
+    }
+    Ok(format!("--namespace={namespace}"))
+}
+
+fn selector_arg(selector: &BTreeMap<String, String>) -> Result<String, KubeError> {
+    let mut parts = Vec::new();
+    for (key, value) in selector {
+        if !label_key(key) {
+            return Err(KubeError::BadName {
+                what: "label",
+                name: key.clone(),
+            });
+        }
+        if !(value.is_empty() || label_name(value)) {
+            return Err(KubeError::BadName {
+                what: "label value",
+                name: value.clone(),
+            });
+        }
+        parts.push(format!("{key}={value}"));
+    }
+    Ok(format!("--selector={}", parts.join(",")))
+}
+
+/// A DNS-1123 label: what a namespace's name is.
+fn dns_label(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 63
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+}
+
+/// A DNS-1123 subdomain: what a label key's prefix is.
+fn dns_subdomain(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 253 && name.split('.').all(dns_label)
+}
+
+/// A label's name, or a label's value when not empty.
+fn label_name(name: &str) -> bool {
+    let first_last = |c: char| c.is_ascii_alphanumeric();
+    name.len() <= 63
+        && name.chars().next().is_some_and(first_last)
+        && name.chars().last().is_some_and(first_last)
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+}
+
+/// A label's key: a name, with an optional DNS-subdomain prefix and `/`.
+fn label_key(key: &str) -> bool {
+    match key.split_once('/') {
+        Some((prefix, name)) => dns_subdomain(prefix) && label_name(name),
+        None => label_name(key),
+    }
+}
+
+fn items(json: &Value) -> Result<&Vec<Value>, KubeError> {
+    json.get("items")
+        .and_then(Value::as_array)
+        .ok_or_else(|| KubeError::Unreadable {
+            why: "it has no `items`".into(),
+        })
+}
+
+fn name_of(item: &Value) -> Result<String, KubeError> {
+    item.pointer("/metadata/name")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| KubeError::Unreadable {
+            why: "an item has no name".into(),
+        })
+}
+
+fn count(item: &Value, pointer: &str) -> u32 {
+    item.pointer(pointer)
+        .and_then(Value::as_u64)
+        .map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX))
+}
+
+fn workload_of(item: &Value) -> Result<Workload, KubeError> {
+    let name = name_of(item)?;
+    let kind = match item.get("kind").and_then(Value::as_str) {
+        Some("Deployment") => WorkloadKind::Deployment,
+        Some("StatefulSet") => WorkloadKind::StatefulSet,
+        Some("DaemonSet") => WorkloadKind::DaemonSet,
+        Some("Job") => WorkloadKind::Job,
+        other => {
+            return Err(KubeError::Unreadable {
+                why: format!("{name} is of a kind not asked for: {other:?}"),
+            });
+        }
+    };
+    let (desired, ready) = match kind {
+        WorkloadKind::Deployment | WorkloadKind::StatefulSet => (
+            item.pointer("/spec/replicas")
+                .and_then(Value::as_u64)
+                .map_or(1, |n| u32::try_from(n).unwrap_or(u32::MAX)),
+            count(item, "/status/readyReplicas"),
+        ),
+        WorkloadKind::DaemonSet => (
+            count(item, "/status/desiredNumberScheduled"),
+            count(item, "/status/numberReady"),
+        ),
+        WorkloadKind::Job => (
+            item.pointer("/spec/completions")
+                .and_then(Value::as_u64)
+                .map_or(1, |n| u32::try_from(n).unwrap_or(u32::MAX)),
+            count(item, "/status/succeeded"),
+        ),
+    };
+    let selector = item
+        .pointer("/spec/selector/matchLabels")
+        .and_then(Value::as_object)
+        .map(|labels| {
+            labels
+                .iter()
+                .filter_map(|(key, value)| value.as_str().map(|v| (key.clone(), v.to_owned())))
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(Workload {
+        kind,
+        name,
+        desired,
+        ready,
+        selector,
+    })
+}
+
+fn pod_of(item: &Value) -> Result<Pod, KubeError> {
+    let name = name_of(item)?;
+    let phase = match item.pointer("/status/phase").and_then(Value::as_str) {
+        Some("Pending") => PodPhase::Pending,
+        Some("Running") => PodPhase::Running,
+        Some("Succeeded") => PodPhase::Succeeded,
+        Some("Failed") => PodPhase::Failed,
+        _ => PodPhase::Unknown,
+    };
+    let statuses: BTreeMap<&str, &Value> = item
+        .pointer("/status/containerStatuses")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|status| Some((status.get("name")?.as_str()?, status)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let containers = item
+        .pointer("/spec/containers")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|container| {
+                    let name = container.get("name")?.as_str()?.to_owned();
+                    let image = container
+                        .get("image")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                    let status = statuses.get(name.as_str()).copied();
+                    Some(Container {
+                        image,
+                        ready: status
+                            .and_then(|s| s.get("ready"))
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
+                        restarts: status.map_or(0, |s| count(s, "/restartCount")),
+                        state: status.map_or(ContainerState::Unknown, container_state),
+                        name,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(Pod {
+        name,
+        phase,
+        containers,
+    })
+}
+
+fn container_state(status: &Value) -> ContainerState {
+    let reason = |state: &Value| {
+        state
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    if let Some(waiting) = status.pointer("/state/waiting") {
+        ContainerState::Waiting {
+            reason: reason(waiting),
+        }
+    } else if status.pointer("/state/running").is_some() {
+        ContainerState::Running
+    } else if let Some(terminated) = status.pointer("/state/terminated") {
+        ContainerState::Terminated {
+            exit_code: terminated
+                .get("exitCode")
+                .and_then(Value::as_i64)
+                .and_then(|code| i32::try_from(code).ok())
+                .unwrap_or(-1),
+            reason: reason(terminated),
+        }
+    } else {
+        ContainerState::Unknown
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_that_could_be_read_as_something_else_are_refused() {
+        for bad in [
+            "",
+            "-A",
+            "--all-namespaces",
+            "a b",
+            "Apps",
+            "a_b",
+            "a/b",
+            "a-",
+        ] {
+            assert!(namespace_arg(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(
+            namespace_arg("spelaion-apps").unwrap(),
+            "--namespace=spelaion-apps"
+        );
+        for bad in ["", "-o=yaml", "--kubeconfig=/etc/x", "a\nb"] {
+            assert!(context_arg(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(
+            context_arg("arn:aws:eks:eu-west-1:1:cluster/prod").unwrap(),
+            "--context=arn:aws:eks:eu-west-1:1:cluster/prod"
+        );
+        let good = BTreeMap::from([
+            ("app".to_owned(), "web".to_owned()),
+            ("app.kubernetes.io/name".to_owned(), "web-1.0".to_owned()),
+        ]);
+        assert_eq!(
+            selector_arg(&good).unwrap(),
+            "--selector=app=web,app.kubernetes.io/name=web-1.0"
+        );
+        for (key, value) in [
+            ("app", "web,tier=db"),
+            ("app", "a b"),
+            ("app!", "x"),
+            ("app", "-x"),
+            ("in (a)", "x"),
+        ] {
+            let selector = BTreeMap::from([(key.to_owned(), value.to_owned())]);
+            assert!(selector_arg(&selector).is_err(), "{key}={value}");
+        }
+    }
+
+    #[test]
+    fn kubectls_messages_are_states() {
+        let forbidden = "Error from server (Forbidden): deployments.apps is forbidden: User \"r\" \
+                         cannot list resource \"deployments\"";
+        assert!(matches!(classify(forbidden), KubeError::Forbidden { .. }));
+        assert!(matches!(
+            classify("error: You must be logged in to the server (Unauthorized)"),
+            KubeError::Unauthorized { .. }
+        ));
+        assert!(matches!(
+            classify(
+                "Unable to connect to the server: dial tcp 127.0.0.1:1: connectex: No connection"
+            ),
+            KubeError::Unreachable { .. }
+        ));
+        assert!(matches!(
+            classify("error: context \"x\" does not exist"),
+            KubeError::Failed { .. }
+        ));
+        let long = "x".repeat(5000);
+        let KubeError::Failed { message } = classify(&long) else {
+            panic!();
+        };
+        assert!(message.len() < 2100);
+    }
+
+    #[test]
+    fn a_pods_containers_and_their_states_are_read() {
+        let pod: Value = serde_json::json!({
+            "metadata": {"name": "web-1"},
+            "spec": {"containers": [
+                {"name": "main", "image": "alpine:3.20"},
+                {"name": "sidecar", "image": "alpine:3.20"},
+                {"name": "late", "image": "busybox"}
+            ]},
+            "status": {"phase": "Running", "containerStatuses": [
+                {"name": "main", "ready": true, "restartCount": 2, "state": {"running": {}}},
+                {"name": "sidecar", "ready": false, "restartCount": 0,
+                 "state": {"waiting": {"reason": "CrashLoopBackOff"}}}
+            ]}
+        });
+        let pod = pod_of(&pod).unwrap();
+        assert_eq!(pod.phase, PodPhase::Running);
+        assert_eq!(pod.containers[0].state, ContainerState::Running);
+        assert_eq!(pod.containers[0].restarts, 2);
+        assert!(pod.containers[0].ready);
+        assert_eq!(
+            pod.containers[1].state,
+            ContainerState::Waiting {
+                reason: "CrashLoopBackOff".into()
+            }
+        );
+        assert_eq!(pod.containers[2].state, ContainerState::Unknown);
+    }
+
+    #[test]
+    fn a_missing_kubectl_is_its_own_state() {
+        assert!(matches!(
+            Kubectl::new("spelaion-no-such-kubectl", None),
+            Err(KubeError::NotInstalled { .. })
+        ));
+        assert!(matches!(
+            Kubectl::new("", None),
+            Err(KubeError::NotInstalled { .. })
+        ));
+    }
+}

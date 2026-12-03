@@ -40,6 +40,15 @@ pub const SSH_KNOCK: &str = "SPELAION_TEST_SSH_KNOCK";
 /// and `idle` (created), and the accounts `testing/docker/dockerhost/Dockerfile` names.
 pub const SSH_DOCKER: &str = "SPELAION_TEST_SSH_DOCKER";
 /// SOCKS5, with [`PROXY_USER`] and [`PROXY_PASSWORD`].
+/// A one-node Kubernetes cluster's API (k3s, `--profile kube`), as `127.0.0.1:port`.
+pub const KUBE: &str = "SPELAION_TEST_KUBE";
+/// The `kubectl` the Kubernetes tests run; unset, the one on the `PATH`. Not a server: absent
+/// is not a skip.
+pub const KUBECTL: &str = "SPELAION_TEST_KUBECTL";
+/// The cluster administrator's static token (`testing/docker/kube/tokens.csv`), test-only.
+pub const KUBE_ADMIN_TOKEN: &str = "spelaion-admin-token";
+/// The token of an account that may read the namespace `spelaion-apps` only.
+pub const KUBE_READER_TOKEN: &str = "spelaion-reader-token";
 pub const SOCKS: &str = "SPELAION_TEST_SOCKS";
 /// HTTP `CONNECT`, with [`PROXY_USER`] and [`PROXY_PASSWORD`].
 pub const HTTP_PROXY: &str = "SPELAION_TEST_HTTP_PROXY";

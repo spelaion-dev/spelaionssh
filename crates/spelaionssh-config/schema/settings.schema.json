@@ -29,6 +29,14 @@
         "x11_display": ""
       }
     },
+    "kubernetes": {
+      "description": "The person's `kubectl` and kubeconfig (SSH-99, ADR-015): only these settings name them.",
+      "$ref": "#/$defs/KubernetesSettings",
+      "default": {
+        "kubeconfig": "",
+        "kubectl": ""
+      }
+    },
     "mouse": {
       "description": "What the mouse buttons do in a terminal (SSH-24).",
       "$ref": "#/$defs/Mouse",
@@ -232,6 +240,23 @@
         "underline",
         "bar"
       ]
+    },
+    "KubernetesSettings": {
+      "description": "`[kubernetes]`: the person's `kubectl` and the kubeconfig it reads (SSH-99, ADR-015). Only\nthe personal layer names them, never a team folder.",
+      "type": "object",
+      "properties": {
+        "kubeconfig": {
+          "description": "The kubeconfig `kubectl` reads, passed as `--kubeconfig` and `KUBECONFIG`; empty for\nnone, so `kubectl` reads its own default. `~/` is the home folder.",
+          "type": "string",
+          "default": ""
+        },
+        "kubectl": {
+          "description": "A path, or a name found on the `PATH` (on Windows, with an extension of `PATHEXT`);\nempty for `kubectl`.",
+          "type": "string",
+          "default": ""
+        }
+      },
+      "additionalProperties": false
     },
     "LanguageChoice": {
       "type": "string",
