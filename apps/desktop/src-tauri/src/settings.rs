@@ -100,6 +100,8 @@ pub struct SettingsItem {
     pub window_title: String,
     pub close_question: CloseQuestionItem,
     pub keepalive_interval: u32,
+    /// Minutes; 0 keeps an unlocked key until "Lock keys" or the app closes.
+    pub lock_unused_keys_after: u32,
     pub follow_active_tab: bool,
 }
 
@@ -128,6 +130,7 @@ impl From<&config::Settings> for SettingsItem {
             window_title: s.tabs.window_title.clone(),
             close_question: s.closing.ask.into(),
             keepalive_interval: s.connection.keepalive_interval,
+            lock_unused_keys_after: s.connection.lock_unused_keys_after,
             follow_active_tab: s.tree.follow_active_tab,
         }
     }
@@ -176,6 +179,7 @@ impl From<SettingsItem> for config::Settings {
             },
             connection: config::ConnectionDefaults {
                 keepalive_interval: s.keepalive_interval,
+                lock_unused_keys_after: s.lock_unused_keys_after,
             },
             tree: config::TreeSettings {
                 follow_active_tab: s.follow_active_tab,
@@ -202,6 +206,7 @@ pub struct SettingsLimits {
     pub font_size_max: u16,
     pub max_scrollback: u32,
     pub max_keepalive_interval: u32,
+    pub max_lock_unused_keys_after: u32,
     pub max_window_title: u32,
     pub window_title_placeholders: Vec<String>,
 }
@@ -249,6 +254,7 @@ pub async fn settings_limits() -> CmdResult<SettingsLimits> {
         font_size_max: *config::FONT_SIZES.end(),
         max_scrollback: config::MAX_SCROLLBACK,
         max_keepalive_interval: config::MAX_KEEPALIVE_INTERVAL,
+        max_lock_unused_keys_after: config::MAX_LOCK_UNUSED_KEYS_AFTER,
         max_window_title: u32::try_from(config::MAX_WINDOW_TITLE).unwrap_or(u32::MAX),
         window_title_placeholders: config::WINDOW_TITLE_PLACEHOLDERS
             .iter()
@@ -264,6 +270,7 @@ pub async fn settings_limits() -> CmdResult<SettingsLimits> {
 pub async fn save_settings(
     settings: SettingsItem,
     app: tauri::AppHandle,
+    state: tauri::State<'_, Option<crate::sessions::Sessions>>,
 ) -> CmdResult<SettingsItem> {
     let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
     let settings = config::Settings::from(settings);
@@ -278,6 +285,13 @@ pub async fn save_settings(
             detail: error.to_string(),
         },
     })?;
+    // Unlocked keys are locked after the new time without use, from now on (SSH-160).
+    if let Some(sessions) = state.as_ref() {
+        sessions
+            .prompts
+            .unlocked_keys()
+            .set_idle_limit(settings.connection.unused_key_limit());
+    }
     let saved = SettingsItem::from(&settings);
     for window in app.webview_windows().values() {
         // A window that cannot zoom keeps its size; the others still change.

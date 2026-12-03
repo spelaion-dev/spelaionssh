@@ -809,6 +809,8 @@ export type SettingsItem_Deserialize = {
 	windowTitle: string,
 	closeQuestion: CloseQuestionItem,
 	keepaliveInterval: number,
+	/**  Minutes; 0 keeps an unlocked key until "Lock keys" or the app closes. */
+	lockUnusedKeysAfter: number,
 	followActiveTab: boolean,
 };
 
@@ -838,6 +840,8 @@ export type SettingsItem_Serialize = {
 	windowTitle: string,
 	closeQuestion: CloseQuestionItem,
 	keepaliveInterval: number,
+	/**  Minutes; 0 keeps an unlocked key until "Lock keys" or the app closes. */
+	lockUnusedKeysAfter: number,
 	followActiveTab: boolean,
 };
 
@@ -848,6 +852,7 @@ export type SettingsLimits = {
 	fontSizeMax: number,
 	maxScrollback: number,
 	maxKeepaliveInterval: number,
+	maxLockUnusedKeysAfter: number,
 	maxWindowTitle: number,
 	windowTitlePlaceholders: string[],
 };

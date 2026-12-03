@@ -24,7 +24,8 @@
       "description": "For servers whose file and folders set none.",
       "$ref": "#/$defs/ConnectionDefaults",
       "default": {
-        "keepalive_interval": 15
+        "keepalive_interval": 15,
+        "lock_unused_keys_after": 0
       }
     },
     "mouse": {
@@ -169,6 +170,14 @@
           "format": "uint32",
           "default": 15,
           "maximum": 3600,
+          "minimum": 0
+        },
+        "lock_unused_keys_after": {
+          "description": "Minutes a key unlocked until the app closes may go unused before it is locked again;\n0 keeps it until \"Lock keys\" or the app closes. Up to 1,440 (a day).",
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "maximum": 1440,
           "minimum": 0
         }
       },

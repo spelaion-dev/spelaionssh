@@ -331,6 +331,15 @@ export function SettingsDialog({
         return (
           <>
             <UnlockedKeys />
+            <TypedNumber
+              id={`${id}-lock-unused-keys`}
+              label={t("settings.lockUnusedKeys")}
+              help={t("settings.lockUnusedKeysHelp")}
+              value={settings.lockUnusedKeysAfter}
+              range={limits ? numberRange("lockUnusedKeysAfter", limits) : null}
+              error={errorFor("lockUnusedKeysAfter")}
+              onCommit={(value) => change("lockUnusedKeysAfter", value)}
+            />
             <KeysPage />
           </>
         );

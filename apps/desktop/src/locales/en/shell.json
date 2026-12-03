@@ -183,7 +183,9 @@
     "unlockedKeysHelp": "Keys unlocked until SpelaionSSH closes: {{count}}. A connection that uses one does not ask for its passphrase.",
     "lockKeys": "Lock keys",
     "keysLocked": "Keys locked: {{count}}. The next connection that uses one asks for its passphrase.",
-    "keys": "Keys and agents"
+    "keys": "Keys and agents",
+    "lockUnusedKeys": "Lock an unused key after, in minutes",
+    "lockUnusedKeysHelp": "A key unlocked until SpelaionSSH closes is locked again after this long without use, and the next connection that uses it asks for its passphrase. 0 keeps it until you lock it or the app closes."
   },
   "tree": {
     "filter": "Filter the connections",

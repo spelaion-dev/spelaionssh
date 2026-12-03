@@ -12,6 +12,7 @@ test("a refused setting is shown at its control", () => {
   assert.equal(fieldOf("tabs.window_title"), "windowTitle");
   assert.equal(fieldOf("terminal.type"), "termType");
   assert.equal(fieldOf("connection.keepalive_interval"), "keepaliveInterval");
+  assert.equal(fieldOf("connection.lock_unused_keys_after"), "lockUnusedKeysAfter");
   assert.equal(fieldOf("something.else"), null);
 });
 
@@ -20,9 +21,10 @@ test("a typed number is a whole number inside its range", () => {
   for (const text of ["5", "73", "", "1.5", "-1", "1e2", "12a"]) {
     assert.deepEqual(wholeNumber(text, 6, 72), { problem: { min: 6, max: 72 } }, text);
   }
-  const limits = { fontSizeMin: 6, fontSizeMax: 72, maxScrollback: 1000000, maxKeepaliveInterval: 3600 };
+  const limits = { fontSizeMin: 6, fontSizeMax: 72, maxScrollback: 1000000, maxKeepaliveInterval: 3600, maxLockUnusedKeysAfter: 1440 };
   assert.deepEqual(numberRange("scrollback", limits), { min: 0, max: 1000000 });
   assert.deepEqual(numberRange("keepaliveInterval", limits), { min: 0, max: 3600 });
+  assert.deepEqual(numberRange("lockUnusedKeysAfter", limits), { min: 0, max: 1440 });
 });
 
 test("one field changes, the rest stays", () => {
