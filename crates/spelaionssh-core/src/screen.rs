@@ -73,6 +73,11 @@ impl ScreenCopy {
         out
     }
 
+    /// Whether a program has the alternate screen.
+    pub(crate) fn on_alternate_screen(&self) -> bool {
+        self.parser.screen().alternate_screen()
+    }
+
     #[cfg(test)]
     pub(crate) fn screen(&self) -> &vt100::Screen {
         self.parser.screen()

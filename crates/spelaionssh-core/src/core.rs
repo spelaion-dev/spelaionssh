@@ -17,7 +17,7 @@ use crate::secrets::{Keychain, Programs, SystemKeychain, SystemPrograms};
 use spelaionssh_config::{Config, ConnectionKey, ResolveError, ResolvedEndpoint};
 use tokio::sync::mpsc;
 
-use crate::actor::{self, Command, Start};
+use crate::actor::{self, Again, Command, Start};
 use crate::event::CoreEvent;
 use crate::routes::Routes;
 use crate::session::{SessionId, SessionKind, SessionSummary, TerminalSize, ViewId};
@@ -208,6 +208,42 @@ impl Core {
             .config
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = config;
+    }
+
+    /// Connects a disconnected or failed session again, as the person asked: the same session
+    /// and id, its views and its output kept (the new output follows the old in the same
+    /// stream), its connection resolved again with the files as they are now. Nothing typed
+    /// in its last life is sent again. `interaction` is whoever asked: its prompts appear
+    /// there. A session that is connecting, connected or gone is left as it is; one whose
+    /// connection no longer resolves stays as it is, with the error here.
+    pub fn reconnect(
+        &self,
+        session: SessionId,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<(), ResolveError> {
+        let key = self
+            .shared
+            .directory()
+            .sessions
+            .get(&session)
+            .and_then(|entry| entry.summary.connection.clone());
+        let Some(key) = key else {
+            return Ok(());
+        };
+        let connection = self
+            .shared
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .resolve(&key)?;
+        self.shared.send(
+            session,
+            Command::Reconnect(Box::new(Again {
+                connection,
+                interaction,
+            })),
+        );
+        Ok(())
     }
 
     /// Ends the session, whatever its state, and removes it. Its views are detached.

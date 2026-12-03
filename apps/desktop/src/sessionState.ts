@@ -131,6 +131,25 @@ export function shortState(state: SessionStateItem): { readonly key: string } | 
   }
 }
 
+/** Whether the person can connect the session again from its tab (TERM-6): only once it has
+ *  stopped, disconnected or failed. Nothing reconnects on its own. */
+export function canReconnect(state: SessionStateItem | undefined): boolean {
+  if (state === undefined) return false;
+  switch (state.state) {
+    case "disconnected":
+    case "failed":
+      return true;
+    case "connecting":
+    case "connected":
+    case "closed":
+      return false;
+    default: {
+      const never: never = state;
+      return never;
+    }
+  }
+}
+
 /** Whether the state is a problem to show as one (red), beside its text. */
 export function isTrouble(state: SessionStateItem): boolean {
   return state.state === "failed" || (state.state === "disconnected" && state.reason.kind === "lost");

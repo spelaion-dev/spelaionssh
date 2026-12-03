@@ -94,6 +94,7 @@
     "withState": "{{name}}: {{state}}",
     "rename": "Rename…",
     "duplicate": "Duplicate",
+    "reconnect": "Reconnect",
     "closeOthers": "Close other tabs",
     "closeTab": "Close",
     "actions": "Actions for {{name}}",

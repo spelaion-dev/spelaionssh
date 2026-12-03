@@ -34,6 +34,8 @@ pub struct Config {
     types: TypesLayer,
     /// Every network profile of every layer, sorted by layer and name.
     profiles: Vec<ProfileEntry>,
+    /// What a server that says nothing of its network gets.
+    network_defaults: NetworkOptions,
 }
 
 /// A network profile of `tunnels/`, read or not.
@@ -140,6 +142,7 @@ impl Config {
             user: load_user_variables(personal),
             types: load_types(personal, false),
             profiles: Vec::new(),
+            network_defaults: NetworkOptions::default(),
         };
         config.load_layer(None, &personal.join(SERVERS_DIR));
         config.load_profiles(None, &personal.join(TUNNELS_DIR));
@@ -379,6 +382,14 @@ impl Config {
     /// in part. So is one whose own file, or a folder file above it, does not load.
     ///
     /// `${env:…}` is read from the app's own environment.
+    /// The keepalive interval of a server whose files set none, in seconds: the person's
+    /// `connection.keepalive_interval` in `ssh/settings.toml`. 0 sends none.
+    #[must_use]
+    pub fn with_keepalive_interval(mut self, seconds: u32) -> Config {
+        self.network_defaults.keepalive_interval = (seconds > 0).then_some(seconds);
+        self
+    }
+
     pub fn resolve(&self, key: &ConnectionKey) -> Result<ResolvedConnection, ResolveError> {
         self.resolve_with(key, &|name| std::env::var(name).ok())
     }
@@ -449,7 +460,14 @@ impl Config {
         if !replacer.problems.is_empty() {
             return Err(invalid(replacer.problems));
         }
-        resolve_server(key, &inherited.with_server(replaced), &self.types, route).map_err(invalid)
+        resolve_server(
+            key,
+            &inherited.with_server(replaced),
+            &self.types,
+            route,
+            self.network_defaults,
+        )
+        .map_err(invalid)
     }
 
     /// The network profile `name`, for a server of `layer` (ADR-017): a team's server looks in
@@ -780,6 +798,7 @@ fn resolve_server(
     inherited: &InheritedServer,
     types: &TypesLayer,
     route: Option<Result<(ResolvedRoute, NetworkOptions), Vec<String>>>,
+    network_defaults: NetworkOptions,
 ) -> Result<ResolvedConnection, Vec<String>> {
     let server = inherited.server();
     let mut problems = Problems {
@@ -839,7 +858,7 @@ fn resolve_server(
     // A server's own keep-alive and timeout apply when it has no network profile; with one,
     // the profile's apply to every hop (ADR-017). `tunnel = ""` is no profile, whatever a
     // folder above says.
-    let own_network = network_options(server, &mut problems);
+    let own_network = network_options(server, network_defaults, &mut problems);
     let (route, network) = match route {
         None => (ResolvedRoute::default(), own_network),
         Some(Ok((route, network))) => (route, network),
@@ -1092,8 +1111,11 @@ fn port_knock(
     })
 }
 
-fn network_options(server: &ServerFile, problems: &mut Problems<'_>) -> NetworkOptions {
-    let defaults = NetworkOptions::default();
+fn network_options(
+    server: &ServerFile,
+    defaults: NetworkOptions,
+    problems: &mut Problems<'_>,
+) -> NetworkOptions {
     let connect_timeout = match server.connect_timeout {
         Some(0) => {
             problems.push(

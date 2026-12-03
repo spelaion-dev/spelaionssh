@@ -207,6 +207,14 @@ impl Core {
         size: TerminalSize,
         interaction: Arc<dyn Interaction>,
     ) -> Result<SessionId, ResolveError>;
+    /// Only from disconnected or failed, as the person asks (TERM-6): the same session and
+    /// id, its views and output kept; its connection resolved again. Anything else is left as
+    /// it is.
+    pub fn reconnect(
+        &self,
+        session: SessionId,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<(), ResolveError>;
     pub fn close(&self, session: SessionId);
 
     pub fn attach(&self, session: SessionId, sink: Arc<dyn ViewSink>) -> Option<ViewId>;
@@ -221,14 +229,11 @@ impl Core {
 ```
 
 Telnet sessions are there (SSH-25): `open` opens a Telnet connection like an SSH one, with
-the same lifecycle and views; its kind is `SessionKind::Telnet`. To arrive: reconnecting
-(SSH-37), input groups (SSH-42), then each area with its first item.
+the same lifecycle and views; its kind is `SessionKind::Telnet`. Reconnecting is there
+(SSH-37). To arrive: input groups (SSH-42), then each area with its first item.
 
 ```rust
 impl Core {
-    /// Only from disconnected or failed. The same session, the same id.
-    pub fn reconnect(&self, session: SessionId, interaction: Arc<dyn Interaction>);
-
     pub fn join(&self, group: Option<GroupId>, session: SessionId) -> GroupId;
     pub fn leave(&self, session: SessionId);
 }
@@ -247,7 +252,15 @@ Rules:
   `Failed`, where the person can read why and try again.
 - **The lifecycle is `SessionState::may_become`**, tested. A lost connection goes to
   `Disconnected` and stays there until the person asks: nothing reconnects on its own, and
-  nothing typed or run before is sent again.
+  nothing typed or run before is sent again. A dead network is found by the keep-alives
+  (the server's own interval and count, else `connection.keepalive_interval` of the
+  settings: `Config::with_keepalive_interval`), and the session is `Disconnected` with
+  `Lost` and why.
+- **Reconnecting** (`Core::reconnect`, TERM-6) is a new life of the same session: from
+  `Disconnected` or `Failed` back to `Connecting`, the same id and views. Its output follows
+  the old in the same stream, after a reset the core writes into it (attributes, cursor,
+  keys, mouse, bracketed paste, and the alternate screen if a program had it), so the old
+  output stays as history. Input that arrived while it was down was dropped then.
 - **Output is one stream of bytes per session**, counted from 0 and never restarted, not even
   by a reconnect. Every `OutputBatch` says where it starts.
 - **Attaching** (ADR-020): the view gets the session's state, then its rebuilt screen, then

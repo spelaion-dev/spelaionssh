@@ -67,8 +67,22 @@ pub(crate) enum Command {
         bytes: Vec<u8>,
         origin: InputOrigin,
     },
+    /// Connect again, as the person asked: only from disconnected or failed.
+    Reconnect(Box<Again>),
     Close,
 }
+
+/// What a session reconnects with: its connection resolved again, and whoever asked.
+pub(crate) struct Again {
+    pub(crate) connection: ResolvedConnection,
+    pub(crate) interaction: Arc<dyn Interaction>,
+}
+
+/// Written into the stream before a session connects again: whatever the program that was
+/// lost left on (keys, mouse, pasting, a hidden cursor) is reset, and the new output starts on
+/// a line of its own, below the old one, which stays as history.
+const AGAIN: &[u8] =
+    b"\x1b[0m\x1b[?25h\x1b[?1l\x1b>\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\r\n";
 
 /// Everything a session starts with.
 pub(crate) struct Start {
@@ -132,12 +146,21 @@ pub(crate) async fn run(start: Start) {
         size,
         charset: Charset::Utf8,
     };
-    if let Some(stopped) = actor
-        .live(&connection, keychain, programs, interaction)
+    let mut connection = connection;
+    let mut interaction = interaction;
+    // Each turn is one life of the session: it connects, runs and stops. Only the person
+    // starts another (`Core::reconnect`); nothing typed in the last one is sent again.
+    while let Some(stopped) = actor
+        .live(&connection, keychain.clone(), programs.clone(), interaction)
         .await
     {
         actor.set_state(stopped);
-        actor.wait_for_the_person().await;
+        let Some(again) = actor.wait_for_the_person().await else {
+            break;
+        };
+        connection = again.connection;
+        interaction = again.interaction;
+        actor.again(&connection);
     }
     actor.finish();
 }
@@ -520,6 +543,8 @@ impl Actor {
                     self.take_telnet_size(size, link).await;
                 }
             }
+            // Only a disconnected or failed session reconnects.
+            Command::Reconnect(_) => {}
             Command::Attach { .. }
             | Command::Detach { .. }
             | Command::Acknowledge { .. }
@@ -538,14 +563,29 @@ impl Actor {
         }
     }
 
-    /// Disconnected or failed: views still come and go, until the person closes it.
-    async fn wait_for_the_person(&mut self) {
+    /// Disconnected or failed: views still come and go, until the person closes it (`None`)
+    /// or asks to connect again.
+    async fn wait_for_the_person(&mut self) -> Option<Again> {
         while let Some(command) = self.commands.recv().await {
             match command {
-                Command::Close => return,
+                Command::Close => return None,
+                Command::Reconnect(again) => return Some(*again),
                 command => self.without_a_program(command),
             }
         }
+        None
+    }
+
+    /// A new life of the session: connecting again, from the first part of the route, below
+    /// the output of the last one.
+    fn again(&mut self, connection: &ResolvedConnection) {
+        let mut reset = Vec::new();
+        if self.screen.on_alternate_screen() {
+            reset.extend_from_slice(b"\x1b[?1049l");
+        }
+        reset.extend_from_slice(AGAIN);
+        self.emit_utf8(&reset);
+        self.set_state(first_state(connection));
     }
 
     /// A command while there is no program to reach: input is dropped, a size is kept for
@@ -558,6 +598,8 @@ impl Actor {
                     self.set_size(size);
                 }
             }
+            // Only a disconnected or failed session reconnects.
+            Command::Reconnect(_) => {}
             Command::Attach { .. }
             | Command::Detach { .. }
             | Command::Acknowledge { .. }
@@ -589,6 +631,8 @@ impl Actor {
                     self.take_size(size, channel).await;
                 }
             }
+            // Only a disconnected or failed session reconnects.
+            Command::Reconnect(_) => {}
             Command::Attach { .. }
             | Command::Detach { .. }
             | Command::Acknowledge { .. }
@@ -614,7 +658,10 @@ impl Actor {
             }
             Command::Focus { view } => self.views.focus(view),
             // The callers handle these first.
-            Command::Resize { .. } | Command::Write { .. } | Command::Close => {}
+            Command::Resize { .. }
+            | Command::Write { .. }
+            | Command::Reconnect(_)
+            | Command::Close => {}
         }
     }
 
@@ -636,7 +683,13 @@ impl Actor {
     /// copy of the screen, and sent to every view.
     fn emit(&mut self, bytes: &[u8]) {
         let decoded = self.charset.decode(bytes);
-        let bytes = decoded.as_slice();
+        self.emit_utf8(&decoded);
+    }
+
+    /// Output already in UTF-8 (the core's own, like the reset before a reconnect): kept, drawn
+    /// on the copy of the screen, and sent to every view, past the server's decoder and what
+    /// it may still hold of a character the lost session cut.
+    fn emit_utf8(&mut self, bytes: &[u8]) {
         self.screen.feed(self.output.end(), bytes);
         for batch in self.output.push(bytes) {
             let gone = self.views.output(&batch);

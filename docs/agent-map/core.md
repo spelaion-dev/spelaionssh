@@ -14,7 +14,8 @@ contract: `session` (identity and lifecycle),
 `view` (output and backpressure), `event`, `route` (a resolved connection as the
 transport takes it) and `prompt` (SSH-22: the questions a session asks, as data a window shows,
 and the check of each answer against its question; `tests/prompts.rs` tries to get around it
-against the containers). Reconnecting arrives with SSH-37, input groups with
+against the containers). Reconnecting on request is there (SSH-37: `Core::reconnect`, the
+actor's loop of lives in `actor::run`). Input groups arrive with
 SSH-42, the file client with SSH-51 and the transfer queue with SSH-52, forwards with
 SSH-67.
 
@@ -190,6 +191,19 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   request refused unasked, a no, a yes on connection 2, connection 2 closed with its channel,
   the next request asking again). `tests/sessions.rs` does it with terminals and counts the
   server's connections with its own `netstat`.
+
+## Keepalive and reconnect (SSH-37)
+- The keep-alives are russh's, from the resolved `NetworkOptions`; a server whose files set
+  none gets the settings' interval (`Config::with_keepalive_interval`, applied by the app
+  when it loads the files). Unanswered `keepalive_count` times, the connection goes down and
+  the session is `Lost`.
+- `actor::run` loops: each turn is one life (`live`). `wait_for_the_person` returns on
+  `Close` or `Reconnect`; a reconnect writes `AGAIN` (and `ESC[?1049l` when the copy of the
+  screen is on the alternate one) into the stream and sets `first_state` again. A reconnect
+  in any other state is ignored.
+- The test cuts the network with a TCP relay that stops passing bytes without closing
+  anything (`tests/sessions.rs`, `Relay`), with keep-alives of 1 s × 2: about 3 s to `Lost`,
+  portable to every runner, where stopping the container's network needs Docker on the host.
 
 ## How the actor works
 - One task per session; `Core` methods only send it a command on an unbounded channel, so
