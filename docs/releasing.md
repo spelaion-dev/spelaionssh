@@ -33,7 +33,7 @@ first, only after every installer passed.
 | System | Installer | Notes |
 |---|---|---|
 | Windows 10 and 11 | `SpelaionSSH_X.Y.Z_x64-setup.exe` (NSIS) | Installs per user, in `%LOCALAPPDATA%\SpelaionSSH`, with no administrator; in English or Spanish, after the system's language. Installs WebView2 if the system lacks it. |
-| macOS 12 or later | `SpelaionSSH_X.Y.Z_universal.dmg` | One app for Apple Silicon and Intel; drag it onto Applications. |
+| macOS 12 or later | `SpelaionSSH_X.Y.Z_universal.dmg` | One app for Apple Silicon and Intel; opening the dmg shows the license to agree to, then the app is dragged onto Applications. |
 | Linux, x86-64 | `.deb` (Debian, Ubuntu), `.rpm` (Fedora, openSUSE), `.AppImage` (any) | The deb and the rpm take WebKitGTK 4.1 from the system; the AppImage carries it. Built on Ubuntu 22.04, so they run on systems as old as it. |
 
 PERF-2 (an installer under 20 MB) is checked on every build and fails it when an installer is
@@ -64,7 +64,8 @@ secret is read. The run's summary shows the installers' sizes and the notes a re
   - Linux: each installer in a fresh container with nothing installed but a virtual display
     (`apps/desktop/scripts/start-in-container.sh`): the deb in Ubuntu 22.04 and Debian 13
     (installed by `apt`, so its dependencies are checked), the rpm in Fedora (by `dnf`), the
-    AppImage in an Ubuntu without WebKitGTK. WebKitGTK's sandbox is turned off there only,
+    AppImage in an Ubuntu with only what every desktop has (X11, Wayland, OpenGL, fonts:
+    AppImage's exclude list) and no GTK or WebKitGTK. WebKitGTK's sandbox is turned off there only,
     because an unprivileged container cannot make it.
 
 What no runner shows is a person at a real screen: the macOS app is never looked at, and no
