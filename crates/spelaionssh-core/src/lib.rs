@@ -29,6 +29,7 @@ pub mod check;
 mod connection_log;
 pub mod containers;
 mod core;
+pub mod edits;
 pub mod event;
 pub mod files;
 pub mod forwards;

@@ -111,7 +111,8 @@
       "listFiles": "read the folder",
       "changeFiles": "change the files",
       "changeTransfer": "change the transfer",
-      "download": "download"
+      "download": "download",
+      "edit": "open the file for editing"
     },
     "internal": "an internal error in {{command}}. Try again; if it happens again, please report it.",
     "noPersonalFolder": "the personal folder was not found. Set SPELAION_USER_DIR to the folder to use.",
@@ -1126,7 +1127,28 @@
     "existsBody": "{{local}} already exists. Replace it with {{name}} from the server, continue it from what is there, or keep what exists and skip it?",
     "existsSkip": "Skip what exists",
     "existsResume": "Continue it",
-    "existsReplace": "Replace"
+    "existsReplace": "Replace",
+    "edit": "Edit",
+    "edits": "Files being edited",
+    "editOpening": "Opening {{name}} in your editor…",
+    "editOpened": "{{name}} is open in your editor: each save is uploaded.",
+    "editUploaded": "{{name}} was uploaded (save {{count}}).",
+    "editResolve": "Resolve…",
+    "editStop": "Stop editing",
+    "editState": {
+      "downloading": "{{name}}: downloading…",
+      "watching": "Editing {{name}}: each save is uploaded",
+      "uploaded": "Editing {{name}}: {{count}} saves uploaded",
+      "uploading": "{{name}}: uploading…",
+      "conflict": "{{name}} changed on the server: your save was not uploaded",
+      "failed": "{{name}}: {{message}}",
+      "closed": "{{name}}: closed"
+    },
+    "conflictTitle": "Changed on the server",
+    "conflictBody": "{{name}} changed on the server since you opened it, so your save was not uploaded. Upload yours over it, take the server's copy (your changes are lost), or decide later?",
+    "conflictLater": "Decide later",
+    "conflictTake": "Take the server's copy",
+    "conflictOverwrite": "Upload mine over it"
   },
   "transfers": {
     "clearFinished": "Clear finished",

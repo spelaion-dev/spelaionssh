@@ -156,6 +156,8 @@ pub(crate) struct Shared {
     tools: crate::tools::Tools,
     /// The person's own X server, which the app may start and stop (SSH-133).
     x_server: crate::x_server::XServer,
+    /// The edits in the person's own editor, shared by every window (SSH-56).
+    edits: crate::edits::Edits,
     next_session: AtomicU64,
     next_view: AtomicU64,
     /// The last key the person typed, which sets the other sessions' pace (SSH-112).
@@ -228,6 +230,7 @@ impl Core {
                 forwards: crate::forwards::Forwards::new(),
                 tools: crate::tools::Tools::new(),
                 x_server: crate::x_server::XServer::default(),
+                edits: crate::edits::Edits::default(),
                 next_session: AtomicU64::new(1),
                 next_view: AtomicU64::new(1),
                 typing: Arc::new(crate::pacing::Typing::new()),
@@ -1353,6 +1356,12 @@ impl Core {
                     .clone()
             })
             .unwrap_or_default()
+    }
+
+    /// The edits of servers' files in the person's own editor (FILE-5, SSH-56), shared by every
+    /// window.
+    pub fn edits(&self) -> &crate::edits::Edits {
+        &self.shared.edits
     }
 
     /// Ends the session, whatever its state, and removes it. Its views are detached.
