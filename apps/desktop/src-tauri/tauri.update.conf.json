@@ -5,7 +5,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDUxQkNFOTc0ODAwN0Q1MTEKUldRUjFRZUFkT204VVU2T1g4WnhzQ3FLbjNRSzMvVjZpTUNhSW9IZXRYMWgzRWpmT3Zya3RNYkgK",
       "endpoints": [
         "https://github.com/spelaion-dev/spelaionssh/releases/latest/download/latest.json"
       ],

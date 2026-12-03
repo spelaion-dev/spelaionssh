@@ -80,8 +80,9 @@ makes it and keeps it; no agent ever sees the private key or its password. Once,
 4. Keep a copy of the private key and its password offline. Without them no further update
    can be signed, and every installed copy has to be reinstalled by hand to take a new key.
 
-Until both are there, a tag fails at its first job ("Updates cannot be signed"), before
-anything is built; a rehearsal signs with a throwaway key made on the runner and thrown away
+The owner made the key on 2026-12-03 (minisign key id `51BCE9748007D511`): both secrets are
+set and its public half is in `tauri.update.conf.json`. Should either go missing, a tag fails
+at its first job ("Updates cannot be signed"), before anything is built; a rehearsal signs with a throwaway key made on the runner and thrown away
 with it, so the whole path is tried on every pull request that touches it.
 
 ## The installers
