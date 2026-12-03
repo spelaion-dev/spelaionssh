@@ -1177,6 +1177,18 @@ button {
     box-shadow: none;
   }
 }
+/* A pane restored from the last run, waiting for the person to connect it (SSH-46). */
+.session-waiting {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-md);
+}
+.session-waiting .session-status {
+  border-top: none;
+}
 .session-status {
   display: flex;
   flex: none;

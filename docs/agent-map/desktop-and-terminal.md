@@ -61,6 +61,18 @@ Quick connect (SSH-38, CONN-5): a field over the tree takes `user@host:port`, `s
 under the field why it is not one. The tab says it is not saved, with "Save connection…": the
 connection editor, filled with what was typed; once saved, the tab is that connection's and the
 tree selects it. Duplicating a quick tab opens the same target again.
+The workspace (SSH-46, WORK-6): each window's page sends its layout (`savedOf` in
+`src/workspace.ts`, `scripts/workspace.test.mjs`) 400 ms after its tabs last changed, and
+`src-tauri/src/workspace.rs` keeps the open windows' layouts and saves them all, in order, on
+one writer thread, through `spelaionssh_core::workspace`. A window the person closes while
+others stay leaves the workspace (`window_closing`, called before its tabs close); the last
+one closing keeps it and marks the run as ended; on exit the app waits up to 3 s for the last
+save. At start the main window's page asks `restore_workspace`: the first saved window comes
+back there and the others open, each taking its own. A restored pane is a `Tab` whose session
+is `{ kind: "waiting" }`, with a Connect button; it connects by itself only when the core says
+so (`RestoredWindowItem.connect`). A quick connection is not saved, and a pane whose connection
+is gone is left out. The smoke test closes the app, opens it again, and kills it with the
+setting on: both times the tabs wait and the core has no session.
 Split panes (SSH-40, WORK-2): every pane is a `Tab` with its session; a split tab is a group
 (`src/panes.ts`, tested in `scripts/panes.test.mjs`): its leader is the tab the strip lists
 (`stripTabs` shows it as its focused pane), the group holds the layout, the focused pane and

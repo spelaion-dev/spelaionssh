@@ -186,18 +186,23 @@ let driver;
 let page;
 let step = "start";
 let failed = false;
+
+/** Starts the app with the smoke test's folders, and a driver for it. */
+function launch() {
+  return config.driver === "cdp"
+    ? cdp({ app: config.app, env, port: config.cdpPort, log })
+    : webdriver({
+        app: config.app,
+        env,
+        port: config.webdriverPort,
+        tauriDriver: config.tauriDriver,
+        nativeDriver: config.nativeDriver,
+        log,
+      });
+}
+
 try {
-  driver =
-    config.driver === "cdp"
-      ? await cdp({ app: config.app, env, port: config.cdpPort, log })
-      : await webdriver({
-          app: config.app,
-          env,
-          port: config.webdriverPort,
-          tauriDriver: config.tauriDriver,
-          nativeDriver: config.nativeDriver,
-          log,
-        });
+  driver = await launch();
   page = new Page(driver, log, config.artifacts);
   log(`driving the app with ${driver.name}`);
   await scenario(page);
@@ -394,6 +399,74 @@ async function settingsLive(page) {
   await page.waitFor("the settings back", `${FONT} === '13px' && !${TERMINAL}.dataset.scrollbar`);
   await driver.evaluateIn("window-2", `(window.__TAURI_INTERNALS__.invoke('close_window'), true)`);
   await page.waitFor("the second window closed", `window.__TAURI_INTERNALS__.invoke('other_windows').then((w) => w.length === 0)`);
+}
+
+/** Waits until the app has ended, or fails after `ms`. */
+async function ended(what, ms = 20_000) {
+  const deadline = Date.now() + ms;
+  while (!(await driver.ended()) && Date.now() < deadline) await new Promise((done) => setTimeout(done, 200));
+  if (!(await driver.ended())) throw new Error(`the app did not end: ${what}`);
+}
+
+/** The app again, with the same folders: a new driver and page, the old ones dropped. */
+async function relaunch() {
+  await driver.quit().catch(() => {});
+  driver = await launch();
+  page = new Page(driver, log, config.artifacts);
+  await page.waitFor("the connections", `document.querySelectorAll('[role=treeitem]').length > 0`);
+  return page;
+}
+
+/** The tab in front shows two panes waiting to connect, and the core has no session at all. */
+async function twoPanesWaiting(current, what) {
+  await current.waitFor(`two panes waiting to connect ${what}`, `document.querySelectorAll('.tab-panel:not([hidden]) .pane').length === 2 && document.querySelectorAll('.tab-panel:not([hidden]) .session-waiting').length === 2`);
+  const sessions = await driver.evaluate(`window.__TAURI_INTERNALS__.invoke('list_sessions').then((s) => s.length)`);
+  if (sessions !== 0) throw new Error(`${sessions} sessions were opened by themselves ${what}`);
+}
+
+/** SSH-46 (WORK-6): the app closed by the person comes back with its tab and both its panes,
+ *  each waiting to connect; and after a crash nothing connects by itself, even with the
+ *  setting that asks for it. Returns the page of the app as it runs at the end. */
+async function restoreAfterRestart(current) {
+  // A known layout in front: "Smoke password", split to the right (a second session of the
+  // same connection asks nothing, ADR-021).
+  await current.open("Smoke password");
+  await current.waitForDialog("Password");
+  await current.answerSecret(config.password, "Log in");
+  await current.waitForStatus("Connected");
+  await driver.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: '+', altKey: true, shiftKey: true, bubbles: true }))`);
+  await current.waitFor("the second pane connected", `document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host').length === 2`);
+  // The layout is saved once it stays still for a moment.
+  await new Promise((done) => setTimeout(done, 1500));
+  // The person closes the window: its live sessions ask first, then the app ends.
+  await driver.evaluate(`window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event: 'window-close-requested', payload: null }).then(() => true)`);
+  await current.waitFor("the question before closing live sessions", `document.querySelector('dialog[open]')?.innerText`);
+  const confirm = await current.mark("the confirmation's action", `document.querySelector('dialog[open] .button-danger, dialog[open] .button-primary')`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(confirm)}).click(), true)`).catch(() => {});
+  await ended("after its last window closed");
+  log("the app ended as the person closed it");
+
+  let again = await relaunch();
+  await twoPanesWaiting(again, "after a normal close, with the setting off");
+  await again.shot("19-restored-waiting");
+  log("the split tab came back, both panes waiting to connect, no session opened");
+
+  // The setting asks for the tabs to connect; then the app is killed, as a crash would.
+  await saveSettings({ reopenSessions: true });
+  await new Promise((done) => setTimeout(done, 1500));
+  await driver.killApp();
+  await ended("after it was killed");
+  again = await relaunch();
+  await twoPanesWaiting(again, "after a crash, with the setting on");
+  log("after a crash nothing connected by itself, though the setting asks for it");
+
+  // A waiting pane connects when the person asks: its password is asked again.
+  const connect = await again.mark("a pane's Connect button", `document.querySelector('.tab-panel:not([hidden]) .session-waiting button')`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(connect)}).click(), true)`);
+  await again.waitForDialog("Password");
+  await again.clickButton("Cancel");
+  await saveSettings({ reopenSessions: false });
+  return again;
 }
 
 async function scenario(page) {
@@ -752,5 +825,8 @@ async function scenario(page) {
 
   step = "the app is still running";
   if (!driver.alive()) throw new Error("the app ended on its own");
+
+  step = "the workspace comes back after a restart, and nothing connects after a crash";
+  page = await restoreAfterRestart(page);
 }
 

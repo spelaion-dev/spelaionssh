@@ -73,6 +73,7 @@
       "default": {
         "close_on_clean_exit": false,
         "remote_title": false,
+        "reopen_sessions": false,
         "window_title": "{name}"
       }
     },
@@ -389,6 +390,11 @@
         },
         "remote_title": {
           "description": "The title a server sets becomes the tab's label (shown as plain text, cut short); a\nname the person gave the tab always wins.",
+          "type": "boolean",
+          "default": false
+        },
+        "reopen_sessions": {
+          "description": "At start, the tabs restored from the last run connect by themselves (WORK-6, SSH-46):\nonly when that run ended as the person closed it, never after a crash. Off, they wait\nfor the person.",
           "type": "boolean",
           "default": false
         },

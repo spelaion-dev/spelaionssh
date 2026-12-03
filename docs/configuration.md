@@ -294,6 +294,7 @@ select_to_copy = false
 close_on_clean_exit = false
 remote_title = false
 window_title = "{name}"         # {name}, {user} and {host}, the server's own
+reopen_sessions = false         # restored tabs connect at start, only after a clean exit
 
 [closing]
 ask = "live_session"            # live_session or several

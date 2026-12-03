@@ -258,7 +258,9 @@
     "checkOnStartHelp": "Consulta las versiones publicadas del proyecto en GitHub. Una actualización solo se instala cuando tú lo eliges.",
     "prereleases": "Ofrecer versiones preliminares",
     "prereleasesHelp": "Versiones que aún se están probando, como 0.3.0-rc.1. Desactivado: solo versiones publicadas.",
-    "shortcuts": "Atajos"
+    "shortcuts": "Atajos",
+    "reopenSessions": "Conectar las pestañas restauradas al iniciar",
+    "reopenSessionsHelp": "Las ventanas, pestañas y paneles vuelven siempre. Con esto activado, sus sesiones también se conectan, pero solo si la aplicación se cerró con normalidad: tras un fallo cada pestaña te espera."
   },
   "tree": {
     "filter": "Filtrar las conexiones",
@@ -345,7 +347,9 @@
       },
       "sessionRefused": "El salto {{hop}} ({{host}}) no quiso abrir una sesión más, con {{open}} abiertas: puede limitar las sesiones de una conexión, y no se abrió una segunda conexión.",
       "other": "No se pudo conectar: {{detail}}"
-    }
+    },
+    "waiting": "Sin conectar: esta pestaña vuelve de tu última sesión. No se ha enviado nada al servidor.",
+    "connect": "Conectar"
   },
   "prompts": {
     "unknownHost": {
