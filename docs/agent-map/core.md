@@ -214,6 +214,10 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
 - What a view gets before its live stream is built in one place (`views.rs`, `Rebuild`):
   the replay of the recent output, then the copy of the screen (`ViewSink::screen`), which
   has no offset.
+- An SSH read gathers what the server has already sent, up to a batch, before it goes to the
+  views (`gather` in `actor.rs`, SSH-161): one batch per packet (~2.2 KB) cost the app a
+  channel message and an acknowledgement each, and a flood ran at 3.7 MB/s. It never waits for
+  more, and never passes a batch, so a view stays at most a high-water mark and a batch behind.
 - ADR-020's speaking view is kept in `Views` (`may_speak`).
 - ADR-019's notice: right after an SSH connection is up, the actor reads
   `Connection::algorithms()` and announces `CoreEvent::LegacyAlgorithms` when

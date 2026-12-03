@@ -158,4 +158,7 @@ while another session of the window floods, 10.38 ms at the 95th percentile (PER
 with 100 MB on screen the longest frame gaps were 67.0, 103.6 and 97.5 ms in three runs, so
 PERF-6's 100 ms was missed once, by 3.6 ms. The flood went at 3.6–3.8 MB/s against the
 spike's ~29 MB/s, a regression not explained yet (SSH-161), and the frame gaps were measured
-at that low rate.
+at that low rate. SSH-161 found it: the session sent one batch per SSH packet (about 2.2 KB);
+gathering what the server has already sent, up to a batch, took 100 MB to 23.3–24.6 MB/s,
+with the longest frame gaps 12.3 / 18.2 / 6.5 ms (PERF-6 met) and a key during a flood at
+8.54 ms at the 95th percentile (`apps/desktop/measurements/windows-batched.md`).
