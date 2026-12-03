@@ -354,3 +354,233 @@ impl Core {
         .await
     }
 }
+
+/// How much a file tool may move (MCP-3, MCP-7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileLimits {
+    /// A file larger than this is not read: the call says its size.
+    pub read_bytes: u64,
+    /// Content larger than this is not written.
+    pub write_bytes: usize,
+    /// Entries of a folder listed; the rest are left out and the result says so.
+    pub entries: usize,
+}
+
+impl Default for FileLimits {
+    fn default() -> Self {
+        Self {
+            read_bytes: 1024 * 1024,
+            write_bytes: 1024 * 1024,
+            entries: 1000,
+        }
+    }
+}
+
+/// One entry of a folder, as an agent reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedEntry {
+    /// As text; a name that is not UTF-8 has its odd bytes replaced.
+    pub name: String,
+    pub kind: crate::files::EntryKind,
+    pub size: Option<u64>,
+    /// Seconds since the Unix epoch.
+    pub modified: Option<u32>,
+}
+
+/// A folder's entries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirectoryListing {
+    pub entries: Vec<ListedEntry>,
+    /// More entries than the limit: only the first are here.
+    pub truncated: bool,
+}
+
+impl Audited for DirectoryListing {
+    fn audit_message(&self) -> String {
+        let cut = if self.truncated {
+            ", cut at the limit"
+        } else {
+            ""
+        };
+        format!("{} entries{cut}", self.entries.len())
+    }
+}
+
+/// A file's content: text when it is UTF-8, else its bytes, said as such.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileContent {
+    Text(String),
+    Binary(Vec<u8>),
+}
+
+impl Audited for FileContent {
+    fn audit_message(&self) -> String {
+        match self {
+            FileContent::Text(text) => format!("{} bytes of text", text.len()),
+            FileContent::Binary(bytes) => format!("{} bytes, not text", bytes.len()),
+        }
+    }
+}
+
+/// How many bytes were written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Written(pub u64);
+
+impl Audited for Written {
+    fn audit_message(&self) -> String {
+        format!("{} bytes written", self.0)
+    }
+}
+
+/// A temporary local file a transfer goes through, removed when dropped.
+struct Scratch(std::path::PathBuf);
+
+impl Scratch {
+    fn new() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self(std::env::temp_dir().join(format!("spelaionssh-agent-{}-{n}", std::process::id())))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+impl Core {
+    /// Lists a folder of `connection`'s server for an agent (reading files).
+    pub async fn agent_list_directory(
+        &self,
+        audit: &dyn AuditLog,
+        client: &str,
+        connection: ConnectionKey,
+        path: &str,
+        limits: FileLimits,
+    ) -> Result<DirectoryListing, AgentError> {
+        let call = AgentCall {
+            client: client.to_owned(),
+            connection,
+            capability: Capability::ReadFiles,
+            action: AuditAction::ListDirectory,
+            request: path.to_owned(),
+        };
+        let path = crate::files::RemotePath::new(path.as_bytes().to_vec());
+        self.agent_call(audit, call, |resolved| async move {
+            let files = self.agent_files(&resolved).await?;
+            let all = files
+                .list_all(&path)
+                .await
+                .map_err(|error| error.to_string())?;
+            let truncated = all.len() > limits.entries;
+            let entries = all
+                .into_iter()
+                .take(limits.entries)
+                .map(|entry| ListedEntry {
+                    name: String::from_utf8_lossy(&entry.name).into_owned(),
+                    kind: entry.metadata.kind,
+                    size: entry.metadata.size,
+                    modified: entry.metadata.modified,
+                })
+                .collect();
+            Ok(DirectoryListing { entries, truncated })
+        })
+        .await
+    }
+
+    /// Reads a file of `connection`'s server for an agent (reading files): whole, up to the
+    /// limit; a larger one is refused with its size.
+    pub async fn agent_read_file(
+        &self,
+        audit: &dyn AuditLog,
+        client: &str,
+        connection: ConnectionKey,
+        path: &str,
+        limits: FileLimits,
+    ) -> Result<FileContent, AgentError> {
+        let call = AgentCall {
+            client: client.to_owned(),
+            connection,
+            capability: Capability::ReadFiles,
+            action: AuditAction::ReadFile,
+            request: path.to_owned(),
+        };
+        let shown = path.to_owned();
+        let path = crate::files::RemotePath::new(path.as_bytes().to_vec());
+        self.agent_call(audit, call, |resolved| async move {
+            let files = self.agent_files(&resolved).await?;
+            let metadata = files.stat(&path).await.map_err(|error| error.to_string())?;
+            if metadata.kind != crate::files::EntryKind::File {
+                return Err(format!("{shown} is not a regular file"));
+            }
+            if let Some(size) = metadata.size
+                && size > limits.read_bytes
+            {
+                return Err(format!(
+                    "{shown} is {size} bytes, more than the {} an agent may read at once",
+                    limits.read_bytes
+                ));
+            }
+            let scratch = Scratch::new();
+            files
+                .download(&path, &scratch.0)
+                .await
+                .map_err(|error| error.to_string())?;
+            let bytes = std::fs::read(&scratch.0)
+                .map_err(|error| format!("{shown} could not be read here: {error}"))?;
+            if bytes.len() as u64 > limits.read_bytes {
+                return Err(format!(
+                    "{shown} grew past the {} bytes an agent may read at once",
+                    limits.read_bytes
+                ));
+            }
+            Ok(match String::from_utf8(bytes) {
+                Ok(text) => FileContent::Text(text),
+                Err(error) => FileContent::Binary(error.into_bytes()),
+            })
+        })
+        .await
+    }
+
+    /// Writes `content` to a file of `connection`'s server for an agent (writing files): under a
+    /// temporary name beside it, renamed over it once complete.
+    pub async fn agent_write_file(
+        &self,
+        audit: &dyn AuditLog,
+        client: &str,
+        connection: ConnectionKey,
+        path: &str,
+        content: Vec<u8>,
+        limits: FileLimits,
+    ) -> Result<Written, AgentError> {
+        let call = AgentCall {
+            client: client.to_owned(),
+            connection,
+            capability: Capability::WriteFiles,
+            action: AuditAction::WriteFile,
+            request: format!("{path} ({} bytes)", content.len()),
+        };
+        let shown = path.to_owned();
+        let path = crate::files::RemotePath::new(path.as_bytes().to_vec());
+        self.agent_call(audit, call, |resolved| async move {
+            if content.len() > limits.write_bytes {
+                return Err(format!(
+                    "{} bytes is more than the {} an agent may write at once",
+                    content.len(),
+                    limits.write_bytes
+                ));
+            }
+            let files = self.agent_files(&resolved).await?;
+            let scratch = Scratch::new();
+            std::fs::write(&scratch.0, &content)
+                .map_err(|error| format!("{shown} could not be prepared here: {error}"))?;
+            let written = files
+                .upload(&scratch.0, &path)
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok(Written(written))
+        })
+        .await
+    }
+}

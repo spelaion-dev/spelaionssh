@@ -20,8 +20,17 @@ after its last channel ends (SSH-62: `Asker::Agent { keep }` in the core's route
 minutes by default, `Core::set_agent_idle`), so the next call does not log in again; an idle
 close is void once a channel opened on it since, so a running command is never cut. What needs
 a person (an unknown server's key, a passphrase or password not kept, a changed key) is refused
-with what they do in the app (`agent_says` in `core.rs`). The file tools come with SSH-63, its non-interactive policy with SSH-62, the file
-tools with SSH-63, the threat model with SSH-65.
+with what they do in the app (`agent_says` in `core.rs`). The file tools (SSH-63):
+`list_directory` and `read_file` under reading files, `write_file` under writing files, each
+through `agent_call` with its path in the audit (`agent_list_directory`, `agent_read_file`,
+`agent_write_file` in the core). They use the explorer's `Files`, opened with `NonInteractive`
+and **as the agent's work**: `Files::open` takes the `Asker`, and every channel the files open
+goes to the route actor as that one, so an agent's file call is refused at a full server
+(ADR-021) and its connection kept like a command's. A new way to open `Files` for an agent must
+pass `Core::agent_asker()`, never `Asker::Person`. `FileLimits`: 1 MiB to read or write, 1,000
+entries listed; a larger file is refused with its size. Text is UTF-8; other bytes go as
+base64 both ways (`encoding`). A transfer goes through a scratch file in the system's temporary
+folder, removed when it ends. The threat model comes with SSH-65.
 
 ## `spelaionssh check`
 - It uses `spelaionssh-config` alone and reads only the repository: never the personal

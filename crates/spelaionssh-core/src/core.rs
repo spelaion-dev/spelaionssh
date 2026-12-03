@@ -609,6 +609,7 @@ impl Core {
             route,
             interaction,
             as_user,
+            crate::routes::Asker::Person,
         )
         .await
     }
@@ -778,11 +779,7 @@ impl Core {
             .session(
                 connection,
                 route,
-                crate::routes::Asker::Agent {
-                    keep: std::time::Duration::from_millis(
-                        self.shared.agent_idle_ms.load(Ordering::Relaxed),
-                    ),
-                },
+                self.agent_asker(),
                 Arc::new(spelaion_transport::NonInteractive),
                 None,
             )
@@ -866,6 +863,54 @@ impl Core {
             }
         }
         Ok(id)
+    }
+
+    /// A server's files for an agent (SSH-63): the connection resolved and checked by
+    /// [`Core::agent_call`], its secrets read as for the person, nothing asked.
+    pub(crate) async fn agent_files(
+        &self,
+        connection: &spelaionssh_config::ResolvedConnection,
+    ) -> Result<crate::files::Files, String> {
+        let (owned, keychain, programs) = (
+            connection.clone(),
+            self.shared.keychain.clone(),
+            self.shared.programs.clone(),
+        );
+        let read = tokio::task::spawn_blocking(move || {
+            read_secrets_with(
+                &owned,
+                keychain.as_ref(),
+                &|name| std::env::var(name).ok(),
+                programs.as_ref(),
+            )
+        })
+        .await
+        .map_err(|_| "reading the route's passwords stopped".to_owned())?
+        .map_err(|error| error.to_string())?;
+        let crate::route::Plan::Connection { route } = crate::route::plan(connection, read.secrets)
+        else {
+            return Err("it is not an SSH server: a Telnet device has no files".into());
+        };
+        crate::files::Files::open(
+            self.shared.routes.clone(),
+            connection.clone(),
+            route,
+            Arc::new(spelaion_transport::NonInteractive),
+            None,
+            self.agent_asker(),
+        )
+        .await
+        .map_err(|error| error.to_string())
+    }
+
+    /// An agent's call as the route actor sees it: never asks for a second connection, and
+    /// keeps the connection for the idle time set (ADR-011, ADR-021).
+    fn agent_asker(&self) -> crate::routes::Asker {
+        crate::routes::Asker::Agent {
+            keep: std::time::Duration::from_millis(
+                self.shared.agent_idle_ms.load(Ordering::Relaxed),
+            ),
+        }
     }
 
     /// The transfer queue (SSH-52): uploads and downloads of files and folders, for every

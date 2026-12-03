@@ -196,12 +196,17 @@ fn failure(path: &RemotePath, error: SftpError) -> FilesError {
 }
 
 /// How a server's SFTP channels are opened: on its route's connection, through its route
-/// actor, as the person's work (a second connection is asked for, never opened unasked).
+/// actor, as `asker`'s work. For the person, a second connection is asked for, never opened
+/// unasked; for an agent, it is refused, and the connection is kept for its idle time
+/// (ADR-021).
 struct Opener {
     routes: Routes,
     connection: ResolvedConnection,
     interaction: Arc<dyn Interaction>,
     how: How,
+    /// Whose files these are: every channel they open is that one's work, except a queued
+    /// transfer's, which is the app's.
+    asker: Asker,
 }
 
 /// How SFTP starts on a channel.
@@ -547,13 +552,14 @@ struct Names {
 
 impl Files {
     /// Opens the explorer's channel on `connection`'s route (logging in with `route`, its
-    /// secrets read, when the server has no connection yet).
+    /// secrets read, when the server has no connection yet), as `asker`'s work.
     pub(crate) async fn open(
         routes: Routes,
         connection: ResolvedConnection,
         route: RouteSpec,
         interaction: Arc<dyn Interaction>,
         as_user: Option<&str>,
+        asker: Asker,
     ) -> Result<Files, FilesError> {
         if matches!(connection.endpoint, ResolvedEndpoint::Telnet { .. }) {
             return Err(FilesError::NotSsh);
@@ -580,6 +586,7 @@ impl Files {
             connection,
             interaction,
             how,
+            asker,
         };
         if forced == Some(FilesProtocol::Scp) {
             return match &opener.how {
@@ -593,7 +600,7 @@ impl Files {
                 }),
             };
         }
-        let channel = match opener.channel(route, Asker::Person).await {
+        let channel = match opener.channel(route, asker).await {
             Ok(channel) => channel,
             // No SFTP subsystem: listings by commands, contents by SCP (FILE-6, SSH-57), unless
             // the server's file says SFTP.
@@ -724,7 +731,7 @@ impl Files {
             return;
         };
         if let Some(current) = &self.explorer
-            && let Ok(channel) = self.opener.channel(route, Asker::Person).await
+            && let Ok(channel) = self.opener.channel(route, self.opener.asker).await
             && let Ok((explorer, _)) = start(channel).await
         {
             *current
@@ -1122,7 +1129,7 @@ impl Files {
     /// too (SSH-52 measured it) put 16 MB ahead of the shell's keys, which then echoed in 31 ms
     /// instead of 10.
     async fn transfer_session(&self) -> Result<SftpSession, FilesError> {
-        self.transfer_session_for(Asker::Person).await
+        self.transfer_session_for(self.opener.asker).await
     }
 
     /// A transfer's session for the queue (SSH-52): asked as the app's work, so a full
@@ -1150,7 +1157,7 @@ impl Files {
     pub async fn download(&self, remote: &RemotePath, local: &Path) -> Result<u64, FilesError> {
         if self.explorer.is_none() {
             return self
-                .scp_download(Asker::Person, remote, local, &|_| {}, &|| false)
+                .scp_download(self.opener.asker, remote, local, &|_| {}, &|| false)
                 .await
                 .map(|(bytes, _)| bytes);
         }
@@ -1188,7 +1195,7 @@ impl Files {
     pub async fn upload(&self, local: &Path, remote: &RemotePath) -> Result<u64, FilesError> {
         if self.explorer.is_none() {
             return self
-                .scp_upload(Asker::Person, local, remote, &|_| {}, &|| false)
+                .scp_upload(self.opener.asker, local, remote, &|_| {}, &|| false)
                 .await
                 .map(|(bytes, _)| bytes);
         }
@@ -1436,7 +1443,7 @@ fn shell_failure(path: &RemotePath, stderr: &str) -> FilesError {
 /// Runs `command` on a channel of its own: its exit status, output, error output, and which
 /// connection of the route it ran on.
 async fn run_on(opener: &Opener, command: &str) -> Result<(u32, Vec<u8>, String, u32), FilesError> {
-    let opened = opener.session(opener.route()?, Asker::Person).await?;
+    let opened = opener.session(opener.route()?, opener.asker).await?;
     let mut channel = opened.channel;
     channel
         .exec(command)
@@ -1471,6 +1478,7 @@ impl Opener {
             connection: self.connection.clone(),
             interaction: self.interaction.clone(),
             how: How::Subsystem,
+            asker: self.asker,
         }
     }
 }
