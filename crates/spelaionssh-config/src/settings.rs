@@ -93,6 +93,9 @@ pub struct Settings {
     /// Writing sessions' output to files (TERM-8, SSH-50).
     #[serde(default)]
     pub session_log: SessionLogSettings,
+    /// The person's `kubectl` and kubeconfig (SSH-99, ADR-015): only these settings name them.
+    #[serde(default)]
+    pub kubernetes: KubernetesSettings,
     /// `[shortcuts]`: the person's own keys for the app's commands (SSH-47, WORK-7), by the
     /// command's id: `command_palette = "Ctrl+Shift+P"`. `""` takes a command's key away; a
     /// command not named keeps its own. Ctrl stands for Cmd on macOS.
@@ -114,7 +117,43 @@ impl Default for Settings {
             tree: TreeSettings::default(),
             updates: UpdateSettings::default(),
             session_log: SessionLogSettings::default(),
+            kubernetes: KubernetesSettings::default(),
             shortcuts: BTreeMap::new(),
+        }
+    }
+}
+
+/// `[kubernetes]`: the person's `kubectl` and the kubeconfig it reads (SSH-99, ADR-015). Only
+/// the personal layer names them, never a team folder.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct KubernetesSettings {
+    /// A path, or a name found on the `PATH` (on Windows, with an extension of `PATHEXT`);
+    /// empty for `kubectl`.
+    pub kubectl: String,
+    /// The kubeconfig `kubectl` reads, passed as `--kubeconfig` and `KUBECONFIG`; empty for
+    /// none, so `kubectl` reads its own default. `~/` is the home folder.
+    pub kubeconfig: String,
+}
+
+impl KubernetesSettings {
+    /// The program to run: the settings', else `kubectl`.
+    pub fn program(&self) -> &str {
+        match self.kubectl.trim() {
+            "" => "kubectl",
+            program => program,
+        }
+    }
+
+    /// The kubeconfig named, with `~/` made the home folder; `None` when none is.
+    pub fn kubeconfig_path(&self) -> Option<std::path::PathBuf> {
+        let text = self.kubeconfig.trim();
+        if text.is_empty() {
+            return None;
+        }
+        match text.strip_prefix("~/") {
+            Some(rest) => crate::folder::home_dir().map(|home| home.join(rest)),
+            None => Some(std::path::PathBuf::from(text)),
         }
     }
 }
@@ -611,6 +650,27 @@ impl Settings {
                 ),
             );
         }
+        if has_control(&self.kubernetes.kubectl) {
+            push(
+                "kubernetes.kubectl",
+                "the kubectl program has a control character".into(),
+            );
+        }
+        let kubeconfig = self.kubernetes.kubeconfig.trim();
+        if has_control(kubeconfig) {
+            push(
+                "kubernetes.kubeconfig",
+                "the kubeconfig has a control character".into(),
+            );
+        } else if !kubeconfig.is_empty()
+            && !kubeconfig.starts_with("~/")
+            && !std::path::Path::new(kubeconfig).is_absolute()
+        {
+            push(
+                "kubernetes.kubeconfig",
+                format!("`{kubeconfig}` is not a full path (or one from ~/)"),
+            );
+        }
         if let Some(problem) = self.session_log.directory_problem() {
             push("session_log.directory", problem);
         }
@@ -942,6 +1002,16 @@ mod tests {
             ("connection.x11_display", {
                 let mut s = Settings::default();
                 s.connection.x11_display = "localhost".into();
+                s
+            }),
+            ("kubernetes.kubeconfig", {
+                let mut s = Settings::default();
+                s.kubernetes.kubeconfig = "kube/config".into();
+                s
+            }),
+            ("kubernetes.kubectl", {
+                let mut s = Settings::default();
+                s.kubernetes.kubectl = "kubectl\n--kubeconfig=x".into();
                 s
             }),
         ];

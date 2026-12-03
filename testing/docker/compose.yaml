@@ -14,6 +14,7 @@
 #   host ──24282, 24283──► the same two proxies without authentication
 #   host ──24284──► SOCKS4/SOCKS4a (OpenSSH's dynamic forward, through target)
 #   host ──24250──► dockerhost       (a host of containers: Docker in Docker, a stand-in Podman)
+#   host ──24260──► k3s              (a one-node Kubernetes cluster; only with --profile kube)
 #
 # Each hop only sees the next one: "bastion2" does not resolve from the host, and "target"
 # does not resolve from bastion1. The bastions give no shell, only `direct-tcpip`.
@@ -180,6 +181,38 @@ services:
       test: ["CMD-SHELL", "for p in 1080 1081 1082 3128 3129; do nc -z 127.0.0.1 $$p || exit 1; done"]
       interval: 1s
       retries: 60
+
+  # A one-node Kubernetes cluster for the Kubernetes tests (SSH-99). Only with
+  # `--profile kube`: it is big and slow to start. Its accounts are static tokens of
+  # kube/tokens.csv (test-only, like every password here); k3s applies kube/fixtures.yaml on
+  # start. Nothing of it is written to the host, and no kubeconfig of the person's is read:
+  # the tests write their own, with the address and a token.
+  k3s:
+    profiles: [kube]
+    image: rancher/k3s:v1.31.4-k3s1
+    privileged: true
+    command:
+      - server
+      - --disable=traefik,metrics-server,local-storage
+      - --tls-san=127.0.0.1
+      - --kube-apiserver-arg=token-auth-file=/fixtures/tokens.csv
+    ports: ["127.0.0.1:24260:6443"]
+    volumes:
+      - ./kube:/fixtures:ro
+      - ./kube/fixtures.yaml:/var/lib/rancher/k3s/server/manifests/spelaion-fixtures.yaml:ro
+    tmpfs: ["/run", "/var/run"]
+    networks: [public]
+    # Ready once every workload of the fixtures is.
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          kubectl -n spelaion-apps rollout status deploy/web --timeout=1s >/dev/null 2>&1 &&
+          kubectl -n spelaion-apps rollout status sts/db --timeout=1s >/dev/null 2>&1 &&
+          kubectl -n spelaion-apps rollout status ds/agent --timeout=1s >/dev/null 2>&1 &&
+          kubectl -n spelaion-apps wait --for=condition=complete job/once --timeout=1s >/dev/null 2>&1
+      interval: 3s
+      retries: 100
 
 networks:
   public: {}

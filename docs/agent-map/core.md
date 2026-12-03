@@ -388,6 +388,19 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   the test sees exactly what reached it and that a hostile name never did. A real Podman host
   is SSH-177's.
 
+## Kubernetes (`src/kube.rs`, SSH-99)
+- `Kubectl` holds the program found and the kubeconfig named; each listing builds its
+  arguments with `context_arg`, `namespace_arg` and `selector_arg`, which refuse a name before
+  anything runs, and reads `kubectl`'s JSON with `serde_json`. `classify` turns `kubectl`'s
+  standard error into a state.
+- Tested against testing/docker's k3s (`--profile kube`, `tests/kube.rs`), with a kubeconfig
+  each test writes: every listing; the reader account's `Forbidden`; a refused token; an
+  address nothing answers; hostile names; and the file unchanged after every call. A child
+  process started with a poisoned `KUBECONFIG` shows that the named file is the one read.
+  Never the person's own kubeconfig: its default holds real clusters.
+- Not here yet: a session in a pod (`kubectl exec` in a local pseudo-terminal), clusters
+  through a bastion (CONT-10), and a team folder's cluster entries (CONT-11).
+
 ## How the actor works
 - One task per session; `Core` methods only send it a command on an unbounded channel, so
   none of them waits. Commands go first (`biased`): a flood does not delay input, a resize

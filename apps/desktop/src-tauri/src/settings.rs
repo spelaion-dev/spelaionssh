@@ -121,6 +121,10 @@ pub struct SettingsItem {
     /// The file's name, from `SettingsLimits::log_file_placeholders`.
     pub log_file_name: String,
     pub log_format: LogFormatItem,
+    /// The person's `kubectl` (SSH-99): a path or a name on the `PATH`; empty for `kubectl`.
+    pub kubectl: String,
+    /// The kubeconfig it reads; empty for kubectl's own default.
+    pub kubeconfig: String,
     /// The person's own keys for the app's commands, by command id (SSH-47); `""` takes a
     /// command's key away.
     pub shortcuts: std::collections::BTreeMap<String, String>,
@@ -162,6 +166,8 @@ impl From<&config::Settings> for SettingsItem {
             log_directory: s.session_log.directory.clone(),
             log_file_name: s.session_log.file_name.clone(),
             log_format: s.session_log.format.into(),
+            kubectl: s.kubernetes.kubectl.clone(),
+            kubeconfig: s.kubernetes.kubeconfig.clone(),
             shortcuts: s.shortcuts.clone(),
         }
     }
@@ -227,6 +233,10 @@ impl From<SettingsItem> for config::Settings {
                 directory: s.log_directory.trim().to_owned(),
                 file_name: s.log_file_name.trim().to_owned(),
                 format: s.log_format.into(),
+            },
+            kubernetes: config::KubernetesSettings {
+                kubectl: s.kubectl.trim().to_owned(),
+                kubeconfig: s.kubeconfig.trim().to_owned(),
             },
             shortcuts: s.shortcuts,
         }

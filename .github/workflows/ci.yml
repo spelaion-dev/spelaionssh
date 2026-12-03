@@ -174,8 +174,12 @@ jobs:
           save-if: ${{ github.event_name == 'push' }}
       - name: Build the tests
         run: cargo test --workspace --locked --no-run
+      # With its Kubernetes cluster (k3s) for the Kubernetes tests, which also need the runner's
+      # own kubectl.
       - name: Start testing/docker
-        run: docker compose -f testing/docker/compose.yaml up -d --wait --wait-timeout 180
+        run: |
+          kubectl version --client
+          docker compose -f testing/docker/compose.yaml --profile kube up -d --wait --wait-timeout 300
       # Not CARGO_, RUST_ or CC_ variables, so rust-cache's key does not change.
       - name: Load its variables, and require every test to run
         shell: bash
@@ -197,8 +201,8 @@ jobs:
       - name: The servers' state and logs
         if: failure()
         run: |
-          docker compose -f testing/docker/compose.yaml ps -a
-          docker compose -f testing/docker/compose.yaml logs --no-color
+          docker compose -f testing/docker/compose.yaml --profile kube ps -a
+          docker compose -f testing/docker/compose.yaml --profile kube logs --no-color
 
   deny:
     name: Licenses, advisories, bans and sources

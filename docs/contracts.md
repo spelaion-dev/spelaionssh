@@ -548,6 +548,38 @@ impl Core {
 - The channels are on the host's shared connection (ADR-021), its shell's port, asking as a
   session would in the window that called.
 
+### Kubernetes
+
+In code: `spelaionssh_core::kube::{Kubectl, KubeError, Namespace, NamespacePhase, Workload,
+WorkloadKind, Pod, PodPhase, Container, ContainerState}` and the settings'
+`spelaionssh_config::KubernetesSettings` (CONT-7, SSH-99, ADR-015).
+
+```rust
+impl Kubectl {
+    pub fn from_settings(settings: &KubernetesSettings) -> Result<Self, KubeError>;
+    pub async fn contexts(&self) -> Result<Vec<String>, KubeError>;
+    pub async fn namespaces(&self, context: &str) -> Result<Vec<Namespace>, KubeError>;
+    pub async fn workloads(&self, context: &str, namespace: &str) -> Result<Vec<Workload>, KubeError>;
+    pub async fn pods(&self, context: &str, namespace: &str,
+        selector: Option<&BTreeMap<String, String>>) -> Result<Vec<Pod>, KubeError>;
+    pub async fn pods_of(&self, context: &str, namespace: &str, workload: &Workload)
+        -> Result<Vec<Pod>, KubeError>;
+}
+```
+
+- **The program and the kubeconfig come only from the settings' `[kubernetes]`.** The program
+  is found with `tools::find_program` (`PATHEXT` on Windows). A kubeconfig named is passed as
+  `--kubeconfig=` and as `KUBECONFIG`; with none, `kubectl` reads its own default.
+- **Only `config get-contexts` and `get` run**, each with `--context=` (contexts excepted),
+  `--output=json` and a request timeout, within `kube::LIMIT`. Nothing changes the current
+  context or writes a kubeconfig.
+- **Names are checked before anything runs** (`BadName`): a context that starts with `-` or
+  holds a control character, a namespace that is not a DNS label, a selector's key or value
+  that is not a label's. Each goes as one `--flag=value` argument.
+- **States, with `kubectl`'s own words:** `NotInstalled`, `Unauthorized`, `Forbidden`,
+  `Unreachable`, `TimedOut`, `Failed`, `Unreadable`. A listing is run when asked for, never
+  polled.
+
 ## Forwards
 
 In code: `spelaionssh_core::forwards::{Forwards, Forward, ForwardState, ForwardId, ForwardEvent,

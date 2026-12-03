@@ -317,10 +317,19 @@ every_session = false           # a server or folder can still turn its own on o
 directory = ""                  # a full path; empty is ssh/logs in this folder
 file_name = "{name}_{date}_{time}.log"  # {name}, {host}, {date}, {time}; no folders
 format = "text"                 # text (as shown) or raw (the bytes the server sent)
+
+[kubernetes]                    # your kubectl and the kubeconfig it reads (SSH-99)
+kubectl = ""                    # a path or a name on the PATH; empty for kubectl
+kubeconfig = ""                 # a full path (or from ~/); empty: kubectl's own default
 [shortcuts]                     # your own keys for the app's commands; the rest keep theirs
 toggle_side_panel = "Ctrl+Shift+B"
 full_screen = ""                # "" takes a command's keys away
 ```
+
+`[kubernetes]` is only ever yours: a team folder never names a `kubectl` or a kubeconfig. The
+kubeconfig named is the one read, passed both as `--kubeconfig` and as `KUBECONFIG`, and the app
+never changes its current context: every call names its context. Without `kubectl`, the app
+says so and the rest works.
 
 `[shortcuts]` names a command by its id, as Settings' Shortcuts and the command palette list
 them (`command_palette`, `toggle_side_panel`, `full_screen`, `close_tab`…). Keys are `Ctrl`,
