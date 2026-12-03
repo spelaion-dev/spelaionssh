@@ -75,6 +75,9 @@ const NOTHING_SAID = {
   sessionEnv: null,
   agentForwarding: null,
   x11: null,
+  filesProtocol: null,
+  filesPort: null,
+  filesNameEncoding: null,
 };
 
 test("a form saves what was typed, trimmed, and nothing for what was left empty", () => {
@@ -149,13 +152,41 @@ test("a Telnet server saves no user, authentication, key or session options", ()
     sessionCommand: "top",
     agentForwarding: "on",
     terminalEncoding: "iso-8859-1",
+    filesProtocol: "scp",
+    filesPort: "2200",
+    filesNameEncoding: "iso-8859-1",
   };
   const { ok } = fieldsOf(form);
   assert.equal(ok.protocol, "telnet");
-  for (const field of ["user", "auth", "identityFile", "password", "sessionCommand", "agentForwarding"]) {
+  for (const field of [
+    "user",
+    "auth",
+    "identityFile",
+    "password",
+    "sessionCommand",
+    "agentForwarding",
+    "filesProtocol",
+    "filesPort",
+    "filesNameEncoding",
+  ]) {
     assert.equal(ok[field], null, field);
   }
   assert.equal(ok.terminalEncoding, "iso-8859-1", "a Telnet server has a terminal");
+});
+
+test("the files' protocol, port and name encoding round-trip, and open their section", () => {
+  const fields = { ...NOTHING_SAID, filesProtocol: "scp", filesPort: 2200, filesNameEncoding: "iso-8859-1" };
+  const form = formOf(fields);
+  assert.equal(form.filesProtocol, "scp");
+  assert.equal(form.filesPort, "2200");
+  assert.deepEqual(fieldsOf(form).ok, fields);
+  assert.ok(sectionsSaid(fields).has("files"));
+  assert.ok(!sectionsSaid(NOTHING_SAID).has("files"));
+  assert.equal(formOf(NOTHING_SAID).filesProtocol, "default");
+  assert.equal(fieldsOf({ ...form, filesProtocol: "default" }).ok.filesProtocol, null);
+  for (const filesPort of ["0", "65536", "x"]) {
+    assert.deepEqual(fieldsOf({ ...form, filesPort }), { problem: { field: "filesPort" } }, filesPort);
+  }
 });
 
 test("several methods keep their order, and an empty list says nothing", () => {

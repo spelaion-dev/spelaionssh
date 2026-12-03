@@ -482,6 +482,36 @@ into `tunnels/openssh/`. A file that is already there is kept, never replaced.
   imported file never chooses a program to run.
 - A `$` of the file stays a `$`: it never becomes one of the app's variables.
 
+## Files
+
+How the file explorer and transfers reach a server (FILE-9): a `[files]` table in a server's
+file, or a folder's for every server below.
+
+```toml
+[files]
+protocol = "scp"              # or "sftp"; absent: SFTP, else commands and SCP
+port = 2022                   # absent: the shell's port
+name_encoding = "iso-8859-1"  # absent: utf-8
+```
+
+- `protocol` forces one. Without it the app uses SFTP, and on a server that has no SFTP
+  subsystem it lists by commands and copies by SCP (FILE-6). `scp` goes by commands and SCP
+  even when the server has SFTP; `sftp` never falls back to SCP, and a server without it says
+  so. Browsing as another account through `sudo` (FILE-8) needs SFTP.
+- `port` is for a server whose SFTP listens on a port that is not the shell's. The files then
+  go on a connection of their own, through the same route and with the same credentials: the
+  secrets the server's file names, the agent and the keys you unlocked. Nothing asks again for
+  what the app has; a password you typed for the shell and did not keep is asked again, as for
+  any new connection. The explorer then does not share the session's connection. That port has
+  its own host key entry (`[host]:port`), as with OpenSSH.
+- `name_encoding` is for old servers whose file names are not UTF-8, with the WHATWG's labels
+  (`iso-8859-1`, `windows-1252`, `shift_jis`, `koi8-r`…). It changes only how a name is shown
+  and typed: a file is always used by the bytes the server gave, so a name that does not decode
+  is still listed, transferred, renamed and deleted. A name typed with a character the encoding
+  has no place for is refused, never sent changed.
+- SSH only: a Telnet server cannot have it, and a folder's does not reach one. No external
+  program is ever started (ADR-010).
+
 ## Variables
 
 | Form | Value |
@@ -548,7 +578,7 @@ The nearest value wins: the server's own, then each `_folder.toml` going up to `
 - A single value replaces: `user`, `port`, `env`, `tunnel`, `password`, `knock_pause_ms`,
   `legacy_algorithms`.
 - A list replaces whole: `auth`, `tags`, `knock`.
-- A table merges field by field: `[terminal]`, `[session]`; `env` inside `[session]` merges
+- A table merges field by field: `[terminal]`, `[session]`, `[files]`; `env` inside `[session]` merges
   variable by variable.
 - `host`, `name` and `description` are never inherited. A folder's own `name` and
   `description` are for the folder in the tree, and a folder file has no `host`.
@@ -559,9 +589,9 @@ The nearest value wins: the server's own, then each `_folder.toml` going up to `
   that names the file. SSH only; a hop of a network profile (SpelaionDB's file) has only the
   one beside its key.
 - `tunnel = ""` means no profile, whatever a folder above says.
-- A folder's SSH-only defaults (`user`, `auth`, `identity_file`, `password`, `[session]`) do
-  not reach a Telnet server. Written in a Telnet server's own file, they are an error, and so
-  is `certificate`.
+- A folder's SSH-only defaults (`user`, `auth`, `identity_file`, `password`, `[session]`,
+  `[files]`) do not reach a Telnet server. Written in a Telnet server's own file, they are an
+  error, and so is `certificate`.
 - A folder file that does not load holds back every server below it until it does: its
   defaults are never skipped.
 

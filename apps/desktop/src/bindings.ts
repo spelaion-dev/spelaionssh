@@ -389,6 +389,11 @@ export type ConnectionFields_Deserialize = {
 	sessionEnv?: EnvVarItem[] | null,
 	agentForwarding?: boolean | null,
 	x11?: boolean | null,
+	/**  `null` lets the app choose: SFTP, then commands with SCP. */
+	filesProtocol?: FilesProtocolItem | null,
+	/**  A port for files that is not the shell's: a connection of its own. */
+	filesPort?: number | null,
+	filesNameEncoding?: string | null,
 };
 
 /**
@@ -426,6 +431,11 @@ export type ConnectionFields_Serialize = {
 	sessionEnv: EnvVarItem[] | null,
 	agentForwarding: boolean | null,
 	x11: boolean | null,
+	/**  `null` lets the app choose: SFTP, then commands with SCP. */
+	filesProtocol: FilesProtocolItem | null,
+	/**  A port for files that is not the shell's: a connection of its own. */
+	filesPort: number | null,
+	filesNameEncoding: string | null,
 };
 
 /**  One connection of the list. Nothing in it is resolved: a host may name a variable. */
@@ -586,6 +596,9 @@ export type FieldChangeItem_Serialize = {
 	 */
 	weakensConnection: boolean,
 };
+
+/**  `files.protocol`: SFTP or SCP, forced. */
+export type FilesProtocolItem = "sftp" | "scp";
 
 /**  A directory of `servers/` with a `_folder.toml`. */
 export type FolderItem = FolderItem_Serialize | FolderItem_Deserialize;

@@ -180,6 +180,7 @@ impl Config {
             environment: None,
             terminal: TerminalOptions::default(),
             session: SessionOptions::default(),
+            files: crate::FileOptions::default(),
             network: self.network_defaults(),
             knock: None,
             legacy_algorithms: false,

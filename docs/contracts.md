@@ -431,6 +431,8 @@ impl Files {
         -> (HashMap<u32, String>, HashMap<u32, String>);
     pub async fn download(&self, remote: &RemotePath, local: &Path) -> Result<u64, FilesError>;
     pub async fn upload(&self, local: &Path, remote: &RemotePath) -> Result<u64, FilesError>;
+    pub fn name_text(&self, name: &[u8]) -> String;                // in files.name_encoding
+    pub fn name_bytes(&self, typed: &str) -> Result<Vec<u8>, FilesError>;
 }
 ```
 
@@ -473,6 +475,14 @@ impl Files {
   Listings and changes go by commands (`stat -c`, `mv`, `rm`, `ln`, `chmod`…), every path
   quoted as one word; contents by the SCP protocol (`scp -f` / `scp -t` on the server), an
   upload under a temporary name renamed once whole. The queue sends each file by SCP, whole.
+- **A server's `[files]`** (FILE-9, SSH-123), in `ResolvedConnection::files`
+  (`spelaionssh_config::FileOptions`): `protocol` forces SCP (as without SFTP, even where the
+  server has it) or SFTP (never falling back); `port` puts the files on a connection of their
+  own, through the same route and with the same credentials, in the same route actor (no
+  "another connection?" question; a typed password that was not kept is asked again); and
+  `name_encoding` is what `name_text` shows and `name_bytes` types. Everything else takes and
+  gives names as the server's bytes. An unknown encoding is `FilesError::UnknownNameEncoding`
+  when the files open; a typed character it lacks is `FilesError::NotInNameEncoding`.
 - What follows is not here yet: editing a remote file, and the panels.
 
 ## Secrets

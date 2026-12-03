@@ -10,6 +10,7 @@ import type {
   ConnectionItem_Serialize,
   CheckStepItem,
   ConnectionKeyItem_Serialize,
+  FilesProtocolItem,
   ProtocolItem,
   QuickItem_Serialize,
 } from "./bindings";
@@ -136,7 +137,14 @@ export type Form = {
   readonly sessionEnv: readonly EnvRow[];
   readonly agentForwarding: Switch;
   readonly x11: Switch;
+  /** `default` lets the app choose: SFTP, then commands with SCP. */
+  readonly filesProtocol: FilesChoice;
+  readonly filesPort: string;
+  readonly filesNameEncoding: string;
 };
+
+/** `files.protocol` in the editor. */
+export type FilesChoice = "default" | FilesProtocolItem;
 
 export const EMPTY_FORM: Form = {
   name: "",
@@ -165,6 +173,9 @@ export const EMPTY_FORM: Form = {
   sessionEnv: [],
   agentForwarding: "default",
   x11: "default",
+  filesProtocol: "default",
+  filesPort: "",
+  filesNameEncoding: "",
 };
 
 /** The ordered list for `methods`: those first, on, in their order; the rest after, off. */
@@ -225,12 +236,17 @@ export function formOf(fields: ConnectionFields_Serialize): Form {
     sessionEnv: (fields.sessionEnv ?? []).map((variable) => ({ name: variable.name, value: variable.value })),
     agentForwarding: switchOf(fields.agentForwarding),
     x11: switchOf(fields.x11),
+    filesProtocol: fields.filesProtocol ?? "default",
+    filesPort: number(fields.filesPort),
+    filesNameEncoding: text(fields.filesNameEncoding),
   };
 }
 
 /** A field the person must change before saving, and which one of a list when it is a row. */
 export type FormProblem =
-  | { readonly field: "host" | "port" | "knockPause" | "connectTimeout" | "keepaliveInterval" | "keepaliveCount" }
+  | {
+      readonly field: "host" | "port" | "knockPause" | "connectTimeout" | "keepaliveInterval" | "keepaliveCount" | "filesPort";
+    }
   | { readonly field: "knock"; readonly row: number }
   | { readonly field: "sessionEnv"; readonly row: number };
 
@@ -252,6 +268,8 @@ export function fieldsOf(form: Form): { readonly ok: ConnectionFields_Deserializ
   if (form.host.trim() === "") return { problem: { field: "host" } };
   const port = wholeNumber(form.port, 1, 65535);
   if (Number.isNaN(port)) return { problem: { field: "port" } };
+  const filesPort = wholeNumber(form.filesPort, 1, 65535);
+  if (Number.isNaN(filesPort)) return { problem: { field: "filesPort" } };
   const limits = [
     ["connectTimeout", 1, 600],
     ["keepaliveInterval", 0, 86400],
@@ -307,6 +325,9 @@ export function fieldsOf(form: Form): { readonly ok: ConnectionFields_Deserializ
       sessionEnv: ssh && env.length > 0 ? env.map((v) => ({ name: v.name.trim(), value: v.value })) : null,
       agentForwarding: ssh ? flagOf(form.agentForwarding) : null,
       x11: ssh ? flagOf(form.x11) : null,
+      filesProtocol: ssh && form.filesProtocol !== "default" ? form.filesProtocol : null,
+      filesPort: ssh ? filesPort : null,
+      filesNameEncoding: ssh ? said(form.filesNameEncoding) : null,
     },
   };
 }
@@ -367,9 +388,9 @@ function authOf(choice: AuthChoice, steps: readonly AuthStep[]): AuthMethodItem[
 }
 
 /** The editor's sections, in order. */
-export type Section = "general" | "authentication" | "route" | "terminal" | "session";
+export type Section = "general" | "authentication" | "route" | "terminal" | "session" | "files";
 
-export const SECTIONS: readonly Section[] = ["general", "authentication", "route", "terminal", "session"];
+export const SECTIONS: readonly Section[] = ["general", "authentication", "route", "terminal", "session", "files"];
 
 /** Which sections a server's own file says something in: the editor opens those and closes
  *  the rest, whose fields all keep a folder's value or the default. */
@@ -392,6 +413,7 @@ export function sectionsSaid(fields: ConnectionFields_Serialize): Set<Section> {
   ) {
     said.add("session");
   }
+  if (fields.filesProtocol !== null || fields.filesPort !== null || fields.filesNameEncoding !== null) said.add("files");
   return said;
 }
 
