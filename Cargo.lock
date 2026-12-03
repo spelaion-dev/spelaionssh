@@ -4361,7 +4361,7 @@ dependencies = [
 
 [[package]]
 name = "spelaion-transport"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "data-encoding",
@@ -4378,11 +4378,11 @@ dependencies = [
 
 [[package]]
 name = "spelaionssh-cli"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "spelaionssh-config"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "indexmap 2.14.2",
  "schemars 1.2.3",
@@ -4396,7 +4396,7 @@ dependencies = [
 
 [[package]]
 name = "spelaionssh-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "apple-native-keyring-store",
  "async-trait",
@@ -4417,7 +4417,7 @@ dependencies = [
 
 [[package]]
 name = "spelaionssh-desktop"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "enigo",
  "fontdb",
@@ -4437,7 +4437,7 @@ dependencies = [
 
 [[package]]
 name = "spelaionssh-desktop-macros"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4446,11 +4446,11 @@ dependencies = [
 
 [[package]]
 name = "spelaionssh-mcp"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "spelaionssh-store"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "rusqlite",
  "tempfile",
@@ -4460,7 +4460,7 @@ dependencies = [
 
 [[package]]
 name = "spelaionssh-testing"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "spki"
