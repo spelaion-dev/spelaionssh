@@ -88,9 +88,10 @@ pub use log::{
     SessionLogSettings,
 };
 pub use model::{
-    FOLDER_FILE, FOLDER_SCHEMA_URL, FilesProtocol, FilesSection, FolderFile, KnockStep,
-    PasswordRef, Protocol, SCHEMA_VERSION, SERVER_SCHEMA_URL, ServerFile, SessionSection,
-    TerminalSection, ToolUse, parse_folder, parse_server,
+    ContainerEngineName, ContainerSection, ContainerSessionKind, FOLDER_FILE, FOLDER_SCHEMA_URL,
+    FilesProtocol, FilesSection, FolderFile, KnockStep, PasswordRef, Protocol, SCHEMA_VERSION,
+    SERVER_SCHEMA_URL, ServerFile, SessionSection, TerminalSection, ToolUse, parse_folder,
+    parse_server,
 };
 pub use open_folders::{
     OPEN_FOLDERS_FILE, OpenFolderError, OpenTeamFolder, close_team_folder, files_fingerprint,
@@ -506,6 +507,31 @@ pub struct ResolvedConnection {
     /// folder's `[session] log`, else the settings' `every_session`. The directory and the
     /// file's name are always the person's settings.
     pub log: Option<SessionLog>,
+    /// The container its session opens instead of the host's shell (SSH-96): looked up when
+    /// the session opens. `None` for a server.
+    pub container: Option<SavedContainer>,
+}
+
+/// A container saved as a connection (CONT-6, SSH-96): which engine, how it is found, and what
+/// of it opens. Every text in it was checked against what a container's name and a label may
+/// hold, so none can reach a command line as anything but itself (ADR-022).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedContainer {
+    /// `None`: the host's `docker`, else its `podman`.
+    pub engine: Option<ContainerEngineName>,
+    pub find: ContainerFind,
+    pub session: ContainerSessionKind,
+}
+
+/// How a saved container is found among its host's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContainerFind {
+    Name(String),
+    /// The containers that carry `key=value`: one must.
+    Label {
+        key: String,
+        value: String,
+    },
 }
 
 /// A team folder's `known_hosts` as the person trusted it (ADR-014): read once, when the
@@ -650,6 +676,7 @@ mod tests {
             agent_access: AgentAccess::default(),
             team_known_hosts: Vec::new(),
             log: None,
+            container: None,
         };
         assert!(connection(Some(environment(true))).guarded());
         // A red badge alone asks nothing: the tone is only a color.

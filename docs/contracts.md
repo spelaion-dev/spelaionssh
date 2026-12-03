@@ -546,6 +546,15 @@ impl Core {
   channel with a PTY of the host's connection. It has the usual lifecycle, views, buffer,
   resize, session log and input. The host's own `[session]` options (environment, agent and
   X11 forwarding) are not used for it. Reconnecting opens the same container again.
+- **A container saved as a connection** (SSH-96, CONT-6): a server whose file has
+  `[container]` resolves with `ResolvedConnection::container` (`SavedContainer { engine,
+  find: Name | Label { key, value }, session }`, every text allowlisted by the configuration).
+  `Core::open` opens it like any server; once its connection is up, the session lists the
+  host's containers with the fixed listing (`find_saved`, on a channel of the same
+  connection) and picks the one it names here, so no name or label ever reaches a command line.
+  Exactly one match opens as a container session (`in_container`); none, or several, is
+  `SessionState::Failed` with a message naming the containers there are. The session keeps the
+  server's name and kind. Reconnecting looks it up again.
 - When its program ends, the core asks the engine whether the container still runs (`inspect
   --format '{{.State.Running}}'`, on a channel of the same connection). If not, or if the
   engine no longer has it, the session is `Disconnected` with

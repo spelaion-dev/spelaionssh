@@ -585,6 +585,35 @@ log = true
 - Each connection writes a new file, named with the date and time it started; one that never
   connects writes none. A file that cannot be written stops the log, not the session.
 
+## A container saved as a connection
+
+A server's file can name a container of its host (CONT-6). Opening the server then connects to
+the host as usual and goes straight into that container, with no other step:
+
+```toml
+schema_version = 1
+name = "Web app"
+host = "docker-1.internal"
+user = "${user.name}"
+
+[container]
+label = "com.example/role=web"   # or: name = "web"; one of the two
+engine = "docker"                # docker or podman; absent: docker, else podman
+session = "shell"                # shell (the first of bash and sh it has) or logs
+```
+
+- **Found when it opens**, among the host's containers, by its name or by a label. A label
+  still finds a container that was recreated or renamed. None, or more than one, fails the
+  session with a message that names the containers there are. Reconnecting looks it up again.
+- **Never a program.** `engine` is one of two, run as the host's `PATH` finds it. A name, or
+  a label's key and value, is letters, digits and `_`, `.`, `-` (and `/`, `:` in a label),
+  starting with a letter or a digit. Anything else is refused when the file is read, and never
+  reaches a command.
+- **This server's own:** a `_folder.toml` cannot say it. It is not for Telnet. The host's own
+  `[session]` options (environment, agent and X11 forwarding) are not used inside the container.
+- In a team folder it is trusted and reviewed like every other field: a change to it waits
+  for your review before the server opens.
+
 ## External tools
 
 A server can open in another program, instead of a terminal or beside it (ADR-018, CONN-8): the

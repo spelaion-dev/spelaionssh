@@ -39,7 +39,8 @@ tar -C "$rootfs" -c . | docker import - spelaion/app:test >/dev/null
 docker rm -f app idle talker >/dev/null 2>&1 || true
 docker run -d --name app --label tier=web --label team=ops spelaion/app:test /bin/sleep 2147483647 >/dev/null
 docker create --name idle --label tier=batch spelaion/app:test /bin/sleep 1 >/dev/null
-docker run -d --name talker spelaion/app:test /bin/talk >/dev/null
+# "talker" shares `team=ops` with "app": a label two containers carry (SSH-96).
+docker run -d --name talker --label team=ops spelaion/app:test /bin/talk >/dev/null
 touch /run/containers-ready
 
 exec /usr/sbin/sshd -D -e

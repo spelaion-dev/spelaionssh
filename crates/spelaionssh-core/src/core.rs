@@ -1370,7 +1370,7 @@ pub(crate) type CoreRef = Weak<Shared>;
 /// `connection`, its host's, made a container session's (SSH-94): its program is the engine's
 /// command for `target`, with nothing of the host's own session options (no environment
 /// variables, no agent or X11 forwarding: they are for the host's shell).
-fn in_container(
+pub(crate) fn in_container(
     mut connection: ResolvedConnection,
     target: &crate::containers::ContainerTarget,
 ) -> Result<ResolvedConnection, crate::containers::ContainerError> {
