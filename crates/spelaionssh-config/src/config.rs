@@ -9,12 +9,17 @@ use crate::model::PasswordRef;
 use crate::model::{FolderFile, Protocol, ServerFile, parse_folder, parse_server};
 use crate::problem::FileProblem;
 use crate::profiles::{self, ProfileError, ProfileFile, TUNNELS_DIR, find_profiles};
-use crate::types::{TypeRefusal, TypesLayer, load_types, resolve_type};
+use crate::trust::{
+    Snapshot, TrustError, TrustFile, TrustState, TrustedFolder, changes, known_hosts_entries,
+    load_trust, save_trust, snapshot_of,
+};
+use crate::types::{TypeRefusal, TypesLayer, load_types, resolve_type, safeguards_snapshot};
 use crate::vars::{self, Piece, UserVariables, load_user_variables};
 use crate::{
-    AgentAccess, AuthMethod, ConnectionId, ConnectionKey, FolderRoot, Knock, KnockProtocol,
-    NetworkOptions, PortKnock, ResolveError, ResolvedConnection, ResolvedEndpoint, ResolvedHop,
-    ResolvedRoute, SecretOwner, SecretRef, SessionOptions, TerminalOptions, secret_reference,
+    AgentAccess, AuthMethod, ConnectionId, ConnectionKey, FieldChange, FolderRoot, Knock,
+    KnockProtocol, NetworkOptions, PortKnock, ResolveError, ResolvedConnection, ResolvedEndpoint,
+    ResolvedHop, ResolvedRoute, SecretOwner, SecretRef, SessionOptions, TerminalOptions,
+    secret_reference,
 };
 
 /// The personal folder and the open team folders, loaded. A file that does not load is a
@@ -36,6 +41,10 @@ pub struct Config {
     profiles: Vec<ProfileEntry>,
     /// What a server that says nothing of its network gets.
     network_defaults: NetworkOptions,
+    /// Each open team folder's `connection-types.toml`.
+    team_types: Vec<(FolderRoot, TypesLayer)>,
+    /// `ssh/trusted-folders.toml`.
+    trust: TrustState,
 }
 
 /// A network profile of `tunnels/`, read or not.
@@ -143,6 +152,8 @@ impl Config {
             types: load_types(personal, false),
             profiles: Vec::new(),
             network_defaults: NetworkOptions::default(),
+            team_types: Vec::new(),
+            trust: load_trust(personal),
         };
         config.load_layer(None, &personal.join(SERVERS_DIR));
         config.load_profiles(None, &personal.join(TUNNELS_DIR));
@@ -150,6 +161,9 @@ impl Config {
             let team = root.as_path().join(TEAM_DIR);
             config.load_layer(Some(root.clone()), &team.join(SERVERS_DIR));
             config.load_profiles(Some(root.clone()), &team.join(TUNNELS_DIR));
+            config
+                .team_types
+                .push((root.clone(), load_types(&team, true)));
         }
         config
             .profiles
@@ -292,9 +306,19 @@ impl Config {
             .profiles
             .iter()
             .filter_map(|entry| entry.state.as_ref().err().cloned());
+        let team_types = self.team_types.iter().filter_map(|(_, layer)| match layer {
+            TypesLayer::Broken(problem) => Some(problem.clone()),
+            TypesLayer::Absent | TypesLayer::Loaded(_) => None,
+        });
+        let trust = match &self.trust {
+            TrustState::Broken(problem) => Some(problem.clone()),
+            TrustState::Loaded(_) => None,
+        };
         servers
             .chain(folders)
             .chain(profiles)
+            .chain(team_types)
+            .chain(trust)
             .chain(user)
             .chain(types)
             .chain(self.problems.iter().cloned())
@@ -405,9 +429,18 @@ impl Config {
             .entry(key)
             .ok_or_else(|| ResolveError::NotFound { key: key.clone() })?;
         if let Some(folder) = &key.folder {
-            return Err(ResolveError::Untrusted {
-                folder: folder.clone(),
-            });
+            let Some(trusted) = self.trust.folder(folder) else {
+                return Err(ResolveError::Untrusted {
+                    folder: folder.clone(),
+                });
+            };
+            let changes = self.review(entry, folder, trusted);
+            if !changes.is_empty() {
+                return Err(ResolveError::NeedsReview {
+                    key: key.clone(),
+                    changes,
+                });
+            }
         }
         let inherited = self.inherited(key)?;
         let invalid = |problems: Vec<String>| ResolveError::Invalid {
@@ -460,9 +493,16 @@ impl Config {
         if !replacer.problems.is_empty() {
             return Err(invalid(replacer.problems));
         }
+        let teams: Vec<&TypesLayer> = key
+            .folder
+            .as_ref()
+            .and_then(|folder| self.team_types(folder))
+            .into_iter()
+            .collect();
         resolve_server(
             key,
             &inherited.with_server(replaced),
+            &teams,
             &self.types,
             route,
             self.network_defaults,
@@ -521,17 +561,30 @@ impl Config {
             ));
         };
         if let Some(folder) = &found.layer {
-            // SSH-39 trusts team folders; until then nothing of one is used.
-            return Err(format!(
-                "`tunnel = \"{name}\"`: the network profile is in the team folder {folder}, which \
-                 is not trusted yet"
-            ));
+            // Nothing of a team folder is used before it is trusted, nor once it changed.
+            let Some(trusted) = self.trust.folder(folder) else {
+                return Err(format!(
+                    "`tunnel = \"{name}\"`: the network profile is in the team folder {folder}, \
+                     which is not trusted yet"
+                ));
+            };
+            let now = found.state.as_ref().ok().map(snapshot_of_profile);
+            if now.is_some() && trusted.profiles.get(name) != now.as_ref() {
+                return Err(format!(
+                    "`tunnel = \"{name}\"`: the network profile in the team folder {folder} \
+                     changed since it was trusted: review it first"
+                ));
+            }
         }
+        let base = match &found.layer {
+            Some(folder) => folder.as_path().to_path_buf(),
+            None => self.personal.clone(),
+        };
         match &found.state {
             Ok(profile) => Ok(FoundRoute {
                 profile,
                 file: found.file.clone(),
-                base: self.personal.clone(),
+                base,
                 layer: found.layer.clone(),
                 name: found.name.clone(),
             }),
@@ -540,6 +593,212 @@ impl Config {
                  the file loads"
             )),
         }
+    }
+
+    fn team_types(&self, folder: &FolderRoot) -> Option<&TypesLayer> {
+        self.team_types
+            .iter()
+            .find(|(root, _)| root == folder)
+            .map(|(_, layer)| layer)
+    }
+
+    /// The profile a team server's `tunnel` names, as written (with its folders' defaults),
+    /// when it is in the server's own folder; `None` when it names none there or is not known
+    /// before its variables are replaced.
+    fn own_profile_name(&self, entry: &Entry) -> Option<String> {
+        let inherited = self.inherited(&entry.key).ok()?;
+        let name = inherited.server().tunnel.as_deref()?.trim().to_owned();
+        (!name.is_empty() && !name.contains('$')).then_some(name)
+    }
+
+    /// What of a team server's items differs from the folder's snapshots: the server, every
+    /// `_folder.toml` above it, its network profile in the folder, and the environment types.
+    fn review(
+        &self,
+        entry: &Entry,
+        folder: &FolderRoot,
+        trusted: &TrustedFolder,
+    ) -> Vec<FieldChange> {
+        let mut found = Vec::new();
+        let id = entry.key.id.as_str();
+        if let EntryState::Loaded(server) = &entry.state {
+            found.extend(changes(
+                &format!("servers/{id}.toml"),
+                trusted.servers.get(id),
+                Some(&snapshot_of_server(server)),
+            ));
+        }
+        for path in folders_above(&entry.key.id) {
+            let now = self
+                .folder(Some(folder), &path)
+                .and_then(|found| match &found.state {
+                    FolderState::Loaded(file) => Some(snapshot_of_folder(file)),
+                    FolderState::Broken(_) => None,
+                });
+            let label = if path.is_empty() {
+                "servers/_folder.toml".to_owned()
+            } else {
+                format!("servers/{path}/_folder.toml")
+            };
+            found.extend(changes(
+                &label,
+                trusted.folder_files.get(&path),
+                now.as_ref(),
+            ));
+        }
+        if let Some(name) = self.own_profile_name(entry) {
+            let now = self
+                .profiles
+                .iter()
+                .find(|profile| profile.layer.as_ref() == Some(folder) && profile.name == name)
+                .and_then(|profile| profile.state.as_ref().ok())
+                .map(snapshot_of_profile);
+            found.extend(changes(
+                &format!("tunnels/{name}.toml"),
+                trusted.profiles.get(&name),
+                now.as_ref(),
+            ));
+        }
+        let types_now = self.team_types(folder).and_then(safeguards_snapshot);
+        found.extend(changes(
+            "connection-types.toml",
+            trusted.connection_types.as_ref(),
+            types_now.as_ref(),
+        ));
+        found
+    }
+
+    /// The trust file as it is on disk now (not as loaded), refusing one that does not load.
+    fn trust_on_disk(&self) -> Result<TrustFile, TrustError> {
+        match load_trust(&self.personal) {
+            TrustState::Loaded(trust) => Ok(trust),
+            TrustState::Broken(problem) => Err(TrustError::Refused(problem)),
+        }
+    }
+
+    /// Trusts the open team folder `root` as it is now: records a snapshot of every server,
+    /// `_folder.toml` and network profile that loads, of `known_hosts` entry by entry and of
+    /// the environment types' safeguards, replacing what was recorded before. A file that does
+    /// not load is not recorded: once it loads, it is new, and reviewed. Load the configuration
+    /// again to use it. Returns the trust file.
+    pub fn trust_folder(&self, root: &FolderRoot) -> Result<PathBuf, TrustError> {
+        if !self.team_types.iter().any(|(open, _)| open == root) {
+            return Err(TrustError::NotOpen(root.clone()));
+        }
+        let mut trust = self.trust_on_disk()?;
+        let mut folder = TrustedFolder {
+            root: root.as_path().display().to_string(),
+            ..TrustedFolder::default()
+        };
+        for entry in self
+            .servers
+            .iter()
+            .filter(|e| e.key.folder.as_ref() == Some(root))
+        {
+            if let EntryState::Loaded(server) = &entry.state {
+                folder
+                    .servers
+                    .insert(entry.key.id.to_string(), snapshot_of_server(server));
+            }
+        }
+        for entry in self
+            .folders
+            .iter()
+            .filter(|e| e.layer.as_ref() == Some(root))
+        {
+            if let FolderState::Loaded(file) = &entry.state {
+                folder
+                    .folder_files
+                    .insert(entry.path.clone(), snapshot_of_folder(file));
+            }
+        }
+        for entry in self
+            .profiles
+            .iter()
+            .filter(|e| e.layer.as_ref() == Some(root))
+        {
+            if let Ok(profile) = &entry.state {
+                folder
+                    .profiles
+                    .insert(entry.name.clone(), snapshot_of_profile(profile));
+            }
+        }
+        folder.connection_types = self.team_types(root).and_then(safeguards_snapshot);
+        folder.known_hosts =
+            std::fs::read_to_string(root.as_path().join(TEAM_DIR).join("known_hosts"))
+                .ok()
+                .map(|text| known_hosts_entries(&text));
+        trust.folders.retain(|trusted| trusted.root != folder.root);
+        trust.folders.push(folder);
+        save_trust(&self.personal, &trust)
+    }
+
+    /// Accepts the change a team server's review showed: records the new snapshots of the
+    /// server, every `_folder.toml` above it, its profile in the folder and the environment
+    /// types, and nothing else. Load the configuration again to use it.
+    pub fn accept_review(&self, key: &ConnectionKey) -> Result<PathBuf, TrustError> {
+        let Some(root) = &key.folder else {
+            return Err(TrustError::NotTrusted(FolderRoot::new("")));
+        };
+        let entry = self
+            .entry(key)
+            .ok_or_else(|| TrustError::NotOpen(root.clone()))?;
+        let mut trust = self.trust_on_disk()?;
+        let Some(folder) = trust
+            .folders
+            .iter_mut()
+            .find(|trusted| trusted.root == root.as_path().display().to_string())
+        else {
+            return Err(TrustError::NotTrusted(root.clone()));
+        };
+        let id = key.id.to_string();
+        match &entry.state {
+            EntryState::Loaded(server) => {
+                folder.servers.insert(id, snapshot_of_server(server));
+            }
+            EntryState::Broken(_) => {
+                folder.servers.remove(&id);
+            }
+        }
+        for path in folders_above(&key.id) {
+            match self.folder(Some(root), &path).map(|found| &found.state) {
+                Some(FolderState::Loaded(file)) => {
+                    folder.folder_files.insert(path, snapshot_of_folder(file));
+                }
+                Some(FolderState::Broken(_)) | None => {
+                    folder.folder_files.remove(&path);
+                }
+            }
+        }
+        if let Some(name) = self.own_profile_name(entry) {
+            let now = self
+                .profiles
+                .iter()
+                .find(|profile| profile.layer.as_ref() == Some(root) && profile.name == name)
+                .and_then(|profile| profile.state.as_ref().ok())
+                .map(snapshot_of_profile);
+            match now {
+                Some(snapshot) => {
+                    folder.profiles.insert(name, snapshot);
+                }
+                None => {
+                    folder.profiles.remove(&name);
+                }
+            }
+        }
+        folder.connection_types = self.team_types(root).and_then(safeguards_snapshot);
+        save_trust(&self.personal, &trust)
+    }
+
+    /// The team folder's reviewed `known_hosts`, for the transport to check before the
+    /// person's own: only while the folder is trusted and the file is as it was then.
+    pub fn trusted_known_hosts(&self, root: &FolderRoot) -> Option<PathBuf> {
+        let trusted = self.trust.folder(root)?;
+        let file = root.as_path().join(TEAM_DIR).join("known_hosts");
+        let now = std::fs::read_to_string(&file)
+            .ok()
+            .map(|text| known_hosts_entries(&text));
+        (now.is_some() && now == trusted.known_hosts).then_some(file)
     }
 
     /// The servers whose route is the personal network profile `name`: every personal server
@@ -597,6 +856,21 @@ impl Config {
             UserVariables::Broken(_) => None,
         }
     }
+}
+
+/// A server's snapshot: every field but its display name and description.
+fn snapshot_of_server(server: &ServerFile) -> Snapshot {
+    snapshot_of(server, &["name", "description", "schema_version"])
+}
+
+/// A folder file's snapshot: every field but its display name and description.
+fn snapshot_of_folder(folder: &FolderFile) -> Snapshot {
+    snapshot_of(folder, &["name", "description", "schema_version"])
+}
+
+/// A network profile's snapshot: every field.
+fn snapshot_of_profile(profile: &ProfileFile) -> Snapshot {
+    snapshot_of(profile, &["schema_version"])
 }
 
 /// The directories of `servers/` whose `_folder.toml` applies to server `id`, from `servers/`
@@ -796,6 +1070,7 @@ fn replace_variables(
 fn resolve_server(
     key: &ConnectionKey,
     inherited: &InheritedServer,
+    team_types: &[&TypesLayer],
     types: &TypesLayer,
     route: Option<Result<(ResolvedRoute, NetworkOptions), Vec<String>>>,
     network_defaults: NetworkOptions,
@@ -809,7 +1084,7 @@ fn resolve_server(
 
     let environment = match server.env.as_deref() {
         None => None,
-        Some(label) => match resolve_type(label, &[], types) {
+        Some(label) => match resolve_type(label, team_types, types) {
             Ok(environment) => environment,
             Err(TypeRefusal::Unknown { id, known }) => {
                 problems.push(

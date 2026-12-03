@@ -307,10 +307,16 @@ write_files = true
 
 ### `ssh/trusted-folders.toml`
 
-Written by the app. For each team folder you trust, a snapshot of every server, folder file,
-network profile and cluster, of `known_hosts` and of the environment types. After a
-`git pull`, anything that differs from its snapshot is shown to you field by field, and is
-not used until you accept it. A repository cannot write this file.
+Written by the app. For each team folder you trust, a snapshot of every server and folder
+file (every field but the display name and the description), every network profile, of
+`known_hosts` entry by entry and of the environment types' safeguards (not their names or
+tones). After a `git pull`, a server whose file, a `_folder.toml` above it, its network
+profile in the folder or the environment types differ from their snapshots is not used: what
+changed is shown to you field by field (`servers/prod/web.toml: host`, before and after, as
+written: no variable replaced), and accepting it records the new snapshots of that server's
+items only. A new server, folder file or profile is a change too. A repository cannot write
+this file, and a folder trusted in SpelaionDB is asked about again here. A file of the folder
+that does not load is not recorded: once it loads, it is new.
 
 ## Port knocking
 
@@ -400,7 +406,9 @@ variable never chooses what it names. `description` and `tags` are shown as writ
 | `cmd:<command>` | A command's output: your team's secret manager |
 
 The app reads the value when it connects and keeps it only in memory. `op://` and `cmd:` run
-a program: from a team folder, only once you have trusted it. A command's output is never
+a program: only from your personal files, never from a team folder's, trusted or not (a
+repository's file never chooses a program to run, nor does a profile hop's `command`). A
+command's output is never
 shown, nor the command itself when it fails: only how it ended and what it said on its error
 output. Variables are not replaced in a reference: it is read as written.
 

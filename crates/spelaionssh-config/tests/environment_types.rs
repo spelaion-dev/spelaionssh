@@ -251,7 +251,13 @@ fn a_team_folders_types_are_ignored_until_it_is_trusted() {
     assert!(message.contains("names no environment type"), "{message}");
     let dev = environment(&config, "dev");
     assert_eq!((dev.name.as_str(), dev.guarded), ("Development", false));
-    assert!(config.problems().is_empty(), "{:?}", config.problems());
+    // Its broken file is listed, as any broken file of the folder is, and used for nothing.
+    let problems = config.problems();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(
+        problems[0].file.starts_with(team_dir.path()),
+        "{problems:?}"
+    );
 }
 
 #[test]
