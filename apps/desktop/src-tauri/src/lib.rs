@@ -20,6 +20,7 @@ mod sessions;
 mod settings;
 mod transfer;
 mod update;
+mod windows;
 
 pub use error::{CmdResult, CommandError};
 
@@ -90,13 +91,22 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             update::check_for_update,
             update::live_session_count,
             update::install_update,
+            windows::open_window,
+            windows::move_tabs,
+            windows::take_arriving_tabs,
+            windows::other_windows,
+            windows::page_closes_window,
+            windows::close_window,
         ])
         .events(tauri_specta::collect_events![
             settings::SettingsChanged,
             connections::ConnectionsChanged,
             sessions::SessionEvent,
             prompts::PromptEvent,
-            update::UpdateProgress
+            update::UpdateProgress,
+            windows::TabsArriving,
+            windows::WindowsChanged,
+            windows::WindowCloseRequested
         ])
         .typ::<CommandError>()
 }
@@ -110,27 +120,6 @@ pub fn export_bindings(path: &std::path::Path) -> Result<(), String> {
             path,
         )
         .map_err(|e| e.to_string())
-}
-
-/// The main window, as `tauri.conf.json` describes it (`"create": false` there, so it is built
-/// here): with access to the clipboard, so a paste from the terminal's menu or a mouse button
-/// reads it without the webview asking the person for permission each time (SSH-24), as
-/// SpelaionDB's windows do on Linux. The page that reads it is the app's own, under its Content
-/// Security Policy.
-fn open_main_window(app: &tauri::App) -> Result<tauri::WebviewWindow, Box<dyn std::error::Error>> {
-    let config = app
-        .config()
-        .app
-        .windows
-        .iter()
-        .find(|window| window.label == "main")
-        .ok_or("tauri.conf.json has no \"main\" window")?
-        .clone();
-    Ok(
-        tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
-            .enable_clipboard_access()
-            .build()?,
-    )
 }
 
 /// Starts the app and opens its main window, as `tauri.conf.json` describes it.
@@ -165,11 +154,14 @@ pub fn run() {
                 _ => typed(invoke),
             })
         })
-        // A window that closes cancels the questions it was asked.
+        .manage(windows::Windows::default())
+        // A window that closes cancels the questions it was asked; its page closes its tabs
+        // before it goes (SSH-41).
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {
                 prompts::window_gone(window);
             }
+            windows::on_window_event(window, event);
         })
         .setup(move |app| {
             builder.mount_events(app);
@@ -177,10 +169,8 @@ pub fn run() {
             connections::watch(app.handle().clone());
             #[cfg(feature = "update-test")]
             update::run_test(app.handle().clone());
-            let window = open_main_window(app)?;
-            // The window opens at the interface size of the settings.
-            let size = settings::current().appearance.interface_size;
-            let _ = window.set_zoom(settings::interface_scale(size));
+            // The first window, at the interface size of the settings, as every other.
+            windows::build_window(app.handle(), "main")?;
             Ok(())
         })
         .run(context);

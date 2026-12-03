@@ -220,6 +220,21 @@ export const commands = {
 	 *  app then starts again as the new version.
 	 */
 	installUpdate: (version: string, closingSessions: number) => typedError<null, CommandError>(__TAURI_INVOKE("install_update", { version, closingSessions })),
+	/**  Opens a new window, with `tabs` moved into it (none for an empty one). Returns its label. */
+	openWindow: (tabs: MovedTab_Deserialize[]) => typedError<string, CommandError>(__TAURI_INVOKE("open_window", { tabs })),
+	/**  Moves `tabs` to the open window `to`: they wait there until its page takes them. */
+	moveTabs: (to: string, tabs: MovedTab_Deserialize[]) => typedError<null, CommandError>(__TAURI_INVOKE("move_tabs", { to, tabs })),
+	/**  The tabs waiting for the calling window, taken: each is given once. */
+	takeArrivingTabs: () => typedError<MovedTab_Serialize[], CommandError>(__TAURI_INVOKE("take_arriving_tabs")),
+	/**  The app's other windows, by title, for a tab's "Move to" menu. */
+	otherWindows: () => typedError<WindowItem[], CommandError>(__TAURI_INVOKE("other_windows")),
+	/**
+	 *  The calling window's page closes the window itself from now on: asked to close, the window
+	 *  waits for it (`WindowCloseRequested`, then `close_window`).
+	 */
+	pageClosesWindow: () => typedError<null, CommandError>(__TAURI_INVOKE("page_closes_window")),
+	/**  Closes the calling window: its page has closed its tabs, or moved them. */
+	closeWindow: () => typedError<null, CommandError>(__TAURI_INVOKE("close_window")),
 };
 
 /** Events */
@@ -228,7 +243,10 @@ export const events = {
 	promptEvent: makeEvent<PromptEvent, PromptEvent>("prompt-event"),
 	sessionEvent: makeEvent<SessionEvent_Serialize, SessionEvent_Deserialize>("session-event"),
 	settingsChanged: makeEvent<SettingsChanged_Serialize, SettingsChanged_Deserialize>("settings-changed"),
+	tabsArriving: makeEvent<TabsArriving, TabsArriving>("tabs-arriving"),
 	updateProgress: makeEvent<UpdateProgress_Serialize, UpdateProgress_Deserialize>("update-progress"),
+	windowCloseRequested: makeEvent<WindowCloseRequested, WindowCloseRequested>("window-close-requested"),
+	windowsChanged: makeEvent<WindowsChanged, WindowsChanged>("windows-changed"),
 };
 
 /* Types */
@@ -867,6 +885,54 @@ export type MissingValuesItem = {
 	secrets: NamedSecretItem[],
 };
 
+/**  A moved tab's environment type: its name and tone. */
+export type MovedEnvironment = {
+	name: string,
+	tone: ToneItem,
+};
+
+/**
+ *  A tab on its way to another window: what its page needs to show it again. Only an open
+ *  session moves; its connection, names and title as the source window had them.
+ */
+export type MovedTab = MovedTab_Serialize | MovedTab_Deserialize;
+
+/**
+ *  A tab on its way to another window: what its page needs to show it again. Only an open
+ *  session moves; its connection, names and title as the source window had them.
+ */
+export type MovedTab_Deserialize = {
+	session: SessionIdItem,
+	key: ConnectionKeyItem_Deserialize,
+	name: string,
+	host: string,
+	user?: string | null,
+	guardedType?: string | null,
+	/**  Its environment type as it shows (SSH-131). */
+	environment?: MovedEnvironment | null,
+	customName?: string | null,
+	remoteTitle?: string | null,
+	quick?: QuickItem_Deserialize | null,
+};
+
+/**
+ *  A tab on its way to another window: what its page needs to show it again. Only an open
+ *  session moves; its connection, names and title as the source window had them.
+ */
+export type MovedTab_Serialize = {
+	session: SessionIdItem,
+	key: ConnectionKeyItem_Serialize,
+	name: string,
+	host: string,
+	user: string | null,
+	guardedType: string | null,
+	/**  Its environment type as it shows (SSH-131). */
+	environment: MovedEnvironment | null,
+	customName: string | null,
+	remoteTitle: string | null,
+	quick: QuickItem_Serialize | null,
+};
+
 /**  A secret named in a file (`keychain:<name>`), shared by every connection that names it. */
 export type NamedSecretItem = {
 	/**  As the file names it. */
@@ -1036,10 +1102,16 @@ canRemember: boolean } | { kind: "proxyPassword"; user: string; host: string } |
 /**  A keyboard-interactive question; `echo` says whether what is typed may be shown. */
 { kind: "challenge"; hop: number; host: string; instructions: string; prompt: string; echo: boolean } | { kind: "anotherConnection"; host: string; port: number; user: string; limit: number };
 
-/**  A quick connection's target as the page shows it (CONN-5). */
+/**
+ *  A quick connection's target as the page shows it (CONN-5); it moves with its tab to another
+ *  window (SSH-41).
+ */
 export type QuickItem = QuickItem_Serialize | QuickItem_Deserialize;
 
-/**  A quick connection's target as the page shows it (CONN-5). */
+/**
+ *  A quick connection's target as the page shows it (CONN-5); it moves with its tab to another
+ *  window (SSH-41).
+ */
 export type QuickItem_Deserialize = {
 	/**  As it is typed again: what names the tab and reopens it. */
 	text: string,
@@ -1050,7 +1122,10 @@ export type QuickItem_Deserialize = {
 	port?: number | null,
 };
 
-/**  A quick connection's target as the page shows it (CONN-5). */
+/**
+ *  A quick connection's target as the page shows it (CONN-5); it moves with its tab to another
+ *  window (SSH-41).
+ */
 export type QuickItem_Serialize = {
 	/**  As it is typed again: what names the tab and reopens it. */
 	text: string,
@@ -1440,6 +1515,9 @@ export type StoredSecretItem = {
 	stored: StoredItem,
 };
 
+/**  Tabs wait for this window's page: take them (`take_arriving_tabs`). */
+export type TabsArriving = null;
+
 /**  An open team folder: a group of the tree. */
 export type TeamFolderItem = {
 	/**  Its root, as connections' keys name it. */
@@ -1471,7 +1549,10 @@ export type TerminalSizeItem = {
 
 export type ThemeItem = "system" | "light" | "dark";
 
-/**  The fixed palette of an environment type's badge. */
+/**
+ *  The fixed palette of an environment type's badge; it moves with a tab to another window
+ *  (SSH-41).
+ */
 export type ToneItem = "neutral" | "green" | "blue" | "amber" | "red";
 
 /**  What a check found. */
@@ -1555,6 +1636,21 @@ export type VariableItem = {
 
 /**  A view's id on the page. */
 export type ViewIdItem = number;
+
+/**
+ *  The person asked to close this window: its page closes its tabs, asking first as the
+ *  settings say, then calls `close_window`; or keeps it open.
+ */
+export type WindowCloseRequested = null;
+
+/**  Another window a tab can be moved to. */
+export type WindowItem = {
+	label: string,
+	title: string,
+};
+
+/**  A window opened, closed or changed its title: the list a tab's menu offers changed. */
+export type WindowsChanged = null;
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

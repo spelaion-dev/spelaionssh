@@ -506,8 +506,9 @@ pub async fn open_session(
     Ok(SessionIdItem(session.0))
 }
 
-/// A quick connection's target as the page shows it (CONN-5).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+/// A quick connection's target as the page shows it (CONN-5); it moves with its tab to another
+/// window (SSH-41).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct QuickItem {
     /// As it is typed again: what names the tab and reopens it.
     pub text: String,
@@ -664,6 +665,8 @@ pub async fn set_window_title(title: String, window: tauri::WebviewWindow) -> Cm
         .collect();
     // A window that cannot take a title keeps its own.
     let _ = window.set_title(&title);
+    // The other windows' "Move to" menus name it by its title.
+    let _ = crate::windows::WindowsChanged.emit(window.app_handle());
     Ok(())
 }
 

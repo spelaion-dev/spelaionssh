@@ -250,8 +250,8 @@ in. A new action is added to this table in the same change.
 | A connection's menu (right click, the menu key, Shift+F10, or its row's "…") | what acts on that connection | Open, Edit…, Duplicate, Move to…, Delete… |
 | A folder's menu in the tree | the folder | Expand or Collapse |
 | The tree itself | moving a server | drag a server onto a folder, or onto the tree's empty space for the top (the same as Move to…) |
-| Tab strip | sessions and their tabs: a middle click closes, dragging reorders | Close |
-| A tab's menu (right click, the menu key, Shift+F10) | what acts on that tab | Rename…, Duplicate, Split to the right, Split down, Tile panes (a split tab), Close other tabs, Close |
+| Tab strip | sessions and their tabs: a middle click closes, dragging reorders, dropping a tab outside its window moves it to a new one (SSH-41) | Close |
+| A tab's menu (right click, the menu key, Shift+F10) | what acts on that tab | Rename…, Duplicate, Split to the right, Split down, Tile panes (a split tab), Move to new window, Move to (each other window, by its title), Close other tabs, Close |
 | Settings' Known hosts | what the app trusts about servers (SSH-132) | Remove… a key or an authority of the app's own file, Add authority…; the person's and the team folders' files read-only |
 | A changed or revoked key's error, in its tab | the line that blocks | Open known hosts… (searching for its host; never accepting the new key) |
 | A split tab's panes (SSH-40) | the panes | drag a divider to resize; a click gives a pane the focus |
@@ -293,6 +293,7 @@ in. A new action is added to this table in the same change.
 | The Settings dialog | Escape, or the keys of "Close the tab", close it; the app's other shortcuts do nothing while it is open |
 | Windows (SSH-41, not changeable) | Ctrl+Shift+N a new window; Ctrl+Shift+M move the tab to a new window |
 | A split tab, a terminal focused or not (Windows Terminal's keys) | Alt+Shift+Plus split to the right, Alt+Shift+Minus split down; Alt+arrows move the focus; Alt+Shift+arrows resize; Ctrl+Alt+arrows swap with the pane on that side; Ctrl+Shift+Enter the focused pane fills the tab, or goes back; Ctrl+Shift+W closes the focused pane (asking first when its session is live) |
+| Anywhere, a terminal focused or not (SSH-41) | Ctrl+Shift+M moves the focused pane (the tab, when it is not split) to a new window, its session kept; Ctrl+Shift+N opens a new, empty window |
 | A focused terminal | every key is the terminal's, except the split panes' keys above, Ctrl+Shift+C copy (Windows: also Ctrl+C while text is selected; macOS: ⌘C) and the system's paste, which asks first for several lines |
 | The tab strip, focused | ← → the next and previous tab; Shift+← → move the tab; Home End the first and last |
 | The connection tree, focused | ↑ ↓ Home End select; → opens a folder, then goes into it; ← closes it, or goes to the folder above; Enter (or a double click) opens a server, or opens and closes a folder; F2 edit; Delete delete, after its confirmation; the menu key or Shift+F10 the row's menu; Escape cancels a drag |

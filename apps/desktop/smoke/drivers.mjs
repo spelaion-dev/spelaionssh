@@ -7,6 +7,9 @@
 // - `typeInto(selector, text)`: real keystrokes into the element, as a person types.
 // - `pressEnter(selector)`: the Enter key in the element.
 // - `screenshot(file)`: a PNG of the window.
+// - `switchTo(label)`: drive the app's window `label` from now on (`main`, `window-1`…): the
+//   one whose page says so, waited for while it opens (SSH-41).
+// - `evaluateIn(label, expression)`: `evaluate` in another window, without driving it.
 // - `quit()`: ends the session and the app.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -86,45 +89,76 @@ export async function cdp({ app, env, port, log }) {
       resolve(code);
     }),
   );
+  // Every window's page, as the debugging port lists them.
+  const pages = async () => {
+    for (const host of ["127.0.0.1", "[::1]"]) {
+      try {
+        const listed = await (await fetch(`http://${host}:${port}/json`)).json();
+        return listed.filter((p) => p.type === "page" && !p.url.startsWith("devtools:"));
+      } catch {
+        // Not this address.
+      }
+    }
+    return [];
+  };
   let page;
   try {
-    page = await until("the app's page over CDP", 120_000, async () => {
-      for (const host of ["127.0.0.1", "[::1]"]) {
-        try {
-          const pages = await (await fetch(`http://${host}:${port}/json`)).json();
-          const found = pages.find((p) => p.type === "page" && !p.url.startsWith("devtools:"));
-          if (found) return found;
-        } catch {
-          // Not this address.
-        }
-      }
-      return undefined;
-    });
+    page = await until("the app's page over CDP", 120_000, async () => (await pages())[0]);
   } catch (error) {
     diagnose(port, env, log);
     throw error;
   }
-  const ws = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener("open", resolve, { once: true });
-    ws.addEventListener("error", reject, { once: true });
-  });
   let id = 0;
   const pending = new Map();
-  ws.addEventListener("message", (event) => {
-    const message = JSON.parse(event.data);
-    const waiting = pending.get(message.id);
-    if (!waiting) return;
-    pending.delete(message.id);
-    if (message.error) waiting.reject(new Error(JSON.stringify(message.error)));
-    else waiting.resolve(message.result);
-  });
-  const call = (method, params = {}) =>
+  const LABEL = "window.__TAURI_INTERNALS__.metadata.currentWindow.label";
+  const connect = async (target) => {
+    const socket = new WebSocket(target.webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => {
+      socket.addEventListener("open", resolve, { once: true });
+      socket.addEventListener("error", reject, { once: true });
+    });
+    socket.addEventListener("message", (event) => {
+      const message = JSON.parse(event.data);
+      const waiting = pending.get(message.id);
+      if (!waiting) return;
+      pending.delete(message.id);
+      if (message.error) waiting.reject(new Error(JSON.stringify(message.error)));
+      else waiting.resolve(message.result);
+    });
+    return socket;
+  };
+  let ws = await connect(page);
+  // A call that never answers fails, saying which, rather than holding the test.
+  const callOn = (socket, method, params = {}) =>
     new Promise((resolve, reject) => {
       const me = ++id;
-      pending.set(me, { resolve, reject });
-      ws.send(JSON.stringify({ id: me, method, params }));
+      const timer = setTimeout(() => {
+        pending.delete(me);
+        reject(new Error(`CDP ${method} did not answer`));
+      }, 20_000);
+      pending.set(me, {
+        resolve: (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        reject: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+      });
+      socket.send(JSON.stringify({ id: me, method, params }));
     });
+  /** The page of the window `label`, on a connection of its own, or `undefined`. */
+  const windowPage = async (label) => {
+    for (const target of await pages()) {
+      const socket = await connect(target);
+      const found = await callOn(socket, "Runtime.evaluate", { expression: LABEL, returnByValue: true }).catch(() => null);
+      if (found?.result?.value === label) return { target, socket };
+      socket.close();
+    }
+    return undefined;
+  };
+  const call = (method, params = {}) => callOn(ws, method, params);
   const focus = async (selector) => {
     const found = await call("Runtime.evaluate", {
       expression: `(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return false; e.focus(); return true; })()`,
@@ -158,6 +192,23 @@ export async function cdp({ app, env, port, log }) {
     async screenshot(file) {
       const result = await call("Page.captureScreenshot", { format: "png" });
       writeFileSync(file, Buffer.from(result.data, "base64"));
+    },
+    async switchTo(label) {
+      const found = await until(`the window "${label}" over CDP`, 30_000, () => windowPage(label));
+      ws.close();
+      ws = found.socket;
+      page = found.target;
+      log(`driving the window "${label}"`);
+    },
+    async evaluateIn(label, expression) {
+      const found = await until(`the window "${label}" over CDP`, 30_000, () => windowPage(label));
+      try {
+        const result = await callOn(found.socket, "Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+        if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
+        return result.result.value;
+      } finally {
+        found.socket.close();
+      }
     },
     alive: () => child.exitCode === null,
     async quit() {
@@ -225,6 +276,29 @@ export async function webdriver({ app, env, port, tauriDriver, nativeDriver, log
     async screenshot(file) {
       const png = await request("GET", `${base}/screenshot`);
       writeFileSync(file, Buffer.from(png, "base64"));
+    },
+    async switchTo(label) {
+      await until(`the window "${label}" over WebDriver`, 30_000, async () => {
+        for (const handle of await request("GET", `${base}/window/handles`)) {
+          await request("POST", `${base}/window`, { handle });
+          const value = await request("POST", `${base}/execute/sync`, {
+            script: "return window.__TAURI_INTERNALS__.metadata.currentWindow.label;",
+            args: [],
+          });
+          if (value === label) return true;
+        }
+        return undefined;
+      });
+      log(`driving the window "${label}"`);
+    },
+    async evaluateIn(label, expression) {
+      const current = await request("GET", `${base}/window`);
+      await this.switchTo(label);
+      try {
+        return await this.evaluate(expression);
+      } finally {
+        await request("POST", `${base}/window`, { handle: current });
+      }
     },
     alive: () => server.exitCode === null,
     async quit() {

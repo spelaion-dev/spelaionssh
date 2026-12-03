@@ -131,6 +131,21 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
   the tint's contrast from `styles.css`'s tokens; the smoke test checks the names, the border
   and the tint on open sessions. `.pane-body` is a flex column so the header and the terminal
   share the pane.
+- Several windows (SSH-41, WORK-3, ADR-004): `src-tauri/src/windows.rs` and `src/windows.ts`.
+  Every window is the same page, built from the main window's description (`build_window`,
+  label `window-N`). Moving a tab is the target window attaching views to its sessions (the
+  screen rebuilt from the core's copy, ADR-020) and the source dropping its own with
+  `closed`, never `close_session`: no reconnect. The tabs on their way (`MovedTab`) wait in
+  `Windows` under the target's label until its page takes them (`take_arriving_tabs`, on start
+  and on `TabsArriving`), so a window still loading loses none. Only an open session moves;
+  a split tab moves its panes, which arrive as tabs (its layout is not carried). A window asked
+  to close tells its page (`WindowCloseRequested`, once the page said `page_closes_window`):
+  the page closes its tabs, asking first as the settings say, then calls `close_window`; a page
+  that never started never holds its window open. Questions already go to the window that
+  asked (`prompts::interaction`). The smoke test moves a running program (`top` on sh,
+  `ping -t` on cmd) to a new window and back, checks a mark set in the shell is still there,
+  and that a question opens in the window that asked (its drivers' `switchTo` and
+  `evaluateIn`).
 - `src/teams.ts`, `components/OpenTeamFolder.tsx`, `components/ReviewChanges.tsx`
   (`scripts/teams.test.mjs`): a group's need (trust, review or nothing), the folder typed by
   its path (no file dialog yet: SSH-88), and the review, field by field, accepted per item or

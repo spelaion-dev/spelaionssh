@@ -8,6 +8,7 @@ import {
   type SessionNoticeItem,
   type SessionStateItem,
   type SettingsState_Serialize,
+  type WindowItem,
 } from "./bindings";
 import { ActivityBar } from "./components/ActivityBar";
 import { ConnectionDialog } from "./components/ConnectionDialog";
@@ -24,6 +25,7 @@ import { TerminalView } from "./components/TerminalView";
 import { UpdateDialog, UpdateNotice } from "./components/Updates";
 import {
   type Connection,
+  adopted,
   closed,
   displayName,
   NO_TABS,
@@ -68,6 +70,7 @@ import type { SidebarRequest } from "./components/Sidebar";
 import { chooseTheme } from "./theme";
 import { checksOnStart, type Offer, offered, type UpdateState } from "./updates";
 import { asksValues } from "./values";
+import { movedOf, tabOfMoved } from "./windows";
 
 /** The size a session opens at, before its terminal has fitted its pane and said its own. */
 const OPENING_SIZE = { cols: 120, rows: 32 };
@@ -126,7 +129,15 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     setSettingsOpen("knownHosts");
   };
   /** Tabs waiting for the person to confirm closing their live sessions. */
-  const [confirmClose, setConfirmClose] = useState<{ readonly ids: readonly number[]; readonly live: number; readonly name: string } | null>(null);
+  const [confirmClose, setConfirmClose] = useState<{
+    readonly ids: readonly number[];
+    readonly live: number;
+    readonly name: string;
+    /** The window closes once they are (SSH-41). */
+    readonly window?: boolean;
+  } | null>(null);
+  /** The app's other windows, which a tab can be moved to (SSH-41). */
+  const [windows, setWindows] = useState<readonly WindowItem[]>([]);
   /** The tab being renamed. */
   const [renaming, setRenaming] = useState<number | null>(null);
   /** The command palette (SSH-47). */
@@ -171,7 +182,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       } else {
         // The panes' keys act in a focused terminal too: it lets them through (SSH-40).
         const action = paneKey(event);
-        if (action !== null && tabsRef.current.active !== null) {
+        if (action !== null && (tabsRef.current.active !== null || action.kind === "newWindow")) {
           event.preventDefault();
           paneAction(action);
         }
@@ -391,6 +402,10 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
 
   /** What a pane key does to the tab in front. */
   const paneAction = (action: (typeof PANE_KEYS)[number]["action"]) => {
+    if (action.kind === "newWindow") {
+      void commands.openWindow([]);
+      return;
+    }
     const current = tabsRef.current;
     const leader = current.active;
     if (leader === null) return;
@@ -421,6 +436,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         }
         return;
       }
+      case "moveToNewWindow":
+        void moveToWindow([focused], null);
+        return;
       default: {
         const unknown: never = action;
         return unknown;
@@ -440,6 +458,59 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     const session = tab ? sessionOf(tab) : null;
     if (session !== null) void commands.reconnectSession(session);
   };
+
+  /** Moves panes to the window `to`, or a new one (`null`), their sessions kept (SSH-41): that
+   *  window attaches its views, and these are dropped here without closing anything. A pane
+   *  whose session is not open stays. */
+  const moveToWindow = async (ids: readonly number[], to: string | null) => {
+    const moving = tabsRef.current.tabs.filter((tab) => ids.includes(tab.id) && movedOf(tab) !== null);
+    const moved = moving.flatMap((tab) => movedOf(tab) ?? []);
+    if (moved.length === 0) return;
+    const result = to === null ? await commands.openWindow(moved) : await commands.moveTabs(to, moved);
+    if (result.status !== "ok") return;
+    setTabs((current) => moving.reduce((acc, tab) => closed(acc, tab.id), current));
+  };
+
+  /** Asked to close the window: its tabs close first, asking as the settings say. */
+  const closeWindow = () => {
+    const closing = tabsRef.current.tabs;
+    const question = settingsRef.current?.closeQuestion ?? "liveSession";
+    const { ask, live } = asksBeforeClosing(question, closing, statesRef.current);
+    const first = closing[0];
+    if (ask && first) {
+      setConfirmClose({ ids: closing.map((tab) => tab.id), live, name: tabLabel(first, settingsRef.current?.remoteTitle ?? false), window: true });
+    } else {
+      closeNow(closing.map((tab) => tab.id));
+      void commands.closeWindow();
+    }
+  };
+  const closeWindowRef = useRef(closeWindow);
+  closeWindowRef.current = closeWindow;
+
+  // This window's part of several (SSH-41): the tabs moved to it, the other windows a tab can
+  // go to, and closing it once its tabs are closed.
+  useEffect(() => {
+    const take = async () => {
+      const result = await commands.takeArrivingTabs();
+      if (result.status !== "ok" || result.data.length === 0) return;
+      setTabs((current) => result.data.reduce((acc, moved) => adopted(acc, tabOfMoved(moved, newTabId())), current));
+    };
+    const others = async () => {
+      const result = await commands.otherWindows();
+      if (result.status === "ok") setWindows(result.data);
+    };
+    void commands.pageClosesWindow();
+    void take();
+    void others();
+    const listening = [
+      events.tabsArriving.listen(() => void take()),
+      events.windowsChanged.listen(() => void others()),
+      events.windowCloseRequested.listen(() => closeWindowRef.current()),
+    ];
+    return () => {
+      for (const unlisten of listening) void unlisten.then((stop) => stop());
+    };
+  }, []);
 
   /** Runs a command of the palette or of its keys (SSH-47). One that needs a tab does nothing
    *  while there is none. */
@@ -594,6 +665,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           onSplit={splitPane}
           onTile={tilePanes}
           splitTabs={new Set(tabs.groups.keys())}
+          windows={windows}
+          onMoveToWindow={(id, to) => void moveToWindow(panesOf(tabsRef.current.groups, id), to)}
           onMove={(id, to) => setTabs((current) => moved(current, id, to))}
         />
         <div className="workspace">
@@ -734,6 +807,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           onClose={() => {
             closeNow(confirmClose.ids);
             setConfirmClose(null);
+            if (confirmClose.window) void commands.closeWindow();
           }}
         />
       )}

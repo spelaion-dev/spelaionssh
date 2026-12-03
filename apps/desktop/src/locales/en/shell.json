@@ -129,6 +129,8 @@
     "rename": "Rename…",
     "duplicate": "Duplicate",
     "reconnect": "Reconnect",
+    "moveToNewWindow": "Move to new window",
+    "moveToWindow": "Move to {{title}}",
     "closeOthers": "Close other tabs",
     "closeTab": "Close",
     "actions": "Actions for {{name}}",
