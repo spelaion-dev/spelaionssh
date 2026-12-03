@@ -191,3 +191,28 @@ async fn a_server_agents_may_not_use_is_never_reached() {
         AuditOutcome::Refused
     );
 }
+
+/// MCP threat model: an agent's command is not a session. No session opens, so no view shows
+/// it, nobody types into it, and it cannot be in an input group (ADR-009): there is no session
+/// for a group to hold. And no input reaches it: it reads end of input at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agents_command_is_no_session_and_reads_no_input() {
+    let Some((_dir, core, store)) = fixture().await else {
+        return;
+    };
+    let mut events = core.subscribe();
+    let output = core
+        .agent_run_command(
+            &store,
+            "test-agent",
+            target(),
+            "cat; echo end-of-input",
+            CommandLimits::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "end-of-input\n");
+    assert!(core.sessions().is_empty(), "{:?}", core.sessions());
+    let heard = tokio::time::timeout(std::time::Duration::from_millis(300), events.recv()).await;
+    assert!(heard.is_err(), "the core announced something: {heard:?}");
+}

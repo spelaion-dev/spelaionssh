@@ -10,7 +10,7 @@ use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, CallToolResult};
 use spelaionssh_config::AGENTS_FILE;
 use spelaionssh_core::agents::{CommandLimits, FileLimits};
-use spelaionssh_mcp::McpServer;
+use spelaionssh_mcp::{DATA_NOTE, McpServer};
 use spelaionssh_store::{AuditAction, AuditOutcome, FILE_NAME, Store};
 use spelaionssh_testing as env;
 
@@ -195,6 +195,8 @@ async fn text_and_bytes_are_written_listed_and_read_back_within_the_limits() {
         .await,
     );
     assert_eq!(read["encoding"], "utf-8");
+    // A file's content is data from the server, and says so (MCP-7).
+    assert_eq!(read["note"], DATA_NOTE);
     assert_eq!(read["content"], "hello, files\n");
 
     // Bytes that are not text go in and come out as base64.
@@ -219,6 +221,7 @@ async fn text_and_bytes_are_written_listed_and_read_back_within_the_limits() {
         )
         .await,
     );
+    assert_eq!(listed["note"], DATA_NOTE);
     let names: Vec<&str> = listed["entries"]
         .as_array()
         .unwrap()

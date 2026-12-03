@@ -915,6 +915,36 @@ mod tests {
         closes(&connection).await;
     }
 
+    /// ADR-021, MCP threat model: an agent at a full server is refused at once. Nobody is
+    /// asked, even someone who would say yes, and no second connection opens; it says the
+    /// limit, so the agent can call again when a session ends.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_full_server_refuses_an_agent_and_never_opens_a_second_connection_for_it() {
+        let Some(server) = server(env::SSH_ONE_SESSION) else {
+            return;
+        };
+        let person = Person::answering(true);
+        let first = server.channel(&person).await;
+        let would_say_yes = Person::answering(true);
+        let agent = Asker::Agent {
+            keep: Duration::from_secs(60),
+        };
+        let Err(Unavailable::Refused(refused)) = server.session(agent, &would_say_yes).await else {
+            panic!("the agent's request was not refused");
+        };
+        assert_eq!(refused.open, 1);
+        let message = refused.message;
+        assert!(message.contains("refused one more session"), "{message}");
+        assert!(message.contains("with 1 open"), "{message}");
+        assert!(would_say_yes.asked().is_empty(), "an agent's call asked");
+        assert_eq!(first.connection.sessions_open(), 1);
+        // The person's own next request is still theirs to answer: the agent took nothing.
+        let next = Person::answering(false);
+        assert!(server.session(Asker::Person, &next).await.is_err());
+        assert_eq!(next.asked().len(), 1);
+        release(first).await;
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_full_server_asks_the_person_and_opens_a_second_connection_only_on_yes() {
         let Some(server) = server(env::SSH_ONE_SESSION) else {
