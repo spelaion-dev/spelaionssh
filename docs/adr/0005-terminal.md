@@ -149,3 +149,13 @@ delivering the key, and it stops before encryption and the socket.
   several sessions flooding at once, more than one window (experiment 3), an input method,
   hours of use, a Windows machine without a GPU, and recovery from a lost graphics context
   other than by reaching the 16-context limit.
+
+**In the app (SSH-152, 2026-12-03)**, on the same Windows machine, the release build with
+`--features measure` (`apps/desktop/scripts/measure.mjs`, figures in
+`apps/desktop/measurements/windows.md`), against testing/docker's target over SSH: PERF-5
+met (3.01 / 4.45 / 17.72 ms from a real key press to its bytes in the command); a key typed
+while another session of the window floods, 10.38 ms at the 95th percentile (PERF-6 met);
+with 100 MB on screen the longest frame gaps were 67.0, 103.6 and 97.5 ms in three runs, so
+PERF-6's 100 ms was missed once, by 3.6 ms. The flood went at 3.6–3.8 MB/s against the
+spike's ~29 MB/s, a regression not explained yet (SSH-161), and the frame gaps were measured
+at that low rate.

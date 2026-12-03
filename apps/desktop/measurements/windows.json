@@ -1,0 +1,88 @@
+{
+ "label": "windows",
+ "date": "2026-12-03T03:12:32.412Z",
+ "host": {
+  "os": "Windows 11 Pro (10.0.26300, win32/x64)",
+  "cpu": "AMD Ryzen 9 5900X 12-Core Processor, 24 threads",
+  "ramGb": 32,
+  "gpu": "NVIDIA GeForce RTX 3080 Ti",
+  "cpuBusyPercentBefore": 0,
+  "buildProcessesBefore": 2,
+  "dockerContainers": 57
+ },
+ "bytes": 104857600,
+ "results": {
+  "latencyIdle": {
+   "pressToInputMs": {
+    "n": 200,
+    "p50": 3.0103999999999997,
+    "p95": 4.4521,
+    "p99": 17.7245,
+    "max": 187.4783
+   },
+   "lost": 0,
+   "stopped": null
+  },
+  "flood": [
+   {
+    "seconds": 26.371,
+    "megabytesPerSecond": 3.7920442910773198,
+    "frameGapMs": {
+     "n": 4248,
+     "p50": 6.099999999998545,
+     "p95": 6.200000000004366,
+     "p99": 10.099999999998545,
+     "max": 67,
+     "over100ms": 0
+    }
+   },
+   {
+    "seconds": 26.071,
+    "megabytesPerSecond": 3.8356794906217635,
+    "frameGapMs": {
+     "n": 4193,
+     "p50": 6.100000000005821,
+     "p95": 6.2000000000116415,
+     "p99": 12.099999999991269,
+     "max": 103.60000000000582,
+     "over100ms": 1
+    }
+   },
+   {
+    "seconds": 27.81,
+    "megabytesPerSecond": 3.5958288385472854,
+    "frameGapMs": {
+     "n": 4453,
+     "p50": 6.100000000005821,
+     "p95": 6.2000000000116415,
+     "p99": 12.10000000000582,
+     "max": 97.5,
+     "over100ms": 0
+    }
+   }
+  ],
+  "latencyDuringFlood": {
+   "pressToInputMs": {
+    "n": 200,
+    "p50": 5.3599,
+    "p95": 10.3798,
+    "p99": 14.099799999999998,
+    "max": 37.729899999999994
+   },
+   "lost": 0,
+   "stopped": null,
+   "floodStillRunning": true,
+   "frameGapMs": {
+    "n": 3944,
+    "p50": 6.100000000005821,
+    "p95": 6.30000000000291,
+    "p99": 12.200000000011642,
+    "max": 48.59999999997672,
+    "over100ms": 0
+   }
+  }
+ },
+ "webview": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+ "devicePixelRatio": 1,
+ "renderer": "the settings default (WebGL while on screen)"
+}

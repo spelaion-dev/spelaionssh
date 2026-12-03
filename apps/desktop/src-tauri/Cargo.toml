@@ -34,6 +34,9 @@ required-features = ["bindings"]
 [features]
 # Builds the `export-bindings` development tool (see above).
 bindings = []
+# The measurement build of PERF-5 and PERF-6 (src/measure.rs, scripts/measure.mjs): real key
+# presses timed to their bytes. Never in a release the app ships.
+measure = ["dep:enigo"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -41,6 +44,9 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 # The system's fixed-width fonts, for the settings page (src/settings.rs).
 fontdb = "0.24"
+# Real key presses, for the measurement build only (`measure`, src/measure.rs), as phase 0's
+# spike did. Without x11rb's default features: no libxdo to install on Linux.
+enigo = { version = "0.6", optional = true, default-features = false, features = ["x11rb"] }
 # Catches a panic of an async command (src/panics.rs).
 futures-util = "0.3"
 serde = { workspace = true }
