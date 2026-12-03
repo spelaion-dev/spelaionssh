@@ -519,6 +519,46 @@ impl Actor {
         self.set_state(SessionState::Connecting {
             stage: ConnectStage::Opening,
         });
+        // A container saved as a connection (SSH-96): found now, on the host's connection, and
+        // opened instead of the host's shell. Found again on every reconnect.
+        let found;
+        let connection = match &connection.container {
+            Some(saved) => {
+                let lookup = crate::containers::find_saved(&shared, saved);
+                let target = match self.while_connecting(lookup, None, total).await {
+                    Some(Ok(target)) => crate::containers::InContainer::Engine(target),
+                    Some(Err(message)) => {
+                        return Some(SessionState::Failed {
+                            failure: Failure {
+                                stage: ConnectStage::Opening,
+                                kind: FailureKind::Other {
+                                    detail: message.clone(),
+                                },
+                                message,
+                            },
+                        });
+                    }
+                    None => return None,
+                };
+                found = match crate::core::in_container(connection.clone(), &target) {
+                    Ok(found) => found,
+                    Err(error) => {
+                        return Some(SessionState::Failed {
+                            failure: Failure {
+                                stage: ConnectStage::Opening,
+                                kind: FailureKind::Other {
+                                    detail: error.clone(),
+                                },
+                                message: error,
+                            },
+                        });
+                    }
+                };
+                self.container = Some(target);
+                &found
+            }
+            None => connection,
+        };
         let requested = self.size;
         let x_server = self.core.upgrade().map(|core| core.x_server());
         let starting = start_shell(channel, connection, requested, x_server);

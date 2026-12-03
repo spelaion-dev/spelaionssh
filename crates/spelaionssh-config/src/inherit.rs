@@ -432,6 +432,8 @@ pub(crate) fn inherit(
         schema_version: server.schema_version,
         name: server.name.clone(),
         description: server.description.clone(),
+        // The server's own: no folder can say it.
+        container: server.container.clone(),
         ..ServerFile::new(server.host.clone())
     };
     let mut origins = BTreeMap::new();

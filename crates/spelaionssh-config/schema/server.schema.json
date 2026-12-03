@@ -38,6 +38,17 @@
       "format": "uint32",
       "minimum": 1
     },
+    "container": {
+      "description": "A container on this server's host (CONT-6, SSH-96): opening the server goes straight\ninto it, found by its name or a label when the session opens. This server's own: a\nfolder cannot say it. Not for Telnet.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ContainerSection"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "description": {
       "description": "For people.",
       "type": [
@@ -236,6 +247,65 @@
         "key",
         "password",
         "keyboard-interactive"
+      ]
+    },
+    "ContainerEngineName": {
+      "description": "A container engine `[container]` may name.",
+      "type": "string",
+      "enum": [
+        "docker",
+        "podman"
+      ]
+    },
+    "ContainerSection": {
+      "description": "`[container]`: which container of the host to open, and what of it. Never a program: the\nengine is one of two, run as the host's `PATH` finds it (ADR-015, ADR-022).",
+      "type": "object",
+      "properties": {
+        "engine": {
+          "description": "`docker` or `podman`; when absent, the host's `docker`, else its `podman`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ContainerEngineName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "label": {
+          "description": "A label the container carries, `key=value`, so a container that is recreated or renamed\nis still found. One of `name` and `label`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "The container's name: letters, digits, `_`, `.` and `-`, starting with a letter or a\ndigit. One of `name` and `label`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session": {
+          "description": "`shell` (when absent): the first of `bash` and `sh` it has; or `logs`, followed.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ContainerSessionKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ContainerSessionKind": {
+      "description": "What a saved container opens.",
+      "type": "string",
+      "enum": [
+        "shell",
+        "logs"
       ]
     },
     "FilesProtocol": {

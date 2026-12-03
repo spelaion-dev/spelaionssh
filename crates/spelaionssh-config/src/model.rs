@@ -127,6 +127,49 @@ pub struct ServerFile {
     /// a folder says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before_connect: Option<String>,
+    /// A container on this server's host (CONT-6, SSH-96): opening the server goes straight
+    /// into it, found by its name or a label when the session opens. This server's own: a
+    /// folder cannot say it. Not for Telnet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container: Option<ContainerSection>,
+}
+
+/// `[container]`: which container of the host to open, and what of it. Never a program: the
+/// engine is one of two, run as the host's `PATH` finds it (ADR-015, ADR-022).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ContainerSection {
+    /// `docker` or `podman`; when absent, the host's `docker`, else its `podman`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<ContainerEngineName>,
+    /// The container's name: letters, digits, `_`, `.` and `-`, starting with a letter or a
+    /// digit. One of `name` and `label`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// A label the container carries, `key=value`, so a container that is recreated or renamed
+    /// is still found. One of `name` and `label`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// `shell` (when absent): the first of `bash` and `sh` it has; or `logs`, followed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<ContainerSessionKind>,
+}
+
+/// A container engine `[container]` may name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ContainerEngineName {
+    Docker,
+    Podman,
+}
+
+/// What a saved container opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ContainerSessionKind {
+    #[default]
+    Shell,
+    Logs,
 }
 
 impl ServerFile {
@@ -158,6 +201,7 @@ impl ServerFile {
             files: None,
             tools: None,
             before_connect: None,
+            container: None,
         }
     }
 }
@@ -659,12 +703,29 @@ x11 = false
 
     #[test]
     fn reserved_tables_are_not_read_yet() {
-        // `[[forwards]]` and `[container]` are fixed by the items that build them.
-        for text in [
-            "schema_version = 1\nhost = \"h\"\n[[forwards]]\nlocal = 1\n",
-            "schema_version = 1\nhost = \"h\"\n[container]\nname = \"x\"\n",
+        // `[[forwards]]` is fixed by the item that builds it.
+        let text = "schema_version = 1\nhost = \"h\"\n[[forwards]]\nlocal = 1\n";
+        assert!(parse(text).is_err(), "{text}");
+    }
+
+    #[test]
+    fn a_server_names_its_container_and_a_folder_cannot() {
+        let server = parse(
+            "schema_version = 1\nhost = \"h\"\n[container]\nengine = \"podman\"\nlabel = \"app=web\"\nsession = \"logs\"\n",
+        )
+        .expect("a server with a container");
+        let container = server.container.expect("its container");
+        assert_eq!(container.engine, Some(ContainerEngineName::Podman));
+        assert_eq!(container.label.as_deref(), Some("app=web"));
+        assert_eq!(container.session, Some(ContainerSessionKind::Logs));
+        // Never a program, and nothing it does not know.
+        for refused in [
+            "schema_version = 1\nhost = \"h\"\n[container]\nengine = \"/bin/sh\"\nname = \"x\"\n",
+            "schema_version = 1\nhost = \"h\"\n[container]\nname = \"x\"\nprogram = \"sh\"\n",
         ] {
-            assert!(parse(text).is_err(), "{text}");
+            assert!(parse(refused).is_err(), "{refused}");
         }
+        let folder = "schema_version = 1\n[container]\nname = \"x\"\n";
+        assert!(parse_folder(Path::new("_folder.toml"), folder).is_err());
     }
 }
