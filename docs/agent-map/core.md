@@ -133,6 +133,16 @@ Service over libdbus) in the brand's service `Spelaion`; tests use one in memory
 `Core::with_keychain` takes it. No keychain at all is `KeychainError::Unavailable`, whose
 message names a key, an agent and `prompt`.
 
+`src/onboarding.rs` (SSH-85, TEAM-8): `Core::missing_values` is `Config::needs` (the
+`${user.*}` variables with no value and every `keychain:<name>` the server and its route name,
+behind the same trust gate as `resolve`) less the named secrets the keychain holds; none with
+no keychain. `Core::give_values` recomputes them and refuses the whole answer
+(`OnboardingError::NotAsked`) when a variable or an entry is not one of them, before writing
+anything: no window writes another connection's entry, a server's own, or a value already
+kept. Variables go to `user.toml`, secrets through `remember`. `named_secrets`,
+`set_named_secret` and `forget_named_secret` take only entries that `Config::named_secrets`
+lists (personal files and trusted, unchanged team folders): never a value read out.
+
 `op://` and `cmd:` (SSH-83) run through the `Programs` trait (`SystemPrograms`: `op read
 <reference>`, `sh -c` or `cmd /C`), on a blocking thread with the rest of the reading
 (`Actor::plan`). A failure says how the program ended and what it wrote on its error output,

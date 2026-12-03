@@ -200,6 +200,13 @@ pub enum PromptEvent {
 #[specta(transparent)]
 pub struct SecretText(#[specta(type = String)] Secret);
 
+impl SecretText {
+    /// The secret, for the core.
+    pub(crate) fn into_secret(self) -> Secret {
+        self.0
+    }
+}
+
 impl<'de> Deserialize<'de> for SecretText {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         String::deserialize(deserializer).map(|text| SecretText(Secret::new(text)))

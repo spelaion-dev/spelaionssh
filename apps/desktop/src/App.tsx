@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { commands, events, type SessionStateItem, type SettingsState_Serialize } from "./bindings";
+import { commands, events, type MissingValuesItem, type SessionStateItem, type SettingsState_Serialize } from "./bindings";
 import { ActivityBar } from "./components/ActivityBar";
 import { Dialog } from "./components/Dialog";
 import { EmptyState } from "./components/EmptyState";
 import { Icon } from "./components/Icons";
+import { MissingValues } from "./components/MissingValues";
 import { Prompts } from "./components/PromptDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
@@ -13,6 +14,7 @@ import { TerminalView } from "./components/TerminalView";
 import {
   type Connection,
   closed,
+  displayName,
   NO_TABS,
   opened,
   sessionOf,
@@ -39,6 +41,7 @@ import type { Settings, SettingsCategory } from "./settings";
 import { matches, SHORTCUTS } from "./shortcuts";
 import { CONNECTIONS, HIDDEN, type SidePanel, toggled } from "./sidePanel";
 import { chooseTheme } from "./theme";
+import { asksValues } from "./values";
 
 /** The size a session opens at, before its terminal has fitted its pane and said its own. */
 const OPENING_SIZE = { cols: 120, rows: 32 };
@@ -71,6 +74,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const [confirmClose, setConfirmClose] = useState<{ readonly ids: readonly number[]; readonly live: number; readonly name: string } | null>(null);
   /** The tab being renamed. */
   const [renaming, setRenaming] = useState<number | null>(null);
+  // A connection that needs values the person has not given, asked before it opens (SSH-85).
+  const [asking, setAsking] = useState<{ readonly connection: Connection; readonly missing: MissingValuesItem } | null>(null);
   // What the listeners below read without being made again.
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
@@ -194,7 +199,17 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     };
   }, []);
 
+  /** Opens a connection in a new tab; first, every value it needs that the person has not
+   *  given is asked, together, once (TEAM-8). One the core refuses to look at (an untrusted or
+   *  changed team folder) opens, and its tab says why. */
   const openConnection = (connection: Connection) => {
+    void commands.missingValues(connection.key).then((result) => {
+      if (result.status === "ok" && asksValues(result.data)) setAsking({ connection, missing: result.data });
+      else openTab(connection);
+    });
+  };
+
+  const openTab = (connection: Connection) => {
     const id = newTabId();
     setTabs((current) => opened(current, connection, id));
     startSession(id, connection.key);
@@ -314,6 +329,19 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         </div>
       </main>
       <Prompts />
+      {asking && (
+        <MissingValues
+          connectionKey={asking.connection.key}
+          name={displayName(asking.connection)}
+          missing={asking.missing}
+          onCancel={() => setAsking(null)}
+          onSaved={() => {
+            const { connection } = asking;
+            setAsking(null);
+            openTab(connection);
+          }}
+        />
+      )}
       {settingsOpen !== null &&
         (settings ? (
           <SettingsDialog

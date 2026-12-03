@@ -8,6 +8,7 @@ import { matches, SHORTCUTS } from "../shortcuts";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
 import { KeysPage } from "./KeysPage";
+import { UserValues } from "./UserValues";
 
 /** Settings, a floating dialog as in SpelaionDB (SSH-154): the categories on the left, the
  *  chosen one on the right. Every change is saved at once by the configuration in
@@ -72,6 +73,8 @@ export function SettingsDialog({
         return t("settings.connections");
       case "keys":
         return t("settings.keys");
+      case "values":
+        return t("settings.values");
       default: {
         const unknown: never = which;
         return unknown;
@@ -343,6 +346,8 @@ export function SettingsDialog({
             <KeysPage />
           </>
         );
+      case "values":
+        return <UserValues />;
       default: {
         const unknown: never = category;
         return unknown;

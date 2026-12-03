@@ -11,6 +11,7 @@ mod error;
 mod keys;
 #[cfg(feature = "measure")]
 mod measure;
+mod onboarding;
 mod panics;
 mod profiles;
 mod prompts;
@@ -63,6 +64,13 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             keys::remove_key,
             keys::forget_key_passphrase,
             sessions::set_window_title,
+            onboarding::missing_values,
+            onboarding::give_values,
+            onboarding::user_values,
+            onboarding::set_variable,
+            onboarding::forget_variable,
+            onboarding::set_named_secret,
+            onboarding::forget_named_secret,
             settings::get_settings,
             settings::settings_limits,
             settings::save_settings,

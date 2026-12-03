@@ -4,7 +4,11 @@
 // passphrase; and checks that a changed key is a blocking error with no way to accept it.
 // Then a team folder (SSH-84): opened, refused until trusted, trusted; its connection's host
 // changed in the files while the app is open, the folder says so without a restart, the
-// connection is refused, the change is reviewed and accepted, and it connects.
+// connection is refused, the change is reviewed and accepted, and it connects. And a newcomer's
+// values (SSH-85): a team connection that names a user variable and a named secret asks for
+// both in one dialog, a second that names the same asks nothing, and the secret is removed
+// from the keychain in the settings (where the system has a keychain; elsewhere only the
+// variable is asked, and the connection says it needs a keychain, naming its hop).
 //
 //   node smoke/run.mjs
 //
@@ -94,6 +98,11 @@ function teamServer(host) {
   return `schema_version = 1\nname = "Team web"\nhost = "${host}"\nport = ${config.port}\nuser = "${config.user}"\nauth = ["password"]\n`;
 }
 
+/** A team server that names a user variable and a named secret. */
+function namedServer(name) {
+  return `schema_version = 1\nname = "${name}"\nhost = "${config.host}"\nport = ${config.port}\nuser = "\${user.smoke_user}"\nauth = ["password"]\npassword = { secret = "keychain:smoke" }\n`;
+}
+
 /** The folders the app runs with: its personal folder and WebView2's profile, empty but
  *  for the settings, two servers written as files, and a `known_hosts` that holds a stranger's
  *  key for the alias; and a team folder, not open yet, with one server. */
@@ -121,6 +130,8 @@ function folders() {
   mkdirSync(join(team, ".spelaion", "servers"), { recursive: true });
   const teamFile = join(team, ".spelaion", "servers", "web.toml");
   writeFileSync(teamFile, teamServer(TEAM_HOST_BEFORE));
+  writeFileSync(join(team, ".spelaion", "servers", "named.toml"), namedServer("Team named"));
+  writeFileSync(join(team, ".spelaion", "servers", "named2.toml"), namedServer("Team second"));
   return { top, personal, data, team, teamFile };
 }
 
@@ -318,6 +329,63 @@ async function scenario(page) {
   await page.noSecretInPage(config.password);
   await page.shot("11-team-connected");
   await page.closeTab("Team web", { asks: true });
+
+  step = "a newcomer is asked every missing value once";
+  await page.open("Team named");
+  await page.waitForDialog("Values for Team named");
+  await page.fill("smoke_user", config.user);
+  const keychain = await driver.evaluate(`!!document.querySelector('dialog[open] input[type=password]')`);
+  log(keychain ? "the named secret is asked with the variable" : "no keychain here: only the variable is asked");
+  if (keychain) {
+    const field = await page.mark("the named secret's field", `document.querySelector('dialog[open] input[type=password]')`);
+    await driver.typeInto(field, config.password);
+  }
+  await page.shot("12-values");
+  await page.clickButton("Save and connect");
+  await page.waitFor(
+    "the values saved",
+    `!document.querySelector('dialog[open]')?.innerText.startsWith('Values for') ||
+     document.querySelector('dialog[open] .dialog-error')?.innerText`,
+  ).then((done) => {
+    if (typeof done === "string") throw new Error(`the values were not saved: ${done}`);
+  });
+  // With a keychain it connects with the secret saved; with none, a `keychain:` reference cannot
+  // be read, and the session says so (SSH-83): the values were still asked only once.
+  const reachedOne = () =>
+    page.waitFor(
+      "connected, or the keychain's absence",
+      `(document.querySelector('dialog[open]')?.innerText.startsWith('Values for') && 'values') ||
+       (document.querySelector('dialog[open]')?.innerText.startsWith('Password') && 'password') ||
+       (document.querySelector('.tab-panel:not([hidden]) .session-status')?.innerText === 'Connected' && 'connected') ||
+       (document.querySelector('.tab-panel:not([hidden]) .session-status')?.innerText.includes('no system keychain') && 'no-keychain') ||
+       undefined`,
+    );
+  const expected = keychain ? "connected" : "no-keychain";
+  let reached = await reachedOne();
+  if (reached !== expected) throw new Error(`the first connection reached "${reached}", not "${expected}"`);
+  await page.noSecretInPage(config.password);
+  await page.closeTab("Team named", { asks: keychain });
+
+  step = "a second connection with the same values asks nothing";
+  await page.open("Team second");
+  reached = await reachedOne();
+  if (reached !== expected) throw new Error(`the second connection reached "${reached}", not "${expected}"`);
+  await page.closeTab("Team second", { asks: keychain });
+
+  if (keychain) {
+    step = "the named secret is removed in the settings";
+    await page.clickButton("Settings", { label: true });
+    await page.clickButton("Variables and secrets");
+    await page.waitForDialog("Kept");
+    await page.shot("13-values-settings");
+    const remove = await page.mark(
+      "the named secret's Remove",
+      `[...document.querySelectorAll('dialog[open] .field')].find((f) => f.querySelector('label')?.textContent.startsWith('smoke') && f.textContent.includes('Kept'))?.querySelectorAll('button')[1]`,
+    );
+    await driver.evaluate(`document.querySelector(${JSON.stringify(remove)}).click()`);
+    await page.waitForDialog("Not given");
+    await page.clickButton("Close settings", { label: true });
+  }
 
   step = "the app is still running";
   if (!driver.alive()) throw new Error("the app ended on its own");

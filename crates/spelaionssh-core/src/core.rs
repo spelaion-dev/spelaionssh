@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, RwLock, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, Weak};
 
 use spelaion_transport::{Interaction, KnownHosts};
 
@@ -137,6 +137,59 @@ impl Core {
                 directory: Mutex::new(Directory::default()),
             }),
         }
+    }
+
+    /// What `key` needs that this person has not given (TEAM-8): its `${user.*}` variables
+    /// with no value and its named secrets not in the keychain, to ask together, once. A team
+    /// folder's connection that is not trusted, or changed, is refused first.
+    pub fn missing_values(
+        &self,
+        key: &ConnectionKey,
+    ) -> Result<crate::onboarding::MissingValues, ResolveError> {
+        let config = self.shared.config();
+        crate::onboarding::missing_values(&config, key, &*self.shared.keychain)
+    }
+
+    /// Saves what the person typed for `key`'s missing values; only values `key` misses now
+    /// are taken, or nothing is saved. Reload the configuration afterwards.
+    pub fn give_values(
+        &self,
+        key: &ConnectionKey,
+        given: crate::onboarding::GivenValues,
+    ) -> Result<(), crate::onboarding::OnboardingError> {
+        let config = self.shared.config();
+        crate::onboarding::give_values(&config, key, &*self.shared.keychain, given)
+    }
+
+    /// Every named secret this person's connections use, with whether the keychain holds it.
+    pub fn named_secrets(&self) -> Vec<crate::onboarding::StoredSecret> {
+        let config = self.shared.config();
+        crate::onboarding::named_secrets(&config, &*self.shared.keychain)
+    }
+
+    /// Changes a named secret, for every connection that names it.
+    pub fn set_named_secret(
+        &self,
+        entry: &str,
+        secret: &spelaion_transport::Secret,
+    ) -> Result<(), crate::onboarding::OnboardingError> {
+        let config = self.shared.config();
+        crate::onboarding::set_named_secret(&config, &*self.shared.keychain, entry, secret)
+    }
+
+    /// Removes a variable's value from `user.toml`. Reload the configuration afterwards.
+    pub fn forget_variable(&self, name: &str) -> Result<(), crate::onboarding::OnboardingError> {
+        let config = self.shared.config();
+        crate::onboarding::forget_variable(&config, name)
+    }
+
+    /// Removes a named secret from the keychain.
+    pub fn forget_named_secret(
+        &self,
+        entry: &str,
+    ) -> Result<(), crate::onboarding::OnboardingError> {
+        let config = self.shared.config();
+        crate::onboarding::forget_named_secret(&config, &*self.shared.keychain, entry)
     }
 
     /// Every later change, in order. Subscribe, then ask [`Core::sessions`], then follow
@@ -404,6 +457,13 @@ impl Core {
 }
 
 impl Shared {
+    /// The files as last loaded. Held only while reading them, never across an `.await`.
+    fn config(&self) -> RwLockReadGuard<'_, Config> {
+        self.config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     fn directory(&self) -> MutexGuard<'_, Directory> {
         // A panic while holding it leaves the directory as it was before the change that
         // panicked: every change is a single insert, remove or push.

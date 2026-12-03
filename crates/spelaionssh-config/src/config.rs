@@ -164,6 +164,25 @@ pub struct ServerOverview {
     pub env: Option<String>,
 }
 
+/// What a person has not given yet for a connection (TEAM-8): asked together, once.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Needs {
+    /// `${user.<name>}` variables with no value, by name (without `user.`).
+    pub variables: Vec<String>,
+    /// Every named secret the connection uses; the core keeps those not in the keychain.
+    pub secrets: Vec<NamedSecret>,
+}
+
+/// A secret named in a file (`keychain:<name>`), shared by every connection that names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedSecret {
+    /// As the file names it.
+    pub name: String,
+    /// The keychain entry it reads: the name itself in a personal file, and
+    /// `repo:<folder>/<name>` in a team folder's.
+    pub entry: String,
+}
+
 /// Where an open team folder stands (ADR-014, TEAM-6).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FolderTrust {
@@ -1063,6 +1082,109 @@ impl Config {
         save_trust(&self.personal, &trust)
     }
 
+    /// What this person has not given yet for a connection (TEAM-8, ADR-014): the
+    /// `${user.*}` variables it and its route name that have no value, and every named secret
+    /// (`keychain:<name>`) its password and its route's name, each with the entry it reads.
+    /// Which named secrets are already in the keychain is the core's to find out: nothing is
+    /// read here.
+    ///
+    /// The same gate as [`resolve_with`](Self::resolve_with): a team folder's connection that
+    /// is not trusted, or changed, is refused before anything is looked at. A route whose name
+    /// is a missing variable is not known yet, so its named secrets come once it is.
+    pub fn needs_with(
+        &self,
+        key: &ConnectionKey,
+        environment: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Needs, ResolveError> {
+        let variables = match self.resolve_with(key, environment) {
+            Ok(_) => Vec::new(),
+            Err(ResolveError::MissingVariables { names }) => names
+                .iter()
+                .map(|name| name.strip_prefix("user.").unwrap_or(name).to_owned())
+                .collect(),
+            Err(
+                error @ (ResolveError::NotFound { .. }
+                | ResolveError::Untrusted { .. }
+                | ResolveError::NeedsReview { .. }
+                | ResolveError::Invalid { .. }),
+            ) => return Err(error),
+        };
+        let mut secrets = Vec::new();
+        self.named_secrets_of(key, &mut secrets);
+        Ok(Needs { variables, secrets })
+    }
+
+    /// [`needs_with`](Self::needs_with) with the app's own environment.
+    pub fn needs(&self, key: &ConnectionKey) -> Result<Needs, ResolveError> {
+        self.needs_with(key, &|name| std::env::var(name).ok())
+    }
+
+    /// The named secrets a server's password (with its folders' defaults) and its route name.
+    fn named_secrets_of(&self, key: &ConnectionKey, into: &mut Vec<NamedSecret>) {
+        let Ok(inherited) = self.inherited(key) else {
+            return;
+        };
+        let server = inherited.server();
+        if let Some(reference) = &server.password {
+            push_named(into, &reference.secret, &SecretOwner::Server(key.clone()));
+        }
+        let Some(name) = server
+            .tunnel
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty() && !name.contains('$'))
+        else {
+            return;
+        };
+        let Ok(found) = self.find_profile(key.folder.as_ref(), name) else {
+            return;
+        };
+        if let Some(reference) = found
+            .profile
+            .proxy
+            .as_ref()
+            .and_then(|p| p.password.as_ref())
+        {
+            let owner = SecretOwner::ProfileProxy {
+                layer: found.layer.clone(),
+                profile: found.name.clone(),
+            };
+            push_named(into, &reference.secret, &owner);
+        }
+        for (hop, entry) in found.profile.hops.iter().enumerate() {
+            if let Some(reference) = &entry.password {
+                let owner = SecretOwner::ProfileHop {
+                    layer: found.layer.clone(),
+                    profile: found.name.clone(),
+                    hop,
+                };
+                push_named(into, &reference.secret, &owner);
+            }
+        }
+    }
+
+    /// Every named secret the connections this person can use name: the personal ones, and
+    /// those of each open team folder that is trusted and unchanged (a folder's names are not
+    /// looked at before). Sorted by entry, each once.
+    pub fn named_secrets(&self) -> Vec<NamedSecret> {
+        let mut found = Vec::new();
+        for entry in &self.servers {
+            let usable = match &entry.key.folder {
+                None => true,
+                Some(root) => matches!(
+                    self.folder_trust(root),
+                    FolderTrust::Trusted { review } if review.is_empty()
+                ),
+            };
+            if usable {
+                self.named_secrets_of(&entry.key, &mut found);
+            }
+        }
+        found.sort_by(|a, b| a.entry.cmp(&b.entry));
+        found.dedup_by(|a, b| a.entry == b.entry);
+        found
+    }
+
     /// The team folder's reviewed `known_hosts`, for the transport to check before the
     /// person's own (ADR-014): only from a trusted folder, and only the entries the person
     /// trusted; one that is new or changed since waits for review. `None` when the folder is
@@ -1232,6 +1354,22 @@ fn snapshot_of_folder(folder: &FolderFile) -> Snapshot {
 /// A network profile's snapshot: every field.
 fn snapshot_of_profile(profile: &ProfileFile) -> Snapshot {
     snapshot_of(profile, &["schema_version"])
+}
+
+/// `text`'s named secret, if it names one (`keychain:<name>`) that `owner`'s layer may name; a
+/// refused name is the resolution's problem, not a need.
+fn push_named(into: &mut Vec<NamedSecret>, text: &str, owner: &SecretOwner) {
+    let Some(("keychain", name)) = text.trim().split_once(':') else {
+        return;
+    };
+    if let Ok(SecretRef::Keychain { entry }) = secret_reference(text, owner)
+        && !into.iter().any(|known| known.entry == entry)
+    {
+        into.push(NamedSecret {
+            name: name.trim().to_owned(),
+            entry,
+        });
+    }
 }
 
 /// `known_hosts`' entries as a snapshot: each entry a field, so a change names the line.

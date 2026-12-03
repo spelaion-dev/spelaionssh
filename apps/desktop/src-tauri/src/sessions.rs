@@ -74,7 +74,7 @@ impl Sessions {
     }
 }
 
-fn core(state: &State<'_, Option<Sessions>>) -> CmdResult<Core> {
+pub(crate) fn core(state: &State<'_, Option<Sessions>>) -> CmdResult<Core> {
     state
         .as_ref()
         .map(|sessions| sessions.core.clone())
@@ -444,7 +444,7 @@ pub async fn open_session(
 
 /// The personal folder's files and the open team folders', with the settings' keepalive for
 /// servers that set none.
-fn load_config(personal: &std::path::Path) -> spelaionssh_config::Config {
+pub(crate) fn load_config(personal: &std::path::Path) -> spelaionssh_config::Config {
     crate::connections::load_all(personal)
         .with_keepalive_interval(crate::settings::current().connection.keepalive_interval)
 }
@@ -478,7 +478,7 @@ pub async fn reconnect_session(
 
 /// Why the core did not resolve a connection, as the page tells it: a team folder to trust or
 /// to review is a variant of its own, so the page can say where to do it.
-fn not_opened(error: ResolveError) -> CommandError {
+pub(crate) fn not_opened(error: ResolveError) -> CommandError {
     match error {
         ResolveError::Untrusted { folder } => CommandError::TeamFolderUntrusted {
             folder: folder.as_path().to_string_lossy().into_owned(),

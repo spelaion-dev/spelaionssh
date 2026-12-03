@@ -23,7 +23,10 @@ export type Action =
   | "closeFolder"
   | "trust"
   | "review"
-  | "accept";
+  | "accept"
+  | "saveValues"
+  | "readValues"
+  | "forgetValue";
 
 function actionText(t: TFunction<"shell">, action: Action): string {
   switch (action) {
@@ -65,6 +68,12 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.review");
     case "accept":
       return t("shell:errors.actions.accept");
+    case "saveValues":
+      return t("shell:errors.actions.saveValues");
+    case "readValues":
+      return t("shell:errors.actions.readValues");
+    case "forgetValue":
+      return t("shell:errors.actions.forgetValue");
     default: {
       const unknown: never = action;
       return unknown;
