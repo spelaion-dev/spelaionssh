@@ -496,6 +496,10 @@ adds its functions there.
   written, the result is dropped (`AgentError::NotAudited`). An adapter never checks access
   itself and never writes the audit itself; `AuditLog` is implemented for `Store`.
 - The table refuses an update or a delete of an audit entry from any program.
+- `Core::agent_run_command(audit, client, key, command, CommandLimits)` (SSH-61) runs a
+  command for an agent through `agent_call`: its own channel, no PTY, no input, never asking
+  (`NonInteractive`, and a server out of sessions refuses at once). `spelaionssh-mcp` turns
+  its `CommandOutput` into a tool result, marked as data.
 
 ## Errors
 

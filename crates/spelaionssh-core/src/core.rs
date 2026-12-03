@@ -630,6 +630,55 @@ impl Core {
         }
     }
 
+    /// A session channel on `connection`'s server for an agent (ADR-011, ADR-021): its secrets
+    /// read as for the person (from the keychain, `env:`, the person's own programs), and
+    /// nothing asked: an unknown key or a password not kept is a refusal, and a server that
+    /// takes no more sessions refuses at once, never opening a second connection.
+    pub(crate) async fn agent_channel(
+        &self,
+        connection: &spelaionssh_config::ResolvedConnection,
+    ) -> Result<(spelaion_transport::SessionChannel, crate::routes::Lease), String> {
+        let (owned, keychain, programs) = (
+            connection.clone(),
+            self.shared.keychain.clone(),
+            self.shared.programs.clone(),
+        );
+        let read = tokio::task::spawn_blocking(move || {
+            read_secrets_with(
+                &owned,
+                keychain.as_ref(),
+                &|name| std::env::var(name).ok(),
+                programs.as_ref(),
+            )
+        })
+        .await
+        .map_err(|_| "reading the route's passwords stopped".to_owned())?
+        .map_err(|error| error.to_string())?;
+        let crate::route::Plan::Connection { route } = crate::route::plan(connection, read.secrets)
+        else {
+            return Err("it is not an SSH server: agents run commands over SSH only".into());
+        };
+        let opened = self
+            .shared
+            .routes
+            .session(
+                connection,
+                route,
+                crate::routes::Asker::App,
+                Arc::new(spelaion_transport::NonInteractive),
+                None,
+            )
+            .await
+            .map_err(|unavailable| match unavailable {
+                crate::routes::Unavailable::Failed(error) => error.to_string(),
+                crate::routes::Unavailable::Refused(message) => format!(
+                    "{message}; the server takes no more sessions now, held by other calls or \
+                     sessions: call again when one ends"
+                ),
+            })?;
+        Ok((opened.channel, opened.lease))
+    }
+
     /// The transfer queue (SSH-52): uploads and downloads of files and folders, for every
     /// window, each on an SFTP channel of its own.
     pub fn transfers(&self) -> &crate::transfers::Transfers {

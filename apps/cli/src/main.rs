@@ -14,8 +14,13 @@ use spelaionssh_config::{CheckReport, Finding, check_team_folder};
 
 const USAGE: &str = "\
 Usage: spelaionssh check [--strict] [<repository>]
+       spelaionssh mcp
 
-Checks the team folder (.spelaion/) of a repository, the current directory by default, as the
+`mcp` serves the connections you allowed agents to use to an MCP client, over standard input
+and output. Every call is checked against your ssh/agents.toml and recorded in your audit; it
+never asks you anything.
+
+`check` checks the team folder (.spelaion/) of a repository, the current directory by default, as the
 repository's CI and a pre-commit hook see it. It reads only the repository: not your personal
 folder, not a secret, not the keychain.
 
@@ -28,18 +33,26 @@ Options:
 #[derive(Debug, PartialEq, Eq)]
 enum Request {
     Check { strict: bool, root: PathBuf },
+    Mcp,
     Help,
     Version,
 }
 
 fn parse(arguments: &[String]) -> Result<Request, String> {
     let Some((command, rest)) = arguments.split_first() else {
-        return Err("say what to do: `spelaionssh check`".into());
+        return Err("say what to do: `spelaionssh check` or `spelaionssh mcp`".into());
     };
     match command.as_str() {
         "-h" | "--help" | "help" => return Ok(Request::Help),
         "-V" | "--version" => return Ok(Request::Version),
         "check" => {}
+        "mcp" => {
+            return match rest.first() {
+                None => Ok(Request::Mcp),
+                Some(option) if option == "-h" || option == "--help" => Ok(Request::Help),
+                Some(other) => Err(format!("`mcp` takes no argument, not `{other}`")),
+            };
+        }
         other => {
             return Err(format!(
                 "`{other}` is not a command: try `spelaionssh check`"
@@ -80,9 +93,29 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(Request::Check { strict, root }) => check(&root, strict),
+        Ok(Request::Mcp) => mcp(),
         Err(message) => {
             eprintln!("spelaionssh: {message}\n\n{USAGE}");
             ExitCode::from(2)
+        }
+    }
+}
+
+/// Serves MCP on standard input and output until the client goes away. Notes go to standard
+/// error: standard output is the MCP stream.
+fn mcp() -> ExitCode {
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("spelaionssh mcp: could not start: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(spelaionssh_mcp::serve_stdio()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("spelaionssh mcp: {error}");
+            ExitCode::FAILURE
         }
     }
 }
@@ -173,9 +206,12 @@ mod tests {
         assert_eq!(parse(&args(&["--help"])), Ok(Request::Help));
         assert_eq!(parse(&args(&["check", "-h"])), Ok(Request::Help));
         assert_eq!(parse(&args(&["-V"])), Ok(Request::Version));
+        assert_eq!(parse(&args(&["mcp"])), Ok(Request::Mcp));
+        assert_eq!(parse(&args(&["mcp", "--help"])), Ok(Request::Help));
+        assert!(parse(&args(&["mcp", "extra"])).is_err());
         for wrong in [
             &[][..],
-            &["mcp"][..],
+            &["serve"][..],
             &["check", "--fix"][..],
             &["check", "a", "b"][..],
         ] {
