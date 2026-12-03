@@ -19,6 +19,7 @@ mod prompts;
 mod sessions;
 mod settings;
 mod transfer;
+mod update;
 
 pub use error::{CmdResult, CommandError};
 
@@ -85,12 +86,16 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             settings::settings_limits,
             settings::save_settings,
             settings::system_fonts,
+            update::check_for_update,
+            update::live_session_count,
+            update::install_update,
         ])
         .events(tauri_specta::collect_events![
             settings::SettingsChanged,
             connections::ConnectionsChanged,
             sessions::SessionEvent,
-            prompts::PromptEvent
+            prompts::PromptEvent,
+            update::UpdateProgress
         ])
         .typ::<CommandError>()
 }
@@ -141,7 +146,15 @@ pub fn run() {
     }
 
     let typed = builder.invoke_handler();
-    let result = tauri::Builder::default()
+    let context = tauri::generate_context!();
+    // Only a release build can update itself (`update`).
+    let updates = update::Updates::new(&context);
+    let mut app = tauri::Builder::default();
+    if updates.configured() {
+        app = app.plugin(update::plugin());
+    }
+    let result = app
+        .manage(updates)
         // A sync command that panics is answered with an error instead of ending the app.
         .invoke_handler(move |invoke| {
             panics::catch_sync(invoke, |invoke| match invoke.message.command() {
@@ -161,13 +174,15 @@ pub fn run() {
             builder.mount_events(app);
             sessions::setup(app);
             connections::watch(app.handle().clone());
+            #[cfg(feature = "update-test")]
+            update::run_test(app.handle().clone());
             let window = open_main_window(app)?;
             // The window opens at the interface size of the settings.
             let size = settings::current().appearance.interface_size;
             let _ = window.set_zoom(settings::interface_scale(size));
             Ok(())
         })
-        .run(tauri::generate_context!());
+        .run(context);
     if let Err(e) = result {
         eprintln!("could not start SpelaionSSH: {e}");
         std::process::exit(1);

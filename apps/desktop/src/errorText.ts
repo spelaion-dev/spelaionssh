@@ -32,7 +32,9 @@ export type Action =
   | "forgetValue"
   | "readOnly"
   | "export"
-  | "import";
+  | "import"
+  | "checkUpdate"
+  | "installUpdate";
 
 function actionText(t: TFunction<"shell">, action: Action): string {
   switch (action) {
@@ -92,6 +94,10 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.export");
     case "import":
       return t("shell:errors.actions.import");
+    case "checkUpdate":
+      return t("shell:errors.actions.checkUpdate");
+    case "installUpdate":
+      return t("shell:errors.actions.installUpdate");
     default: {
       const unknown: never = action;
       return unknown;

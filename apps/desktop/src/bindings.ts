@@ -206,6 +206,15 @@ export const commands = {
 	 *  a name can still be typed.
 	 */
 	systemFonts: () => typedError<string[], CommandError>(__TAURI_INVOKE("system_fonts")),
+	/**  Looks for a newer version of the app. */
+	checkForUpdate: () => typedError<UpdateCheckItem_Serialize, CommandError>(__TAURI_INVOKE("check_for_update")),
+	/**  How many sessions installing an update would close. */
+	liveSessionCount: () => typedError<number, CommandError>(__TAURI_INVOKE("live_session_count")),
+	/**
+	 *  Installs the update the last check offered, closing `closing_sessions` live sessions; the
+	 *  app then starts again as the new version.
+	 */
+	installUpdate: (version: string, closingSessions: number) => typedError<null, CommandError>(__TAURI_INVOKE("install_update", { version, closingSessions })),
 };
 
 /** Events */
@@ -214,6 +223,7 @@ export const events = {
 	promptEvent: makeEvent<PromptEvent, PromptEvent>("prompt-event"),
 	sessionEvent: makeEvent<SessionEvent_Serialize, SessionEvent_Deserialize>("session-event"),
 	settingsChanged: makeEvent<SettingsChanged_Serialize, SettingsChanged_Deserialize>("settings-changed"),
+	updateProgress: makeEvent<UpdateProgress_Serialize, UpdateProgress_Deserialize>("update-progress"),
 };
 
 /* Types */
@@ -354,7 +364,29 @@ command: string } |
 /**  The key was not loaded into the agent: why, in the person's terms (never a passphrase). */
 { kind: "keyNotLoaded"; detail: string } | 
 /**  The answer did not fit the question, which the core cancelled. */
-{ kind: "promptCancelled" };
+{ kind: "promptCancelled" } | 
+/**
+ *  Looking for an update failed (no connection, GitHub did not answer): why. Nothing
+ *  changed.
+ */
+{ kind: "updateCheckFailed"; detail: string } | 
+/**
+ *  More sessions are live than the person was told installing would close: how many now.
+ *  Nothing was downloaded or closed; the page asks again.
+ */
+{ kind: "liveSessions"; count: number } | 
+/**
+ *  The update to install is not the one the last check offered: check again. Nothing
+ *  changed.
+ */
+{ kind: "updateGone" } | 
+/**
+ *  The update arrived but is not what SpelaionSSH's key signed for that version: tampered
+ *  with, or signed by someone else. It was refused; nothing was installed or closed.
+ */
+{ kind: "updateRefused"; version: string; detail: string } | 
+/**  The update could not be downloaded or installed: why. The running version stays. */
+{ kind: "updateFailed"; detail: string };
 
 /**  The part of connecting a session is on. */
 export type ConnectStageItem = { kind: "proxy" } | 
@@ -1202,6 +1234,10 @@ export type SettingsItem_Deserialize = {
 	/**  Minutes; 0 keeps an unlocked key until "Lock keys" or the app closes. */
 	lockUnusedKeysAfter: number,
 	followActiveTab: boolean,
+	/**  Ask for a newer version when the app starts (SSH-76). */
+	checkUpdatesOnStart: boolean,
+	/**  Offer pre-releases too, not only releases (SSH-76). */
+	offerPrereleases: boolean,
 };
 
 /**  Every setting, as the settings page shows and saves it. */
@@ -1233,6 +1269,10 @@ export type SettingsItem_Serialize = {
 	/**  Minutes; 0 keeps an unlocked key until "Lock keys" or the app closes. */
 	lockUnusedKeysAfter: number,
 	followActiveTab: boolean,
+	/**  Ask for a newer version when the app starts (SSH-76). */
+	checkUpdatesOnStart: boolean,
+	/**  Offer pre-releases too, not only releases (SSH-76). */
+	offerPrereleases: boolean,
 };
 
 /**  What the settings may be, as the configuration checks them. */
@@ -1320,6 +1360,54 @@ export type ThemeItem = "system" | "light" | "dark";
 
 /**  The fixed palette of an environment type's badge. */
 export type ToneItem = "neutral" | "green" | "blue" | "amber" | "red";
+
+/**  What a check found. */
+export type UpdateCheckItem = UpdateCheckItem_Serialize | UpdateCheckItem_Deserialize;
+
+/**  What a check found. */
+export type UpdateCheckItem_Deserialize = 
+/**  This build cannot update itself: it was built from source, not by the release workflow. */
+{ kind: "notConfigured"; current: string } | 
+/**  No newer version for this system, of the kind the settings offer. */
+{ kind: "upToDate"; current: string } | 
+/**  A newer version, kept until the person installs it or checks again. */
+{ kind: "available"; current: string; version: string; 
+/**  The release's notes, as the release says them. */
+notes?: string | null; 
+/**  When it was published, RFC 3339. */
+date?: string | null };
+
+/**  What a check found. */
+export type UpdateCheckItem_Serialize = 
+/**  This build cannot update itself: it was built from source, not by the release workflow. */
+{ kind: "notConfigured"; current: string } | 
+/**  No newer version for this system, of the kind the settings offer. */
+{ kind: "upToDate"; current: string } | 
+/**  A newer version, kept until the person installs it or checks again. */
+{ kind: "available"; current: string; version: string; 
+/**  The release's notes, as the release says them. */
+notes: string | null; 
+/**  When it was published, RFC 3339. */
+date: string | null };
+
+/**  How much of the update has arrived, for its progress bar. */
+export type UpdateProgress = UpdateProgress_Serialize | UpdateProgress_Deserialize;
+
+/**  How much of the update has arrived, for its progress bar. */
+export type UpdateProgress_Deserialize = {
+	/**  Bytes received so far. */
+	received: number,
+	/**  The update's size, when the server says it. */
+	total?: number | null,
+};
+
+/**  How much of the update has arrived, for its progress bar. */
+export type UpdateProgress_Serialize = {
+	/**  Bytes received so far. */
+	received: number,
+	/**  The update's size, when the server says it. */
+	total: number | null,
+};
 
 /**  This person's values: their variables and the named secrets their connections use. */
 export type UserValuesItem = UserValuesItem_Serialize | UserValuesItem_Deserialize;

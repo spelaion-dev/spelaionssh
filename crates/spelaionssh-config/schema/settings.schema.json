@@ -78,6 +78,14 @@
       "default": {
         "follow_active_tab": false
       }
+    },
+    "updates": {
+      "description": "The app's signed updates (SSH-76).",
+      "$ref": "#/$defs/UpdateSettings",
+      "default": {
+        "check_on_start": true,
+        "prereleases": false
+      }
     }
   },
   "additionalProperties": false,
@@ -389,6 +397,23 @@
       "properties": {
         "follow_active_tab": {
           "description": "The server of the session in front is the one selected in the tree, and in view.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "UpdateSettings": {
+      "description": "`[updates]`: where the app looks for a newer version of itself (SSH-76). Whatever these\nsay, an update is installed only when the person asks, after it was verified.",
+      "type": "object",
+      "properties": {
+        "check_on_start": {
+          "description": "Ask the project's GitHub releases for a newer version when the app starts.",
+          "type": "boolean",
+          "default": true
+        },
+        "prereleases": {
+          "description": "Offer pre-releases too (a version with a suffix, such as `0.3.0-rc.1`, or a release\nmarked as one), not only releases.",
           "type": "boolean",
           "default": false
         }

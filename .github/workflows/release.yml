@@ -14,6 +14,16 @@
 # is attached. How to make a release, and what people see while the installers are not signed
 # by the operating system, is in `docs/releasing.md`.
 #
+# Signed updates (SSH-76): every build is made with `tauri.update.conf.json`, so each system's
+# installer (the macOS app as a `.app.tar.gz`) gets a signature made with the update key, and
+# `latest.json` names them for the app's updater. For a tag the key is the repository secret
+# `TAURI_SIGNING_PRIVATE_KEY` (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`), and the public key must
+# be in `tauri.update.conf.json`: without either the run fails before building anything, and no
+# unsigned update metadata is ever published. A rehearsal signs with a throwaway key made on
+# the runner. The update test builds the app twice and checks, on each system, that an older
+# build updates to a newer one and that a tampered or wrongly signed update is refused; a tag
+# is not published unless it passes.
+#
 # Rehearsal: a pull request that changes this file, the app's Tauri configuration or the
 # release scripts runs every job but the last one, as does running the workflow by hand on any
 # branch (once this file is on `main`): the installers are built, checked and kept as the run's
@@ -38,6 +48,9 @@ on:
       - apps/desktop/src-tauri/tauri.conf.json
       - apps/desktop/scripts/release.mjs
       - apps/desktop/scripts/start-in-container.sh
+      - apps/desktop/scripts/update-e2e.mjs
+      - apps/desktop/src-tauri/tauri.update.conf.json
+      - apps/desktop/src-tauri/src/update.rs
   workflow_dispatch:
 
 # Nothing by default: each job says what it needs.
@@ -82,6 +95,19 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then tag="$GITHUB_REF_NAME"; fi
           node apps/desktop/scripts/release.mjs version "$tag" >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
+      # Updates are signed (PLAT-2): a tag needs the update key's secret and its public half in
+      # tauri.update.conf.json. Checked here, before anything is built.
+      - name: Updates can be signed
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error title=Updates cannot be signed::There is no TAURI_SIGNING_PRIVATE_KEY secret. Updates are signed and nothing unsigned is published: docs/releasing.md, \"Signing updates\", says how the owner sets it."
+            exit 1
+          fi
+          node apps/desktop/scripts/release.mjs update-config "$RUNNER_TEMP/update.conf.json"
       - name: The tag's commit is on main
         if: github.ref_type == 'tag'
         shell: bash
@@ -196,10 +222,16 @@ jobs:
       # Tauri takes a variable that exists, even empty, as given. Without them the app is
       # signed ad hoc (`signingIdentity` "-" in tauri.conf.json), which Apple Silicon requires
       # to run it at all.
+      #
+      # The update signatures (SSH-76): the tag's key from the secret, or a throwaway key made
+      # here for a rehearsal; tauri.update.conf.json, checked by `release.mjs update-config`,
+      # gives the updater its public key.
       - name: Build the installers
         working-directory: apps/desktop
         shell: bash
         env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
           APPLE_CERTIFICATE: ${{ github.ref_type == 'tag' && secrets.APPLE_CERTIFICATE || '' }}
           APPLE_CERTIFICATE_PASSWORD: ${{ github.ref_type == 'tag' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
           APPLE_SIGNING_IDENTITY: ${{ github.ref_type == 'tag' && secrets.APPLE_SIGNING_IDENTITY || '' }}
@@ -213,15 +245,36 @@ jobs:
           if [ "$RUNNER_OS" = macOS ] && [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
             echo "::warning title=Not signed::The macOS app is signed ad hoc, not by a Developer ID, and is not notarized: Gatekeeper blocks its first start until it is allowed in System Settings (docs/releasing.md)."
           fi
-          npm run tauri build -- --bundles ${{ matrix.bundles }} ${{ matrix.args }} ${SIGNING_CONFIG:+--config "$SIGNING_CONFIG"} -- --locked
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+              echo "::error::There is no TAURI_SIGNING_PRIVATE_KEY secret: nothing unsigned is published (docs/releasing.md)."
+              exit 1
+            fi
+            node scripts/release.mjs update-config "$RUNNER_TEMP/update.conf.json"
+          else
+            npx tauri signer generate -w "$RUNNER_TEMP/throwaway.key" --ci > /dev/null
+            export TAURI_SIGNING_PRIVATE_KEY="$RUNNER_TEMP/throwaway.key" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+            node scripts/release.mjs update-config "$RUNNER_TEMP/update.conf.json" "$RUNNER_TEMP/throwaway.key.pub"
+          fi
+          npm run tauri build -- --bundles ${{ matrix.bundles }} ${{ matrix.args }} --config "$RUNNER_TEMP/update.conf.json" ${SIGNING_CONFIG:+--config "$SIGNING_CONFIG"} -- --locked
+      # With each update artifact's signature beside it; the macOS update is the app as a
+      # `.app.tar.gz`, named after the version so that the release has one of each.
       - name: Collect the installers
         shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           mkdir dist
+          out="${{ matrix.out }}"
           case "$RUNNER_OS" in
-            Windows) cp ${{ matrix.out }}/nsis/*-setup.exe dist/ ;;
-            macOS) cp ${{ matrix.out }}/dmg/*.dmg dist/ ;;
-            Linux) cp ${{ matrix.out }}/appimage/*.AppImage ${{ matrix.out }}/deb/*.deb ${{ matrix.out }}/rpm/*.rpm dist/ ;;
+            Windows) cp "$out"/nsis/*-setup.exe "$out"/nsis/*-setup.exe.sig dist/ ;;
+            macOS)
+              cp "$out"/dmg/*.dmg dist/
+              cp "$out/macos/SpelaionSSH.app.tar.gz" "dist/SpelaionSSH_${VERSION}_universal.app.tar.gz"
+              cp "$out/macos/SpelaionSSH.app.tar.gz.sig" "dist/SpelaionSSH_${VERSION}_universal.app.tar.gz.sig" ;;
+            Linux)
+              cp "$out"/appimage/*.AppImage "$out"/appimage/*.AppImage.sig "$out"/deb/*.deb "$out"/rpm/*.rpm dist/
+              cp "$out"/deb/*.deb.sig "$out"/rpm/*.rpm.sig dist/ 2> /dev/null || echo "No update signature for the deb or the rpm." ;;
           esac
           ls -l dist
       # Kept before the checks below, so a failing check still leaves the installers to look at.
@@ -235,7 +288,12 @@ jobs:
       # it is measured and reported, not held to the budget (docs/releasing.md).
       - name: Check the installers' size (PERF-2)
         shell: bash
-        run: node apps/desktop/scripts/release.mjs sizes dist/* >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          installers=()
+          for file in dist/*; do
+            case "$file" in *.sig | *.tar.gz) ;; *) installers+=("$file") ;; esac
+          done
+          node apps/desktop/scripts/release.mjs sizes "${installers[@]}" >> "$GITHUB_STEP_SUMMARY"
 
       # ── Install and start each installer ────────────────────────────────────────────────
       # Each check installs the installer the way a person would, starts the installed app
@@ -326,9 +384,100 @@ jobs:
           run fedora:latest rpm "/dist/$rpm"
           run ubuntu:24.04 appimage "/dist/$appimage"
 
+  # latest.json, the update manifest: each system's update artifact, its signature and its
+  # address on the tag's release (`release.mjs manifest`, which refuses a missing signature or
+  # one made for another version). A rehearsal makes it from the throwaway key's signatures and
+  # keeps it as an artifact.
+  manifest:
+    name: Update manifest
+    needs: [version, app]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: installers-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: notes
+      - name: Write latest.json
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          node apps/desktop/scripts/release.mjs manifest "v$VERSION" notes/notes.md dist
+          { echo "## Update manifest"; echo; echo '```json'; cat dist/latest.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: update-manifest
+          path: dist/latest.json
+          if-no-files-found: error
+          retention-days: 14
+
+  # Done when of SSH-76, on each system: the app built twice (0.0.1 and 0.0.2, signed with a
+  # throwaway key made by the test), the older updates to the newer, and a tampered update and
+  # one signed by another key are refused (`scripts/update-e2e.mjs`).
+  update-test:
+    name: Update test · ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+          - name: macOS
+            os: macos-latest
+          - name: Linux
+            os: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the system libraries (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends pkg-config             libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libxdo-dev libssl-dev             libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev xvfb
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: 1.99.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - working-directory: apps/desktop
+        run: npm ci
+      - name: Update test (Linux)
+        if: runner.os == 'Linux'
+        working-directory: apps/desktop
+        run: xvfb-run -a node scripts/update-e2e.mjs
+      - name: Update test
+        if: runner.os != 'Linux'
+        working-directory: apps/desktop
+        run: node scripts/update-e2e.mjs
+
   release:
     name: Attach to the release
-    needs: [version, app]
+    needs: [version, app, manifest, update-test]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -340,6 +489,10 @@ jobs:
           pattern: installers-*
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: update-manifest
+          path: dist
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-notes
@@ -354,6 +507,7 @@ jobs:
         run: |
           set -euo pipefail
           ls -l dist
+          test -s dist/latest.json || { echo "::error::No latest.json: nothing is published without the signed update manifest."; exit 1; }
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
             echo "The release $GITHUB_REF_NAME exists: its installers are added, and its notes and state stay as they are."
             gh release upload "$GITHUB_REF_NAME" dist/* --clobber

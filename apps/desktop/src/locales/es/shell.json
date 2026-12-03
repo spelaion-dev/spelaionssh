@@ -94,7 +94,9 @@
       "removeKnownHost": "quitar la línea",
       "trustAuthority": "confiar en la autoridad",
       "export": "exportar las conexiones",
-      "import": "importar las conexiones"
+      "import": "importar las conexiones",
+      "checkUpdate": "buscar una actualización",
+      "installUpdate": "instalar la actualización"
     },
     "internal": "un error interno en {{command}}. Vuelve a intentarlo; si se repite, avísanos.",
     "noPersonalFolder": "no se encontró la carpeta personal. Indica en SPELAION_USER_DIR qué carpeta usar.",
@@ -108,7 +110,12 @@
     "teamFolderChanged": "ha cambiado en su carpeta de equipo desde que confiaste en ella, así que no se usa hasta que revises el cambio. Revisa los cambios de {{folder}} en el panel lateral.",
     "changedSinceShown": "{{item}} volvió a cambiar mientras se mostraba, así que no se aceptó nada. Vuelve a leer los cambios.",
     "teamFolderReadOnly": "su carpeta de equipo está abierta en solo lectura, así que no se guarda nada en ella desde aquí. Permite guardar en {{folder}} desde su menú antes.",
-    "teamFolderUnreachable": "no se puede acceder ahora a su carpeta de equipo {{folder}}, así que no se usa nada de ella. Comprueba que la carpeta o el recurso compartido están ahí."
+    "teamFolderUnreachable": "no se puede acceder ahora a su carpeta de equipo {{folder}}, así que no se usa nada de ella. Comprueba que la carpeta o el recurso compartido están ahí.",
+    "updateCheckFailed": "{{detail}}. Comprueba la conexión con github.com y vuelve a intentarlo.",
+    "liveSessions": "ahora hay {{count}} sesiones activas. Confirma otra vez para cerrarlas.",
+    "updateGone": "la actualización ofrecida ya no es la que hay que instalar. Vuelve a buscar actualizaciones.",
+    "updateRefused": "se rechazó la actualización a {{version}}: no es lo que la clave de firma de SpelaionSSH firmó para esa versión, así que puede haber sido manipulada. No se instaló nada ni se cerró ninguna sesión. ({{detail}})",
+    "updateFailed": "{{detail}}. No se instaló nada; sigue funcionando la versión que tienes."
   },
   "sessions": {
     "label": "Sesiones",
@@ -210,7 +217,12 @@
     "lockUnusedKeys": "Bloquear una clave sin usar tras, en minutos",
     "lockUnusedKeysHelp": "Una clave desbloqueada hasta cerrar SpelaionSSH se vuelve a bloquear tras este tiempo sin usarse, y la próxima conexión que la use pide su frase de paso. 0 la mantiene hasta que la bloquees o se cierre la aplicación.",
     "values": "Variables y secretos",
-    "knownHosts": "Hosts conocidos"
+    "knownHosts": "Hosts conocidos",
+    "updates": "Actualizaciones",
+    "checkOnStart": "Buscar actualizaciones al abrir la aplicación",
+    "checkOnStartHelp": "Consulta las versiones publicadas del proyecto en GitHub. Una actualización solo se instala cuando tú lo eliges.",
+    "prereleases": "Ofrecer versiones preliminares",
+    "prereleasesHelp": "Versiones que aún se están probando, como 0.3.0-rc.1. Desactivado: solo versiones publicadas."
   },
   "tree": {
     "filter": "Filtrar las conexiones",
@@ -661,5 +673,31 @@
     "replaced": "Reemplazado",
     "skipped": "Se mantiene como estaba",
     "failed": "No importado, no ha cambiado nada: {{reason}}"
+  },
+  "updates": {
+    "notice": "Está disponible SpelaionSSH {{version}}.",
+    "update": "Actualizar…",
+    "later": "Más tarde",
+    "title": "Actualizar SpelaionSSH",
+    "intro": "La versión {{version}} está lista para instalarse. Tienes la {{current}}.",
+    "notesHeading": "Qué cambia",
+    "counting": "Contando las sesiones activas…",
+    "liveOne": "Hay 1 sesión activa. Instalar la cierra y no vuelve a conectarse después: no se envía de nuevo nada de lo que escribiste o ejecutaste en ella.",
+    "liveMany": "Hay {{count}} sesiones activas. Instalar las cierra y ninguna vuelve a conectarse después: no se envía de nuevo nada de lo que escribiste o ejecutaste en ellas.",
+    "noLive": "No hay ninguna sesión activa. La aplicación se cierra y vuelve a abrirse con la nueva versión.",
+    "verifyNote": "La actualización se comprueba con la clave de firma de SpelaionSSH antes de cerrar o instalar nada.",
+    "install": "Instalar y reiniciar",
+    "notNow": "Ahora no",
+    "downloadingLabel": "Descarga de la actualización",
+    "downloading": "Descargando: {{received}} de {{total}} MB",
+    "downloadingUnknown": "Descargando: {{received}} MB",
+    "installing": "Verificada. Instalando; la aplicación vuelve a abrirse sola.",
+    "close": "Cerrar",
+    "notChecked": "Aún no se han buscado actualizaciones.",
+    "checking": "Buscando una actualización…",
+    "notConfigured": "Tienes SpelaionSSH {{current}}, compilado desde el código fuente: no se actualiza solo. Instala una versión publicada para recibir actualizaciones.",
+    "upToDate": "Tienes SpelaionSSH {{current}}, la versión más reciente.",
+    "available": "Está disponible SpelaionSSH {{version}}. Tienes la {{current}}.",
+    "checkNow": "Buscar ahora"
   }
 }

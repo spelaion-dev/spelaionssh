@@ -1,3 +1,4 @@
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { commands, events, type MissingValuesItem, type SessionStateItem, type SettingsState_Serialize } from "./bindings";
@@ -13,6 +14,7 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
 import { TabStrip } from "./components/TabStrip";
 import { TerminalView } from "./components/TerminalView";
+import { UpdateDialog, UpdateNotice } from "./components/Updates";
 import {
   type Connection,
   closed,
@@ -54,6 +56,7 @@ import { matches, PANE_KEYS, paneKey, SHORTCUTS } from "./shortcuts";
 import { type Direction, focusedOf, neighbour, panesOf, resized, swapped, tiled, withSizes } from "./panes";
 import { CONNECTIONS, HIDDEN, type SidePanel, toggled } from "./sidePanel";
 import { chooseTheme } from "./theme";
+import { checksOnStart, type Offer, offered, type UpdateState } from "./updates";
 import { asksValues } from "./values";
 
 /** The size a session opens at, before its terminal has fitted its pane and said its own. */
@@ -107,6 +110,16 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const [renaming, setRenaming] = useState<number | null>(null);
   // A connection that needs values the person has not given, asked before it opens (SSH-85).
   const [asking, setAsking] = useState<{ readonly connection: Connection; readonly missing: MissingValuesItem } | null>(null);
+  // Updates (SSH-76): what the last check found, whether its notice was put off, and the
+  // update being installed.
+  const [update, setUpdate] = useState<UpdateState>({ kind: "unknown" });
+  const [noticeLater, setNoticeLater] = useState(false);
+  const [installing, setInstalling] = useState<Offer | null>(null);
+  const checkForUpdate = async () => {
+    setUpdate({ kind: "checking" });
+    const result = await commands.checkForUpdate();
+    setUpdate(result.status === "ok" ? { kind: "checked", result: result.data } : { kind: "failed", text: errorText(t, "checkUpdate", result.error) });
+  };
   // What the listeners below read without being made again.
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
@@ -147,6 +160,12 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // The main window looks for an update once, at start, when the settings say so; a failure
+  // then is kept for the Updates category and interrupts nothing.
+  useEffect(() => {
+    if (checksOnStart(getCurrentWebviewWindow().label, settingsRef.current?.checkUpdatesOnStart ?? false)) void checkForUpdate();
   }, []);
 
   // Every window hears what any of them saved, and applies it.
@@ -431,6 +450,12 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         />
       )}
       <main className="main" aria-label={t("sessions.label")}>
+        {(() => {
+          const offer = offered(update);
+          return offer !== null && !noticeLater && installing === null ? (
+            <UpdateNotice offer={offer} onUpdate={() => setInstalling(offer)} onLater={() => setNoticeLater(true)} />
+          ) : null;
+        })()}
         <TabStrip
           tabs={{ ...tabs, tabs: strip }}
           states={states}
@@ -540,10 +565,17 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             onCategory={openSettings}
             onClose={() => setSettingsOpen(null)}
             knownHostsQuery={knownHostsQuery}
+            update={update}
+            onCheckUpdate={() => void checkForUpdate()}
+            onInstallUpdate={(offer) => {
+              setSettingsOpen(null);
+              setInstalling(offer);
+            }}
           />
         ) : (
           <SettingsUnavailable onClose={() => setSettingsOpen(null)} />
         ))}
+      {installing && <UpdateDialog offer={installing} onClose={() => setInstalling(null)} />}
       {confirmClose && (
         <CloseSessions
           live={confirmClose.live}

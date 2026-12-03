@@ -85,6 +85,9 @@ pub struct Settings {
     /// The connection tree (SSH-35).
     #[serde(default)]
     pub tree: TreeSettings,
+    /// The app's signed updates (SSH-76).
+    #[serde(default)]
+    pub updates: UpdateSettings,
 }
 
 impl Default for Settings {
@@ -99,6 +102,7 @@ impl Default for Settings {
             closing: Closing::default(),
             connection: ConnectionDefaults::default(),
             tree: TreeSettings::default(),
+            updates: UpdateSettings::default(),
         }
     }
 }
@@ -354,6 +358,27 @@ pub enum CloseQuestion {
 pub struct TreeSettings {
     /// The server of the session in front is the one selected in the tree, and in view.
     pub follow_active_tab: bool,
+}
+
+/// `[updates]`: where the app looks for a newer version of itself (SSH-76). Whatever these
+/// say, an update is installed only when the person asks, after it was verified.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct UpdateSettings {
+    /// Ask the project's GitHub releases for a newer version when the app starts.
+    pub check_on_start: bool,
+    /// Offer pre-releases too (a version with a suffix, such as `0.3.0-rc.1`, or a release
+    /// marked as one), not only releases.
+    pub prereleases: bool,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self {
+            check_on_start: true,
+            prereleases: false,
+        }
+    }
 }
 
 /// `[connection]`.
@@ -798,6 +823,28 @@ mod tests {
         };
         assert_eq!(chosen.middle(), MiddleButton::Paste);
         assert_eq!(Mouse::default().right_button, RightButton::Menu);
+    }
+
+    /// SSH-76: updates are looked for at start and pre-releases are not offered, unless the
+    /// file says otherwise; an unknown field of `[updates]` is refused like any other.
+    #[test]
+    fn updates_are_checked_at_start_and_pre_releases_are_opt_in() {
+        let defaults = Settings::default().updates;
+        assert!(defaults.check_on_start);
+        assert!(!defaults.prereleases);
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("ssh")).unwrap();
+        let file = settings_path(dir.path());
+        fs::write(
+            &file,
+            "schema_version = 1\n[updates]\ncheck_on_start = false\nprereleases = true\n",
+        )
+        .unwrap();
+        let read = load_settings(dir.path()).unwrap().updates;
+        assert!(!read.check_on_start);
+        assert!(read.prereleases);
+        fs::write(&file, "schema_version = 1\n[updates]\nchannel = \"beta\"\n").unwrap();
+        assert!(load_settings(dir.path()).is_err());
     }
 
     /// SSH-160: the time an unlocked key may go unused, in minutes; 0 keeps it.

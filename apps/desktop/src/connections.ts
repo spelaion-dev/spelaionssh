@@ -693,6 +693,16 @@ export function errorDetail(
       return { key: "errors.teamFolderChanged", values: { folder: error.folder } };
     case "changedSinceShown":
       return { key: "errors.changedSinceShown", values: { item: error.item } };
+    case "updateCheckFailed":
+      return { key: "errors.updateCheckFailed", values: { detail: error.detail } };
+    case "liveSessions":
+      return { key: "errors.liveSessions", values: { count: String(error.count) } };
+    case "updateGone":
+      return { key: "errors.updateGone", values: {} };
+    case "updateRefused":
+      return { key: "errors.updateRefused", values: { version: error.version, detail: error.detail } };
+    case "updateFailed":
+      return { key: "errors.updateFailed", values: { detail: error.detail } };
     case "keyNotLoaded":
     case "notSaved":
     case "notTested":

@@ -94,7 +94,9 @@
       "removeKnownHost": "remove the line",
       "trustAuthority": "trust the authority",
       "export": "export the connections",
-      "import": "import the connections"
+      "import": "import the connections",
+      "checkUpdate": "look for an update",
+      "installUpdate": "install the update"
     },
     "internal": "an internal error in {{command}}. Try again; if it happens again, please report it.",
     "noPersonalFolder": "the personal folder was not found. Set SPELAION_USER_DIR to the folder to use.",
@@ -108,7 +110,12 @@
     "teamFolderChanged": "it changed in its team folder since you trusted it, so it is not used until you review the change. Review the changes of {{folder}} in the side panel.",
     "changedSinceShown": "{{item}} changed again while it was shown, so nothing was accepted. Read the changes again.",
     "teamFolderReadOnly": "its team folder is open read-only, so nothing is saved in it from here. Allow saving in {{folder}} from its menu first.",
-    "teamFolderUnreachable": "its team folder {{folder}} cannot be reached now, so nothing of it is used. Check that the folder or the share is there."
+    "teamFolderUnreachable": "its team folder {{folder}} cannot be reached now, so nothing of it is used. Check that the folder or the share is there.",
+    "updateCheckFailed": "{{detail}}. Check the connection to github.com and try again.",
+    "liveSessions": "{{count}} sessions are live now. Confirm again to close them.",
+    "updateGone": "the update offered is no longer the one to install. Look for updates again.",
+    "updateRefused": "the update to {{version}} was refused: it is not what SpelaionSSH's signing key signed for that version, so it may have been tampered with. Nothing was installed and no session was closed. ({{detail}})",
+    "updateFailed": "{{detail}}. Nothing was installed; the version you have keeps running."
   },
   "sessions": {
     "label": "Sessions",
@@ -210,7 +217,12 @@
     "lockUnusedKeys": "Lock an unused key after, in minutes",
     "lockUnusedKeysHelp": "A key unlocked until SpelaionSSH closes is locked again after this long without use, and the next connection that uses it asks for its passphrase. 0 keeps it until you lock it or the app closes.",
     "values": "Variables and secrets",
-    "knownHosts": "Known hosts"
+    "knownHosts": "Known hosts",
+    "updates": "Updates",
+    "checkOnStart": "Look for updates when the app starts",
+    "checkOnStartHelp": "Asks the project's GitHub releases. An update is installed only when you choose to.",
+    "prereleases": "Offer pre-releases",
+    "prereleasesHelp": "Versions still being tried, such as 0.3.0-rc.1. Off: releases only."
   },
   "tree": {
     "filter": "Filter the connections",
@@ -661,5 +673,31 @@
     "replaced": "Replaced",
     "skipped": "Kept as it was",
     "failed": "Not imported, nothing changed: {{reason}}"
+  },
+  "updates": {
+    "notice": "SpelaionSSH {{version}} is available.",
+    "update": "Update…",
+    "later": "Later",
+    "title": "Update SpelaionSSH",
+    "intro": "Version {{version}} is ready to install. You have {{current}}.",
+    "notesHeading": "What changed",
+    "counting": "Counting the live sessions…",
+    "liveOne": "1 session is live. Installing closes it, and it does not reconnect afterwards: nothing you typed or ran in it is sent again.",
+    "liveMany": "{{count}} sessions are live. Installing closes them, and none reconnects afterwards: nothing you typed or ran in them is sent again.",
+    "noLive": "No session is live. The app closes and starts again as the new version.",
+    "verifyNote": "The update is checked against SpelaionSSH's signing key before anything is closed or installed.",
+    "install": "Install and restart",
+    "notNow": "Not now",
+    "downloadingLabel": "Download of the update",
+    "downloading": "Downloading: {{received}} of {{total}} MB",
+    "downloadingUnknown": "Downloading: {{received}} MB",
+    "installing": "Verified. Installing; the app starts again by itself.",
+    "close": "Close",
+    "notChecked": "Not looked for an update yet.",
+    "checking": "Looking for an update…",
+    "notConfigured": "You have SpelaionSSH {{current}}, built from source: it does not update itself. Install a release to get updates.",
+    "upToDate": "You have SpelaionSSH {{current}}, the newest version.",
+    "available": "SpelaionSSH {{version}} is available. You have {{current}}.",
+    "checkNow": "Check now"
   }
 }

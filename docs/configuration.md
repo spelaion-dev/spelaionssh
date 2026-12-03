@@ -303,6 +303,10 @@ lock_unused_keys_after = 0      # minutes a key unlocked until the app closes ma
 
 [tree]
 follow_active_tab = false       # the tree selects the server of the tab in front
+
+[updates]                       # the app's signed updates, from its GitHub releases
+check_on_start = true           # ask for a newer version when the app starts
+prereleases = false             # offer pre-releases too (0.3.0-rc.1)
 ```
 
 ### `ssh/agents.toml`
