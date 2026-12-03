@@ -11,6 +11,7 @@ mod error;
 #[cfg(feature = "measure")]
 mod measure;
 mod panics;
+mod profiles;
 mod prompts;
 mod sessions;
 mod settings;
@@ -24,11 +25,19 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .commands(tauri_specta::collect_commands![
             connections::list_connections,
             connections::connection_fields,
+            connections::connection_inherited,
             connections::add_connection,
             connections::edit_connection,
             connections::duplicate_connection,
             connections::delete_connection,
             connections::move_connection,
+            profiles::list_profiles,
+            profiles::profile_fields,
+            profiles::save_profile,
+            profiles::delete_profile,
+            profiles::test_connection,
+            profiles::test_profile,
+            profiles::cancel_test,
             sessions::list_sessions,
             sessions::open_session,
             sessions::close_session,

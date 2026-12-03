@@ -71,7 +71,10 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   hop. The server's variables and its profile's go through one `Replacer`, so every missing
   one is asked together. `save_personal_profile` merges into the file with `toml_edit`
   (`[[hops]]` table by table when their number is unchanged); `delete_personal_profile`
-  refuses while `servers_naming_profile` names any.
+  refuses while `servers_naming_profile` names any. For the profile editor (SSH-36):
+  `personal_profiles` lists the personal folder's, read or not; `personal_profile` is one as
+  its file says it; `resolve_personal_profile` makes one a route on its own (its variables
+  replaced, all the missing ones together, then `route_of`), for its connection test.
 
 - `references.rs` (SSH-83): `secret_reference(text, &SecretOwner)` turns a reference's text
   into a `SecretRef` and names its entry: the owner's own (`SecretOwner::own_entry`: a

@@ -238,6 +238,25 @@ impl Core {
     ) -> Result<(), ResolveError>;
     pub fn close(&self, session: SessionId);
 
+    /// "Test connection" (ROUTE-5): each part of the server's route (proxy, hops, the server
+    /// itself) reached in order on a connection of its own, its questions asked through
+    /// `interaction`. No session is opened and nothing typed is remembered. Failing to connect
+    /// is a step of the result (`CheckOutcome::Failed`, the parts after it `NotTried`), not an
+    /// error: the error is only for what stops it starting (it does not resolve, a password
+    /// reference cannot be read).
+    pub async fn check_connection(
+        &self,
+        key: &ConnectionKey,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<ConnectionCheck, CheckError>;
+    /// The same for a personal network profile alone: its proxy and its hops, the last one
+    /// logged in to.
+    pub async fn check_profile(
+        &self,
+        name: &str,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<ConnectionCheck, CheckError>;
+
     pub fn attach(&self, session: SessionId, sink: Arc<dyn ViewSink>) -> Option<ViewId>;
     pub fn detach(&self, view: ViewId);
     /// The view has drawn the session's output up to `offset`.

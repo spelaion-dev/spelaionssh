@@ -20,7 +20,7 @@ use spelaion_transport::{
     SecretRequest,
 };
 pub use spelaionssh_config::KEYCHAIN_SERVICE;
-use spelaionssh_config::{ResolvedConnection, ResolvedEndpoint, SecretRef};
+use spelaionssh_config::{ResolvedConnection, ResolvedEndpoint, ResolvedRoute, SecretRef};
 
 use crate::route::RouteSecrets;
 
@@ -140,18 +140,7 @@ pub fn read_secrets_with(
         environment,
         programs,
     };
-    let mut read = ReadSecrets::default();
-    if let Some(proxy) = &connection.route.proxy {
-        // A proxy's password asked for is not remembered: the transport offers no way.
-        let whose = || format!("proxy {}", proxy.host);
-        read.secrets.proxy = read_one(proxy.password.as_ref(), &sources, whose)?.0;
-    }
-    for (index, hop) in connection.route.hops.iter().enumerate() {
-        let whose = || format!("hop {} ({})", index + 1, hop.host);
-        let (secret, remember_in) = read_one(hop.password.as_ref(), &sources, whose)?;
-        read.secrets.hops.push(secret);
-        read.remember_in.push(remember_in);
-    }
+    let mut read = read_route(&connection.route, &sources)?;
     match &connection.endpoint {
         ResolvedEndpoint::Ssh { server } => {
             let whose = || format!("hop {} ({})", connection.route.hops.len() + 1, server.host);
@@ -160,6 +149,41 @@ pub fn read_secrets_with(
             read.remember_in.push(remember_in);
         }
         ResolvedEndpoint::Telnet { .. } => {}
+    }
+    Ok(read)
+}
+
+/// The secrets of a route alone (a network profile's connection test): its proxy's and its
+/// hops', with `env:` read from `environment`.
+pub fn read_route_secrets_with(
+    route: &ResolvedRoute,
+    keychain: &dyn Keychain,
+    environment: &dyn Fn(&str) -> Option<String>,
+    programs: &dyn Programs,
+) -> Result<ReadSecrets, SecretError> {
+    read_route(
+        route,
+        &Sources {
+            keychain,
+            environment,
+            programs,
+        },
+    )
+}
+
+/// The proxy's and the jump servers' secrets, in the transport's order.
+fn read_route(route: &ResolvedRoute, sources: &Sources<'_>) -> Result<ReadSecrets, SecretError> {
+    let mut read = ReadSecrets::default();
+    if let Some(proxy) = &route.proxy {
+        // A proxy's password asked for is not remembered: the transport offers no way.
+        let whose = || format!("proxy {}", proxy.host);
+        read.secrets.proxy = read_one(proxy.password.as_ref(), sources, whose)?.0;
+    }
+    for (index, hop) in route.hops.iter().enumerate() {
+        let whose = || format!("hop {} ({})", index + 1, hop.host);
+        let (secret, remember_in) = read_one(hop.password.as_ref(), sources, whose)?;
+        read.secrets.hops.push(secret);
+        read.remember_in.push(remember_in);
     }
     Ok(read)
 }

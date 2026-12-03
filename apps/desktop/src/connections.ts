@@ -8,6 +8,7 @@ import type {
   ConnectionFields_Deserialize,
   ConnectionFields_Serialize,
   ConnectionItem_Serialize,
+  CheckStepItem,
   ConnectionKeyItem_Serialize,
   ProtocolItem,
 } from "./bindings";
@@ -78,87 +79,279 @@ export function defaultPort(protocol: ProtocolItem): number {
   }
 }
 
-/** The dialog's authentication choice: the default, one method, or the several the file lists
- *  (kept as they are until another choice is made). */
-export type AuthChoice = "default" | AuthMethodItem | "asFile";
+/** The dialog's authentication choice: what the folders say (else the SSH agent), one method,
+ *  or several in the order given. */
+export type AuthChoice = "default" | AuthMethodItem | "several";
 
-/** What the dialog's fields hold, as typed. */
+/** Every way to authenticate, in the order the editor first offers them. */
+export const AUTH_METHODS: readonly AuthMethodItem[] = ["agent", "key", "password", "keyboardInteractive"];
+
+/** One method of an ordered list: tried when on, in the list's order. */
+export type AuthStep = { readonly method: AuthMethodItem; readonly on: boolean };
+
+/** A switch the file may leave unsaid: then a folder's value, or the default, applies. */
+export type Switch = "default" | "on" | "off";
+
+/** Whether the server goes through a network profile: as its folders say, none whatever they
+ *  say, or the profile named. */
+export type TunnelChoice =
+  | { readonly kind: "default" }
+  | { readonly kind: "none" }
+  | { readonly kind: "profile"; readonly name: string };
+
+export type KnockRow = { readonly port: string; readonly udp: boolean };
+export type EnvRow = { readonly name: string; readonly value: string };
+
+/** What the editor's fields hold, as typed. */
 export type Form = {
   readonly name: string;
+  readonly description: string;
+  /** Separated by commas. */
+  readonly tags: string;
+  readonly env: string;
   readonly protocol: ProtocolItem;
   readonly host: string;
   readonly port: string;
   readonly user: string;
   readonly auth: AuthChoice;
+  /** The order for "several": every method, the ones on tried in this order. */
+  readonly authSteps: readonly AuthStep[];
   readonly identityFile: string;
+  readonly certificate: string;
+  readonly password: string;
+  readonly tunnel: TunnelChoice;
+  readonly knock: readonly KnockRow[];
+  /** The file says `knock = []`: knock nothing whatever a folder says. Kept while no knock is
+   *  added. */
+  readonly knockNone: boolean;
+  readonly knockPause: string;
+  readonly connectTimeout: string;
+  readonly keepaliveInterval: string;
+  readonly keepaliveCount: string;
+  readonly terminalType: string;
+  readonly terminalEncoding: string;
+  readonly sessionCommand: string;
+  readonly sessionEnv: readonly EnvRow[];
+  readonly agentForwarding: Switch;
+  readonly x11: Switch;
 };
 
 export const EMPTY_FORM: Form = {
   name: "",
+  description: "",
+  tags: "",
+  env: "",
   protocol: "ssh",
   host: "",
   port: "",
   user: "",
   auth: "default",
+  authSteps: AUTH_METHODS.map((method) => ({ method, on: false })),
   identityFile: "",
+  certificate: "",
+  password: "",
+  tunnel: { kind: "default" },
+  knock: [],
+  knockNone: false,
+  knockPause: "",
+  connectTimeout: "",
+  keepaliveInterval: "",
+  keepaliveCount: "",
+  terminalType: "",
+  terminalEncoding: "",
+  sessionCommand: "",
+  sessionEnv: [],
+  agentForwarding: "default",
+  x11: "default",
 };
+
+/** The ordered list for `methods`: those first, on, in their order; the rest after, off. */
+export function authStepsOf(methods: readonly AuthMethodItem[] | null): AuthStep[] {
+  const listed = methods ?? [];
+  return [
+    ...listed.map((method) => ({ method, on: true })),
+    ...AUTH_METHODS.filter((method) => !listed.includes(method)).map((method) => ({ method, on: false })),
+  ];
+}
+
+/** `steps` with the one at `index` moved by `by` places (−1 up, +1 down), within the list. */
+export function movedStep<T>(steps: readonly T[], index: number, by: -1 | 1): T[] {
+  const to = index + by;
+  const moving = steps[index];
+  if (moving === undefined || to < 0 || to >= steps.length) return [...steps];
+  const next = steps.filter((_, i) => i !== index);
+  next.splice(to, 0, moving);
+  return next;
+}
+
+const text = (value: string | null | undefined) => value ?? "";
+const number = (value: number | null | undefined) => (value === null || value === undefined ? "" : String(value));
+const switchOf = (value: boolean | null): Switch => (value === null ? "default" : value ? "on" : "off");
 
 /** The form for a connection's own values. */
 export function formOf(fields: ConnectionFields_Serialize): Form {
   const auth = fields.auth;
   return {
     name: fields.name,
+    description: text(fields.description),
+    tags: (fields.tags ?? []).join(", "),
+    env: text(fields.env),
     protocol: fields.protocol,
     host: fields.host,
-    port: fields.port === null ? "" : String(fields.port),
-    user: fields.user ?? "",
-    auth: auth === null || auth.length === 0 ? "default" : auth.length === 1 && auth[0] ? auth[0] : "asFile",
-    identityFile: fields.identityFile ?? "",
+    port: number(fields.port),
+    user: text(fields.user),
+    auth: auth === null || auth.length === 0 ? "default" : auth.length === 1 && auth[0] ? auth[0] : "several",
+    authSteps: authStepsOf(auth),
+    identityFile: text(fields.identityFile),
+    certificate: text(fields.certificate),
+    password: text(fields.password),
+    tunnel:
+      fields.tunnel === null
+        ? { kind: "default" }
+        : fields.tunnel.trim() === ""
+          ? { kind: "none" }
+          : { kind: "profile", name: fields.tunnel.trim() },
+    knock: (fields.knock ?? []).map((step) => ({ port: String(step.port), udp: step.udp })),
+    knockNone: fields.knock !== null && fields.knock.length === 0,
+    knockPause: number(fields.knockPauseMs),
+    connectTimeout: number(fields.connectTimeout),
+    keepaliveInterval: number(fields.keepaliveInterval),
+    keepaliveCount: number(fields.keepaliveCount),
+    terminalType: text(fields.terminalType),
+    terminalEncoding: text(fields.terminalEncoding),
+    sessionCommand: text(fields.sessionCommand),
+    sessionEnv: (fields.sessionEnv ?? []).map((variable) => ({ name: variable.name, value: variable.value })),
+    agentForwarding: switchOf(fields.agentForwarding),
+    x11: switchOf(fields.x11),
   };
 }
 
-/** A field the person must change before saving. */
-export type FormProblem = { readonly field: "host" | "port" };
+/** A field the person must change before saving, and which one of a list when it is a row. */
+export type FormProblem =
+  | { readonly field: "host" | "port" | "knockPause" | "connectTimeout" | "keepaliveInterval" | "keepaliveCount" }
+  | { readonly field: "knock"; readonly row: number }
+  | { readonly field: "sessionEnv"; readonly row: number };
 
-/** What the form saves, or the first field to change. `fileAuth` is the methods the file
- *  listed, kept for "asFile". A Telnet server has no user, authentication or key: the
- *  device asks, and the person answers. */
-export function fieldsOf(
-  form: Form,
-  fileAuth: readonly AuthMethodItem[] | null,
-): { readonly ok: ConnectionFields_Deserialize } | { readonly problem: FormProblem } {
+/** The text's whole number from `min` to `max`, `null` when empty, `NaN` when not one. */
+function wholeNumber(value: string, min: number, max: number): number | null {
+  const trimmed = value.trim();
+  if (trimmed === "") return null;
+  if (!/^\d+$/.test(trimmed)) return Number.NaN;
+  const parsed = Number(trimmed);
+  return parsed >= min && parsed <= max ? parsed : Number.NaN;
+}
+
+/** An environment variable's name, as a shell takes it. */
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** What the form saves, or the first field to change. A Telnet server has no user,
+ *  authentication, key or session options: the device asks, and the person answers. */
+export function fieldsOf(form: Form): { readonly ok: ConnectionFields_Deserialize } | { readonly problem: FormProblem } {
   if (form.host.trim() === "") return { problem: { field: "host" } };
-  const portText = form.port.trim();
-  let port: number | null = null;
-  if (portText !== "") {
-    port = /^\d+$/.test(portText) ? Number(portText) : Number.NaN;
-    if (!Number.isInteger(port) || port < 1 || port > 65535) return { problem: { field: "port" } };
+  const port = wholeNumber(form.port, 1, 65535);
+  if (Number.isNaN(port)) return { problem: { field: "port" } };
+  const limits = [
+    ["connectTimeout", 1, 600],
+    ["keepaliveInterval", 0, 86400],
+    ["keepaliveCount", 0, 1000],
+    ["knockPause", 0, 10000],
+  ] as const;
+  const numbers: Partial<Record<(typeof limits)[number][0], number | null>> = {};
+  for (const [field, min, max] of limits) {
+    const value = wholeNumber(form[field], min, max);
+    if (Number.isNaN(value)) return { problem: { field } };
+    numbers[field] = value;
+  }
+  const knock: { port: number; udp: boolean }[] = [];
+  for (const [row, step] of form.knock.entries()) {
+    const knockPort = wholeNumber(step.port, 1, 65535);
+    if (knockPort === null || Number.isNaN(knockPort)) return { problem: { field: "knock", row } };
+    knock.push({ port: knockPort, udp: step.udp });
+  }
+  const env: EnvRow[] = [];
+  for (const [row, variable] of form.sessionEnv.entries()) {
+    if (variable.name.trim() === "" && variable.value.trim() === "") continue;
+    if (!ENV_NAME.test(variable.name.trim())) return { problem: { field: "sessionEnv", row } };
+    env.push(variable);
   }
   const ssh = form.protocol === "ssh";
+  const tags = form.tags
+    .split(",")
+    .map((tag) => tag.trim())
+    .filter((tag) => tag !== "");
   return {
     ok: {
       name: form.name.trim(),
+      description: said(form.description),
+      tags: tags.length === 0 ? null : tags,
+      env: said(form.env),
       protocol: form.protocol,
       host: form.host.trim(),
       port,
       user: ssh ? said(form.user) : null,
-      auth: ssh ? authOf(form.auth, fileAuth) : null,
+      auth: ssh ? authOf(form.auth, form.authSteps) : null,
       identityFile: ssh ? said(form.identityFile) : null,
+      certificate: ssh ? said(form.certificate) : null,
+      password: ssh ? said(form.password) : null,
+      tunnel: tunnelOf(form.tunnel),
+      knock: knock.length > 0 ? knock : form.knockNone ? [] : null,
+      knockPauseMs: numbers.knockPause ?? null,
+      connectTimeout: numbers.connectTimeout ?? null,
+      keepaliveInterval: numbers.keepaliveInterval ?? null,
+      keepaliveCount: numbers.keepaliveCount ?? null,
+      terminalType: said(form.terminalType),
+      terminalEncoding: said(form.terminalEncoding),
+      sessionCommand: ssh ? said(form.sessionCommand) : null,
+      sessionEnv: ssh && env.length > 0 ? env.map((v) => ({ name: v.name.trim(), value: v.value })) : null,
+      agentForwarding: ssh ? flagOf(form.agentForwarding) : null,
+      x11: ssh ? flagOf(form.x11) : null,
     },
   };
 }
 
-function said(text: string): string | null {
-  const trimmed = text.trim();
+function said(value: string): string | null {
+  const trimmed = value.trim();
   return trimmed === "" ? null : trimmed;
 }
 
-function authOf(choice: AuthChoice, fileAuth: readonly AuthMethodItem[] | null): AuthMethodItem[] | null {
+function flagOf(value: Switch): boolean | null {
+  switch (value) {
+    case "default":
+      return null;
+    case "on":
+      return true;
+    case "off":
+      return false;
+    default: {
+      const unknown: never = value;
+      return unknown;
+    }
+  }
+}
+
+function tunnelOf(choice: TunnelChoice): string | null {
+  switch (choice.kind) {
+    case "default":
+      return null;
+    case "none":
+      return "";
+    case "profile":
+      return choice.name;
+    default: {
+      const unknown: never = choice;
+      return unknown;
+    }
+  }
+}
+
+function authOf(choice: AuthChoice, steps: readonly AuthStep[]): AuthMethodItem[] | null {
   switch (choice) {
     case "default":
       return null;
-    case "asFile":
-      return fileAuth === null ? null : [...fileAuth];
+    case "several": {
+      const on = steps.filter((step) => step.on).map((step) => step.method);
+      return on.length === 0 ? null : on;
+    }
     case "agent":
     case "key":
     case "password":
@@ -166,6 +359,75 @@ function authOf(choice: AuthChoice, fileAuth: readonly AuthMethodItem[] | null):
       return [choice];
     default: {
       const unknown: never = choice;
+      return unknown;
+    }
+  }
+}
+
+/** The editor's sections, in order. */
+export type Section = "general" | "authentication" | "route" | "terminal" | "session";
+
+export const SECTIONS: readonly Section[] = ["general", "authentication", "route", "terminal", "session"];
+
+/** Which sections a server's own file says something in: the editor opens those and closes
+ *  the rest, whose fields all keep a folder's value or the default. */
+export function sectionsSaid(fields: ConnectionFields_Serialize): Set<Section> {
+  const said = new Set<Section>(["general"]);
+  if (fields.user !== null || fields.auth !== null || fields.identityFile !== null || fields.certificate !== null || fields.password !== null) {
+    said.add("authentication");
+  }
+  if (fields.tunnel !== null || fields.knock !== null || fields.knockPauseMs !== null || fields.connectTimeout !== null) {
+    said.add("route");
+  }
+  if (fields.terminalType !== null || fields.terminalEncoding !== null) said.add("terminal");
+  if (
+    fields.sessionCommand !== null ||
+    fields.sessionEnv !== null ||
+    fields.agentForwarding !== null ||
+    fields.x11 !== null ||
+    fields.keepaliveInterval !== null ||
+    fields.keepaliveCount !== null
+  ) {
+    said.add("session");
+  }
+  return said;
+}
+
+/** The parts of a tested route, as the page shows them. */
+export type CheckStep = CheckStepItem;
+
+/** The text keys and values of one step of a connection test. */
+export function checkStepText(step: CheckStep): {
+  readonly part: { readonly key: string; readonly values: Readonly<Record<string, string>> };
+  readonly outcome: { readonly key: string; readonly values: Readonly<Record<string, string>> };
+} {
+  const part = step.part;
+  let partText: { key: string; values: Record<string, string> };
+  switch (part.kind) {
+    case "proxy":
+      partText = { key: "check.proxy", values: { address: `${part.host}:${part.port}` } };
+      break;
+    case "hop":
+      partText = { key: "check.hop", values: { number: String(part.number), address: `${part.host}:${part.port}` } };
+      break;
+    case "server":
+      partText = { key: "check.server", values: { address: `${part.host}:${part.port}` } };
+      break;
+    default: {
+      const unknown: never = part;
+      return unknown;
+    }
+  }
+  const outcome = step.outcome;
+  switch (outcome.kind) {
+    case "reached":
+      return { part: partText, outcome: { key: "check.reached", values: {} } };
+    case "failed":
+      return { part: partText, outcome: { key: "check.failed", values: { detail: outcome.message } } };
+    case "notTried":
+      return { part: partText, outcome: { key: "check.notTried", values: {} } };
+    default: {
+      const unknown: never = outcome;
       return unknown;
     }
   }
@@ -271,6 +533,7 @@ export function errorDetail(
     case "promptCancelled":
       return { key: "errors.promptCancelled", values: {} };
     case "notSaved":
+    case "notTested":
     case "notDeleted":
     case "notMoved":
     case "notOpened":

@@ -56,6 +56,31 @@ struct ProfileEntry {
     state: Result<ProfileFile, FileProblem>,
 }
 
+/// A personal network profile, read or not: what the profile editor lists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileSummary {
+    /// Its path under `tunnels/` without `.toml`: what a server's `tunnel` names.
+    pub name: String,
+    pub file: PathBuf,
+    /// The profile, or why its file does not load.
+    pub state: Result<ProfileFile, FileProblem>,
+}
+
+/// Why a personal network profile cannot be tested.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ProfileResolveError {
+    #[error("there is no network profile `{name}` in the personal folder")]
+    NotFound { name: String },
+
+    /// Per-person values this person has not given yet, all of them together.
+    #[error("these values are missing: {}", names.join(", "))]
+    MissingVariables { names: Vec<String> },
+
+    /// The profile does not make a usable route; `message` names the file.
+    #[error("{message}")]
+    Invalid { message: String },
+}
+
 #[derive(Debug, Clone)]
 struct Entry {
     key: ConnectionKey,
@@ -817,6 +842,90 @@ impl Config {
             text: trusted_text(&text, entries),
             file,
         })
+    }
+
+    /// The personal folder's network profiles, sorted by name, each read or with why it does
+    /// not load: what the profile editor lists. Team folders' profiles are not edited here.
+    pub fn personal_profiles(&self) -> Vec<ProfileSummary> {
+        self.profiles
+            .iter()
+            .filter(|entry| entry.layer.is_none())
+            .map(|entry| ProfileSummary {
+                name: entry.name.clone(),
+                file: entry.file.clone(),
+                state: entry.state.clone(),
+            })
+            .collect()
+    }
+
+    /// The personal network profile `name` as its file says it, for the editor: `None` when
+    /// there is none or it does not load.
+    pub fn personal_profile(&self, name: &str) -> Option<&ProfileFile> {
+        self.profiles
+            .iter()
+            .find(|entry| entry.layer.is_none() && entry.name == name)
+            .and_then(|entry| entry.state.as_ref().ok())
+    }
+
+    /// The personal network profile `name` as a route, for its connection test: its variables
+    /// replaced (all the missing ones together, before anything else), checked as a server's
+    /// route is, with the network options it gives the whole route.
+    pub fn resolve_personal_profile(
+        &self,
+        name: &str,
+    ) -> Result<(ResolvedRoute, NetworkOptions), ProfileResolveError> {
+        self.resolve_personal_profile_with(name, &|variable| std::env::var(variable).ok())
+    }
+
+    /// [`resolve_personal_profile`](Self::resolve_personal_profile), with `${env:<NAME>}` read
+    /// from `environment`.
+    pub fn resolve_personal_profile_with(
+        &self,
+        name: &str,
+        environment: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<(ResolvedRoute, NetworkOptions), ProfileResolveError> {
+        let entry = self
+            .profiles
+            .iter()
+            .find(|entry| entry.layer.is_none() && entry.name == name)
+            .ok_or_else(|| ProfileResolveError::NotFound {
+                name: name.to_owned(),
+            })?;
+        let mut profile = match &entry.state {
+            Ok(profile) => profile.clone(),
+            Err(problem) => {
+                return Err(ProfileResolveError::Invalid {
+                    message: problem.to_string(),
+                });
+            }
+        };
+        let mut replacer = Replacer {
+            user: &self.user,
+            environment,
+            missing: Vec::new(),
+            problems: Vec::new(),
+        };
+        let label = format!("network profile `{name}`");
+        for (field, text) in profiles::texts_mut(&mut profile) {
+            if let Some(value) = replacer.replace(&format!("{label}, {field}"), "", text) {
+                *text = value;
+            }
+        }
+        if !replacer.missing.is_empty() {
+            return Err(ProfileResolveError::MissingVariables {
+                names: replacer.missing,
+            });
+        }
+        if !replacer.problems.is_empty() {
+            return Err(ProfileResolveError::Invalid {
+                message: format!("{}: {}", entry.file.display(), replacer.problems.join("; ")),
+            });
+        }
+        profiles::route_of(&profile, &entry.file, &self.personal, None, &entry.name).map_err(
+            |problems| ProfileResolveError::Invalid {
+                message: problems.join("; "),
+            },
+        )
     }
 
     /// The servers whose route is the personal network profile `name`: every personal server

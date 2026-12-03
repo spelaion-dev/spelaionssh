@@ -23,6 +23,7 @@
 
 mod actor;
 mod charset;
+pub mod check;
 mod core;
 pub mod event;
 mod output;
@@ -37,7 +38,8 @@ pub mod unlocked;
 pub mod view;
 mod views;
 
-pub use crate::core::{Core, Subscription};
+pub use crate::core::{CheckError, Core, Subscription};
+pub use check::{CheckOutcome, CheckPart, CheckStep, ConnectionCheck};
 pub use event::CoreEvent;
 pub use prompt::{Answer, AnswerError, Asker, AskerGone, Prompt, PromptId, Prompts, Question};
 pub use session::{
