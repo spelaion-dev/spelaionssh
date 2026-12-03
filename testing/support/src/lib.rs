@@ -68,6 +68,9 @@ pub const REQUIRE: &str = "SPELAION_TEST_REQUIRE";
 
 /// The user of every SSH server and of the Telnet login.
 pub const SSH_USER: &str = "spelaion";
+/// Logins of the targets whose shell is not a POSIX one, with the keys of [`SSH_USER`]: `fish`
+/// and `tcsh` (ADR-022).
+pub const SSH_USERS_NOT_POSIX: [&str; 2] = ["spelaion-fish", "spelaion-tcsh"];
 /// The password of [`SSH_USER`]: the targets and Telnet accept it, the bastions do not.
 pub const SSH_PASSWORD: &str = "spelaion-test";
 /// The passphrase of the key `id_ed25519_pass`.

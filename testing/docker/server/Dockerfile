@@ -7,7 +7,7 @@ FROM alpine:3.22
 # openssh-client-default: scp, whose server end the SCP fallback speaks to (SSH-57).
 # xauth and xset: X11 forwarding (SSH-72), sshd's cookie for each session and a client to try it.
 RUN apk add --no-cache openssh-server openssh-keygen openssh-sftp-server busybox-extras socat \
-    vim htop sudo openssh-client-default xauth xset \
+    vim htop sudo openssh-client-default xauth xset fish tcsh \
  && adduser -D -s /bin/sh spelaion \
  # The target's password; the bastions refuse passwords. Also the Telnet login.
  && echo 'spelaion:spelaion-test' | chpasswd \
@@ -20,6 +20,13 @@ RUN apk add --no-cache openssh-server openssh-keygen openssh-sftp-server busybox
       'spelaion-sudo ALL=(root) /usr/lib/ssh/sftp-server' > /etc/sudoers.d/sftp \
  && chmod 0440 /etc/sudoers.d/sftp \
  && echo secret > /root/secret.txt && chmod 600 /root/secret.txt && chmod 700 /root \
+ # Logins whose shell is not a POSIX one (ADR-022, SSH-168), with the same keys: fish ends a
+ # single-quoted word at a backslash and a quote, and tcsh replaces a "!" inside one. The app
+ # sends neither of them a quoted path or a script.
+ && adduser -D -s "$(command -v fish)" spelaion-fish \
+ && adduser -D -s "$(command -v tcsh)" spelaion-tcsh \
+ && echo 'spelaion-fish:spelaion-test' | chpasswd \
+ && echo 'spelaion-tcsh:spelaion-test' | chpasswd \
  && mkdir -p /etc/ssh/authorized_keys \
  # No host keys in the image: each server gets its own from ./keys (gen-keys.sh).
  && rm -f /etc/ssh/ssh_host_*
