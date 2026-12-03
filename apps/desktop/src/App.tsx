@@ -542,6 +542,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       case "network_profiles":
         askSidebar("profiles");
         return;
+      case "import_openssh":
+        askSidebar("import");
+        return;
       case "keys_page":
         openSettings("keys");
         return;

@@ -629,6 +629,19 @@ async function scenario(page) {
   await page.clickButton("Close settings", { label: true });
   await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
 
+  step = "Import from OpenSSH previews a file before writing anything (SSH-167)";
+  await page.clickButton("Import from OpenSSH…", { label: true });
+  await page.waitForDialog("OpenSSH configuration");
+  const importFile = await page.field("OpenSSH configuration");
+  await driver.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(importFile)});
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(join(root, "crates", "spelaionssh-config", "tests", "fixtures", "openssh", "config"))});
+    el.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await page.clickButton("Read");
+  await page.waitForDialog("Not imported");
+  await page.shot("15-import-openssh");
+  await page.clickButton("Cancel");
+  await page.waitFor("the import dialog closed", `!document.querySelector('dialog[open]')`);
+
   step = "a personal connection moved into the team folder is one new file there";
   const menuOn = async (name) => {
     const row = await page.mark(

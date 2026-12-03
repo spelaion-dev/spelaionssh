@@ -13,6 +13,7 @@ mod known_hosts;
 #[cfg(feature = "measure")]
 mod measure;
 mod onboarding;
+mod openssh;
 mod panics;
 mod profiles;
 mod prompts;
@@ -75,6 +76,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             keys::change_key_passphrase,
             keys::save_key_as_openssh,
             keys::install_key_on_server,
+            openssh::openssh_import_preview,
+            openssh::openssh_import_write,
             keys::add_key,
             keys::remove_key,
             keys::forget_key_passphrase,

@@ -40,6 +40,7 @@ import { ConnectionDialog } from "./ConnectionDialog";
 import { DeleteConnection } from "./DeleteConnection";
 import { EmptyState } from "./EmptyState";
 import { Icon } from "./Icons";
+import { ImportOpenSsh } from "./ImportOpenSsh";
 import { Menu, type MenuItem } from "./Menu";
 import { MoveConnection } from "./MoveConnection";
 import { ProfilesDialog } from "./ProfilesDialog";
@@ -60,13 +61,14 @@ type DialogState =
   | { readonly kind: "delete"; readonly connection: Connection }
   | { readonly kind: "move"; readonly connection: Connection }
   | { readonly kind: "openFolder" }
+  | { readonly kind: "import" }
   | { readonly kind: "review"; readonly team: Team };
 
 type MenuState = { readonly row: Row; readonly x: number; readonly y: number };
 
 /** A dialog of this panel a command of the palette asked for (SSH-47); `n` makes each ask a new
  *  one. */
-export type SidebarRequest = { readonly kind: "add" | "openFolder" | "profiles" | "quick"; readonly n: number };
+export type SidebarRequest = { readonly kind: "add" | "openFolder" | "profiles" | "import" | "quick"; readonly n: number };
 
 /** A server being dragged: where it was taken from and, once it moved far enough, the folder
  *  under the pointer (`""` for the top). */
@@ -132,6 +134,9 @@ export function Sidebar({
         return;
       case "profiles":
         setDialog({ kind: "profiles" });
+        return;
+      case "import":
+        setDialog({ kind: "import" });
         return;
       case "quick":
         document.querySelector<HTMLInputElement>(".quick-connect input")?.focus();
@@ -478,6 +483,15 @@ export function Sidebar({
         <button
           type="button"
           className="icon-button"
+          aria-label={t("import.menu")}
+          title={t("import.menu")}
+          onClick={() => setDialog({ kind: "import" })}
+        >
+          <Icon name="import" />
+        </button>
+        <button
+          type="button"
+          className="icon-button"
           aria-label={hide}
           title={shownKeys("toggle_side_panel") === "" ? hide : t("withShortcut", { label: hide, shortcut: shownKeys("toggle_side_panel") })}
           onClick={onHide}
@@ -677,6 +691,7 @@ export function Sidebar({
           onMoved={afterSaved}
         />
       )}
+      {dialog.kind === "import" && <ImportOpenSsh onCancel={closeDialog} onImported={() => void reload()} />}
       {dialog.kind === "openFolder" && (
         <OpenTeamFolder
           onCancel={closeDialog}
