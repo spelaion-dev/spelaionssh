@@ -1,0 +1,6 @@
+schema_version = 1
+host = "web-1.internal"
+identity_file = "~/.ssh/id_ed25519"
+
+[session]
+env = { LANG = "C.UTF-8" }

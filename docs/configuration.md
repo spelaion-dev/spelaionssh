@@ -464,7 +464,18 @@ The app shows, for each field of a server, the file its value came from.
 ## Checking a team folder
 
 `spelaionssh check` reads a team folder and nothing else: not your personal folder, not your
-keychain. It fails on a file that does not load, a server whose profile does not exist or
-cannot be used, a malformed variable, an invalid secret reference, a password written in a
-file or inside a `cmd:`, and a private key anywhere in the folder. Run it in the repository's
-CI and before a commit.
+keychain. It fails on a file that does not load (an unknown field among them, so a server
+cannot turn agent access on), a server whose profile does not exist in the team folder or
+cannot be used (`[ssm]`, `[kubernetes]`), a malformed variable, an invalid secret reference, a
+password written in a file or inside a `cmd:`, a private key anywhere in the folder (or named
+by an `identity_file` inside the repository), and an `agents.toml` in it. It warns about a
+`known_hosts` line SSH would not read and a guarded server with agent forwarding; `--strict`
+makes warnings fail too. Run it in the repository's CI and before a commit:
+
+```bash
+spelaionssh check            # the repository in the current directory
+spelaionssh check --strict path/to/repository
+```
+
+Each problem is printed as `<file>:<line>:<column>: error: <message>`. It exits with 0 when
+the folder passes, 1 when it does not, and 2 when there was nothing to check.

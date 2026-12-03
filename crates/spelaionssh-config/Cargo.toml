@@ -8,6 +8,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The keys of a team folder's `known_hosts`, checked by `spelaionssh check`.
+base64 = "0.23"
 # The environment variables of a session, in the file's order.
 indexmap = { version = "2", features = ["serde"] }
 # The JSON Schema of each file is generated from its Rust types (ADR-017). The same versions

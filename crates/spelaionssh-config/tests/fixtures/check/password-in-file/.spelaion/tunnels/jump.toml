@@ -1,0 +1,5 @@
+schema_version = 1
+[[hops]]
+host = "bastion"
+user = "ops"
+password = "hunter2-in-a-profile"

@@ -1,0 +1,4 @@
+schema_version = 1
+host = "a.internal"
+user = "deploy"
+tunnel = "nowhere"

@@ -1,0 +1,7 @@
+schema_version = 1
+host = "db.internal"
+user = "deploy"
+env = "production"
+
+[session]
+agent_forwarding = true

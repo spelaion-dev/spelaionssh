@@ -96,7 +96,15 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   A team folder's file never chooses a program: `cmd:`, `op://` and a hop's `command` are
   refused from one even trusted (AGENTS.md).
 
-Still to come: SSH-60 (`ssh/agents.toml`) and SSH-87 (`check`).
+- `check.rs`: `check_team_folder(root)` for `spelaionssh check` (SSH-87). It walks the team
+  folder with the same readers as `Config` (`find_servers`, `find_profiles`, `load_types`,
+  `inherit`), never `Config::load`, which reads the personal folder. Each server is checked by
+  `config::check_server`, the body of `resolve_server` that keeps each reason's `Field`, with a
+  stand-in for each variable; a profile is checked through `route_of` only when a server names
+  it (one that serves SpelaionDB alone is not an error). A finding points at the key's line
+  with `toml_edit::Document` spans, in the file the value came from.
+
+Still to come: SSH-60 (`ssh/agents.toml`).
 
 ## Contract
 `docs/contracts.md`, "Configuration → core": `load`, `list`, `resolve`. `resolve` refuses in a
