@@ -1,0 +1,137 @@
+// The workspace to restore (SSH-46, WORK-6), as logic that needs no window: a window's tabs as
+// the core saves them, and the tabs a saved window comes back as, each waiting to connect.
+// Whether they connect by themselves is the core's to say (`RestoredWindowItem.connect`).
+import type { SavedLayoutItem_Deserialize, SavedLayoutItem_Serialize, SavedWindowItem_Deserialize, SavedWindowItem_Serialize } from "./bindings";
+import { type Connection, NO_TABS, opened, sameKey, type Tab, type Tabs } from "./connections.ts";
+import { followers, type Layout, paneIds } from "./panes.ts";
+
+/** A layout the page sends to be saved. */
+type SavedLayout = SavedLayoutItem_Deserialize;
+/** A layout the core gives back at start. */
+type RestoredLayout = SavedLayoutItem_Serialize;
+
+/** `layout` with only the panes `keep` says yes to; a split left with one child becomes that
+ *  child, and the shares of those left are made to add up to 1 again. `null`: none is left. */
+function pruned<P>(layout: Layout, keep: (id: number) => P | null, pane: (id: number, kept: P) => SavedLayout): SavedLayout | null {
+  if (layout.kind === "pane") {
+    const kept = keep(layout.id);
+    return kept === null ? null : pane(layout.id, kept);
+  }
+  const children: SavedLayout[] = [];
+  const sizes: number[] = [];
+  layout.children.forEach((child, index) => {
+    const left = pruned(child, keep, pane);
+    if (left !== null) {
+      children.push(left);
+      sizes.push(layout.sizes[index] ?? 0);
+    }
+  });
+  const first = children[0];
+  if (first === undefined) return null;
+  if (children.length === 1) return first;
+  const total = sizes.reduce((sum, size) => sum + size, 0);
+  return {
+    kind: "split",
+    direction: layout.direction,
+    children,
+    sizes: sizes.map((size) => (total > 0 ? size / total : 1 / sizes.length)),
+  };
+}
+
+/** The panes of a saved layout, in order. */
+function savedPanes(layout: RestoredLayout): Array<Extract<RestoredLayout, { kind: "pane" }>> {
+  return layout.kind === "pane" ? [layout] : layout.children.flatMap(savedPanes);
+}
+
+/** A window's tabs as the core saves them: each strip tab's panes by connection, the focused
+ *  pane, whether it fills the tab, and the tab in front. A quick connection is not saved (no
+ *  file holds it, CONN-5): its pane is left out, and a tab of only such panes too. */
+export function savedOf(tabs: Tabs): SavedWindowItem_Deserialize {
+  const others = followers(tabs.groups);
+  const byId = new Map(tabs.tabs.map((tab) => [tab.id, tab]));
+  const keep = (id: number): Tab | null => {
+    const tab = byId.get(id);
+    return tab && tab.quick === null ? tab : null;
+  };
+  const pane = (_id: number, tab: Tab): SavedLayout => ({ kind: "pane", key: tab.key, customName: tab.customName });
+  const saved: SavedWindowItem_Deserialize["tabs"] = [];
+  let active: number | null = null;
+  for (const leader of tabs.tabs.filter((tab) => !others.has(tab.id))) {
+    const group = tabs.groups.get(leader.id);
+    const layout = pruned(group?.layout ?? { kind: "pane", id: leader.id }, keep, pane);
+    if (layout === null) continue;
+    const kept = paneIds(group?.layout ?? { kind: "pane", id: leader.id }).filter((id) => keep(id) !== null);
+    const focused = Math.max(kept.indexOf(group?.focused ?? leader.id), 0);
+    if (tabs.active === leader.id) active = saved.length;
+    saved.push({ layout, focused, zoomed: group?.zoomed ?? false });
+  }
+  return { tabs: saved, active };
+}
+
+/** The tabs a saved window comes back as, each pane waiting to connect, with ids from
+ *  `newId`. A pane whose connection is not in `connections` any more is left out. Each split
+ *  tab's leader is its first pane. */
+export function restoredTabs(saved: SavedWindowItem_Serialize, connections: readonly Connection[], newId: () => number): Tabs {
+  let result: Tabs = NO_TABS;
+  const leaders: Tab[] = [];
+  const panes: Tab[] = [];
+  const groups = new Map(NO_TABS.groups);
+  let active: number | null = null;
+  saved.tabs.forEach((tab, index) => {
+    // Panes whose connection is gone are left out first; the rest get their tabs.
+    const made = new Map<Extract<RestoredLayout, { kind: "pane" }>, Tab>();
+    for (const pane of savedPanes(tab.layout)) {
+      const connection = connections.find((candidate) => sameKey(candidate.key, pane.key));
+      if (!connection) continue;
+      const opening = opened(NO_TABS, connection, newId()).tabs[0];
+      if (opening) made.set(pane, { ...opening, session: { kind: "waiting" }, customName: pane.customName ?? null });
+    }
+    const layout = toLayout(tab.layout, made);
+    if (layout === null) return;
+    const ids = paneIds(layout);
+    const tabsOfLayout = ids.map((id) => [...made.values()].find((candidate) => candidate.id === id)).filter((t): t is Tab => t !== undefined);
+    const [leader, ...rest] = tabsOfLayout;
+    if (!leader) return;
+    leaders.push(leader);
+    panes.push(...rest);
+    if (layout.kind === "split") {
+      const focused = ids[Math.min(tab.focused, ids.length - 1)] ?? leader.id;
+      groups.set(leader.id, { layout, focused, zoomed: tab.zoomed });
+    }
+    if (saved.active === index) active = leader.id;
+  });
+  result = { tabs: [...leaders, ...panes], active: active ?? leaders[0]?.id ?? null, groups };
+  return result;
+}
+
+/** A saved layout as the page's, with each pane's tab id; `null` when no pane is left. */
+function toLayout(layout: RestoredLayout, made: ReadonlyMap<Extract<RestoredLayout, { kind: "pane" }>, Tab>): Layout | null {
+  if (layout.kind === "pane") {
+    const tab = made.get(layout);
+    return tab ? { kind: "pane", id: tab.id } : null;
+  }
+  const children: Layout[] = [];
+  const sizes: number[] = [];
+  layout.children.forEach((child, index) => {
+    const left = toLayout(child, made);
+    if (left !== null) {
+      children.push(left);
+      sizes.push(layout.sizes[index] ?? 0);
+    }
+  });
+  const first = children[0];
+  if (first === undefined) return null;
+  if (children.length === 1) return first;
+  const total = sizes.reduce((sum, size) => sum + size, 0);
+  return {
+    kind: "split",
+    direction: layout.direction,
+    children,
+    sizes: sizes.map((size) => (total > 0 ? size / total : 1 / sizes.length)),
+  };
+}
+
+/** The panes of `tabs` that wait to connect, in order. */
+export function waitingPanes(tabs: Tabs): Tab[] {
+  return tabs.tabs.filter((tab) => tab.session.kind === "waiting");
+}

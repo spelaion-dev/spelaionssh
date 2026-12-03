@@ -477,6 +477,8 @@ export function checkStepText(step: CheckStep): {
 /** What a connection's tab holds: the session the core is opening for it, or why the
  *  configuration refused to open it. */
 export type TabSession =
+  /** Restored from the last run (SSH-46): no session until the person connects it. */
+  | { readonly kind: "waiting" }
   | { readonly kind: "opening" }
   | { readonly kind: "open"; readonly session: number }
   | { readonly kind: "refused"; readonly message: string };

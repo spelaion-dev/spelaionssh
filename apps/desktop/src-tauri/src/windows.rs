@@ -138,6 +138,16 @@ pub(crate) fn build_window(
     Ok(window)
 }
 
+impl Windows {
+    /// A label no window has had.
+    pub(crate) fn new_label(&self) -> String {
+        format!(
+            "{WINDOW_LABEL}{}",
+            self.next.fetch_add(1, Ordering::Relaxed) + 1
+        )
+    }
+}
+
 /// Opens a new window, with `tabs` moved into it (none for an empty one). Returns its label.
 #[command]
 pub async fn open_window(
@@ -145,10 +155,7 @@ pub async fn open_window(
     app: tauri::AppHandle,
     windows: tauri::State<'_, Windows>,
 ) -> CmdResult<String> {
-    let label = format!(
-        "{WINDOW_LABEL}{}",
-        windows.next.fetch_add(1, Ordering::Relaxed) + 1
-    );
+    let label = windows.new_label();
     // Before the window exists, so that its page finds them when it starts. A window is built
     // from an async command: a sync one would wait for the main thread it runs on.
     windows.wait_for(&label, tabs);
