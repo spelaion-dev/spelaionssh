@@ -36,6 +36,7 @@ mod agents;
 mod auth;
 mod connection;
 mod hostkeys;
+mod keygen;
 mod knock;
 mod log;
 mod proxy;
@@ -55,6 +56,10 @@ pub use agents::{
 };
 pub use connection::{ChannelEvent, Connection, SessionChannel, connect, connect_logged};
 pub use hostkeys::{KnownHosts, TeamFile};
+pub use keygen::{
+    KeyFileError, canonical_public_line, change_passphrase, generate_key, public_line,
+    save_as_openssh,
+};
 pub use knock::{Knock, KnockProtocol, KnockSequence, knock};
 pub use log::{AuthOutcome, ChannelKind, HostKeyVerdict, LogEvent, Via};
 pub use route::{ByteStream, Route};

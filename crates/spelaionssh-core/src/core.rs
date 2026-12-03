@@ -104,6 +104,15 @@ struct Entry {
     commands: mpsc::UnboundedSender<Command>,
 }
 
+/// The command "Install on a server" runs (SSH-136): fixed, the key read from its standard
+/// input. Owner-only permissions for what it makes (`umask 077`); a file whose last line has no
+/// end gets one first, so the key is never joined to another line; the key is added once.
+const INSTALL_PUBLIC_KEY: &str = "umask 077; mkdir -p \"$HOME/.ssh\" && f=\"$HOME/.ssh/authorized_keys\" && \
+     touch \"$f\" && IFS= read -r line && \
+     if grep -qxF -- \"$line\" \"$f\"; then echo present; else \
+     if [ -s \"$f\" ] && [ -n \"$(tail -c 1 \"$f\")\" ]; then echo >> \"$f\"; fi && \
+     printf '%s\\n' \"$line\" >> \"$f\" && echo added; fi";
+
 impl Core {
     /// A core that resolves connections with `config` and checks every server's key against
     /// `known_hosts` (ADR-007).
@@ -455,6 +464,29 @@ impl Core {
         interaction: Arc<dyn Interaction>,
         as_user: Option<&str>,
     ) -> Result<crate::files::Files, crate::files::FilesError> {
+        let (connection, route) = self.connection_and_route(key).await?;
+        crate::files::Files::open(
+            self.shared.routes.clone(),
+            connection,
+            route,
+            interaction,
+            as_user,
+        )
+        .await
+    }
+
+    /// `key` resolved, and its route with its secrets read: what opening a channel on its
+    /// connection needs when it has none yet.
+    async fn connection_and_route(
+        &self,
+        key: &ConnectionKey,
+    ) -> Result<
+        (
+            spelaionssh_config::ResolvedConnection,
+            spelaion_transport::RouteSpec,
+        ),
+        crate::files::FilesError,
+    > {
         use crate::files::FilesError;
         let connection = self
             .shared
@@ -484,14 +516,80 @@ impl Core {
         else {
             return Err(FilesError::NotSsh);
         };
-        crate::files::Files::open(
-            self.shared.routes.clone(),
-            connection,
-            route,
-            interaction,
-            as_user,
-        )
-        .await
+        Ok((connection, route))
+    }
+
+    /// "Install on a server" (AUTH-9, SSH-136): adds the public key `public_line` to the login
+    /// account's `~/.ssh/authorized_keys` on `key`'s server, once, through a channel of its
+    /// connection (asking as a session would when there is none). The directory and the file
+    /// are made with owner-only permissions when missing; an existing file keeps its other
+    /// lines and its permissions. The command is fixed and the key goes on its standard input:
+    /// nothing of it is part of the command (ADR-022). Returns whether a line was added (false:
+    /// it was there already). The window asks the person first; an agent never calls this.
+    pub async fn install_public_key(
+        &self,
+        key: &ConnectionKey,
+        public_line: &str,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<bool, crate::files::FilesError> {
+        use crate::files::FilesError;
+        let line = spelaion_transport::canonical_public_line(public_line).map_err(|error| {
+            FilesError::Failed {
+                path: "authorized_keys".into(),
+                message: error.to_string(),
+            }
+        })?;
+        let (connection, route) = self.connection_and_route(key).await?;
+        let opened = self
+            .shared
+            .routes
+            .session(
+                &connection,
+                route,
+                crate::routes::Asker::Person,
+                interaction,
+                None,
+            )
+            .await
+            .map_err(|unavailable| match unavailable {
+                crate::routes::Unavailable::Failed(error) => {
+                    FilesError::Unavailable(error.to_string())
+                }
+                crate::routes::Unavailable::Refused(message) => FilesError::NoFreeSession(message),
+            })?;
+        let mut channel = opened.channel;
+        let unavailable =
+            |error: spelaion_transport::TransportError| FilesError::Unavailable(error.to_string());
+        channel
+            .exec(INSTALL_PUBLIC_KEY)
+            .await
+            .map_err(unavailable)?;
+        channel
+            .write(format!("{line}\n").as_bytes())
+            .await
+            .map_err(unavailable)?;
+        channel.eof().await.map_err(unavailable)?;
+        let (mut out, mut err, mut status) = (Vec::new(), Vec::new(), 255);
+        while let Some(event) = channel.next().await {
+            match event {
+                spelaion_transport::ChannelEvent::Data(bytes) => out.extend(bytes),
+                spelaion_transport::ChannelEvent::Stderr(bytes) => err.extend(bytes),
+                spelaion_transport::ChannelEvent::ExitStatus(code) => status = code,
+                spelaion_transport::ChannelEvent::Eof
+                | spelaion_transport::ChannelEvent::ExitSignal { .. } => {}
+            }
+        }
+        drop(channel);
+        drop(opened.lease);
+        let said = String::from_utf8_lossy(&out);
+        match (status, said.trim()) {
+            (0, "added") => Ok(true),
+            (0, "present") => Ok(false),
+            _ => Err(FilesError::Failed {
+                path: "~/.ssh/authorized_keys".into(),
+                message: String::from_utf8_lossy(&err).trim().to_owned(),
+            }),
+        }
     }
 
     /// The transfer queue (SSH-52): uploads and downloads of files and folders, for every
