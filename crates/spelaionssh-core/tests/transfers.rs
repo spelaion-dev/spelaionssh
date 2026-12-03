@@ -204,25 +204,34 @@ impl Setup {
     }
 }
 
-/// Waits until `id` is in a state `done` accepts.
+/// Waits until `id` is in a state `done` accepts. It fails when the transfer's state has not
+/// changed for `LIMIT`: a stalled transfer is caught, and a slow machine (a tree of 10,000 files
+/// while other builds run) is not mistaken for one.
 async fn until(
     transfers: &Transfers,
     id: TransferId,
     done: impl Fn(&TransferState) -> bool,
 ) -> TransferState {
     let mut events = transfers.subscribe();
-    tokio::time::timeout(LIMIT, async {
-        loop {
-            if let Some(state) = transfers.state(id)
-                && done(&state)
-            {
-                return state;
-            }
-            events.recv().await.expect("the queue is there");
+    let mut last = transfers.state(id);
+    let mut changed = tokio::time::Instant::now();
+    loop {
+        let state = transfers.state(id);
+        if let Some(state) = &state
+            && done(state)
+        {
+            return state.clone();
         }
-    })
-    .await
-    .expect("in time")
+        if state != last {
+            last = state;
+            changed = tokio::time::Instant::now();
+        }
+        let left = LIMIT
+            .checked_sub(changed.elapsed())
+            .unwrap_or_else(|| panic!("no change for {LIMIT:?}; the state: {last:?}"));
+        // Woken by the queue's events; and at least every second, to see the time pass.
+        let _ = tokio::time::timeout(left.min(Duration::from_secs(1)), events.recv()).await;
+    }
 }
 
 /// A file of `megabytes`, made of a pattern that is not all zeros.
