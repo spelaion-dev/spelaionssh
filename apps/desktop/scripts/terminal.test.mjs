@@ -200,9 +200,15 @@ test("what a session's options did has a text in every language, and a forwarded
   const env = noticeText({ notice: "envRefused", names: ["LANG", "TZ"] });
   assert.deepEqual(env.values, { names: "LANG, TZ" });
   assert.equal(env.warning, false);
+  const x11 = noticeText({ notice: "x11Forwarded", display: ":0" });
+  assert.equal(x11.warning, true);
+  assert.deepEqual(x11.values, { display: ":0" });
+  assert.equal(noticeText({ notice: "x11Refused" }).warning, false);
+  const missing = noticeText({ notice: "x11Unavailable", display: null, why: "nothing answers at :0" });
+  assert.deepEqual(missing.values, { why: "nothing answers at :0" });
   for (const locale of ["en", "es"]) {
     const texts = JSON.parse(readFileSync(resolve(import.meta.dirname, `../src/locales/${locale}/shell.json`), "utf8"));
-    for (const key of ["agentForwarded", "agentForwardingRefused", "envRefused"]) {
+    for (const key of ["agentForwarded", "agentForwardingRefused", "envRefused", "x11Forwarded", "x11Refused", "x11Unavailable"]) {
       assert.ok(texts.session[key], `${locale}: session.${key}`);
     }
     assert.ok(texts.session.envRefused.includes("{{names}}"), locale);

@@ -275,6 +275,9 @@ pub struct SessionOptions {
     pub env: Vec<(String, String)>,
     pub agent_forwarding: bool,
     pub x11: bool,
+    /// The X display to forward to, from the person's settings (SSH-72); `None`: the app's
+    /// `DISPLAY`. Only read when `x11` is on.
+    pub x11_display: Option<String>,
 }
 
 /// How the connection behaves on the network, in seconds, for a server with no network

@@ -399,6 +399,16 @@ export function SettingsDialog({
               ]}
               onChange={(value) => change("logFormat", value)}
             />
+            <TypedText
+              id={`${id}-x11-display`}
+              label={t("settings.x11Display")}
+              help={t("settings.x11DisplayHelp")}
+              value={settings.x11Display}
+              list={[]}
+              code
+              error={errorFor("x11Display")}
+              onCommit={(text) => change("x11Display", text.trim())}
+            />
           </>
         );
       case "keys":

@@ -25,7 +25,8 @@
       "$ref": "#/$defs/ConnectionDefaults",
       "default": {
         "keepalive_interval": 15,
-        "lock_unused_keys_after": 0
+        "lock_unused_keys_after": 0,
+        "x11_display": ""
       }
     },
     "mouse": {
@@ -199,6 +200,11 @@
           "default": 0,
           "maximum": 1440,
           "minimum": 0
+        },
+        "x11_display": {
+          "description": "The X display a server with `session.x11` forwards to (SSH-72), such as `:0` or\n`localhost:10.0`; empty, the app's `DISPLAY`. The app brings no X server.",
+          "type": "string",
+          "default": ""
         }
       },
       "additionalProperties": false

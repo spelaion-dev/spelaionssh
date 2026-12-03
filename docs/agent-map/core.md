@@ -32,12 +32,13 @@ SSH-42, the file client with SSH-51 and the transfer queue with SSH-52, forwards
 SSH-67. A session's options (SSH-71): `start_shell` asks for each `[session] env` variable and
 agent forwarding before the terminal, the terminal of `[terminal] type`, then the command or
 the shell; what was refused, and a forwarded agent, are `SessionNotice`s announced once
-(`tests/session_options.rs`).
+(`tests/session_options.rs`). X11 (SSH-72): `actor::x11` takes the display from
+`SessionOptions::x11_display` (the settings) or `DISPLAY`, checks it answers in 2 s, and only
+then asks for X11; otherwise the session opens with `X11Unavailable` (`tests/x11.rs`).
 
 Not there yet, and refused or skipped rather than half done: a password read from the
 keychain, 1Password or a command (the session fails saying so; the configuration does not
-resolve such a server yet anyway); X11 (the transport has no request for it yet: it is not
-asked for); the app's own work that ADR-021 says
+resolve such a server yet anyway); the app's own work that ADR-021 says
 never asks (container lists, following the folder) does not exist yet, so only the tests use
 `Asker::App`.
 

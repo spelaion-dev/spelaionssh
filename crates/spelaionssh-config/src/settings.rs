@@ -405,6 +405,9 @@ pub struct ConnectionDefaults {
     /// 0 keeps it until "Lock keys" or the app closes. Up to 1,440 (a day).
     #[schemars(range(max = 1_440))]
     pub lock_unused_keys_after: u32,
+    /// The X display a server with `session.x11` forwards to (SSH-72), such as `:0` or
+    /// `localhost:10.0`; empty, the app's `DISPLAY`. The app brings no X server.
+    pub x11_display: String,
 }
 
 impl Default for ConnectionDefaults {
@@ -412,6 +415,7 @@ impl Default for ConnectionDefaults {
         Self {
             keepalive_interval: 15,
             lock_unused_keys_after: 0,
+            x11_display: String::new(),
         }
     }
 }
@@ -504,6 +508,13 @@ impl Settings {
                     "{} seconds is more than 3,600",
                     self.connection.keepalive_interval
                 ),
+            );
+        }
+        let display = self.connection.x11_display.trim();
+        if !display.is_empty() && !display.contains(':') {
+            push(
+                "connection.x11_display",
+                format!("`{display}` is not a display: it has no `:<number>`, as in `:0`"),
             );
         }
         if self.connection.lock_unused_keys_after > MAX_LOCK_UNUSED_KEYS_AFTER {
@@ -778,6 +789,11 @@ mod tests {
             ("connection.lock_unused_keys_after", {
                 let mut s = Settings::default();
                 s.connection.lock_unused_keys_after = 1_441;
+                s
+            }),
+            ("connection.x11_display", {
+                let mut s = Settings::default();
+                s.connection.x11_display = "localhost".into();
                 s
             }),
         ];

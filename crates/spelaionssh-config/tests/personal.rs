@@ -239,6 +239,7 @@ x11 = true
             ],
             agent_forwarding: true,
             x11: true,
+            x11_display: None,
         }
     );
     assert_eq!(
@@ -469,5 +470,38 @@ fn the_settings_keepalive_applies_to_a_server_that_sets_none() {
     assert_eq!(
         interval(&untouched, "plain"),
         NetworkOptions::default().keepalive_interval
+    );
+}
+
+/// SSH-72: the X display comes from the person's settings, and only a server whose files turn
+/// X11 on gets it; a server's file can only turn forwarding on, never choose the display.
+#[test]
+fn the_x11_display_is_the_settings_and_only_for_a_server_with_x11() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "servers/with.toml",
+        "schema_version = 1\nhost = \"h\"\nuser = \"u\"\n[session]\nx11 = true\n",
+    );
+    write(
+        dir.path(),
+        "servers/without.toml",
+        "schema_version = 1\nhost = \"h\"\nuser = \"u\"\n",
+    );
+    let config = Config::load(dir.path(), &[]).with_x11_display(" :1 ");
+    let with = config.resolve(&personal("with")).unwrap();
+    assert!(with.session.x11);
+    assert_eq!(with.session.x11_display.as_deref(), Some(":1"));
+    let without = config.resolve(&personal("without")).unwrap();
+    assert_eq!(without.session.x11_display, None);
+    let unset = Config::load(dir.path(), &[]).with_x11_display("  ");
+    assert_eq!(
+        unset
+            .resolve(&personal("with"))
+            .unwrap()
+            .session
+            .x11_display,
+        None,
+        "empty: the app's DISPLAY"
     );
 }

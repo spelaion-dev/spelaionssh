@@ -165,6 +165,12 @@ export function noticeText(notice: SessionNoticeItem): StateText & { readonly wa
       return { key: "session.agentForwardingRefused", values: {}, warning: false };
     case "envRefused":
       return { key: "session.envRefused", values: { names: notice.names.join(", ") }, warning: false };
+    case "x11Forwarded":
+      return { key: "session.x11Forwarded", values: { display: notice.display }, warning: true };
+    case "x11Refused":
+      return { key: "session.x11Refused", values: {}, warning: false };
+    case "x11Unavailable":
+      return { key: "session.x11Unavailable", values: { why: notice.why }, warning: false };
     default: {
       const unknown: never = notice;
       return unknown;

@@ -309,6 +309,10 @@ pub(crate) type Forwarded =
 /// until then, an `auth-agent@openssh.com` channel the server opens is refused.
 pub(crate) type AgentForwarding = Arc<std::sync::atomic::AtomicBool>;
 
+/// The route's X11 forwarding, once a session asked for it (SSH-72): until then, an `x11`
+/// channel the server opens is refused.
+pub(crate) type X11Slot = Arc<Mutex<Option<Arc<crate::x11::X11Forwarding>>>>;
+
 /// Whether a channel a server opens on its own (a remote forward's, the agent's) is accepted:
 /// only from the route's last hop, the server the sessions are on, and only for what was asked
 /// of it. A jump server never gets one: it was asked for nothing.
@@ -321,6 +325,8 @@ pub(crate) struct HopHandler {
     forwarded: Forwarded,
     /// Whether the agent may be forwarded to the last hop.
     agent_forwarding: AgentForwarding,
+    /// The X11 forwarding of the last hop, once asked for.
+    x11: X11Slot,
     /// This hop is the route's last: the server itself.
     last_hop: bool,
     hop: usize,
@@ -371,6 +377,29 @@ impl client::Handler for HopHandler {
     /// (`$SSH_AUTH_SOCK`; on Windows the OpenSSH agent's pipe, then Pageant). Its keys never
     /// leave the agent: the server can only ask it to sign while the channel is open. Any other
     /// is refused, so a jump server, or a server nobody asked, gets nothing.
+    async fn server_channel_open_x11(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        // Accepted only from the last hop once a session asked (SSH-72), and then only joined
+        // to the display if its first packet carries the made-up cookie (`X11Forwarding::serve`).
+        let forwarding = self.x11.lock().expect("lock poisoned").clone();
+        let Some(forwarding) = forwarding.filter(|_| accepts_server_channel(self.last_hop, true))
+        else {
+            drop(reply);
+            return Ok(());
+        };
+        reply.accept().await;
+        tokio::spawn(async move {
+            forwarding.serve(channel.into_stream()).await;
+        });
+        Ok(())
+    }
+
     async fn server_channel_open_agent_forward(
         &mut self,
         channel: russh::Channel<client::Msg>,
@@ -528,6 +557,8 @@ pub struct Route {
     forwarded: Forwarded,
     /// Whether the last hop may use the person's agent (SSH-71).
     agent_forwarding: AgentForwarding,
+    /// The last hop's X11 forwarding, once asked for (SSH-72).
+    x11: X11Slot,
 }
 
 impl Route {
@@ -624,6 +655,7 @@ impl Route {
         let lifecycle = Lifecycle::new();
         let forwarded: Forwarded = Arc::new(Mutex::new(std::collections::HashMap::new()));
         let agent_forwarding = AgentForwarding::default();
+        let x11 = X11Slot::default();
         let mut sessions: Vec<Arc<Handle<HopHandler>>> = Vec::new();
         let mut child = None;
 
@@ -646,6 +678,7 @@ impl Route {
             let handler = HopHandler {
                 forwarded: forwarded.clone(),
                 agent_forwarding: agent_forwarding.clone(),
+                x11: x11.clone(),
                 last_hop: hop + 1 == spec.hops.len(),
                 hop,
                 host: hop_spec.host.clone(),
@@ -822,6 +855,7 @@ impl Route {
         route.algorithms = negotiated.pop();
         route.forwarded = forwarded;
         route.agent_forwarding = agent_forwarding;
+        route.x11 = x11;
         Ok(route)
     }
 
@@ -833,12 +867,29 @@ impl Route {
             algorithms: None,
             forwarded: Arc::new(Mutex::new(std::collections::HashMap::new())),
             agent_forwarding: AgentForwarding::default(),
+            x11: X11Slot::default(),
         }
     }
 
     /// The table remote forwards register their receivers in.
     pub(crate) fn forwarded(&self) -> &Forwarded {
         &self.forwarded
+    }
+
+    /// The route's X11 forwarding to `display` (SSH-72): the one already made for an earlier
+    /// session of the connection, so its made-up cookie stays valid, or a new one. `None` when
+    /// no cookie could be made up.
+    pub(crate) fn x11_forwarding(
+        &self,
+        display: &crate::x11::X11Display,
+    ) -> Option<Arc<crate::x11::X11Forwarding>> {
+        let mut slot = self.x11.lock().expect("lock poisoned");
+        if let Some(existing) = slot.as_ref() {
+            return Some(existing.clone());
+        }
+        let made = Arc::new(crate::x11::X11Forwarding::new(display.clone())?);
+        *slot = Some(made.clone());
+        Some(made)
     }
 
     /// Lets the last hop's server use the person's agent from now on (SSH-71).

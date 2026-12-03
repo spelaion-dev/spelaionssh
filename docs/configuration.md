@@ -302,6 +302,8 @@ ask = "live_session"            # live_session or several
 keepalive_interval = 15         # seconds, for a server that sets none; 0 sends none
 lock_unused_keys_after = 0      # minutes a key unlocked until the app closes may go unused
                                 # before it is locked again; 0 keeps it until "Lock keys"
+x11_display = ""                # where servers with `session.x11` show windows, such as ":0";
+                                # empty, the app's DISPLAY. The app brings no X server
 
 [tree]
 follow_active_tab = false       # the tree selects the server of the tab in front

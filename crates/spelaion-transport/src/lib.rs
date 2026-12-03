@@ -45,6 +45,7 @@ mod route;
 mod secret;
 mod short_key;
 mod stream;
+mod x11;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -71,6 +72,7 @@ pub use log::{AuthOutcome, ChannelKind, HostKeyVerdict, LogEvent, Via};
 pub use route::{ByteStream, Route};
 pub use secret::Secret;
 pub use stream::open_stream;
+pub use x11::X11Display;
 
 /// A route: an optional proxy, then hops in order. Each hop is reached through the one
 /// before it; the first, through the proxy when there is one.

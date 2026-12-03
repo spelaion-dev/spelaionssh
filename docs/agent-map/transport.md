@@ -166,6 +166,16 @@ pipe, then Pageant) with `copy_bidirectional`. The same rule now guards `forward
 channels: a jump server never gets one, whatever port it names. Once a session asked, every
 session of that connection shares the forwarded agent, as with OpenSSH's multiplexing.
 
+X11 (SSH-72, `src/x11.rs`): `X11Display::parse` reads `DISPLAY`. On Windows, `:n` is TCP
+`127.0.0.1:6000+n` (VcXsrv, Xming); elsewhere it is `/tmp/.X11-unix/Xn`, or macOS's
+`/path:n`. `SessionChannel::request_x11` takes the route's `X11Forwarding`, one per
+connection so earlier sessions' cookies stay valid: 16 random bytes from `ring` as the
+made-up cookie, and the display's own from `$XAUTHORITY` or `~/.Xauthority`, kept as a
+`Secret`. `HopHandler::server_channel_open_x11` follows `accepts_server_channel`, and
+`X11Forwarding::serve` reads the X11 setup packet (at most 1 KiB of authentication). It drops
+the channel unless the cookie is the made-up one, exactly, and writes the setup to the display
+with the real cookie or none (`rewrite_setup`, unit-tested in both byte orders).
+
 `src/agents.rs` (SSH-135, AUTH-9): the keys page's agents. `agent_state` asks each agent of the
 system (`AgentKind::on_this_system`) for its keys, as algorithm, public fingerprint and comment;
 `key_file` reads a key file's public part as authentication does (`.pub`, the OpenSSH or PuTTY

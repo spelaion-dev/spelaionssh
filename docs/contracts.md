@@ -324,6 +324,13 @@ Rules:
   (`SessionNotice::AgentForwarded`, a warning while it lasts; `AgentForwardingRefused`;
   `EnvRefused { names }`), and `SessionSummary::notices` keeps them. A session with nothing to
   say announces nothing.
+- **X11 forwarding (SSH-72)** goes to the display of the person's settings, else the app's
+  `DISPLAY`, only once it answers. Otherwise the session opens without it, with
+  `SessionNotice::X11Unavailable { display, why }`; else `X11Forwarded { display }` (a
+  warning) or `X11Refused`. The server gets a made-up `MIT-MAGIC-COOKIE-1`. An `x11` channel
+  is accepted only from the last hop once asked, and joined to the display only when its first
+  packet carries that cookie; the display gets its own cookie from `.Xauthority`, or none. A
+  server's file only turns forwarding on: the display is never a file's.
 - **Failing to connect is a state, not an error.** `open` fails only with a `ResolveError`.
   A host key, a password, a hop that does not answer: the session exists and goes to
   `Failed`, where the person can read why and try again.
