@@ -17,17 +17,29 @@ until docker info >/dev/null 2>&1; do
   sleep 0.5
 done
 
-# An image of busybox alone, and two containers of it: "app" running, "idle" created.
+# An image of busybox alone, and three containers of it: "app" running, "idle" created, and
+# "talker" running and printing a numbered line every second (for a logs session, SSH-94).
 rootfs=$(mktemp -d)
 mkdir -p "$rootfs/bin" "$rootfs/lib"
 cp /bin/busybox "$rootfs/bin/"
 cp /lib/ld-musl-*.so.1 "$rootfs/lib/"
 ln -s busybox "$rootfs/bin/sh"
 ln -s busybox "$rootfs/bin/sleep"
+cat > "$rootfs/bin/talk" <<'TALK'
+#!/bin/sh
+i=0
+while true; do
+  i=$((i + 1))
+  echo "line-$i"
+  sleep 1
+done
+TALK
+chmod 755 "$rootfs/bin/talk"
 tar -C "$rootfs" -c . | docker import - spelaion/app:test >/dev/null
-docker rm -f app idle >/dev/null 2>&1 || true
+docker rm -f app idle talker >/dev/null 2>&1 || true
 docker run -d --name app --label tier=web --label team=ops spelaion/app:test /bin/sleep 2147483647 >/dev/null
 docker create --name idle --label tier=batch spelaion/app:test /bin/sleep 1 >/dev/null
+docker run -d --name talker spelaion/app:test /bin/talk >/dev/null
 touch /run/containers-ready
 
 exec /usr/sbin/sshd -D -e

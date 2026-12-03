@@ -34,6 +34,10 @@ pub struct TerminalSize {
 pub enum SessionKind {
     Ssh,
     Telnet,
+    /// A shell in a container of an SSH server's host (SSH-94, ADR-015).
+    ContainerShell,
+    /// A container's logs, followed.
+    ContainerLogs,
 }
 
 /// The part of connecting a session is on, shown to the person as text.
@@ -57,6 +61,9 @@ pub enum DisconnectReason {
     Ended { exit_status: Option<u32> },
     /// It was lost: the network, an unanswered keep-alive, a hop that went down.
     Lost { message: String },
+    /// The container of a container session is no longer running (SSH-94): its engine says
+    /// so once the session's program ended. `exit_status` is that program's.
+    ContainerEnded { exit_status: Option<u32> },
 }
 
 /// What kind of failure stopped a session from connecting, for the hints the window gives.

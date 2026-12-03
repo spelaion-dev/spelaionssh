@@ -594,9 +594,13 @@ export type CursorShapeItem = "block" | "underline" | "bar";
 
 export type DisconnectReasonItem = DisconnectReasonItem_Serialize | DisconnectReasonItem_Deserialize;
 
-export type DisconnectReasonItem_Deserialize = { kind: "ended"; exit_status?: number | null } | { kind: "lost"; message: string };
+export type DisconnectReasonItem_Deserialize = { kind: "ended"; exit_status?: number | null } | { kind: "lost"; message: string } | 
+/**  A container session's container is no longer running (SSH-94). */
+{ kind: "containerEnded"; exit_status?: number | null };
 
-export type DisconnectReasonItem_Serialize = { kind: "ended"; exit_status: number | null } | { kind: "lost"; message: string };
+export type DisconnectReasonItem_Serialize = { kind: "ended"; exit_status: number | null } | { kind: "lost"; message: string } | 
+/**  A container session's container is no longer running (SSH-94). */
+{ kind: "containerEnded"; exit_status: number | null };
 
 /**  One environment variable of `[session] env`. */
 export type EnvVarItem = {
@@ -1202,7 +1206,11 @@ export type SessionItem_Serialize = {
 	notices: SessionNoticeItem[],
 };
 
-export type SessionKindItem = "ssh" | "telnet";
+export type SessionKindItem = "ssh" | "telnet" | 
+/**  A shell in a container of an SSH server's host (SSH-94). */
+"containerShell" | 
+/**  A container's logs, followed. */
+"containerLogs";
 
 /**  Something a session's options did, for the window to say (SSH-71). */
 export type SessionNoticeItem = 

@@ -141,6 +141,9 @@ struct Entry {
     /// A quick connection's target (CONN-5): what it is resolved from again to reconnect, since
     /// no file holds it.
     quick: Option<QuickTarget>,
+    /// A container session's container (SSH-94): applied again to its host's connection to
+    /// reconnect.
+    container: Option<crate::containers::ContainerTarget>,
 }
 
 /// The command "Install on a server" runs (SSH-136): fixed, the key read from its standard
@@ -333,7 +336,37 @@ impl Core {
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .resolve(key)?;
-        Ok(self.start(connection, Some(key.clone()), None, size, interaction))
+        Ok(self.start(connection, Some(key.clone()), None, None, size, interaction))
+    }
+
+    /// Opens a session in a container of `key`'s host (SSH-94, CONT-2, CONT-3): its shell or its
+    /// followed logs, on an exec channel with a PTY of the host's connection, so nothing logs
+    /// in again when one is open. The name is checked before anything is sent (ADR-022). The
+    /// session has the usual lifecycle and views; its state says when the container ended.
+    pub fn open_container(
+        &self,
+        key: &ConnectionKey,
+        target: crate::containers::ContainerTarget,
+        size: TerminalSize,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<SessionId, crate::containers::ContainerError> {
+        use crate::containers::ContainerError;
+        let connection = self
+            .shared
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .resolve(key)
+            .map_err(|error| ContainerError::Unavailable(error.to_string()))?;
+        let connection = in_container(connection, &target)?;
+        Ok(self.start(
+            connection,
+            Some(key.clone()),
+            None,
+            Some(target),
+            size,
+            interaction,
+        ))
     }
 
     /// Opens a quick connection (CONN-5): `target` with every default, no file saved. It is
@@ -350,7 +383,14 @@ impl Core {
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .resolve_quick(target);
-        self.start(connection, None, Some(target.clone()), size, interaction)
+        self.start(
+            connection,
+            None,
+            Some(target.clone()),
+            None,
+            size,
+            interaction,
+        )
     }
 
     /// Starts the session of a resolved connection; `key` is its saved connection, if any.
@@ -359,12 +399,16 @@ impl Core {
         connection: ResolvedConnection,
         key: Option<ConnectionKey>,
         quick: Option<QuickTarget>,
+        container: Option<crate::containers::ContainerTarget>,
         size: TerminalSize,
         interaction: Arc<dyn Interaction>,
     ) -> SessionId {
-        let kind = match connection.endpoint {
-            ResolvedEndpoint::Ssh { .. } => SessionKind::Ssh,
-            ResolvedEndpoint::Telnet { .. } => SessionKind::Telnet,
+        use crate::containers::ContainerSession;
+        let kind = match (&connection.endpoint, container.as_ref().map(|c| c.session)) {
+            (_, Some(ContainerSession::Shell)) => SessionKind::ContainerShell,
+            (_, Some(ContainerSession::Logs)) => SessionKind::ContainerLogs,
+            (ResolvedEndpoint::Ssh { .. }, None) => SessionKind::Ssh,
+            (ResolvedEndpoint::Telnet { .. }, None) => SessionKind::Telnet,
         };
         let session = SessionId(self.shared.next_session.fetch_add(1, Ordering::Relaxed));
         let (commands, receiver) = mpsc::unbounded_channel();
@@ -394,6 +438,7 @@ impl Core {
                     summary,
                     commands,
                     quick,
+                    container: container.clone(),
                 },
             );
         }
@@ -408,6 +453,7 @@ impl Core {
             recent_output_bytes: RECENT_OUTPUT_DEFAULT_BYTES,
             commands: receiver,
             core: Arc::downgrade(&self.shared),
+            container,
         }));
         session
     }
@@ -530,8 +576,12 @@ impl Core {
         session: SessionId,
         interaction: Arc<dyn Interaction>,
     ) -> Result<(), ResolveError> {
-        let (key, quick) = match self.shared.directory().sessions.get(&session) {
-            Some(entry) => (entry.summary.connection.clone(), entry.quick.clone()),
+        let (key, quick, container) = match self.shared.directory().sessions.get(&session) {
+            Some(entry) => (
+                entry.summary.connection.clone(),
+                entry.quick.clone(),
+                entry.container.clone(),
+            ),
             None => return Ok(()),
         };
         let config = self
@@ -544,6 +594,14 @@ impl Core {
             (Some(key), _) => config.resolve(&key)?,
             (None, Some(target)) => config.resolve_quick(&target),
             (None, None) => return Ok(()),
+        };
+        // A container session opens the same container again, on its host's connection.
+        let connection = match &container {
+            Some(target) => match in_container(connection, target) {
+                Ok(connection) => connection,
+                Err(_) => return Ok(()),
+            },
+            None => connection,
         };
         self.shared.send(
             session,
@@ -1096,3 +1154,24 @@ impl Directory {
 
 /// What an actor holds of the core: nothing that keeps it alive.
 pub(crate) type CoreRef = Weak<Shared>;
+
+/// `connection`, its host's, made a container session's (SSH-94): its program is the engine's
+/// command for `target`, with nothing of the host's own session options (no environment
+/// variables, no agent or X11 forwarding: they are for the host's shell).
+fn in_container(
+    mut connection: ResolvedConnection,
+    target: &crate::containers::ContainerTarget,
+) -> Result<ResolvedConnection, crate::containers::ContainerError> {
+    use crate::containers::ContainerError;
+    if !matches!(connection.endpoint, ResolvedEndpoint::Ssh { .. }) {
+        return Err(ContainerError::Unavailable(
+            "containers are reached over SSH only".into(),
+        ));
+    }
+    connection.session = spelaionssh_config::SessionOptions {
+        command: Some(target.command()?),
+        ..spelaionssh_config::SessionOptions::default()
+    };
+    connection.name = target.name.clone();
+    Ok(connection)
+}

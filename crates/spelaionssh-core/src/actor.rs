@@ -97,6 +97,8 @@ pub(crate) struct Start {
     pub(crate) recent_output_bytes: usize,
     pub(crate) commands: mpsc::UnboundedReceiver<Command>,
     pub(crate) core: CoreRef,
+    /// A container session's container (SSH-94): asked about when its program ends.
+    pub(crate) container: Option<crate::containers::ContainerTarget>,
 }
 
 /// The state a session opens in: connecting, on the first part of its route.
@@ -142,6 +144,7 @@ pub(crate) async fn run(start: Start) {
         recent_output_bytes,
         commands,
         core,
+        container,
     } = start;
     let mut actor = Actor {
         session,
@@ -155,6 +158,7 @@ pub(crate) async fn run(start: Start) {
         size,
         charset: Charset::Utf8,
         log: None,
+        container,
     };
     let mut connection = connection;
     let mut interaction = interaction;
@@ -198,6 +202,8 @@ struct Actor {
     /// This life's session log (TERM-8), when its connection's log is on: the server's output
     /// only, never what is typed.
     log: Option<LogFile>,
+    /// A container session's container (SSH-94): asked about when its program ends.
+    container: Option<crate::containers::ContainerTarget>,
 }
 
 impl Actor {
@@ -325,6 +331,17 @@ impl Actor {
         }
         self.set_state(SessionState::Connected);
         let stopped = self.connected(&shared, channel).await;
+        let stopped = match (stopped, &self.container) {
+            (
+                Some(SessionState::Disconnected {
+                    reason: DisconnectReason::Ended { exit_status },
+                }),
+                Some(target),
+            ) => Some(SessionState::Disconnected {
+                reason: container_reason(&shared, target, exit_status).await,
+            }),
+            (stopped, _) => stopped,
+        };
         drop(lease);
         stopped
     }
@@ -964,4 +981,48 @@ async fn gather(
         }
     }
     (bytes, None)
+}
+
+/// Why a container session's program ended (SSH-94): its container stopped, if its engine says
+/// it no longer runs (or no longer has it); else the program itself ended. Asked on a channel
+/// of the same connection, with the checked name.
+async fn container_reason(
+    connection: &Connection,
+    target: &crate::containers::ContainerTarget,
+    exit_status: Option<u32>,
+) -> DisconnectReason {
+    let ended = DisconnectReason::Ended { exit_status };
+    let Ok(command) = target.running_command() else {
+        return ended;
+    };
+    let Ok(mut channel) = connection.open_session().await else {
+        return ended;
+    };
+    if channel.exec(&command).await.is_err() {
+        return ended;
+    }
+    let _ = channel.eof().await;
+    let (mut out, mut status) = (Vec::new(), None);
+    let asked = tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(event) = channel.next().await {
+            match event {
+                spelaion_transport::ChannelEvent::Data(bytes) => out.extend(bytes),
+                spelaion_transport::ChannelEvent::ExitStatus(code) => status = Some(code),
+                spelaion_transport::ChannelEvent::Stderr(_)
+                | spelaion_transport::ChannelEvent::Eof
+                | spelaion_transport::ChannelEvent::ExitSignal { .. } => {}
+            }
+        }
+    })
+    .await;
+    channel.close().await;
+    let running = String::from_utf8_lossy(&out).trim() == "true";
+    match (asked, status) {
+        // Answered, and not running; or the engine has no such container any more.
+        (Ok(()), Some(0)) if !running => DisconnectReason::ContainerEnded { exit_status },
+        (Ok(()), Some(code)) if code != 0 && code != 127 => {
+            DisconnectReason::ContainerEnded { exit_status }
+        }
+        _ => ended,
+    }
 }
