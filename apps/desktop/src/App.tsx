@@ -198,15 +198,25 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     if (checksOnStart(getCurrentWebviewWindow().label, settingsRef.current?.checkUpdatesOnStart ?? false)) void checkForUpdate();
   }, []);
 
-  // Every window hears what any of them saved, and applies it.
+  // Every window hears what any of them saved, and applies it. The settings this window started
+  // with were read before it listened: once it listens, they are read again, so a change saved
+  // in between (by another window, while this one opened) is not missed.
   useEffect(() => {
-    const listening = events.settingsChanged.listen((event) => {
-      setSettings(event.payload.settings);
-      setSettingsProblem(null);
-      chooseTheme(event.payload.settings.theme);
-      applyLanguage(event.payload.settings.language);
+    let live = true;
+    const apply = (next: Settings, problem: string | null) => {
+      if (!live) return;
+      setSettings(next);
+      setSettingsProblem(problem);
+      chooseTheme(next.theme);
+      applyLanguage(next.language);
+    };
+    const listening = events.settingsChanged.listen((event) => apply(event.payload.settings, null));
+    void listening.then(async () => {
+      const result = await commands.getSettings();
+      if (result.status === "ok") apply(result.data.settings, result.data.problem);
     });
     return () => {
+      live = false;
       void listening.then((unlisten) => unlisten());
     };
   }, []);
