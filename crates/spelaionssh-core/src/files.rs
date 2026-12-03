@@ -1,0 +1,907 @@
+//! The file client (ADR-010, FILE-1, FILE-2, SSH-51): SFTP with the `russh-sftp` crate on
+//! session channels of the server's connection, through its route actor (ADR-021): opening it
+//! logs in to nothing again when the server already has a connection, and every channel is a
+//! session the server counts.
+//!
+//! What phase 0 found (`docs/agent-map/core.md`, "Files and transfers") shapes it:
+//! - the explorer has an SFTP channel of its own, apart from any transfer's: a listing on a
+//!   channel that is downloading waits behind the reads;
+//! - folders are listed on the raw session, in batches, so a big one starts arriving at once;
+//! - names are bytes (`raw-string`): a name that is not UTF-8 is used again as the server gave
+//!   it;
+//! - nothing that is not a regular file is ever opened (a FIFO blocked a channel for good), and
+//!   a channel whose request timed out is replaced, not used again;
+//! - `symlink` takes its two arguments swapped for an OpenSSH server;
+//! - owner and group names come from `users-groups-by-id@openssh.com`;
+//! - a folder that is not empty is deleted by walking its tree.
+//!
+//! File contents go between the disk and the network here, never through an adapter's page.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use russh_sftp::client::error::Error as SftpError;
+use russh_sftp::client::{Config as SftpConfig, RawSftpSession, SftpSession};
+use russh_sftp::protocol::{FileAttributes, OpenFlags, Packet, StatusCode};
+use spelaion_transport::{Interaction, RouteSpec, TransportError};
+use spelaionssh_config::{ResolvedConnection, ResolvedEndpoint};
+use tokio::io::AsyncWriteExt;
+use tokio::sync::mpsc;
+
+use crate::route::{self, Plan, RouteSecrets};
+use crate::routes::{Asker, Lease, Routes, Unavailable};
+
+/// Seconds an SFTP request may wait for its reply before its channel is replaced.
+const REQUEST_TIMEOUT_SECS: u64 = 15;
+
+/// A path on the server, as its bytes: a name need not be UTF-8 (FILE-2).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RemotePath(Vec<u8>);
+
+impl RemotePath {
+    pub fn new(bytes: impl Into<Vec<u8>>) -> Self {
+        Self(bytes.into())
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// `name` inside this folder.
+    pub fn join(&self, name: &[u8]) -> Self {
+        let mut bytes = self.0.clone();
+        if !bytes.ends_with(b"/") {
+            bytes.push(b'/');
+        }
+        bytes.extend_from_slice(name);
+        Self(bytes)
+    }
+
+    /// As a person reads it: bytes that are not UTF-8 shown as replacement characters.
+    pub fn display(&self) -> String {
+        String::from_utf8_lossy(&self.0).into_owned()
+    }
+}
+
+impl From<&str> for RemotePath {
+    fn from(text: &str) -> Self {
+        Self(text.as_bytes().to_vec())
+    }
+}
+
+/// What an entry is, from the type bits of its mode (`russh-sftp`'s own type has only file,
+/// folder, link and other).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryKind {
+    File,
+    Folder,
+    Link,
+    Fifo,
+    Socket,
+    CharDevice,
+    BlockDevice,
+    /// The server sent no type.
+    Unknown,
+}
+
+impl EntryKind {
+    fn of(mode: Option<u32>) -> Self {
+        match mode.map(|mode| mode & 0o170_000) {
+            Some(0o100_000) => EntryKind::File,
+            Some(0o040_000) => EntryKind::Folder,
+            Some(0o120_000) => EntryKind::Link,
+            Some(0o010_000) => EntryKind::Fifo,
+            Some(0o140_000) => EntryKind::Socket,
+            Some(0o020_000) => EntryKind::CharDevice,
+            Some(0o060_000) => EntryKind::BlockDevice,
+            Some(_) | None => EntryKind::Unknown,
+        }
+    }
+}
+
+/// What the server says of a file. Times are whole seconds, as SFTP version 3 has them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Metadata {
+    pub kind: EntryKind,
+    pub size: Option<u64>,
+    /// The permission bits, setuid, setgid and sticky included (`mode & 0o7777`).
+    pub permissions: Option<u32>,
+    pub uid: Option<u32>,
+    pub gid: Option<u32>,
+    pub modified: Option<u32>,
+    pub accessed: Option<u32>,
+}
+
+impl Metadata {
+    fn of(attrs: &FileAttributes) -> Self {
+        Self {
+            kind: EntryKind::of(attrs.permissions),
+            size: attrs.size,
+            permissions: attrs.permissions.map(|mode| mode & 0o7777),
+            uid: attrs.uid,
+            gid: attrs.gid,
+            modified: attrs.mtime,
+            accessed: attrs.atime,
+        }
+    }
+}
+
+/// An entry of a folder: its name, as the server's bytes, and what it is (not followed: a link
+/// is a link).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub name: Vec<u8>,
+    pub metadata: Metadata,
+}
+
+/// The batches of a listing, as they arrive; an error ends it.
+pub type Listing = mpsc::Receiver<Result<Vec<Entry>, FilesError>>;
+
+/// Why a file operation did not happen. Names the path as a person reads it, never a secret.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FilesError {
+    #[error("a Telnet device has no files")]
+    NotSsh,
+    #[error("the server could not be reached for its files: {0}")]
+    Unavailable(String),
+    #[error("the server has no SFTP subsystem: {0}")]
+    NoSftp(String),
+    #[error("{path}: no such file or folder")]
+    NoSuchFile { path: String },
+    #[error("{path}: permission denied")]
+    PermissionDenied { path: String },
+    #[error("{path}: {message}")]
+    Failed { path: String, message: String },
+    /// Only a regular file is opened: a FIFO, a socket or a device can block the channel.
+    #[error("{path} is not a regular file ({kind:?}), so it is not opened")]
+    NotARegularFile { path: String, kind: EntryKind },
+    /// The server did not answer in time; the explorer's channel was replaced, and the request
+    /// was not sent again.
+    #[error("{path}: the server did not answer in time")]
+    TimedOut { path: String },
+    #[error("{path}: {message}")]
+    Local { path: String, message: String },
+}
+
+fn failure(path: &RemotePath, error: SftpError) -> FilesError {
+    let path = path.display();
+    match error {
+        SftpError::Status(status) => match status.status_code {
+            StatusCode::NoSuchFile => FilesError::NoSuchFile { path },
+            StatusCode::PermissionDenied => FilesError::PermissionDenied { path },
+            _ => FilesError::Failed {
+                path,
+                message: format!("{}: {}", status.status_code, status.error_message),
+            },
+        },
+        SftpError::Timeout => FilesError::TimedOut { path },
+        other => FilesError::Failed {
+            path,
+            message: other.to_string(),
+        },
+    }
+}
+
+/// How a server's SFTP channels are opened: on its route's connection, through its route
+/// actor, as the person's work (a second connection is asked for, never opened unasked).
+struct Opener {
+    routes: Routes,
+    connection: ResolvedConnection,
+    interaction: Arc<dyn Interaction>,
+}
+
+/// An SFTP channel's stream and the session it holds on the server.
+struct Channel {
+    stream: spelaion_transport::ByteStream,
+    /// Which connection of the route it is on (1 for the first).
+    number: u32,
+    lease: Lease,
+}
+
+impl Opener {
+    /// A route with no secrets read: for channels after the first, on a connection that is up
+    /// (a connection that is not is opened asking the person).
+    fn route(&self) -> Result<RouteSpec, FilesError> {
+        match route::plan(&self.connection, RouteSecrets::default()) {
+            Plan::Connection { route } => Ok(route),
+            Plan::Stream { .. } => Err(FilesError::NotSsh),
+        }
+    }
+
+    async fn channel(&self, route: RouteSpec) -> Result<Channel, FilesError> {
+        let opened = self
+            .routes
+            .session(
+                &self.connection,
+                route,
+                Asker::Person,
+                self.interaction.clone(),
+                None,
+            )
+            .await
+            .map_err(|unavailable| match unavailable {
+                Unavailable::Failed(error) => FilesError::Unavailable(error.to_string()),
+                Unavailable::Refused(message) => FilesError::Unavailable(message),
+            })?;
+        let mut channel = opened.channel;
+        channel
+            .subsystem("sftp")
+            .await
+            .map_err(|error: TransportError| FilesError::NoSftp(error.to_string()))?;
+        let stream = channel
+            .into_stream()
+            .map_err(|error| FilesError::Unavailable(error.to_string()))?;
+        Ok(Channel {
+            stream,
+            number: opened.number,
+            lease: opened.lease,
+        })
+    }
+}
+
+/// The explorer's SFTP session and the session it holds on the server. Declared in this order,
+/// the SFTP session goes before the lease.
+struct Explorer {
+    raw: Arc<RawSftpSession>,
+    _lease: Lease,
+}
+
+/// What the server's SFTP offers beyond version 3.
+#[derive(Debug, Clone, Copy, Default)]
+struct Features {
+    posix_rename: bool,
+    hardlink: bool,
+    users_groups: bool,
+    /// The server is OpenSSH's (it offers `@openssh.com` extensions): its `symlink` reads its
+    /// two arguments in the opposite order from the draft.
+    openssh: bool,
+}
+
+/// A server's files: the explorer's SFTP channel, and how to open a transfer's.
+pub struct Files {
+    explorer: Mutex<Arc<Explorer>>,
+    opener: Opener,
+    features: Features,
+    number: u32,
+    names: Mutex<Names>,
+}
+
+#[derive(Default)]
+struct Names {
+    users: HashMap<u32, String>,
+    groups: HashMap<u32, String>,
+}
+
+impl Files {
+    /// Opens the explorer's channel on `connection`'s route (logging in with `route`, its
+    /// secrets read, when the server has no connection yet).
+    pub(crate) async fn open(
+        routes: Routes,
+        connection: ResolvedConnection,
+        route: RouteSpec,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<Files, FilesError> {
+        if matches!(connection.endpoint, ResolvedEndpoint::Telnet { .. }) {
+            return Err(FilesError::NotSsh);
+        }
+        let opener = Opener {
+            routes,
+            connection,
+            interaction,
+        };
+        let channel = opener.channel(route).await?;
+        let number = channel.number;
+        let (explorer, version) = start(channel).await?;
+        let offers = |name: &str| version.extensions.contains_key(name);
+        let features = Features {
+            posix_rename: offers("posix-rename@openssh.com"),
+            hardlink: offers("hardlink@openssh.com"),
+            users_groups: offers("users-groups-by-id@openssh.com"),
+            openssh: version
+                .extensions
+                .keys()
+                .any(|name| name.ends_with("@openssh.com")),
+        };
+        Ok(Files {
+            explorer: Mutex::new(Arc::new(explorer)),
+            opener,
+            features,
+            number,
+            names: Mutex::new(Names::default()),
+        })
+    }
+
+    /// Which connection of the server's route the explorer is on: 1 when it shares the
+    /// session's.
+    pub fn connection_number(&self) -> u32 {
+        self.number
+    }
+
+    fn raw(&self) -> Arc<RawSftpSession> {
+        self.explorer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .raw
+            .clone()
+    }
+
+    /// Replaces the explorer's channel after a request timed out: the server may be stuck on
+    /// it, and every later request would wait too.
+    async fn replace(&self) {
+        let Ok(route) = self.opener.route() else {
+            return;
+        };
+        if let Ok(channel) = self.opener.channel(route).await
+            && let Ok((explorer, _)) = start(channel).await
+        {
+            *self
+                .explorer
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Arc::new(explorer);
+        }
+    }
+
+    /// `error` for `path`, replacing the channel first when it timed out.
+    async fn failed(&self, path: &RemotePath, error: SftpError) -> FilesError {
+        if matches!(error, SftpError::Timeout) {
+            self.replace().await;
+        }
+        failure(path, error)
+    }
+
+    /// Lists the folder `path` in batches, as the server sends them, without `.` and `..`; the
+    /// first batch arrives before the rest is asked for. Entries are not followed (a link is a
+    /// link) and nothing is opened but the folder.
+    pub fn list(&self, path: &RemotePath) -> Listing {
+        let (sender, receiver) = mpsc::channel(8);
+        let raw = self.raw();
+        let path = path.clone();
+        tokio::spawn(async move {
+            let handle = match raw.opendir(path.as_bytes()).await {
+                Ok(handle) => handle.handle,
+                Err(error) => {
+                    let _ = sender.send(Err(failure(&path, error))).await;
+                    return;
+                }
+            };
+            loop {
+                match raw.readdir(handle.clone()).await {
+                    Ok(name) => {
+                        let batch: Vec<Entry> = name
+                            .files
+                            .into_iter()
+                            .filter(|file| {
+                                let name = file.filename.as_bytes();
+                                name != b"." && name != b".."
+                            })
+                            .map(|file| Entry {
+                                metadata: Metadata::of(&file.attrs),
+                                name: file.filename.into_bytes(),
+                            })
+                            .collect();
+                        if sender.send(Ok(batch)).await.is_err() {
+                            // Whoever listed stopped reading.
+                            break;
+                        }
+                    }
+                    Err(SftpError::Status(status)) if status.status_code == StatusCode::Eof => {
+                        break;
+                    }
+                    Err(error) => {
+                        let _ = sender.send(Err(failure(&path, error))).await;
+                        break;
+                    }
+                }
+            }
+            let _ = raw.close(handle).await;
+        });
+        receiver
+    }
+
+    /// Every entry of the folder `path`, once the whole listing arrived.
+    pub async fn list_all(&self, path: &RemotePath) -> Result<Vec<Entry>, FilesError> {
+        let mut listing = self.list(path);
+        let mut entries = Vec::new();
+        while let Some(batch) = listing.recv().await {
+            entries.extend(batch?);
+        }
+        Ok(entries)
+    }
+
+    /// What `path` is, following a link.
+    pub async fn stat(&self, path: &RemotePath) -> Result<Metadata, FilesError> {
+        match self.raw().stat(path.as_bytes()).await {
+            Ok(attrs) => Ok(Metadata::of(&attrs.attrs)),
+            Err(error) => Err(self.failed(path, error).await),
+        }
+    }
+
+    /// What `path` is itself: a link is a link.
+    pub async fn lstat(&self, path: &RemotePath) -> Result<Metadata, FilesError> {
+        match self.raw().lstat(path.as_bytes()).await {
+            Ok(attrs) => Ok(Metadata::of(&attrs.attrs)),
+            Err(error) => Err(self.failed(path, error).await),
+        }
+    }
+
+    /// The absolute form of `path` (`.` is the home folder).
+    pub async fn real_path(&self, path: &RemotePath) -> Result<RemotePath, FilesError> {
+        match self.raw().realpath(path.as_bytes()).await {
+            Ok(name) => name
+                .files
+                .into_iter()
+                .next()
+                .map(|file| RemotePath(file.filename.into_bytes()))
+                .ok_or_else(|| FilesError::Failed {
+                    path: path.display(),
+                    message: "the server gave no path".into(),
+                }),
+            Err(error) => Err(self.failed(path, error).await),
+        }
+    }
+
+    pub async fn make_folder(&self, path: &RemotePath) -> Result<(), FilesError> {
+        match self
+            .raw()
+            .mkdir(path.as_bytes(), FileAttributes::default())
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(error) => Err(self.failed(path, error).await),
+        }
+    }
+
+    pub async fn remove_file(&self, path: &RemotePath) -> Result<(), FilesError> {
+        match self.raw().remove(path.as_bytes()).await {
+            Ok(_) => Ok(()),
+            Err(error) => Err(self.failed(path, error).await),
+        }
+    }
+
+    /// Removes an empty folder.
+    pub async fn remove_folder(&self, path: &RemotePath) -> Result<(), FilesError> {
+        match self.raw().rmdir(path.as_bytes()).await {
+            Ok(_) => Ok(()),
+            Err(error) => Err(self.failed(path, error).await),
+        }
+    }
+
+    /// Removes `path` and, if it is a folder, everything in it: the server refuses a folder
+    /// that is not empty, so the tree is walked. A link is removed, never followed.
+    pub async fn remove_tree(&self, path: &RemotePath) -> Result<(), FilesError> {
+        if self.lstat(path).await?.kind != EntryKind::Folder {
+            return self.remove_file(path).await;
+        }
+        // Folders to empty, and the ones emptied, deepest last.
+        let mut pending = vec![path.clone()];
+        let mut folders = Vec::new();
+        while let Some(folder) = pending.pop() {
+            for entry in self.list_all(&folder).await? {
+                let child = folder.join(&entry.name);
+                if entry.metadata.kind == EntryKind::Folder {
+                    pending.push(child);
+                } else {
+                    self.remove_file(&child).await?;
+                }
+            }
+            folders.push(folder);
+        }
+        for folder in folders.iter().rev() {
+            self.remove_folder(folder).await?;
+        }
+        Ok(())
+    }
+
+    /// Renames `from` to `to`. With `replace`, an existing `to` is replaced (where the server
+    /// offers `posix-rename`); without it, an existing `to` is an error, as SFTP has it.
+    pub async fn rename(
+        &self,
+        from: &RemotePath,
+        to: &RemotePath,
+        replace: bool,
+    ) -> Result<(), FilesError> {
+        let raw = self.raw();
+        let renamed = if replace && self.features.posix_rename {
+            raw.posix_rename(from.as_bytes(), to.as_bytes()).await
+        } else {
+            raw.rename(from.as_bytes(), to.as_bytes()).await
+        };
+        match renamed {
+            Ok(_) => Ok(()),
+            Err(error) => Err(self.failed(from, error).await),
+        }
+    }
+
+    /// Sets the permission bits of `path` (setuid, setgid and sticky included).
+    pub async fn set_permissions(&self, path: &RemotePath, mode: u32) -> Result<(), FilesError> {
+        let attrs = FileAttributes {
+            permissions: Some(mode & 0o7777),
+            ..FileAttributes::empty()
+        };
+        match self.raw().setstat(path.as_bytes(), attrs).await {
+            Ok(_) => Ok(()),
+            Err(error) => Err(self.failed(path, error).await),
+        }
+    }
+
+    /// Sets when `path` was last modified and accessed, in whole seconds.
+    pub async fn set_times(
+        &self,
+        path: &RemotePath,
+        modified: u32,
+        accessed: u32,
+    ) -> Result<(), FilesError> {
+        let attrs = FileAttributes {
+            mtime: Some(modified),
+            atime: Some(accessed),
+            ..FileAttributes::empty()
+        };
+        match self.raw().setstat(path.as_bytes(), attrs).await {
+            Ok(_) => Ok(()),
+            Err(error) => Err(self.failed(path, error).await),
+        }
+    }
+
+    /// Where the link `path` points, as written in it.
+    pub async fn read_link(&self, path: &RemotePath) -> Result<RemotePath, FilesError> {
+        match self.raw().readlink(path.as_bytes()).await {
+            Ok(name) => name
+                .files
+                .into_iter()
+                .next()
+                .map(|file| RemotePath(file.filename.into_bytes()))
+                .ok_or_else(|| FilesError::Failed {
+                    path: path.display(),
+                    message: "the server gave no target".into(),
+                }),
+            Err(error) => Err(self.failed(path, error).await),
+        }
+    }
+
+    /// Makes the symbolic link `link`, pointing to `target` (written as given).
+    pub async fn make_symlink(
+        &self,
+        link: &RemotePath,
+        target: &RemotePath,
+    ) -> Result<(), FilesError> {
+        let raw = self.raw();
+        // OpenSSH's server reads the request's arguments the other way round.
+        let made = if self.features.openssh {
+            raw.symlink(target.as_bytes(), link.as_bytes()).await
+        } else {
+            raw.symlink(link.as_bytes(), target.as_bytes()).await
+        };
+        match made {
+            Ok(_) => Ok(()),
+            Err(error) => Err(self.failed(link, error).await),
+        }
+    }
+
+    /// Makes `link` a hard link to the file `existing`, where the server offers it.
+    pub async fn make_hardlink(
+        &self,
+        existing: &RemotePath,
+        link: &RemotePath,
+    ) -> Result<(), FilesError> {
+        if !self.features.hardlink {
+            return Err(FilesError::Failed {
+                path: link.display(),
+                message: "the server does not make hard links".into(),
+            });
+        }
+        match self
+            .raw()
+            .hardlink(existing.as_bytes(), link.as_bytes())
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(error) => Err(self.failed(link, error).await),
+        }
+    }
+
+    /// The names of the users and groups `uids` and `gids` are, as the server knows them
+    /// (`users-groups-by-id@openssh.com`), asked once each. An id the server does not name is
+    /// left out; a server without the extension names none.
+    pub async fn owner_names(
+        &self,
+        uids: &[u32],
+        gids: &[u32],
+    ) -> (HashMap<u32, String>, HashMap<u32, String>) {
+        let (users_missing, groups_missing): (Vec<u32>, Vec<u32>) = {
+            let names = self.names.lock().unwrap_or_else(|p| p.into_inner());
+            (
+                uids.iter()
+                    .copied()
+                    .filter(|id| !names.users.contains_key(id))
+                    .collect(),
+                gids.iter()
+                    .copied()
+                    .filter(|id| !names.groups.contains_key(id))
+                    .collect(),
+            )
+        };
+        if self.features.users_groups && (!users_missing.is_empty() || !groups_missing.is_empty()) {
+            let request = users_groups_request(&users_missing, &groups_missing);
+            if let Ok(Packet::ExtendedReply(reply)) = self
+                .raw()
+                .extended("users-groups-by-id@openssh.com", request)
+                .await
+                && let Some((users, groups)) = users_groups_reply(&reply.data)
+            {
+                let mut names = self.names.lock().unwrap_or_else(|p| p.into_inner());
+                for (id, name) in users_missing.iter().zip(users) {
+                    if !name.is_empty() {
+                        names.users.insert(*id, name);
+                    }
+                }
+                for (id, name) in groups_missing.iter().zip(groups) {
+                    if !name.is_empty() {
+                        names.groups.insert(*id, name);
+                    }
+                }
+            }
+        }
+        let names = self.names.lock().unwrap_or_else(|p| p.into_inner());
+        let pick = |ids: &[u32], known: &HashMap<u32, String>| {
+            ids.iter()
+                .filter_map(|id| known.get(id).map(|name| (*id, name.clone())))
+                .collect()
+        };
+        (pick(uids, &names.users), pick(gids, &names.groups))
+    }
+
+    /// A transfer's own SFTP session, on a channel of its own: a listing in the explorer never
+    /// waits behind its reads (ADR-010's evidence). Writes are raised to what phase 0 found
+    /// fast through hops.
+    async fn transfer_session(&self) -> Result<SftpSession, FilesError> {
+        let channel = self.opener.channel(self.opener.route()?).await?;
+        let config = SftpConfig {
+            max_concurrent_writes: 64,
+            max_write_packet_len: 261_120,
+            request_timeout_secs: REQUEST_TIMEOUT_SECS,
+            ..SftpConfig::default()
+        };
+        let session = SftpSession::new_with_config(KeepLease(channel), config)
+            .await
+            .map_err(|error| FilesError::NoSftp(error.to_string()))?;
+        Ok(session)
+    }
+
+    /// Downloads the regular file `remote` to `local` (created or replaced), on a channel of
+    /// its own. Anything that is not a regular file is refused before it is opened. Returns the
+    /// bytes written.
+    pub async fn download(&self, remote: &RemotePath, local: &Path) -> Result<u64, FilesError> {
+        let kind = self.lstat(remote).await?.kind;
+        if kind != EntryKind::File {
+            return Err(FilesError::NotARegularFile {
+                path: remote.display(),
+                kind,
+            });
+        }
+        let session = self.transfer_session().await?;
+        let mut file = session
+            .open_with_flags(remote.as_bytes(), OpenFlags::READ)
+            .await
+            .map_err(|error| failure(remote, error))?;
+        let mut out = tokio::fs::File::create(local)
+            .await
+            .map_err(|error| local_error(local, &error))?;
+        let copied = tokio::io::copy(&mut file, &mut out)
+            .await
+            .map_err(|error| FilesError::Failed {
+                path: remote.display(),
+                message: error.to_string(),
+            })?;
+        out.flush()
+            .await
+            .map_err(|error| local_error(local, &error))?;
+        let _ = session.close().await;
+        Ok(copied)
+    }
+
+    /// Uploads `local` to `remote`, on a channel of its own: written under a temporary name
+    /// beside it and renamed over `remote` once complete, so a failed upload leaves no partial
+    /// file under the final name. Returns the bytes written.
+    pub async fn upload(&self, local: &Path, remote: &RemotePath) -> Result<u64, FilesError> {
+        let mut input = tokio::fs::File::open(local)
+            .await
+            .map_err(|error| local_error(local, &error))?;
+        let mut partial = remote.as_bytes().to_vec();
+        partial.extend_from_slice(b".spelaion-part");
+        let partial = RemotePath(partial);
+        let session = self.transfer_session().await?;
+        let written = async {
+            let mut file = session
+                .open_with_flags(
+                    partial.as_bytes(),
+                    OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE,
+                )
+                .await
+                .map_err(|error| failure(&partial, error))?;
+            let copied = tokio::io::copy(&mut input, &mut file)
+                .await
+                .map_err(|error| FilesError::Failed {
+                    path: partial.display(),
+                    message: error.to_string(),
+                })?;
+            file.shutdown().await.map_err(|error| FilesError::Failed {
+                path: partial.display(),
+                message: error.to_string(),
+            })?;
+            Ok::<u64, FilesError>(copied)
+        }
+        .await;
+        let _ = session.close().await;
+        match written {
+            Ok(copied) => {
+                if let Err(error) = self.rename(&partial, remote, true).await {
+                    let _ = self.remove_file(&partial).await;
+                    return Err(error);
+                }
+                Ok(copied)
+            }
+            Err(error) => {
+                let _ = self.remove_file(&partial).await;
+                Err(error)
+            }
+        }
+    }
+}
+
+fn local_error(path: &Path, error: &std::io::Error) -> FilesError {
+    FilesError::Local {
+        path: path.display().to_string(),
+        message: error.to_string(),
+    }
+}
+
+/// Starts SFTP on `channel`: its raw session, with the request timeout set.
+async fn start(channel: Channel) -> Result<(Explorer, russh_sftp::protocol::Version), FilesError> {
+    let config = SftpConfig {
+        request_timeout_secs: REQUEST_TIMEOUT_SECS,
+        ..SftpConfig::default()
+    };
+    let raw = RawSftpSession::new_with_config(channel.stream, config);
+    let version = raw
+        .init()
+        .await
+        .map_err(|error| FilesError::NoSftp(error.to_string()))?;
+    Ok((
+        Explorer {
+            raw: Arc::new(raw),
+            _lease: channel.lease,
+        },
+        version,
+    ))
+}
+
+/// A transfer channel's stream that holds its session's lease as long as the SFTP session
+/// reads and writes it.
+struct KeepLease(Channel);
+
+impl tokio::io::AsyncRead for KeepLease {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.0.stream).poll_read(cx, buf)
+    }
+}
+
+impl tokio::io::AsyncWrite for KeepLease {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::pin::Pin::new(&mut self.0.stream).poll_write(cx, buf)
+    }
+
+    fn poll_flush(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.0.stream).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.0.stream).poll_shutdown(cx)
+    }
+}
+
+/// `users-groups-by-id@openssh.com`'s request: a string of the uids, a string of the gids,
+/// each a run of 32-bit numbers.
+fn users_groups_request(uids: &[u32], gids: &[u32]) -> Vec<u8> {
+    let mut data = Vec::new();
+    for ids in [uids, gids] {
+        let len = u32::try_from(ids.len() * 4).unwrap_or(u32::MAX);
+        data.extend_from_slice(&len.to_be_bytes());
+        for id in ids {
+            data.extend_from_slice(&id.to_be_bytes());
+        }
+    }
+    data
+}
+
+/// Its reply: a string holding the user names, then one holding the group names, each a run
+/// of strings (empty for an id the server does not know).
+fn users_groups_reply(data: &[u8]) -> Option<(Vec<String>, Vec<String>)> {
+    fn string(data: &[u8]) -> Option<(&[u8], &[u8])> {
+        let len = usize::try_from(u32::from_be_bytes(data.get(..4)?.try_into().ok()?)).ok()?;
+        let rest = data.get(4..)?;
+        Some((rest.get(..len)?, rest.get(len..)?))
+    }
+    fn names(mut data: &[u8]) -> Option<Vec<String>> {
+        let mut names = Vec::new();
+        while !data.is_empty() {
+            let (name, rest) = string(data)?;
+            names.push(String::from_utf8_lossy(name).into_owned());
+            data = rest;
+        }
+        Some(names)
+    }
+    let (users, rest) = string(data)?;
+    let (groups, _) = string(rest)?;
+    Some((names(users)?, names(groups)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_kind_comes_from_the_mode_bits() {
+        assert_eq!(EntryKind::of(Some(0o100_644)), EntryKind::File);
+        assert_eq!(EntryKind::of(Some(0o040_755)), EntryKind::Folder);
+        assert_eq!(EntryKind::of(Some(0o120_777)), EntryKind::Link);
+        assert_eq!(EntryKind::of(Some(0o010_644)), EntryKind::Fifo);
+        assert_eq!(EntryKind::of(Some(0o140_755)), EntryKind::Socket);
+        assert_eq!(EntryKind::of(None), EntryKind::Unknown);
+        let metadata = Metadata::of(&FileAttributes {
+            permissions: Some(0o104_755),
+            ..FileAttributes::empty()
+        });
+        assert_eq!(metadata.permissions, Some(0o4755), "setuid kept");
+    }
+
+    #[test]
+    fn a_path_keeps_its_bytes_and_joins_a_name() {
+        let folder = RemotePath::new(b"/tmp/x".to_vec());
+        let name = [b'a', 0xff, b'b'];
+        let joined = folder.join(&name);
+        assert_eq!(joined.as_bytes(), b"/tmp/x/a\xffb");
+        assert_eq!(joined.display(), "/tmp/x/a\u{fffd}b");
+        assert_eq!(RemotePath::from("/").join(b"etc").as_bytes(), b"/etc");
+    }
+
+    #[test]
+    fn owner_names_are_asked_and_read_as_the_extension_says() {
+        assert_eq!(
+            users_groups_request(&[0, 1000], &[0]),
+            [0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 3, 232, 0, 0, 0, 4, 0, 0, 0, 0]
+        );
+        let mut reply = Vec::new();
+        let mut users = Vec::new();
+        for name in ["root", ""] {
+            users.extend_from_slice(&u32::try_from(name.len()).unwrap().to_be_bytes());
+            users.extend_from_slice(name.as_bytes());
+        }
+        let mut groups = Vec::new();
+        groups.extend_from_slice(&4u32.to_be_bytes());
+        groups.extend_from_slice(b"root");
+        for part in [&users, &groups] {
+            reply.extend_from_slice(&u32::try_from(part.len()).unwrap().to_be_bytes());
+            reply.extend_from_slice(part);
+        }
+        assert_eq!(
+            users_groups_reply(&reply),
+            Some((vec!["root".into(), String::new()], vec!["root".into()]))
+        );
+        assert_eq!(users_groups_reply(&[0, 0]), None);
+    }
+}

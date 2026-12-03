@@ -377,6 +377,53 @@ Rules:
 - **Types that reach the page** are these, generated to TypeScript (SSH-19), never written
   by hand. Their `serde` names are the wire format: renaming one is changing the contract.
 
+## Files and transfers
+
+In code: `spelaionssh_core::files::{Files, FilesError, RemotePath, Entry, EntryKind, Metadata,
+Listing}` and `Core::open_files` (SSH-51, ADR-010).
+
+```rust
+impl Core {
+    /// The files of `key`'s server: an SFTP channel on its route's connection (no second
+    /// login when one is open), connecting as a session would when there is none.
+    pub async fn open_files(&self, key: &ConnectionKey, interaction: Arc<dyn Interaction>)
+        -> Result<Files, FilesError>;
+}
+
+impl Files {
+    pub fn list(&self, folder: &RemotePath) -> Listing;           // batches as they arrive
+    pub async fn list_all(&self, folder: &RemotePath) -> Result<Vec<Entry>, FilesError>;
+    pub async fn stat(&self, path: &RemotePath) -> Result<Metadata, FilesError>;   // follows
+    pub async fn lstat(&self, path: &RemotePath) -> Result<Metadata, FilesError>;  // does not
+    pub async fn real_path(&self, path: &RemotePath) -> Result<RemotePath, FilesError>;
+    pub async fn make_folder / remove_file / remove_folder / remove_tree(&self, path: &RemotePath);
+    pub async fn rename(&self, from: &RemotePath, to: &RemotePath, replace: bool);
+    pub async fn set_permissions(&self, path: &RemotePath, mode: u32);
+    pub async fn set_times(&self, path: &RemotePath, modified: u32, accessed: u32);
+    pub async fn read_link(&self, link: &RemotePath) -> Result<RemotePath, FilesError>;
+    pub async fn make_symlink(&self, link: &RemotePath, target: &RemotePath);
+    pub async fn make_hardlink(&self, existing: &RemotePath, link: &RemotePath);
+    pub async fn owner_names(&self, uids: &[u32], gids: &[u32])
+        -> (HashMap<u32, String>, HashMap<u32, String>);
+    pub async fn download(&self, remote: &RemotePath, local: &Path) -> Result<u64, FilesError>;
+    pub async fn upload(&self, local: &Path, remote: &RemotePath) -> Result<u64, FilesError>;
+}
+```
+
+- **A path is the server's bytes** (`RemotePath`, `Entry::name`): a name that is not UTF-8 is
+  listed and used again byte for byte; `display` is for showing it.
+- **Every SFTP channel is a session of the server's connection**, asked of its route actor as
+  the person's work (ADR-021): the explorer's, and one more for each download or upload, so a
+  listing never waits behind a transfer's reads. A route whose connections are full asks the
+  person before a second one, as a session does.
+- **Only a regular file is opened**: `download` of a FIFO, a socket or a device is
+  `FilesError::NotARegularFile`, refused before anything is sent. A request that times out
+  replaces the explorer's channel and is not sent again (`FilesError::TimedOut`).
+- **Nothing of a file's contents reaches an adapter's page**: they go between the disk and the
+  server in the core. An upload is written beside its name and renamed over it once whole.
+- What follows is not here yet: the transfers' queue and lifecycle (SSH-52), the SCP fallback
+  for a server without SFTP, browsing as another user, and editing a remote file.
+
 ## Secrets
 
 - The configuration gives a `SecretRef`; the core reads it when connecting, into a `Secret`,
@@ -420,7 +467,7 @@ their functions there.
 | The schema of forwards, of a saved container and of clusters | SSH-67, SSH-96, SSH-102 |
 | The 45 ms a channel's first output takes through a hop | SSH-110 |
 | Typing latency of other sessions while one floods | SSH-112 |
-| Files and transfers, forwards, containers and pods | a section here with each area's first item (SSH-51, SSH-67, SSH-93) |
+| Forwards, containers and pods | a section here with each area's first item (SSH-67, SSH-93) |
 
 ## Changing a contract
 

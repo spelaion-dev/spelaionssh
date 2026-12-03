@@ -26,6 +26,7 @@ mod charset;
 pub mod check;
 mod core;
 pub mod event;
+pub mod files;
 pub mod keys;
 mod output;
 pub mod prompt;

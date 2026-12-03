@@ -196,6 +196,14 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   folder that is not empty is walking the tree ourselves. Times are whole seconds.
 - File contents never pass through the page. A cancelled upload leaves no partial file under
   the final name.
+- **Done in `src/files.rs` (SSH-51)**: `Core::open_files` and `Files`, on the route actor's
+  connection (`Routes::session`, `Asker::Person`). The explorer's channel is a
+  `RawSftpSession` (listings in batches, `extended` for owner names); each download or upload
+  opens its own channel with an `SftpSession` whose writes are raised (64 in flight, packets of
+  261,120 bytes). A server that offers `@openssh.com` extensions gets `symlink`'s arguments
+  swapped. `tests/files.rs` covers every operation through both bastions beside a shell,
+  10,000 entries in batches and a FIFO; a request that times out (and the channel replaced)
+  is not tested against a server.
 
 ## A server's connections (`src/routes.rs`, ADR-021)
 - One task per saved connection (a route actor), made on first use and kept for the run. It
