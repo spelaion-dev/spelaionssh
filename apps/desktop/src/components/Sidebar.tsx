@@ -91,12 +91,18 @@ export function Sidebar({
   onOpen,
   activeKey,
   followActiveTab,
+  onQuick,
+  reloadTo,
 }: {
   onHide: () => void;
   onOpen: (connection: Connection) => void;
   /** The server of the tab in front, if the tab is a connection's. */
   activeKey: ConnectionKey | null;
   followActiveTab: boolean;
+  /** Opens a quick connection (CONN-5): `null`, or why what was typed is not one. */
+  onQuick: (text: string) => Promise<string | null>;
+  /** A connection saved elsewhere (a quick connection's tab): the tree reloads and selects it. */
+  reloadTo: { readonly key: ConnectionKey; readonly n: number } | null;
 }) {
   const { t, i18n } = useTranslation("shell");
   const [state, setState] = useState<TreeState>({ kind: "loading" });
@@ -141,6 +147,23 @@ export function Sidebar({
       void listening.then((unlisten) => unlisten());
     };
   }, [reload]);
+
+  useEffect(() => {
+    if (reloadTo) void reload(reloadTo.key);
+  }, [reloadTo, reload]);
+
+  // Quick connect (CONN-5): what is typed, and why it was not opened.
+  const [quick, setQuick] = useState("");
+  const [quickProblem, setQuickProblem] = useState<string | null>(null);
+  const [quickOpening, setQuickOpening] = useState(false);
+  const submitQuick = async () => {
+    if (quickOpening || quick.trim() === "") return;
+    setQuickOpening(true);
+    const problem = await onQuick(quick);
+    setQuickOpening(false);
+    setQuickProblem(problem);
+    if (problem === null) setQuick("");
+  };
 
   // The tree follows the tab in front, when the settings say so.
   useEffect(() => {
@@ -430,6 +453,41 @@ export function Sidebar({
         >
           <Icon name="hideSidePanel" />
         </button>
+      </div>
+      <div className="quick-connect">
+        <div className="tree-filter quick-connect-field">
+          <Icon name="session" />
+          <input
+            className="tree-filter-input input-code"
+            aria-label={t("quick.label")}
+            aria-describedby={quickProblem !== null ? "quick-connect-problem" : undefined}
+            aria-invalid={quickProblem !== null ? true : undefined}
+            placeholder={t("quick.placeholder")}
+            spellCheck={false}
+            autoComplete="off"
+            value={quick}
+            disabled={quickOpening}
+            onChange={(event) => {
+              setQuick(event.target.value);
+              setQuickProblem(null);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                void submitQuick();
+              } else if (event.key === "Escape") {
+                setQuick("");
+                setQuickProblem(null);
+              }
+            }}
+          />
+        </div>
+        {quickProblem !== null && (
+          <p id="quick-connect-problem" className="field-error quick-connect-problem">
+            <Icon name="error" />
+            {quickProblem}
+          </p>
+        )}
       </div>
       {loaded && !empty && (
         <div className="tree-filter">

@@ -62,6 +62,12 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   `server_password_entry` (`ssh~/<id>/password`), as `SecretRef::Keychain`; the core reads
   it (`spelaionssh_core::secrets`). Every other reference is refused without repeating what is
   written (a password typed there by mistake would be shown) until SSH-83.
+- `quick.rs` (SSH-38, CONN-5): `QuickTarget::parse` reads `user@host[:port]`, `ssh://…` and
+  `telnet://…` (IPv6 in brackets), refusing what is not one and saying why; `text` writes it
+  back; `key` is a `quick:` id, which no file's id can be (`:` is refused), one per target.
+  `Config::resolve_quick` makes it a connection with every default: the agent, then a password
+  or the server's questions; no profile, type or secret reference; every trusted folder's
+  `known_hosts` as for a personal server.
 - `profiles.rs` (SSH-33): `ProfileFile`, a mirror of SpelaionDB's `TunnelFile` (every field,
   its order, its defaults and what it leaves out when writing), checked as its
   `validate_tunnel` (with `check_ssm` and `check_kubernetes_profile`). `Config` loads every

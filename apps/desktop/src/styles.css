@@ -1606,3 +1606,22 @@ button {
 .session-notice > span {
   flex: 1;
 }
+
+/* Quick connect (SSH-38): a field over the tree, and the bar of a session that is not saved. */
+.quick-connect {
+  flex: none;
+}
+.quick-connect-field {
+  margin-bottom: 0;
+}
+.quick-connect-problem {
+  margin: var(--space-xs) var(--space-md) 0;
+}
+.session-quick {
+  align-items: center;
+  color: var(--muted);
+  background: var(--panel);
+}
+.session-quick > span {
+  flex: 1;
+}

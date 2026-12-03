@@ -237,6 +237,15 @@ impl Core {
         interaction: Arc<dyn Interaction>,
     ) -> Result<(), ResolveError>;
     pub fn close(&self, session: SessionId);
+    /// A quick connection (CONN-5): `target` (`QuickTarget::parse` reads what was typed) with
+    /// every default and no file saved. Its summary has no `connection`; it reconnects from
+    /// the same target.
+    pub fn open_quick(
+        &self,
+        target: &QuickTarget,
+        size: TerminalSize,
+        interaction: Arc<dyn Interaction>,
+    ) -> SessionId;
 
     /// "Test connection" (ROUTE-5): each part of the server's route (proxy, hops, the server
     /// itself) reached in order on a connection of its own, its questions asked through

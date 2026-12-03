@@ -11,6 +11,7 @@ import type {
   CheckStepItem,
   ConnectionKeyItem_Serialize,
   ProtocolItem,
+  QuickItem_Serialize,
 } from "./bindings";
 
 export type Connection = ConnectionItem_Serialize;
@@ -461,7 +462,11 @@ export type Tab = {
   /** The title the server last set (the terminal's title sequence), already made a plain,
    *  short label; shown only when the settings say so. */
   readonly remoteTitle: string | null;
+  /** A quick connection's target (CONN-5): no file holds it until it is saved. */
+  readonly quick: QuickItem | null;
 };
+
+export type QuickItem = QuickItem_Serialize;
 
 export type Tabs = { readonly tabs: readonly Tab[]; readonly active: number | null };
 
@@ -485,8 +490,49 @@ export function opened(tabs: Tabs, connection: Connection, id: number): Tabs {
     session: { kind: "opening" },
     customName: null,
     remoteTitle: null,
+    quick: null,
   };
   return { tabs: [...tabs.tabs, tab], active: id };
+}
+
+/** A quick connection's tab, its session already opened: after the others, and active. Its
+ *  key names no saved connection (the configuration's `quick:` ids cannot be a file's). */
+export function openedQuick(tabs: Tabs, target: QuickItem, session: number, id: number): Tabs {
+  const tab: Tab = {
+    kind: "connection",
+    id,
+    key: { folder: null, id: `quick:${target.text}` },
+    name: target.text,
+    host: target.host,
+    user: target.user,
+    guardedType: null,
+    session: { kind: "open", session },
+    customName: null,
+    remoteTitle: null,
+    quick: target,
+  };
+  return { tabs: [...tabs.tabs, tab], active: id };
+}
+
+/** Tab `id`'s quick connection was saved as `key`, named `name`: the tab is that connection's
+ *  now, its session unchanged. */
+export function savedQuick(tabs: Tabs, id: number, key: ConnectionKey, name: string): Tabs {
+  return {
+    ...tabs,
+    tabs: tabs.tabs.map((tab) => (tab.id === id ? { ...tab, key, name, quick: null } : tab)),
+  };
+}
+
+/** The connection editor's form for saving a quick connection: what was typed, nothing else. */
+export function quickForm(target: QuickItem): Form {
+  return {
+    ...EMPTY_FORM,
+    name: target.host,
+    protocol: target.protocol,
+    host: target.host,
+    port: target.port === null ? "" : String(target.port),
+    user: target.user ?? "",
+  };
 }
 
 /** The core opened the session of tab `id`, or the configuration refused it. */

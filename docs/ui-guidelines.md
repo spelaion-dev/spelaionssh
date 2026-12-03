@@ -235,6 +235,8 @@ in. A new action is added to this table in the same change.
 | Place | What goes there | Today |
 |---|---|---|
 | Activity bar | the side panel's views; Settings at the bottom, which opens its dialog | Connections, Settings |
+| The side panel, over the tree | quick connect (SSH-38) | the field: Enter opens a tab, Escape clears it |
+| A quick connection's tab | that connection | Save connection… (the connection editor, filled with what was typed) |
 | Side panel header | the view itself | New connection…, Network profiles…, Hide side panel |
 | A server's editor | the server, and what it goes through | Test connection (saves first), Network profiles… in its Route section |
 | A network profile's editor | that profile | Test connection (saves first), Delete… |

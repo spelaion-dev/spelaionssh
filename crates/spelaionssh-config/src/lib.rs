@@ -51,6 +51,7 @@ mod naming;
 mod open_folders;
 mod problem;
 mod profiles;
+mod quick;
 mod references;
 mod save;
 mod schema;
@@ -86,6 +87,7 @@ pub use profiles::{
     ProfileError, ProfileFile, ProfileHop, ProfileKubernetes, ProfileProxy, ProfileProxyKind,
     ProfileSsm, TUNNELS_DIR, parse_profile, save_personal_profile,
 };
+pub use quick::{QuickError, QuickTarget};
 pub use references::{SecretOwner, secret_reference};
 pub use save::{DeleteError, SaveError, delete_personal_server, save_personal_server};
 pub use schema::{folder_schema, server_schema};

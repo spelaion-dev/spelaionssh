@@ -16,6 +16,9 @@ import {
   movedStep,
   NO_TABS,
   opened,
+  openedQuick,
+  quickForm,
+  savedQuick,
   sectionsSaid,
   sessionOf,
   sortedForList,
@@ -293,4 +296,24 @@ test("every error's text exists in English and Spanish, with its placeholders", 
       }
     }
   }
+});
+
+test("a quick connection opens its own tab, is saved into the editor's form, and the tab becomes the saved one", () => {
+  const target = { text: "ana@web-1:2222", protocol: "ssh", user: "ana", host: "web-1", port: 2222 };
+  let tabs = openedQuick(NO_TABS, target, 9, 1);
+  const tab = tabs.tabs[0];
+  assert.equal(tabs.active, 1);
+  assert.equal(tab.name, "ana@web-1:2222");
+  assert.deepEqual(tab.session, { kind: "open", session: 9 });
+  assert.equal(tab.quick, target);
+  assert.ok(tab.key.id.startsWith("quick:"), "no saved connection's key");
+  const form = quickForm(target);
+  assert.deepEqual([form.name, form.protocol, form.host, form.port, form.user], ["web-1", "ssh", "web-1", "2222", "ana"]);
+  assert.equal(quickForm({ ...target, port: null }).port, "", "the protocol's own port stays unsaid");
+  tabs = savedQuick(tabs, 1, { folder: null, id: "web-1" }, "web-1");
+  assert.deepEqual(tabs.tabs[0].key, { folder: null, id: "web-1" });
+  assert.equal(tabs.tabs[0].quick, null);
+  assert.deepEqual(tabs.tabs[0].session, { kind: "open", session: 9 }, "the session goes on");
+  const telnet = quickForm({ text: "telnet://sw", protocol: "telnet", user: null, host: "sw", port: null });
+  assert.deepEqual([telnet.protocol, telnet.user], ["telnet", ""]);
 });

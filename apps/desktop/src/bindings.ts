@@ -96,6 +96,11 @@ export const commands = {
 	 *  the window that called this.
 	 */
 	openSession: (key: ConnectionKeyItem_Deserialize, size: TerminalSizeItem) => typedError<SessionIdItem, CommandError>(__TAURI_INVOKE("open_session", { key, size })),
+	/**
+	 *  Opens a quick connection (CONN-5): `text` is `user@host:port`, `ssh://…` or `telnet://…`,
+	 *  read by the configuration. No file is saved. Its questions are asked in this window.
+	 */
+	openQuickSession: (text: string, size: TerminalSizeItem) => typedError<QuickOpened_Serialize, CommandError>(__TAURI_INVOKE("open_quick_session", { text, size })),
 	/**  Ends the session, whatever its state. */
 	closeSession: (session: SessionIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("close_session", { session })),
 	/**
@@ -837,6 +842,46 @@ canRemember: boolean } | { kind: "password"; hop: number; user: string; host: st
 canRemember: boolean } | { kind: "proxyPassword"; user: string; host: string } | 
 /**  A keyboard-interactive question; `echo` says whether what is typed may be shown. */
 { kind: "challenge"; hop: number; host: string; instructions: string; prompt: string; echo: boolean } | { kind: "anotherConnection"; host: string; port: number; user: string; limit: number };
+
+/**  A quick connection's target as the page shows it (CONN-5). */
+export type QuickItem = QuickItem_Serialize | QuickItem_Deserialize;
+
+/**  A quick connection's target as the page shows it (CONN-5). */
+export type QuickItem_Deserialize = {
+	/**  As it is typed again: what names the tab and reopens it. */
+	text: string,
+	protocol: ProtocolItem,
+	user?: string | null,
+	host: string,
+	/**  Written only when it was typed; the protocol's own otherwise. */
+	port?: number | null,
+};
+
+/**  A quick connection's target as the page shows it (CONN-5). */
+export type QuickItem_Serialize = {
+	/**  As it is typed again: what names the tab and reopens it. */
+	text: string,
+	protocol: ProtocolItem,
+	user: string | null,
+	host: string,
+	/**  Written only when it was typed; the protocol's own otherwise. */
+	port: number | null,
+};
+
+/**  A quick connection opened: its session, and what it reaches. */
+export type QuickOpened = QuickOpened_Serialize | QuickOpened_Deserialize;
+
+/**  A quick connection opened: its session, and what it reaches. */
+export type QuickOpened_Deserialize = {
+	session: SessionIdItem,
+	target: QuickItem_Deserialize,
+};
+
+/**  A quick connection opened: its session, and what it reaches. */
+export type QuickOpened_Serialize = {
+	session: SessionIdItem,
+	target: QuickItem_Serialize,
+};
 
 export type RendererItem = "webgl" | "dom";
 
