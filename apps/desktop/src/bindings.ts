@@ -153,6 +153,40 @@ export const commands = {
 	 *  loaded.
 	 */
 	loadKeyIntoAgent: (path: string, agent: AgentKindItem) => typedError<null, CommandError>(__TAURI_INVOKE("load_key_into_agent", { path, agent })),
+	/**
+	 *  Where "Generate a key…" proposes to write: the first of `~/.ssh/id_ed25519`,
+	 *  `~/.ssh/id_ed25519_2`… that does not exist, as the person reads it.
+	 */
+	suggestedKeyPath: () => typedError<string, CommandError>(__TAURI_INVOKE("suggested_key_path")),
+	/**
+	 *  "Generate a key…" (AUTH-9): a new Ed25519 key at `path` (`~/` is the home folder), with
+	 *  `passphrase` or none, and its `.pub` beside it. Nothing existing is written over. The key is
+	 *  added to the page's list.
+	 */
+	generateKeyFile: (path: string, passphrase: SecretText | null, comment: string) => typedError<MadeKeyItem, CommandError>(__TAURI_INVOKE("generate_key_file", { path, passphrase, comment })),
+	/**
+	 *  "Copy public key": the key's public line (`ssh-ed25519 AAAA… comment`), read from its file
+	 *  or its `.pub`. A key whose public half needs its passphrase is refused, saying so.
+	 */
+	keyPublicLine: (path: string) => typedError<string, CommandError>(__TAURI_INVOKE("key_public_line", { path })),
+	/**
+	 *  "Change passphrase…": rewrites the key with `next` (or none), once `current` opens it. The file
+	 *  is replaced only once what was written reads back with the new one.
+	 */
+	changeKeyPassphrase: (path: string, current: SecretText | null, next: SecretText | null) => typedError<null, CommandError>(__TAURI_INVOKE("change_key_passphrase", { path, current, next })),
+	/**
+	 *  "Save as OpenSSH…": writes a PuTTY `.ppk` key as an OpenSSH file at `to` (`~/` is the home
+	 *  folder), with the same passphrase; nothing existing is written over. The new file is added to
+	 *  the page's list.
+	 */
+	saveKeyAsOpenssh: (from: string, passphrase: SecretText | null, to: string) => typedError<MadeKeyItem, CommandError>(__TAURI_INVOKE("save_key_as_openssh", { from, passphrase, to })),
+	/**
+	 *  "Install on a server…": adds the key's public line to the login account's
+	 *  `authorized_keys` on `server`, once (`Core::install_public_key`). The page asked the person
+	 *  first, naming the server and the account, twice on a guarded environment; this is a command
+	 *  of the window only, never offered to an agent. Returns whether a line was added.
+	 */
+	installKeyOnServer: (path: string, server: ConnectionKeyItem_Deserialize) => typedError<boolean, CommandError>(__TAURI_INVOKE("install_key_on_server", { path, server })),
 	/**  Adds a key file to the page's list (`ssh/keys.toml`), as typed (`~/` is the home folder). */
 	addKey: (path: string) => typedError<null, CommandError>(__TAURI_INVOKE("add_key", { path })),
 	/**  Removes a key file the person added from the page's list; the file itself is not touched. */
@@ -874,6 +908,12 @@ export type LanguageItem = "system" | "en" | "es";
 export type LineKindItem = "key" | "revoked" | "certAuthority" | "unknown";
 
 export type LogFormatItem = "text" | "raw";
+
+/**  A key made and written: its private file's path as written, and its public line. */
+export type MadeKeyItem = {
+	path: string,
+	publicLine: string,
+};
 
 export type MiddleButtonItem = "paste" | "nothing";
 

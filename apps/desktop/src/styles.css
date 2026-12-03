@@ -1983,3 +1983,16 @@ button {
   display: flex;
   gap: var(--space-xs);
 }
+
+/* The keys page's actions (SSH-164): "Generate a key…" beside the keys' title, and a public line
+   to read and copy. */
+.key-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+}
+.key-public {
+  resize: none;
+  word-break: break-all;
+}

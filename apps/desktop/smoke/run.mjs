@@ -610,6 +610,25 @@ async function scenario(page) {
   await page.clickButton("Close settings", { label: true });
   await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
 
+  step = "the keys page opens, and offers to generate a key (SSH-164)";
+  await page.clickButton("Settings", { label: true });
+  await page.clickButton("Keys and agents");
+  await page.clickButton("Generate a key…");
+  // The generate dialog opens over Settings: the last open dialog.
+  await page.waitFor(
+    "the generate dialog",
+    `[...document.querySelectorAll('dialog[open]')].at(-1)?.innerText.includes('Where to write it')`,
+  );
+  await page.shot("14-generate-key");
+  const cancelGenerate = await page.mark(
+    "the generate dialog's Cancel",
+    `[...[...document.querySelectorAll('dialog[open]')].at(-1).querySelectorAll('button')].find((b) => b.textContent.trim() === 'Cancel')`,
+  );
+  await driver.evaluate(`document.querySelector(${JSON.stringify(cancelGenerate)}).click()`);
+  await page.waitFor("the generate dialog closed", `![...document.querySelectorAll('dialog[open]')].some((d) => d.textContent.includes('Where to write it'))`);
+  await page.clickButton("Close settings", { label: true });
+  await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
+
   step = "a personal connection moved into the team folder is one new file there";
   const menuOn = async (name) => {
     const row = await page.mark(

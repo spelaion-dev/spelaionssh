@@ -176,6 +176,17 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
   keys (a test serializes it and finds no private key material); `lock_key` locks one key;
   `load_key_into_agent` loads one of the listed keys, after the page asked, naming the agent.
   `src/keysPage.ts` is its logic that needs no window (`scripts/keys.test.mjs`).
+  Making and changing keys (SSH-164, AUTH-9), in `components/KeyActions.tsx`:
+  `generate_key_file` (an Ed25519 key where the person says, `~/.ssh/id_ed25519` or the first
+  free `_n` by default from `suggested_key_path`; its folder made owner-only on Unix),
+  `key_public_line` ("Copy public key"), `change_key_passphrase` (not offered for a `.ppk`),
+  `save_key_as_openssh` (a `.ppk` only), each refusing to write over a file; a key made is added
+  to the page's list, and its path can be kept as one of the person's variables
+  (`set_variable`). Passphrases cross as `SecretText` and an empty one is none.
+  `install_key_on_server` adds the key's public line to a server's `authorized_keys`
+  (`Core::install_public_key`): the page asks first, naming the server and the account, and a
+  second time for a guarded environment type (`installQuestions`); it is a command of the
+  window only, never an agent's.
 - `src-tauri/src/onboarding.rs` (SSH-85): `missing_values`, `give_values` (secrets as
   `SecretText`), and the settings' `user_values`, `set_variable`, `forget_variable`,
   `set_named_secret`, `forget_named_secret`; the core decides what is asked and what is saved.

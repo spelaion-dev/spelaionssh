@@ -91,6 +91,7 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   The core reads them (`spelaionssh_core::secrets`, `Programs` for `op` and `cmd:`).
 
 - `added_keys.rs` (SSH-163): `ssh/keys.toml`, the key files the person added to the keys page
+  (`expand_home` reads a path's leading `~/` as the home folder, as the page's paths do)
   (`added_keys`, `add_key_file`, `remove_key_file`); refused, and not written over, when it
   does not load. `key_passphrase_entry` names a key passphrase's keychain entry,
   `key:<canonical path>`, as SpelaionDB's ADR-090 does.

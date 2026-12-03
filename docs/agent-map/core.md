@@ -220,6 +220,8 @@ it only once the passphrase unlocked the key (`secrets::remember`, written and r
 deletes it when it no longer does, remembering for each key where its passphrase came from.
 `Prompts::passphrase_in_keychain` and `forget_passphrase_in_keychain` are the keys page's.
 
+The key files themselves (SSH-136, SSH-164) are the transport's, re-exported for the app:
+`generate_key`, `change_passphrase`, `save_as_openssh`, `public_line`, `KeyFileError`.
 `Core::install_public_key` (SSH-136): "Install on a server", through a channel of the server's
 connection. The command is the fixed `INSTALL_PUBLIC_KEY` and the key line goes on its standard
 input (ADR-022); it makes `~/.ssh` and `authorized_keys` owner-only when missing, ends a last
