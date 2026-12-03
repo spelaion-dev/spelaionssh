@@ -314,8 +314,8 @@ fn every_refusal_says_why_and_names_the_profile() {
     for (name, text, expected) in [
         (
             "hop-password",
-            "schema_version = 1\n[[hops]]\nhost = \"h\"\nuser = \"u\"\nauth = [\"password\"]\npassword = { secret = \"keychain\" }\n",
-            "password references cannot be used yet",
+            "schema_version = 1\n[[hops]]\nhost = \"h\"\nuser = \"u\"\nauth = [\"password\"]\npassword = { secret = \"keychain:repo:/another/repo/db/password\" }\n",
+            "those are other entries' names",
         ),
         (
             "late-command",

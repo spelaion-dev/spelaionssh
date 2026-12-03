@@ -93,9 +93,14 @@ pub enum SecretError {
     },
     #[error("{whose}: the environment variable {variable} holds no password")]
     Env { whose: String, variable: String },
-    /// A reference the core does not read yet (SSH-83). The configuration does not give one.
-    #[error("{whose}: reading a password from {place} is not available yet in this version")]
-    NotReadYet { whose: String, place: &'static str },
+    /// A program that gives the password (`op://`, `cmd:`) failed. `message` says how (its exit
+    /// and its error output), never what it printed as the password, nor the command itself.
+    #[error("{whose}: the password's {place} failed: {message}")]
+    Program {
+        whose: String,
+        place: &'static str,
+        message: String,
+    },
 }
 
 /// A connection's secrets, read: the values to build the route with, and for each hop of the
@@ -115,7 +120,12 @@ pub fn read_secrets(
     connection: &ResolvedConnection,
     keychain: &dyn Keychain,
 ) -> Result<ReadSecrets, SecretError> {
-    read_secrets_with(connection, keychain, &|name| std::env::var(name).ok())
+    read_secrets_with(
+        connection,
+        keychain,
+        &|name| std::env::var(name).ok(),
+        &SystemPrograms,
+    )
 }
 
 /// [`read_secrets`], with `env:` read from `environment`.
@@ -123,24 +133,29 @@ pub fn read_secrets_with(
     connection: &ResolvedConnection,
     keychain: &dyn Keychain,
     environment: &dyn Fn(&str) -> Option<String>,
+    programs: &dyn Programs,
 ) -> Result<ReadSecrets, SecretError> {
+    let sources = Sources {
+        keychain,
+        environment,
+        programs,
+    };
     let mut read = ReadSecrets::default();
     if let Some(proxy) = &connection.route.proxy {
         // A proxy's password asked for is not remembered: the transport offers no way.
         let whose = || format!("proxy {}", proxy.host);
-        read.secrets.proxy = read_one(proxy.password.as_ref(), keychain, environment, whose)?.0;
+        read.secrets.proxy = read_one(proxy.password.as_ref(), &sources, whose)?.0;
     }
     for (index, hop) in connection.route.hops.iter().enumerate() {
         let whose = || format!("hop {} ({})", index + 1, hop.host);
-        let (secret, remember_in) = read_one(hop.password.as_ref(), keychain, environment, whose)?;
+        let (secret, remember_in) = read_one(hop.password.as_ref(), &sources, whose)?;
         read.secrets.hops.push(secret);
         read.remember_in.push(remember_in);
     }
     match &connection.endpoint {
         ResolvedEndpoint::Ssh { server } => {
             let whose = || format!("hop {} ({})", connection.route.hops.len() + 1, server.host);
-            let (secret, remember_in) =
-                read_one(server.password.as_ref(), keychain, environment, whose)?;
+            let (secret, remember_in) = read_one(server.password.as_ref(), &sources, whose)?;
             read.secrets.server = secret;
             read.remember_in.push(remember_in);
         }
@@ -149,20 +164,36 @@ pub fn read_secrets_with(
     Ok(read)
 }
 
+/// Where secrets are read from.
+struct Sources<'a> {
+    keychain: &'a dyn Keychain,
+    environment: &'a dyn Fn(&str) -> Option<String>,
+    programs: &'a dyn Programs,
+}
+
 /// One reference: its value, or the entry to remember an asked one in.
 fn read_one(
     reference: Option<&SecretRef>,
-    keychain: &dyn Keychain,
-    environment: &dyn Fn(&str) -> Option<String>,
+    sources: &Sources<'_>,
     whose: impl Fn() -> String,
 ) -> Result<(Option<Secret>, Option<String>), SecretError> {
+    let keychain = sources.keychain;
     let keychain_error = |source| SecretError::Keychain {
         whose: whose(),
         source,
     };
-    let not_yet = |place| SecretError::NotReadYet {
-        whose: whose(),
-        place,
+    let program = |place, result: Result<String, String>| match result {
+        Ok(value) if !value.is_empty() => Ok((Some(Secret::new(value)), None)),
+        Ok(_) => Err(SecretError::Program {
+            whose: whose(),
+            place,
+            message: "it printed no password".into(),
+        }),
+        Err(message) => Err(SecretError::Program {
+            whose: whose(),
+            place,
+            message,
+        }),
     };
     match reference {
         // Asked every time through the session's `Interaction`, never stored.
@@ -176,15 +207,21 @@ fn read_one(
                 None => Ok((None, Some(entry.clone()))),
             }
         }
-        Some(SecretRef::Env { variable }) => match environment(variable) {
+        Some(SecretRef::Env { variable }) => match (sources.environment)(variable) {
             Some(value) => Ok((Some(Secret::new(value)), None)),
             None => Err(SecretError::Env {
                 whose: whose(),
                 variable: variable.clone(),
             }),
         },
-        Some(SecretRef::OnePassword { .. }) => Err(not_yet("1Password")),
-        Some(SecretRef::Command { .. }) => Err(not_yet("a command")),
+        // `op read <reference>`: 1Password's command, with the person's own session.
+        Some(SecretRef::OnePassword { reference }) => program(
+            "1Password command",
+            sources.programs.run("op", &["read", reference]),
+        ),
+        Some(SecretRef::Command { command }) => {
+            program("command", sources.programs.run_shell(command))
+        }
     }
 }
 
@@ -278,6 +315,75 @@ impl Interaction for KeychainInteraction {
                 .push(error);
         }
     }
+}
+
+/// The programs a password may come from (`op://`, `cmd:`): the system's, or a test's. The
+/// configuration names one only from the personal layer or a trusted folder.
+pub trait Programs: Send + Sync {
+    /// Runs `program` with `args`. Its standard output without the line end, or why it failed:
+    /// its exit and error output, never its standard output, which would be the password.
+    fn run(&self, program: &str, args: &[&str]) -> Result<String, String>;
+    /// Runs `command` in the system's shell (`sh -c`, `cmd /C`), as [`Programs::run`] does.
+    fn run_shell(&self, command: &str) -> Result<String, String>;
+}
+
+/// The system's programs and shell. A program is run with no input, and waited for.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SystemPrograms;
+
+impl Programs for SystemPrograms {
+    fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
+        let mut command = std::process::Command::new(program);
+        command.args(args);
+        capture(program, command)
+    }
+
+    fn run_shell(&self, command: &str) -> Result<String, String> {
+        // On Windows the command is passed as it is: Rust escapes quotes as `\"`, which
+        // `cmd.exe` does not understand (SpelaionDB's `run_shell`).
+        #[cfg(windows)]
+        let process = {
+            use std::os::windows::process::CommandExt;
+            let mut process = std::process::Command::new("cmd");
+            process.arg("/C").raw_arg(command);
+            process
+        };
+        #[cfg(not(windows))]
+        let process = {
+            let mut process = std::process::Command::new("sh");
+            process.args(["-c", command]);
+            process
+        };
+        capture(if cfg!(windows) { "cmd" } else { "sh" }, process)
+    }
+}
+
+/// The longest part of a program's error output a message keeps.
+const ERROR_OUTPUT_KEPT: usize = 300;
+
+/// Runs `command`: its standard output, or its exit and error output (never its standard
+/// output, which would be the password). `program` names it, never the command line, which a
+/// password may have been written into by mistake.
+fn capture(program: &str, mut command: std::process::Command) -> Result<String, String> {
+    let output = command
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|error| format!("{program} could not be run: {error}"))?;
+    if !output.status.success() {
+        let error_output: String = String::from_utf8_lossy(&output.stderr)
+            .trim()
+            .chars()
+            .take(ERROR_OUTPUT_KEPT)
+            .collect();
+        return Err(if error_output.is_empty() {
+            format!("{program} exited with {}", output.status)
+        } else {
+            format!("{program} exited with {}: {error_output}", output.status)
+        });
+    }
+    let value = String::from_utf8(output.stdout)
+        .map_err(|_| format!("{program} printed something that is not text"))?;
+    Ok(value.trim_end_matches(['\r', '\n']).to_owned())
 }
 
 /// The system's keychain, in [`KEYCHAIN_SERVICE`].

@@ -14,7 +14,7 @@ use crate::vars::{self, Piece, UserVariables, load_user_variables};
 use crate::{
     AgentAccess, AuthMethod, ConnectionId, ConnectionKey, FolderRoot, Knock, KnockProtocol,
     NetworkOptions, PortKnock, ResolveError, ResolvedConnection, ResolvedEndpoint, ResolvedHop,
-    ResolvedRoute, SecretRef, SessionOptions, TerminalOptions, server_password_entry,
+    ResolvedRoute, SecretOwner, SecretRef, SessionOptions, TerminalOptions, secret_reference,
 };
 
 /// The personal folder and the open team folders, loaded. A file that does not load is a
@@ -430,7 +430,13 @@ impl Config {
                             *text = value;
                         }
                     }
-                    route = Some(profiles::route_of(&profile, &found.file, &found.base));
+                    route = Some(profiles::route_of(
+                        &profile,
+                        &found.file,
+                        &found.base,
+                        found.layer.as_ref(),
+                        &found.name,
+                    ));
                 }
                 Err(message) => route = Some(Err(vec![message])),
             }
@@ -508,6 +514,8 @@ impl Config {
                 profile,
                 file: found.file.clone(),
                 base: self.personal.clone(),
+                layer: found.layer.clone(),
+                name: found.name.clone(),
             }),
             Err(problem) => Err(format!(
                 "{problem}; that network profile is the server's route, which is not used until \
@@ -678,6 +686,9 @@ struct FoundRoute<'a> {
     file: PathBuf,
     /// The folder its relative paths hang from.
     base: PathBuf,
+    /// Its team folder; `None` for the personal one.
+    layer: Option<FolderRoot>,
+    name: String,
 }
 
 /// Replaces the variables of one text value after another, gathering the missing `${user.…}`
@@ -971,32 +982,17 @@ fn ssh_endpoint(
     }
 }
 
-/// Where a server's own password is (ADR-017). `keychain` is the server's own entry of the
-/// system's keychain; the other references (`keychain:<name>`, `prompt`, `env:`, `op://`,
-/// `cmd:`) arrive with SSH-83, and are refused until then. The message never repeats what is
-/// written: a password typed there by mistake would be shown.
+/// Where a server's own password is (ADR-017, `references.rs`). The message never repeats what
+/// is written: a password typed there by mistake would be shown.
 fn password_reference(
     key: &ConnectionKey,
     reference: &PasswordRef,
     problems: &mut Problems<'_>,
 ) -> Option<SecretRef> {
-    if reference.secret.trim() != "keychain" {
-        problems.push(
-            Field::Password,
-            "this kind of password reference cannot be used yet: only \
-             `password = { secret = \"keychain\" }` can",
-        );
-        return None;
-    }
-    match server_password_entry(key) {
-        Some(entry) => Some(SecretRef::Keychain { entry }),
-        None => {
-            // A team folder's entries carry its path (SSH-83); its servers are not resolved
-            // before it is trusted anyway.
-            problems.push(
-                Field::Password,
-                "a team folder's keychain entries cannot be used yet",
-            );
+    match secret_reference(&reference.secret, &SecretOwner::Server(key.clone())) {
+        Ok(reference) => Some(reference),
+        Err(message) => {
+            problems.push(Field::Password, format!("`password`: {message}"));
             None
         }
     }

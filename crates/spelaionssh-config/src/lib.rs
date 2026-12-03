@@ -44,6 +44,7 @@ mod model;
 mod naming;
 mod problem;
 mod profiles;
+mod references;
 mod save;
 mod schema;
 mod settings;
@@ -68,6 +69,7 @@ pub use profiles::{
     ProfileError, ProfileFile, ProfileHop, ProfileKubernetes, ProfileProxy, ProfileProxyKind,
     ProfileSsm, TUNNELS_DIR, parse_profile, save_personal_profile,
 };
+pub use references::{SecretOwner, secret_reference};
 pub use save::{DeleteError, SaveError, delete_personal_server, save_personal_server};
 pub use schema::{folder_schema, server_schema};
 pub use settings::{
@@ -253,14 +255,11 @@ impl AgentAccess {
 pub const KEYCHAIN_SERVICE: &str = "Spelaion";
 
 /// The name of a server's own entry in the keychain ([`KEYCHAIN_SERVICE`]), for
-/// `password = { secret = "keychain" }`: `ssh~/<id>/password` for a personal server, apart from
-/// any SpelaionDB connection's. A team folder's (`ssh-repo:<folder>/<id>/password`) is SSH-83's:
-/// `None` until then.
-pub fn server_password_entry(key: &ConnectionKey) -> Option<String> {
-    match &key.folder {
-        None => Some(format!("ssh~/{}/password", key.id)),
-        Some(_) => None,
-    }
+/// `password = { secret = "keychain" }`: `ssh~/<id>/password` for a personal server and
+/// `ssh-repo:<folder>/<id>/password` for a team folder's, apart from any SpelaionDB
+/// connection's.
+pub fn server_password_entry(key: &ConnectionKey) -> String {
+    SecretOwner::Server(key.clone()).own_entry()
 }
 
 /// Where a secret's value is, never the value (ADR-008).

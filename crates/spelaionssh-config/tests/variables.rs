@@ -310,12 +310,11 @@ fn a_value_is_replaced_once_and_never_read_again_as_a_variable() {
 fn a_variable_never_chooses_what_a_secret_reference_names() {
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), USER_FILE, USER);
-    // Not replaced, so not even missing: the reference is refused as it is written (password
-    // references arrive with SSH-34 and SSH-83, which read them as written).
-    for (id, reference) in [
-        ("missing", "cmd:${user.not_given}"),
-        ("given", "cmd:${user.app}"),
-        ("env", "${env:REGION}"),
+    // A reference is read as written: its variables are not replaced, so not even missing, and
+    // a command is never chosen by a value of `user.toml` or the environment.
+    for (id, reference, command) in [
+        ("missing", "cmd:${user.not_given}", "${user.not_given}"),
+        ("given", "cmd:${user.app}", "${user.app}"),
     ] {
         write(
             dir.path(),
@@ -325,17 +324,33 @@ fn a_variable_never_chooses_what_a_secret_reference_names() {
             ),
         );
         let config = Config::load(dir.path(), &[]);
-        let message = invalid_message(
-            config
-                .resolve_with(&personal(id), &no_environment)
-                .unwrap_err(),
+        let resolved = config
+            .resolve_with(&personal(id), &no_environment)
+            .unwrap_or_else(|error| panic!("{id}: {error}"));
+        let ResolvedEndpoint::Ssh { server } = resolved.endpoint else {
+            panic!("not SSH");
+        };
+        assert_eq!(
+            server.password,
+            Some(spelaionssh_config::SecretRef::Command {
+                command: command.into()
+            }),
+            "{id}"
         );
-        assert!(
-            message.contains("this kind of password reference cannot be used yet"),
-            "{id}: {message}"
-        );
-        assert!(!message.contains("cmd:app"), "{id}: {message}");
     }
+    // And a variable is not a reference at all.
+    write(
+        dir.path(),
+        "servers/env.toml",
+        "schema_version = 1\nhost = \"h\"\nuser = \"u\"\npassword = { secret = \"${env:REGION}\" }\n",
+    );
+    let config = Config::load(dir.path(), &[]);
+    let message = invalid_message(
+        config
+            .resolve_with(&personal("env"), &no_environment)
+            .unwrap_err(),
+    );
+    assert!(message.contains("not a secret reference"), "{message}");
 }
 
 #[test]

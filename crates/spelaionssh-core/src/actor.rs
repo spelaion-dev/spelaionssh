@@ -27,7 +27,7 @@ use crate::output::RecentOutput;
 use crate::route::{self, Plan};
 use crate::routes::{Asker, Opened, Routes, Unavailable};
 use crate::screen::ScreenCopy;
-use crate::secrets::{Keychain, KeychainInteraction, read_secrets};
+use crate::secrets::{Keychain, KeychainInteraction, Programs, read_secrets_with};
 use crate::session::{
     ConnectStage, DisconnectReason, Failure, FailureKind, SessionId, SessionState, StoredKey,
     TerminalSize, ViewId,
@@ -76,6 +76,7 @@ pub(crate) struct Start {
     pub(crate) connection: ResolvedConnection,
     pub(crate) routes: Routes,
     pub(crate) keychain: Arc<dyn Keychain>,
+    pub(crate) programs: Arc<dyn Programs>,
     pub(crate) interaction: Arc<dyn Interaction>,
     pub(crate) size: TerminalSize,
     pub(crate) recent_output_bytes: usize,
@@ -112,6 +113,7 @@ pub(crate) async fn run(start: Start) {
         connection,
         routes,
         keychain,
+        programs,
         interaction,
         size,
         recent_output_bytes,
@@ -129,7 +131,10 @@ pub(crate) async fn run(start: Start) {
         views: Views::default(),
         size,
     };
-    if let Some(stopped) = actor.live(&connection, keychain, interaction).await {
+    if let Some(stopped) = actor
+        .live(&connection, keychain, programs, interaction)
+        .await
+    {
         actor.set_state(stopped);
         actor.wait_for_the_person().await;
     }
@@ -160,9 +165,10 @@ impl Actor {
         &mut self,
         connection: &ResolvedConnection,
         keychain: Arc<dyn Keychain>,
+        programs: Arc<dyn Programs>,
         interaction: Arc<dyn Interaction>,
     ) -> Option<SessionState> {
-        let (plan, remember_in) = match self.plan(connection, keychain.as_ref()) {
+        let (plan, remember_in) = match self.plan(connection, &keychain, &programs).await {
             Ok(planned) => planned,
             Err(failure) => return Some(SessionState::Failed { failure }),
         };
@@ -323,19 +329,33 @@ impl Actor {
 
     /// The route for the transport, with its secrets read: a connection to an SSH server, or
     /// a stream to a Telnet device.
-    /// The route for the transport, with its secrets read (`secrets::read_secrets`), and for
-    /// each hop the keychain entry a password asked for it is remembered in.
-    fn plan(
+    /// The route for the transport, with its secrets read (`secrets::read_secrets_with`), and
+    /// for each hop the keychain entry a password asked for it is remembered in. They are read
+    /// on a thread of their own: a keychain, `op` or a password command may take a while.
+    async fn plan(
         &self,
         connection: &ResolvedConnection,
-        keychain: &dyn Keychain,
+        keychain: &Arc<dyn Keychain>,
+        programs: &Arc<dyn Programs>,
     ) -> Result<(Plan, Vec<Option<String>>), Failure> {
         let stage = self.stage();
-        let read = read_secrets(connection, keychain).map_err(|error| Failure {
+        let failure = |message: String| Failure {
             stage,
             kind: FailureKind::Other,
-            message: error.to_string(),
-        })?;
+            message,
+        };
+        let (owned, keychain, programs) = (connection.clone(), keychain.clone(), programs.clone());
+        let read = tokio::task::spawn_blocking(move || {
+            read_secrets_with(
+                &owned,
+                keychain.as_ref(),
+                &|name| std::env::var(name).ok(),
+                programs.as_ref(),
+            )
+        })
+        .await
+        .map_err(|_| failure("reading the route's passwords stopped".into()))?
+        .map_err(|error| failure(error.to_string()))?;
         Ok((route::plan(connection, read.secrets), read.remember_in))
     }
 

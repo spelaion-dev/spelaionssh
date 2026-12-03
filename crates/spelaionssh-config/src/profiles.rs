@@ -18,7 +18,10 @@ use toml_edit::DocumentMut;
 use crate::atomic;
 use crate::model::{PasswordRef, check_version};
 use crate::problem::{FileProblem, ProblemKind};
-use crate::{AuthMethod, NetworkOptions, ProxyKind, ResolvedHop, ResolvedProxy, ResolvedRoute};
+use crate::{
+    AuthMethod, FolderRoot, NetworkOptions, ProxyKind, ResolvedHop, ResolvedProxy, ResolvedRoute,
+    SecretOwner, secret_reference,
+};
 
 /// The directory of a layer that holds its network profiles, shared with SpelaionDB.
 pub const TUNNELS_DIR: &str = "tunnels";
@@ -358,6 +361,8 @@ pub(crate) fn route_of(
     profile: &ProfileFile,
     file: &Path,
     base: &Path,
+    layer: Option<&FolderRoot>,
+    name: &str,
 ) -> Result<(ResolvedRoute, NetworkOptions), Vec<String>> {
     let mut problems = Vec::new();
     let mut problem = |message: String| problems.push(format!("{}: {message}", file.display()));
@@ -376,10 +381,15 @@ pub(crate) fn route_of(
         );
     }
     let proxy = profile.proxy.as_ref().map(|proxy| {
-        if proxy.password.is_some() {
-            // Its entry has SpelaionDB's name, taken from its code by SSH-83.
-            problem("a network profile's password references cannot be used yet".into());
-        }
+        let password = proxy.password.as_ref().and_then(|reference| {
+            let owner = SecretOwner::ProfileProxy {
+                layer: layer.cloned(),
+                profile: name.to_owned(),
+            };
+            secret_reference(&reference.secret, &owner)
+                .map_err(|message| problem(format!("the proxy's `password`: {message}")))
+                .ok()
+        });
         ResolvedProxy {
             kind: match proxy.kind {
                 ProfileProxyKind::Socks5 => ProxyKind::Socks5,
@@ -388,7 +398,7 @@ pub(crate) fn route_of(
             host: proxy.host.trim().to_owned(),
             port: proxy.port,
             user: proxy.user.clone(),
-            password: None,
+            password,
         }
     });
     let mut hops = Vec::with_capacity(profile.hops.len());
@@ -408,11 +418,16 @@ pub(crate) fn route_of(
                 "hop {number}'s `auth` lists no way to authenticate"
             ));
         }
-        if hop.password.is_some() {
-            problem(format!(
-                "hop {number}: a network profile's password references cannot be used yet"
-            ));
-        }
+        let password = hop.password.as_ref().and_then(|reference| {
+            let owner = SecretOwner::ProfileHop {
+                layer: layer.cloned(),
+                profile: name.to_owned(),
+                hop: index,
+            };
+            secret_reference(&reference.secret, &owner)
+                .map_err(|message| problem(format!("hop {number}'s `password`: {message}")))
+                .ok()
+        });
         if hop.command.is_some() && index > 0 {
             problem(format!(
                 "hop {number}: only the first hop can be reached by a command"
@@ -428,7 +443,7 @@ pub(crate) fn route_of(
             user: hop.user.trim().to_owned(),
             auth: hop.auth.clone(),
             identity_file,
-            password: None,
+            password,
             command: hop.command.clone(),
         });
     }
