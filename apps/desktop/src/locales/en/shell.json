@@ -1189,5 +1189,44 @@
       "failed": "Failed: {{message}}",
       "cancelled": "Cancelled"
     }
+  },
+  "containers": {
+    "menu": "Containers",
+    "heading": "Containers",
+    "title": "Containers of {{name}}",
+    "list": "Containers",
+    "loading": "Asking the server for its containers…",
+    "noEngine": "This server has neither docker nor podman for this account.",
+    "notAllowed": "{{engine}} refused this account: {{message}}",
+    "none": "This server has no containers.",
+    "noMatch": "No container matches.",
+    "filter": "Filter containers",
+    "refresh": "Ask again",
+    "close": "Close the containers",
+    "shell": "Shell",
+    "logs": "Logs",
+    "start": "Start",
+    "stop": "Stop",
+    "restart": "Restart",
+    "openIn": "Open in",
+    "inPane": "a pane beside",
+    "inTab": "a tab",
+    "state": {
+      "created": "Created",
+      "running": "Running",
+      "paused": "Paused",
+      "restarting": "Restarting",
+      "removing": "Removing",
+      "exited": "Exited",
+      "dead": "Dead",
+      "other": "{{state}}"
+    },
+    "ask": {
+      "start": "Start {{name}}?",
+      "stop": "Stop {{name}}?",
+      "restart": "Restart {{name}}?",
+      "body": "The container {{name}} on {{host}} changes for everyone who uses it.",
+      "guarded": "{{name}} runs on a {{type}} server. Do it anyway?"
+    }
   }
 }

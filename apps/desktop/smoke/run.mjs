@@ -46,6 +46,7 @@
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { connect } from "node:net";
 import { join, resolve } from "node:path";
 import { cdp, webdriver } from "./drivers.mjs";
 import { Page } from "./page.mjs";
@@ -488,6 +489,60 @@ async function restoreAfterRestart(current) {
   return again;
 }
 
+/** Whether something listens at `host`:`port`, within a second. */
+function listening(host, port) {
+  return new Promise((done) => {
+    const socket = connect({ host, port: Number(port) });
+    const end = (answer) => {
+      socket.destroy();
+      done(answer);
+    };
+    socket.setTimeout(1000, () => end(false));
+    socket.once("connect", () => end(true));
+    socket.once("error", () => end(false));
+  });
+}
+
+/** SSH-95: a host's containers in the panel beside its session, and a container's shell opened
+ *  from it with the keyboard, in a pane beside the host's. Against testing/docker's dockerhost
+ *  (SMOKE_DOCKER, 127.0.0.1:24250 by default); where none answers (the Windows runner) it says
+ *  it was skipped. */
+async function containersPanel(page) {
+  const [host, port] = (process.env.SMOKE_DOCKER ?? "127.0.0.1:24250").split(":");
+  if (!(await listening(host, port))) {
+    log(`SKIPPED: no host of containers answers at ${host}:${port} (SMOKE_DOCKER)`);
+    return;
+  }
+  const key = join(root, "testing", "docker", "keys", "id_ed25519");
+  writeFileSync(
+    join(dirs.personal, "servers", "docker.toml"),
+    `schema_version = 1\nname = "Smoke docker"\nhost = "${host}"\nport = ${port}\nuser = "spelaion"\nauth = ["key"]\nidentity_file = '${key}'\n`,
+  );
+  await page.waitFor("the Docker host in the tree", `[...document.querySelectorAll('[role=treeitem]')].some((e) => e.textContent.startsWith('Smoke docker'))`);
+  await page.open("Smoke docker");
+  await page.waitForDialog("Trust this server's key?");
+  await page.clickButton("Trust and connect");
+  await page.waitForStatus("Connected");
+  // Ctrl+Shift+K: the host's containers beside the pane.
+  await driver.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'K', ctrlKey: true, shiftKey: true, bubbles: true }))`);
+  await page.waitFor("the containers, with their state as text", `[...document.querySelectorAll('.containers-row')].some((r) => r.textContent.startsWith('app') && r.textContent.includes('Running'))`);
+  await page.shot("17-containers-panel");
+  // The list has the focus: "app" is the first, Enter opens its shell beside.
+  const list = await page.mark("the containers' list", `document.querySelector('.containers-list')`);
+  await driver.pressEnter(list);
+  await page.waitFor("the container's shell in a second pane", `document.querySelectorAll('.tab-panel:not([hidden]) .pane').length === 2 && document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host').length === 2`);
+  // What is typed before the container's shell prints its prompt is lost: wait for it.
+  await page.waitFor("the container's prompt", `[...document.querySelectorAll('.tab-panel:not([hidden]) .pane[data-focused] .xterm-rows > div')].some((r) => /[#$] *$/.test(r.textContent.trimEnd()))`);
+  const input = await page.mark("the container pane's input", `document.querySelector('.tab-panel:not([hidden]) .pane[data-focused] .xterm-helper-textarea')`);
+  await driver.typeInto(input, "echo in-container-$((6*7))");
+  await driver.pressEnter(input);
+  await page.waitFor("the container's answer", `[...document.querySelectorAll('.tab-panel:not([hidden]) .pane[data-focused] .xterm-rows > div')].some((r) => r.textContent.trim() === 'in-container-42')`);
+  await page.shot("18-container-shell");
+  log("a container's shell opened from the panel, in a pane beside its host's");
+  // The tab shows its focused pane, the container's: closing it closes both panes, asking first.
+  await page.closeTab("app", { asks: true });
+}
+
 async function scenario(page) {
   step = "start";
   await page.waitFor("the connections", `document.querySelectorAll('[role=treeitem]').length === 2`);
@@ -862,6 +917,9 @@ async function scenario(page) {
   await page.shot("17-agents");
   await page.clickButton("Close settings", { label: true });
   await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
+
+  step = "a container's shell from the panel, in a pane beside its host's";
+  await containersPanel(page);
 
   step = "the app is still running";
   if (!driver.alive()) throw new Error("the app ended on its own");

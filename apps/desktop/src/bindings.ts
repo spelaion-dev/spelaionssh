@@ -328,6 +328,12 @@ export const commands = {
 	previewImport: (path: string, passphrase: SecretText) => typedError<PreviewItemView_Serialize[], CommandError>(__TAURI_INVOKE("preview_import", { path, passphrase })),
 	/**  Imports the file at `path`; the items in `replace` replace the ones of the same name here. */
 	importConnections: (path: string, passphrase: SecretText, replace: ItemRef[]) => typedError<ImportedItemView[], CommandError>(__TAURI_INVOKE("import_connections", { path, passphrase, replace })),
+	/**  The containers of `key`'s host (CONT-1), asked on its connection. */
+	hostContainers: (key: ConnectionKeyItem_Deserialize) => typedError<HostContainersItem, CommandError>(__TAURI_INVOKE("host_containers", { key })),
+	/**  Starts, stops or restarts a container (CONT-4); the page has asked the person first. */
+	containerAction: (key: ConnectionKeyItem_Deserialize, engine: ContainerEngineItem, name: string, action: ContainerActionItem) => typedError<null, CommandError>(__TAURI_INVOKE("container_action", { key, engine, name, action })),
+	/**  Opens a container's shell or its followed logs as a session (CONT-2, CONT-3). */
+	openContainerSession: (key: ConnectionKeyItem_Deserialize, engine: ContainerEngineItem, name: string, session: ContainerSessionItem, size: TerminalSizeItem) => typedError<SessionIdItem, CommandError>(__TAURI_INVOKE("open_container_session", { key, engine, name, session, size })),
 	getSettings: () => typedError<SettingsState_Serialize, CommandError>(__TAURI_INVOKE("get_settings")),
 	settingsLimits: () => typedError<SettingsLimits, CommandError>(__TAURI_INVOKE("settings_limits")),
 	/**
@@ -925,6 +931,27 @@ export type ConnectionTree_Serialize = {
 /**  A file of the connections changed on disk: every window reads the tree again. */
 export type ConnectionsChanged = null;
 
+export type ContainerActionItem = "start" | "stop" | "restart";
+
+export type ContainerEngineItem = "docker" | "podman";
+
+export type ContainerItem = {
+	id: string,
+	name: string,
+	image: string,
+	state: ContainerStateItem,
+	/**  The engine's own words (`Up 3 minutes`). */
+	status: string,
+	labels: { [key in string]: string },
+};
+
+export type ContainerSessionItem = "shell" | "logs";
+
+/**  What a container is doing, as its engine says it. */
+export type ContainerStateItem = { state: "created" } | { state: "running" } | { state: "paused" } | { state: "restarting" } | { state: "removing" } | { state: "exited" } | { state: "dead" } | 
+/**  A state this version does not know, as the engine wrote it. */
+{ state: "other"; text: string };
+
 export type CursorShapeItem = "block" | "underline" | "bar";
 
 /**  Side by side (`row`) or one above the other (`column`). */
@@ -1232,6 +1259,13 @@ export type HopFields_Serialize = {
 	/**  An external command as the way to this hop (`%h`, `%p`): the first hop only. */
 	command: string | null,
 };
+
+/**  A host's containers, or why there are none to show. */
+export type HostContainersItem = { kind: "listed"; engine: ContainerEngineItem; containers: ContainerItem[] } | 
+/**  Neither `docker` nor `podman` for this account. */
+{ kind: "noEngine" } | 
+/**  The engine refused this account, in its own words. */
+{ kind: "notAllowed"; engine: ContainerEngineItem; message: string };
 
 /**  One line of a `known_hosts`. */
 export type HostLineItem = HostLineItem_Serialize | HostLineItem_Deserialize;

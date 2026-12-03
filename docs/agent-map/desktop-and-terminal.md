@@ -123,6 +123,14 @@ the system's Downloads folder under its remote name: Rust picks the local path
 (`transfers::local_name` refuses a name that would be a path or a device here), and asks first,
 once, when something is there already (replace, continue, skip). The queue's commands are
 async: the core starts its transfers as tasks of the runtime.
+A host's containers (SSH-95, CONT-1 to CONT-4): `components/ContainersPanel.tsx` beside a
+pane's session (`.pane-content`, the tab's menu or Ctrl+Shift+K), over `src-tauri/src/
+containers.rs`, whose commands only carry the person's choice to the core, which checks every
+name and builds every command (ADR-022). A container's session is a `Tab` whose `container`
+says which one, so a split or a duplicate opens the same container again on the host's
+connection; a change asks first, twice on a guarded environment (`src/containers.ts`,
+`scripts/containers.test.mjs`). What is typed before a container's shell prints its prompt is
+lost, so the smoke step waits for the prompt before typing.
 Copy and paste (SSH-24): each system's keys, the terminal's menu, the mouse's buttons and
 select-to-copy as the settings say, and a paste of several lines that waits for the person,
 saying so on a guarded environment. A session on legacy algorithms names them in an amber
