@@ -29,7 +29,9 @@ type ReviewState =
 /** "Review changes" (TEAM-6, ADR-014): every item of a trusted team folder that is not as it
  *  was when trusted, field by field, before and after as written, each accepted on its own or
  *  all together. What is accepted is sent back exactly as shown: if the files changed again
- *  meanwhile, the configuration accepts nothing and the review is read again. */
+ *  meanwhile, the configuration accepts nothing and the review is read again. A change that
+ *  turns on a field weakening the connection (`legacy_algorithms`, ADR-019) carries a mark,
+ *  as the configuration says, never from a list here. */
 export function ReviewChanges({
   root,
   name,
@@ -105,7 +107,14 @@ export function ReviewChanges({
               <tbody>
                 {item.changes.map((change) => (
                   <tr key={change.field}>
-                    <td>{fieldName(item, change) || t("review.wholeFile")}</td>
+                    <td>
+                      {fieldName(item, change) || t("review.wholeFile")}
+                      {change.weakensConnection && (
+                        <span className="badge tone-amber review-mark" title={t("review.weakensDetail")}>
+                          {t("review.weakens")}
+                        </span>
+                      )}
+                    </td>
                     <td>{change.before ?? t("review.absent")}</td>
                     <td>{change.after ?? t("review.absent")}</td>
                   </tr>

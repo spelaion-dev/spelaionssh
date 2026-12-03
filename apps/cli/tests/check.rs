@@ -94,6 +94,24 @@ fn a_warning_fails_only_with_strict() {
 }
 
 #[test]
+fn legacy_algorithms_turned_on_warns_and_passes() {
+    let root = fixture("legacy");
+    let output = run(&["check", root.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout.contains(
+            ".spelaion/servers/router.toml:4:1: warning: `legacy_algorithms = true` weakens the connection"
+        ),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("0 errors, 2 warnings; the check passes"),
+        "{stdout}"
+    );
+}
+
+#[test]
 fn no_secret_is_printed() {
     for name in ["password-in-file", "password-in-cmd"] {
         let root = fixture(name);

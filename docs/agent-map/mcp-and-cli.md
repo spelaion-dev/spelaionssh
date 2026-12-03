@@ -20,6 +20,8 @@ tools with SSH-63, the threat model with SSH-65.
 - Each finding is `<file>:<line>:<column>: error|warning: <message>`, the file relative to the
   repository, at the line of the file the value came from (a folder file's default is named
   there, once).
+- Warnings: a broken `known_hosts` line, a guarded server with agent forwarding, and
+  `legacy_algorithms` turned on (SSH-158, ADR-019), each at the line of the file that says it.
 - A team server's `tunnel` must name a profile of its own folder: `check` cannot see a
   person's personal profiles, so one it does not find is an error (ADR-014's "a route that
   names something missing").

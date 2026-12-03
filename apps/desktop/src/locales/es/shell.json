@@ -528,7 +528,9 @@
     "absent": "(no está)",
     "new": "Nuevo",
     "gone": "Eliminado",
-    "changed": "Cambiado"
+    "changed": "Cambiado",
+    "weakens": "Debilita la conexión",
+    "weakensDetail": "Permite a este servidor usar los intercambios de claves y cifrados heredados, que ya no se consideran seguros. Acéptalo solo para un dispositivo que no ofrezca otra cosa."
   },
   "values": {
     "title": "Valores para {{name}}",

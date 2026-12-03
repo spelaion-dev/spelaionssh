@@ -54,6 +54,42 @@ pub enum Field {
 }
 
 impl Field {
+    /// The field a server's or folder file's key names, as [`Display`](fmt::Display) writes
+    /// it (`legacy_algorithms`, `terminal.type`, `session.env.LANG`); `None` for any other.
+    pub fn named(name: &str) -> Option<Field> {
+        if let Some(variable) = name.strip_prefix("session.env.") {
+            return Some(Field::SessionEnv(variable.to_owned()));
+        }
+        let field = match name {
+            "name" => Field::Name,
+            "description" => Field::Description,
+            "tags" => Field::Tags,
+            "protocol" => Field::Protocol,
+            "env" => Field::Env,
+            "host" => Field::Host,
+            "port" => Field::Port,
+            "user" => Field::User,
+            "auth" => Field::Auth,
+            "identity_file" => Field::IdentityFile,
+            "certificate" => Field::Certificate,
+            "password" => Field::Password,
+            "tunnel" => Field::Tunnel,
+            "keepalive_interval" => Field::KeepaliveInterval,
+            "keepalive_count" => Field::KeepaliveCount,
+            "connect_timeout" => Field::ConnectTimeout,
+            "knock" => Field::Knock,
+            "knock_pause_ms" => Field::KnockPauseMs,
+            "legacy_algorithms" => Field::LegacyAlgorithms,
+            "terminal.type" => Field::TerminalType,
+            "terminal.encoding" => Field::TerminalEncoding,
+            "session.command" => Field::SessionCommand,
+            "session.agent_forwarding" => Field::SessionAgentForwarding,
+            "session.x11" => Field::SessionX11,
+            _ => return None,
+        };
+        Some(field)
+    }
+
     /// Whether a folder's value reaches the servers below it. `host`, `name` and
     /// `description` are each server's own.
     pub fn inherited(&self) -> bool {

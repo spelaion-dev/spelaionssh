@@ -528,7 +528,9 @@
     "absent": "(not there)",
     "new": "New",
     "gone": "Removed",
-    "changed": "Changed"
+    "changed": "Changed",
+    "weakens": "Weakens the connection",
+    "weakensDetail": "It lets this server use the legacy key exchanges and ciphers, which are no longer considered safe. Accept it only for a device that offers nothing else."
   },
   "values": {
     "title": "Values for {{name}}",

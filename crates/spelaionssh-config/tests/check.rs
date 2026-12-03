@@ -291,6 +291,32 @@ fn a_guarded_server_that_forwards_the_agent_is_a_warning() {
     assert!(report.fails(true));
 }
 
+#[test]
+fn legacy_algorithms_turned_on_is_a_warning_at_the_line_that_turns_it_on() {
+    // The folder file reaches both switches and is named once, at its own line; `false` says
+    // nothing.
+    let report = check("legacy");
+    assert_found(
+        &report,
+        &[
+            (
+                Warning,
+                "servers/old/_folder.toml",
+                Some(3),
+                "`legacy_algorithms = true` weakens the connection",
+            ),
+            (
+                Warning,
+                "servers/router.toml",
+                Some(4),
+                "`legacy_algorithms = true` weakens the connection",
+            ),
+        ],
+    );
+    assert!(!report.fails(false));
+    assert!(report.fails(true));
+}
+
 /// A private key's first line, put together so that this file does not hold one.
 fn begin(kind: &str) -> String {
     format!("-----BEGIN {kind}PRIVATE KEY-----")

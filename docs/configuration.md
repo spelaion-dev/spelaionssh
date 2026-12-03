@@ -543,8 +543,8 @@ cannot turn agent access on), a server whose profile does not exist in the team 
 cannot be used (`[ssm]`, `[kubernetes]`), a malformed variable, an invalid secret reference, a
 password written in a file or inside a `cmd:`, a private key anywhere in the folder (or named
 by an `identity_file` inside the repository), and an `agents.toml` in it. It warns about a
-`known_hosts` line SSH would not read and a guarded server with agent forwarding; `--strict`
-makes warnings fail too. Run it in the repository's CI and before a commit:
+`known_hosts` line SSH would not read, a guarded server with agent forwarding, and
+`legacy_algorithms` turned on; `--strict` makes warnings fail too. Run it in the repository's CI and before a commit:
 
 ```bash
 spelaionssh check            # the repository in the current directory

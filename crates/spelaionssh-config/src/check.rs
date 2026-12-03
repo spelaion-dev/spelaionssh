@@ -7,8 +7,8 @@
 //! turn agent access on fails here), a server whose network profile is missing or cannot be
 //! used, a malformed variable, an invalid secret reference, a password written in a file or
 //! inside a `cmd:`, a private key anywhere in the folder or named inside the repository, and an
-//! `agents.toml` in it. Warnings, which `--strict` makes errors: a broken `known_hosts` line
-//! and a guarded server with agent forwarding.
+//! `agents.toml` in it. Warnings, which `--strict` makes errors: a broken `known_hosts` line,
+//! a guarded server with agent forwarding, and `legacy_algorithms` turned on.
 //!
 //! No message repeats a value that may be a secret: a password written by mistake is named,
 //! never shown.
@@ -380,7 +380,27 @@ impl Check {
         }
 
         self.guarded_forwarding(inherited, &stand_in, types);
+        self.weakened(inherited, &stand_in);
         self.identity_in_repository(inherited, &stand_in);
+    }
+
+    /// A warning for each field turned on that weakens the connection
+    /// ([`Field::weakens_connection`], ADR-019), at the line of the file that turns it on.
+    /// `legacy_algorithms` is the only one; a Telnet server's is already an error.
+    fn weakened(&mut self, inherited: &InheritedServer, server: &ServerFile) {
+        let field = Field::LegacyAlgorithms;
+        let on = server.protocol.unwrap_or_default() == crate::Protocol::Ssh
+            && server.legacy_algorithms == Some(true);
+        if on && field.weakens_connection() {
+            self.about(
+                Severity::Warning,
+                inherited,
+                Some(&field),
+                "`legacy_algorithms = true` weakens the connection: the server is also offered \
+                 the legacy key exchanges and ciphers (ADR-019). Keep it for a device that \
+                 offers nothing else",
+            );
+        }
     }
 
     /// The route of the profile `name`, as `check_server` takes it: `None` when it is not

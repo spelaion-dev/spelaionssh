@@ -454,6 +454,21 @@ pub struct FieldChange {
     pub after: Option<String>,
 }
 
+impl FieldChange {
+    /// Whether this change turns on a field of a server or folder file that weakens the
+    /// connection ([`Field::weakens_connection`], ADR-019): the review marks it as such.
+    pub fn weakens_connection(&self) -> bool {
+        let Some((item, name)) = self.field.split_once(": ") else {
+            return false;
+        };
+        let turned_on =
+            self.after.as_deref() == Some("true") && self.before.as_deref() != Some("true");
+        turned_on
+            && item.starts_with("servers/")
+            && Field::named(name).is_some_and(|field| field.weakens_connection())
+    }
+}
+
 /// Why a connection was not resolved. None of these is a failure of the program: each is
 /// something the person, or the agent's user, has to do first.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

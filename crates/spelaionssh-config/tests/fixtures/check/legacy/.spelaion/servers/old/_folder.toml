@@ -1,0 +1,3 @@
+schema_version = 1
+user = "admin"
+legacy_algorithms = true
