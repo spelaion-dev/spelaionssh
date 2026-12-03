@@ -9,7 +9,15 @@ repository's CI and `mcp`, the server agents talk to (ADR-011, ADR-014).
 dependency for it). Agent access and the audit are in the core (SSH-60,
 `spelaionssh_core::agents`): a tool calls `Core::agent_call` with its `Capability` and its
 request, and gets back its result or an `AgentError` whose text is what the agent reads;
-listing is `Core::agent_connections`. The server and its first tools come with SSH-61, its non-interactive policy with SSH-62, the file
+listing is `Core::agent_connections`. The server and its first tools are in (SSH-61):
+`spelaionssh mcp` serves `list_connections` and `run_command` over stdio with `rmcp` 3.12
+(`crates/spelaionssh-mcp`, `McpServer`), the core's `agent_run_command` running each command
+on its own channel, without a PTY or input, within `CommandLimits` (256 KiB of each output, 60
+s by default). The files are read again at every call, so a change to `ssh/agents.toml` or a
+pull counts with no restart. A refusal is `CallToolResult::error` with the core's words; a
+result is JSON headed by `DATA_NOTE`. Connections are not kept between calls yet (each call's
+channel holds its route's connection, which closes when it ends): keeping them for an idle
+time, as ADR-011 says, is still to do. The file tools come with SSH-63, its non-interactive policy with SSH-62, the file
 tools with SSH-63, the threat model with SSH-65.
 
 ## `spelaionssh check`

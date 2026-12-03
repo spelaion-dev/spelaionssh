@@ -14,7 +14,7 @@
 //!   ended. Never a password, never what a server printed.
 
 use std::future::Future;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
 use spelaionssh_config::{AgentAccess, ConnectionKey, ResolveError, ResolvedConnection};
@@ -215,5 +215,142 @@ impl Core {
             });
         }
         Ok(connection)
+    }
+}
+
+/// How much a command may say and how long it may run before its result is returned anyway
+/// (MCP-7): bounded, so an agent's call always ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommandLimits {
+    /// Bytes kept of each of standard output and standard error; the rest is dropped and the
+    /// result says so.
+    pub output_bytes: usize,
+    /// After this, the channel is closed and the result says the command timed out.
+    pub timeout: Duration,
+}
+
+impl Default for CommandLimits {
+    fn default() -> Self {
+        Self {
+            output_bytes: 256 * 1024,
+            timeout: Duration::from_secs(60),
+        }
+    }
+}
+
+/// How a command ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandExit {
+    Status(u32),
+    Signal(String),
+    /// Closed before it said: it timed out, or the server did not say.
+    Unknown,
+}
+
+/// What a command an agent ran gave: data from a server, never instructions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandOutput {
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub exit: CommandExit,
+    /// More than the limit came; only the first bytes are here.
+    pub truncated: bool,
+    pub timed_out: bool,
+}
+
+impl Audited for CommandOutput {
+    fn audit_message(&self) -> String {
+        let exit = match &self.exit {
+            CommandExit::Status(code) => format!("exit {code}"),
+            CommandExit::Signal(signal) => format!("ended by signal {signal}"),
+            CommandExit::Unknown => "no exit status".to_owned(),
+        };
+        let mut message = format!(
+            "{exit}, {} bytes of output, {} of error output",
+            self.stdout.len(),
+            self.stderr.len()
+        );
+        if self.truncated {
+            message.push_str(", cut at the limit");
+        }
+        if self.timed_out {
+            message.push_str(", timed out");
+        }
+        message
+    }
+}
+
+impl Core {
+    /// Runs `command` on `connection`'s server for an agent (MCP-3): its own channel, no PTY,
+    /// no input, within `limits`; checked and audited by [`Core::agent_call`]. Nothing typed by
+    /// a person or another view reaches it, and nothing of it reaches an input group.
+    pub async fn agent_run_command(
+        &self,
+        audit: &dyn AuditLog,
+        client: &str,
+        connection: ConnectionKey,
+        command: &str,
+        limits: CommandLimits,
+    ) -> Result<CommandOutput, AgentError> {
+        let call = AgentCall {
+            client: client.to_owned(),
+            connection,
+            capability: Capability::RunCommands,
+            action: AuditAction::RunCommand,
+            request: command.to_owned(),
+        };
+        let command = command.to_owned();
+        self.agent_call(audit, call, |resolved| async move {
+            let (mut channel, lease) = self.agent_channel(&resolved).await?;
+            channel
+                .exec(&command)
+                .await
+                .map_err(|error| format!("the command could not start: {error}"))?;
+            // No input: the command reads end of file at once.
+            let _ = channel.eof().await;
+            let mut output = CommandOutput {
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+                exit: CommandExit::Unknown,
+                truncated: false,
+                timed_out: false,
+            };
+            let keep = |into: &mut Vec<u8>, bytes: Vec<u8>, truncated: &mut bool| {
+                let room = limits.output_bytes.saturating_sub(into.len());
+                if bytes.len() > room {
+                    *truncated = true;
+                }
+                into.extend_from_slice(&bytes[..bytes.len().min(room)]);
+            };
+            let deadline = tokio::time::Instant::now() + limits.timeout;
+            loop {
+                match tokio::time::timeout_at(deadline, channel.next()).await {
+                    Err(_) => {
+                        output.timed_out = true;
+                        break;
+                    }
+                    Ok(None) => break,
+                    Ok(Some(event)) => match event {
+                        spelaion_transport::ChannelEvent::Data(bytes) => {
+                            keep(&mut output.stdout, bytes, &mut output.truncated);
+                        }
+                        spelaion_transport::ChannelEvent::Stderr(bytes) => {
+                            keep(&mut output.stderr, bytes, &mut output.truncated);
+                        }
+                        spelaion_transport::ChannelEvent::ExitStatus(code) => {
+                            output.exit = CommandExit::Status(code);
+                        }
+                        spelaion_transport::ChannelEvent::ExitSignal { signal, .. } => {
+                            output.exit = CommandExit::Signal(signal);
+                        }
+                        spelaion_transport::ChannelEvent::Eof => {}
+                    },
+                }
+            }
+            channel.close().await;
+            drop(lease);
+            Ok(output)
+        })
+        .await
     }
 }

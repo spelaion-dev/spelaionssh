@@ -16,6 +16,9 @@ workspace = true
 
 [dependencies]
 spelaionssh-config.workspace = true
+# `spelaionssh mcp` (SSH-61): the MCP server, on a runtime of its own.
+spelaionssh-mcp.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 
 [dev-dependencies]
 tempfile = "3"
