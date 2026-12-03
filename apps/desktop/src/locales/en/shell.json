@@ -259,7 +259,9 @@
     "checkOnStartHelp": "Asks the project's GitHub releases. An update is installed only when you choose to.",
     "prereleases": "Offer pre-releases",
     "prereleasesHelp": "Versions still being tried, such as 0.3.0-rc.1. Off: releases only.",
-    "shortcuts": "Shortcuts"
+    "shortcuts": "Shortcuts",
+    "reopenSessions": "Connect the tabs restored at start",
+    "reopenSessionsHelp": "Windows, tabs and panes always come back. With this on, their sessions connect too, but only if the app was closed normally: after a crash every tab waits for you."
   },
   "tree": {
     "filter": "Filter the connections",
@@ -347,7 +349,9 @@
       "sessionRefused": "Hop {{hop}} ({{host}}) would not open one more session, with {{open}} open: it may limit the sessions of one connection, and no second connection was opened.",
       "other": "Could not connect: {{detail}}"
     },
-    "failed": "Could not connect: {{detail}}"
+    "failed": "Could not connect: {{detail}}",
+    "waiting": "Not connected: this tab comes back from your last session. Nothing was sent to the server.",
+    "connect": "Connect"
   },
   "prompts": {
     "unknownHost": {

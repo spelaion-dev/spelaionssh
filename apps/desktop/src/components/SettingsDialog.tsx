@@ -332,6 +332,13 @@ export function SettingsDialog({
               onChange={(value) => change("closeOnCleanExit", value)}
             />
             <Check
+              id={`${id}-reopen-sessions`}
+              label={t("settings.reopenSessions")}
+              help={t("settings.reopenSessionsHelp")}
+              checked={settings.reopenSessions}
+              onChange={(value) => change("reopenSessions", value)}
+            />
+            <Check
               id={`${id}-remote-title`}
               label={t("settings.remoteTitle")}
               help={t("settings.remoteTitleHelp")}

@@ -22,9 +22,12 @@ mod settings;
 mod transfer;
 mod update;
 mod windows;
+mod workspace;
 mod x_server;
 
 pub use error::{CmdResult, CommandError};
+
+use tauri::Manager;
 
 /// The commands and events the page may use, typed for TypeScript by tauri-specta into
 /// `src/bindings.ts`. Types no command names yet but the page reads go in with `typ`.
@@ -112,6 +115,9 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             windows::other_windows,
             windows::page_closes_window,
             windows::close_window,
+            workspace::save_window_layout,
+            workspace::window_closing,
+            workspace::restore_workspace,
         ])
         .events(tauri_specta::collect_events![
             settings::SettingsChanged,
@@ -175,6 +181,7 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {
                 prompts::window_gone(window);
+                workspace::window_gone(window);
             }
             windows::on_window_event(window, event);
         })
@@ -182,6 +189,8 @@ pub fn run() {
             builder.mount_events(app);
             sessions::setup(app);
             x_server::at_start(app);
+            // The workspace to restore (SSH-46), read before the first window asks for it.
+            app.manage(workspace::WorkspaceState::start());
             connections::watch(app.handle().clone());
             #[cfg(feature = "update-test")]
             update::run_test(app.handle().clone());
@@ -191,9 +200,13 @@ pub fn run() {
         })
         .build(context);
     match result {
+        // When it ends: the last layout saved reaches the file (SSH-46), and the X server the
+        // app started stops with it (SSH-133).
         Ok(app) => app.run(|handle, event| {
-            // The X server the app started stops with it (SSH-133).
             if let tauri::RunEvent::Exit = event {
+                if let Some(workspace) = handle.try_state::<workspace::WorkspaceState>() {
+                    workspace.flush();
+                }
                 x_server::at_exit(handle);
             }
         }),

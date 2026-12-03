@@ -295,6 +295,18 @@ export const commands = {
 	pageClosesWindow: () => typedError<null, CommandError>(__TAURI_INVOKE("page_closes_window")),
 	/**  Closes the calling window: its page has closed its tabs, or moved them. */
 	closeWindow: () => typedError<null, CommandError>(__TAURI_INVOKE("close_window")),
+	/**  The calling window's layout changed: it is saved, with every other window's. */
+	saveWindowLayout: (layout: SavedWindowItem_Deserialize) => typedError<null, CommandError>(__TAURI_INVOKE("save_window_layout", { layout })),
+	/**
+	 *  The person closes the calling window, its tabs about to close: it leaves the workspace,
+	 *  unless it is the last window, whose closing ends the app with the workspace as it is.
+	 */
+	windowClosing: () => typedError<null, CommandError>(__TAURI_INVOKE("window_closing")),
+	/**
+	 *  The calling window's saved tabs, once. For the main window, the first saved window; the
+	 *  other saved windows open now, each to take its own.
+	 */
+	restoreWorkspace: () => typedError<RestoredWindowItem_Serialize | null, CommandError>(__TAURI_INVOKE("restore_workspace")),
 };
 
 /** Events */
@@ -676,6 +688,9 @@ export type ConnectionTree_Serialize = {
 export type ConnectionsChanged = null;
 
 export type CursorShapeItem = "block" | "underline" | "bar";
+
+/**  Side by side (`row`) or one above the other (`column`). */
+export type DirectionItem = "row" | "column";
 
 export type DisconnectReasonItem = DisconnectReasonItem_Serialize | DisconnectReasonItem_Deserialize;
 
@@ -1360,6 +1375,29 @@ export type QuickOpened_Serialize = {
 
 export type RendererItem = "webgl" | "dom";
 
+/**  What a window's page finds at start: its tabs, and whether they connect by themselves. */
+export type RestoredWindowItem = RestoredWindowItem_Serialize | RestoredWindowItem_Deserialize;
+
+/**  What a window's page finds at start: its tabs, and whether they connect by themselves. */
+export type RestoredWindowItem_Deserialize = {
+	window: SavedWindowItem_Deserialize,
+	/**
+	 *  They connect, as when opened: the person asked for it and the last run ended cleanly.
+	 *  Otherwise each waits for the person.
+	 */
+	connect: boolean,
+};
+
+/**  What a window's page finds at start: its tabs, and whether they connect by themselves. */
+export type RestoredWindowItem_Serialize = {
+	window: SavedWindowItem_Serialize,
+	/**
+	 *  They connect, as when opened: the person asked for it and the last run ended cleanly.
+	 *  Otherwise each waits for the person.
+	 */
+	connect: boolean,
+};
+
 /**  What of a team folder an item of the review is. */
 export type ReviewItemKind = { kind: "server"; id: string } | { kind: "folderFile"; path: string } | { kind: "profile"; name: string } | { kind: "connectionTypes" } | { kind: "knownHosts" };
 
@@ -1395,6 +1433,60 @@ export type ReviewItemView_Serialize = {
 };
 
 export type RightButtonItem = "menu" | "paste";
+
+/**  A tab's panes, as the page lays them out (`panes.ts`), each pane by its connection. */
+export type SavedLayoutItem = SavedLayoutItem_Serialize | SavedLayoutItem_Deserialize;
+
+/**  A tab's panes, as the page lays them out (`panes.ts`), each pane by its connection. */
+export type SavedLayoutItem_Deserialize = { kind: "pane"; key: ConnectionKeyItem_Deserialize; customName?: string | null } | { kind: "split"; direction: DirectionItem; children: SavedLayoutItem_Deserialize[]; 
+/**  Each child's share, adding up to 1. */
+sizes: (number | null)[] };
+
+/**  A tab's panes, as the page lays them out (`panes.ts`), each pane by its connection. */
+export type SavedLayoutItem_Serialize = { kind: "pane"; key: ConnectionKeyItem_Serialize; customName: string | null } | { kind: "split"; direction: DirectionItem; children: SavedLayoutItem_Serialize[]; 
+/**  Each child's share, adding up to 1. */
+sizes: (number | null)[] };
+
+/**
+ *  One tab of the strip: its panes, the focused one by its place in layout order, and whether
+ *  that pane fills the tab.
+ */
+export type SavedTabItem = SavedTabItem_Serialize | SavedTabItem_Deserialize;
+
+/**
+ *  One tab of the strip: its panes, the focused one by its place in layout order, and whether
+ *  that pane fills the tab.
+ */
+export type SavedTabItem_Deserialize = {
+	layout: SavedLayoutItem_Deserialize,
+	focused: number,
+	zoomed: boolean,
+};
+
+/**
+ *  One tab of the strip: its panes, the focused one by its place in layout order, and whether
+ *  that pane fills the tab.
+ */
+export type SavedTabItem_Serialize = {
+	layout: SavedLayoutItem_Serialize,
+	focused: number,
+	zoomed: boolean,
+};
+
+/**  A window's tabs in the strip's order, and the one in front by its place. */
+export type SavedWindowItem = SavedWindowItem_Serialize | SavedWindowItem_Deserialize;
+
+/**  A window's tabs in the strip's order, and the one in front by its place. */
+export type SavedWindowItem_Deserialize = {
+	tabs: SavedTabItem_Deserialize[],
+	active?: number | null,
+};
+
+/**  A window's tabs in the strip's order, and the one in front by its place. */
+export type SavedWindowItem_Serialize = {
+	tabs: SavedTabItem_Serialize[],
+	active: number | null,
+};
 
 /**
  *  A secret typed in a dialog. It becomes a `Secret` as the request is read; it prints as `***`
@@ -1595,6 +1687,8 @@ export type SettingsItem_Deserialize = {
 	closeOnCleanExit: boolean,
 	remoteTitle: boolean,
 	windowTitle: string,
+	/**  The restored tabs connect at start, when the last run ended cleanly (SSH-46). */
+	reopenSessions: boolean,
 	closeQuestion: CloseQuestionItem,
 	keepaliveInterval: number,
 	/**  Minutes; 0 keeps an unlocked key until "Lock keys" or the app closes. */
@@ -1654,6 +1748,8 @@ export type SettingsItem_Serialize = {
 	closeOnCleanExit: boolean,
 	remoteTitle: boolean,
 	windowTitle: string,
+	/**  The restored tabs connect at start, when the last run ended cleanly (SSH-46). */
+	reopenSessions: boolean,
 	closeQuestion: CloseQuestionItem,
 	keepaliveInterval: number,
 	/**  Minutes; 0 keeps an unlocked key until "Lock keys" or the app closes. */

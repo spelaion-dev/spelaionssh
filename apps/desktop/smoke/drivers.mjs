@@ -10,6 +10,9 @@
 // - `switchTo(label)`: drive the app's window `label` from now on (`main`, `window-1`…): the
 //   one whose page says so, waited for while it opens (SSH-41).
 // - `evaluateIn(label, expression)`: `evaluate` in another window, without driving it.
+// - `alive()`: whether what drives the app still runs (it may outlive the app on WebDriver).
+// - `ended()`: whether the app itself has ended (SSH-46).
+// - `killApp()`: ends the app at once, as a crash would: nothing of it runs its exit.
 // - `quit()`: ends the session and the app.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -211,6 +214,13 @@ export async function cdp({ app, env, port, log }) {
       }
     },
     alive: () => child.exitCode === null,
+    // A child killed by a signal keeps `exitCode` null and has a `signalCode` instead.
+    ended: async () => child.exitCode !== null || child.signalCode !== null,
+    async killApp() {
+      // TerminateProcess on Windows, SIGKILL elsewhere: no exit handler of the app runs.
+      child.kill("SIGKILL");
+      await Promise.race([exited, sleep(5000)]);
+    },
     async quit() {
       ws.close();
       child.kill();
@@ -301,6 +311,24 @@ export async function webdriver({ app, env, port, tauriDriver, nativeDriver, log
       }
     },
     alive: () => server.exitCode === null,
+    // tauri-driver outlives the app: the app has ended when it has no window left.
+    async ended() {
+      try {
+        const handles = await request("GET", `${base}/window/handles`);
+        return handles.length === 0;
+      } catch {
+        return true;
+      }
+    },
+    async killApp() {
+      // SIGKILL by the app's own path: nothing of it runs its exit, as in a crash.
+      try {
+        execFileSync("pkill", ["-KILL", "-f", app]);
+      } catch {
+        // None left to kill.
+      }
+      await sleep(1000);
+    },
     async quit() {
       await request("DELETE", base).catch(() => {});
       server.kill();

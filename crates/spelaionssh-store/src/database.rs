@@ -10,6 +10,10 @@ use crate::audit::{AuditAction, AuditEntry, AuditOutcome, AuditRecord};
 use crate::error::{DatabaseError, StoreError};
 use crate::migrations;
 use crate::recent::{ConnectionRef, RecentConnection};
+use crate::workspace::{
+    Node, NodeKind, PreviousRun, SavedPane, SavedTab, SavedWindow, SplitDirection, Workspace,
+    flatten, unflatten,
+};
 
 /// How long a write waits for the other process's write to end before failing. Writes are a
 /// few rows, so a wait this long means the other process is stuck.
@@ -254,6 +258,200 @@ impl Database {
             .optional()
             .unwrap()
             .map(|n| u64::try_from(n).unwrap())
+    }
+}
+
+impl Database {
+    /// Replaces the saved workspace with `workspace`, whole, in one transaction.
+    pub(crate) fn save_workspace(&mut self, workspace: &Workspace) -> Result<(), StoreError> {
+        // Check every folder first: nothing is written if one cannot be.
+        for window in &workspace.windows {
+            for tab in &window.tabs {
+                for node in flatten(&tab.layout) {
+                    if let NodeKind::Pane(pane) = &node.kind {
+                        folder_text(&pane.connection)?;
+                    }
+                }
+            }
+        }
+        self.write(|tx| {
+            tx.execute("DELETE FROM workspace_window", [])?;
+            for (w, window) in workspace.windows.iter().enumerate() {
+                let w = i64::try_from(w).unwrap_or(i64::MAX);
+                let active = window
+                    .active
+                    .filter(|active| *active < window.tabs.len())
+                    .and_then(|active| i64::try_from(active).ok());
+                tx.execute(
+                    "INSERT INTO workspace_window (position, active_tab) VALUES (?1, ?2)",
+                    params![w, active],
+                )?;
+                for (t, tab) in window.tabs.iter().enumerate() {
+                    let t = i64::try_from(t).unwrap_or(i64::MAX);
+                    let focused = tab.focused.min(tab.layout.panes().saturating_sub(1));
+                    tx.execute(
+                        "INSERT INTO workspace_tab (window, position, focused, zoomed)
+                         VALUES (?1, ?2, ?3, ?4)",
+                        params![
+                            w,
+                            t,
+                            i64::try_from(focused).unwrap_or(0),
+                            i64::from(tab.zoomed)
+                        ],
+                    )?;
+                    for (n, node) in flatten(&tab.layout).iter().enumerate() {
+                        let parent = node.parent.and_then(|p| i64::try_from(p).ok());
+                        let share = if node.share.is_finite() && node.share > 0.0 {
+                            node.share.min(1.0)
+                        } else {
+                            1.0
+                        };
+                        let (direction, folder, id, custom_name) = match &node.kind {
+                            NodeKind::Split(direction) => (Some(direction.as_text()), None, None, None),
+                            NodeKind::Pane(pane) => (
+                                None,
+                                Some(pane.connection.folder.as_deref().and_then(|f| f.to_str()).unwrap_or("")),
+                                Some(pane.connection.id.as_str()),
+                                pane.custom_name.as_deref(),
+                            ),
+                        };
+                        tx.execute(
+                            "INSERT INTO workspace_node
+                                 (window, tab, node, parent, share, direction, folder, id, custom_name)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                            params![
+                                w,
+                                t,
+                                i64::try_from(n).unwrap_or(i64::MAX),
+                                parent,
+                                share,
+                                direction,
+                                folder,
+                                id,
+                                custom_name
+                            ],
+                        )?;
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// The saved workspace. A tab whose rows make no layout is left out, never an error: a
+    /// damaged layout loses that tab, nothing else.
+    pub(crate) fn workspace(&mut self) -> Result<Workspace, StoreError> {
+        let read = || -> rusqlite::Result<Workspace> {
+            let windows: Vec<(i64, Option<i64>)> = self
+                .conn
+                .prepare("SELECT position, active_tab FROM workspace_window ORDER BY position")?
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            let mut tabs_of = self.conn.prepare(
+                "SELECT position, focused, zoomed FROM workspace_tab WHERE window = ?1 ORDER BY position",
+            )?;
+            let mut nodes_of = self.conn.prepare(
+                "SELECT parent, share, direction, folder, id, custom_name FROM workspace_node
+                 WHERE window = ?1 AND tab = ?2 ORDER BY node",
+            )?;
+            let mut workspace = Workspace::default();
+            for (position, active) in windows {
+                let tabs: Vec<(i64, i64, i64)> = tabs_of
+                    .query_map([position], |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                    })?
+                    .collect::<rusqlite::Result<_>>()?;
+                let mut window = SavedWindow::default();
+                for (tab, focused, zoomed) in tabs {
+                    let nodes: Vec<Option<Node>> = nodes_of
+                        .query_map(params![position, tab], |row| {
+                            let parent: Option<i64> = row.get(0)?;
+                            let share: f64 = row.get(1)?;
+                            let direction: Option<String> = row.get(2)?;
+                            let folder: Option<String> = row.get(3)?;
+                            let id: Option<String> = row.get(4)?;
+                            let custom_name: Option<String> = row.get(5)?;
+                            let kind = match (direction, folder, id) {
+                                (Some(direction), None, None) => {
+                                    SplitDirection::from_text(&direction).map(NodeKind::Split)
+                                }
+                                (None, Some(folder), Some(id)) => Some(NodeKind::Pane(SavedPane {
+                                    connection: ConnectionRef {
+                                        folder: (!folder.is_empty()).then(|| PathBuf::from(folder)),
+                                        id,
+                                    },
+                                    custom_name,
+                                })),
+                                _ => None,
+                            };
+                            Ok(kind.map(|kind| Node {
+                                parent: parent.and_then(|p| usize::try_from(p).ok()),
+                                share,
+                                kind,
+                            }))
+                        })?
+                        .collect::<rusqlite::Result<_>>()?;
+                    let Some(layout) = nodes
+                        .into_iter()
+                        .collect::<Option<Vec<_>>>()
+                        .and_then(|nodes| unflatten(&nodes))
+                    else {
+                        continue;
+                    };
+                    if Some(tab) == active {
+                        window.active = Some(window.tabs.len());
+                    }
+                    let focused = usize::try_from(focused)
+                        .unwrap_or(0)
+                        .min(layout.panes().saturating_sub(1));
+                    window.tabs.push(SavedTab {
+                        layout,
+                        focused,
+                        zoomed: zoomed != 0,
+                    });
+                }
+                workspace.windows.push(window);
+            }
+            Ok(workspace)
+        };
+        read().map_err(|source| self.database_error(source))
+    }
+
+    /// The app starts: how its previous run ended, and this one is marked as running.
+    pub(crate) fn begin_run(&mut self) -> Result<PreviousRun, StoreError> {
+        self.write(|tx| {
+            let running: Option<i64> = tx
+                .query_row("SELECT running FROM app_run WHERE only = 1", [], |row| {
+                    row.get(0)
+                })
+                .map(Some)
+                .or_else(|error| match error {
+                    rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                    other => Err(other),
+                })?;
+            tx.execute(
+                "INSERT INTO app_run (only, running) VALUES (1, 1)
+                 ON CONFLICT (only) DO UPDATE SET running = 1",
+                [],
+            )?;
+            Ok(match running {
+                None => PreviousRun::None,
+                Some(0) => PreviousRun::Ended,
+                Some(_) => PreviousRun::CutShort,
+            })
+        })
+    }
+
+    /// The app ends as the person closed it.
+    pub(crate) fn end_run(&mut self) -> Result<(), StoreError> {
+        self.write(|tx| {
+            tx.execute(
+                "INSERT INTO app_run (only, running) VALUES (1, 0)
+                 ON CONFLICT (only) DO UPDATE SET running = 0",
+                [],
+            )
+            .map(drop)
+        })
     }
 }
 

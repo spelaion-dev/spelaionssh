@@ -368,6 +368,10 @@ pub struct TabSettings {
     /// The window's title for the active session: `{name}`, `{user}` and `{host}` are the
     /// server's. At most 200 characters.
     pub window_title: String,
+    /// At start, the tabs restored from the last run connect by themselves (WORK-6, SSH-46):
+    /// only when that run ended as the person closed it, never after a crash. Off, they wait
+    /// for the person.
+    pub reopen_sessions: bool,
 }
 
 impl Default for TabSettings {
@@ -376,6 +380,7 @@ impl Default for TabSettings {
             close_on_clean_exit: false,
             remote_title: false,
             window_title: "{name}".into(),
+            reopen_sessions: false,
         }
     }
 }

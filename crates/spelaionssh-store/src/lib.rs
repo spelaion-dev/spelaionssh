@@ -17,6 +17,7 @@ mod database;
 mod error;
 mod migrations;
 mod recent;
+mod workspace;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
@@ -28,6 +29,10 @@ pub use crate::audit::{AuditAction, AuditEntry, AuditOutcome, AuditRecord};
 use crate::database::Database;
 pub use crate::error::{DatabaseError, StoreError};
 pub use crate::recent::{ConnectionRef, RecentConnection};
+pub use crate::workspace::{
+    PreviousRun, SavedLayout, SavedPane, SavedTab, SavedWindow, SharedLayout, SplitDirection,
+    Workspace,
+};
 
 /// The name of the state file inside the personal `ssh` folder.
 pub const FILE_NAME: &str = "state.db";
@@ -133,6 +138,28 @@ impl Store {
     /// The `limit` latest audit entries, the latest first.
     pub async fn audit(&self, limit: usize) -> Result<Vec<AuditRecord>, StoreError> {
         self.call(move |db| db.audit(limit)).await
+    }
+
+    /// Replaces the saved workspace (SSH-46) with `workspace`, whole.
+    pub async fn save_workspace(&self, workspace: Workspace) -> Result<(), StoreError> {
+        self.call(move |db| db.save_workspace(&workspace)).await
+    }
+
+    /// The saved workspace; empty when none was saved. A tab whose layout cannot be read is
+    /// left out.
+    pub async fn workspace(&self) -> Result<Workspace, StoreError> {
+        self.call(|db| db.workspace()).await
+    }
+
+    /// The app starts: how its previous run ended (a run that never ended was cut short), and
+    /// this one is marked as running until [`Store::end_run`].
+    pub async fn begin_run(&self) -> Result<PreviousRun, StoreError> {
+        self.call(|db| db.begin_run()).await
+    }
+
+    /// The app ends as the person closed it.
+    pub async fn end_run(&self) -> Result<(), StoreError> {
+        self.call(|db| db.end_run()).await
     }
 
     /// The `limit` most recently opened connections, the latest first.
