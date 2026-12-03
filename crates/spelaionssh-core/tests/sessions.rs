@@ -643,6 +643,7 @@ fn announced(events: &[CoreEvent], session: SessionId) -> Vec<SessionState> {
             }
             CoreEvent::SessionOnConnection { .. }
             | CoreEvent::LegacyAlgorithms { .. }
+            | CoreEvent::SessionNotices { .. }
             | CoreEvent::SessionRemoved { .. }
             | CoreEvent::GroupChanged { .. }
             | CoreEvent::SecretNotSaved { .. } => None,
@@ -2021,6 +2022,7 @@ async fn events_of(
             CoreEvent::SessionOpened { session: id, .. }
             | CoreEvent::SessionChanged { session: id, .. }
             | CoreEvent::LegacyAlgorithms { session: id, .. }
+            | CoreEvent::SessionNotices { session: id, .. }
             | CoreEvent::SessionOnConnection { session: id, .. }
             | CoreEvent::SecretNotSaved { session: id, .. }
             | CoreEvent::SessionRemoved { session: id } => *id == session,

@@ -395,6 +395,25 @@ impl SessionChannel {
         self.reply("a terminal", sent).await
     }
 
+    /// Asks the server to set the environment variable `name` for what starts on this channel:
+    /// `false` when it refuses, as an OpenSSH server does for a name its `AcceptEnv` does not
+    /// list. Before the shell or the command.
+    pub async fn set_env(&mut self, name: &str, value: &str) -> Result<bool, TransportError> {
+        let sent = self.channel()?.set_env(true, name, value).await;
+        self.answer(&format!("the variable {name}"), sent).await
+    }
+
+    /// Asks the server to forward the person's agent for this connection (SSH-71): `false` when
+    /// it refuses. Once asked, the server can open agent channels on the connection while it is
+    /// up, which are joined to the system's agent; until then any it opens is refused. Before
+    /// the shell or the command.
+    pub async fn forward_agent(&mut self) -> Result<bool, TransportError> {
+        // Allowed before asking: the server may open its channel as soon as it agrees.
+        self._connection.route.allow_agent_forwarding();
+        let sent = self.channel()?.agent_forward(true).await;
+        self.answer("agent forwarding", sent).await
+    }
+
     /// Starts the user's shell.
     pub async fn shell(&mut self) -> Result<(), TransportError> {
         let sent = self.channel()?.request_shell(true).await;
@@ -511,20 +530,31 @@ impl SessionChannel {
         what: &str,
         sent: Result<(), russh::Error>,
     ) -> Result<(), TransportError> {
+        if self.answer(what, sent).await? {
+            Ok(())
+        } else {
+            Err(TransportError::Hop {
+                hop: self.hop,
+                host: self.host.clone(),
+                message: format!("the server refused {what}"),
+            })
+        }
+    }
+
+    /// Waits for the server's answer to a request: `true` when it agreed.
+    async fn answer(
+        &mut self,
+        what: &str,
+        sent: Result<(), russh::Error>,
+    ) -> Result<bool, TransportError> {
         sent.map_err(|e| self.failed(&format!("could not ask for {what}"), &e))?;
         loop {
             let Some(channel) = self.channel.as_mut() else {
                 return Err(self.gone());
             };
             match channel.wait().await {
-                Some(ChannelMsg::Success) => return Ok(()),
-                Some(ChannelMsg::Failure) => {
-                    return Err(TransportError::Hop {
-                        hop: self.hop,
-                        host: self.host.clone(),
-                        message: format!("the server refused {what}"),
-                    });
-                }
+                Some(ChannelMsg::Success) => return Ok(true),
+                Some(ChannelMsg::Failure) => return Ok(false),
                 Some(message) => {
                     if let Some(event) = self.event(message) {
                         self.pending.push_back(event);

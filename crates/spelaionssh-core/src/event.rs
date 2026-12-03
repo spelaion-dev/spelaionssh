@@ -39,6 +39,12 @@ pub enum CoreEvent {
         session: SessionId,
         algorithms: Vec<String>,
     },
+    /// What the session's options did that the person should know (SSH-71, TERM-7): announced
+    /// once, before the session is `Connected`, and never for a session that has nothing to say.
+    SessionNotices {
+        session: SessionId,
+        notices: Vec<SessionNotice>,
+    },
     /// The session is closed and gone; its id is never used again.
     SessionRemoved { session: SessionId },
     /// An input group's members, after any change. No members: the group is gone.
@@ -46,4 +52,18 @@ pub enum CoreEvent {
         group: GroupId,
         members: Vec<SessionId>,
     },
+}
+
+/// Something a session's options did, for the window to say (SSH-71).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "notice", rename_all = "snake_case")]
+pub enum SessionNotice {
+    /// The person's agent is forwarded to the server: while the connection is up, the server,
+    /// and anyone with root on it, can ask the agent to sign with its keys (never read them).
+    AgentForwarded,
+    /// The server refused to forward the agent: the session goes on without it.
+    AgentForwardingRefused,
+    /// The server did not set these environment variables (an OpenSSH server sets only the
+    /// names its `AcceptEnv` lists): the session goes on without them.
+    EnvRefused { names: Vec<String> },
 }

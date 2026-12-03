@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { commands, events, type MissingValuesItem, type SessionStateItem, type SettingsState_Serialize } from "./bindings";
+import {
+  commands,
+  events,
+  type MissingValuesItem,
+  type SessionNoticeItem,
+  type SessionStateItem,
+  type SettingsState_Serialize,
+} from "./bindings";
 import { ActivityBar } from "./components/ActivityBar";
 import { ConnectionDialog } from "./components/ConnectionDialog";
 import { Dialog } from "./components/Dialog";
@@ -36,7 +43,7 @@ import {
 import { errorText } from "./errorText";
 import { savePlaces } from "./teams";
 import { applyLanguage } from "./i18n";
-import { isTrouble, refusedKey, stateText } from "./sessionState";
+import { isTrouble, noticeText, refusedKey, stateText } from "./sessionState";
 import {
   asksBeforeClosing,
   cycled,
@@ -71,6 +78,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const [states, setStates] = useState<ReadonlyMap<number, SessionStateItem>>(new Map());
   // The legacy algorithms each session is connected with, as the core named them (ADR-019).
   const [legacy, setLegacy] = useState<ReadonlyMap<number, readonly string[]>>(new Map());
+  // What each session's options did (SSH-71): a forwarded agent, what the server refused.
+  const [notices, setNotices] = useState<ReadonlyMap<number, readonly SessionNoticeItem[]>>(new Map());
   // A password the person asked to remember that the keychain did not keep, per session, until
   // the person dismisses it (SSH-155): the session goes on, and the person must know.
   const [notSaved, setNotSaved] = useState<ReadonlyMap<number, string>>(new Map());
@@ -169,6 +178,10 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         setLegacy((current) => new Map(current).set(payload.session, payload.algorithms));
         return;
       }
+      if (payload.event === "notices") {
+        setNotices((current) => new Map(current).set(payload.session, payload.notices));
+        return;
+      }
       if (payload.event === "secretNotSaved") {
         setNotSaved((current) => new Map(current).set(payload.session, payload.message));
         return;
@@ -176,6 +189,12 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       if (payload.event === "removed") {
         dismissNotSaved(payload.session);
         setLegacy((current) => {
+          if (!current.has(payload.session)) return current;
+          const next = new Map(current);
+          next.delete(payload.session);
+          return next;
+        });
+        setNotices((current) => {
           if (!current.has(payload.session)) return current;
           const next = new Map(current);
           next.delete(payload.session);
@@ -227,6 +246,15 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           for (const session of result.data) {
             if (session.legacyAlgorithms.length > 0 && !next.has(session.session)) {
               next.set(session.session, session.legacyAlgorithms);
+            }
+          }
+          return next;
+        });
+        setNotices((current) => {
+          const next = new Map(current);
+          for (const session of result.data) {
+            if (session.notices.length > 0 && !next.has(session.session)) {
+              next.set(session.session, session.notices);
             }
           }
           return next;
@@ -461,6 +489,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                     focused={paneId === focused}
                     states={states}
                     legacy={legacy}
+                    notices={notices}
                     notSaved={notSaved}
                     onDismissNotSaved={dismissNotSaved}
                     settings={settings}
@@ -669,6 +698,7 @@ function TabContent({
   focused,
   states,
   legacy,
+  notices,
   notSaved,
   onDismissNotSaved,
   settings,
@@ -682,6 +712,8 @@ function TabContent({
   focused: boolean;
   states: ReadonlyMap<number, SessionStateItem>;
   legacy: ReadonlyMap<number, readonly string[]>;
+  /** What each session's options did (SSH-71). */
+  notices: ReadonlyMap<number, readonly SessionNoticeItem[]>;
   /** Why the keychain did not keep the password a session's person asked to remember. */
   notSaved: ReadonlyMap<number, string>;
   onDismissNotSaved: (session: number) => void;
@@ -711,6 +743,7 @@ function TabContent({
       const refused = state ? refusedKey(state) : null;
       const weak = legacy.get(session.session) ?? [];
       const unsaved = notSaved.get(session.session) ?? null;
+      const said = (notices.get(session.session) ?? []).map(noticeText);
       return (
         <>
           {tab.quick && (
@@ -728,6 +761,13 @@ function TabContent({
               <span>{t("session.legacyAlgorithms", { algorithms: weak.join(", ") })}</span>
             </p>
           )}
+          {/* What the session's options did (SSH-71): a forwarded agent warns while it lasts. */}
+          {said.map((notice) => (
+            <p key={notice.key} className="session-banner" role="status">
+              <Icon name={notice.warning ? "unencrypted" : "error"} />
+              <span>{t(notice.key, { ...notice.values })}</span>
+            </p>
+          ))}
           {unsaved !== null && (
             <div className="session-banner session-notice" role="status">
               <Icon name="error" />

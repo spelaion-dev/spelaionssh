@@ -311,6 +311,12 @@ Rules:
   announces `CoreEvent::LegacyAlgorithms` with their names once, as soon as the connection is
   up and before its terminal opens, and `SessionSummary::legacy_algorithms` keeps them for an
   adapter that comes later. A session that uses none announces nothing.
+- **Never silent about a session's options either** (SSH-71, TERM-7): before its terminal
+  opens, a session asks for its `[session] env` variables and, when its file turns it on,
+  agent forwarding; neither refusal fails it. It announces `CoreEvent::SessionNotices` once
+  (`SessionNotice::AgentForwarded`, a warning while it lasts; `AgentForwardingRefused`;
+  `EnvRefused { names }`), and `SessionSummary::notices` keeps them. A session with nothing to
+  say announces nothing.
 - **Failing to connect is a state, not an error.** `open` fails only with a `ResolveError`.
   A host key, a password, a hop that does not answer: the session exists and goes to
   `Failed`, where the person can read why and try again.

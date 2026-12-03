@@ -265,6 +265,9 @@
       "failed": "Fallida"
     },
     "legacyAlgorithms": "Esta sesión usa algoritmos heredados ({{algorithms}}), que permite el ajuste legacy_algorithms de este servidor: alguien en su camino capaz de romperlos podría leer o cambiar lo que envía.",
+    "agentForwarded": "Tu agente SSH se reenvía a este servidor: mientras la sesión esté abierta, el servidor, y cualquiera con root en él, puede usar tus claves para entrar en otros sitios como tú.",
+    "agentForwardingRefused": "El servidor no aceptó reenviar tu agente SSH: la sesión sigue sin él.",
+    "envRefused": "El servidor no estableció {{names}} (su AcceptEnv no las incluye): la sesión sigue sin ellas.",
     "secretNotSaved": "Tu contraseña no se guardó en el llavero del sistema: {{detail}}. La sesión sigue; se te preguntará la próxima vez.",
     "dismiss": "Descartar"
   },
@@ -384,6 +387,7 @@
     "addVariable": "Añadir variable",
     "removeVariable": "Quitar la variable {{number}}",
     "agentForwarding": "Reenvío del agente",
+    "agentForwardingHelp": "Deja que el servidor use tus claves mientras la sesión esté abierta, y también cualquiera con root en él. Actívalo solo en servidores de confianza.",
     "x11": "Reenvío de X11",
     "on": "Activado",
     "off": "Desactivado",

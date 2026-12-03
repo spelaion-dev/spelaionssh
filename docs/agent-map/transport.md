@@ -157,6 +157,15 @@ and registers a receiver by port in the route's `Forwarded` table; `HopHandler` 
 `forwarded-tcpip` channel only for a port in it (others are refused) and hands its stream over.
 Dropping the `RemoteForward` cancels it on the server.
 
+A session's options (SSH-71): `SessionChannel::set_env` and `forward_agent` answer `false` when
+the server refuses, never an error. `forward_agent` first sets the route's `AgentForwarding`
+flag, then asks; `HopHandler::server_channel_open_agent_forward` accepts an
+`auth-agent@openssh.com` channel only when `accepts_server_channel(last_hop, asked)`, and joins
+it to the system's agent (`agents::local_agent_stream`: `$SSH_AUTH_SOCK`, else the OpenSSH
+pipe, then Pageant) with `copy_bidirectional`. The same rule now guards `forwarded-tcpip`
+channels: a jump server never gets one, whatever port it names. Once a session asked, every
+session of that connection shares the forwarded agent, as with OpenSSH's multiplexing.
+
 `src/agents.rs` (SSH-135, AUTH-9): the keys page's agents. `agent_state` asks each agent of the
 system (`AgentKind::on_this_system`) for its keys, as algorithm, public fingerprint and comment;
 `key_file` reads a key file's public part as authentication does (`.pub`, the OpenSSH or PuTTY

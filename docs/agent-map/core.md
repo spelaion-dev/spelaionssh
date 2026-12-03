@@ -29,12 +29,15 @@ Telnet device behind a profile. The known hosts page's changes are the core's (S
 key only by removing its line, trusts a host authority, and tries to write the person's own
 file). Input groups arrive with
 SSH-42, the file client with SSH-51 and the transfer queue with SSH-52, forwards with
-SSH-67.
+SSH-67. A session's options (SSH-71): `start_shell` asks for each `[session] env` variable and
+agent forwarding before the terminal, the terminal of `[terminal] type`, then the command or
+the shell; what was refused, and a forwarded agent, are `SessionNotice`s announced once
+(`tests/session_options.rs`).
 
 Not there yet, and refused or skipped rather than half done: a password read from the
 keychain, 1Password or a command (the session fails saying so; the configuration does not
-resolve such a server yet anyway); a session's `env`, agent forwarding and X11 (the transport
-has no request for them yet: they are not asked for); the app's own work that ADR-021 says
+resolve such a server yet anyway); X11 (the transport has no request for it yet: it is not
+asked for); the app's own work that ADR-021 says
 never asks (container lists, following the folder) does not exist yet, so only the tests use
 `Asker::App`.
 

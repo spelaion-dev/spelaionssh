@@ -121,6 +121,9 @@ pub struct SessionSummary {
     /// The legacy algorithms it is connected with, as
     /// [`crate::CoreEvent::LegacyAlgorithms`] announced them; empty when it uses none.
     pub legacy_algorithms: Vec<String>,
+    /// What its options did, as [`crate::CoreEvent::SessionNotices`] announced it; empty when
+    /// they said nothing (SSH-71).
+    pub notices: Vec<crate::SessionNotice>,
 }
 
 /// The life of a session. One enum, owned by the core; the transitions are
