@@ -9,8 +9,17 @@ dir=/keys/hostkeys/dockerhost
 install -m 600 "$dir/ssh_host_ed25519_key" /etc/ssh/ssh_host_ed25519_key
 install -m 644 "$dir/ssh_host_ed25519_key.pub" /etc/ssh/ssh_host_ed25519_key.pub
 
-# Docker's daemon, on its socket only, usable by the `docker` group.
-dockerd --host unix:///var/run/docker.sock --group docker >/var/log/dockerd.log 2>&1 &
+# Docker's daemon, on its socket, usable by the `docker` group; and on TCP for this machine's
+# `docker` in the tests of SSH-98, only with a client certificate of keys/dockertls (copied:
+# the mount's permissions may be anyone's on Windows).
+install -d -m 700 /etc/docker-tls
+for file in ca.pem server-cert.pem server-key.pem; do
+  install -m 600 "/keys/dockertls/$file" "/etc/docker-tls/$file"
+done
+dockerd --host unix:///var/run/docker.sock --group docker \
+  --host tcp://0.0.0.0:2376 --tlsverify --tlscacert /etc/docker-tls/ca.pem \
+  --tlscert /etc/docker-tls/server-cert.pem --tlskey /etc/docker-tls/server-key.pem \
+  >/var/log/dockerd.log 2>&1 &
 i=0
 until docker info >/dev/null 2>&1; do
   i=$((i + 1))

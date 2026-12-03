@@ -14,6 +14,7 @@
 #   host ──24282, 24283──► the same two proxies without authentication
 #   host ──24284──► SOCKS4/SOCKS4a (OpenSSH's dynamic forward, through target)
 #   host ──24250──► dockerhost       (a host of containers: Docker in Docker, Podman real and stand-in)
+#   host ──24251──► dockerhost's Docker daemon (TLS, client certificate only; SSH-98)
 #   host ──24260──► k3s              (a one-node Kubernetes cluster; only with --profile kube)
 #   host ──24261──► kubehost         (a host with kubectl that reaches k3s; also behind bastion2,
 #                                     as "kubehost"; only with --profile kube)
@@ -151,6 +152,8 @@ services:
       - ./keys:/keys:ro
     ports:
       - "127.0.0.1:24250:22"
+      # Its daemon, for this machine's `docker` (SSH-98): TLS with keys/dockertls only.
+      - "127.0.0.1:24251:2376"
     networks: [inner, direct]
     healthcheck:
       test: ["CMD-SHELL", "nc -z 127.0.0.1 22 && test -f /run/containers-ready"]

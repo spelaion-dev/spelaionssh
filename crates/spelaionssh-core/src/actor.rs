@@ -229,6 +229,7 @@ pub(crate) struct StartLocal {
     pub(crate) session: SessionId,
     pub(crate) program: std::path::PathBuf,
     pub(crate) args: Vec<String>,
+    pub(crate) env: Vec<(String, String)>,
     pub(crate) routes: Routes,
     pub(crate) size: TerminalSize,
     pub(crate) recent_output_bytes: usize,
@@ -246,6 +247,7 @@ pub(crate) async fn run_local(start: StartLocal) {
         session,
         program,
         args,
+        env,
         routes,
         size,
         recent_output_bytes,
@@ -276,7 +278,7 @@ pub(crate) async fn run_local(start: StartLocal) {
         container: None,
         group_typed: None,
     };
-    while let Some(stopped) = actor.live_local(&program, &args).await {
+    while let Some(stopped) = actor.live_local(&program, &args, &env).await {
         actor.recorder.stopped(&stopped);
         actor.set_state(stopped);
         if !actor.wait_for_restart().await {
@@ -923,10 +925,11 @@ impl Actor {
         &mut self,
         program: &std::path::Path,
         args: &[String],
+        env: &[(String, String)],
     ) -> Option<SessionState> {
         self.recorder
             .line(format!("starting {} on this machine", program.display()));
-        let mut pty = match crate::local::LocalPty::spawn(program, args, self.size) {
+        let mut pty = match crate::local::LocalPty::spawn(program, args, env, self.size) {
             Ok(pty) => pty,
             Err(message) => {
                 return Some(SessionState::Failed {

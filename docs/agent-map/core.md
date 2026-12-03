@@ -501,6 +501,19 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   `FailureKind::SavedContainer` (`SavedContainerProblem`, worded by the window). The
   configuration's side is `spelaionssh-config`'s `tests/saved_container.rs`, review included.
 
+- This machine's Docker (SSH-98): `local_containers` and `local_container_action` run the
+  engine found by `tools::find_program_on` from `ContainerEngine::list_arguments` and the verb,
+  in `spawn_blocking`, with `LocalEngines`' variables; `open_local_container` opens a
+  `SessionKind::Local` session (`open_local`) with `ContainerTarget::arguments`, the same fixed
+  parts as the host's command. Its end is the program's exit (no `ContainerEnded`: nothing asks
+  the engine afterwards), and reconnecting runs it again. Tested (`tests/local_containers.rs`)
+  with this machine's `docker` pointed at testing/docker's dockerhost over TLS
+  (`SPELAION_TEST_DOCKER_TLS`, the client certificate of `keys/dockertls`), never the machine's
+  own engine; and with a `PATH` that has no engine.
+- Found while testing it: `docker exec -it` drops what is typed in its first moments, its
+  prompt already shown (its output attaches before its input), over SSH (SSH-95's smoke) as
+  on ConPTY. A test presses Enter until the shell answers before typing.
+
 ## Kubernetes (`src/kube.rs`, SSH-99)
 - `Kubectl` holds the program found and the kubeconfig named; each listing builds its
   arguments with `context_arg`, `namespace_arg` and `selector_arg`, which refuse a name before

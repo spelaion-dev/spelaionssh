@@ -39,6 +39,9 @@ pub const SSH_KNOCK: &str = "SPELAION_TEST_SSH_KNOCK";
 /// A host of containers (SSH-93): its own Docker daemon with the containers `app` (running)
 /// and `idle` (created), and the accounts `testing/docker/dockerhost/Dockerfile` names.
 pub const SSH_DOCKER: &str = "SPELAION_TEST_SSH_DOCKER";
+/// The same host's Docker daemon over TLS (SSH-98), for this machine's `docker`: with the
+/// client certificate of `<keys>/dockertls`, never the machine's own engine.
+pub const DOCKER_TLS: &str = "SPELAION_TEST_DOCKER_TLS";
 /// SOCKS5, with [`PROXY_USER`] and [`PROXY_PASSWORD`].
 /// A one-node Kubernetes cluster's API (k3s, `--profile kube`), as `127.0.0.1:port`.
 pub const KUBE: &str = "SPELAION_TEST_KUBE";
