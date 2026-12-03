@@ -123,6 +123,18 @@ export class Page {
     );
   }
 
+  /** Like `waitForStatus`, for up to `ms`, but ends at once when the status shows a failure
+   *  (`session-trouble`): for a wait that is long on a slow server, not on a broken app. */
+  async waitForStatusUnlessTrouble(text, ms) {
+    const found = await this.waitFor(
+      `the status "${text}" (or a failure)`,
+      `(() => { const e = document.querySelector('.tab-panel:not([hidden]) .session-status'); const t = e?.innerText ?? ''; return (t.includes(${js(text)}) || e?.classList.contains('session-trouble')) && t; })()`,
+      ms,
+    );
+    if (!found.includes(text)) throw new Error(`the status became "${found}" while waiting for "${text}"`);
+    return found;
+  }
+
   /** Types `secret` in the open dialog's field and answers with the button `action`. The field
    *  must be empty afterwards: the page keeps no secret. */
   async answerSecret(secret, action) {

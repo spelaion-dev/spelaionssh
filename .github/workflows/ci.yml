@@ -359,6 +359,17 @@ jobs:
             New-LocalGroup -Name 'OpenSSH Users' | Out-Null
           }
           Add-LocalGroupMember -Group 'OpenSSH Users' -Member smoke
+          # Windows makes a new account's profile at its first logon, which sshd would do after
+          # the password is accepted: 15 to 28 s on a runner, against the smoke test's waits.
+          # Made here once, by starting a program as the account with its profile loaded.
+          $started = Get-Date
+          try {
+            $credential = [pscredential]::new('smoke', (ConvertTo-SecureString $password -AsPlainText -Force))
+            Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList '/c', 'exit' -Credential $credential -LoadUserProfile -WorkingDirectory $env:SystemRoot -Wait
+            Write-Output "The account's profile was made in $([int]((Get-Date) - $started).TotalSeconds) s."
+          } catch {
+            Write-Output "::warning::The account's profile was not made beforehand ($($_.Exception.Message)): the first login makes it."
+          }
           $key = Join-Path $env:RUNNER_TEMP 'smoke_key'
           ssh-keygen -q -t ed25519 -N 'smoke-passphrase' -f $key
           "SMOKE_HOST=127.0.0.1" >> $env:GITHUB_ENV
