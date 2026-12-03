@@ -398,8 +398,13 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   address nothing answers; hostile names; and the file unchanged after every call. A child
   process started with a poisoned `KUBECONFIG` shows that the named file is the one read.
   Never the person's own kubeconfig: its default holds real clusters.
-- Not here yet: a session in a pod (`kubectl exec` in a local pseudo-terminal), clusters
-  through a bastion (CONT-10), and a team folder's cluster entries (CONT-11).
+- `Kubectl::on_host` (SSH-104) runs the same listings through `Core::run_on_host`
+  (containers.rs's channel of the host's connection); `bare` is the last check, on every
+  argument, before the command is joined. Tested against testing/docker's `kubehost` behind
+  both bastions (`tests/kube_host.rs`): its three accounts (administrator, reader, no
+  `kubectl`) and ADR-022's hostile names, with SFTP showing that nothing they say ran.
+- Not here yet: a session in a pod (`kubectl exec`, locally or on a host), and a team folder's
+  cluster entries (CONT-11).
 
 ## How the actor works
 - One task per session; `Core` methods only send it a command on an unbounded channel, so

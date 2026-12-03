@@ -557,6 +557,8 @@ WorkloadKind, Pod, PodPhase, Container, ContainerState}` and the settings'
 ```rust
 impl Kubectl {
     pub fn from_settings(settings: &KubernetesSettings) -> Result<Self, KubeError>;
+    /// The host's own kubectl, on its connection (CONT-10, SSH-104).
+    pub fn on_host(core: &Core, key: ConnectionKey, interaction: Arc<dyn Interaction>) -> Self;
     pub async fn contexts(&self) -> Result<Vec<String>, KubeError>;
     pub async fn namespaces(&self, context: &str) -> Result<Vec<Namespace>, KubeError>;
     pub async fn workloads(&self, context: &str, namespace: &str) -> Result<Vec<Workload>, KubeError>;
@@ -576,8 +578,14 @@ impl Kubectl {
 - **Names are checked before anything runs** (`BadName`): a context that starts with `-` or
   holds a control character, a namespace that is not a DNS label, a selector's key or value
   that is not a label's. Each goes as one `--flag=value` argument.
+- **On a host** (`on_host`), the same listings run the host's `kubectl` on an exec channel of
+  its shared connection, through its whole route, with the host's own kubeconfig (no
+  `--kubeconfig`). The command is ADR-022's: the fixed program `kubectl`, fixed options, and
+  checked names written bare; any argument holding something other than letters, digits and
+  `_ . / : @ = , -` is `BadName` before the host is asked. Exit status 127 is `NotInstalled`;
+  a host not reached is `HostUnavailable`.
 - **States, with `kubectl`'s own words:** `NotInstalled`, `Unauthorized`, `Forbidden`,
-  `Unreachable`, `TimedOut`, `Failed`, `Unreadable`. A listing is run when asked for, never
+  `Unreachable`, `TimedOut`, `HostUnavailable`, `Failed`, `Unreadable`. A listing is run when asked for, never
   polled.
 
 ## Forwards
