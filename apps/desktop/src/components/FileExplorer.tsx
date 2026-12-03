@@ -1,6 +1,6 @@
 import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { CommandError } from "../bindings";
+import type { CommandError, WhenExistsItem } from "../bindings";
 import { commands } from "../bindings";
 import type { ConnectionKey } from "../connections";
 import { errorText } from "../errorText";
@@ -36,7 +36,12 @@ type Ask =
   | { readonly kind: "newFolder" }
   | { readonly kind: "rename"; readonly entry: Entry }
   | { readonly kind: "delete"; readonly entry: Entry }
-  | { readonly kind: "permissions"; readonly entry: Entry };
+  | { readonly kind: "permissions"; readonly entry: Entry }
+  /** Something is already where a download goes: replace it, continue it, or skip. */
+  | { readonly kind: "exists"; readonly entry: Entry; readonly local: string };
+
+/** The questions that change files on the server. */
+type ChangeAsk = Exclude<Ask, { readonly kind: "exists" }>;
 
 /** A server's files (SSH-53, FILE-2, ADR-010): a path bar, columns to sort by, hidden files,
  *  a selection moved by the keys, a context menu, new folder, rename, delete (asked) and
@@ -50,7 +55,12 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
   const [typed, setTyped] = useState("/");
   const [entries, setEntries] = useState<readonly Entry[] | null>(null);
   const [listing, setListing] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  /** What went wrong last; `reconnect` when it was the server's files that could not be read,
+   *  as when their connection dropped. */
+  const [problem, setProblemState] = useState<{ readonly text: string; readonly reconnect: boolean } | null>(null);
+  const setProblem = (text: string | null, reconnect = false) => setProblemState(text === null ? null : { text, reconnect });
+  /** What was just queued, said in the status line until the next listing. */
+  const [queued, setQueued] = useState<string | null>(null);
   const [showHidden, setShowHidden] = useState(false);
   const [sort, setSort] = useState<Sort>({ column: "name", descending: false });
   const [selected, setSelected] = useState(0);
@@ -104,8 +114,9 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
       if (result.status === "ok") {
         setEntries(result.data);
         setProblem(null);
+        setQueued(null);
       } else {
-        setProblem(errorText(t, "listFiles", result.error));
+        setProblem(errorText(t, "listFiles", result.error), true);
       }
     },
     [handle, t],
@@ -148,6 +159,30 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
     else setProblem(null);
     setAsk(null);
     await reload(path);
+    list.current?.focus();
+  };
+  /** Downloads an entry to the Downloads folder, through the core's queue (SSH-55): asked
+   *  first when something is there already. */
+  const download = async (entry: Entry) => {
+    if (handle === null || !canDownload(entry)) return;
+    const remote = joined(path, entry.name);
+    const place = await commands.downloadPlace(remote);
+    if (place.status === "error") {
+      setProblem(errorText(t, "download", place.error));
+      return;
+    }
+    if (place.data.exists) setAsk({ kind: "exists", entry, local: place.data.local });
+    else await queue(entry, "replace", place.data.local);
+  };
+  const queue = async (entry: Entry, exists: WhenExistsItem, local: string) => {
+    if (handle === null) return;
+    setAsk(null);
+    const result = await commands.transferDownload(handle, joined(path, entry.name), exists);
+    if (result.status === "error") setProblem(errorText(t, "download", result.error));
+    else {
+      setProblem(null);
+      setQueued(t("files.queued", { name: entry.name, local }));
+    }
     list.current?.focus();
   };
   const sortBy = (column: SortColumn) =>
@@ -201,6 +236,7 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
     ...(entry
       ? [
           { id: "open", label: t("files.open"), disabled: !entry.readable || entry.kind === "file" || entry.kind === "other", onSelect: () => void open(entry) },
+          { id: "download", label: t("files.download"), disabled: !canDownload(entry), onSelect: () => void download(entry) },
           { id: "rename", label: t("files.rename"), disabled: !entry.readable, onSelect: () => setAsk({ kind: "rename", entry }) },
           { id: "permissions", label: t("files.permissions"), disabled: !entry.readable, onSelect: () => setAsk({ kind: "permissions", entry }) },
         ]
@@ -252,11 +288,13 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
       {problem !== null && (
         <div className="files-problem" role="alert">
           <Icon name="error" />
-          <span>{problem}</span>
+          <span>{problem.text}</span>
           {/* A connection that dropped is opened again only when the person asks. */}
-          <button type="button" className="button" onClick={() => setAttempt((n) => n + 1)}>
-            {t("files.connectAgain")}
-          </button>
+          {problem.reconnect && (
+            <button type="button" className="button" onClick={() => setAttempt((n) => n + 1)}>
+              {t("files.connectAgain")}
+            </button>
+          )}
         </div>
       )}
       <div className="files-header" role="presentation">
@@ -329,7 +367,9 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
             ? t("files.opening")
             : listing
               ? t("files.listing", { path })
-              : t(opened.withoutSftp ? "files.countWithoutSftp" : "files.count", {
+              : queued !== null
+                ? queued
+                : t(opened.withoutSftp ? "files.countWithoutSftp" : "files.count", {
                   count: rows.length.toLocaleString(i18n.language),
                   connection: String(opened.connection),
                 })}
@@ -344,8 +384,52 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
           onClose={() => setMenu(null)}
         />
       )}
-      {ask && handle !== null && <AskDialog ask={ask} path={path} handle={handle} onCancel={() => setAsk(null)} onDone={act} />}
+      {ask && handle !== null && ask.kind === "exists" && (
+        <ExistsDialog name={ask.entry.name} local={ask.local} onCancel={() => setAsk(null)} onChoose={(exists) => void queue(ask.entry, exists, ask.local)} />
+      )}
+      {ask && handle !== null && ask.kind !== "exists" && <AskDialog ask={ask} path={path} handle={handle} onCancel={() => setAsk(null)} onDone={act} />}
     </section>
+  );
+}
+
+/** Whether an entry can be downloaded: a file or a folder whose name the server's bytes spell
+ *  as text. A link or a device is left, as a folder's tree leaves them. */
+function canDownload(entry: Entry): boolean {
+  return entry.readable && (entry.kind === "file" || entry.kind === "folder");
+}
+
+/** Something is already where a download goes: replace it, continue it from what is there, or
+ *  skip what exists. Cancel, which has the focus, queues nothing. */
+function ExistsDialog({
+  name,
+  local,
+  onCancel,
+  onChoose,
+}: {
+  name: string;
+  local: string;
+  onCancel: () => void;
+  onChoose: (exists: WhenExistsItem) => void;
+}) {
+  const { t } = useTranslation("shell");
+  return (
+    <Dialog title={t("files.existsTitle")} size="md" onCancel={onCancel}>
+      <p className="dialog-text">{t("files.existsBody", { name, local })}</p>
+      <div className="dialog-actions">
+        <button type="button" className="button" data-autofocus onClick={onCancel}>
+          {t("dialog.cancel")}
+        </button>
+        <button type="button" className="button" onClick={() => onChoose("skip")}>
+          {t("files.existsSkip")}
+        </button>
+        <button type="button" className="button" onClick={() => onChoose("resume")}>
+          {t("files.existsResume")}
+        </button>
+        <button type="button" className="button button-primary" onClick={() => onChoose("replace")}>
+          {t("files.existsReplace")}
+        </button>
+      </div>
+    </Dialog>
   );
 }
 
@@ -357,7 +441,7 @@ function AskDialog({
   onCancel,
   onDone,
 }: {
-  ask: Ask;
+  ask: ChangeAsk;
   path: string;
   handle: number;
   onCancel: () => void;

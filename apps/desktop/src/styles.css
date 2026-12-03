@@ -137,6 +137,8 @@
   --files-col-size: 80px;
   --files-col-date: 132px;
   --files-col-mode: 92px;
+  /* The transfers panel (SSH-55): a progress bar's height. */
+  --progress-h: 4px;
   --empty-max-w: 360px;
   /* Dialogs (docs/ui-guidelines.md: 400, 560 or 760px wide), menus and a few fields. */
   --dialog-sm: 400px;
@@ -2393,4 +2395,103 @@ button {
 .files-status-trouble > span,
 .files-problem > span {
   flex: 1;
+}
+
+/* The transfers panel (SSH-55): the queue, newest first; each job's state is text, its bar only
+   what is known. The activity bar's count of jobs with work to do. */
+.activity-count {
+  position: absolute;
+  top: var(--space-xs);
+  right: var(--space-xs);
+  min-width: var(--icon-md);
+  padding: 0 var(--space-2xs);
+  border-radius: var(--radius-sm);
+  color: var(--accent-text);
+  background: var(--accent);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--leading-xs);
+  text-align: center;
+}
+.transfers-problem {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin: 0;
+  padding: var(--space-xs) var(--space-lg);
+  color: var(--danger-fg);
+  background: var(--danger-soft);
+  font-size: var(--text-sm);
+}
+.transfers-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+.transfer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: var(--space-md) var(--space-md) var(--space-md) var(--space-lg);
+  border-bottom: var(--hairline) solid var(--line);
+}
+.transfer-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+.transfer-head > .icon {
+  flex: none;
+  color: var(--muted);
+}
+.transfer-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.transfer-route,
+.transfer-state {
+  margin: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.transfer-route {
+  font-family: var(--font-code);
+}
+.transfer-state {
+  font-variant-numeric: tabular-nums;
+}
+.transfer-state-trouble {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  color: var(--danger-fg);
+  white-space: normal;
+}
+.transfer-progress {
+  width: 100%;
+  height: var(--progress-h);
+  border: 0;
+  border-radius: var(--radius-sm);
+  appearance: none;
+  background: var(--line);
+  overflow: hidden;
+}
+.transfer-progress::-webkit-progress-bar {
+  background: var(--line);
+}
+.transfer-progress::-webkit-progress-value {
+  background: var(--accent);
+}
+.transfer-progress::-moz-progress-bar {
+  background: var(--accent);
 }

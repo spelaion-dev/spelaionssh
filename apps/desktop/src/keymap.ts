@@ -7,6 +7,7 @@
 export type CommandId =
   | "command_palette"
   | "toggle_side_panel"
+  | "transfers_panel"
   | "full_screen"
   | "open_settings"
   | "new_connection"
@@ -37,6 +38,7 @@ export type CommandSpec = { readonly id: CommandId; readonly keys: string };
 export const COMMANDS: readonly CommandSpec[] = [
   { id: "command_palette", keys: "Ctrl+Shift+P" },
   { id: "toggle_side_panel", keys: "Ctrl+B" },
+  { id: "transfers_panel", keys: "" },
   { id: "full_screen", keys: "F11" },
   { id: "open_settings", keys: "Ctrl+," },
   { id: "new_connection", keys: "" },
@@ -256,6 +258,7 @@ export function needsTab(id: CommandId): boolean {
       return true;
     case "command_palette":
     case "toggle_side_panel":
+    case "transfers_panel":
     case "full_screen":
     case "open_settings":
     case "new_connection":

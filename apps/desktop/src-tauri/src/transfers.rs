@@ -1,0 +1,404 @@
+//! The transfers panel's commands (SSH-55, FILE-4): the core's queue (`Core::transfers`), shared
+//! by every window, listed, changed by id, and told to every window as it changes. A download
+//! started from an explorer goes to the system's Downloads folder, under the remote name, which
+//! is checked here: the page never names a local path. File contents never pass through it.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+use spelaionssh_core::files::RemotePath;
+use spelaionssh_core::transfers::{
+    Job, TransferEvent, TransferId, TransferState, TransferSummary, Waiting, WhenExists,
+};
+use spelaionssh_desktop_macros::command;
+use tauri::{AppHandle, Manager, State};
+use tauri_specta::Event;
+
+use crate::connections::ConnectionKeyItem;
+use crate::error::{CmdResult, CommandError};
+use crate::sessions::Sessions;
+
+/// A transfer's id on the page. Exact up to 2^53, far past any run of the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(transparent)]
+pub struct TransferIdItem(#[specta(type = u32)] pub u64);
+
+/// Why a queued transfer waits.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum WaitingItem {
+    /// Behind others: two already run on its server's connection.
+    InLine,
+    /// The server takes no more sessions on its connection; it starts when one is free.
+    NoFreeSession { message: String },
+}
+
+/// A transfer's lifecycle, as the core has it (`TransferState`). Byte counts are exact up to
+/// 2^53 (8 PiB).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum TransferStateItem {
+    Queued {
+        waiting: WaitingItem,
+    },
+    #[serde(rename_all = "camelCase")]
+    Running {
+        #[specta(type = u32)]
+        done: u64,
+        #[specta(type = Option<u32>)]
+        total: Option<u64>,
+        #[specta(type = u32)]
+        bytes_per_second: u64,
+    },
+    Paused {
+        #[specta(type = u32)]
+        done: u64,
+        #[specta(type = Option<u32>)]
+        total: Option<u64>,
+    },
+    Done {
+        #[specta(type = u32)]
+        bytes: u64,
+        #[specta(type = u32)]
+        files: u64,
+    },
+    Failed {
+        message: String,
+    },
+    Cancelled,
+}
+
+impl From<TransferState> for TransferStateItem {
+    fn from(state: TransferState) -> Self {
+        match state {
+            TransferState::Queued { waiting } => TransferStateItem::Queued {
+                waiting: match waiting {
+                    Waiting::InLine => WaitingItem::InLine,
+                    Waiting::NoFreeSession { message } => WaitingItem::NoFreeSession { message },
+                },
+            },
+            TransferState::Running {
+                done,
+                total,
+                bytes_per_second,
+            } => TransferStateItem::Running {
+                done,
+                total,
+                bytes_per_second,
+            },
+            TransferState::Paused { done, total } => TransferStateItem::Paused { done, total },
+            TransferState::Done { bytes, files } => TransferStateItem::Done { bytes, files },
+            TransferState::Failed { message } => TransferStateItem::Failed { message },
+            TransferState::Cancelled => TransferStateItem::Cancelled,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum TransferDirectionItem {
+    Download,
+    Upload,
+}
+
+/// One transfer, as the panel lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct TransferItem {
+    pub id: TransferIdItem,
+    pub connection: ConnectionKeyItem,
+    pub direction: TransferDirectionItem,
+    /// The path on the server, as its bytes read as text.
+    pub remote: String,
+    /// The path on this computer.
+    pub local: String,
+    pub state: TransferStateItem,
+}
+
+impl From<TransferSummary> for TransferItem {
+    fn from(summary: TransferSummary) -> Self {
+        let (direction, remote, local) = match summary.job {
+            Job::Download { remote, local } => (TransferDirectionItem::Download, remote, local),
+            Job::Upload { local, remote } => (TransferDirectionItem::Upload, remote, local),
+        };
+        TransferItem {
+            id: TransferIdItem(summary.id.0),
+            connection: ConnectionKeyItem::from(&summary.connection),
+            direction,
+            remote: remote.display(),
+            local: local.to_string_lossy().into_owned(),
+            state: summary.state.into(),
+        }
+    }
+}
+
+/// A transfer changed, told to every window: the panel of each shows the same queue.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferChanged {
+    pub id: TransferIdItem,
+    pub state: TransferStateItem,
+}
+
+/// The finished transfers were cleared, told to every window: each lists the queue again.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+pub struct TransfersCleared;
+
+/// What to do with a file that already exists where it goes, asked once for the batch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum WhenExistsItem {
+    Replace,
+    Skip,
+    Resume,
+}
+
+impl From<WhenExistsItem> for WhenExists {
+    fn from(item: WhenExistsItem) -> Self {
+        match item {
+            WhenExistsItem::Replace => WhenExists::Replace,
+            WhenExistsItem::Skip => WhenExists::Skip,
+            WhenExistsItem::Resume => WhenExists::Resume,
+        }
+    }
+}
+
+/// Where a download would go, and whether something is there already.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct DownloadPlaceItem {
+    pub local: String,
+    pub exists: bool,
+}
+
+/// Tells every window of every change of the queue, in order (SSH-55).
+pub fn announce_to(sessions: &Sessions, app: AppHandle) {
+    let transfers = sessions.core().transfers().clone();
+    let mut events = transfers.subscribe();
+    tauri::async_runtime::spawn(async move {
+        while let Some(TransferEvent { id, state }) = events.recv().await {
+            let _ = TransferChanged {
+                id: TransferIdItem(id.0),
+                state: state.into(),
+            }
+            .emit(&app);
+        }
+    });
+}
+
+fn sessions<'a>(state: &'a State<'_, Option<Sessions>>) -> CmdResult<&'a Sessions> {
+    state.as_ref().ok_or(CommandError::NoPersonalFolder)
+}
+
+// The queue starts its transfers as tasks of the async runtime, so its commands run there (a
+// sync command runs on the main thread, outside it).
+
+/// Every transfer, oldest first.
+#[command]
+pub async fn transfers_list(state: State<'_, Option<Sessions>>) -> CmdResult<Vec<TransferItem>> {
+    Ok(sessions(&state)?
+        .core()
+        .transfers()
+        .list()
+        .into_iter()
+        .map(TransferItem::from)
+        .collect())
+}
+
+#[command]
+pub async fn transfer_cancel(
+    id: TransferIdItem,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<()> {
+    sessions(&state)?
+        .core()
+        .transfers()
+        .cancel(TransferId(id.0));
+    Ok(())
+}
+
+#[command]
+pub async fn transfer_pause(
+    id: TransferIdItem,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<()> {
+    sessions(&state)?.core().transfers().pause(TransferId(id.0));
+    Ok(())
+}
+
+/// Continues a paused transfer, or tries a failed one again from what is already there.
+#[command]
+pub async fn transfer_resume(
+    id: TransferIdItem,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<()> {
+    sessions(&state)?
+        .core()
+        .transfers()
+        .resume(TransferId(id.0));
+    Ok(())
+}
+
+/// Forgets the finished transfers, in every window. Returns how many.
+#[command]
+pub async fn transfers_clear_finished(
+    app: AppHandle,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<u32> {
+    let cleared = sessions(&state)?.core().transfers().clear_finished();
+    let _ = TransfersCleared.emit(&app);
+    Ok(u32::try_from(cleared).unwrap_or(u32::MAX))
+}
+
+/// The last part of a remote path, if it can be a file's name on this computer: valid UTF-8,
+/// not `.` or `..`, and nothing a path or this system's file names would read otherwise.
+pub(crate) fn local_name(remote: &RemotePath) -> Option<String> {
+    let bytes = remote.as_bytes();
+    let trimmed = bytes
+        .iter()
+        .rposition(|byte| *byte != b'/')
+        .map(|end| &bytes[..=end])?;
+    let last = match trimmed.iter().rposition(|byte| *byte == b'/') {
+        Some(at) => &trimmed[at + 1..],
+        None => trimmed,
+    };
+    let name = std::str::from_utf8(last).ok()?;
+    let forbidden = |c: char| {
+        c.is_control() || matches!(c, '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*')
+    };
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.chars().any(forbidden)
+        || name.ends_with(' ')
+        || name.ends_with('.')
+        || is_reserved_on_windows(name)
+    {
+        return None;
+    }
+    Some(name.to_owned())
+}
+
+/// `CON`, `NUL`, `COM1`… with or without an extension: Windows opens a device for them.
+fn is_reserved_on_windows(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.len() == 4
+            && stem.as_bytes()[3].is_ascii_digit())
+}
+
+fn download_dir(app: &AppHandle) -> CmdResult<PathBuf> {
+    app.path()
+        .download_dir()
+        .map_err(|error| CommandError::FilesFailed {
+            detail: format!("the Downloads folder is not known: {error}"),
+        })
+}
+
+fn place(folder: &Path, remote: &RemotePath) -> CmdResult<PathBuf> {
+    let name = local_name(remote).ok_or_else(|| CommandError::FilesFailed {
+        detail: format!(
+            "{}: its name cannot be a file's name on this computer",
+            remote.display()
+        ),
+    })?;
+    Ok(folder.join(name))
+}
+
+/// Where downloading `remote` would put it, and whether something is there already: the page
+/// asks what to do then, once.
+#[command]
+pub async fn download_place(remote: String, app: AppHandle) -> CmdResult<DownloadPlaceItem> {
+    let local = place(&download_dir(&app)?, &RemotePath::from(remote.as_str()))?;
+    Ok(DownloadPlaceItem {
+        exists: local.symlink_metadata().is_ok(),
+        local: local.to_string_lossy().into_owned(),
+    })
+}
+
+/// Queues the download of `remote` (a file or a folder's tree), from explorer `handle`'s
+/// server, to the Downloads folder under its own name.
+#[command]
+pub async fn transfer_download(
+    handle: u32,
+    remote: String,
+    exists: WhenExistsItem,
+    app: AppHandle,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<TransferIdItem> {
+    let opened = crate::files::opened(handle)?;
+    let remote = RemotePath::from(remote.as_str());
+    let local = place(&download_dir(&app)?, &remote)?;
+    let id = sessions(&state)?.core().transfers().add(
+        opened.key,
+        opened.files,
+        Job::Download { remote, local },
+        exists.into(),
+    );
+    Ok(TransferIdItem(id.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn name(path: &[u8]) -> Option<String> {
+        local_name(&RemotePath::new(path.to_vec()))
+    }
+
+    #[test]
+    fn a_download_takes_the_last_part_of_the_remote_path() {
+        assert_eq!(name(b"/var/log/syslog").as_deref(), Some("syslog"));
+        assert_eq!(name(b"/srv/site/").as_deref(), Some("site"));
+        assert_eq!(name(b"notes.txt").as_deref(), Some("notes.txt"));
+    }
+
+    #[test]
+    fn a_remote_name_never_becomes_a_path_or_a_device_here() {
+        for hostile in [
+            &b"/"[..],
+            b"/tmp/..",
+            b"/tmp/.",
+            b"/tmp/a\\..\\..\\evil",
+            b"/tmp/C:evil",
+            b"/tmp/na\xffme",
+            b"/tmp/line\nbreak",
+            b"/tmp/NUL",
+            b"/tmp/com1.txt",
+            b"/tmp/trailing.",
+            b"/tmp/trailing ",
+            b"/tmp/what?",
+        ] {
+            assert_eq!(
+                name(hostile),
+                None,
+                "{:?}",
+                String::from_utf8_lossy(hostile)
+            );
+        }
+        assert_eq!(name(b"/tmp/console.log").as_deref(), Some("console.log"));
+        assert_eq!(name(b"/tmp/COM10").as_deref(), Some("COM10"));
+    }
+
+    #[test]
+    fn every_state_reaches_the_page_as_the_core_has_it() {
+        let running = TransferStateItem::from(TransferState::Running {
+            done: 5,
+            total: Some(10),
+            bytes_per_second: 2,
+        });
+        assert_eq!(
+            serde_json::to_value(running).unwrap(),
+            serde_json::json!({"kind": "running", "done": 5, "total": 10, "bytesPerSecond": 2})
+        );
+        let waiting = TransferStateItem::from(TransferState::Queued {
+            waiting: Waiting::NoFreeSession {
+                message: "full".into(),
+            },
+        });
+        assert_eq!(
+            serde_json::to_value(waiting).unwrap(),
+            serde_json::json!({"kind": "queued", "waiting": {"kind": "noFreeSession", "message": "full"}})
+        );
+    }
+}

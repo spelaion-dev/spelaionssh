@@ -28,6 +28,7 @@ import { Sidebar } from "./components/Sidebar";
 import { TabStrip } from "./components/TabStrip";
 import { TerminalView } from "./components/TerminalView";
 import { UpdateDialog, UpdateNotice } from "./components/Updates";
+import { TransfersPanel, useTransfers } from "./components/TransfersPanel";
 import {
   type Connection,
   adopted,
@@ -72,7 +73,8 @@ import {
 import { followSettings, type Settings, type SettingsCategory } from "./settings";
 import { PANE_KEYS, paneKey } from "./shortcuts";
 import { type Direction, focusedOf, neighbour, panesOf, resized, swapped, tiled, withSizes } from "./panes";
-import { CONNECTIONS, HIDDEN, type SidePanel, toggled } from "./sidePanel";
+import { CONNECTIONS, HIDDEN, pressed, type SidePanel, toggled } from "./sidePanel";
+import { activeCount } from "./transfers";
 import { bindings, type CommandId, commandFor, isShellKey, keysOf, needsTab, setKeysInForce } from "./keymap";
 import { CommandPalette } from "./components/CommandPalette";
 import type { SidebarRequest } from "./components/Sidebar";
@@ -94,6 +96,7 @@ const OPENING_SIZE = { cols: 120, rows: 32 };
 export default function App({ initial }: { initial: SettingsState_Serialize | null }) {
   const { t } = useTranslation("shell");
   const [panel, setPanel] = useState<SidePanel>(CONNECTIONS);
+  const transfers = useTransfers();
   const [tabs, setTabs] = useState<Tabs>(NO_TABS);
   const [settings, setSettings] = useState<Settings | null>(initial?.settings ?? null);
   const [settingsProblem, setSettingsProblem] = useState<FileProblemItem | null>(initial?.problem ?? null);
@@ -678,6 +681,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       case "toggle_side_panel":
         setPanel(toggled);
         return;
+      case "transfers_panel":
+        setPanel((current) => pressed(current, "transfers"));
+        return;
       case "full_screen":
         void commands.toggleFullScreen();
         return;
@@ -800,7 +806,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       <ActivityBar
         panel={panel}
         settingsOpen={settingsOpen !== null}
-        onToggle={() => setPanel(toggled)}
+        activeTransfers={activeCount(transfers)}
+        onPress={(view) => setPanel((current) => pressed(current, view))}
         onSettings={() => openSettings()}
       />
       {panel.kind === "connections" && (
@@ -815,6 +822,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           request={sidebarRequest}
         />
       )}
+      {panel.kind === "transfers" && <TransfersPanel transfers={transfers} onHide={() => setPanel(HIDDEN)} />}
       <main className="main" aria-label={t("sessions.label")}>
         {(() => {
           const offer = offered(update);
