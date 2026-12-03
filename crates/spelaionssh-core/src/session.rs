@@ -40,9 +40,11 @@ pub enum SessionKind {
 }
 
 /// The part of connecting a session is on, shown to the person as text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ConnectStage {
+    /// Running the person's tool that runs to its end before the session connects (ADR-018).
+    BeforeConnect { tool: String },
     /// Reaching the route's proxy.
     Proxy,
     /// Connecting to and authenticating on a hop: `index` is 0-based, `total` counts every
@@ -96,8 +98,34 @@ pub enum FailureKind {
     SessionRefused { hop: FailedHop, open: u32 },
     /// The person cancelled a prompt, or closed the session while it connected.
     Cancelled,
+    /// The person's tool that runs before connecting stopped the connection (ADR-018): its
+    /// output is in the terminal.
+    BeforeConnect {
+        tool: String,
+        problem: BeforeConnectProblem,
+    },
     /// Anything else: what failed, in the transport's or the system's words.
     Other { detail: String },
+}
+
+/// How the person's tool that runs before connecting stopped the connection (ADR-018).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum BeforeConnectProblem {
+    /// It is not one of the person's own tools (one the app brings never runs this way).
+    NotDefined,
+    /// It ended with this exit status.
+    Exited { code: i32 },
+    /// It was ended by a signal.
+    Ended,
+    /// It did not end within its time limit, and was stopped.
+    TimedOut { seconds: u32 },
+    /// It could not start; `detail` is the system's words.
+    NotStarted { detail: String },
+    /// The person said yes to a team folder, and the answer could not be kept.
+    AnswerNotKept { detail: String },
+    /// The person's answers to team folders do not load.
+    AnswersUnreadable { detail: String },
 }
 
 /// The part of a route that failed: its hop, counted from 1, and its host.

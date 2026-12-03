@@ -16,6 +16,7 @@ const QUESTIONS = [
   { kind: "challenge", hop: 0, host: "web-1", instructions: "Two-factor", prompt: "Code: ", echo: true },
   { kind: "challenge", hop: 0, host: "web-1", instructions: "", prompt: "Password: ", echo: false },
   { kind: "anotherConnection", host: "web-1", port: 22, user: "ops", limit: 10 },
+  { kind: "toolBeforeConnecting", tool: "vpn", program: "vpn-up.exe", folder: "C:\teams\ops" },
 ];
 
 function prompt(id, question = QUESTIONS[0]) {
@@ -59,7 +60,7 @@ test("every question has its texts in English and Spanish, naming the connection
   }
 });
 
-test("only a server's key and a second connection are accepted; the rest take a secret", () => {
+test("only a server's key, a second connection and a team folder's tool are accepted; the rest take a secret", () => {
   const takes = QUESTIONS.map((question) => promptTexts("c", question).takes);
   assert.deepEqual(takes, [
     { kind: "accept" },
@@ -70,7 +71,14 @@ test("only a server's key and a second connection are accepted; the rest take a 
     { kind: "secret", shown: true },
     { kind: "secret", shown: false },
     { kind: "accept" },
+    { kind: "accept" },
   ]);
+});
+
+test("a team folder's tool names the folder and the program it starts", () => {
+  const shown = promptTexts("Web 1", QUESTIONS[8]);
+  assert.deepEqual(shown.body.values, { connection: "Web 1", tool: "vpn", folder: "C:\teams\ops" });
+  assert.deepEqual(shown.detail?.values, { program: "vpn-up.exe" });
 });
 
 test("a dialog shows the fingerprint, the key file and the server's own words as given", () => {
@@ -87,12 +95,12 @@ test("a dialog shows the fingerprint, the key file and the server's own words as
 test("a key's passphrase may keep the key unlocked until the app closes, where offered alone", () => {
   const offered = QUESTIONS.map((question) => promptTexts("c", question).keep?.key ?? null);
   // Only the first passphrase question offers it (`canKeep`); no other question has the choice.
-  assert.deepEqual(offered, [null, "prompts.keyPassphrase.keep", null, null, null, null, null, null]);
+  assert.deepEqual(offered, [null, "prompts.keyPassphrase.keep", null, null, null, null, null, null, null]);
 });
 
 test("a key's passphrase may also be remembered in the keychain, only where offered with keeping", () => {
   const offered = QUESTIONS.map((question) => promptTexts("c", question).remember?.key ?? null);
-  assert.deepEqual(offered, [null, "prompts.keyPassphrase.remember", null, null, null, null, null, null]);
+  assert.deepEqual(offered, [null, "prompts.keyPassphrase.remember", null, null, null, null, null, null, null]);
   const noKeychain = { ...QUESTIONS[1], canRemember: false };
   assert.equal(promptTexts("c", noKeychain).remember, null);
 });

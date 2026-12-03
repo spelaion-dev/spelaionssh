@@ -657,6 +657,42 @@ open = true          # it opens when the server is opened, instead of a terminal
 - You start a tool (from the menu, the palette, or by opening the server): never an agent, the
   MCP server or a reconnect.
 
+### A tool that runs before connecting
+
+A server can run one of your own tools to its end before its session connects (ADR-018,
+SSH-129): bring a VPN up, fetch something. WinSSHTerm's custom launch tools do this.
+
+```toml
+# in a server's file, or a _folder.toml
+before_connect = "vpn"     # one of your tools in ssh/tools.toml; "" for none
+```
+
+```toml
+# ssh/tools.toml
+[[tool]]
+name = "vpn"
+program = "C:/Tools/vpn-up.exe"
+args = ["--to", "{host}"]
+time_limit = 60            # seconds it may run before connecting; 60 when absent, at most 3600
+```
+
+- **Only a tool of yours**, from your `ssh/tools.toml`: never one the app brings (`rdp`,
+  `vnc`, `browser`) and never a program. A name you have not defined stops the connection,
+  saying what to define.
+- **It is the first stage of connecting:** the tab says it is running. Its placeholders are the
+  server's (`{host}` is the server's own host, never a forward), and no secret is handed to it.
+- **It runs to its end within its `time_limit`.** If it ends with an error, runs out of time
+  (it is stopped) or cannot start, the connection does not start. Its output is shown in the
+  session's terminal, and never written to the session's log. Closing the session stops it.
+- **From a team folder:** the first time a team folder asks for a given tool of yours, you are
+  asked. A yes is kept in `ssh/before-connect.toml` in your personal folder, by the folder and
+  the tool, and that folder is not asked about that tool again; a no is not kept, so the next
+  connection asks again. With nobody to ask (the command line), it is a no. The field itself is
+  in the review of the folder's changes like any other.
+- **Only for a session you open.** An agent's call to such a server is refused, saying why.
+  The file explorer, transfers, forwards and tools that open the server's route without a
+  session do not run it yet.
+
 ## Variables
 
 | Form | Value |
@@ -723,6 +759,7 @@ The nearest value wins: the server's own, then each `_folder.toml` going up to `
 - A single value replaces: `user`, `port`, `env`, `tunnel`, `password`, `knock_pause_ms`,
   `legacy_algorithms`.
 - A list replaces whole: `auth`, `tags`, `knock`, `tools`.
+- `before_connect` replaces too, and `""` is none, whatever a folder says.
 - A table merges field by field: `[terminal]`, `[session]` (`log` among them), `[files]`;
   `env` inside `[session]` merges variable by variable.
 - `host`, `name` and `description` are never inherited. A folder's own `name` and

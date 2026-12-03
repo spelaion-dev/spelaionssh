@@ -88,6 +88,14 @@ pub enum QuestionItem {
         user: String,
         limit: u32,
     },
+    /// A team folder asks, for the first time, to run the person's own tool `tool` (which
+    /// starts `program`) before its server connects (ADR-018): accepting lets that folder run
+    /// that tool from then on.
+    ToolBeforeConnecting {
+        tool: String,
+        program: String,
+        folder: String,
+    },
 }
 
 impl From<&Question> for QuestionItem {
@@ -157,6 +165,15 @@ impl From<&Question> for QuestionItem {
                 port: *port,
                 user: user.clone(),
                 limit: small(*limit),
+            },
+            Question::ToolBeforeConnecting {
+                tool,
+                program,
+                folder,
+            } => Self::ToolBeforeConnecting {
+                tool: tool.clone(),
+                program: program.clone(),
+                folder: folder.display().to_string(),
             },
         }
     }

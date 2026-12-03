@@ -1,6 +1,7 @@
 //! The questions a session asks the person while it connects, as data a window can show
 //! (ADR-007): an unknown server's key, a key's passphrase, a password, a keyboard-interactive
-//! question, a second connection (ADR-021).
+//! question, a second connection (ADR-021), a team folder's first ask to run one of the
+//! person's tools before connecting (ADR-018).
 //!
 //! An adapter that has a person in front of it (the desktop app) does not implement
 //! [`Interaction`] itself: it asks [`Prompts::interaction`] for one, giving it an [`Asker`]
@@ -8,7 +9,8 @@
 //! [`Prompts::answer`], and it is here, not in the adapter, that it is checked against the
 //! question it answers:
 //!
-//! - only an unknown server's key or a second connection can be accepted, and only with
+//! - only an unknown server's key, a second connection or a tool to run before connecting can
+//!   be accepted, and only with
 //!   [`Answer::Accept`]; only a question for a secret takes a secret, and only as a [`Secret`];
 //!   an answer that does not fit its question cancels it;
 //! - only the owner of a question (the window that opened the session) can answer it;
@@ -28,7 +30,7 @@ use async_trait::async_trait;
 use serde::Serialize;
 use spelaion_transport::{
     AnotherConnection, HostInfo, Interaction, KeyPassphraseAnswer, PasswordAnswer, Secret,
-    SecretRequest,
+    SecretRequest, ToolBeforeConnecting,
 };
 use tokio::sync::oneshot;
 
@@ -103,6 +105,13 @@ pub enum Question {
         user: String,
         limit: usize,
     },
+    /// A team folder asks, for the first time, for one of the person's own tools to run before
+    /// its server connects (ADR-018): accepting it lets that folder run that tool from then on.
+    ToolBeforeConnecting {
+        tool: String,
+        program: String,
+        folder: PathBuf,
+    },
 }
 
 impl Question {
@@ -171,10 +180,20 @@ impl Question {
         }
     }
 
+    fn tool_before_connecting(request: &ToolBeforeConnecting) -> Self {
+        Question::ToolBeforeConnecting {
+            tool: request.tool.clone(),
+            program: request.program.clone(),
+            folder: request.folder.clone(),
+        }
+    }
+
     /// What the question takes: a yes, or a secret, which may be to remember.
     fn takes(&self) -> Takes {
         match self {
-            Question::UnknownHost { .. } | Question::AnotherConnection { .. } => Takes::Accept,
+            Question::UnknownHost { .. }
+            | Question::AnotherConnection { .. }
+            | Question::ToolBeforeConnecting { .. } => Takes::Accept,
             Question::Password {
                 can_remember: true, ..
             } => Takes::SecretMayBeRemembered,
@@ -666,6 +685,13 @@ impl Interaction for Asking {
     async fn confirm_another_connection(&self, request: &AnotherConnection) -> bool {
         matches!(
             self.ask(Question::another_connection(request)).await,
+            Answer::Accept
+        )
+    }
+
+    async fn confirm_tool_before_connecting(&self, request: &ToolBeforeConnecting) -> bool {
+        matches!(
+            self.ask(Question::tool_before_connecting(request)).await,
             Answer::Accept
         )
     }

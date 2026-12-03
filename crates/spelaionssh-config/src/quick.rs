@@ -187,6 +187,7 @@ impl Config {
             session: SessionOptions::default(),
             files: crate::FileOptions::default(),
             tools: Vec::new(),
+            before_connect: None,
             network: self.network_defaults(),
             knock: None,
             legacy_algorithms: false,

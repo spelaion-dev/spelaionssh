@@ -329,7 +329,9 @@ async fn a_changed_host_key_fails_with_its_file_and_line_and_no_answer_can_accep
     let prompts = Prompts::new();
     // A window that says yes to everything, with a secret too, whatever it is asked.
     let window = Window::new(&prompts, |question| match question {
-        Question::UnknownHost { .. } | Question::AnotherConnection { .. } => Answer::Accept,
+        Question::UnknownHost { .. }
+        | Question::AnotherConnection { .. }
+        | Question::ToolBeforeConnecting { .. } => Answer::Accept,
         Question::KeyPassphrase { .. }
         | Question::Password { .. }
         | Question::ProxyPassword { .. }
