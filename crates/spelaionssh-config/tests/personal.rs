@@ -428,3 +428,38 @@ fn a_saved_server_loads_and_resolves_as_saved() {
     };
     assert_eq!((server.host.as_str(), server.port), ("router.lab", 2200));
 }
+
+#[test]
+fn the_settings_keepalive_applies_to_a_server_that_sets_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = "schema_version = 1\nhost = \"web\"\nuser = \"deploy\"\n";
+    write(dir.path(), "servers/plain.toml", plain);
+    let own = format!("{plain}keepalive_interval = 40\n");
+    write(dir.path(), "servers/own.toml", &own);
+    let off = format!("{plain}keepalive_interval = 0\n");
+    write(dir.path(), "servers/off.toml", &off);
+    let interval = |config: &Config, id: &str| {
+        config
+            .resolve(&personal(id))
+            .unwrap()
+            .network
+            .keepalive_interval
+    };
+
+    let config = Config::load(dir.path(), &[]).with_keepalive_interval(5);
+    assert_eq!(interval(&config, "plain"), Some(5));
+    assert_eq!(interval(&config, "own"), Some(40), "the server's own wins");
+    assert_eq!(interval(&config, "off"), None, "and so does its 0");
+
+    let none = Config::load(dir.path(), &[]).with_keepalive_interval(0);
+    assert_eq!(
+        interval(&none, "plain"),
+        None,
+        "0 in the settings sends none"
+    );
+    let untouched = Config::load(dir.path(), &[]);
+    assert_eq!(
+        interval(&untouched, "plain"),
+        NetworkOptions::default().keepalive_interval
+    );
+}

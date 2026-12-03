@@ -41,6 +41,12 @@ export const commands = {
 	openSession: (key: ConnectionKeyItem_Deserialize, size: TerminalSizeItem) => typedError<SessionIdItem, CommandError>(__TAURI_INVOKE("open_session", { key, size })),
 	/**  Ends the session, whatever its state. */
 	closeSession: (session: SessionIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("close_session", { session })),
+	/**
+	 *  Connects a disconnected or failed session again, in the same tab: the files are read again
+	 *  first, and its questions are asked in the window that called this. Nothing typed before is
+	 *  sent again. A session that is connecting or connected is left as it is.
+	 */
+	reconnectSession: (session: SessionIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("reconnect_session", { session })),
 	/**  Detaches a view; its session goes on. */
 	detachView: (view: ViewIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("detach_view", { view })),
 	/**  The view has drawn its session's output up to `offset`. */

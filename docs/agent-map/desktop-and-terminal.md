@@ -29,7 +29,10 @@ terminal already takes a new font, size, cursor, scrollback and renderer at once
 the settings choose; the session's state written in the tab and in the status line under the
 terminal; the two options (a clean exit closes the tab; a server's title names it, made a short
 plain label); the window's title from the settings' pattern, set by `set_window_title` from the
-server's own configuration. Reconnecting from a tab is SSH-37's, the smoke test SSH-26's.
+server's own configuration. The tab's menu reconnects a disconnected or failed session
+(SSH-37: `reconnect_session`, `canReconnect`), its questions in that window. The files are
+loaded with the settings' keepalive (`load_config` in `sessions.rs`). The smoke test is
+SSH-26's.
 Copy and paste (SSH-24): each system's keys, the terminal's menu, the mouse's buttons and
 select-to-copy as the settings say, and a paste of several lines that waits for the person,
 saying so on a guarded environment. A session on legacy algorithms names them in an amber

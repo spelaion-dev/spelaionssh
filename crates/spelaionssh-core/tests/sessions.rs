@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -1310,6 +1310,200 @@ async fn a_second_terminal_on_a_full_server_asks_and_opens_a_second_connection_o
         first_view.text()
     );
     core.close(first);
+}
+
+/// A TCP relay to a server that the test can cut, the way a network dies: no connection is
+/// closed, nothing more gets through either way. Connections made after the cut get through.
+struct Relay {
+    port: u16,
+    cut: Arc<std::sync::Mutex<Vec<Arc<AtomicBool>>>>,
+}
+
+impl Relay {
+    async fn to(server: &(String, u16)) -> Relay {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a port for the relay");
+        let port = listener.local_addr().expect("its address").port();
+        let cut: Arc<std::sync::Mutex<Vec<Arc<AtomicBool>>>> = Arc::default();
+        let target = format!("{}:{}", server.0, server.1);
+        let connections = cut.clone();
+        tokio::spawn(async move {
+            while let Ok((client, _)) = listener.accept().await {
+                let Ok(server) = tokio::net::TcpStream::connect(&target).await else {
+                    continue;
+                };
+                let dead = Arc::new(AtomicBool::new(false));
+                connections.lock().unwrap().push(dead.clone());
+                let (client_read, client_write) = client.into_split();
+                let (server_read, server_write) = server.into_split();
+                tokio::spawn(pump(client_read, server_write, dead.clone()));
+                tokio::spawn(pump(server_read, client_write, dead));
+            }
+        });
+        Relay { port, cut }
+    }
+
+    /// The network dies under every connection made so far.
+    fn cut(&self) {
+        for dead in self.cut.lock().unwrap().iter() {
+            dead.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+async fn pump(
+    mut from: tokio::net::tcp::OwnedReadHalf,
+    mut to: tokio::net::tcp::OwnedWriteHalf,
+    dead: Arc<AtomicBool>,
+) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut buffer = vec![0; 16 * 1024];
+    loop {
+        let read = match from.read(&mut buffer).await {
+            Ok(0) | Err(_) => break,
+            Ok(read) => read,
+        };
+        if dead.load(Ordering::SeqCst) {
+            // Held open, and nothing more is passed on: a dead network, not a closed one.
+            std::future::pending::<()>().await;
+        }
+        if to.write_all(&buffer[..read]).await.is_err() {
+            break;
+        }
+    }
+    let _ = to.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dead_network_loses_the_session_and_it_reconnects_only_when_asked() {
+    let Some(servers) = servers() else { return };
+    let relay = Relay::to(&servers.target).await;
+    let fixture = fixture(&servers);
+    let core = &fixture.core;
+    // The target through the relay, giving up after two keepalives a second apart go
+    // unanswered.
+    let root = fixture._dir.path();
+    let identity = servers.keys.join("id_ed25519");
+    let file = format!(
+        "{}keepalive_interval = 1\nkeepalive_count = 2\n",
+        server("127.0.0.1", relay.port, "[\"key\"]", Some(&identity))
+    );
+    write(root, "servers/relay.toml", &file);
+    let known_hosts = root.join("known_hosts");
+    let mut lines = std::fs::read_to_string(&known_hosts).expect("known_hosts");
+    lines.push_str(&format!(
+        "[127.0.0.1]:{} {}\n",
+        relay.port,
+        host_key(&servers.keys, "target")
+    ));
+    std::fs::write(&known_hosts, lines).expect("known_hosts written");
+    core.reload(Config::load(root, &[]));
+
+    let session = core
+        .open(&key("relay"), SIZE, Arc::new(NonInteractive))
+        .await
+        .expect("the relay resolves");
+    let mut view = View::attach(core, session, true);
+    view.until_connected().await;
+    view.type_line(session, "echo before-$((1+1))");
+    view.until_text("before-2").await;
+
+    // The network dies: the keepalives go unanswered, and the session is lost, with why.
+    relay.cut();
+    view.until_state("lost", |state| {
+        matches!(
+            state,
+            SessionState::Disconnected {
+                reason: DisconnectReason::Lost { .. }
+            }
+        )
+    })
+    .await;
+
+    // What is typed now has nowhere to go: it is dropped, and never sent later.
+    view.type_line(session, "echo typed-$((3+3))-while-down");
+    command_bar(core, session, "echo bar-$((4+4))-while-down");
+    // Nothing reconnects on its own.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    view.drain();
+    assert!(
+        matches!(
+            view.states().last(),
+            Some(SessionState::Disconnected { .. })
+        ),
+        "{:?}",
+        view.states()
+    );
+
+    // Asked to: the same session, the same view, the output going on below the old.
+    core.reconnect(session, Arc::new(NonInteractive))
+        .expect("the relay resolves");
+    view.until_connected().await;
+    view.type_line(session, "echo after-$((2+3))");
+    view.until_text("after-5").await;
+    assert!(view.has_text("before-2"), "the old output is kept");
+    assert!(
+        !view.has_text("typed-6") && !view.has_text("bar-8"),
+        "something typed while down was sent: {}",
+        view.text()
+    );
+    let states = view.states();
+    every_step_is_allowed(&states);
+    let lost = states
+        .iter()
+        .position(|state| matches!(state, SessionState::Disconnected { .. }))
+        .expect("lost");
+    assert!(
+        matches!(states[lost + 1], SessionState::Connecting { .. }),
+        "{states:?}"
+    );
+    assert_eq!(core.sessions().len(), 1, "the same session");
+
+    // A connected session is not reconnected.
+    core.reconnect(session, Arc::new(NonInteractive))
+        .expect("the relay resolves");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    view.drain();
+    assert_eq!(view.states(), states);
+    core.close(session);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_session_tries_again_only_when_asked() {
+    let Some(servers) = servers() else { return };
+    let fixture = fixture(&servers);
+    let core = &fixture.core;
+    let session = core
+        .open(&key("unreachable"), SIZE, Arc::new(NonInteractive))
+        .await
+        .expect("it resolves");
+    let mut view = View::attach(core, session, true);
+    let failed = |state: &SessionState| matches!(state, SessionState::Failed { .. });
+    view.until_state("failed", failed).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    view.drain();
+    let once = view.states();
+    assert!(failed(once.last().unwrap()), "it stays failed: {once:?}");
+
+    core.reconnect(session, Arc::new(NonInteractive))
+        .expect("it resolves");
+    view.until("a second failure", |view| {
+        view.states().iter().filter(|state| failed(state)).count() == 2
+    })
+    .await;
+    let twice = view.states();
+    every_step_is_allowed(&twice);
+    assert!(
+        matches!(twice[once.len()], SessionState::Connecting { .. }),
+        "{twice:?}"
+    );
+
+    // A session that is gone, or a connection that no longer resolves, is an answer here.
+    core.close(session);
+    view.until_state("closed", |state| *state == SessionState::Closed)
+        .await;
+    assert!(core.reconnect(session, Arc::new(NonInteractive)).is_ok());
 }
 
 #[tokio::test(flavor = "multi_thread")]

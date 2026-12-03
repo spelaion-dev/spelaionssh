@@ -38,8 +38,7 @@ impl Sessions {
     /// app's, in the personal folder). `None` without a personal folder.
     pub fn start() -> Option<Self> {
         let personal = personal_folder()?;
-        let config = spelaionssh_config::Config::load(&personal, &[]);
-        let core = Core::new(config, KnownHosts::for_user(&personal));
+        let core = Core::new(load_config(&personal), KnownHosts::for_user(&personal));
         Some(Self {
             core,
             prompts: Prompts::new(),
@@ -408,7 +407,7 @@ pub async fn open_session(
         .map(|sessions| sessions.prompts.clone())
         .ok_or(CommandError::NoPersonalFolder)?;
     let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
-    let config = spelaionssh_config::Config::load(&personal, &[]);
+    let config = load_config(&personal);
     let key: spelaionssh_core::ConnectionKey = key.into();
     // The name the questions show; the core resolves the connection itself and refuses what
     // does not resolve.
@@ -425,6 +424,42 @@ pub async fn open_session(
             detail: error.to_string(),
         })?;
     Ok(SessionIdItem(session.0))
+}
+
+/// The personal folder's files, with the settings' keepalive for servers that set none.
+fn load_config(personal: &std::path::Path) -> spelaionssh_config::Config {
+    spelaionssh_config::Config::load(personal, &[])
+        .with_keepalive_interval(crate::settings::current().connection.keepalive_interval)
+}
+
+/// Connects a disconnected or failed session again, in the same tab: the files are read again
+/// first, and its questions are asked in the window that called this. Nothing typed before is
+/// sent again. A session that is connecting or connected is left as it is.
+#[command]
+pub async fn reconnect_session(
+    session: SessionIdItem,
+    window: WebviewWindow,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<()> {
+    let core = core(&state)?;
+    let prompts = state
+        .as_ref()
+        .map(|sessions| sessions.prompts.clone())
+        .ok_or(CommandError::NoPersonalFolder)?;
+    let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
+    core.reload(load_config(&personal));
+    let id = SessionId(session.0);
+    let name = core
+        .sessions()
+        .into_iter()
+        .find(|summary| summary.session == id)
+        .map(|summary| summary.name)
+        .ok_or(CommandError::NotFound)?;
+    let interaction = crate::prompts::interaction(&prompts, &window, name);
+    core.reconnect(id, interaction)
+        .map_err(|error| CommandError::NotOpened {
+            detail: error.to_string(),
+        })
 }
 
 /// Ends the session, whatever its state.

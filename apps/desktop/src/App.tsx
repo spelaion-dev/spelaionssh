@@ -223,6 +223,14 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     startSession(copy, tab.key);
   };
 
+  /** Connects a tab's disconnected or failed session again, in the same tab (TERM-6): its
+   *  questions are asked in this window, and nothing typed before is sent again. */
+  const reconnectTab = (id: number) => {
+    const tab = tabsRef.current.tabs.find((candidate) => candidate.id === id);
+    const session = tab ? sessionOf(tab) : null;
+    if (session !== null) void commands.reconnectSession(session);
+  };
+
   /** Closing tabs ends their sessions, asking first as the settings say (WORK-1). */
   const requestClose = (ids: readonly number[]) => {
     const closing = tabsRef.current.tabs.filter((tab) => ids.includes(tab.id));
@@ -279,6 +287,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           onCloseOthers={(id) => requestClose(tabsRef.current.tabs.filter((tab) => tab.id !== id).map((tab) => tab.id))}
           onRename={setRenaming}
           onDuplicate={duplicateTab}
+          onReconnect={reconnectTab}
           onMove={(id, to) => setTabs((current) => moved(current, id, to))}
         />
         <div className="workspace">

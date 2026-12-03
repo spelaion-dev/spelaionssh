@@ -94,6 +94,7 @@
     "withState": "{{name}}: {{state}}",
     "rename": "Renombrar…",
     "duplicate": "Duplicar",
+    "reconnect": "Reconectar",
     "closeOthers": "Cerrar las demás pestañas",
     "closeTab": "Cerrar",
     "actions": "Acciones de {{name}}",

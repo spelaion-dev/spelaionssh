@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { SessionStateItem } from "../bindings";
 import { sessionOf, type Tab, type Tabs } from "../connections";
-import { isTrouble, shortState, stateText } from "../sessionState";
+import { canReconnect, isTrouble, shortState, stateText } from "../sessionState";
 import { tabLabel } from "../tabs";
 import { Icon } from "./Icons";
 import { Menu, type MenuItem } from "./Menu";
@@ -16,7 +16,7 @@ type Drag = { readonly id: number; readonly x: number; readonly moving: boolean;
  *  for it, else the server's title when the settings allow it, else its connection's; the
  *  session's state written beside the name while it is not connected. A middle click closes a
  *  tab; dragging one reorders it; its menu (right click, the menu key or Shift+F10) renames,
- *  duplicates and closes. The arrows move between tabs; with Shift they move the tab. It draws
+ *  duplicates, reconnects a session that is disconnected or failed, and closes. The arrows move between tabs; with Shift they move the tab. It draws
  *  no tablist while there is no tab: an empty one is a list of nothing to assistive technology. */
 export function TabStrip({
   tabs,
@@ -27,6 +27,7 @@ export function TabStrip({
   onCloseOthers,
   onRename,
   onDuplicate,
+  onReconnect,
   onMove,
 }: {
   tabs: Tabs;
@@ -39,6 +40,8 @@ export function TabStrip({
   onCloseOthers: (id: number) => void;
   onRename: (id: number) => void;
   onDuplicate: (id: number) => void;
+  /** Connects the tab's session again: offered only when it is disconnected or failed. */
+  onReconnect: (id: number) => void;
   onMove: (id: number, to: number) => void;
 }) {
   const { t } = useTranslation("shell");
@@ -81,9 +84,19 @@ export function TabStrip({
   const menuItems = (tab: Tab): MenuItem[] => [
     { id: "rename", label: t("tabs.rename"), onSelect: () => onRename(tab.id) },
     { id: "duplicate", label: t("tabs.duplicate"), onSelect: () => onDuplicate(tab.id) },
+    {
+      id: "reconnect",
+      label: t("tabs.reconnect"),
+      disabled: !canReconnect(sessionStateOf(tab)),
+      onSelect: () => onReconnect(tab.id),
+    },
     { id: "closeOthers", label: t("tabs.closeOthers"), disabled: tabs.tabs.length < 2, onSelect: () => onCloseOthers(tab.id) },
     { id: "close", label: t("tabs.closeTab"), onSelect: () => onClose(tab.id) },
   ];
+  const sessionStateOf = (tab: Tab): SessionStateItem | undefined => {
+    const session = sessionOf(tab);
+    return session === null ? undefined : states.get(session);
+  };
   const focusTab = (id: number) => document.getElementById(`tab-${id}`)?.focus();
 
   const onKey = (event: React.KeyboardEvent, tab: Tab, index: number) => {

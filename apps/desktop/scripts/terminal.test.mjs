@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 import { flatten, LOCALES } from "./check-i18n.mjs";
 import { Feed, parseBatch, SLICE_BYTES } from "../src/terminalFeed.ts";
-import { isTrouble, refusedKey, stateText } from "../src/sessionState.ts";
+import { canReconnect, isTrouble, refusedKey, stateText } from "../src/sessionState.ts";
 
 function message(offset, bytes) {
   const out = new Uint8Array(8 + bytes.length);
@@ -174,4 +174,20 @@ test("a changed or revoked key is a blocking error naming its file and line, in 
   assert.equal(refusedKey(failed({ kind: "hostKeyRejected" })), null);
   assert.equal(refusedKey(failed({ kind: "cancelled" })), null);
   assert.equal(refusedKey({ state: "connected" }), null);
+});
+
+test("a tab offers to reconnect only a session that is disconnected or failed (TERM-6)", () => {
+  const offered = [
+    { state: "disconnected", reason: { kind: "lost", message: "m" } },
+    { state: "disconnected", reason: { kind: "ended", exit_status: 0 } },
+    { state: "failed", failure: { stage: { kind: "opening" }, kind: "unreachable", message: "m" } },
+  ];
+  const not = [
+    { state: "connecting", stage: { kind: "opening" } },
+    { state: "connected" },
+    { state: "closed" },
+    undefined,
+  ];
+  for (const state of offered) assert.equal(canReconnect(state), true, JSON.stringify(state));
+  for (const state of not) assert.equal(canReconnect(state), false, JSON.stringify(state));
 });
