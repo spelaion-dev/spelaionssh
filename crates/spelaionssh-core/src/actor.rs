@@ -42,6 +42,9 @@ use crate::views::Views;
 /// went down, to tell a lost connection from a session the server ended.
 const DOWN_GRACE: Duration = Duration::from_secs(1);
 
+/// How long a local program's last output, already on its way, is waited for after it ended.
+const LOCAL_LAST_OUTPUT: Duration = Duration::from_millis(200);
+
 /// The most a Telnet session reads from its stream at once.
 const TELNET_READ_BYTES: usize = 16 * 1024;
 
@@ -71,6 +74,9 @@ pub(crate) enum Command {
     },
     /// Connect again, as the person asked: only from disconnected or failed.
     Reconnect(Box<Again>),
+    /// Start a local session's program again, as the person asked (SSH-92): only from
+    /// disconnected or failed.
+    Restart,
     Close,
 }
 
@@ -179,6 +185,61 @@ pub(crate) async fn run(start: Start) {
         connection = again.connection;
         interaction = again.interaction;
         actor.again(&connection);
+    }
+    actor.finish();
+}
+
+/// Everything a local session starts with (SSH-92): its program, already found on this
+/// machine.
+pub(crate) struct StartLocal {
+    pub(crate) session: SessionId,
+    pub(crate) program: std::path::PathBuf,
+    pub(crate) args: Vec<String>,
+    pub(crate) routes: Routes,
+    pub(crate) size: TerminalSize,
+    pub(crate) recent_output_bytes: usize,
+    pub(crate) commands: mpsc::UnboundedReceiver<Command>,
+    pub(crate) core: CoreRef,
+    pub(crate) typing: Arc<Typing>,
+}
+
+/// A local session's task (SSH-92), until it is closed or the core is gone. Each turn is one
+/// life of its program; only the person starts another.
+pub(crate) async fn run_local(start: StartLocal) {
+    let StartLocal {
+        session,
+        program,
+        args,
+        routes,
+        size,
+        recent_output_bytes,
+        commands,
+        core,
+        typing,
+    } = start;
+    let mut actor = Actor {
+        session,
+        core,
+        commands,
+        state: SessionState::Connecting {
+            stage: ConnectStage::Opening,
+        },
+        routes,
+        output: RecentOutput::new(recent_output_bytes),
+        screen: ScreenCopy::new(size),
+        views: Views::default(),
+        size,
+        charset: Charset::Utf8,
+        log: None,
+        typing,
+        last_sent: None,
+    };
+    while let Some(stopped) = actor.live_local(&program, &args).await {
+        actor.set_state(stopped);
+        if !actor.wait_for_restart().await {
+            break;
+        }
+        actor.again_local();
     }
     actor.finish();
 }
@@ -605,7 +666,7 @@ impl Actor {
                 }
             }
             // Only a disconnected or failed session reconnects.
-            Command::Reconnect(_) => {}
+            Command::Reconnect(_) | Command::Restart => {}
             Command::Attach { .. }
             | Command::Detach { .. }
             | Command::Acknowledge { .. }
@@ -622,6 +683,129 @@ impl Actor {
                 let _ = link.writer.write_all(&told).await;
             }
         }
+    }
+
+    /// Runs the local program until it ends (SSH-92). Returns the state it stopped in, or
+    /// `None` if the person closed the session (then the program, and what it started, end).
+    async fn live_local(
+        &mut self,
+        program: &std::path::Path,
+        args: &[String],
+    ) -> Option<SessionState> {
+        let mut pty = match crate::local::LocalPty::spawn(program, args, self.size) {
+            Ok(pty) => pty,
+            Err(message) => {
+                return Some(SessionState::Failed {
+                    failure: Failure {
+                        stage: ConnectStage::Opening,
+                        kind: FailureKind::Other,
+                        message,
+                    },
+                });
+            }
+        };
+        self.set_state(SessionState::Connected);
+        let exit_status = loop {
+            // The slowest view holds the session back, and with it the program.
+            let held_back = self.views.held_back(self.output.end());
+            tokio::select! {
+                biased;
+                command = self.commands.recv() => match command {
+                    None | Some(Command::Close) => {
+                        pty.close();
+                        return None;
+                    }
+                    Some(command) => self.with_local(command, &mut pty),
+                },
+                read = pty.output.recv(), if !held_back => match read {
+                    Some(bytes) => self.local_output(&bytes, &mut pty),
+                    // Its output closed: the program and all it started are gone.
+                    None => break (&mut pty.exit).await.ok().flatten(),
+                },
+                // ConPTY keeps its output open after the program exits: its end is the child's.
+                code = &mut pty.exit => {
+                    // What it wrote last, already on its way, is not lost.
+                    while let Ok(Some(bytes)) =
+                        tokio::time::timeout(LOCAL_LAST_OUTPUT, pty.output.recv()).await
+                    {
+                        self.local_output(&bytes, &mut pty);
+                    }
+                    break code.ok().flatten();
+                }
+            }
+        };
+        pty.close();
+        Some(SessionState::Disconnected {
+            reason: DisconnectReason::Ended { exit_status },
+        })
+    }
+
+    /// What the local program wrote. ConPTY's cursor query is answered here while no view
+    /// is attached to answer it (ADR-015): with none, ConPTY would send nothing more.
+    fn local_output(&mut self, bytes: &[u8], pty: &mut crate::local::LocalPty) {
+        self.emit(bytes);
+        if self.views.is_empty() && crate::local::asks_for_the_cursor(bytes) {
+            let (row, col) = self.screen.cursor();
+            pty.write(format!("\x1b[{};{}R", row + 1, col + 1).as_bytes());
+        }
+    }
+
+    /// A command while the local program runs: as a shell's.
+    fn with_local(&mut self, command: Command, pty: &mut crate::local::LocalPty) {
+        match command {
+            Command::Write { bytes, origin } => {
+                if !self.views.may_speak(origin) {
+                    return;
+                }
+                self.typed(origin);
+                if let InputOrigin::View(view) = origin
+                    && let Some(size) = self.views.size(view)
+                    && size != self.size
+                {
+                    self.set_size(size);
+                    pty.resize(size);
+                }
+                pty.write(&bytes);
+            }
+            Command::Resize { view, size } => {
+                if self.views.set_size(view, size) && size != self.size {
+                    self.set_size(size);
+                    pty.resize(size);
+                }
+            }
+            Command::Reconnect(_) | Command::Restart => {}
+            Command::Attach { .. }
+            | Command::Detach { .. }
+            | Command::Acknowledge { .. }
+            | Command::Focus { .. }
+            | Command::Close => self.about_views(command),
+        }
+    }
+
+    /// Ended or failed: views still come and go, until the person closes it (`false`) or asks
+    /// to start the program again (`true`).
+    async fn wait_for_restart(&mut self) -> bool {
+        while let Some(command) = self.commands.recv().await {
+            match command {
+                Command::Close => return false,
+                Command::Restart => return true,
+                command => self.without_a_program(command),
+            }
+        }
+        false
+    }
+
+    /// A new life of a local session, below the output of the last one.
+    fn again_local(&mut self) {
+        let mut reset = Vec::new();
+        if self.screen.on_alternate_screen() {
+            reset.extend_from_slice(b"\x1b[?1049l");
+        }
+        reset.extend_from_slice(AGAIN);
+        self.emit_utf8(&reset);
+        self.set_state(SessionState::Connecting {
+            stage: ConnectStage::Opening,
+        });
     }
 
     /// Disconnected or failed: views still come and go, until the person closes it (`None`)
@@ -660,7 +844,7 @@ impl Actor {
                 }
             }
             // Only a disconnected or failed session reconnects.
-            Command::Reconnect(_) => {}
+            Command::Reconnect(_) | Command::Restart => {}
             Command::Attach { .. }
             | Command::Detach { .. }
             | Command::Acknowledge { .. }
@@ -694,7 +878,7 @@ impl Actor {
                 }
             }
             // Only a disconnected or failed session reconnects.
-            Command::Reconnect(_) => {}
+            Command::Reconnect(_) | Command::Restart => {}
             Command::Attach { .. }
             | Command::Detach { .. }
             | Command::Acknowledge { .. }
@@ -723,6 +907,7 @@ impl Actor {
             Command::Resize { .. }
             | Command::Write { .. }
             | Command::Reconnect(_)
+            | Command::Restart
             | Command::Close => {}
         }
     }

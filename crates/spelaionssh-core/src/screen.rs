@@ -82,6 +82,11 @@ impl ScreenCopy {
     pub(crate) fn screen(&self) -> &vt100::Screen {
         self.parser.screen()
     }
+
+    /// Where the cursor is, 0-based row and column: what a terminal answers to `ESC[6n`.
+    pub(crate) fn cursor(&self) -> (u16, u16) {
+        self.parser.screen().cursor_position()
+    }
 }
 
 /// Where the output stops in the middle of an escape sequence or of a character, if it does.

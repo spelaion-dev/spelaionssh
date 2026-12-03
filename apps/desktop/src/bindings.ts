@@ -1207,7 +1207,9 @@ export type SessionItem_Serialize = {
 	notices: SessionNoticeItem_Serialize[],
 };
 
-export type SessionKindItem = "ssh" | "telnet";
+export type SessionKindItem = "ssh" | "telnet" | 
+/**  A program on this machine behind a pseudo-terminal (SSH-92). */
+"local";
 
 /**  Something a session's options did, for the window to say (SSH-71). */
 export type SessionNoticeItem = SessionNoticeItem_Serialize | SessionNoticeItem_Deserialize;

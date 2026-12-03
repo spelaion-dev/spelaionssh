@@ -167,7 +167,7 @@ impl Views {
         self.send(|sink| sink.state(state).is_ok())
     }
 
-    #[cfg(test)]
+    /// No view is attached.
     pub(crate) fn is_empty(&self) -> bool {
         self.list.is_empty()
     }

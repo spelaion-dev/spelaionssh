@@ -106,6 +106,8 @@ pub struct OffsetItem(#[specta(type = u32)] pub u64);
 pub enum SessionKindItem {
     Ssh,
     Telnet,
+    /// A program on this machine behind a pseudo-terminal (SSH-92).
+    Local,
 }
 
 impl From<SessionKind> for SessionKindItem {
@@ -113,6 +115,7 @@ impl From<SessionKind> for SessionKindItem {
         match kind {
             SessionKind::Ssh => Self::Ssh,
             SessionKind::Telnet => Self::Telnet,
+            SessionKind::Local => Self::Local,
         }
     }
 }
