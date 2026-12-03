@@ -458,6 +458,7 @@ pub async fn open_session(
 
 /// A quick connection's target as the page shows it (CONN-5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct QuickItem {
     /// As it is typed again: what names the tab and reopens it.
     pub text: String,
@@ -466,6 +467,8 @@ pub struct QuickItem {
     pub host: String,
     /// Written only when it was typed; the protocol's own otherwise.
     pub port: Option<u16>,
+    /// The person turned the legacy algorithms on for it (ADR-019).
+    pub legacy_algorithms: bool,
 }
 
 /// A quick connection opened: its session, and what it reaches.
@@ -480,14 +483,17 @@ pub struct QuickOpened {
 #[command]
 pub async fn open_quick_session(
     text: String,
+    legacy_algorithms: bool,
     size: TerminalSizeItem,
     window: WebviewWindow,
     state: State<'_, Option<Sessions>>,
 ) -> CmdResult<QuickOpened> {
-    let target =
+    let mut target =
         spelaionssh_config::QuickTarget::parse(&text).map_err(|error| CommandError::NotOpened {
             detail: error.to_string(),
         })?;
+    // Only from the person's own tick, never from what was typed (ADR-019).
+    target.legacy_algorithms = legacy_algorithms;
     let core = core(&state)?;
     let prompts = state
         .as_ref()
@@ -503,6 +509,7 @@ pub async fn open_quick_session(
             user: target.user.clone(),
             host: target.host.clone(),
             port: target.port,
+            legacy_algorithms: target.legacy_algorithms,
         },
     })
 }

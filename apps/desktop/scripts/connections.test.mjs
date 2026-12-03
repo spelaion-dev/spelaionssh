@@ -78,6 +78,7 @@ const NOTHING_SAID = {
   filesProtocol: null,
   filesPort: null,
   filesNameEncoding: null,
+  legacyAlgorithms: null,
 };
 
 test("a form saves what was typed, trimmed, and nothing for what was left empty", () => {
@@ -348,4 +349,14 @@ test("a quick connection opens its own tab, is saved into the editor's form, and
   assert.deepEqual(tabs.tabs[0].session, { kind: "open", session: 9 }, "the session goes on");
   const telnet = quickForm({ text: "telnet://sw", protocol: "telnet", user: null, host: "sw", port: null });
   assert.deepEqual([telnet.protocol, telnet.user], ["telnet", ""]);
+});
+
+test("the legacy algorithms switch is saved for an SSH server, and never for a Telnet one", () => {
+  const on = { ...EMPTY_FORM, host: "old-switch", legacy: "on" };
+  assert.equal(fieldsOf(on).ok.legacyAlgorithms, true);
+  assert.equal(fieldsOf({ ...on, legacy: "off" }).ok.legacyAlgorithms, false);
+  assert.equal(fieldsOf({ ...on, legacy: "default" }).ok.legacyAlgorithms, null);
+  assert.equal(fieldsOf({ ...on, protocol: "telnet" }).ok.legacyAlgorithms, null);
+  assert.equal(formOf({ ...NOTHING_SAID, legacyAlgorithms: true }).legacy, "on");
+  assert.deepEqual([...sectionsSaid({ ...NOTHING_SAID, legacyAlgorithms: true })], ["general", "route"]);
 });

@@ -440,6 +440,25 @@ export function ConnectionDialog({
               {t("profiles.manage")}
             </button>
           </div>
+          {ssh && (
+            <>
+              <SelectField
+                id={field("legacy")}
+                label={t("legacy.label")}
+                value={form.legacy}
+                options={switchChoices("legacy_algorithms")}
+                onChange={(value) => set("legacy", value)}
+                help={from("legacy_algorithms") ? t("editor.inheritedFrom", { file: from("legacy_algorithms")?.from }) : t("legacy.help")}
+              />
+              {(form.legacy === "on" || (form.legacy === "default" && from("legacy_algorithms")?.value === "true")) && (
+                // ADR-019: where it is on, the editor says what it costs.
+                <p className="dialog-warning" role="note">
+                  <Icon name="unencrypted" />
+                  <span>{t("legacy.warning")}</span>
+                </p>
+              )}
+            </>
+          )}
           <TextField
             id={field("connectTimeout")}
             label={t("editor.connectTimeout")}

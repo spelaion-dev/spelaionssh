@@ -1802,3 +1802,14 @@ button {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* The legacy algorithms of a quick connection (SSH-159): a tick under the field, and what it costs. */
+.quick-connect-legacy {
+  align-items: center;
+  margin: var(--space-xs) var(--space-md) 0;
+  font-size: var(--text-sm);
+}
+.quick-connect-warning {
+  margin: var(--space-xs) var(--space-md) 0;
+  font-size: var(--text-sm);
+}

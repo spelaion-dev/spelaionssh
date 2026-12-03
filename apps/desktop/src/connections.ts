@@ -152,6 +152,8 @@ export type Form = {
   readonly filesProtocol: FilesChoice;
   readonly filesPort: string;
   readonly filesNameEncoding: string;
+  /** The legacy key exchanges and ciphers (ADR-019): it weakens the connection. */
+  readonly legacy: Switch;
 };
 
 /** `files.protocol` in the editor. */
@@ -187,6 +189,7 @@ export const EMPTY_FORM: Form = {
   filesProtocol: "default",
   filesPort: "",
   filesNameEncoding: "",
+  legacy: "default",
 };
 
 /** The ordered list for `methods`: those first, on, in their order; the rest after, off. */
@@ -250,6 +253,7 @@ export function formOf(fields: ConnectionFields_Serialize): Form {
     filesProtocol: fields.filesProtocol ?? "default",
     filesPort: number(fields.filesPort),
     filesNameEncoding: text(fields.filesNameEncoding),
+    legacy: switchOf(fields.legacyAlgorithms ?? null),
   };
 }
 
@@ -339,6 +343,7 @@ export function fieldsOf(form: Form): { readonly ok: ConnectionFields_Deserializ
       filesProtocol: ssh && form.filesProtocol !== "default" ? form.filesProtocol : null,
       filesPort: ssh ? filesPort : null,
       filesNameEncoding: ssh ? said(form.filesNameEncoding) : null,
+      legacyAlgorithms: ssh ? flagOf(form.legacy) : null,
     },
   };
 }
@@ -410,7 +415,13 @@ export function sectionsSaid(fields: ConnectionFields_Serialize): Set<Section> {
   if (fields.user !== null || fields.auth !== null || fields.identityFile !== null || fields.certificate !== null || fields.password !== null) {
     said.add("authentication");
   }
-  if (fields.tunnel !== null || fields.knock !== null || fields.knockPauseMs !== null || fields.connectTimeout !== null) {
+  if (
+    fields.tunnel !== null ||
+    fields.knock !== null ||
+    fields.knockPauseMs !== null ||
+    fields.connectTimeout !== null ||
+    (fields.legacyAlgorithms ?? null) !== null
+  ) {
     said.add("route");
   }
   if (fields.terminalType !== null || fields.terminalEncoding !== null) said.add("terminal");

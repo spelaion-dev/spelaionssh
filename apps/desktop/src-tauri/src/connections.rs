@@ -331,6 +331,9 @@ pub struct ConnectionFields {
     /// A port for files that is not the shell's: a connection of its own.
     pub files_port: Option<u16>,
     pub files_name_encoding: Option<String>,
+    /// The legacy key exchanges and ciphers, offered after the modern ones (ADR-019). It
+    /// weakens the connection.
+    pub legacy_algorithms: Option<bool>,
 }
 
 impl ConnectionFields {
@@ -384,6 +387,7 @@ impl ConnectionFields {
             files_protocol: files.protocol.map(Into::into),
             files_port: files.port,
             files_name_encoding: files.name_encoding,
+            legacy_algorithms: server.legacy_algorithms,
         }
     }
 
@@ -451,6 +455,7 @@ impl ConnectionFields {
             name_encoding: said(self.files_name_encoding),
         };
         server.files = (files != FilesSection::default()).then_some(files);
+        server.legacy_algorithms = self.legacy_algorithms;
         if server.protocol == Some(Protocol::Telnet) {
             server.user = None;
             server.auth = None;
