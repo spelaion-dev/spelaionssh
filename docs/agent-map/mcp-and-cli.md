@@ -15,9 +15,12 @@ listing is `Core::agent_connections`. The server and its first tools are in (SSH
 on its own channel, without a PTY or input, within `CommandLimits` (256 KiB of each output, 60
 s by default). The files are read again at every call, so a change to `ssh/agents.toml` or a
 pull counts with no restart. A refusal is `CallToolResult::error` with the core's words; a
-result is JSON headed by `DATA_NOTE`. Connections are not kept between calls yet (each call's
-channel holds its route's connection, which closes when it ends): keeping them for an idle
-time, as ADR-011 says, is still to do. The file tools come with SSH-63, its non-interactive policy with SSH-62, the file
+result is JSON headed by `DATA_NOTE`. A connection an agent's call opened is kept for an idle time
+after its last channel ends (SSH-62: `Asker::Agent { keep }` in the core's route actor, five
+minutes by default, `Core::set_agent_idle`), so the next call does not log in again; an idle
+close is void once a channel opened on it since, so a running command is never cut. What needs
+a person (an unknown server's key, a passphrase or password not kept, a changed key) is refused
+with what they do in the app (`agent_says` in `core.rs`). The file tools come with SSH-63, its non-interactive policy with SSH-62, the file
 tools with SSH-63, the threat model with SSH-65.
 
 ## `spelaionssh check`

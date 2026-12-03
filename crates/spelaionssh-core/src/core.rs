@@ -29,6 +29,37 @@ use crate::routes::Routes;
 use crate::session::{SessionId, SessionKind, SessionSummary, TerminalSize, ViewId};
 use crate::view::{InputOrigin, RECENT_OUTPUT_DEFAULT_BYTES, ViewSink};
 
+/// What an agent reads when its connection failed (MCP-4): what failed, and, where a person
+/// must act, what they do in the app. Nothing is ever asked of the agent.
+fn agent_says(error: &spelaion_transport::TransportError) -> String {
+    use spelaion_transport::TransportError;
+    let person = match error {
+        TransportError::HostKeyRejected { .. } => Some(
+            "the person opens this connection once in SpelaionSSH, checks the server's key and              accepts it; then call again",
+        ),
+        TransportError::Auth { .. } | TransportError::Cancelled => Some(
+            "it needs something only the person can give (a key's passphrase, a password): they              keep it in SpelaionSSH or load the key into their SSH agent; then call again",
+        ),
+        TransportError::HostKeyChanged { .. } | TransportError::HostKeyRevoked { .. } => Some(
+            "the person checks it in SpelaionSSH; nothing accepts a changed or revoked key here",
+        ),
+        TransportError::Connect { .. }
+        | TransportError::Timeout { .. }
+        | TransportError::Proxy { .. }
+        | TransportError::Target { .. }
+        | TransportError::SessionRefused { .. }
+        | TransportError::Hop { .. }
+        | TransportError::Other(_) => None,
+    };
+    match person {
+        Some(what) => format!("{error}: {what}"),
+        None => error.to_string(),
+    }
+}
+
+/// How long a connection an agent used stays open once idle, unless set otherwise.
+pub const AGENT_IDLE_DEFAULT: std::time::Duration = std::time::Duration::from_secs(300);
+
 /// The core: every session of this run, and the views attached to them. Cloning it gives
 /// another handle to the same core. Dropping the last handle ends every session.
 #[derive(Clone)]
@@ -90,6 +121,8 @@ pub(crate) struct Shared {
     transfers: crate::transfers::Transfers,
     next_session: AtomicU64,
     next_view: AtomicU64,
+    /// How long a connection an agent used stays open once idle, in milliseconds (ADR-011).
+    agent_idle_ms: AtomicU64,
     directory: Mutex<Directory>,
 }
 
@@ -150,6 +183,7 @@ impl Core {
                 transfers: crate::transfers::Transfers::new(),
                 next_session: AtomicU64::new(1),
                 next_view: AtomicU64::new(1),
+                agent_idle_ms: AtomicU64::new(AGENT_IDLE_DEFAULT.as_millis() as u64),
                 directory: Mutex::new(Directory::default()),
             }),
         }
@@ -630,6 +664,13 @@ impl Core {
         }
     }
 
+    /// How long a connection an agent used stays open once idle (ADR-011): the next call within
+    /// it does not log in again. Five minutes by default.
+    pub fn set_agent_idle(&self, idle: std::time::Duration) {
+        let ms = u64::try_from(idle.as_millis()).unwrap_or(u64::MAX);
+        self.shared.agent_idle_ms.store(ms, Ordering::Relaxed);
+    }
+
     /// A session channel on `connection`'s server for an agent (ADR-011, ADR-021): its secrets
     /// read as for the person (from the keychain, `env:`, the person's own programs), and
     /// nothing asked: an unknown key or a password not kept is a refusal, and a server that
@@ -664,13 +705,17 @@ impl Core {
             .session(
                 connection,
                 route,
-                crate::routes::Asker::App,
+                crate::routes::Asker::Agent {
+                    keep: std::time::Duration::from_millis(
+                        self.shared.agent_idle_ms.load(Ordering::Relaxed),
+                    ),
+                },
                 Arc::new(spelaion_transport::NonInteractive),
                 None,
             )
             .await
             .map_err(|unavailable| match unavailable {
-                crate::routes::Unavailable::Failed(error) => error.to_string(),
+                crate::routes::Unavailable::Failed(error) => agent_says(&error),
                 crate::routes::Unavailable::Refused(message) => format!(
                     "{message}; the server takes no more sessions now, held by other calls or \
                      sessions: call again when one ends"
