@@ -289,7 +289,7 @@ in. A new action is added to this table in the same change.
 |---|---|
 | Anywhere, a terminal focused or not (the person can change them) | Ctrl+Shift+P the command palette; F11 full screen; Ctrl+, open Settings |
 | Anywhere but a focused terminal (the person can change them) | Ctrl+B hide the side panel, or bring it back; Ctrl+W close the tab in front (asking first when its session is live); Ctrl+PageDown and Ctrl+PageUp the next and previous tab |
-| Commands with no keys by default, in the palette | New connection, Quick connect, Open a team folder, Network profiles, Import from OpenSSH, Rename, Duplicate and Reconnect the tab, Tile the panes, Keys and agents, Known hosts (each can be given keys); Search the scrollback, with the terminal's own Ctrl+Shift+F (⌘F), which no command can take |
+| Commands with no keys by default, in the palette | New connection, Quick connect, Open a team folder, Network profiles, Import from OpenSSH, Rename, Duplicate and Reconnect the tab, Tile the panes, Keys and agents, Known hosts, Show or hide the server's files (each can be given keys); Search the scrollback, with the terminal's own Ctrl+Shift+F (⌘F), which no command can take |
 | The command palette | type to filter by words; ↑ ↓ select; Enter runs; Escape closes |
 | Settings' Shortcuts | Change… then the new keys (Escape cancels); No shortcut; Default |
 | The Settings dialog | Escape, or the keys of "Close the tab", close it; the app's other shortcuts do nothing while it is open |

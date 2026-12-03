@@ -1,10 +1,11 @@
 // The tabs' logic that needs no window (src/tabs.ts, SSH-23).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { NO_TABS, opened, withSession } from "../src/connections.ts";
+import { hasFiles, NO_TABS, opened, openedFiles, openedQuick, sessionOf, withFilesPanel, withSession } from "../src/connections.ts";
 import {
   asksBeforeClosing,
   cycled,
+  duplicated,
   endedCleanly,
   moved,
   REMOTE_TITLE_MAX,
@@ -86,4 +87,26 @@ test("closing asks when the settings say so, counting the live sessions", () => 
   assert.ok(!endedCleanly({ state: "disconnected", reason: { kind: "ended", exit_status: 1 } }));
   assert.ok(!endedCleanly({ state: "disconnected", reason: { kind: "lost", message: "m" } }));
   assert.equal(tabOfSession(tabs, 20)?.id, 2);
+});
+
+test("a server's files open in a tab with no terminal, and beside a terminal from its menu (SSH-53)", () => {
+  let tabs = openedFiles(three(), server("d", "D"), 4);
+  const files = tabs.tabs[3];
+  assert.equal(tabs.active, 4);
+  assert.deepEqual(files.session, { kind: "noTerminal" });
+  assert.equal(sessionOf(files), null, "a tab of files alone has no session");
+  assert.deepEqual(asksBeforeClosing("liveSession", [files], new Map()), { ask: false, live: 0 });
+  const copy = duplicated(tabs, files, 5).tabs[4];
+  assert.deepEqual(copy.session, { kind: "noTerminal" }, "its copy is files alone too");
+
+  tabs = withFilesPanel(tabs, 1, true);
+  assert.equal(tabs.tabs[0].filesPanel, true);
+  assert.equal(withFilesPanel(tabs, 1, false).tabs[0].filesPanel, false);
+  assert.equal(withFilesPanel(tabs, 4, true).tabs[3].filesPanel, false, "a tab of files has no panel beside");
+
+  const telnet = { ...server("t", "T"), listing: { ...server("t", "T").listing, protocol: "telnet" } };
+  assert.equal(hasFiles(opened(NO_TABS, telnet, 1).tabs[0]), false, "Telnet has no files");
+  assert.equal(hasFiles(files), true);
+  const quick = openedQuick(NO_TABS, { text: "me@h", protocol: "ssh", user: "me", host: "h", port: null }, 7, 1);
+  assert.equal(hasFiles(quick.tabs[0]), false, "a quick connection is not a file the core opens files from");
 });

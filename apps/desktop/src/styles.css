@@ -3,6 +3,10 @@
    the build otherwise). Taken from SpelaionDB's, so both products look the same. `theme.ts`
    sets data-theme on <html> to light or dark, following the system. */
 :root {
+  --files-col-mode: 92px;
+  --files-col-date: 132px;
+  --files-col-size: 80px;
+  --files-panel-w: 520px;
   --import-preview-max-h: 360px;
   --shadow-pane-focused: inset 0 0 0 var(--hairline) var(--accent);
   --shadow-bell: inset 0 0 0 var(--edge) var(--accent);
@@ -128,6 +132,11 @@
   --tab-label-max: 200px;
   /* The command palette (SSH-47): how tall its list grows before it scrolls. */
   --palette-list-max-h: 360px;
+  /* The file explorer (SSH-53): its width beside a terminal, and its columns. */
+  --files-panel-w: 520px;
+  --files-col-size: 80px;
+  --files-col-date: 132px;
+  --files-col-mode: 92px;
   --empty-max-w: 360px;
   /* Dialogs (docs/ui-guidelines.md: 400, 560 or 760px wide), menus and a few fields. */
   --dialog-sm: 400px;
@@ -2216,4 +2225,172 @@ button {
   flex: 1;
   color: var(--muted);
   font-size: var(--text-sm);
+}
+
+/* The file explorer (SSH-53): a tab of its own, or a panel beside the terminal. Only the rows in
+   view are drawn, placed by their index in a box as tall as every row. */
+.tab-split {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.tab-split > .terminal-host {
+  flex: 1;
+}
+.files {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--panel);
+}
+.tab-split > .files {
+  flex: none;
+  width: var(--files-panel-w);
+  border-left: var(--hairline) solid var(--line);
+}
+.files-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-sm);
+  height: var(--bar-h);
+  padding: 0 var(--space-md);
+  border-bottom: var(--hairline) solid var(--line);
+}
+.files-path {
+  flex: 1;
+  min-width: 0;
+}
+.files-hidden {
+  flex: none;
+  align-items: center;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.files-problem {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-sm);
+  margin: 0;
+  justify-content: space-between;
+  padding: var(--space-xs) var(--space-md);
+  color: var(--danger-fg);
+  background: var(--danger-soft);
+  font-size: var(--text-sm);
+}
+.files-header,
+.files-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--files-col-size) var(--files-col-date) var(--files-col-mode);
+  align-items: center;
+  gap: var(--space-md);
+  padding: 0 var(--space-md);
+}
+.files-header {
+  flex: none;
+  height: var(--row-h);
+  border-bottom: var(--hairline) solid var(--line);
+}
+.files-header-cell {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  color: var(--muted);
+  background: none;
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: default;
+}
+.files-header-cell:hover {
+  color: var(--fg);
+}
+.files-list {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.files-list:focus-visible {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: calc(-1 * var(--focus-ring));
+}
+.files-rows {
+  position: relative;
+}
+.files-empty {
+  margin: 0;
+  padding: var(--space-xl);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+.files-row {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: var(--row-h);
+  cursor: default;
+  user-select: none;
+}
+.files-row:hover {
+  background: var(--hover);
+}
+.files-row-selected,
+.files-row-selected:hover {
+  background: var(--accent-soft);
+}
+.files-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+.files-name > span,
+.files-date,
+.files-size {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.files-name > .icon {
+  flex: none;
+  color: var(--muted);
+}
+.files-size,
+.files-date,
+.files-mode {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.files-size {
+  text-align: right;
+}
+.files-mode {
+  font-family: var(--font-code);
+}
+.files-status {
+  flex: none;
+  margin: 0;
+  padding: var(--space-xs) var(--space-md);
+  border-top: var(--hairline) solid var(--line);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.files-status-trouble {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  color: var(--danger-fg);
+}
+.files-status-trouble > span,
+.files-problem > span {
+  flex: 1;
 }

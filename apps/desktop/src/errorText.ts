@@ -41,7 +41,10 @@ export type Action =
   | "startXServer"
   | "readAgents"
   | "saveAgents"
-  | "readAudit";
+  | "readAudit"
+  | "openFiles"
+  | "listFiles"
+  | "changeFiles";
 
 function actionText(t: TFunction<"shell">, action: Action): string {
   switch (action) {
@@ -119,6 +122,12 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.saveAgents");
     case "readAudit":
       return t("shell:errors.actions.readAudit");
+    case "openFiles":
+      return t("shell:errors.actions.openFiles");
+    case "listFiles":
+      return t("shell:errors.actions.listFiles");
+    case "changeFiles":
+      return t("shell:errors.actions.changeFiles");
     default: {
       const unknown: never = action;
       return unknown;

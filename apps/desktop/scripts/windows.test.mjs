@@ -11,15 +11,17 @@ const tab = (session) => ({
   name: "Web",
   host: "web.internal",
   user: "ana",
+  protocol: "ssh",
   guardedType: "Production",
   environment: { name: "Production", tone: "red" },
   session,
   customName: "my web",
   remoteTitle: "vim notes.txt",
   quick: null,
+  filesPanel: true,
 });
 
-test("an open session moves with its names and title, and becomes the same tab there", () => {
+test("an open session moves with its names, title and files panel, and becomes the same tab there", () => {
   const moved = movedOf(tab({ kind: "open", session: 42 }));
   assert.deepEqual(moved, {
     session: 42,
@@ -27,11 +29,13 @@ test("an open session moves with its names and title, and becomes the same tab t
     name: "Web",
     host: "web.internal",
     user: "ana",
+    protocol: "ssh",
     guardedType: "Production",
     environment: { name: "Production", tone: "red" },
     customName: "my web",
     remoteTitle: "vim notes.txt",
     quick: null,
+    filesPanel: true,
   });
   // Under the other window's own id, its session already open: nothing reconnects.
   assert.deepEqual(tabOfMoved(moved, 3), { ...tab({ kind: "open", session: 42 }), id: 3 });

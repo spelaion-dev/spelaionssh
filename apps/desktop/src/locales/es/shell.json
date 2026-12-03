@@ -25,7 +25,8 @@
     "copyName": "{{name}} (copia)",
     "broken": "No se carga",
     "move": "Mover a…",
-    "view": "Ver…"
+    "view": "Ver…",
+    "openFiles": "Abrir archivos"
   },
   "connectionDialog": {
     "addTitle": "Nueva conexión",
@@ -103,7 +104,10 @@
       "saveAgents": "cambiar el acceso de los agentes",
       "readAudit": "leer la auditoría",
       "saveScheme": "guardar el esquema de color",
-      "deleteScheme": "eliminar el esquema de color"
+      "deleteScheme": "eliminar el esquema de color",
+      "openFiles": "abrir los archivos del servidor",
+      "listFiles": "leer la carpeta",
+      "changeFiles": "cambiar los archivos"
     },
     "internal": "un error interno en {{command}}. Vuelve a intentarlo; si se repite, avísanos.",
     "noPersonalFolder": "no se encontró la carpeta personal. Indica en SPELAION_USER_DIR qué carpeta usar.",
@@ -158,7 +162,9 @@
     "renameTitle": "Renombrar la pestaña",
     "renameLabel": "Nombre",
     "renameHelp": "Si está vacío, la pestaña vuelve a tomar el nombre de su conexión.",
-    "renameConfirm": "Renombrar la pestaña"
+    "renameConfirm": "Renombrar la pestaña",
+    "showFiles": "Mostrar archivos",
+    "hideFiles": "Ocultar archivos"
   },
   "settings": {
     "title": "Ajustes",
@@ -950,6 +956,7 @@
       "zoom_pane": "Hacer que el panel llene la pestaña, o devolverlo",
       "tile_panes": "Organizar los paneles en mosaico",
       "search_scrollback": "Buscar en el historial",
+      "toggle_files": "Mostrar u ocultar los archivos del servidor",
       "keys_page": "Claves y agentes",
       "known_hosts": "Hosts conocidos",
       "import_openssh": "Importar de OpenSSH…"
@@ -1066,5 +1073,47 @@
     "previous": "Coincidencia anterior (Mayús+Intro)",
     "next": "Coincidencia siguiente (Intro)",
     "close": "Cerrar la búsqueda (Escape)"
+  },
+  "files": {
+    "label": "Archivos de {{name}}",
+    "path": "Ruta",
+    "up": "Carpeta superior",
+    "hidden": "Archivos ocultos",
+    "name": "Nombre",
+    "size": "Tamaño",
+    "modified": "Modificado",
+    "permissionsColumn": "Permisos",
+    "entries": "Entradas de {{path}}",
+    "actions": "Acciones de {{name}}",
+    "folderActions": "Acciones de esta carpeta",
+    "open": "Abrir",
+    "rename": "Renombrar…",
+    "permissions": "Permisos…",
+    "newFolder": "Nueva carpeta…",
+    "refresh": "Actualizar",
+    "delete": "Eliminar…",
+    "opening": "Abriendo los archivos del servidor…",
+    "listing": "Leyendo {{path}}…",
+    "count": "{{count}} entradas · conexión {{connection}}",
+    "countWithoutSftp": "{{count}} entradas · conexión {{connection}} · sin SFTP: por comandos y SCP, sin fechas ni nombres de propietario",
+    "connectAgain": "Conectar de nuevo",
+    "newFolderTitle": "Nueva carpeta",
+    "renameTitle": "Renombrar",
+    "permissionsTitle": "Permisos de {{name}}",
+    "newName": "Nombre",
+    "nameInvalid": "Un nombre no puede estar vacío, ser \".\" o \"..\", ni tener una \"/\".",
+    "mode": "Permisos, en octal",
+    "modeHelp": "Tres o cuatro dígitos octales, como 755 o 0644.",
+    "modeInvalid": "Escribe tres o cuatro dígitos octales, como 755 o 0644.",
+    "create": "Crear carpeta",
+    "renameConfirm": "Renombrar",
+    "setPermissions": "Cambiar permisos",
+    "deleteFileTitle": "¿Eliminar el archivo?",
+    "deleteFolderTitle": "¿Eliminar la carpeta?",
+    "deleteFileBody": "Se eliminará {{name}} de {{path}} en el servidor. No se puede deshacer.",
+    "deleteFolderBody": "Se eliminarán {{name}} y todo lo que contiene de {{path}} en el servidor. No se puede deshacer.",
+    "deleteConfirm": "Eliminar",
+    "empty": "Esta carpeta está vacía.",
+    "onlyHidden": "Aquí solo hay archivos ocultos."
   }
 }

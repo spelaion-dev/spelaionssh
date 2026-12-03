@@ -16,11 +16,13 @@ export function movedOf(tab: Tab): MovedTab | null {
     name: tab.name,
     host: tab.host,
     user: tab.user,
+    protocol: tab.protocol,
     guardedType: tab.guardedType,
     environment: tab.environment,
     customName: tab.customName,
     remoteTitle: tab.remoteTitle,
     quick: tab.quick,
+    filesPanel: tab.filesPanel,
   };
 }
 
@@ -33,12 +35,14 @@ export function tabOfMoved(moved: MovedTab, id: number): Tab {
     name: moved.name,
     host: moved.host,
     user: moved.user,
+    protocol: moved.protocol,
     guardedType: moved.guardedType,
     environment: moved.environment,
     session: { kind: "open", session: moved.session },
     customName: moved.customName,
     remoteTitle: moved.remoteTitle,
     quick: moved.quick,
+    filesPanel: moved.filesPanel,
   };
 }
 
