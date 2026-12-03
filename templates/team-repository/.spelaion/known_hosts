@@ -1,0 +1,9 @@
+# The team's reviewed host keys, in OpenSSH's format: checked before each person's own, so a
+# newcomer's first connection to these hosts is already verified, and a different key blocks.
+# Add a line per host from a source you trust (not from a first connection), for example:
+#
+#   ssh-keyscan -t ed25519 bastion.example.internal
+#
+# and compare its fingerprint with the one your administrators publish. Or trust a host CA:
+#
+#   @cert-authority *.example.internal ssh-ed25519 AAAA...

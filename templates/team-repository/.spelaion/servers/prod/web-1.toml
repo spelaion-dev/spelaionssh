@@ -1,0 +1,6 @@
+#:schema https://spelaion.dev/schema/ssh/server.schema.json
+schema_version = 1
+name = "Web 1"
+description = "Front end, first of two"
+tags = ["web"]
+host = "web-1.prod.example.internal"

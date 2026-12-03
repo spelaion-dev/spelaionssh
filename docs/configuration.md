@@ -22,6 +22,9 @@ there and everyone opens it in the app. It is the same folder SpelaionDB uses.
 
 ## A team folder
 
+A guide to setting up a team's first repository, with a template to copy, is
+[team-repository.md](team-repository.md).
+
 ```
 infra/                          a git repository
 └── .spelaion/

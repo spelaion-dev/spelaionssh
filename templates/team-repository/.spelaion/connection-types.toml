@@ -1,0 +1,13 @@
+# The team's environment types, shared with SpelaionDB. `confirm_*` make a type ask before a
+# command reaches several sessions, or an agent acts.
+schema_version = 1
+
+[types.prod]
+name = "Production"
+tone = "red"
+confirm_execution = true
+confirm_data_changes = true
+
+[types.staging]
+name = "Staging"
+tone = "amber"
