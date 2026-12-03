@@ -655,6 +655,40 @@ impl Core {
         ),
         crate::files::FilesError,
     > {
+        self.route_of(key, true).await
+    }
+
+    /// [`connection_and_route`](Self::connection_and_route) for the server's shell, whatever
+    /// its files' own port: where its containers are listed (SSH-93).
+    pub(crate) async fn shell_connection_and_route(
+        &self,
+        key: &ConnectionKey,
+    ) -> Result<
+        (
+            spelaionssh_config::ResolvedConnection,
+            spelaion_transport::RouteSpec,
+        ),
+        crate::files::FilesError,
+    > {
+        self.route_of(key, false).await
+    }
+
+    /// The servers' shared connections (ADR-021), for the modules that open channels on them.
+    pub(crate) fn routes(&self) -> &crate::routes::Routes {
+        &self.shared.routes
+    }
+
+    async fn route_of(
+        &self,
+        key: &ConnectionKey,
+        files_port: bool,
+    ) -> Result<
+        (
+            spelaionssh_config::ResolvedConnection,
+            spelaion_transport::RouteSpec,
+        ),
+        crate::files::FilesError,
+    > {
         use crate::files::FilesError;
         let mut connection = self
             .shared
@@ -665,8 +699,8 @@ impl Core {
             .map_err(|error| FilesError::Unavailable(error.to_string()))?;
         // A port for files (`files.port`, FILE-9): the same route and credentials to another
         // port of the server, so a connection of the files' own, in the same route actor.
-        if let (Some(port), spelaionssh_config::ResolvedEndpoint::Ssh { server }) =
-            (connection.files.port, &mut connection.endpoint)
+        if let (true, Some(port), spelaionssh_config::ResolvedEndpoint::Ssh { server }) =
+            (files_port, connection.files.port, &mut connection.endpoint)
         {
             server.port = port;
         }

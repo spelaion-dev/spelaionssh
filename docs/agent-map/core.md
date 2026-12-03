@@ -353,6 +353,18 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
 - Tested against the target: a hidden `read -s` prompt answered, the output in the file and
   the answer nowhere in it; a server named `../x` writes `.._x.log` inside the log folder.
 
+## A host's containers (`src/containers.rs`, SSH-93)
+- `Core::host_containers` tries `docker`, then `podman`: exit status 127 is "not on this
+  account's `PATH`"; another failure whose message says `permission denied` is `NotAllowed`.
+  `container_action` checks the name with `container_name` before building `<engine> <verb>
+  <name>`. Both run on a channel of the host's connection (`shell_connection_and_route`, which
+  is the files' `connection_and_route` without the files' own port).
+- Tested against testing/docker's `dockerhost` (`tests/containers.rs`): a real Docker daemon
+  (Docker in Docker) for the listing and every action; an account Docker refuses; one with no
+  engine; and a stand-in Podman that answers with Podman's JSON and records its arguments, so
+  the test sees exactly what reached it and that a hostile name never did. A real Podman host
+  is SSH-177's.
+
 ## How the actor works
 - One task per session; `Core` methods only send it a command on an unbounded channel, so
   none of them waits. Commands go first (`biased`): a flood does not delay input, a resize

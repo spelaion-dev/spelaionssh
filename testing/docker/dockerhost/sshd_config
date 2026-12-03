@@ -1,0 +1,26 @@
+# The host of containers (SSH-93): keys only, a shell, SFTP (for the tests to look at the files
+# a stand-in leaves), and each account's PATH as its role needs.
+Port 22
+HostKey /etc/ssh/ssh_host_ed25519_key
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+
+# The keys come from ./keys, mounted at /keys (on Windows, 0777), which StrictModes refuses.
+StrictModes no
+AuthorizedKeysFile /keys/authorized_keys
+PermitTTY yes
+Subsystem sftp /usr/lib/ssh/sftp-server
+LogLevel VERBOSE
+# Many short connections from the same addresses, as in the targets' configuration.
+PerSourcePenalties no
+MaxStartups 200
+
+# The Docker client is in /usr/local/bin.
+Match User spelaion,spelaion-denied
+  SetEnv PATH=/usr/local/bin:/usr/bin:/bin
+Match User spelaion-noengine
+  SetEnv PATH=/usr/bin:/bin
+Match User spelaion-podman
+  SetEnv PATH=/opt/stand-in:/usr/bin:/bin

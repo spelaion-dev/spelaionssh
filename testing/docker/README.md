@@ -16,6 +16,7 @@ host ──127.0.0.1:24240──► knock (only after knocking :24241/tcp, :2424
 host ──127.0.0.1:24280──► proxy, SOCKS5 ──────┐
 host ──127.0.0.1:24281──► proxy, HTTP CONNECT ─┴─► bastion2, target, target-nosftp, telnet
 host ──127.0.0.1:24282/24283──► the same two, without authentication
+host ──127.0.0.1:24250──► dockerhost (also behind bastion2, as "dockerhost")
 ```
 
 ## Starting and stopping it
@@ -58,6 +59,7 @@ turns a missing variable into a failure.
 | `SPELAION_TEST_HTTP_PROXY` | `127.0.0.1:24281` | the HTTP `CONNECT` proxy |
 | `SPELAION_TEST_SOCKS_OPEN` | `127.0.0.1:24282` | the SOCKS5 proxy without authentication |
 | `SPELAION_TEST_HTTP_PROXY_OPEN` | `127.0.0.1:24283` | the HTTP `CONNECT` proxy without authentication |
+| `SPELAION_TEST_SSH_DOCKER` | `127.0.0.1:24250` | a host of containers: its own Docker daemon (Docker in Docker, privileged) with `app` running and `idle` created; accounts `spelaion` (may use `docker`), `spelaion-denied` (gets Docker's "permission denied"), `spelaion-noengine` (no engine on its `PATH`) and `spelaion-podman` (a stand-in `podman` that answers with Podman's JSON and records its arguments in `/tmp/podman-calls`) |
 | `SPELAION_TEST_SOCKS4` | `127.0.0.1:24284` | SOCKS4 and SOCKS4a without authentication: OpenSSH's dynamic forward through the target, so names resolve and connections start on the target's side (`127.0.0.1` there is the target's loopback) |
 | `SPELAION_TEST_KEYS` | `testing/docker/keys` | the generated keys and `known_hosts`; relative to the repository's root |
 | `SPELAION_TEST_REQUIRE` | unset | `1`: a missing variable fails the test instead of skipping it |
