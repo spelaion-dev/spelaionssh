@@ -12,6 +12,7 @@ mod containers;
 mod edits;
 mod error;
 mod files;
+mod forwards;
 mod keys;
 mod known_hosts;
 mod links;
@@ -84,6 +85,11 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             edits::edit_open,
             edits::edit_resolve,
             edits::edit_close,
+            forwards::forwards_list,
+            forwards::connection_forwards,
+            forwards::forwards_start,
+            forwards::forward_stop,
+            forwards::forwards_clear_finished,
             transfers::transfers_list,
             transfers::transfer_cancel,
             transfers::transfer_pause,
@@ -171,7 +177,9 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             windows::WindowCloseRequested,
             transfers::TransferChanged,
             transfers::TransfersCleared,
-            edits::EditChanged
+            edits::EditChanged,
+            forwards::ForwardChanged,
+            forwards::ForwardsCleared
         ])
         .typ::<CommandError>()
 }

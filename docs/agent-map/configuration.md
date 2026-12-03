@@ -61,6 +61,12 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   file or a folder's, inherited like any field; `port_knock` in `config.rs` makes the
   connection's `PortKnock` and refuses it when the route starts with a proxy or a command
   (`docs/configuration.md` says why). SSH-33 gives `port_knock` the real route.
+- Port forwards (SSH-68): `forwards` (a list of `ForwardEntry`: `type`, `port`, `to_host`,
+  `to_port`) in a server's file or a folder's, inherited as a list that replaces;
+  `checked_forwards` in `config.rs` gives `ResolvedConnection::forwards` and refuses a local or
+  remote one without where it goes, a dynamic one with it, and a Telnet server's. `save.rs`
+  writes `[[forwards]]` tables saved again as one `forwards = [{ … }]` line, the key spaced as
+  any other (`tests/forwards.rs`, `save.rs`'s tests).
 
 - `password = { secret = "keychain" }` (SSH-34): a personal server's own entry,
   `server_password_entry` (`ssh~/<id>/password`), as `SecretRef::Keychain`; the core reads

@@ -111,10 +111,10 @@ export function activeCount(list: readonly Transfer[]): number {
 
 /** The queue with a change the core announced; `null` when the transfer is not listed yet, and
  *  the queue must be listed again. */
-export function withChange(list: readonly Transfer[], id: number, state: TransferState): Transfer[] | null {
-  const index = list.findIndex((transfer) => transfer.id === id);
+export function withChange<S, T extends { readonly id: number; readonly state: S }>(list: readonly T[], id: number, state: S): T[] | null {
+  const index = list.findIndex((item) => item.id === id);
   if (index < 0) return null;
-  return list.map((transfer, at) => (at === index ? { ...transfer, state } : transfer));
+  return list.map((item, at) => (at === index ? { ...item, state } : item));
 }
 
 /** The last part of a path, `/` or `\` separated: what the panel names a transfer by. */
@@ -128,10 +128,10 @@ export function baseName(path: string): string {
  *  A change to a transfer it has not listed asks for a listing; only the answer to the latest
  *  listing asked is kept, and the changes announced while it was out are applied to it again,
  *  in order, so an answer never brings back an older state. */
-export class QueueKeeper {
-  list: readonly Transfer[] = [];
+export class QueueKeeper<T extends { readonly id: number; readonly state: unknown } = Transfer> {
+  list: readonly T[] = [];
   private asked = 0;
-  private meanwhile: Array<readonly [number, TransferState]> | null = null;
+  private meanwhile: Array<readonly [number, T["state"]]> | null = null;
 
   /** A listing goes out: its number, for its answer. */
   asking(): number {
@@ -141,10 +141,10 @@ export class QueueKeeper {
   }
 
   /** A listing answered: whether the list changed (an older listing's answer is dropped). */
-  answered(listing: number, transfers: readonly Transfer[]): boolean {
+  answered(listing: number, transfers: readonly T[]): boolean {
     if (listing !== this.asked) return false;
     let next = transfers;
-    for (const [id, state] of this.meanwhile ?? []) next = withChange(next, id, state) ?? next;
+    for (const [id, state] of this.meanwhile ?? []) next = withChange<T["state"], T>(next, id, state) ?? next;
     this.meanwhile = null;
     this.list = next;
     return true;
@@ -152,9 +152,9 @@ export class QueueKeeper {
 
   /** A change the core announced: `"list"` when the queue must be listed again, else
    *  `"changed"`. */
-  changed(id: number, state: TransferState): "list" | "changed" {
+  changed(id: number, state: T["state"]): "list" | "changed" {
     this.meanwhile?.push([id, state]);
-    const next = withChange(this.list, id, state);
+    const next = withChange<T["state"], T>(this.list, id, state);
     if (next === null) return "list";
     this.list = next;
     return "changed";
