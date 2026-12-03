@@ -6,7 +6,7 @@ import type { SettingsItem_Serialize, SettingsLimits } from "./bindings";
 export type Settings = SettingsItem_Serialize;
 
 /** The categories of the Settings dialog, in its list's order. */
-export const SETTINGS_CATEGORIES = ["appearance", "terminal", "scrolling", "mouse", "tabs", "connections", "keys", "values"] as const;
+export const SETTINGS_CATEGORIES = ["appearance", "terminal", "scrolling", "mouse", "tabs", "connections", "keys", "values", "schemes"] as const;
 export type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number];
 
 /** The settings' fields a person types (the rest are chosen from a list or ticked). */
@@ -29,6 +29,8 @@ export function fieldOf(place: string): keyof Settings | null {
       return "scrollback";
     case "terminal.type":
       return "termType";
+    case "terminal.scheme":
+      return "scheme";
     case "tabs.window_title":
       return "windowTitle";
     case "connection.keepalive_interval":

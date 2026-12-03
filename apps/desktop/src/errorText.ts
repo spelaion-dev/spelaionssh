@@ -17,6 +17,8 @@ export type Action =
   | "readProfiles"
   | "saveProfile"
   | "deleteProfile"
+  | "saveScheme"
+  | "deleteScheme"
   | "readSettings"
   | "saveSettings"
   | "openFolder"
@@ -55,6 +57,10 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.saveProfile");
     case "deleteProfile":
       return t("shell:errors.actions.deleteProfile");
+    case "saveScheme":
+      return t("shell:errors.actions.saveScheme");
+    case "deleteScheme":
+      return t("shell:errors.actions.deleteScheme");
     case "readSettings":
       return t("shell:errors.actions.readSettings");
     case "saveSettings":

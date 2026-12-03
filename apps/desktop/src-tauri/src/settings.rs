@@ -91,6 +91,9 @@ pub struct SettingsItem {
     pub bell: BellItem,
     pub term_type: String,
     pub renderer: RendererItem,
+    /// The color scheme of a server whose files name none: `system`, `light`, `dark` or one of
+    /// the person's (SSH-49).
+    pub scheme: String,
     pub on_output: OnOutputItem,
     pub right_button: RightButtonItem,
     pub middle_button: MiddleButtonItem,
@@ -121,6 +124,7 @@ impl From<&config::Settings> for SettingsItem {
             bell: s.terminal.bell.into(),
             term_type: s.terminal.term_type.clone(),
             renderer: s.terminal.renderer.into(),
+            scheme: s.terminal.scheme.clone(),
             on_output: s.scrolling.on_output.into(),
             right_button: s.mouse.right_button.into(),
             middle_button: s.mouse.middle().into(),
@@ -159,6 +163,7 @@ impl From<SettingsItem> for config::Settings {
                 bell: s.bell.into(),
                 term_type: s.term_type.trim().to_owned(),
                 renderer: s.renderer.into(),
+                scheme: s.scheme.trim().to_owned(),
             },
             scrolling: config::Scrolling {
                 on_output: s.on_output.into(),

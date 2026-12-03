@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { SettingsLimits } from "../bindings";
+import type { SchemeColors, SchemeItem, SettingsLimits } from "../bindings";
 import { commands } from "../bindings";
 import { errorText } from "../errorText";
 import { fieldOf, numberRange, SETTINGS_CATEGORIES, type Settings, type SettingsCategory, wholeNumber, withField } from "../settings";
@@ -8,6 +8,7 @@ import { matches, SHORTCUTS } from "../shortcuts";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
 import { KeysPage } from "./KeysPage";
+import { SchemeEditor } from "./SchemeEditor";
 import { UserValues } from "./UserValues";
 
 /** Settings, a floating dialog as in SpelaionDB (SSH-154): the categories on the left, the
@@ -21,12 +22,19 @@ export function SettingsDialog({
   category,
   onCategory,
   onClose,
+  schemes,
+  onSchemeDraft,
+  onSchemesChanged,
 }: {
   settings: Settings;
   problem: string | null;
   category: SettingsCategory;
   onCategory: (category: SettingsCategory) => void;
   onClose: () => void;
+  /** The color schemes, as App holds them (SSH-49). */
+  schemes: readonly SchemeItem[];
+  onSchemeDraft: (id: string, colors: SchemeColors) => void;
+  onSchemesChanged: () => void;
 }) {
   const { t } = useTranslation("shell");
   const [limits, setLimits] = useState<SettingsLimits | null>(null);
@@ -75,6 +83,8 @@ export function SettingsDialog({
         return t("settings.keys");
       case "values":
         return t("settings.values");
+      case "schemes":
+        return t("settings.schemes");
       default: {
         const unknown: never = which;
         return unknown;
@@ -142,6 +152,20 @@ export function SettingsDialog({
         return (
           <>
             <p className="settings-note">{t("settings.terminalNote")}</p>
+            <Choice
+              id={`${id}-scheme`}
+              label={t("schemes.defaultLabel")}
+              help={t("schemes.defaultHelp")}
+              value={settings.scheme}
+              options={[
+                ["system", t("schemes.system")],
+                ...schemes.map((scheme) => [scheme.id, scheme.colors.name] as const),
+                ...(settings.scheme !== "system" && !schemes.some((scheme) => scheme.id === settings.scheme)
+                  ? [[settings.scheme, t("schemes.notYours", { name: settings.scheme })] as const]
+                  : []),
+              ]}
+              onChange={(value) => change("scheme", value)}
+            />
             <TypedText
               id={`${id}-font`}
               label={t("settings.font")}
@@ -348,6 +372,8 @@ export function SettingsDialog({
         );
       case "values":
         return <UserValues />;
+      case "schemes":
+        return <SchemeEditor schemes={schemes} onDraft={onSchemeDraft} onSaved={onSchemesChanged} />;
       default: {
         const unknown: never = category;
         return unknown;
@@ -387,7 +413,8 @@ export function SettingsDialog({
           <h3 id={`${id}-category`} className="settings-heading">
             {categoryName(category)}
           </h3>
-          <p className="settings-intro">{t("settings.intro")}</p>
+          {/* A scheme is saved with its own button, not as it is changed. */}
+          {category !== "schemes" && <p className="settings-intro">{t("settings.intro")}</p>}
           {problem !== null && (
             <p className="settings-banner" role="alert">
               <Icon name="error" />

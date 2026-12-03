@@ -1,6 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { ConnectionKeyItem_Serialize, InheritedItem } from "../bindings";
+import type { ConnectionKeyItem_Serialize, InheritedItem, SchemeItem } from "../bindings";
 import { commands } from "../bindings";
 import {
   type AuthChoice,
@@ -71,6 +71,15 @@ export function ConnectionDialog({
   const [inherited, setInherited] = useState<readonly InheritedItem[]>([]);
   const [profiles, setProfiles] = useState<readonly string[]>([]);
   const [editingProfiles, setEditingProfiles] = useState(false);
+  const [schemes, setSchemes] = useState<readonly SchemeItem[]>([]);
+  useEffect(() => {
+    void commands.colorSchemes().then((result) => {
+      if (result.status === "ok") setSchemes(result.data.schemes);
+    });
+  }, []);
+  /** A scheme's name, or its id with a note when the person does not have it. */
+  const schemeName = (id: string) =>
+    schemes.find((scheme) => scheme.id === id)?.colors.name ?? t("schemes.notYours", { name: id });
   const check = useCheck();
   const id = useId();
   const field = (name: string) => `${id}-${name}`;
@@ -536,6 +545,27 @@ export function ConnectionDialog({
               code
             />
           </div>
+          <SelectField
+            id={field("terminalScheme")}
+            label={t("schemes.label")}
+            value={form.terminalScheme}
+            options={[
+              {
+                value: "",
+                label: from("terminal.scheme")
+                  ? t("editor.asFolders", { value: schemeName(from("terminal.scheme")?.value ?? "") })
+                  : t("schemes.yourDefault"),
+              },
+              ...schemes
+                .filter((scheme) => scheme.id !== form.terminalScheme)
+                .map((scheme) => ({ value: scheme.id, label: scheme.colors.name })),
+              ...(form.terminalScheme !== ""
+                ? [{ value: form.terminalScheme, label: schemeName(form.terminalScheme) }]
+                : []),
+            ]}
+            onChange={(value) => set("terminalScheme", value)}
+            help={from("terminal.scheme") ? t("editor.inheritedFrom", { file: from("terminal.scheme")?.from }) : t("schemes.help")}
+          />
         </EditorSection>
 
         <EditorSection

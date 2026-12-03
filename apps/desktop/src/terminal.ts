@@ -9,13 +9,15 @@
 // - Every byte it sends (typed, pasted, or its answers to the program) goes to the core marked
 //   with its view, and so does the focus: the core decides what reaches the program.
 import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon } from "@xterm/addon-search";
+import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { type ITheme, Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import type { SessionStateItem } from "./bindings";
 import { commands } from "./bindings";
 import type { Settings } from "./settings";
-import { asksBeforePasting, copiesOnKey, platformOf } from "./paste";
+import { asksBeforePasting, copiesOnKey, platformOf, searchesOnKey } from "./paste";
 import { Feed, messageChannelTasks } from "./terminalFeed";
 import { attachView, terminalInput } from "./terminalIpc";
 
@@ -52,11 +54,15 @@ export type TerminalEvents = {
   readonly onPasteQuestion: (text: string, paste: () => void) => void;
   /** The right button, set to open the terminal's menu, was pressed here. */
   readonly onMenu: (x: number, y: number) => void;
+  /** The search key (Ctrl+Shift+F, ⌘F) was pressed in this terminal (SSH-49). */
+  readonly onSearch: () => void;
 };
 
 export class TerminalController {
   private readonly term: Terminal;
   private readonly fit = new FitAddon();
+  /** Search in the scrollback (SSH-49, TERM-2). */
+  private readonly search = new SearchAddon();
   private webgl: WebglAddon | null = null;
   private readonly feed: Feed;
   private view: number | null = null;
@@ -65,6 +71,8 @@ export class TerminalController {
   private mouse: Pick<Settings, "rightButton" | "middleButton" | "selectToCopy">;
   private readonly resizeObserver: ResizeObserver;
   private readonly themeObserver: MutationObserver;
+  /** The colors of the session's scheme; `null` for the app's own of its theme. */
+  private scheme: ITheme | null = null;
   private lastSize = { cols: 0, rows: 0 };
   /** Removes every listener this terminal put on the page when it is disposed: the host
    *  element outlives it (React mounts a component twice in development). */
@@ -89,6 +97,14 @@ export class TerminalController {
       theme: themeFromTokens(),
     });
     this.term.loadAddon(this.fit);
+    this.term.loadAddon(this.search);
+    // A link opens on Ctrl+click (⌘ on macOS), never on a plain click that may only select;
+    // the core's side opens only http and https links (SSH-49).
+    this.term.loadAddon(
+      new WebLinksAddon((event, uri) => {
+        if (event.ctrlKey || event.metaKey) void commands.openLink(uri);
+      }),
+    );
     this.term.open(host);
     this.feed = new Feed({
       write: (bytes, drawn) => this.term.write(bytes, drawn),
@@ -109,7 +125,8 @@ export class TerminalController {
     this.resizeObserver = new ResizeObserver(() => this.refit());
     this.resizeObserver.observe(host);
     this.themeObserver = new MutationObserver(() => {
-      this.term.options.theme = themeFromTokens();
+      // A scheme of its own keeps its colors whatever the app's theme (SSH-49).
+      if (this.scheme === null) this.term.options.theme = themeFromTokens();
     });
     this.themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     void this.attach();
@@ -152,6 +169,31 @@ export class TerminalController {
   }
 
   /** On screen or not. On screen it holds WebGL (when allowed), fits and takes the focus. */
+  /** The next match of `term` going up through the scrollback (`backwards`) or down: whether
+   *  there is one. It is selected and scrolled into view. */
+  find(term: string, backwards: boolean, caseSensitive: boolean): boolean {
+    if (term === "") {
+      this.search.clearDecorations();
+      return false;
+    }
+    const options = { caseSensitive };
+    return backwards ? this.search.findPrevious(term, options) : this.search.findNext(term, options);
+  }
+
+  /** The search is over: its selection goes, and the keys go back to the terminal. */
+  endSearch(): void {
+    this.search.clearDecorations();
+    this.term.clearSelection();
+    this.term.focus();
+  }
+
+  /** The session's color scheme (SSH-49): its colors, or `null` for the app's own of its
+   *  theme. Applied at once, to what is on screen too. */
+  setScheme(colors: ITheme | null): void {
+    this.scheme = colors;
+    this.term.options.theme = colors ?? themeFromTokens();
+  }
+
   setVisible(visible: boolean): void {
     this.visible = visible;
     if (visible) {
@@ -198,6 +240,11 @@ export class TerminalController {
       if (event.type === "keydown" && copiesOnKey(event, platform, this.term.hasSelection())) {
         event.preventDefault();
         void this.copy();
+        return false;
+      }
+      if (event.type === "keydown" && searchesOnKey(event, platform)) {
+        event.preventDefault();
+        this.events.onSearch();
         return false;
       }
       return true;
