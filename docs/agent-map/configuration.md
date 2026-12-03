@@ -158,6 +158,15 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   it (one that serves SpelaionDB alone is not an error). A finding points at the key's line
   with `toml_edit::Document` spans, in the file the value came from.
 
+- `import_openssh.rs` (SSH-69, CONN-7): `import_openssh(text, folder)` parses an OpenSSH
+  `config` into blocks (global, `Host` patterns, `Match`) with `ssh`'s first-value rule per
+  host (`effective`), and gives `OpenSshImport { servers, profiles, notes }` without touching
+  the disk. `hops_of` turns a `ProxyJump` into `ProfileHop`s, recursively through each jump's
+  own options, with a circle refused. Profiles with the same hops are shared. `save_openssh_import`
+  writes profiles first, then servers, keeping any file already there, and skips a server
+  whose profile failed. Every text written to a field with variables goes through `literal`
+  (`$` → `$$`). Tested over `tests/fixtures/openssh/config`.
+
 Still to come: SSH-60 (`ssh/agents.toml`).
 
 ## Contract

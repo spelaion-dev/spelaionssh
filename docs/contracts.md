@@ -91,6 +91,10 @@ Rules:
 - **Shared files keep SpelaionDB's format.** The configuration never writes a field of its
   own to a network profile, `user.toml`, `known_hosts` or the environment types, and keeps
   what it does not read when it edits one.
+- **Imports write only new personal files** (SSH-69): `import_openssh(text, folder)` returns
+  `OpenSshImport { servers, profiles, notes }` and writes nothing; `save_openssh_import`
+  writes into the personal folder and never replaces a file already there. Every line of the
+  source it does not import is an `ImportNote`.
 - `ResolveError` is never a failure of the program. Each variant is something the person
   does first; the window turns `NeedsReview` and `MissingVariables` into their dialogs
   (ADR-014) and then asks again.

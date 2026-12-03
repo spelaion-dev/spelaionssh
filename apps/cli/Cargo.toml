@@ -1,6 +1,6 @@
 [package]
 name = "spelaionssh-cli"
-description = "SpelaionSSH CLI: `check` for a team repository's CI, and the MCP server"
+description = "SpelaionSSH CLI: `check` for a team repository's CI, `import openssh`, and the MCP server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -1,12 +1,12 @@
 # MCP and CLI
 
 `crates/spelaionssh-mcp` and `apps/cli`: the `spelaionssh` binary, with `check` for a team
-repository's CI and `mcp`, the server agents talk to (ADR-011, ADR-014).
+repository's CI, `import openssh` (SSH-69), and `mcp`, the server agents talk to (ADR-011,
+ADR-014).
 
 ## State
 `spelaionssh check` is there (SSH-87): `check_team_folder` in `spelaionssh-config`
-(`check.rs`), printed by `apps/cli` with hand-written argument parsing (one command so far, no
-dependency for it). Agent access and the audit are in the core (SSH-60,
+(`check.rs`), printed by `apps/cli` with hand-written argument parsing (no dependency for it). Agent access and the audit are in the core (SSH-60,
 `spelaionssh_core::agents`): a tool calls `Core::agent_call` with its `Capability` and its
 request, and gets back its result or an `AgentError` whose text is what the agent reads;
 listing is `Core::agent_connections`. The server and its first tools are in (SSH-61):
@@ -40,6 +40,13 @@ tools with SSH-63, the threat model with SSH-65.
   names something missing").
 - No message repeats a value that may be a secret (`FileProblem` and `secret_reference`
   already hold to it); the tests look for the fixtures' passwords in the output.
+
+## `spelaionssh import openssh`
+- `import_openssh` and `save_openssh_import` of `spelaionssh-config` (SSH-69). Without
+  `--write` it prints the servers, profiles and report and writes nothing; with it, it writes
+  into `personal_folder()` under `openssh/`, keeping what is there. 0 when done, 1 when a file
+  could not be written, 2 when the config could not be read. `tests/import.rs` runs it over the
+  config crate's fixture with `SPELAION_USER_DIR` set to a temporary folder.
 
 ## `spelaionssh mcp`
 - Over standard input and output, with the `rmcp` crate. No daemon, no network listener, and
