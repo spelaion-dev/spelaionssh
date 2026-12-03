@@ -47,8 +47,9 @@ into several of them, and move files between their machines and the servers.
 - Mobile apps.
 - Managing a cluster: editing manifests, deploying, Helm, metrics (ADR-015). The app opens
   sessions in containers and pods and moves files; it is not a cluster manager.
-- WinRM (PowerShell Remoting) sessions for Windows servers in the first releases: SSH covers
-  Windows through OpenSSH Server. Whether to add them is decided in SSH-90.
+- WinRM (PowerShell Remoting) as a kind of session (ADR-026): Windows servers are SSH servers
+  here, through OpenSSH Server. Where it cannot be turned on, RDP and `Enter-PSSession` open
+  in the person's own tools (CONN-8, ADR-018).
 - Classifying shell commands as "read-only" for agents: it cannot be done reliably (MCP-6).
 
 ## Requirements
