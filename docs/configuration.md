@@ -450,6 +450,37 @@ legacy_algorithms = true
   connection.
 - Host keys keep their rules: an unknown key is confirmed, a changed key blocks.
 
+## Importing from OpenSSH
+
+```
+spelaionssh import openssh [--write] [<config>]
+```
+
+It reads an OpenSSH client configuration, `~/.ssh/config` by default, the way `ssh` reads it.
+For each host, the first value of each keyword among the `Host` blocks that match it, in
+order, so a `Host *` at the end gives defaults. Without `--write` it only says what it found;
+with it, it writes the servers into your personal folder's `servers/openssh/` and the jumps
+into `tunnels/openssh/`. A file that is already there is kept, never replaced.
+
+- **One server per host the file names** (`Host web-1 web-2` is two). A block of patterns
+  (`Host *.prod`, `!name`) is not a server: what it says goes into the hosts it matches.
+- **Imported:** `HostName` (with `%h`), `User`, `Port`, the first `IdentityFile` and
+  `CertificateFile` (`~` and `%d` for the home folder), `IdentityAgent none` (no agent),
+  `ProxyJump`, `ServerAliveInterval`, `ServerAliveCountMax`, `ConnectTimeout`, `ForwardAgent`
+  and `ForwardX11` (yes or no).
+- **A `ProxyJump` becomes a network profile**, in SpelaionDB's format with nothing added. Each
+  jump is read with the file's own options for it, and the jumps of a jump come first. Servers
+  with the same jumps share one profile; `ProxyJump none` is `tunnel = ""`.
+- With no `User`, a server logs in as `${user.name}`, your name in `user.toml`, asked once if it
+  is not there (`ssh` would take your account's). It tries the agent, its key, then what the
+  server asks (keyboard-interactive, a password); no password is stored.
+- **A report of everything not imported**, with its line: `Match` blocks and `Include` (`ssh`'s
+  to evaluate when it connects), and each keyword the app has no field for. A host reached
+  through a `ProxyCommand`, or through a `ProxyJump` that cannot be imported, is not imported
+  at all: reaching it directly would go around the way its file says to reach it, and an
+  imported file never chooses a program to run.
+- A `$` of the file stays a `$`: it never becomes one of the app's variables.
+
 ## Variables
 
 | Form | Value |

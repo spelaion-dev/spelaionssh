@@ -45,6 +45,7 @@ mod atomic;
 mod check;
 mod config;
 mod folder;
+mod import_openssh;
 mod inherit;
 mod model;
 mod naming;
@@ -71,6 +72,10 @@ pub use config::{
 pub use folder::{
     SERVERS_DIR, TEAM_DIR, USER_DIR_VARIABLE, default_personal_folder, invalid_id_reason,
     personal_folder,
+};
+pub use import_openssh::{
+    ImportNote, ImportWritten, ImportedProfile, ImportedServer, OpenSshImport, import_openssh,
+    save_openssh_import,
 };
 pub use inherit::{Field, InheritedServer};
 pub use model::{

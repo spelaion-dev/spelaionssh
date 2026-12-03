@@ -1,0 +1,50 @@
+# An OpenSSH client configuration, as people write them: defaults first, jumps through jumps,
+# patterns, a Match block and things the app has no field for.
+ServerAliveInterval 30
+Include ~/.ssh/config.d/*
+
+Host bastion
+    HostName bastion.example.com
+    User ops
+    IdentityFile ~/.ssh/id_bastion
+
+Host inner-jump
+    HostName 10.0.0.5
+    ProxyJump bastion
+
+Host web-1 web-2
+    HostName %h.prod.internal
+    ProxyJump inner-jump
+
+Host db
+    HostName=db.example.com
+    Port 2222
+    User "db admin"
+    IdentityFile %d/.ssh/id_db
+    IdentityFile ~/.ssh/id_other
+    CertificateFile ~/.ssh/id_db-cert.pub
+    IdentityAgent none
+    ForwardAgent yes
+    ProxyJump ana@bastion.example.com:2200,inner-jump
+
+Host legacy
+    HostName old.example.com
+    ProxyCommand nc %h %p
+    Ciphers aes128-cbc
+    LocalForward 8080 localhost:80
+
+Host direct
+    HostName direct.example.com
+    Port 70000
+    ProxyJump none
+
+Host *.prod.internal !web-2.prod.internal
+    User deploy
+
+Match host db exec "true"
+    User nobody
+
+Host *
+    Compression yes
+    ServerAliveCountMax 5
+    ForwardX11 no
