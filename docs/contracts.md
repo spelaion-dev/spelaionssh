@@ -421,8 +421,23 @@ impl Files {
   replaces the explorer's channel and is not sent again (`FilesError::TimedOut`).
 - **Nothing of a file's contents reaches an adapter's page**: they go between the disk and the
   server in the core. An upload is written beside its name and renamed over it once whole.
-- What follows is not here yet: the transfers' queue and lifecycle (SSH-52), the SCP fallback
-  for a server without SFTP, browsing as another user, and editing a remote file.
+- **The transfer queue** (SSH-52): `Core::transfers()` gives the core's `Transfers`, shared by
+  every window (`spelaionssh_core::transfers::{Transfers, Job, WhenExists, TransferState,
+  Waiting, TransferEvent, TransferSummary, TransferId}`). `add(connection, files, job,
+  exists)` queues a `Job::Download` or `Job::Upload` of a file or a folder's tree; `pause`,
+  `resume` (also a failed one, from what is already there), `cancel`, `list`, `state`,
+  `subscribe` (every `TransferEvent`), `clear_finished`. `TransferState` is the one lifecycle:
+  `Queued { waiting }`, `Running { done, total, bytes_per_second }`, `Paused`, `Done`,
+  `Failed`, `Cancelled`.
+  - At most `RUNNING_PER_CONNECTION` (2) run at once per server's connection, each on its own
+    SFTP channel asked as the app's work: a full connection makes it wait at the head of the
+    queue (`Waiting::NoFreeSession`), never fail and never log in again (ADR-021).
+  - `WhenExists` is the window's answer for the batch: replace, skip or resume. Resuming
+    appends to a download's local file, or to an upload's partial file on the server, which
+    is renamed over its name once whole; a cancelled upload removes its partial file.
+  - Links, FIFOs, sockets and devices in a tree are left, never opened.
+- What follows is not here yet: the SCP fallback for a server without SFTP, browsing as
+  another user, editing a remote file, and the panels.
 
 ## Secrets
 

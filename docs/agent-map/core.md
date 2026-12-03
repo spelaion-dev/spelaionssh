@@ -206,11 +206,22 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   folder that is not empty is walking the tree ourselves. Times are whole seconds.
 - File contents never pass through the page. A cancelled upload leaves no partial file under
   the final name.
+- **Done in `src/transfers.rs` (SSH-52)**: the queue, `Core::transfers`. A scheduler starts
+  queued jobs in order while their connection runs fewer than two; each running job is a task
+  with its own SFTP channel (`Files::queued_transfer_session`, `Asker::App`), a progress
+  reporter (twice a second, speed over the last second) and a stop flag for pause and cancel.
+  A refusal of the channel puts it back at the head, tried again every 2 s and whenever a
+  transfer ends (the route actor does not tell yet when a session closes). `tests/transfers.rs`:
+  a tree of 10,000 files up and back, at most two at once, a big file paused and resumed both
+  ways and compared byte for byte, a cancelled upload leaving nothing, and key echo in a shell
+  of the same connection during the upload (checked against 20 ms with
+  `SPELAION_TEST_TIMING=1`; 5 GB with `SPELAION_TEST_BIG_MB=5120`, by hand).
 - **Done in `src/files.rs` (SSH-51)**: `Core::open_files` and `Files`, on the route actor's
   connection (`Routes::session`, `Asker::Person`). The explorer's channel is a
   `RawSftpSession` (listings in batches, `extended` for owner names); each download or upload
-  opens its own channel with an `SftpSession` whose writes are raised (64 in flight, packets of
-  261,120 bytes). A server that offers `@openssh.com` extensions gets `symlink`'s arguments
+  opens its own channel with an `SftpSession` whose writes are raised to 64 in flight, packets
+  left at 32 KiB: raising both (16 MB in flight) made a shell's keys on the same connection
+  echo in 31 ms instead of 10 during a 1 GB upload (SSH-52). A server that offers `@openssh.com` extensions gets `symlink`'s arguments
   swapped. `tests/files.rs` covers every operation through both bastions beside a shell,
   10,000 entries in batches and a FIFO; a request that times out (and the channel replaced)
   is not tested against a server.

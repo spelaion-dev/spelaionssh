@@ -37,6 +37,7 @@ mod screen;
 pub mod secrets;
 pub mod session;
 mod telnet;
+pub mod transfers;
 pub mod unlocked;
 pub mod view;
 mod views;
