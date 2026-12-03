@@ -10,6 +10,10 @@ publish.workspace = true
 [dependencies]
 async-trait.workspace = true
 data-encoding = "2"
+# An OpenSSH P-256 key with a short private scalar, which the ssh-key under russh refuses
+# (src/short_key.rs, SSH-162): its public point is computed to check the scalar. Already in the
+# tree through russh.
+p256 = "0.14"
 ring = "0.17"
 # ring instead of aws-lc-rs (the default), which needs CMake and NASM on Windows. `des` for
 # 3des-cbc, which a server's `legacy_algorithms` switch may offer (ADR-019).

@@ -4366,6 +4366,7 @@ dependencies = [
  "async-trait",
  "data-encoding",
  "futures-util",
+ "p256",
  "ring",
  "russh",
  "rustix",
