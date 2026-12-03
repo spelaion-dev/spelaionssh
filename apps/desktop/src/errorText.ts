@@ -13,6 +13,10 @@ export type Action =
   | "move"
   | "open"
   | "answer"
+  | "test"
+  | "readProfiles"
+  | "saveProfile"
+  | "deleteProfile"
   | "readSettings"
   | "saveSettings";
 
@@ -34,6 +38,14 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.open");
     case "answer":
       return t("shell:errors.actions.answer");
+    case "test":
+      return t("shell:errors.actions.test");
+    case "readProfiles":
+      return t("shell:errors.actions.readProfiles");
+    case "saveProfile":
+      return t("shell:errors.actions.saveProfile");
+    case "deleteProfile":
+      return t("shell:errors.actions.deleteProfile");
     case "readSettings":
       return t("shell:errors.actions.readSettings");
     case "saveSettings":

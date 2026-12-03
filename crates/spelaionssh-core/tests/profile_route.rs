@@ -120,3 +120,250 @@ async fn a_server_logs_in_through_a_profile_of_a_proxy_and_a_hop() {
     ))
     .await;
 }
+
+/// testing/docker's keys and SOCKS proxy, or `None` (skipped) without its variables.
+fn check_fixture() -> Option<(std::path::PathBuf, String, u16)> {
+    let socks = env::address(env::SOCKS)?;
+    let keys = env::keys()?;
+    let (host, port) = socks.rsplit_once(':').unwrap();
+    Some((keys, host.to_owned(), port.parse().unwrap()))
+}
+
+/// A profile of the SOCKS proxy, then bastion2, then `second` (an address inside the network).
+fn proxy_and_two_hops(keys: &Path, proxy: (&str, u16), second: &str) -> String {
+    let key = keys.join("id_ed25519");
+    let (inner, inner_port) = env::inside::BASTION2.rsplit_once(':').unwrap();
+    let (second, second_port) = second.rsplit_once(':').unwrap();
+    format!(
+        "schema_version = 1\nconnect_timeout = 10\n\n[proxy]\ntype = \"socks5\"\nhost = \"{host}\"\nport = {port}\nuser = \"{proxy_user}\"\n\n[[hops]]\nhost = \"{inner}\"\nport = {inner_port}\nuser = \"{user}\"\nauth = [\"key\"]\nidentity_file = '{key}'\n\n[[hops]]\nhost = \"{second}\"\nport = {second_port}\nuser = \"{user}\"\nauth = [\"key\"]\nidentity_file = '{key}'\n",
+        host = proxy.0,
+        port = proxy.1,
+        proxy_user = env::PROXY_USER,
+        user = env::SSH_USER,
+        key = key.display(),
+    )
+}
+
+fn core_over(dir: &Path, keys: &Path) -> spelaionssh_core::Core {
+    spelaionssh_core::Core::new(
+        Config::load(dir, &[]),
+        KnownHosts {
+            team_files: Vec::new(),
+            user_file: Some(keys.join("known_hosts")),
+            app_file: dir.join("app_known_hosts"),
+        },
+    )
+}
+
+fn outcomes(check: &spelaionssh_core::ConnectionCheck) -> Vec<(String, &'static str)> {
+    use spelaionssh_core::{CheckOutcome, CheckPart};
+    check
+        .steps
+        .iter()
+        .map(|step| {
+            let part = match &step.part {
+                CheckPart::Proxy { host, .. } => format!("proxy {host}"),
+                CheckPart::Hop { number, host, .. } => format!("hop {number} {host}"),
+                CheckPart::Server { host, .. } => format!("server {host}"),
+            };
+            let outcome = match &step.outcome {
+                CheckOutcome::Reached => "reached",
+                CheckOutcome::Failed { .. } => "failed",
+                CheckOutcome::NotTried => "not tried",
+            };
+            (part, outcome)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_profile_of_a_proxy_and_two_hops_is_tested_part_by_part() {
+    let Some((keys, host, port)) = check_fixture() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "tunnels/route.toml",
+        &proxy_and_two_hops(&keys, (&host, port), env::inside::TARGET),
+    );
+    let core = core_over(dir.path(), &keys);
+    let check = tokio::time::timeout(
+        Duration::from_secs(60),
+        core.check_profile("route", Arc::new(ProxyPassword)),
+    )
+    .await
+    .expect("in time")
+    .unwrap_or_else(|error| panic!("{error}"));
+    assert!(check.passed(), "{check:?}");
+    assert_eq!(
+        outcomes(&check),
+        [
+            (format!("proxy {host}"), "reached"),
+            ("hop 1 bastion2".to_owned(), "reached"),
+            ("hop 2 target".to_owned(), "reached"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_servers_test_names_the_hop_that_failed_and_tries_nothing_after_it() {
+    let Some((keys, host, port)) = check_fixture() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    // The second hop's name does not exist inside the network: bastion2 cannot reach it.
+    write(
+        dir.path(),
+        "tunnels/route.toml",
+        &proxy_and_two_hops(&keys, (&host, port), "nowhere-9f3a:22"),
+    );
+    write(
+        dir.path(),
+        "servers/target.toml",
+        &format!(
+            "schema_version = 1\nhost = \"target\"\nuser = \"{}\"\nauth = [\"key\"]\nidentity_file = '{}'\ntunnel = \"route\"\n",
+            env::SSH_USER,
+            keys.join("id_ed25519").display()
+        ),
+    );
+    let core = core_over(dir.path(), &keys);
+    let check = tokio::time::timeout(
+        Duration::from_secs(60),
+        core.check_connection(
+            &ConnectionKey::personal(ConnectionId::new("target")),
+            Arc::new(ProxyPassword),
+        ),
+    )
+    .await
+    .expect("in time")
+    .unwrap_or_else(|error| panic!("{error}"));
+    assert!(!check.passed());
+    assert_eq!(
+        outcomes(&check),
+        [
+            (format!("proxy {host}"), "reached"),
+            ("hop 1 bastion2".to_owned(), "reached"),
+            ("hop 2 nowhere-9f3a".to_owned(), "failed"),
+            ("server target".to_owned(), "not tried"),
+        ]
+    );
+    let spelaionssh_core::CheckOutcome::Failed { message } = &check.steps[2].outcome else {
+        unreachable!()
+    };
+    assert!(message.contains("nowhere-9f3a"), "{message}");
+}
+
+#[tokio::test]
+async fn a_telnet_device_behind_a_profile_is_the_last_part_of_its_test() {
+    let Some((keys, host, port)) = check_fixture() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let key = keys.join("id_ed25519");
+    let (inner, inner_port) = env::inside::BASTION2.rsplit_once(':').unwrap();
+    write(
+        dir.path(),
+        "tunnels/route.toml",
+        &format!(
+            "schema_version = 1\nconnect_timeout = 10\n\n[proxy]\ntype = \"socks5\"\nhost = \"{host}\"\nport = {port}\nuser = \"{proxy_user}\"\n\n[[hops]]\nhost = \"{inner}\"\nport = {inner_port}\nuser = \"{user}\"\nauth = [\"key\"]\nidentity_file = '{key}'\n",
+            proxy_user = env::PROXY_USER,
+            user = env::SSH_USER,
+            key = key.display(),
+        ),
+    );
+    let (telnet, telnet_port) = env::inside::TELNET.rsplit_once(':').unwrap();
+    write(
+        dir.path(),
+        "servers/switch.toml",
+        &format!(
+            "schema_version = 1\nprotocol = \"telnet\"\nhost = \"{telnet}\"\nport = {telnet_port}\ntunnel = \"route\"\n"
+        ),
+    );
+    // Nothing listens on this port of the device.
+    write(
+        dir.path(),
+        "servers/closed.toml",
+        &format!(
+            "schema_version = 1\nprotocol = \"telnet\"\nhost = \"{telnet}\"\nport = 2399\ntunnel = \"route\"\n"
+        ),
+    );
+    let core = core_over(dir.path(), &keys);
+    let test = |id: &'static str| {
+        let core = core.clone();
+        async move {
+            tokio::time::timeout(
+                Duration::from_secs(60),
+                core.check_connection(
+                    &ConnectionKey::personal(ConnectionId::new(id)),
+                    Arc::new(ProxyPassword),
+                ),
+            )
+            .await
+            .expect("in time")
+            .unwrap_or_else(|error| panic!("{error}"))
+        }
+    };
+    let open = test("switch").await;
+    assert!(open.passed(), "{open:?}");
+    let closed = test("closed").await;
+    assert_eq!(
+        outcomes(&closed),
+        [
+            (format!("proxy {host}"), "reached"),
+            ("hop 1 bastion2".to_owned(), "reached"),
+            (format!("server {telnet}"), "failed"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_changed_host_key_fails_its_part_of_the_test_and_is_never_offered() {
+    let Some((keys, host, port)) = check_fixture() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "tunnels/route.toml",
+        &proxy_and_two_hops(&keys, (&host, port), env::inside::TARGET),
+    );
+    // bastion2 is pinned to the target's keys: its own key is a changed one.
+    let known = std::fs::read_to_string(keys.join("known_hosts")).unwrap();
+    let pinned: String = known
+        .lines()
+        .filter(|line| line.starts_with("target "))
+        .map(|line| format!("bastion2 {}\n", line.trim_start_matches("target ")))
+        .collect();
+    assert!(!pinned.is_empty(), "the target's keys are in the fixture");
+    let user_file = dir.path().join("pinned_known_hosts");
+    std::fs::write(&user_file, pinned).unwrap();
+    let core = spelaionssh_core::Core::new(
+        Config::load(dir.path(), &[]),
+        KnownHosts {
+            team_files: Vec::new(),
+            user_file: Some(user_file),
+            app_file: dir.path().join("app_known_hosts"),
+        },
+    );
+    // `ProxyPassword` panics if a key is offered for confirmation.
+    let check = tokio::time::timeout(
+        Duration::from_secs(60),
+        core.check_profile("route", Arc::new(ProxyPassword)),
+    )
+    .await
+    .expect("in time")
+    .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(
+        outcomes(&check),
+        [
+            (format!("proxy {host}"), "reached"),
+            ("hop 1 bastion2".to_owned(), "failed"),
+            ("hop 2 target".to_owned(), "not tried"),
+        ]
+    );
+    assert!(
+        !dir.path().join("app_known_hosts").exists(),
+        "nothing was learned"
+    );
+}

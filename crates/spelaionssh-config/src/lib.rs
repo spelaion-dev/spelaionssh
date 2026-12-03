@@ -59,7 +59,8 @@ mod vars;
 
 pub use check::{CheckError, CheckReport, Finding, Severity, check_team_folder};
 pub use config::{
-    Config, ConnectionSummary, FolderListing, FolderSummary, Listing, ServerOverview,
+    Config, ConnectionSummary, FolderListing, FolderSummary, Listing, ProfileResolveError,
+    ProfileSummary, ServerOverview,
 };
 pub use folder::{
     SERVERS_DIR, TEAM_DIR, USER_DIR_VARIABLE, default_personal_folder, invalid_id_reason,

@@ -11,6 +11,11 @@ export const commands = {
 	listConnections: () => typedError<ConnectionTree_Serialize, CommandError>(__TAURI_INVOKE("list_connections")),
 	/**  The values the dialog edits, from the connection's own file. */
 	connectionFields: (key: ConnectionKeyItem_Deserialize) => typedError<ConnectionFields_Serialize, CommandError>(__TAURI_INVOKE("connection_fields", { key })),
+	/**
+	 *  What a personal connection takes from the folders above it: every field it does not say
+	 *  itself that a `_folder.toml` does, with that file. A field neither says has its default.
+	 */
+	connectionInherited: (key: ConnectionKeyItem_Deserialize) => typedError<InheritedItem[], CommandError>(__TAURI_INVOKE("connection_inherited", { key })),
 	/**  Saves a new personal connection; its key. */
 	addConnection: (fields: ConnectionFields_Deserialize) => typedError<ConnectionKeyItem_Serialize, CommandError>(__TAURI_INVOKE("add_connection", { fields })),
 	/**
@@ -30,6 +35,29 @@ export const commands = {
 	 *  top), keeping its file's name; its new key. A server already there is never overwritten.
 	 */
 	moveConnection: (key: ConnectionKeyItem_Deserialize, folder: string) => typedError<ConnectionKeyItem_Serialize, CommandError>(__TAURI_INVOKE("move_connection", { key, folder })),
+	/**  The personal folder's network profiles, sorted by name, with the servers that use each. */
+	listProfiles: () => typedError<ProfileItem_Serialize[], CommandError>(__TAURI_INVOKE("list_profiles")),
+	/**  The values the profile editor edits, from the profile's file. */
+	profileFields: (name: string) => typedError<ProfileFields_Serialize, CommandError>(__TAURI_INVOKE("profile_fields", { name })),
+	/**
+	 *  Saves the editor's values as the personal profile `name`: a new file, or the existing one
+	 *  changed only in the lines of what changed. `create` refuses a name already taken.
+	 */
+	saveProfile: (name: string, fields: ProfileFields_Deserialize, create: boolean) => typedError<null, CommandError>(__TAURI_INVOKE("save_profile", { name, fields, create })),
+	/**  Deletes the personal profile `name`, unless a server goes through it. */
+	deleteProfile: (name: string) => typedError<null, CommandError>(__TAURI_INVOKE("delete_profile", { name })),
+	/**
+	 *  Tests a connection (ROUTE-5): each part of its route in order, its questions asked in this
+	 *  window. The files are read again first. `null` when the window cancelled it.
+	 */
+	testConnection: (key: ConnectionKeyItem_Deserialize) => typedError<CheckStepItem[] | null, CommandError>(__TAURI_INVOKE("test_connection", { key })),
+	/**
+	 *  Tests the personal network profile `name` alone: its proxy and hops in order, the last hop
+	 *  logged in to. `null` when the window cancelled it.
+	 */
+	testProfile: (name: string) => typedError<CheckStepItem[] | null, CommandError>(__TAURI_INVOKE("test_profile", { name })),
+	/**  Cancels this window's test, if one is running. */
+	cancelTest: () => __TAURI_INVOKE<void>("cancel_test"),
 	/**  Every session that exists, in the order they were opened. */
 	listSessions: () => typedError<SessionItem_Serialize[], CommandError>(__TAURI_INVOKE("list_sessions")),
 	/**
@@ -120,6 +148,18 @@ export type AuthMethodItem = "agent" | "key" | "password" | "keyboardInteractive
 
 export type BellItem = "visual" | "sound" | "none";
 
+export type CheckOutcomeItem = { kind: "reached" } | 
+/**  Why, as the core said it. */
+{ kind: "failed"; message: string } | { kind: "notTried" };
+
+/**  One part of a tested route. */
+export type CheckPartItem = { kind: "proxy"; host: string; port: number } | { kind: "hop"; number: number; host: string; port: number } | { kind: "server"; host: string; port: number };
+
+export type CheckStepItem = {
+	part: CheckPartItem,
+	outcome: CheckOutcomeItem,
+};
+
 export type CloseQuestionItem = "liveSession" | "several";
 
 /**  Why a command failed. `kind` tells the variants apart on the wire. */
@@ -158,6 +198,11 @@ command: string } |
 { kind: "notMoved"; detail: string } | 
 /**  The configuration did not delete the connection; its file is as it was. */
 { kind: "notDeleted"; detail: string } | 
+/**
+ *  The connection test could not start (the connection or profile does not resolve, a
+ *  password reference could not be read): what to do first.
+ */
+{ kind: "notTested"; detail: string } | 
 /**  The question is no longer waiting: answered already, or its session was closed. */
 { kind: "promptGone" } | 
 /**  The answer did not fit the question, which the core cancelled. */
@@ -169,39 +214,84 @@ export type ConnectStageItem = { kind: "proxy" } |
 { kind: "hop"; index: number; total: number } | { kind: "opening" };
 
 /**
- *  What the connection dialog shows and saves: the server's own values, as its file writes
- *  them (not what it inherits). `null` or `""` is "not said": the default applies.
+ *  What the connection editor shows and saves: the server's own values, as its file writes
+ *  them (not what it inherits). `null` or `""` is "not said": a folder's value or the default
+ *  applies. What the editor does not show (`legacy_algorithms`) is kept as the file says it.
  */
 export type ConnectionFields = ConnectionFields_Serialize | ConnectionFields_Deserialize;
 
 /**
- *  What the connection dialog shows and saves: the server's own values, as its file writes
- *  them (not what it inherits). `null` or `""` is "not said": the default applies.
+ *  What the connection editor shows and saves: the server's own values, as its file writes
+ *  them (not what it inherits). `null` or `""` is "not said": a folder's value or the default
+ *  applies. What the editor does not show (`legacy_algorithms`) is kept as the file says it.
  */
 export type ConnectionFields_Deserialize = {
 	name: string,
+	description?: string | null,
+	tags?: string[] | null,
+	/**  An environment type's id or name, as written. */
+	env?: string | null,
 	protocol: ProtocolItem,
 	host: string,
 	port?: number | null,
 	user?: string | null,
-	/**  Tried in order; `null` for the default (the SSH agent). */
+	/**  Tried in order; `null` for what a folder says, else the SSH agent. */
 	auth?: AuthMethodItem[] | null,
 	identityFile?: string | null,
+	certificate?: string | null,
+	/**  The password's reference (`keychain`, `prompt`, `env:…`), never a password. */
+	password?: string | null,
+	/**  The network profile's name; `""` for none whatever a folder says. */
+	tunnel?: string | null,
+	/**  `[]` knocks nothing whatever a folder says. */
+	knock?: KnockItem[] | null,
+	knockPauseMs?: number | null,
+	connectTimeout?: number | null,
+	keepaliveInterval?: number | null,
+	keepaliveCount?: number | null,
+	terminalType?: string | null,
+	terminalEncoding?: string | null,
+	sessionCommand?: string | null,
+	sessionEnv?: EnvVarItem[] | null,
+	agentForwarding?: boolean | null,
+	x11?: boolean | null,
 };
 
 /**
- *  What the connection dialog shows and saves: the server's own values, as its file writes
- *  them (not what it inherits). `null` or `""` is "not said": the default applies.
+ *  What the connection editor shows and saves: the server's own values, as its file writes
+ *  them (not what it inherits). `null` or `""` is "not said": a folder's value or the default
+ *  applies. What the editor does not show (`legacy_algorithms`) is kept as the file says it.
  */
 export type ConnectionFields_Serialize = {
 	name: string,
+	description: string | null,
+	tags: string[] | null,
+	/**  An environment type's id or name, as written. */
+	env: string | null,
 	protocol: ProtocolItem,
 	host: string,
 	port: number | null,
 	user: string | null,
-	/**  Tried in order; `null` for the default (the SSH agent). */
+	/**  Tried in order; `null` for what a folder says, else the SSH agent. */
 	auth: AuthMethodItem[] | null,
 	identityFile: string | null,
+	certificate: string | null,
+	/**  The password's reference (`keychain`, `prompt`, `env:…`), never a password. */
+	password: string | null,
+	/**  The network profile's name; `""` for none whatever a folder says. */
+	tunnel: string | null,
+	/**  `[]` knocks nothing whatever a folder says. */
+	knock: KnockItem[] | null,
+	knockPauseMs: number | null,
+	connectTimeout: number | null,
+	keepaliveInterval: number | null,
+	keepaliveCount: number | null,
+	terminalType: string | null,
+	terminalEncoding: string | null,
+	sessionCommand: string | null,
+	sessionEnv: EnvVarItem[] | null,
+	agentForwarding: boolean | null,
+	x11: boolean | null,
 };
 
 /**  One connection of the list. Nothing in it is resolved: a host may name a variable. */
@@ -293,6 +383,12 @@ export type DisconnectReasonItem_Deserialize = { kind: "ended"; exit_status?: nu
 
 export type DisconnectReasonItem_Serialize = { kind: "ended"; exit_status: number | null } | { kind: "lost"; message: string };
 
+/**  One environment variable of `[session] env`. */
+export type EnvVarItem = {
+	name: string,
+	value: string,
+};
+
 /**  A server's environment type as its badge: always its name as text. */
 export type EnvironmentItem = { kind: "type"; id: string; name: string; tone: ToneItem; 
 /**  It asks first before what reaches several sessions or agents. */
@@ -338,6 +434,50 @@ export type FolderItem_Serialize = {
 	problem: string | null,
 };
 
+/**  One hop as the editor shows it. */
+export type HopFields = HopFields_Serialize | HopFields_Deserialize;
+
+/**  One hop as the editor shows it. */
+export type HopFields_Deserialize = {
+	host: string,
+	port?: number | null,
+	user: string,
+	auth: AuthMethodItem[],
+	identityFile?: string | null,
+	password?: string | null,
+	/**  An external command as the way to this hop (`%h`, `%p`): the first hop only. */
+	command?: string | null,
+};
+
+/**  One hop as the editor shows it. */
+export type HopFields_Serialize = {
+	host: string,
+	port: number | null,
+	user: string,
+	auth: AuthMethodItem[],
+	identityFile: string | null,
+	password: string | null,
+	/**  An external command as the way to this hop (`%h`, `%p`): the first hop only. */
+	command: string | null,
+};
+
+/**  A value a server takes from a folder above it, for the editor to show as inherited. */
+export type InheritedItem = {
+	/**  The field as the files write it: `user`, `terminal.type`, `session.env.LANG`. */
+	field: string,
+	/**  Its value as written there (a variable is not replaced). */
+	value: string,
+	/**  The folder file it comes from, under the personal folder, with `/`. */
+	from: string,
+};
+
+/**  One port of a server's knock sequence (ROUTE-7). */
+export type KnockItem = {
+	port: number,
+	/**  UDP rather than TCP. */
+	udp: boolean,
+};
+
 export type LanguageItem = "system" | "en" | "es";
 
 export type MiddleButtonItem = "paste" | "nothing";
@@ -346,6 +486,70 @@ export type MiddleButtonItem = "paste" | "nothing";
 export type OffsetItem = number;
 
 export type OnOutputItem = "stay" | "end";
+
+/**
+ *  What the profile editor shows and saves: every field of SpelaionDB's file that a shell's
+ *  route uses. Its AWS SSM and Kubernetes tables, which SpelaionSSH does not speak, are kept as
+ *  the file has them.
+ */
+export type ProfileFields = ProfileFields_Serialize | ProfileFields_Deserialize;
+
+/**
+ *  What the profile editor shows and saves: every field of SpelaionDB's file that a shell's
+ *  route uses. Its AWS SSM and Kubernetes tables, which SpelaionSSH does not speak, are kept as
+ *  the file has them.
+ */
+export type ProfileFields_Deserialize = {
+	connectTimeout?: number | null,
+	keepaliveInterval?: number | null,
+	keepaliveCount?: number | null,
+	proxy?: ProxyFields_Deserialize | null,
+	hops: HopFields_Deserialize[],
+};
+
+/**
+ *  What the profile editor shows and saves: every field of SpelaionDB's file that a shell's
+ *  route uses. Its AWS SSM and Kubernetes tables, which SpelaionSSH does not speak, are kept as
+ *  the file has them.
+ */
+export type ProfileFields_Serialize = {
+	connectTimeout: number | null,
+	keepaliveInterval: number | null,
+	keepaliveCount: number | null,
+	proxy: ProxyFields_Serialize | null,
+	hops: HopFields_Serialize[],
+};
+
+/**  A personal network profile in the list. */
+export type ProfileItem = ProfileItem_Serialize | ProfileItem_Deserialize;
+
+/**  A personal network profile in the list. */
+export type ProfileItem_Deserialize = {
+	/**  Its path under `tunnels/` without `.toml`: what a server's network profile names. */
+	name: string,
+	/**  Its proxy's `host:port`, when it starts with one. */
+	proxy?: string | null,
+	/**  Its hops' hosts, in order. */
+	hops: string[],
+	/**  Its file does not load: why, with its file and line. */
+	problem?: string | null,
+	/**  The ids of the servers that go through it. */
+	usedBy: string[],
+};
+
+/**  A personal network profile in the list. */
+export type ProfileItem_Serialize = {
+	/**  Its path under `tunnels/` without `.toml`: what a server's network profile names. */
+	name: string,
+	/**  Its proxy's `host:port`, when it starts with one. */
+	proxy: string | null,
+	/**  Its hops' hosts, in order. */
+	hops: string[],
+	/**  Its file does not load: why, with its file and line. */
+	problem: string | null,
+	/**  The ids of the servers that go through it. */
+	usedBy: string[],
+};
 
 /**
  *  What the core asks this window, or stops asking it. Emitted to the window that opened the
@@ -366,6 +570,31 @@ export type PromptItem = {
 };
 
 export type ProtocolItem = "ssh" | "telnet";
+
+/**  A profile's proxy as the editor shows it. */
+export type ProxyFields = ProxyFields_Serialize | ProxyFields_Deserialize;
+
+/**  A profile's proxy as the editor shows it. */
+export type ProxyFields_Deserialize = {
+	kind: ProxyKindItem,
+	host: string,
+	port: number,
+	user?: string | null,
+	/**  Its password's reference, never a password. */
+	password?: string | null,
+};
+
+/**  A profile's proxy as the editor shows it. */
+export type ProxyFields_Serialize = {
+	kind: ProxyKindItem,
+	host: string,
+	port: number,
+	user: string | null,
+	/**  Its password's reference, never a password. */
+	password: string | null,
+};
+
+export type ProxyKindItem = "socks5" | "http";
 
 /**  What is asked. Every `hop` is 0-based, as the core counts it; the page shows it from 1. */
 export type QuestionItem = 

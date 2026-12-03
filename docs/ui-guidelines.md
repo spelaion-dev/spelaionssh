@@ -235,7 +235,9 @@ in. A new action is added to this table in the same change.
 | Place | What goes there | Today |
 |---|---|---|
 | Activity bar | the side panel's views; Settings at the bottom, which opens its dialog | Connections, Settings |
-| Side panel header | the view itself | New connection…, Hide side panel |
+| Side panel header | the view itself | New connection…, Network profiles…, Hide side panel |
+| A server's editor | the server, and what it goes through | Test connection (saves first), Network profiles… in its Route section |
+| A network profile's editor | that profile | Test connection (saves first), Delete… |
 | A connection's menu (right click, the menu key, Shift+F10, or its row's "…") | what acts on that connection | Open, Edit…, Duplicate, Move to…, Delete… |
 | A folder's menu in the tree | the folder | Expand or Collapse |
 | The tree itself | moving a server | drag a server onto a folder, or onto the tree's empty space for the top (the same as Move to…) |

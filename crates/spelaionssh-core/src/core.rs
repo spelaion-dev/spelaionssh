@@ -13,8 +13,13 @@ use std::sync::{Arc, Mutex, MutexGuard, RwLock, Weak};
 
 use spelaion_transport::{Interaction, KnownHosts};
 
-use crate::secrets::{Keychain, Programs, SystemKeychain, SystemPrograms};
-use spelaionssh_config::{Config, ConnectionKey, ResolveError, ResolvedEndpoint};
+use crate::check::{self, ConnectionCheck};
+use crate::secrets::{
+    Keychain, Programs, SystemKeychain, SystemPrograms, read_route_secrets_with, read_secrets_with,
+};
+use spelaionssh_config::{
+    Config, ConnectionKey, ProfileResolveError, ResolveError, ResolvedEndpoint,
+};
 use tokio::sync::mpsc;
 
 use crate::actor::{self, Again, Command, Start};
@@ -55,6 +60,19 @@ impl<T> Subscription<T> {
     pub fn try_recv(&mut self) -> Option<T> {
         self.events.try_recv().ok()
     }
+}
+
+/// Why a connection test could not start. Failing to connect is not one: it is a step of the
+/// [`ConnectionCheck`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CheckError {
+    #[error(transparent)]
+    Resolve(ResolveError),
+    #[error(transparent)]
+    Profile(ProfileResolveError),
+    /// A password reference could not be read (a keychain, `op`, a command).
+    #[error("{message}")]
+    Secrets { message: String },
 }
 
 /// What every handle of the core and every session's actor share.
@@ -197,6 +215,84 @@ impl Core {
             core: Arc::downgrade(&self.shared),
         }));
         Ok(session)
+    }
+
+    /// Tests the connection `key` (ROUTE-5): each part of its route reached in order on a
+    /// connection of its own, its secrets read as a session reads them, its questions asked
+    /// through `interaction`. No session is opened and nothing typed is remembered. A failure
+    /// to connect is a step of the result, not an error here.
+    pub async fn check_connection(
+        &self,
+        key: &ConnectionKey,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<ConnectionCheck, CheckError> {
+        let connection = self
+            .shared
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .resolve(key)
+            .map_err(CheckError::Resolve)?;
+        let (owned, keychain, programs) = (
+            connection.clone(),
+            self.shared.keychain.clone(),
+            self.shared.programs.clone(),
+        );
+        let read = tokio::task::spawn_blocking(move || {
+            read_secrets_with(
+                &owned,
+                keychain.as_ref(),
+                &|name| std::env::var(name).ok(),
+                programs.as_ref(),
+            )
+        })
+        .await
+        .map_err(|_| CheckError::Secrets {
+            message: "reading the route's passwords stopped".into(),
+        })?
+        .map_err(|error| CheckError::Secrets {
+            message: error.to_string(),
+        })?;
+        let subject = check::of_connection(&connection, read.secrets);
+        Ok(check::run(subject, self.shared.routes.known_hosts(), interaction).await)
+    }
+
+    /// Tests the personal network profile `name` alone: its proxy and its hops in order, the
+    /// last hop logged in to, as [`Core::check_connection`] does for a server.
+    pub async fn check_profile(
+        &self,
+        name: &str,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<ConnectionCheck, CheckError> {
+        let (route, network) = self
+            .shared
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .resolve_personal_profile(name)
+            .map_err(CheckError::Profile)?;
+        let (owned, keychain, programs) = (
+            route.clone(),
+            self.shared.keychain.clone(),
+            self.shared.programs.clone(),
+        );
+        let read = tokio::task::spawn_blocking(move || {
+            read_route_secrets_with(
+                &owned,
+                keychain.as_ref(),
+                &|name| std::env::var(name).ok(),
+                programs.as_ref(),
+            )
+        })
+        .await
+        .map_err(|_| CheckError::Secrets {
+            message: "reading the route's passwords stopped".into(),
+        })?
+        .map_err(|error| CheckError::Secrets {
+            message: error.to_string(),
+        })?;
+        let subject = check::of_profile(&route, network, read.secrets);
+        Ok(check::run(subject, self.shared.routes.known_hosts(), interaction).await)
     }
 
     /// The files as they are now, loaded again by the adapter (a connection was added or

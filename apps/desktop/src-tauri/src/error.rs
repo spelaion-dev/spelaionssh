@@ -49,6 +49,10 @@ pub enum CommandError {
     /// The configuration did not delete the connection; its file is as it was.
     #[error("not deleted: {detail}")]
     NotDeleted { detail: String },
+    /// The connection test could not start (the connection or profile does not resolve, a
+    /// password reference could not be read): what to do first.
+    #[error("not tested: {detail}")]
+    NotTested { detail: String },
     /// The question is no longer waiting: answered already, or its session was closed.
     #[error("the question is no longer waiting")]
     PromptGone,

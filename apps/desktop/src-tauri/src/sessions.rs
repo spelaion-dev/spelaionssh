@@ -45,6 +45,13 @@ impl Sessions {
         })
     }
 
+    /// The core, with the files read again first, so what was just saved is what it uses.
+    pub(crate) fn reloaded_core(&self) -> CmdResult<Core> {
+        let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
+        self.core.reload(load_config(&personal));
+        Ok(self.core.clone())
+    }
+
     /// Tells every window of every change the core announces, in order.
     pub fn announce_to(&self, app: tauri::AppHandle) {
         let mut events = self.core.subscribe();

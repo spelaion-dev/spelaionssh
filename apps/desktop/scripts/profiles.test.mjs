@@ -1,0 +1,69 @@
+// The network profile editor's logic that needs no window (src/profiles.ts, SSH-36).
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { EMPTY_PROFILE, NEW_HOP, NEW_PROXY, profileFieldsOf, profileFormOf } from "../src/profiles.ts";
+
+const hop = (host, extra = {}) => ({ ...NEW_HOP, host, user: "ana", ...extra });
+
+test("a profile of a proxy and two hops saves what was typed, in order", () => {
+  const form = {
+    ...EMPTY_PROFILE,
+    name: " eu/bastion ",
+    connectTimeout: "20",
+    proxy: { ...NEW_PROXY, host: " proxy.corp ", user: "u", password: " prompt " },
+    hops: [hop(" b1 ", { port: "2222", identityFile: "~/.ssh/k" }), hop("b2")],
+  };
+  assert.deepEqual(profileFieldsOf(form), {
+    ok: {
+      name: "eu/bastion",
+      fields: {
+        connectTimeout: 20,
+        keepaliveInterval: null,
+        keepaliveCount: null,
+        proxy: { kind: "socks5", host: "proxy.corp", port: 1080, user: "u", password: "prompt" },
+        hops: [
+          { host: "b1", port: 2222, user: "ana", auth: ["agent"], identityFile: "~/.ssh/k", password: null, command: null },
+          { host: "b2", port: null, user: "ana", auth: ["agent"], identityFile: null, password: null, command: null },
+        ],
+      },
+    },
+  });
+});
+
+test("only the first hop keeps a command", () => {
+  const form = { ...EMPTY_PROFILE, name: "p", hops: [hop("a", { command: "nc %h %p" }), hop("b", { command: "x" })] };
+  const { ok } = profileFieldsOf(form);
+  assert.equal(ok.fields.hops[0].command, "nc %h %p");
+  assert.equal(ok.fields.hops[1].command, null);
+});
+
+test("each field to fix is named, a hop's by its place", () => {
+  const ok = { ...EMPTY_PROFILE, name: "p", hops: [hop("a")] };
+  for (const name of ["", "a b", "../x", "a//b", "/a"]) {
+    assert.deepEqual(profileFieldsOf({ ...ok, name }), { problem: { field: "name" } }, name);
+  }
+  assert.deepEqual(profileFieldsOf({ ...ok, hops: [] }), { problem: { field: "hops" } });
+  assert.ok("ok" in profileFieldsOf({ ...ok, hops: [], proxy: { ...NEW_PROXY, host: "p" } }), "a proxy alone is a route");
+  assert.deepEqual(profileFieldsOf({ ...ok, proxy: NEW_PROXY }), { problem: { field: "proxyHost" } });
+  assert.deepEqual(profileFieldsOf({ ...ok, proxy: { ...NEW_PROXY, host: "p", port: "0" } }), { problem: { field: "proxyPort" } });
+  assert.deepEqual(profileFieldsOf({ ...ok, hops: [hop("a"), hop("")] }), { problem: { field: "hopHost", hop: 1 } });
+  assert.deepEqual(profileFieldsOf({ ...ok, hops: [hop("a", { port: "x" })] }), { problem: { field: "hopPort", hop: 0 } });
+  assert.deepEqual(profileFieldsOf({ ...ok, hops: [hop("a", { user: " " })] }), { problem: { field: "hopUser", hop: 0 } });
+  const noAuth = hop("a", { auth: NEW_HOP.auth.map((s) => ({ ...s, on: false })) });
+  assert.deepEqual(profileFieldsOf({ ...ok, hops: [noAuth] }), { problem: { field: "hopAuth", hop: 0 } });
+  assert.deepEqual(profileFieldsOf({ ...ok, keepaliveCount: "1001" }), { problem: { field: "keepaliveCount" } });
+});
+
+test("a profile's file reads into the form and back unchanged", () => {
+  const fields = {
+    connectTimeout: 20,
+    keepaliveInterval: 0,
+    keepaliveCount: null,
+    proxy: { kind: "http", host: "p", port: 3128, user: null, password: null },
+    hops: [{ host: "b1", port: null, user: "ana", auth: ["key", "agent"], identityFile: null, password: "keychain", command: null }],
+  };
+  const form = profileFormOf("eu", fields);
+  assert.equal(form.name, "eu");
+  assert.deepEqual(form.hops[0].auth.filter((s) => s.on).map((s) => s.method), ["key", "agent"]);
+  assert.deepEqual(profileFieldsOf(form).ok.fields, fields);
+});

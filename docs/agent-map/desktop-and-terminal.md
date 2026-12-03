@@ -12,7 +12,20 @@ tree of the personal folder's servers (the directories of `servers/` as folders,
 environment type as a badge with its name), a filter over names, hosts, folders, tags and
 descriptions with `tag:`, `env:`, `user:`, `host:`, `name:` and `folder:` terms, a context menu,
 moves by dragging onto a folder or with "Move to…", and the option to follow the active tab;
-added, edited, duplicated, moved and deleted through `spelaionssh-config`; the editor of a Telnet connection says that Telnet is not encrypted (TERM-9). Opening one opens a
+added, edited, duplicated, moved and deleted through `spelaionssh-config`; the editor of a Telnet connection says that Telnet is not encrypted (TERM-9).
+The server editor (SSH-36) has sections, as WinSSHTerm's connection panel: General,
+Authentication (the methods in order, the certificate, the password as a reference), Route (the
+network profile by name, the connect timeout, port knocking), Terminal and Session (command,
+environment variables, agent and X11 forwarding, keepalive). A value a folder gives is shown as
+its placeholder, with the file it comes from (`connection_inherited`); a section the server's
+own file says nothing in starts closed and says so. The fields later items bring (start
+directory, login commands, the log, files, forwards, `legacy_algorithms`: SSH-120, SSH-121,
+SSH-123, SSH-73, SSH-50, SSH-67, SSH-159) are not there, and what the editor does not show is
+kept as the file says it. The network profiles (SSH-36): a list and an editor (`ProfilesDialog`),
+from the side panel's header or a server's Route section, writing SpelaionDB's file through the
+configuration (its SSM and Kubernetes tables kept). "Test connection" in either editor saves
+first, then shows each part of the route in order (`test_connection`, `test_profile`; the
+window's own test is cancelled with `cancel_test` or by closing the editor). Opening one opens a
 session in the core and a terminal in a tab (SSH-20): xterm.js, a view of the session over two
 Tauri channels, WebGL while on screen and the DOM renderer otherwise or by the settings, its
 state as text under it. Its questions while it connects (SSH-22): an unknown server's key with
@@ -57,6 +70,14 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
   configuration's own; the configuration reads and writes every file and chooses a new
   server's id (`Config::new_personal_id`). Only the personal folder is loaded until team folders
   open (SSH-39).
+- `src-tauri/src/profiles.rs` (SSH-36): the network profiles' commands and the connection
+  test's (`ProfileFields`, `CheckStepItem`). A test runs as the window's one test, abortable
+  (`futures_util::future::abortable`): cancelling drops it, which closes what it opened. Its
+  questions go through the window's `Prompts`, as a session's do.
+- `src/profiles.ts` (`scripts/profiles.test.mjs`): the profile editor's form and what it
+  saves; `src/connections.ts` the server editor's (`fieldsOf`, `sectionsSaid`, `checkStepText`).
+  `components/Fields.tsx` holds the editors' fields, sections and ordered list of methods;
+  `components/CheckResults.tsx` a test's state and its result.
 - `src-tauri/src/settings.rs`: the settings' commands (`get_settings`, `save_settings`,
   `settings_limits`, `system_fonts`, the last listing the system's fixed-width fonts with
   `fontdb`) and the `SettingsChanged` event; `src/settings.ts`, `src/theme.ts` and

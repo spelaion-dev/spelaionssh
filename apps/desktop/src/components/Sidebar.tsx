@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { AuthMethodItem, ConnectionKeyItem_Serialize, EnvironmentItem } from "../bindings";
+import type { ConnectionKeyItem_Serialize, EnvironmentItem } from "../bindings";
 import { commands } from "../bindings";
 import {
   type Connection,
@@ -11,6 +11,8 @@ import {
   formOf,
   keyText,
   movedSelection,
+  type Section,
+  sectionsSaid,
 } from "../connections";
 import { errorText } from "../errorText";
 import { LIST_KEYS, SHORTCUTS, shortcutText } from "../shortcuts";
@@ -35,6 +37,7 @@ import { EmptyState } from "./EmptyState";
 import { Icon } from "./Icons";
 import { Menu, type MenuItem } from "./Menu";
 import { MoveConnection } from "./MoveConnection";
+import { ProfilesDialog } from "./ProfilesDialog";
 
 type TreeState =
   | { readonly kind: "loading" }
@@ -44,7 +47,8 @@ type TreeState =
 type DialogState =
   | { readonly kind: "none" }
   | { readonly kind: "add" }
-  | { readonly kind: "edit"; readonly key: ConnectionKey; readonly form: Form; readonly fileAuth: readonly AuthMethodItem[] | null }
+  | { readonly kind: "edit"; readonly key: ConnectionKey; readonly form: Form; readonly said: ReadonlySet<Section> }
+  | { readonly kind: "profiles" }
   | { readonly kind: "delete"; readonly connection: Connection }
   | { readonly kind: "move"; readonly connection: Connection };
 
@@ -59,6 +63,9 @@ type Drag = {
   readonly moving: boolean;
   readonly target: string | null;
 };
+
+/** A new server's editor opens on what it needs: its name and host, and how it logs in. */
+const NEW_SERVER_SECTIONS: ReadonlySet<Section> = new Set(["general", "authentication"]);
 
 /** How far the pointer moves before a press becomes a drag, in CSS pixels. */
 const DRAG_DISTANCE = 4;
@@ -145,7 +152,7 @@ export function Sidebar({
     setNotice(null);
     const result = await commands.connectionFields(connection.key);
     if (result.status === "ok") {
-      setDialog({ kind: "edit", key: connection.key, form: formOf(result.data), fileAuth: result.data.auth });
+      setDialog({ kind: "edit", key: connection.key, form: formOf(result.data), said: sectionsSaid(result.data) });
     } else {
       setNotice(errorText(t, "read", result.error));
     }
@@ -172,6 +179,8 @@ export function Sidebar({
     closeDialog();
     void reload(key);
   };
+  /** Saved while its editor stays open (to test it): the tree shows it as it is now. */
+  const afterChanged = (key: ConnectionKeyItem_Serialize) => void reload(key);
 
   const menuItems = (row: Row): MenuItem[] => {
     if (row.kind === "folder") {
@@ -294,6 +303,15 @@ export function Sidebar({
         <button
           type="button"
           className="icon-button"
+          aria-label={t("profiles.manage")}
+          title={t("profiles.manage")}
+          onClick={() => setDialog({ kind: "profiles" })}
+        >
+          <Icon name="profiles" />
+        </button>
+        <button
+          type="button"
+          className="icon-button"
           aria-label={hide}
           title={t("withShortcut", { label: hide, shortcut: shortcutText(SHORTCUTS.toggleSidePanel) })}
           onClick={onHide}
@@ -406,16 +424,26 @@ export function Sidebar({
         />
       )}
       {dialog.kind === "add" && (
-        <ConnectionDialog mode={{ kind: "add" }} initial={EMPTY_FORM} onCancel={closeDialog} onSaved={afterSaved} />
+        <ConnectionDialog
+          mode={{ kind: "add" }}
+          initial={EMPTY_FORM}
+          said={NEW_SERVER_SECTIONS}
+          onCancel={closeDialog}
+          onSaved={afterSaved}
+          onChanged={afterChanged}
+        />
       )}
       {dialog.kind === "edit" && (
         <ConnectionDialog
-          mode={{ kind: "edit", key: dialog.key, fileAuth: dialog.fileAuth }}
+          mode={{ kind: "edit", key: dialog.key }}
           initial={dialog.form}
+          said={dialog.said}
           onCancel={closeDialog}
           onSaved={afterSaved}
+          onChanged={afterChanged}
         />
       )}
+      {dialog.kind === "profiles" && <ProfilesDialog onClose={closeDialog} />}
       {dialog.kind === "move" && tree && (
         <MoveConnection connection={dialog.connection} targets={moveTargets(tree)} onCancel={closeDialog} onMoved={afterSaved} />
       )}

@@ -11,8 +11,9 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_config::{
-    AuthMethod, Config, ConnectionId, ConnectionKey, DeleteError, EnvironmentBadge, FolderListing,
-    FolderRoot, Listing, MoveError, Protocol, ServerFile, Tone, delete_personal_server,
+    AuthMethod, Config, ConnectionId, ConnectionKey, DeleteError, EnvironmentBadge, Field,
+    FolderListing, FolderRoot, KnockProtocol, KnockStep, Listing, MoveError, PasswordRef, Protocol,
+    ServerFile, SessionSection, TerminalSection, Tone, delete_personal_server,
     move_personal_server, personal_folder, save_personal_server,
 };
 use spelaionssh_desktop_macros::command;
@@ -210,25 +211,67 @@ pub enum ConnectionListing {
     Broken { problem: String },
 }
 
-/// What the connection dialog shows and saves: the server's own values, as its file writes
-/// them (not what it inherits). `null` or `""` is "not said": the default applies.
+/// One port of a server's knock sequence (ROUTE-7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct KnockItem {
+    pub port: u16,
+    /// UDP rather than TCP.
+    pub udp: bool,
+}
+
+/// One environment variable of `[session] env`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct EnvVarItem {
+    pub name: String,
+    pub value: String,
+}
+
+/// What the connection editor shows and saves: the server's own values, as its file writes
+/// them (not what it inherits). `null` or `""` is "not said": a folder's value or the default
+/// applies. What the editor does not show (`legacy_algorithms`) is kept as the file says it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionFields {
     pub name: String,
+    pub description: Option<String>,
+    pub tags: Option<Vec<String>>,
+    /// An environment type's id or name, as written.
+    pub env: Option<String>,
     pub protocol: ProtocolItem,
     pub host: String,
     pub port: Option<u16>,
     pub user: Option<String>,
-    /// Tried in order; `null` for the default (the SSH agent).
+    /// Tried in order; `null` for what a folder says, else the SSH agent.
     pub auth: Option<Vec<AuthMethodItem>>,
     pub identity_file: Option<String>,
+    pub certificate: Option<String>,
+    /// The password's reference (`keychain`, `prompt`, `env:…`), never a password.
+    pub password: Option<String>,
+    /// The network profile's name; `""` for none whatever a folder says.
+    pub tunnel: Option<String>,
+    /// `[]` knocks nothing whatever a folder says.
+    pub knock: Option<Vec<KnockItem>>,
+    pub knock_pause_ms: Option<u32>,
+    pub connect_timeout: Option<u32>,
+    pub keepalive_interval: Option<u32>,
+    pub keepalive_count: Option<u32>,
+    pub terminal_type: Option<String>,
+    pub terminal_encoding: Option<String>,
+    pub session_command: Option<String>,
+    pub session_env: Option<Vec<EnvVarItem>>,
+    pub agent_forwarding: Option<bool>,
+    pub x11: Option<bool>,
 }
 
 impl ConnectionFields {
     fn of(server: &ServerFile) -> Self {
+        let terminal = server.terminal.clone().unwrap_or_default();
+        let session = server.session.clone().unwrap_or_default();
         Self {
             name: server.name.clone().unwrap_or_default(),
+            description: server.description.clone(),
+            tags: server.tags.clone(),
+            env: server.env.clone(),
             protocol: server.protocol.unwrap_or_default().into(),
             host: server.host.clone(),
             port: server.port,
@@ -238,13 +281,48 @@ impl ConnectionFields {
                 .as_ref()
                 .map(|methods| methods.iter().copied().map(Into::into).collect()),
             identity_file: server.identity_file.clone(),
+            certificate: server.certificate.clone(),
+            password: server
+                .password
+                .as_ref()
+                .map(|reference| reference.secret.clone()),
+            tunnel: server.tunnel.clone(),
+            knock: server.knock.as_ref().map(|steps| {
+                steps
+                    .iter()
+                    .map(|step| KnockItem {
+                        port: step.port,
+                        udp: step.protocol == Some(KnockProtocol::Udp),
+                    })
+                    .collect()
+            }),
+            knock_pause_ms: server.knock_pause_ms,
+            connect_timeout: server.connect_timeout,
+            keepalive_interval: server.keepalive_interval,
+            keepalive_count: server.keepalive_count,
+            terminal_type: terminal.term_type,
+            terminal_encoding: terminal.encoding,
+            session_command: session.command,
+            session_env: session.env.map(|env| {
+                env.into_iter()
+                    .map(|(name, value)| EnvVarItem { name, value })
+                    .collect()
+            }),
+            agent_forwarding: session.agent_forwarding,
+            x11: session.x11,
         }
     }
 
     /// Writes these values into `server`, keeping everything else it says. A protocol left at
-    /// SSH that the file did not write stays unwritten.
+    /// SSH that the file did not write stays unwritten. A Telnet server keeps none of the
+    /// fields only SSH has: written in its file, they would be an error.
     fn apply_to(self, server: &mut ServerFile) {
         server.name = said(Some(self.name));
+        server.description = said(self.description);
+        server.tags = self
+            .tags
+            .map(|tags| tags.into_iter().filter_map(|tag| said(Some(tag))).collect());
+        server.env = said(self.env);
         server.protocol = match (self.protocol, server.protocol) {
             (ProtocolItem::Ssh, None) => None,
             (protocol, _) => Some(protocol.into()),
@@ -257,6 +335,120 @@ impl ConnectionFields {
             .filter(|methods| !methods.is_empty())
             .map(|methods| methods.into_iter().map(Into::into).collect());
         server.identity_file = said(self.identity_file);
+        server.certificate = said(self.certificate);
+        server.password = said(self.password).map(PasswordRef::new);
+        // `""` is said: no profile, whatever a folder says.
+        server.tunnel = self.tunnel.map(|name| name.trim().to_owned());
+        server.knock = self.knock.map(|steps| {
+            steps
+                .into_iter()
+                .map(|step| KnockStep {
+                    port: step.port,
+                    protocol: step.udp.then_some(KnockProtocol::Udp),
+                })
+                .collect()
+        });
+        server.knock_pause_ms = self.knock_pause_ms;
+        server.connect_timeout = self.connect_timeout;
+        server.keepalive_interval = self.keepalive_interval;
+        server.keepalive_count = self.keepalive_count;
+        let terminal = TerminalSection {
+            term_type: said(self.terminal_type),
+            encoding: said(self.terminal_encoding),
+        };
+        server.terminal = (terminal != TerminalSection::default()).then_some(terminal);
+        let session = SessionSection {
+            command: said(self.session_command),
+            env: self
+                .session_env
+                .filter(|env| env.iter().any(|var| !var.name.trim().is_empty()))
+                .map(|env| {
+                    env.into_iter()
+                        .filter_map(|var| said(Some(var.name)).map(|name| (name, var.value)))
+                        .collect()
+                }),
+            agent_forwarding: self.agent_forwarding,
+            x11: self.x11,
+        };
+        server.session = (session != SessionSection::default()).then_some(session);
+        if server.protocol == Some(Protocol::Telnet) {
+            server.user = None;
+            server.auth = None;
+            server.identity_file = None;
+            server.certificate = None;
+            server.password = None;
+            server.legacy_algorithms = None;
+            server.session = None;
+        }
+    }
+}
+
+/// A value a server takes from a folder above it, for the editor to show as inherited.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct InheritedItem {
+    /// The field as the files write it: `user`, `terminal.type`, `session.env.LANG`.
+    pub field: String,
+    /// Its value as written there (a variable is not replaced).
+    pub value: String,
+    /// The folder file it comes from, under the personal folder, with `/`.
+    pub from: String,
+}
+
+/// The value of `field` in the merged `server`, as a text for the editor.
+fn shown(server: &ServerFile, field: &Field) -> Option<String> {
+    let number = |value: Option<u32>| value.map(|value| value.to_string());
+    let flag = |value: Option<bool>| value.map(|value| value.to_string());
+    let terminal = server.terminal.clone().unwrap_or_default();
+    let session = server.session.clone().unwrap_or_default();
+    match field {
+        Field::Name | Field::Description | Field::Host | Field::Certificate => None,
+        Field::Tags => server.tags.as_ref().map(|tags| tags.join(", ")),
+        Field::Protocol => server.protocol.map(|protocol| match protocol {
+            Protocol::Ssh => "ssh".to_owned(),
+            Protocol::Telnet => "telnet".to_owned(),
+        }),
+        Field::Env => server.env.clone(),
+        Field::Port => server.port.map(|port| port.to_string()),
+        Field::User => server.user.clone(),
+        Field::Auth => server.auth.as_ref().map(|methods| {
+            methods
+                .iter()
+                .map(|method| match method {
+                    AuthMethod::Agent => "agent",
+                    AuthMethod::Key => "key",
+                    AuthMethod::Password => "password",
+                    AuthMethod::KeyboardInteractive => "keyboard-interactive",
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        }),
+        Field::IdentityFile => server.identity_file.clone(),
+        Field::Password => server
+            .password
+            .as_ref()
+            .map(|reference| reference.secret.clone()),
+        Field::Tunnel => server.tunnel.clone(),
+        Field::KeepaliveInterval => number(server.keepalive_interval),
+        Field::KeepaliveCount => number(server.keepalive_count),
+        Field::ConnectTimeout => number(server.connect_timeout),
+        Field::Knock => server.knock.as_ref().map(|steps| {
+            steps
+                .iter()
+                .map(|step| match step.protocol {
+                    Some(KnockProtocol::Udp) => format!("{}/udp", step.port),
+                    Some(KnockProtocol::Tcp) | None => step.port.to_string(),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        }),
+        Field::KnockPauseMs => number(server.knock_pause_ms),
+        Field::LegacyAlgorithms => flag(server.legacy_algorithms),
+        Field::TerminalType => terminal.term_type,
+        Field::TerminalEncoding => terminal.encoding,
+        Field::SessionCommand => session.command,
+        Field::SessionEnv(name) => session.env.and_then(|env| env.get(name).cloned()),
+        Field::SessionAgentForwarding => flag(session.agent_forwarding),
+        Field::SessionX11 => flag(session.x11),
     }
 }
 
@@ -401,6 +593,38 @@ pub async fn connection_fields(key: ConnectionKeyItem) -> CmdResult<ConnectionFi
     let config = load()?;
     let server = own_server(&config, &key.into())?;
     Ok(ConnectionFields::of(&server))
+}
+
+/// What a personal connection takes from the folders above it: every field it does not say
+/// itself that a `_folder.toml` does, with that file. A field neither says has its default.
+#[command]
+pub async fn connection_inherited(key: ConnectionKeyItem) -> CmdResult<Vec<InheritedItem>> {
+    let config = load()?;
+    let key = ConnectionKey::from(key);
+    own_server(&config, &key)?;
+    let inherited = config
+        .inherited(&key)
+        .map_err(|error| CommandError::Unreadable {
+            detail: error.to_string(),
+        })?;
+    let personal = config.personal_folder();
+    Ok(inherited
+        .origins()
+        .filter(|(_, file)| *file != inherited.file())
+        .filter_map(|(field, file)| {
+            let value = shown(inherited.server(), field)?;
+            let from = file.strip_prefix(personal).unwrap_or(file);
+            Some(InheritedItem {
+                field: field.to_string(),
+                value,
+                from: from
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/"),
+            })
+        })
+        .collect())
 }
 
 /// Saves a new personal connection; its key.

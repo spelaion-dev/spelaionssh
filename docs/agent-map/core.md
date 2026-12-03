@@ -15,7 +15,13 @@ contract: `session` (identity and lifecycle),
 transport takes it) and `prompt` (SSH-22: the questions a session asks, as data a window shows,
 and the check of each answer against its question; `tests/prompts.rs` tries to get around it
 against the containers). Reconnecting on request is there (SSH-37: `Core::reconnect`, the
-actor's loop of lives in `actor::run`). Input groups arrive with
+actor's loop of lives in `actor::run`). "Test connection" is `src/check.rs` (SSH-36, ROUTE-5):
+`Core::check_connection` and `Core::check_profile` read the route's secrets as a session does,
+connect on a connection of their own (never the shared one of `routes.rs`, so every hop and
+host key is checked again), and place a failure on the last part the transport said it started
+(`RouteStage`), or on the server when the error is `TransportError::Target`; nothing typed is
+remembered. `tests/profile_route.rs` tries a proxy and two hops, a failing second hop, and a
+Telnet device behind a profile. Input groups arrive with
 SSH-42, the file client with SSH-51 and the transfer queue with SSH-52, forwards with
 SSH-67.
 

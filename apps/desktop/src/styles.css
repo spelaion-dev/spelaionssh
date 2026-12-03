@@ -1208,3 +1208,236 @@ button {
     transition: none;
   }
 }
+
+/* ---------------------------------------------------------------- editors */
+/* The server and network profile editors (SSH-36): sections that open and close, ordered lists
+   of methods, rows of knocks and variables, hops, and a connection test's result. */
+.editor {
+  gap: var(--space-md);
+}
+.editor-section {
+  display: flex;
+  flex-direction: column;
+  border-bottom: var(--hairline) solid var(--line);
+}
+.editor-section-title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+  line-height: var(--leading-md);
+}
+.editor-section-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  width: 100%;
+  height: var(--control-lg);
+  padding: 0 var(--space-xs);
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--fg);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.editor-section-toggle:hover {
+  background: var(--hover);
+}
+.editor-section-toggle:focus-visible {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: calc(-1 * var(--focus-ring));
+}
+.editor-section-note {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+.editor-section-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+  padding: var(--space-md) var(--space-xs) var(--space-xl);
+}
+.editor-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+  padding-top: var(--space-md);
+}
+.editor-group-title {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: var(--leading-xs);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+.field-row-end {
+  align-items: flex-end;
+}
+.field-row-end > .button {
+  margin-bottom: var(--space-lg);
+}
+.method-list,
+.row-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.method-list legend,
+.row-list legend {
+  margin-bottom: var(--space-xs);
+  padding: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+.method-list ol,
+.hop-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.method-list ol {
+  gap: var(--space-2xs);
+}
+.method-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+.method-row .check-field {
+  flex: 1;
+  align-items: center;
+}
+.method-row .checkbox {
+  margin: 0;
+}
+.list-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-md);
+}
+.list-row > .icon-button {
+  margin-top: calc(var(--leading-sm) + var(--space-xs) + (var(--control-md) - var(--control-sm)) / 2);
+}
+.list-row .field:not(.field-grow):not(.field-port) {
+  flex: none;
+}
+.hop-list {
+  gap: var(--space-xl);
+}
+.hop {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+  padding-left: var(--space-lg);
+  border-left: var(--edge) solid var(--line);
+}
+.hop-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+.hop-title {
+  flex: 1;
+  font-weight: 600;
+}
+.dialog-actions-start {
+  margin-right: auto;
+}
+.check-results {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-md);
+  padding: var(--space-md) var(--space-lg);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+}
+.check-status {
+  margin: 0;
+  font-weight: 600;
+}
+.check-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.check-step {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  line-height: var(--leading-prose);
+  overflow-wrap: anywhere;
+}
+.check-step > svg {
+  flex: none;
+  margin-top: var(--space-2xs);
+}
+.check-step-reached > svg {
+  color: var(--success);
+}
+.check-step-failed > svg,
+.check-step-failed .check-outcome {
+  color: var(--danger-fg);
+}
+.check-step-notTried {
+  color: var(--muted);
+}
+.check-part {
+  flex: none;
+  font-family: var(--font-code);
+  font-size: var(--text-sm);
+}
+.check-outcome::before {
+  content: "— ";
+  color: var(--muted);
+}
+.profile-list {
+  display: flex;
+  flex-direction: column;
+  margin: var(--space-lg) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.profile-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  padding: var(--space-md) 0;
+  border-bottom: var(--hairline) solid var(--line);
+}
+.profile-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  min-width: 0;
+}
+.profile-name {
+  font-weight: 600;
+}
+.profile-route,
+.profile-used {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.profile-route {
+  font-family: var(--font-code);
+}
+.profiles-empty {
+  margin-top: var(--space-lg);
+}
