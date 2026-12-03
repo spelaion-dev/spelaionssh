@@ -19,6 +19,7 @@ mod profiles;
 mod prompts;
 mod sessions;
 mod settings;
+mod startup;
 mod transfer;
 mod update;
 mod windows;
@@ -100,6 +101,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             update::check_for_update,
             update::live_session_count,
             update::install_update,
+            startup::page_ready,
             windows::open_window,
             windows::move_tabs,
             windows::take_arriving_tabs,

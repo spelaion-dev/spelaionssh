@@ -102,6 +102,27 @@ PERF-2 (an installer under 20 MB) is checked on every build and fails it when an
 over. The AppImage is measured and shown, not held to it: it carries WebKitGTK and GTK, which
 every other installer takes from the system.
 
+## Performance budgets
+
+Every release's notes end with a table of the budgets PERF-1 to PERF-8
+(`docs/product-spec.md`), written by `apps/desktop/scripts/budgets.mjs` from what the
+workflow measured on its runners:
+
+| Budget | Where it is measured | Held |
+|---|---|---|
+| PERF-1, launch to a usable window | The built app, on the Windows and Linux runners: started six times over a personal folder of its own, the first not counted, each timed until its page has drawn and tells the app (`page_ready`, which writes a line on stderr only when `SPELAION_REPORT_STARTUP` is set). Linux draws on a virtual display, in software. | Yes, the median of five on each system. |
+| PERF-2, installer size | Each installer. | Yes, but the AppImage, which carries WebKitGTK. |
+| PERF-3, memory of one window | The same starts, 3 s after each is usable: the app and its webview's processes, as the private working set on Windows and the proportional set size on Linux. | On Windows. On Linux it is reported: it is missed on a real laptop too, and whether it changes there is the owner's to decide (SSH-141). |
+| PERF-4, PERF-5, PERF-6 | Not yet: they need a server and real key presses (`scripts/measure.mjs`). The table shows the last figure measured by hand, saying where and when. | No. |
+| PERF-7, filtering 2,000 connections | The tree's filter in Node on the Linux runner, as its test runs it. | Yes. |
+| PERF-8, input to 50 sessions | Nothing to measure: sending to several sessions at once is not built. | No. |
+
+A budget that is held and missed fails the `budgets` job, after the table is in the run's
+summary, and nothing is published. macOS is not measured: a runner has no real GPU or
+display, and its figures say nothing a Mac would (PLAT-4). A runner is not the mid-range
+laptop the budgets are for, nor a steady machine: the table tells a regression, not what a
+person will see.
+
 ## Rehearsing
 
 A pull request that changes the release workflow, `tauri.conf.json` or the release scripts
@@ -119,6 +140,9 @@ secret is read. The run's summary shows the installers' sizes and the notes a re
   build gave the app (`release.mjs verify-artifacts`): for a tag the committed one, so a secret
   that is not the key the app trusts stops the run before anything is published.
 - **Update manifest**: `latest.json` from the signatures (`release.mjs manifest`).
+- **Performance budgets** (SSH-77): the start, the memory and the tree's filter measured, and
+  the table of every budget written for the notes (`budgets.mjs launch`, `tree` and `report`;
+  see "Performance budgets").
 - **Update test** (`apps/desktop/scripts/update-e2e.mjs`), on each system: two throwaway keys
   made by the test, the app built as 0.0.1 and 0.0.2 with `--features update-test` (a build that
   checks and installs at start, never released), and a manifest served from 127.0.0.1. With
