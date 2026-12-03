@@ -14,6 +14,7 @@ import type { Offer, UpdateState } from "../updates";
 import { UpdateStatus } from "./Updates";
 import { UserValues } from "./UserValues";
 import { KnownHostsPage } from "./KnownHostsPage";
+import { AgentsPage } from "./AgentsPage";
 
 /** Settings, a floating dialog as in SpelaionDB (SSH-154): the categories on the left, the
  *  chosen one on the right. Every change is saved at once by the configuration in
@@ -96,6 +97,8 @@ export function SettingsDialog({
         return t("settings.shortcuts");
       case "updates":
         return t("settings.updates");
+      case "agents":
+        return t("settings.agents");
       default: {
         const unknown: never = which;
         return unknown;
@@ -433,7 +436,8 @@ export function SettingsDialog({
       case "values":
         return <UserValues />;
       case "knownHosts":
-        // Not a setting of `ssh/settings.toml`: the page is drawn on its own below.
+      case "agents":
+        // Not settings of `ssh/settings.toml`: these pages are drawn on their own below.
         return null;
       case "shortcuts":
         return <ShortcutsPage settings={settings} onSave={(next) => void save(next)} />;
@@ -500,6 +504,8 @@ export function SettingsDialog({
           </h3>
           {category === "knownHosts" ? (
             <KnownHostsPage query={knownHostsQuery} />
+          ) : category === "agents" ? (
+            <AgentsPage />
           ) : (
             <>
               <p className="settings-intro">{t("settings.intro")}</p>

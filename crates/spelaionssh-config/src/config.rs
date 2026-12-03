@@ -22,8 +22,8 @@ use crate::trust::{
 use crate::types::{TypeRefusal, TypesLayer, load_types, resolve_type, safeguards_snapshot};
 use crate::vars::{self, Piece, UserVariables, load_user_variables};
 use crate::{
-    AgentAccess, AuthMethod, ConnectionId, ConnectionKey, FieldChange, FileOptions, FolderRoot,
-    Knock, KnockProtocol, NetworkOptions, PortKnock, ResolveError, ResolvedConnection,
+    AgentAccess, AgentServer, AuthMethod, ConnectionId, ConnectionKey, FieldChange, FileOptions,
+    FolderRoot, Knock, KnockProtocol, NetworkOptions, PortKnock, ResolveError, ResolvedConnection,
     ResolvedEndpoint, ResolvedHop, ResolvedRoute, SecretOwner, SecretRef, SessionLog,
     SessionLogSettings, SessionOptions, TeamKnownHosts, TerminalOptions, secret_reference,
 };
@@ -1387,6 +1387,39 @@ impl Config {
             .map(|entry| (entry.key.clone(), self.agents.access(&entry.key)))
             .filter(|(_, access)| access.any())
             .collect()
+    }
+
+    /// Every server, with what agents may do on it and whether turning it on must be asked
+    /// twice (MCP-8): what the agents page lists. A server whose environment type cannot be
+    /// told now (it does not resolve) counts as guarded.
+    pub fn agent_servers(&self) -> Vec<AgentServer> {
+        self.servers
+            .iter()
+            .map(|entry| {
+                let (guarded, environment) = match self.resolve(&entry.key) {
+                    Ok(resolved) => (
+                        resolved.guarded(),
+                        resolved.environment.map(|environment| environment.name),
+                    ),
+                    Err(_) => (true, None),
+                };
+                AgentServer {
+                    key: entry.key.clone(),
+                    access: self.agents.access(&entry.key),
+                    guarded,
+                    environment,
+                }
+            })
+            .collect()
+    }
+
+    /// Why the person's `ssh/agents.toml` does not load, when it does not: then no agent gets
+    /// anything, and it is not written until fixed.
+    pub fn agents_problem(&self) -> Option<&FileProblem> {
+        match &self.agents {
+            AgentsState::Loaded(_) => None,
+            AgentsState::Broken(problem) => Some(problem),
+        }
     }
 
     /// The team folder's reviewed `known_hosts`, for the transport to check before the

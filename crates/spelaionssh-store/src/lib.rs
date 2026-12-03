@@ -24,7 +24,7 @@ use std::time::SystemTime;
 
 use tokio::sync::oneshot;
 
-pub use crate::audit::{AuditAction, AuditEntry, AuditOutcome, AuditRecord};
+pub use crate::audit::{AuditAction, AuditEntry, AuditOutcome, AuditQuery, AuditRecord};
 use crate::database::Database;
 pub use crate::error::{DatabaseError, StoreError};
 pub use crate::recent::{ConnectionRef, RecentConnection};
@@ -132,7 +132,13 @@ impl Store {
 
     /// The `limit` latest audit entries, the latest first.
     pub async fn audit(&self, limit: usize) -> Result<Vec<AuditRecord>, StoreError> {
-        self.call(move |db| db.audit(limit)).await
+        self.audit_query(AuditQuery::latest(limit)).await
+    }
+
+    /// The latest audit entries `query` keeps, the latest first: of one connection, one tool,
+    /// one outcome, or any of them.
+    pub async fn audit_query(&self, query: AuditQuery) -> Result<Vec<AuditRecord>, StoreError> {
+        self.call(move |db| db.audit(&query)).await
     }
 
     /// The `limit` most recently opened connections, the latest first.

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use rusqlite::{Connection, ErrorCode, TransactionBehavior, params};
 
-use crate::audit::{AuditAction, AuditEntry, AuditOutcome, AuditRecord};
+use crate::audit::{AuditAction, AuditEntry, AuditOutcome, AuditQuery, AuditRecord};
 use crate::error::{DatabaseError, StoreError};
 use crate::migrations;
 use crate::recent::{ConnectionRef, RecentConnection};
@@ -192,18 +192,31 @@ impl Database {
         })
     }
 
-    /// The `limit` latest audit entries, the latest first.
-    pub(crate) fn audit(&mut self, limit: usize) -> Result<Vec<AuditRecord>, StoreError> {
-        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    /// The latest audit entries `query` keeps, the latest first.
+    pub(crate) fn audit(&mut self, query: &AuditQuery) -> Result<Vec<AuditRecord>, StoreError> {
+        let limit = i64::try_from(query.limit).unwrap_or(i64::MAX);
+        let (folder, id) = match &query.connection {
+            Some(connection) => (
+                Some(folder_text(connection)?.to_owned()),
+                Some(connection.id.clone()),
+            ),
+            None => (None, None),
+        };
+        let action = query.action.map(AuditAction::as_text);
+        let outcome = query.outcome.map(AuditOutcome::as_text);
         let rows = self
             .conn
             .prepare(
                 "SELECT sequence, at_ms, client, folder, id, action, request, outcome, message
-                 FROM audit_entry ORDER BY sequence DESC LIMIT ?1",
+                 FROM audit_entry
+                 WHERE (?1 IS NULL OR (folder = ?1 AND id = ?2))
+                   AND (?3 IS NULL OR action = ?3)
+                   AND (?4 IS NULL OR outcome = ?4)
+                 ORDER BY sequence DESC LIMIT ?5",
             )
             .and_then(|mut statement| {
                 statement
-                    .query_map([limit], |row| {
+                    .query_map(params![folder, id, action, outcome, limit], |row| {
                         let folder: Option<String> = row.get(3)?;
                         let id: Option<String> = row.get(4)?;
                         let action: String = row.get(5)?;
