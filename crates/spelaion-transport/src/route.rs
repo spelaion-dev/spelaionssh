@@ -300,7 +300,14 @@ impl Lifecycle {
 }
 
 /// Session handler for a hop: verifies the server key and reports if it goes down.
+/// Where the channels a server opens for a remote forward go, by the port it listens on
+/// (SSH-67): each forward's receiver.
+pub(crate) type Forwarded =
+    Arc<Mutex<std::collections::HashMap<u32, tokio::sync::mpsc::UnboundedSender<ByteStream>>>>;
+
 pub(crate) struct HopHandler {
+    /// The remote forwards of the route (only the last hop's server opens such channels).
+    forwarded: Forwarded,
     hop: usize,
     host: String,
     port: u16,
@@ -315,6 +322,34 @@ pub(crate) struct HopHandler {
 
 impl client::Handler for HopHandler {
     type Error = russh::Error;
+
+    /// A channel the server opens for a remote forward: handed to the forward listening on that
+    /// port; one nobody asked for is refused.
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        _connected_address: &str,
+        connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        let sender = self
+            .forwarded
+            .lock()
+            .expect("lock poisoned")
+            .get(&connected_port)
+            .cloned();
+        match sender {
+            Some(sender) => {
+                reply.accept().await;
+                let _ = sender.send(ByteStream::new(channel.into_stream()));
+            }
+            None => drop(reply),
+        }
+        Ok(())
+    }
 
     async fn kex_done(
         &mut self,
@@ -444,6 +479,8 @@ pub struct Route {
     child: Mutex<Option<HopProcess>>,
     /// What the last hop's key exchange agreed on; `None` for a proxy alone.
     algorithms: Option<Arc<Mutex<Option<Algorithms>>>>,
+    /// Where the channels of remote forwards go (SSH-67).
+    forwarded: Forwarded,
 }
 
 impl Route {
@@ -538,6 +575,7 @@ impl Route {
         let mut negotiated = Vec::new();
         let known = Arc::new(known_hosts.clone());
         let lifecycle = Lifecycle::new();
+        let forwarded: Forwarded = Arc::new(Mutex::new(std::collections::HashMap::new()));
         let mut sessions: Vec<Arc<Handle<HopHandler>>> = Vec::new();
         let mut child = None;
 
@@ -558,6 +596,7 @@ impl Route {
                 asking: asking.clone(),
             });
             let handler = HopHandler {
+                forwarded: forwarded.clone(),
                 hop,
                 host: hop_spec.host.clone(),
                 port: hop_spec.port,
@@ -731,6 +770,7 @@ impl Route {
             child,
         );
         route.algorithms = negotiated.pop();
+        route.forwarded = forwarded;
         Ok(route)
     }
 
@@ -740,7 +780,13 @@ impl Route {
             shape,
             child: Mutex::new(child),
             algorithms: None,
+            forwarded: Arc::new(Mutex::new(std::collections::HashMap::new())),
         }
+    }
+
+    /// The table remote forwards register their receivers in.
+    pub(crate) fn forwarded(&self) -> &Forwarded {
+        &self.forwarded
     }
 
     /// What the last hop's key exchange agreed on (the server's, for an SSH session); `None`

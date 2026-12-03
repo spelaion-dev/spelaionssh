@@ -261,6 +261,16 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   10,000 entries in batches and a FIFO; a request that times out (and the channel replaced)
   is not tested against a server.
 
+## Forwards (`src/forwards.rs`, SSH-67)
+- `Core::open_forward` resolves the connection, reads its route's secrets, and asks the route
+  actor for a hold (`Routes::hold`, `Request::Hold`): the first connection of the route that is
+  up, or a new one, kept while held or while it has a session channel (`Pooled::holds`, released
+  by the hold's `Lease`).
+- Each forward is a task: a `127.0.0.1` listener (local, dynamic) or the transport's
+  `forward_remote` (remote), raced against `Connection::ended`. Stopping aborts the task, which
+  drops the listener and the hold. `tests/forwards.rs` reaches the target's loopback echo
+  through both bastions with each kind, the remote one through the SOCKS proxy.
+
 ## A server's connections (`src/routes.rs`, ADR-021)
 - One task per saved connection (a route actor), made on first use and kept for the run. It
   owns the route's connections and handles one request at a time: two sessions opened

@@ -220,6 +220,37 @@ impl Connection {
         Ok(stream.keeping(self.inner.clone()))
     }
 
+    /// A remote forward (SSH-67): the server listens on `address`:`port` (0: a port it
+    /// chooses) and each connection to it arrives as a stream on the forward. Refused when the
+    /// server does not allow it.
+    pub async fn forward_remote(
+        &self,
+        address: &str,
+        port: u32,
+    ) -> Result<RemoteForward, TransportError> {
+        let session = self.session()?;
+        let chosen = session
+            .tcpip_forward(address, port)
+            .await
+            .map_err(|error| {
+                self.failed("the server would not listen for a remote forward", &error)
+            })?;
+        let port = if port == 0 { chosen } else { port };
+        let (sender, incoming) = tokio::sync::mpsc::unbounded_channel();
+        self.inner
+            .route
+            .forwarded()
+            .lock()
+            .expect("lock poisoned")
+            .insert(port, sender);
+        Ok(RemoteForward {
+            address: address.to_owned(),
+            port,
+            incoming,
+            connection: self.clone(),
+        })
+    }
+
     /// Closes every hop, in an orderly way, for every handle of it. Its channels end. A
     /// connection already down keeps the reason it went down.
     pub async fn close(&self) {
@@ -277,6 +308,49 @@ pub enum ChannelEvent {
         core_dumped: bool,
         message: String,
     },
+}
+
+/// A remote forward of a [`Connection`]: the port the server listens on, and the streams of
+/// the connections to it. Dropping it stops the forward on the server.
+pub struct RemoteForward {
+    address: String,
+    port: u32,
+    incoming: tokio::sync::mpsc::UnboundedReceiver<ByteStream>,
+    connection: Connection,
+}
+
+impl RemoteForward {
+    /// The port the server listens on.
+    pub fn port(&self) -> u32 {
+        self.port
+    }
+
+    /// The next connection to the forwarded port; `None` once the connection is gone.
+    pub async fn accept(&mut self) -> Option<ByteStream> {
+        self.incoming.recv().await
+    }
+}
+
+impl Drop for RemoteForward {
+    fn drop(&mut self) {
+        self.connection
+            .inner
+            .route
+            .forwarded()
+            .lock()
+            .expect("lock poisoned")
+            .remove(&self.port);
+        // The server stops listening; a connection that is gone has nothing to stop.
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let connection = self.connection.clone();
+            let (address, port) = (self.address.clone(), self.port);
+            runtime.spawn(async move {
+                if let Ok(session) = connection.session() {
+                    let _ = session.cancel_tcpip_forward(address, port).await;
+                }
+            });
+        }
+    }
 }
 
 /// A session channel of a [`Connection`]: one shell, command or subsystem. It is always closed

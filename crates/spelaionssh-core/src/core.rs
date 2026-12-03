@@ -119,6 +119,8 @@ pub(crate) struct Shared {
     routes: Routes,
     /// Uploads and downloads, for every window (SSH-52).
     transfers: crate::transfers::Transfers,
+    /// Port forwards, for every window (SSH-67).
+    forwards: crate::forwards::Forwards,
     next_session: AtomicU64,
     next_view: AtomicU64,
     /// How long a connection an agent used stays open once idle, in milliseconds (ADR-011).
@@ -181,6 +183,7 @@ impl Core {
                 programs,
                 routes: Routes::new(known_hosts),
                 transfers: crate::transfers::Transfers::new(),
+                forwards: crate::forwards::Forwards::new(),
                 next_session: AtomicU64::new(1),
                 next_view: AtomicU64::new(1),
                 agent_idle_ms: AtomicU64::new(AGENT_IDLE_DEFAULT.as_millis() as u64),
@@ -740,6 +743,77 @@ impl Core {
                 ),
             })?;
         Ok((opened.channel, opened.lease))
+    }
+
+    /// The port forwards (SSH-67), for every window.
+    pub fn forwards(&self) -> &crate::forwards::Forwards {
+        &self.shared.forwards
+    }
+
+    /// Starts `forward` on `key`'s server (FWD-1 to FWD-3, SSH-67): on the connection its
+    /// sessions use, or one held open for it with no terminal, connecting as a session would
+    /// (asking through `interaction`) when there is none. Returns the forward at once; it is
+    /// `Opening`, then `Listening` or `Failed`. Refused before anything starts when the
+    /// connection does not resolve or is not SSH.
+    pub async fn open_forward(
+        &self,
+        key: &ConnectionKey,
+        forward: crate::forwards::Forward,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<crate::forwards::ForwardId, String> {
+        let connection = self
+            .shared
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .resolve(key)
+            .map_err(|error| error.to_string())?;
+        let (owned, keychain, programs) = (
+            connection.clone(),
+            self.shared.keychain.clone(),
+            self.shared.programs.clone(),
+        );
+        let read = tokio::task::spawn_blocking(move || {
+            read_secrets_with(
+                &owned,
+                keychain.as_ref(),
+                &|name| std::env::var(name).ok(),
+                programs.as_ref(),
+            )
+        })
+        .await
+        .map_err(|_| "reading the route's passwords stopped".to_string())?
+        .map_err(|error| error.to_string())?;
+        let crate::route::Plan::Connection { route } =
+            crate::route::plan(&connection, read.secrets)
+        else {
+            return Err("a Telnet device has no forwards".into());
+        };
+        let forwards = self.shared.forwards.clone();
+        let id = forwards.opening(key.clone(), forward.clone());
+        match self
+            .shared
+            .routes
+            .hold(
+                &connection,
+                route,
+                crate::routes::Asker::Person,
+                interaction,
+            )
+            .await
+        {
+            Ok(held) => forwards.start(id, forward, held),
+            Err(crate::routes::Unavailable::Failed(error)) => forwards.set(
+                id,
+                crate::forwards::ForwardState::Failed {
+                    message: error.to_string(),
+                },
+            ),
+            Err(crate::routes::Unavailable::Refused(message)) => {
+                forwards.set(id, crate::forwards::ForwardState::Failed { message });
+            }
+        }
+        Ok(id)
     }
 
     /// The transfer queue (SSH-52): uploads and downloads of files and folders, for every

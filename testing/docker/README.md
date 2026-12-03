@@ -107,6 +107,8 @@ and the Telnet server logs in.
 
 - Each hop sees only the next one: `bastion2` does not resolve from the host, and `target`
   does not resolve from bastion1 (a route that skips a hop fails).
+- The targets allow remote forwards too (`AllowTcpForwarding yes`, SSH-67); the bastions only
+  local ones.
 - Both targets run an echo service on their own `127.0.0.1:7777`, which only a forward from
   the target reaches.
 - Every server has `vim` and `htop`, the full-screen programs the core's copy of the screen
