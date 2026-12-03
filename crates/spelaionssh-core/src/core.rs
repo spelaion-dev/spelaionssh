@@ -420,6 +420,28 @@ impl Core {
         key: &ConnectionKey,
         interaction: Arc<dyn Interaction>,
     ) -> Result<crate::files::Files, crate::files::FilesError> {
+        self.files(key, interaction, None).await
+    }
+
+    /// [`Core::open_files`] as another account of the server (FILE-8, SSH-59): its SFTP program
+    /// started through `sudo` (`sudo -n`, or with the login user's password asked through
+    /// `interaction` when `sudo` wants one), for the explorer and every transfer of these files.
+    /// `user` is a plain account name; anything else is refused before the server is asked.
+    pub async fn open_files_as(
+        &self,
+        key: &ConnectionKey,
+        user: &str,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<crate::files::Files, crate::files::FilesError> {
+        self.files(key, interaction, Some(user)).await
+    }
+
+    async fn files(
+        &self,
+        key: &ConnectionKey,
+        interaction: Arc<dyn Interaction>,
+        as_user: Option<&str>,
+    ) -> Result<crate::files::Files, crate::files::FilesError> {
         use crate::files::FilesError;
         let connection = self
             .shared
@@ -449,7 +471,14 @@ impl Core {
         else {
             return Err(FilesError::NotSsh);
         };
-        crate::files::Files::open(self.shared.routes.clone(), connection, route, interaction).await
+        crate::files::Files::open(
+            self.shared.routes.clone(),
+            connection,
+            route,
+            interaction,
+            as_user,
+        )
+        .await
     }
 
     /// The transfer queue (SSH-52): uploads and downloads of files and folders, for every

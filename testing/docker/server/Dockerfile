@@ -5,10 +5,19 @@ FROM alpine:3.22
 
 # vim and htop: the full-screen programs the core's copy of the screen is tested with.
 RUN apk add --no-cache openssh-server openssh-keygen openssh-sftp-server busybox-extras socat \
-    vim htop \
+    vim htop sudo \
  && adduser -D -s /bin/sh spelaion \
  # The target's password; the bastions refuse passwords. Also the Telnet login.
  && echo 'spelaion:spelaion-test' | chpasswd \
+ # Browsing files as another user (SSH-59): "spelaion" may start the SFTP program as root with
+ # no password, "spelaion-sudo" (the same keys, the same password) only with its password;
+ # neither may run anything else through sudo. root's own file is what neither reads as itself.
+ && adduser -D -s /bin/sh spelaion-sudo \
+ && echo 'spelaion-sudo:spelaion-test' | chpasswd \
+ && printf '%s\n' 'spelaion ALL=(root) NOPASSWD: /usr/lib/ssh/sftp-server' \
+      'spelaion-sudo ALL=(root) /usr/lib/ssh/sftp-server' > /etc/sudoers.d/sftp \
+ && chmod 0440 /etc/sudoers.d/sftp \
+ && echo secret > /root/secret.txt && chmod 600 /root/secret.txt && chmod 700 /root \
  && mkdir -p /etc/ssh/authorized_keys \
  # No host keys in the image: each server gets its own from ./keys (gen-keys.sh).
  && rm -f /etc/ssh/ssh_host_*

@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex};
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::client::{Config as SftpConfig, RawSftpSession, SftpSession};
 use russh_sftp::protocol::{FileAttributes, OpenFlags, Packet, StatusCode};
-use spelaion_transport::{Interaction, RouteSpec, TransportError};
+use spelaion_transport::{Interaction, RouteSpec, Secret, TransportError};
 use spelaionssh_config::{ResolvedConnection, ResolvedEndpoint};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
@@ -193,6 +193,49 @@ struct Opener {
     routes: Routes,
     connection: ResolvedConnection,
     interaction: Arc<dyn Interaction>,
+    how: How,
+}
+
+/// How SFTP starts on a channel.
+enum How {
+    /// The server's `sftp` subsystem, as the login user.
+    Subsystem,
+    /// The server's SFTP program through `sudo`, as `user` (FILE-8, SSH-59). `password` is the
+    /// login user's own, once `sudo` asked for it, for the channels after the first.
+    Sudo {
+        user: String,
+        password: Mutex<Option<Secret>>,
+    },
+}
+
+/// Where the server's SFTP program may be, in the order tried: Debian, Alpine and Arch, Red
+/// Hat. Fixed paths: no name ever becomes part of the command line.
+const SFTP_SERVERS: [&str; 4] = [
+    "/usr/lib/openssh/sftp-server",
+    "/usr/lib/ssh/sftp-server",
+    "/usr/libexec/openssh/sftp-server",
+    "/usr/libexec/sftp-server",
+];
+
+/// How long a program started through `sudo` is given to fail before it is taken as running.
+const SUDO_SETTLES: std::time::Duration = std::time::Duration::from_millis(700);
+
+/// Whether `user` may be named on `sudo`'s command line: a plain account name.
+fn plain_user(user: &str) -> bool {
+    !user.is_empty()
+        && user.len() <= 32
+        && !user.starts_with('-')
+        && user
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+}
+
+/// What a program started through `sudo` did in its first moments.
+enum Started {
+    /// Still running: SFTP can start.
+    Running(spelaion_transport::SessionChannel),
+    /// It ended, saying this on its error output.
+    Ended(String),
 }
 
 /// An SFTP channel's stream and the session it holds on the server.
@@ -214,20 +257,10 @@ impl Opener {
     }
 
     async fn channel(&self, route: RouteSpec, asker: Asker) -> Result<Channel, FilesError> {
-        let opened = self
-            .routes
-            .session(
-                &self.connection,
-                route,
-                asker,
-                self.interaction.clone(),
-                None,
-            )
-            .await
-            .map_err(|unavailable| match unavailable {
-                Unavailable::Failed(error) => FilesError::Unavailable(error.to_string()),
-                Unavailable::Refused(message) => FilesError::NoFreeSession(message),
-            })?;
+        if let How::Sudo { user, password } = &self.how {
+            return self.sudo_channel(route, asker, user, password).await;
+        }
+        let opened = self.session(route, asker).await?;
         let mut channel = opened.channel;
         channel
             .subsystem("sftp")
@@ -241,6 +274,229 @@ impl Opener {
             number: opened.number,
             lease: opened.lease,
         })
+    }
+
+    /// A session channel of the route, as `asker`'s work.
+    async fn session(
+        &self,
+        route: RouteSpec,
+        asker: Asker,
+    ) -> Result<crate::routes::Opened, FilesError> {
+        self.routes
+            .session(
+                &self.connection,
+                route,
+                asker,
+                self.interaction.clone(),
+                None,
+            )
+            .await
+            .map_err(|unavailable| match unavailable {
+                Unavailable::Failed(error) => FilesError::Unavailable(error.to_string()),
+                Unavailable::Refused(message) => FilesError::NoFreeSession(message),
+            })
+    }
+
+    /// The server's SFTP program through `sudo`, as `user`. Which fixed path the program is at
+    /// is found first (`test -x`, as the login user); then `sudo -n`, and where `sudo` wants a
+    /// password, the login user's own is asked (once, through the interaction) and given on its
+    /// input. A password `sudo` took serves the later channels of these files.
+    async fn sudo_channel(
+        &self,
+        route: RouteSpec,
+        asker: Asker,
+        user: &str,
+        password: &Mutex<Option<Secret>>,
+    ) -> Result<Channel, FilesError> {
+        let refused = |message: String| FilesError::Failed {
+            path: format!("sudo -u {user}"),
+            message,
+        };
+        let program = self.sftp_program(route.clone(), asker).await?;
+        let known = password
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let opened = self.session(route.clone(), asker).await?;
+        let started = match &known {
+            None => {
+                start_sudo(
+                    opened.channel,
+                    &format!("sudo -n -u {user} -- {program}"),
+                    None,
+                )
+                .await?
+            }
+            Some(secret) => {
+                start_sudo(
+                    opened.channel,
+                    &format!("sudo -S -p '' -u {user} -- {program}"),
+                    Some(secret),
+                )
+                .await?
+            }
+        };
+        let stderr = match started {
+            Started::Running(channel) => {
+                return running(channel, opened.number, opened.lease);
+            }
+            Started::Ended(stderr) => stderr,
+        };
+        drop(opened.lease);
+        if known.is_some() || !stderr.contains("password is required") {
+            return Err(refused(sudo_said(&stderr)));
+        }
+        // `sudo` wants the login user's password: asked once.
+        let hop = self.connection.route.hops.len();
+        let (login, host) = match &self.connection.endpoint {
+            ResolvedEndpoint::Ssh { server } => (server.user.clone(), server.host.clone()),
+            ResolvedEndpoint::Telnet { .. } => return Err(FilesError::NotSsh),
+        };
+        let asked = self
+            .interaction
+            .ask_secret(&spelaion_transport::SecretRequest::Password {
+                hop,
+                user: login,
+                host,
+                can_remember: false,
+            })
+            .await
+            .ok_or_else(|| refused("the password for sudo was not given".into()))?;
+        let opened = self.session(route, asker).await?;
+        let started = start_sudo(
+            opened.channel,
+            &format!("sudo -S -p '' -u {user} -- {program}"),
+            Some(&asked),
+        )
+        .await?;
+        match started {
+            Started::Running(channel) => {
+                *password
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(asked);
+                running(channel, opened.number, opened.lease)
+            }
+            Started::Ended(stderr) => Err(refused(sudo_said(&stderr))),
+        }
+    }
+
+    /// The first of [`SFTP_SERVERS`] the server has, asked with `test -x` as the login user on
+    /// a channel of its own.
+    async fn sftp_program(
+        &self,
+        route: RouteSpec,
+        asker: Asker,
+    ) -> Result<&'static str, FilesError> {
+        for program in SFTP_SERVERS {
+            let opened = self.session(route.clone(), asker).await?;
+            let mut channel = opened.channel;
+            channel
+                .exec(&format!("test -x {program}"))
+                .await
+                .map_err(|error| FilesError::Unavailable(error.to_string()))?;
+            let mut status = None;
+            while let Some(event) = channel.next().await {
+                if let spelaion_transport::ChannelEvent::ExitStatus(code) = event {
+                    status = Some(code);
+                }
+            }
+            if status == Some(0) {
+                return Ok(program);
+            }
+        }
+        Err(FilesError::NoSftp(
+            "the server has no SFTP program at any of the usual paths".into(),
+        ))
+    }
+}
+
+/// A channel whose program runs, as an SFTP stream.
+fn running(
+    channel: spelaion_transport::SessionChannel,
+    number: u32,
+    lease: Lease,
+) -> Result<Channel, FilesError> {
+    let stream = channel
+        .into_stream()
+        .map_err(|error| FilesError::Unavailable(error.to_string()))?;
+    Ok(Channel {
+        stream,
+        number,
+        lease,
+    })
+}
+
+/// What `sudo` said, on one line: its own messages (`sudo: …`, `Sorry, …`), without the lecture
+/// it gives the first time.
+fn sudo_said(stderr: &str) -> String {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let own: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|line| line.starts_with("sudo:") || line.starts_with("Sorry"))
+        .collect();
+    match (own.is_empty(), lines.is_empty()) {
+        (false, _) => own.join(" "),
+        (true, false) => lines.join(" "),
+        (true, true) => "it ended without saying why".into(),
+    }
+}
+
+/// Runs `command` on `channel`, giving `password` and a newline on its input first, and waits
+/// [`SUDO_SETTLES`] to see whether it ends: a program that is still running has started.
+async fn start_sudo(
+    mut channel: spelaion_transport::SessionChannel,
+    command: &str,
+    password: Option<&Secret>,
+) -> Result<Started, FilesError> {
+    channel
+        .exec(command)
+        .await
+        .map_err(|error| FilesError::Unavailable(error.to_string()))?;
+    if let Some(password) = password {
+        let mut line = password.expose().as_bytes().to_vec();
+        line.push(b'\n');
+        channel
+            .write(&line)
+            .await
+            .map_err(|error| FilesError::Unavailable(error.to_string()))?;
+    }
+    let mut stderr = Vec::new();
+    let deadline = tokio::time::Instant::now() + SUDO_SETTLES;
+    loop {
+        match tokio::time::timeout_at(deadline, channel.next()).await {
+            // Nothing for a while: it runs.
+            Err(_) => {
+                // A refused password is said on the error output while `sudo` waits for another.
+                if String::from_utf8_lossy(&stderr).contains("try again") {
+                    return Ok(Started::Ended(
+                        String::from_utf8_lossy(&stderr).into_owned(),
+                    ));
+                }
+                return Ok(Started::Running(channel));
+            }
+            Ok(None) => {
+                return Ok(Started::Ended(
+                    String::from_utf8_lossy(&stderr).into_owned(),
+                ));
+            }
+            Ok(Some(spelaion_transport::ChannelEvent::Stderr(bytes))) => stderr.extend(bytes),
+            Ok(Some(
+                spelaion_transport::ChannelEvent::ExitStatus(_)
+                | spelaion_transport::ChannelEvent::ExitSignal { .. }
+                | spelaion_transport::ChannelEvent::Eof,
+            )) => {
+                return Ok(Started::Ended(
+                    String::from_utf8_lossy(&stderr).into_owned(),
+                ));
+            }
+            // The SFTP program says nothing before the client speaks.
+            Ok(Some(spelaion_transport::ChannelEvent::Data(_))) => {}
+        }
     }
 }
 
@@ -285,14 +541,29 @@ impl Files {
         connection: ResolvedConnection,
         route: RouteSpec,
         interaction: Arc<dyn Interaction>,
+        as_user: Option<&str>,
     ) -> Result<Files, FilesError> {
         if matches!(connection.endpoint, ResolvedEndpoint::Telnet { .. }) {
             return Err(FilesError::NotSsh);
         }
+        let how = match as_user {
+            None => How::Subsystem,
+            Some(user) if plain_user(user) => How::Sudo {
+                user: user.to_owned(),
+                password: Mutex::new(None),
+            },
+            Some(user) => {
+                return Err(FilesError::Failed {
+                    path: user.to_owned(),
+                    message: "not an account name: letters, digits, `_`, `-` and `.`".into(),
+                });
+            }
+        };
         let opener = Opener {
             routes,
             connection,
             interaction,
+            how,
         };
         let channel = opener.channel(route, Asker::Person).await?;
         let number = channel.number;
