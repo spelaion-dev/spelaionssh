@@ -173,9 +173,10 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
 - On Windows (the phase 0 machine), release build: PERF-5 met (3.01 / 4.45 / 17.72 ms), a
   key during another session's flood 10.38 ms at p95, and frame gaps with 100 MB on screen
   up to 103.6 ms: PERF-6's 100 ms missed once, by 3.6 ms. `measurements/windows.md` has the run.
-- **The flood is slow in the app**: 3.6–3.8 MB/s from the container over SSH, where the
-  spike drew ~29 MB/s: a regression, not explained yet (SSH-161). The frame gaps were measured
-  at that rate, so they say nothing about PERF-6 at the spike's.
+- **The flood was slow in the app**: 3.6–3.8 MB/s from the container over SSH, where the
+  spike drew ~29 MB/s. SSH-161: the session sent one batch per SSH packet (~2.2 KB), each a
+  channel message and an acknowledgement. Gathered into batches it is 23.3–24.6 MB/s, and the
+  longest frame gap 18.2 ms (`measurements/windows-batched.md`): PERF-6 met.
 - Measured with tabs only: the flooding session was behind while keys were timed.
 
 ## What phase 0 found about windows (ADR-004's evidence)

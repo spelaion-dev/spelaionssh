@@ -33,7 +33,7 @@ use crate::session::{
     TerminalSize, ViewId,
 };
 use crate::telnet::Negotiation;
-use crate::view::{InputOrigin, ViewSink};
+use crate::view::{BATCH_MAX_BYTES, InputOrigin, ViewSink};
 use crate::views::Views;
 
 /// How long a channel that closed with no exit status waits for its connection to say it
@@ -457,14 +457,23 @@ impl Actor {
                     }
                     Some(command) => self.with_the_program(command, &channel).await,
                 },
-                event = channel.next(), if !held_back => match event {
-                    Some(ChannelEvent::Data(bytes) | ChannelEvent::Stderr(bytes)) => {
+                event = channel.next(), if !held_back => {
+                    let mut next = event;
+                    if let Some(ChannelEvent::Data(bytes) | ChannelEvent::Stderr(bytes)) = next {
+                        let (bytes, after) = gather(&mut channel, bytes).await;
                         self.emit(&bytes);
+                        let Some(after) = after else { continue };
+                        next = after;
                     }
-                    Some(ChannelEvent::ExitStatus(status)) => exit_status = Some(status),
-                    Some(ChannelEvent::ExitSignal { .. } | ChannelEvent::Eof) => {}
-                    None => break,
-                },
+                    match next {
+                        Some(ChannelEvent::Data(bytes) | ChannelEvent::Stderr(bytes)) => {
+                            self.emit(&bytes);
+                        }
+                        Some(ChannelEvent::ExitStatus(status)) => exit_status = Some(status),
+                        Some(ChannelEvent::ExitSignal { .. } | ChannelEvent::Eof) => {}
+                        None => break,
+                    }
+                }
             }
         }
         let reason = why_it_ended(connection, exit_status).await;
@@ -860,4 +869,36 @@ async fn why_it_ended(connection: &Connection, exit_status: Option<u32>) -> Disc
         ConnectionState::Down { reason } => DisconnectReason::Lost { message: reason },
         ConnectionState::Up | ConnectionState::Closed => DisconnectReason::Ended { exit_status },
     }
+}
+
+/// `first`, and whatever else of the program's output the server has already sent, up to a
+/// batch: the views get one batch per gathering instead of one per SSH packet (a few KB each),
+/// which in the app is one message over its channel and one acknowledgement each (SSH-161).
+/// Nothing waits: what has not arrived yet is the next turn's. The event that stopped the
+/// gathering, when it was not output, comes back to be handled; `None` when there was none.
+async fn gather(
+    channel: &mut SessionChannel,
+    first: Vec<u8>,
+) -> (Vec<u8>, Option<Option<ChannelEvent>>) {
+    // An SSH packet carries at most this much: a gathering never passes a batch, so the views
+    // stay at most a high-water mark and one batch behind (ADR-005).
+    const PACKET_MAX_BYTES: usize = 32 * 1024;
+    let mut bytes = first;
+    while bytes.len() + PACKET_MAX_BYTES <= BATCH_MAX_BYTES {
+        // `next` only waits on the channel's queue: dropping it when nothing is there loses
+        // nothing.
+        let ready = tokio::select! {
+            biased;
+            event = channel.next() => Some(event),
+            () = std::future::ready(()) => None,
+        };
+        match ready {
+            Some(Some(ChannelEvent::Data(more) | ChannelEvent::Stderr(more))) => {
+                bytes.extend_from_slice(&more);
+            }
+            Some(other) => return (bytes, Some(other)),
+            None => break,
+        }
+    }
+    (bytes, None)
 }

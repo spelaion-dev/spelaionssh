@@ -802,6 +802,21 @@ async fn a_view_that_does_not_acknowledge_holds_a_flood_back_and_no_view_holds_n
     })
     .await;
     assert!(both.is_ok(), "the flood never ended: {} bytes", fast.end());
+    // What queued up while the session was held comes in batches, not one per SSH packet of
+    // a few KB (SSH-161: the app's channel carries one message per batch).
+    let largest = fast
+        .log
+        .iter()
+        .filter_map(|seen| match seen {
+            Seen::Output(batch) if batch.offset >= held => Some(batch.bytes.len()),
+            Seen::Output(_) | Seen::State(_) | Seen::Screen(_) => None,
+        })
+        .max()
+        .unwrap_or(0);
+    assert!(
+        largest >= 64 * 1024,
+        "the largest batch after the hold was {largest} bytes"
+    );
 
     // With no view, a session keeps reading and keeps only its most recent output.
     core.detach(fast.id);

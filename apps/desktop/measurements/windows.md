@@ -1,5 +1,7 @@
 # PERF-5 and PERF-6 in the app: windows
 
+> Measured before SSH-161, which found the flood's low rate (one batch per SSH packet) and fixed it: with the fix, 100 MB on screen took 4.07–4.29 s (23.3–24.6 MB/s) and the longest frame gap was 18.2 ms, so PERF-6 is met. Those figures are in `windows-batched.md`; this file keeps the run as it was.
+
 - Date: 2026-12-03T03:12:32.412Z
 - System: Windows 11 Pro (10.0.26300, win32/x64)
 - CPU: AMD Ryzen 9 5900X 12-Core Processor, 24 threads; RAM 32 GB; GPU: NVIDIA GeForce RTX 3080 Ti
