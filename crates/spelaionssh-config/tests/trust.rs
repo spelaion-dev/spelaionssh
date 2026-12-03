@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use spelaionssh_config::{
     Config, ConnectionId, ConnectionKey, FieldChange, FolderRoot, Listing, ResolveError,
-    ResolvedConnection, ResolvedEndpoint, TRUST_FILE,
+    ResolvedConnection, ResolvedEndpoint, TRUST_FILE, TeamKnownHosts,
 };
 
 fn write(root: &Path, relative: &str, text: &str) -> PathBuf {
@@ -408,21 +408,162 @@ fn trust_lives_in_the_personal_folder_and_a_repository_cannot_write_it() {
     );
 }
 
+fn team_hosts(file: &Path, text: &str) -> TeamKnownHosts {
+    TeamKnownHosts {
+        file: file.to_path_buf(),
+        text: text.to_owned(),
+    }
+}
+
+/// SSH-86: a team folder's `known_hosts` is used only once the folder is trusted, and only
+/// the entries the person trusted: one that is new or changed since is left out (an empty
+/// line, so lines keep their numbers) until it is reviewed.
 #[test]
-fn a_folders_known_hosts_counts_only_while_trusted_and_unchanged() {
+fn a_folders_known_hosts_counts_only_while_trusted_and_only_as_trusted() {
     let fx = Fixture::new();
     let known = fx.team_file("known_hosts", "# reviewed\nbastion ssh-ed25519 AAAAone\n");
     assert_eq!(fx.config().trusted_known_hosts(&fx.root()), None);
     fx.trust();
     assert_eq!(
         fx.config().trusted_known_hosts(&fx.root()),
-        Some(known.clone())
+        Some(team_hosts(
+            &known,
+            "# reviewed\nbastion ssh-ed25519 AAAAone\n"
+        ))
     );
     // A comment is not an entry.
     fx.team_file("known_hosts", "bastion ssh-ed25519 AAAAone\n# note\n");
-    assert_eq!(fx.config().trusted_known_hosts(&fx.root()), Some(known));
-    fx.team_file("known_hosts", "bastion ssh-ed25519 AAAAevil\n");
+    assert_eq!(
+        fx.config().trusted_known_hosts(&fx.root()),
+        Some(team_hosts(&known, "bastion ssh-ed25519 AAAAone\n# note\n"))
+    );
+    // A changed key and a new entry wait for review; the trusted one is still used.
+    fx.team_file(
+        "known_hosts",
+        "bastion ssh-ed25519 AAAAevil\nbastion ssh-ed25519 AAAAone\nnew ssh-ed25519 AAAAnew\n",
+    );
+    assert_eq!(
+        fx.config().trusted_known_hosts(&fx.root()),
+        Some(team_hosts(&known, "\nbastion ssh-ed25519 AAAAone\n\n"))
+    );
+    // Gone from the file: nothing is used, not even what was trusted.
+    fs::remove_file(&known).unwrap();
     assert_eq!(fx.config().trusted_known_hosts(&fx.root()), None);
+}
+
+/// A changed entry of a team's `known_hosts` is shown entry by entry in the review of every
+/// server of the folder, as the environment types are; nothing of the folder is resolved until
+/// it is accepted, and then the new entry is what the connection gets.
+#[test]
+fn a_changed_known_hosts_entry_waits_for_review() {
+    let fx = Fixture::new();
+    let known = fx.team_file("known_hosts", "web.internal ssh-ed25519 AAAAone\n");
+    fx.trust();
+    let resolved = fx.resolve("prod/web").unwrap();
+    assert_eq!(
+        resolved.team_known_hosts,
+        [team_hosts(&known, "web.internal ssh-ed25519 AAAAone\n")]
+    );
+
+    fx.team_file(
+        "known_hosts",
+        "web.internal ssh-ed25519 AAAAtwo\ndb.internal ssh-ed25519 AAAAdb\n",
+    );
+    let expected = [
+        change(
+            "known_hosts: db.internal",
+            None,
+            Some("db.internal ssh-ed25519 AAAAdb"),
+        ),
+        change(
+            "known_hosts: web.internal",
+            Some("web.internal ssh-ed25519 AAAAone"),
+            None,
+        ),
+        change(
+            "known_hosts: web.internal",
+            None,
+            Some("web.internal ssh-ed25519 AAAAtwo"),
+        ),
+    ];
+    assert_eq!(review(fx.resolve("prod/web")), expected);
+    assert_eq!(review(fx.resolve("lab/box")), expected);
+
+    fx.accept("prod/web");
+    let text = "web.internal ssh-ed25519 AAAAtwo\ndb.internal ssh-ed25519 AAAAdb\n";
+    assert_eq!(
+        fx.resolve("prod/web").unwrap().team_known_hosts,
+        [team_hosts(&known, text)]
+    );
+    // Accepting it in one server's review accepts the folder's file for all.
+    assert_eq!(
+        fx.resolve("lab/box").unwrap().team_known_hosts,
+        [team_hosts(&known, text)]
+    );
+}
+
+/// A team server gets its own folder's file; a personal server every open trusted folder's,
+/// with the entries not trusted left out; a folder not trusted gives nothing.
+#[test]
+fn a_personal_server_gets_every_trusted_folders_known_hosts() {
+    let fx = Fixture::new();
+    let other = tempfile::tempdir().unwrap();
+    let other_root = FolderRoot::new(other.path());
+    write(
+        other.path(),
+        ".spelaion/servers/x.toml",
+        "schema_version = 1\nhost = \"x\"\n",
+    );
+    let other_known = write(
+        other.path(),
+        ".spelaion/known_hosts",
+        "x ssh-ed25519 AAAAx\n",
+    );
+    let known = fx.team_file("known_hosts", "web.internal ssh-ed25519 AAAAone\n");
+    write(
+        fx.personal.path(),
+        "servers/mine.toml",
+        "schema_version = 1\nhost = \"mine\"\nuser = \"me\"\n",
+    );
+    let config = || Config::load(fx.personal.path(), &[fx.root(), other_root.clone()]);
+    let mine = ConnectionKey::personal(ConnectionId::new("mine"));
+    let resolve = |key: &ConnectionKey| config().resolve_with(key, &|_| None).unwrap();
+
+    // Nothing trusted yet: nothing of either folder.
+    assert!(resolve(&mine).team_known_hosts.is_empty());
+
+    config().trust_folder(&fx.root()).unwrap();
+    assert_eq!(
+        resolve(&mine).team_known_hosts,
+        [team_hosts(&known, "web.internal ssh-ed25519 AAAAone\n")]
+    );
+    config().trust_folder(&other_root).unwrap();
+    assert_eq!(
+        resolve(&mine).team_known_hosts,
+        [
+            team_hosts(&known, "web.internal ssh-ed25519 AAAAone\n"),
+            team_hosts(&other_known, "x ssh-ed25519 AAAAx\n"),
+        ]
+    );
+    // A team server sees only its own folder's.
+    assert_eq!(
+        resolve(&fx.key("prod/web")).team_known_hosts,
+        [team_hosts(&known, "web.internal ssh-ed25519 AAAAone\n")]
+    );
+    // A changed entry is not used by a personal server either, until it is reviewed.
+    fx.team_file("known_hosts", "web.internal ssh-ed25519 AAAAevil\n");
+    assert_eq!(
+        resolve(&mine).team_known_hosts,
+        [
+            team_hosts(&known, "\n"),
+            team_hosts(&other_known, "x ssh-ed25519 AAAAx\n"),
+        ]
+    );
+    // Read, never written.
+    assert_eq!(
+        fs::read_to_string(&known).unwrap(),
+        "web.internal ssh-ed25519 AAAAevil\n"
+    );
 }
 
 #[test]

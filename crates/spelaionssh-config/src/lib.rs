@@ -395,6 +395,21 @@ pub struct ResolvedConnection {
     pub legacy_algorithms: bool,
     /// From the person's own `ssh/agents.toml`, never from a server's file.
     pub agent_access: AgentAccess,
+    /// The team folders' `known_hosts` its keys are checked against before the person's own
+    /// (ADR-014): a team server's own folder's, a personal server's every open folder's; only
+    /// trusted folders, and only the entries the person trusted.
+    pub team_known_hosts: Vec<TeamKnownHosts>,
+}
+
+/// A team folder's `known_hosts` as the person trusted it (ADR-014): read once, when the
+/// connection was resolved, and never written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TeamKnownHosts {
+    /// The file, for the messages that name it and a line of it.
+    pub file: PathBuf,
+    /// Its text with every entry the person has not trusted (new, or changed since) left out
+    /// as an empty line, so every line keeps its number.
+    pub text: String,
 }
 
 impl ResolvedConnection {
@@ -505,6 +520,7 @@ mod tests {
             knock: None,
             legacy_algorithms: false,
             agent_access: AgentAccess::default(),
+            team_known_hosts: Vec::new(),
         };
         assert!(connection(Some(environment(true))).guarded());
         // A red badge alone asks nothing: the tone is only a color.

@@ -341,10 +341,9 @@ impl Actor {
         let observer = move |stage: RouteStage| {
             let _ = stages_sender.send(stage);
         };
-        let routes = self.routes.clone();
-        let known_hosts = routes.known_hosts();
+        let known_hosts = crate::route::known_hosts_for(self.routes.known_hosts(), connection);
         let opening =
-            spelaion_transport::open_stream(&route, known_hosts, &target, interaction, observer);
+            spelaion_transport::open_stream(&route, &known_hosts, &target, interaction, observer);
         let opened = self
             .while_connecting(opening, Some(&mut stages), total)
             .await?;

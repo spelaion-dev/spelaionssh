@@ -11,8 +11,8 @@
 use std::time::Duration;
 
 use spelaion_transport::{
-    AuthMethod, ConnectOptions, HopSpec, Knock, KnockProtocol, KnockSequence, ProxyKind, ProxySpec,
-    RouteSpec, Secret, Target,
+    AuthMethod, ConnectOptions, HopSpec, Knock, KnockProtocol, KnockSequence, KnownHosts,
+    ProxyKind, ProxySpec, RouteSpec, Secret, Target, TeamFile,
 };
 use spelaionssh_config::{
     NetworkOptions, PortKnock, ResolvedConnection, ResolvedEndpoint, ResolvedHop, ResolvedProxy,
@@ -115,6 +115,20 @@ pub enum Plan {
 /// The plan for a resolved connection. For SSH the server is the route's last hop; for
 /// Telnet the route holds only the jump servers and the server is the stream's target.
 ///
+/// The `known_hosts` a connection's keys are checked against (ADR-014): the team folders'
+/// files as the connection resolved them (trusted, and only as trusted), first, then the
+/// core's own.
+pub fn known_hosts_for(base: &KnownHosts, connection: &ResolvedConnection) -> KnownHosts {
+    let teams = connection.team_known_hosts.iter().map(|team| TeamFile {
+        file: team.file.clone(),
+        text: team.text.clone(),
+    });
+    KnownHosts {
+        team_files: teams.chain(base.team_files.iter().cloned()).collect(),
+        ..base.clone()
+    }
+}
+
 /// A missing entry in `secrets.hops` is a hop with no password read.
 pub fn plan(connection: &ResolvedConnection, secrets: RouteSecrets) -> Plan {
     let mut passwords = secrets.hops.into_iter();
@@ -218,6 +232,7 @@ mod tests {
                 connect_timeout: 20,
             },
             agent_access: AgentAccess::default(),
+            team_known_hosts: Vec::new(),
         }
     }
 

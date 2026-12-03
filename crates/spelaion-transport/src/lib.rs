@@ -48,7 +48,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 
 pub use connection::{ChannelEvent, Connection, SessionChannel, connect, connect_logged};
-pub use hostkeys::KnownHosts;
+pub use hostkeys::{KnownHosts, TeamFile};
 pub use knock::{Knock, KnockProtocol, KnockSequence, knock};
 pub use log::{AuthOutcome, ChannelKind, HostKeyVerdict, LogEvent, Via};
 pub use route::{ByteStream, Route};

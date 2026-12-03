@@ -203,7 +203,11 @@ no server with an `env` is used. A team folder's types count once you trust the 
 ### `known_hosts`
 
 OpenSSH's format, reviewed by the team. It is checked before your own, so a newcomer's first
-connection to a bastion is already verified. A key that differs from it blocks.
+connection to a bastion is already verified. A key that differs from it blocks, even when your
+own file has the right one. The app reads it and never writes it, and uses it only once you
+trust the folder, and only the entries you trusted: one added or changed after a `git pull` is
+not used until you review it. A team's server uses its own folder's file; your own servers use
+the file of every open folder you trust.
 
 ## The personal folder
 
@@ -311,10 +315,11 @@ Written by the app. For each team folder you trust, a snapshot of every server a
 file (every field but the display name and the description), every network profile, of
 `known_hosts` entry by entry and of the environment types' safeguards (not their names or
 tones). After a `git pull`, a server whose file, a `_folder.toml` above it, its network
-profile in the folder or the environment types differ from their snapshots is not used: what
-changed is shown to you field by field (`servers/prod/web.toml: host`, before and after, as
-written: no variable replaced), and accepting it records the new snapshots of that server's
-items only. A new server, folder file or profile is a change too. A repository cannot write
+profile in the folder, the environment types or the folder's `known_hosts` differ from their
+snapshots is not used: what changed is shown to you field by field (`servers/prod/web.toml:
+host`, before and after, as written: no variable replaced; `known_hosts: bastion` for each
+entry gone or new), and accepting it records the new snapshots of that server's items only
+(and of the folder's `known_hosts`). A new server, folder file or profile is a change too. A repository cannot write
 this file, and a folder trusted in SpelaionDB is asked about again here. A file of the folder
 that does not load is not recorded: once it loads, it is new.
 
