@@ -115,6 +115,18 @@ async fn run(core: &Core) -> (String, Vec<SessionNotice>) {
     })
     .await;
     assert!(done.is_ok(), "the command's output in time; got {text:?}");
+    // The notices are announced before the terminal opens, so before any output: when the
+    // output is read first, they are already waiting among the events.
+    while let Some(event) = events.try_recv() {
+        if let CoreEvent::SessionNotices {
+            session: id,
+            notices: said,
+        } = event
+            && id == session
+        {
+            notices = said;
+        }
+    }
     // The notices are also in the session's summary, for a window that comes later.
     let summary = core
         .sessions()
