@@ -10,7 +10,7 @@
 
 use std::future::Future;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use spelaion_transport::{
     ByteStream, ChannelEvent, Connection, ConnectionState, Interaction, RouteSpec, RouteStage,
@@ -24,6 +24,7 @@ use crate::charset::Charset;
 use crate::core::CoreRef;
 use crate::event::{CoreEvent, SessionNotice};
 use crate::output::RecentOutput;
+use crate::pacing::{self, Typing};
 use crate::route::{self, Plan};
 use crate::routes::{Asker, Opened, Routes, Unavailable};
 use crate::screen::ScreenCopy;
@@ -34,7 +35,7 @@ use crate::session::{
 };
 use crate::session_log::LogFile;
 use crate::telnet::Negotiation;
-use crate::view::{BATCH_MAX_BYTES, InputOrigin, ViewSink};
+use crate::view::{InputOrigin, ViewSink};
 use crate::views::Views;
 
 /// How long a channel that closed with no exit status waits for its connection to say it
@@ -97,6 +98,7 @@ pub(crate) struct Start {
     pub(crate) recent_output_bytes: usize,
     pub(crate) commands: mpsc::UnboundedReceiver<Command>,
     pub(crate) core: CoreRef,
+    pub(crate) typing: Arc<Typing>,
 }
 
 /// The state a session opens in: connecting, on the first part of its route.
@@ -142,6 +144,7 @@ pub(crate) async fn run(start: Start) {
         recent_output_bytes,
         commands,
         core,
+        typing,
     } = start;
     let mut actor = Actor {
         session,
@@ -155,6 +158,8 @@ pub(crate) async fn run(start: Start) {
         size,
         charset: Charset::Utf8,
         log: None,
+        typing,
+        last_sent: None,
     };
     let mut connection = connection;
     let mut interaction = interaction;
@@ -198,6 +203,11 @@ struct Actor {
     /// This life's session log (TERM-8), when its connection's log is on: the server's output
     /// only, never what is typed.
     log: Option<LogFile>,
+    /// The person's last key, shared by every session: while another session is typed into,
+    /// this one sends at a gentler pace (`pacing`, SSH-112).
+    typing: Arc<Typing>,
+    /// When this session last sent the views a batch.
+    last_sent: Option<Instant>,
 }
 
 impl Actor {
@@ -484,6 +494,7 @@ impl Actor {
             // The slowest view holds the session back: nothing is read from the network,
             // which is what slows the server.
             let held_back = self.views.held_back(self.output.end());
+            let (elsewhere, wait) = self.pace();
             tokio::select! {
                 biased;
                 command = self.commands.recv() => match command {
@@ -493,10 +504,12 @@ impl Actor {
                     }
                     Some(command) => self.with_the_program(command, &channel).await,
                 },
-                event = channel.next(), if !held_back => {
+                () = tokio::time::sleep_until(wait.unwrap_or_else(Instant::now).into()), if !held_back && wait.is_some() => {}
+                event = channel.next(), if !held_back && wait.is_none() => {
                     let mut next = event;
                     if let Some(ChannelEvent::Data(bytes) | ChannelEvent::Stderr(bytes)) = next {
-                        let (bytes, after) = gather(&mut channel, bytes).await;
+                        let (bytes, after) =
+                            gather(&mut channel, bytes, pacing::batch_max(elsewhere)).await;
                         self.emit(&bytes);
                         let Some(after) = after else { continue };
                         next = after;
@@ -528,6 +541,7 @@ impl Actor {
         loop {
             // The slowest view holds the session back: nothing is read from the network.
             let held_back = self.views.held_back(self.output.end());
+            let (_, wait) = self.pace();
             tokio::select! {
                 biased;
                 command = self.commands.recv() => match command {
@@ -537,7 +551,8 @@ impl Actor {
                     }
                     Some(command) => self.with_telnet(command, &mut link).await,
                 },
-                read = reader.read(&mut buffer), if !held_back => match read {
+                () = tokio::time::sleep_until(wait.unwrap_or_else(Instant::now).into()), if !held_back && wait.is_some() => {}
+                read = reader.read(&mut buffer), if !held_back && wait.is_none() => match read {
                     // The device closed the connection: the person logged out.
                     Ok(0) => {
                         return Some(SessionState::Disconnected {
@@ -574,6 +589,7 @@ impl Actor {
                 if !self.views.may_speak(origin) {
                     return;
                 }
+                self.typed(origin);
                 if let InputOrigin::View(view) = origin
                     && let Some(size) = self.views.size(view)
                 {
@@ -660,6 +676,7 @@ impl Actor {
                 if !self.views.may_speak(origin) {
                     return;
                 }
+                self.typed(origin);
                 // The view typed in is the one the person last used: the session takes its
                 // size.
                 if let InputOrigin::View(view) = origin
@@ -724,6 +741,24 @@ impl Actor {
         self.screen.resize(size);
     }
 
+    /// Whether another session is being typed into, and if so when this one may send its next
+    /// batch (`None`: now). SSH-112.
+    fn pace(&self) -> (bool, Option<Instant>) {
+        let now = Instant::now();
+        let elsewhere = self.typing.elsewhere(self.session, now);
+        let wait = pacing::next_send(elsewhere, self.last_sent).filter(|at| *at > now);
+        (elsewhere, wait)
+    }
+
+    /// The person typed into this session from a view: the other sessions slow down for a
+    /// moment (SSH-112). An agent's input or the command bar's does not count.
+    fn typed(&self, origin: InputOrigin) {
+        match origin {
+            InputOrigin::View(_) => self.typing.typed(self.session, Instant::now()),
+            InputOrigin::CommandBar | InputOrigin::Agent => {}
+        }
+    }
+
     /// Output from the program, in the server's encoding: decoded to UTF-8, kept, drawn on the
     /// copy of the screen, and sent to every view.
     fn emit(&mut self, bytes: &[u8]) {
@@ -738,6 +773,7 @@ impl Actor {
     /// on the copy of the screen, and sent to every view, past the server's decoder and what
     /// it may still hold of a character the lost session cut.
     fn emit_utf8(&mut self, bytes: &[u8]) {
+        self.last_sent = Some(Instant::now());
         self.screen.feed(self.output.end(), bytes);
         for batch in self.output.push(bytes) {
             let gone = self.views.output(&batch);
@@ -942,12 +978,13 @@ async fn why_it_ended(connection: &Connection, exit_status: Option<u32>) -> Disc
 async fn gather(
     channel: &mut SessionChannel,
     first: Vec<u8>,
+    batch_max: usize,
 ) -> (Vec<u8>, Option<Option<ChannelEvent>>) {
     // An SSH packet carries at most this much: a gathering never passes a batch, so the views
     // stay at most a high-water mark and one batch behind (ADR-005).
     const PACKET_MAX_BYTES: usize = 32 * 1024;
     let mut bytes = first;
-    while bytes.len() + PACKET_MAX_BYTES <= BATCH_MAX_BYTES {
+    while bytes.len() + PACKET_MAX_BYTES <= batch_max {
         // `next` only waits on the channel's queue: dropping it when nothing is there loses
         // nothing.
         let ready = tokio::select! {

@@ -1,0 +1,543 @@
+[
+ {
+  "name": "latency-idle",
+  "run": 1,
+  "wallSeconds": 18.13,
+  "exit": 0,
+  "args": {
+   "os-keys": "0",
+   "scenario": "latency",
+   "timeout": "240"
+  },
+  "host": {
+   "arch": "x86_64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": null,
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "26300",
+   "os": "windows",
+   "osVersion": "Windows 11 Pro",
+   "rawInputs": 253,
+   "tauri": "2.13.0",
+   "webview": "158.0.4370.45"
+  },
+  "result": {
+   "backgroundFlood": null,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 24,
+    "jsHeap": {
+     "total": 10378476,
+     "used": 6203900
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 Ti (0x00002208) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+     "vendor": "Google Inc. (NVIDIA)",
+     "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 800,
+     "width": 1200
+    }
+   },
+   "fromPage": {
+    "echoMs": {
+     "max": 19.7,
+     "mean": 2.293,
+     "min": 1.5,
+     "n": 253,
+     "p50": 2.1,
+     "p95": 3.4,
+     "p99": 4.2
+    },
+    "invokeMs": {
+     "max": 21.6,
+     "mean": 3.387,
+     "min": 1.8,
+     "n": 253,
+     "p50": 3.2,
+     "p95": 4.6,
+     "p99": 5.7
+    },
+    "timeouts": 0
+   },
+   "osKeys": {
+    "skipped": "not asked for"
+   },
+   "scenario": "latency",
+   "source": "echo",
+   "view": {
+    "bufferLines": 52,
+    "cols": 169,
+    "contextLosses": 0,
+    "renderer": "webgl",
+    "rows": 52,
+    "scrollback": 1000,
+    "wanted": "webgl",
+    "webglError": null
+   }
+  }
+ },
+ {
+  "name": "latency-during-flood",
+  "run": 1,
+  "wallSeconds": 17.952,
+  "exit": 0,
+  "args": {
+   "background-flood": "1",
+   "os-keys": "0",
+   "scenario": "latency",
+   "timeout": "240"
+  },
+  "host": {
+   "arch": "x86_64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": null,
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "26300",
+   "os": "windows",
+   "osVersion": "Windows 11 Pro",
+   "rawInputs": 268,
+   "tauri": "2.13.0",
+   "webview": "158.0.4370.45"
+  },
+  "result": {
+   "backgroundFlood": {
+    "megabytes": 408,
+    "megabytesPerSecond": 27.1,
+    "sink": "xterm",
+    "sliceBytes": 32768,
+    "view": {
+     "bufferLines": 1052,
+     "cols": 169,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 52,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    }
+   },
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 24,
+    "jsHeap": {
+     "total": 10749109,
+     "used": 7168957
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 Ti (0x00002208) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+     "vendor": "Google Inc. (NVIDIA)",
+     "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 800,
+     "width": 1200
+    }
+   },
+   "fromPage": {
+    "echoMs": {
+     "max": 18.7,
+     "mean": 4.224,
+     "min": 1.3,
+     "n": 268,
+     "p50": 3.3,
+     "p95": 10.2,
+     "p99": 13
+    },
+    "invokeMs": {
+     "max": 22,
+     "mean": 6.007,
+     "min": 1.9,
+     "n": 268,
+     "p50": 5.1,
+     "p95": 13.1,
+     "p99": 17.7
+    },
+    "timeouts": 0
+   },
+   "osKeys": {
+    "skipped": "not asked for"
+   },
+   "scenario": "latency",
+   "source": "echo",
+   "view": {
+    "bufferLines": 13,
+    "cols": 169,
+    "contextLosses": 0,
+    "renderer": "webgl",
+    "rows": 13,
+    "scrollback": 1000,
+    "wanted": "webgl",
+    "webglError": null
+   }
+  }
+ },
+ {
+  "name": "latency-during-channel-only-flood",
+  "run": 1,
+  "wallSeconds": 17.906,
+  "exit": 0,
+  "args": {
+   "background-flood": "1",
+   "os-keys": "0",
+   "scenario": "latency",
+   "sink": "null",
+   "timeout": "240"
+  },
+  "host": {
+   "arch": "x86_64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": null,
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "26300",
+   "os": "windows",
+   "osVersion": "Windows 11 Pro",
+   "rawInputs": 262,
+   "tauri": "2.13.0",
+   "webview": "158.0.4370.45"
+  },
+  "result": {
+   "backgroundFlood": {
+    "megabytes": 1277.3,
+    "megabytesPerSecond": 85.1,
+    "sink": "null",
+    "sliceBytes": 32768,
+    "view": {
+     "bufferLines": 52,
+     "cols": 169,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 52,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    }
+   },
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 24,
+    "jsHeap": {
+     "total": 10749146,
+     "used": 7179306
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 Ti (0x00002208) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+     "vendor": "Google Inc. (NVIDIA)",
+     "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 800,
+     "width": 1200
+    }
+   },
+   "fromPage": {
+    "echoMs": {
+     "max": 16.2,
+     "mean": 5.02,
+     "min": 1.1,
+     "n": 262,
+     "p50": 4.7,
+     "p95": 10.3,
+     "p99": 14.8
+    },
+    "invokeMs": {
+     "max": 18.5,
+     "mean": 7.183,
+     "min": 2,
+     "n": 262,
+     "p50": 6.7,
+     "p95": 13,
+     "p99": 18.2
+    },
+    "timeouts": 0
+   },
+   "osKeys": {
+    "skipped": "not asked for"
+   },
+   "scenario": "latency",
+   "source": "echo",
+   "view": {
+    "bufferLines": 13,
+    "cols": 169,
+    "contextLosses": 0,
+    "renderer": "webgl",
+    "rows": 13,
+    "scrollback": 1000,
+    "wanted": "webgl",
+    "webglError": null
+   }
+  }
+ },
+ {
+  "name": "latency-during-flood-typing-ceiling",
+  "run": 1,
+  "wallSeconds": 17.985,
+  "exit": 0,
+  "args": {
+   "background-flood": "1",
+   "os-keys": "0",
+   "scenario": "latency",
+   "timeout": "240"
+  },
+  "host": {
+   "arch": "x86_64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": null,
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "26300",
+   "os": "windows",
+   "osVersion": "Windows 11 Pro",
+   "rawInputs": 273,
+   "tauri": "2.13.0",
+   "webview": "158.0.4370.45"
+  },
+  "result": {
+   "backgroundFlood": {
+    "megabytes": 67.4,
+    "megabytesPerSecond": 4.5,
+    "sink": "xterm",
+    "sliceBytes": 32768,
+    "view": {
+     "bufferLines": 1052,
+     "cols": 169,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 52,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    }
+   },
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 24,
+    "jsHeap": {
+     "total": 11011268,
+     "used": 5695392
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 Ti (0x00002208) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+     "vendor": "Google Inc. (NVIDIA)",
+     "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 800,
+     "width": 1200
+    }
+   },
+   "fromPage": {
+    "echoMs": {
+     "max": 7,
+     "mean": 2.232,
+     "min": 1,
+     "n": 273,
+     "p50": 2,
+     "p95": 3.6,
+     "p99": 5.1
+    },
+    "invokeMs": {
+     "max": 10,
+     "mean": 3.127,
+     "min": 1.3,
+     "n": 273,
+     "p50": 2.9,
+     "p95": 5.6,
+     "p99": 7.8
+    },
+    "timeouts": 0
+   },
+   "osKeys": {
+    "skipped": "not asked for"
+   },
+   "scenario": "latency",
+   "source": "echo",
+   "view": {
+    "bufferLines": 13,
+    "cols": 169,
+    "contextLosses": 0,
+    "renderer": "webgl",
+    "rows": 13,
+    "scrollback": 1000,
+    "wanted": "webgl",
+    "webglError": null
+   }
+  }
+ },
+ {
+  "name": "latency-during-channel-only-flood-typing-ceiling",
+  "run": 1,
+  "wallSeconds": 17.967,
+  "exit": 0,
+  "args": {
+   "background-flood": "1",
+   "os-keys": "0",
+   "scenario": "latency",
+   "sink": "null",
+   "timeout": "240"
+  },
+  "host": {
+   "arch": "x86_64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": null,
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "26300",
+   "os": "windows",
+   "osVersion": "Windows 11 Pro",
+   "rawInputs": 259,
+   "tauri": "2.13.0",
+   "webview": "158.0.4370.45"
+  },
+  "result": {
+   "backgroundFlood": {
+    "megabytes": 64.6,
+    "megabytesPerSecond": 4.3,
+    "sink": "null",
+    "sliceBytes": 32768,
+    "view": {
+     "bufferLines": 52,
+     "cols": 169,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 52,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    }
+   },
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 24,
+    "jsHeap": {
+     "total": 10749151,
+     "used": 5632911
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 Ti (0x00002208) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+     "vendor": "Google Inc. (NVIDIA)",
+     "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 800,
+     "width": 1200
+    }
+   },
+   "fromPage": {
+    "echoMs": {
+     "max": 4.4,
+     "mean": 1.96,
+     "min": 1,
+     "n": 259,
+     "p50": 1.9,
+     "p95": 2.8,
+     "p99": 3.7
+    },
+    "invokeMs": {
+     "max": 6.2,
+     "mean": 3.113,
+     "min": 1.6,
+     "n": 259,
+     "p50": 3,
+     "p95": 4.4,
+     "p99": 5.5
+    },
+    "timeouts": 0
+   },
+   "osKeys": {
+    "skipped": "not asked for"
+   },
+   "scenario": "latency",
+   "source": "echo",
+   "view": {
+    "bufferLines": 13,
+    "cols": 169,
+    "contextLosses": 0,
+    "renderer": "webgl",
+    "rows": 13,
+    "scrollback": 1000,
+    "wanted": "webgl",
+    "webglError": null
+   }
+  }
+ }
+]
