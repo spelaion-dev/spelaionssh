@@ -471,6 +471,24 @@ impl Files {
   upload under a temporary name renamed once whole. The queue sends each file by SCP, whole.
 - What follows is not here yet: editing a remote file, and the panels.
 
+## Forwards
+
+In code: `spelaionssh_core::forwards::{Forwards, Forward, ForwardState, ForwardId, ForwardEvent,
+ForwardSummary}`, `Core::open_forward(key, forward, interaction)` and `Core::forwards()` (FWD-1
+to FWD-3, SSH-67); in the transport `Connection::forward_remote` and `RemoteForward`.
+
+- **A forward is a job of the core** with one lifecycle: `Opening`, `Listening { port }`,
+  `Failed { message }`, `Stopped`. `Forwards` lists them, says each change (`subscribe`), stops
+  one and clears the finished ones.
+- **On the server's connection**, the one its sessions use, or one the route actor holds open
+  for it with no terminal (a hold takes no session slot; ADR-021). Its `direct-tcpip` channels
+  are not sessions.
+- **Local and dynamic forwards listen on `127.0.0.1` only.** A dynamic one is a SOCKS5 proxy (no
+  authentication, `CONNECT` to an address or a name the server resolves). A remote one asks the
+  server to listen on its own `localhost` and connects what arrives to its target from this
+  machine.
+- **Nothing reopens on its own**: a forward whose connection ends is `Failed`, with why.
+
 ## Secrets
 
 - The configuration gives a `SecretRef`; the core reads it when connecting, into a `Secret`,
@@ -527,7 +545,7 @@ adds its functions there.
 | The schema of forwards, of a saved container and of clusters | SSH-67, SSH-96, SSH-102 |
 | The 45 ms a channel's first output takes through a hop | SSH-110 |
 | Typing latency of other sessions while one floods | SSH-112 |
-| Forwards, containers and pods | a section here with each area's first item (SSH-67, SSH-93) |
+| Containers and pods | a section here with the area's first item (SSH-93) |
 
 ## Changing a contract
 

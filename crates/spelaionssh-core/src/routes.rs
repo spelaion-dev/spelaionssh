@@ -58,6 +58,8 @@ pub(crate) enum Unavailable {
 /// connection closes if it was its last.
 pub(crate) struct Lease {
     number: u32,
+    /// A hold of the connection with no session channel (a forward's, SSH-67).
+    hold: bool,
     route: mpsc::UnboundedSender<Request>,
 }
 
@@ -65,8 +67,17 @@ impl Drop for Lease {
     fn drop(&mut self) {
         let _ = self.route.send(Request::Released {
             number: self.number,
+            hold: self.hold,
         });
     }
+}
+
+/// A connection held open with no session channel (SSH-67): what a forward's `direct-tcpip`
+/// channels and remote listeners go on. The connection stays while it is held or has a
+/// session channel. Drop the lease to let it go.
+pub(crate) struct Held {
+    pub(crate) connection: Connection,
+    pub(crate) lease: Lease,
 }
 
 /// The route actors of every saved connection used in this run. Cloning it gives another
@@ -126,6 +137,37 @@ impl Routes {
         })
     }
 
+    /// Holds `connection`'s route open with no session channel (a forward's, SSH-67),
+    /// connecting with `route` when it has no connection. Abandoned with the request.
+    pub(crate) async fn hold(
+        &self,
+        connection: &ResolvedConnection,
+        route: RouteSpec,
+        asker: Asker,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<Held, Unavailable> {
+        let (reply, answer) = oneshot::channel();
+        let wanted = Wanted {
+            connection: connection.clone(),
+            route,
+            asker,
+            interaction,
+            stages: None,
+        };
+        let request = Request::Hold {
+            wanted: Box::new(wanted),
+            reply,
+        };
+        self.actor(&connection.key).send(request).map_err(|_| {
+            Unavailable::Failed(TransportError::Other("the core is closing".into()))
+        })?;
+        answer.await.unwrap_or_else(|_| {
+            Err(Unavailable::Failed(TransportError::Other(
+                "the core is closing".into(),
+            )))
+        })
+    }
+
     fn actor(&self, key: &ConnectionKey) -> mpsc::UnboundedSender<Request> {
         let mut actors = self
             .actors
@@ -154,8 +196,13 @@ enum Request {
         wanted: Box<Wanted>,
         reply: oneshot::Sender<Result<Opened, Unavailable>>,
     },
+    Hold {
+        wanted: Box<Wanted>,
+        reply: oneshot::Sender<Result<Held, Unavailable>>,
+    },
     Released {
         number: u32,
+        hold: bool,
     },
     /// A connection kept for agents has been idle for its time: closed unless a channel was
     /// opened on it since (`generation` moved on).
@@ -189,6 +236,8 @@ struct Pooled {
     keep: Option<std::time::Duration>,
     /// Counts the channels opened on it: an idle close scheduled before the latest one is void.
     generation: u64,
+    /// How many hold it open with no session channel (forwards).
+    holds: usize,
 }
 
 impl Pooled {
@@ -234,7 +283,14 @@ impl RouteActor {
                     // its lease, which comes back here as released.
                     let _ = reply.send(opened);
                 }
-                Request::Released { number } => self.released(number).await,
+                Request::Hold { wanted, mut reply } => {
+                    let held = tokio::select! {
+                        held = self.hold(&wanted) => held,
+                        () = reply.closed() => continue,
+                    };
+                    let _ = reply.send(held);
+                }
+                Request::Released { number, hold } => self.released(number, hold).await,
                 Request::Idle { number, generation } => self.idle(number, generation).await,
             }
         }
@@ -301,6 +357,7 @@ impl RouteActor {
             limit: None,
             keep: None,
             generation: 0,
+            holds: 0,
         });
         let index = self.connections.len() - 1;
         match channel {
@@ -345,6 +402,7 @@ impl RouteActor {
             number: pooled.number,
             lease: Lease {
                 number: pooled.number,
+                hold: false,
                 route: self
                     .myself
                     .upgrade()
@@ -364,8 +422,50 @@ impl RouteActor {
             .expect("fewer connections than numbers")
     }
 
-    /// A channel on connection `number` is gone: if it was its last, the connection closes.
-    async fn released(&mut self, number: u32) {
+    /// A hold of a connection for `wanted`, with no session channel: on the first connection
+    /// of the route that is up (a hold takes no session slot), or on a new one.
+    async fn hold(&mut self, wanted: &Wanted) -> Result<Held, Unavailable> {
+        self.connections
+            .retain(|pooled| pooled.connection.state() == ConnectionState::Up);
+        let index = match self
+            .connections
+            .iter()
+            .position(|pooled| pooled.serves(&wanted.connection))
+        {
+            Some(index) => index,
+            None => {
+                let connection = self.connect(wanted).await?;
+                let number = self.free_number();
+                self.connections.push(Pooled {
+                    number,
+                    connection,
+                    resolved: wanted.connection.clone(),
+                    limit: None,
+                    keep: None,
+                    generation: 0,
+                    holds: 0,
+                });
+                self.connections.len() - 1
+            }
+        };
+        let pooled = &mut self.connections[index];
+        pooled.holds += 1;
+        Ok(Held {
+            connection: pooled.connection.clone(),
+            lease: Lease {
+                number: pooled.number,
+                hold: true,
+                route: self
+                    .myself
+                    .upgrade()
+                    .expect("the actor runs while the core holds its sender"),
+            },
+        })
+    }
+
+    /// A channel, or a hold, on connection `number` is gone: if it was the last of both, the
+    /// connection closes.
+    async fn released(&mut self, number: u32, hold: bool) {
         let Some(index) = self
             .connections
             .iter()
@@ -373,11 +473,15 @@ impl RouteActor {
         else {
             return;
         };
+        let pooled = &mut self.connections[index];
+        if hold {
+            pooled.holds = pooled.holds.saturating_sub(1);
+        }
         let pooled = &self.connections[index];
         if pooled.connection.state() != ConnectionState::Up {
             let pooled = self.connections.remove(index);
             pooled.connection.close().await;
-        } else if pooled.connection.sessions_open() == 0 {
+        } else if pooled.connection.sessions_open() == 0 && pooled.holds == 0 {
             match (pooled.keep, self.myself.upgrade()) {
                 // Used by an agent: kept for its idle time, then closed unless used again.
                 (Some(keep), Some(route)) => {
@@ -396,7 +500,7 @@ impl RouteActor {
     }
 
     /// A kept connection's idle time is over: it closes if nothing was opened on it since and
-    /// nothing is open on it now. A running command is never cut.
+    /// nothing is open or held on it now. A running command is never cut, nor a forward.
     async fn idle(&mut self, number: u32, generation: u64) {
         let Some(index) = self
             .connections
@@ -406,7 +510,10 @@ impl RouteActor {
             return;
         };
         let pooled = &self.connections[index];
-        if pooled.generation == generation && pooled.connection.sessions_open() == 0 {
+        if pooled.generation == generation
+            && pooled.connection.sessions_open() == 0
+            && pooled.holds == 0
+        {
             let pooled = self.connections.remove(index);
             pooled.connection.close().await;
         }

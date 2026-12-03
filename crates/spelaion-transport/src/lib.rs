@@ -55,7 +55,9 @@ pub use agents::{
     AgentError, AgentKey, AgentKind, AgentState, KeyFile, add_key_file, agent_state,
     default_key_files, key_file,
 };
-pub use connection::{ChannelEvent, Connection, SessionChannel, connect, connect_logged};
+pub use connection::{
+    ChannelEvent, Connection, RemoteForward, SessionChannel, connect, connect_logged,
+};
 pub use hostkeys::{KnownHosts, TeamFile};
 pub use keygen::{
     KeyFileError, canonical_public_line, change_passphrase, generate_key, public_line,

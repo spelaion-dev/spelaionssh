@@ -152,6 +152,11 @@ its `.pub`), `change_passphrase`, `save_as_openssh` (a `.ppk` or any readable ke
 written beside, read back, then put in place; nothing is deleted; a private key is `0600` on
 Unix. Keys come from `russh::keys::key::safe_rng()`.
 
+Remote forwards (SSH-67): `Connection::forward_remote` sends `tcpip-forward` to the last hop
+and registers a receiver by port in the route's `Forwarded` table; `HopHandler` accepts a
+`forwarded-tcpip` channel only for a port in it (others are refused) and hands its stream over.
+Dropping the `RemoteForward` cancels it on the server.
+
 `src/agents.rs` (SSH-135, AUTH-9): the keys page's agents. `agent_state` asks each agent of the
 system (`AgentKind::on_this_system`) for its keys, as algorithm, public fingerprint and comment;
 `key_file` reads a key file's public part as authentication does (`.pub`, the OpenSSH or PuTTY

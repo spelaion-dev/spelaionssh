@@ -19,7 +19,7 @@ spelaionssh-config.workspace = true
 spelaionssh-store.workspace = true
 serde.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["sync", "rt", "macros", "time", "io-util", "fs"] }
+tokio = { workspace = true, features = ["sync", "rt", "macros", "time", "io-util", "fs", "net"] }
 vt100.workspace = true
 # The system keychain (secrets.rs): the same crates and versions as SpelaionDB's
 # `crates/spelaion-config`, one store per platform, as keyring-rs recommends for applications.

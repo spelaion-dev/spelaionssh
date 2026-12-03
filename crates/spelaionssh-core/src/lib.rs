@@ -28,6 +28,7 @@ pub mod check;
 mod core;
 pub mod event;
 pub mod files;
+pub mod forwards;
 pub mod keys;
 pub mod onboarding;
 mod output;
