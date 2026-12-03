@@ -442,7 +442,10 @@ async function scenario(page) {
   // The key is known now: the password is the only question.
   await page.waitForDialog("Password");
   await page.answerSecret(config.password, "Log in");
-  await page.waitForStatus("Connected");
+  // The first login of the server's account: on the Windows runner, sshd logged a new local
+  // account on in 15 to 28 s after the password was accepted, as Windows made its profile.
+  // ci.yml makes the profile beforehand; this wait is longer still, and ends on a failure.
+  await page.waitForStatusUnlessTrouble("Connected", 90_000);
   await page.noSecretInPage(config.password);
   await page.typeInTerminal(config.command);
   await page.waitForTerminal(config.expect);
