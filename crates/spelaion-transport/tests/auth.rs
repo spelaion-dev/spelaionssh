@@ -72,6 +72,7 @@ impl Target {
             identity_file: None,
             password: None,
             command: None,
+            certificate: None,
         }
     }
 

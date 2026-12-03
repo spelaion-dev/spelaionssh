@@ -89,6 +89,7 @@ impl Setup {
                 identity_file: Some(self.keys.join("id_ed25519")),
                 password: None,
                 command: Some(command),
+                certificate: None,
             }],
             ..Default::default()
         }

@@ -884,6 +884,11 @@ fn resolve_server(
                     "identity_file",
                     server.identity_file.is_some(),
                 ),
+                (
+                    Field::Certificate,
+                    "certificate",
+                    server.certificate.is_some(),
+                ),
                 (Field::Password, "password", server.password.is_some()),
                 (
                     Field::LegacyAlgorithms,
@@ -974,16 +979,30 @@ fn ssh_endpoint(
     if auth.is_empty() {
         problems.push(Field::Auth, "`auth` lists no way to authenticate");
     }
-    let identity_file = server
-        .identity_file
-        .as_deref()
-        .and_then(|path| match expand_home(path) {
-            Ok(path) => Some(path),
-            Err(problem) => {
-                problems.push(Field::IdentityFile, problem);
-                None
-            }
-        });
+    let identity_file =
+        server
+            .identity_file
+            .as_deref()
+            .and_then(|path| match expand_home(path, "identity_file") {
+                Ok(path) => Some(path),
+                Err(problem) => {
+                    problems.push(Field::IdentityFile, problem);
+                    None
+                }
+            });
+    // The server's own file alone names a certificate (a folder's would sign every server's
+    // key with one certificate); without one it is looked for beside the key.
+    let certificate =
+        server
+            .certificate
+            .as_deref()
+            .and_then(|path| match expand_home(path, "certificate") {
+                Ok(path) => Some(path),
+                Err(problem) => {
+                    problems.push(Field::Certificate, problem);
+                    None
+                }
+            });
     let password = server
         .password
         .as_ref()
@@ -997,6 +1016,7 @@ fn ssh_endpoint(
             identity_file,
             password,
             command: None,
+            certificate,
         },
     }
 }
@@ -1017,14 +1037,14 @@ fn password_reference(
     }
 }
 
-fn expand_home(path: &str) -> Result<PathBuf, String> {
+fn expand_home(path: &str, field: &str) -> Result<PathBuf, String> {
     if path.trim().is_empty() {
-        return Err("`identity_file` is empty".into());
+        return Err(format!("`{field}` is empty"));
     }
     match path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
         Some(rest) => folder::home_dir()
             .map(|home| home.join(rest))
-            .ok_or_else(|| "`identity_file` starts with `~/`, and there is no home folder".into()),
+            .ok_or_else(|| format!("`{field}` starts with `~/`, and there is no home folder")),
         None => Ok(PathBuf::from(path)),
     }
 }
@@ -1161,6 +1181,7 @@ mod tests {
             identity_file: None,
             password: None,
             command: None,
+            certificate: None,
         };
         let through_proxy = ResolvedRoute {
             proxy: Some(ResolvedProxy {
@@ -1176,6 +1197,7 @@ mod tests {
             proxy: None,
             hops: vec![ResolvedHop {
                 command: Some("connect-somehow %h %p".into()),
+                certificate: None,
                 ..hop.clone()
             }],
         };

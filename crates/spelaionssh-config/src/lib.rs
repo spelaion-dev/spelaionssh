@@ -336,6 +336,9 @@ pub struct ResolvedHop {
     pub auth: Vec<AuthMethod>,
     /// A specific private key; with an agent, the only key of it to offer.
     pub identity_file: Option<PathBuf>,
+    /// The key's OpenSSH certificate, when the server's file names one; else it is looked for
+    /// beside the key.
+    pub certificate: Option<PathBuf>,
     pub password: Option<SecretRef>,
     /// An external command whose input and output are the connection to this hop. First hop
     /// only, and only from the personal layer or a trusted folder.

@@ -162,6 +162,10 @@ pub struct HopSpec {
     /// A specific private key. With an agent, only the agent key matching it is tried:
     /// trying them all hits `MaxAuthTries` on strict servers.
     pub identity_file: Option<PathBuf>,
+    /// The OpenSSH certificate of `identity_file`'s key, named in the server's own file; without
+    /// one, `<key>-cert.pub` beside the key is offered if it is there. A hop of a network
+    /// profile, SpelaionDB's file, has only the one beside the key (ADR-017).
+    pub certificate: Option<PathBuf>,
     pub password: Option<Secret>,
     /// External command whose stdin/stdout is the connection to this hop (like `ProxyCommand`).
     /// First hop only. It runs without a shell (SSH-30): its words are split as a shell would

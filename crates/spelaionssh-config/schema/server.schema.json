@@ -15,6 +15,13 @@
         "$ref": "#/$defs/AuthMethod"
       }
     },
+    "certificate": {
+      "description": "An OpenSSH certificate of `identity_file`'s key, when it is not beside the key\n(`<key>-cert.pub`, which is found without this). This server's own: a folder cannot\nsay it. `~/` is the home folder. Not for Telnet.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "connect_timeout": {
       "description": "Seconds to wait for the server to answer. 15 when absent.",
       "type": [

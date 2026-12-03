@@ -130,6 +130,8 @@ pub async fn connect(
 /// only when the person asks); `LogEvent`'s `Display` is the line a person reads. No event
 /// can hold a secret: no field of these types is a password, a passphrase, an answer to a
 /// server's question or typed input; a key is its path and public fingerprint.
+// `HopSpec::certificate` (SSH-31): the OpenSSH certificate the server's own file names for
+// its key; without it, `<key>-cert.pub` beside the key. A network profile's hop has none.
 pub async fn connect_logged(
     route: &RouteSpec,
     known_hosts: &KnownHosts,

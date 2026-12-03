@@ -116,6 +116,7 @@ impl Docker {
             identity_file: key.map(|key| self.keys.join(key)),
             password: None,
             command: None,
+            certificate: None,
         }
     }
 
@@ -423,6 +424,7 @@ async fn keyboard_interactive_answers_never_reach_the_log() {
             identity_file: None,
             password: None,
             command: None,
+            certificate: None,
         }],
         ..Default::default()
     };
