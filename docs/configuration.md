@@ -279,6 +279,8 @@ cursor_blink = true
 bell = "visual"                 # visual, sound or none
 type = "xterm-256color"         # TERM, for a server that says none
 renderer = "webgl"              # webgl or dom: what draws the terminals
+environment_border = true       # a border of the environment type's tone around its panes
+environment_tint = false        # a tint of that tone on their terminals' background
 
 [scrolling]
 on_output = "stay"              # stay or end, when output arrives while scrolled up

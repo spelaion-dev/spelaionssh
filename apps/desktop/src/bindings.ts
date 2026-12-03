@@ -1222,6 +1222,10 @@ export type SettingsItem_Deserialize = {
 	bell: BellItem,
 	termType: string,
 	renderer: RendererItem,
+	/**  A border of the environment type's tone around its sessions' panes (SSH-131). */
+	environmentBorder: boolean,
+	/**  A tint of that tone on their terminals' background. */
+	environmentTint: boolean,
 	onOutput: OnOutputItem,
 	rightButton: RightButtonItem,
 	middleButton: MiddleButtonItem,
@@ -1257,6 +1261,10 @@ export type SettingsItem_Serialize = {
 	bell: BellItem,
 	termType: string,
 	renderer: RendererItem,
+	/**  A border of the environment type's tone around its sessions' panes (SSH-131). */
+	environmentBorder: boolean,
+	/**  A tint of that tone on their terminals' background. */
+	environmentTint: boolean,
 	onOutput: OnOutputItem,
 	rightButton: RightButtonItem,
 	middleButton: MiddleButtonItem,

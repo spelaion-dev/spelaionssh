@@ -116,6 +116,15 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
   the passphrase as `SecretText`, read from its field when sent and the field emptied after.
   `src/transfer.ts` (`scripts/transfer.test.mjs`) gives each item's and outcome's text. The
   preview lists each server's host and warns when it forwards the agent (both from the core).
+- A session's environment type (SSH-131, CONN-3): `Tab::environment` (name and tone, from the
+  listing's `EnvironmentItem::Type`), a badge in the tab strip and in `.pane-header` above the
+  terminal. `[terminal] environment_border` (on) puts `data-environment-border` on
+  `.pane-body`, an outline of `--tone-*`; `environment_tint` (off) makes `TerminalController::
+  setTint` mix the tone into the theme's background (`src/environment.ts`, `tinted`), kept on a
+  theme change. Both apply to the open sessions at once. `scripts/environment.test.mjs` checks
+  the tint's contrast from `styles.css`'s tokens; the smoke test checks the names, the border
+  and the tint on open sessions. `.pane-body` is a flex column so the header and the terminal
+  share the pane.
 - `src/teams.ts`, `components/OpenTeamFolder.tsx`, `components/ReviewChanges.tsx`
   (`scripts/teams.test.mjs`): a group's need (trust, review or nothing), the folder typed by
   its path (no file dialog yet: SSH-88), and the review, field by field, accepted per item or

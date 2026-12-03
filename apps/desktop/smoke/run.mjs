@@ -124,11 +124,11 @@ function folders() {
   writeFileSync(
     join(personal, "servers", "keyed.toml"),
     `schema_version = 1\nname = "Smoke key"\nhost = "${config.host}"\nport = ${config.port}\nuser = "${config.user}"\n` +
-      `auth = ["key", "password"]\nidentity_file = ${quote(config.key)}\n`,
+      `auth = ["key", "password"]\nidentity_file = ${quote(config.key)}\nenv = "prod"\n`,
   );
   writeFileSync(
     join(personal, "servers", "changed.toml"),
-    `schema_version = 1\nname = "Smoke changed"\nhost = "${config.alias}"\nport = ${config.port}\nuser = "${config.user}"\nauth = ["password"]\n`,
+    `schema_version = 1\nname = "Smoke changed"\nhost = "${config.alias}"\nport = ${config.port}\nuser = "${config.user}"\nauth = ["password"]\nenv = "test"\n`,
   );
   writeFileSync(join(personal, "known_hosts"), `${hostName(config.alias, config.port)} ${strangerKey()}\n`);
   const team = join(top, "smoke-team");
@@ -190,6 +190,48 @@ try {
 }
 process.exit(failed ? 1 : 0);
 
+/** Saves the settings with `changes`, as the settings page does. */
+function saveSettings(changes) {
+  return driver.evaluate(`window.__TAURI_INTERNALS__.invoke('get_settings').then((s) =>
+    window.__TAURI_INTERNALS__.invoke('save_settings', { settings: { ...s.settings, ...${JSON.stringify(changes)} } }))`);
+}
+
+/** SSH-131 (CONN-3): two sessions of different environment types are told apart by their text,
+ *  never by color alone; the border is on by default, and each setting changes the open ones. */
+async function environments(page) {
+  // "Smoke changed" is a Test server whose key changed: refused, its tab stays.
+  await page.open("Smoke changed");
+  await page.waitFor("the refused key", `!!document.querySelector('.tab-panel:not([hidden]) .key-refused')`);
+  // "Smoke key" is a Production server; its passphrase is cancelled, so nothing is unlocked.
+  await page.open("Smoke key");
+  await page.waitForDialog("Unlock private key");
+  await page.clickButton("Cancel");
+  await page.waitForStatus("Not connected: a question was cancelled.");
+  const tabs = await driver.evaluate(`[...document.querySelectorAll('[role=tab]')].map((t) => t.textContent)`);
+  if (!tabs.some((t) => t.includes("Smoke changed") && t.includes("Test"))) throw new Error(`no "Test" in its tab: ${tabs}`);
+  if (!tabs.some((t) => t.includes("Smoke key") && t.includes("Production"))) throw new Error(`no "Production" in its tab: ${tabs}`);
+  const header = await driver.evaluate(`document.querySelector('.tab-panel:not([hidden]) .pane-header')?.textContent ?? ''`);
+  if (!header.includes("Production")) throw new Error(`the pane's header does not name its type: "${header}"`);
+  const PANE = `document.querySelector('.tab-panel:not([hidden]) .pane-body')`;
+  await page.waitFor("the border, on by default", `${PANE}?.hasAttribute('data-environment-border') && ${PANE}.dataset.environment === 'red'`);
+  await page.shot("05e-environments");
+
+  // The terminal's background, whichever of its layers draws it.
+  const BACKGROUND = `['.xterm', '.xterm-viewport', '.xterm-screen', '.xterm-rows', '.xterm-scrollable-element']
+    .map((part) => document.querySelector('.tab-panel:not([hidden]) ' + part))
+    .filter((e) => e).map((e) => getComputedStyle(e).backgroundColor).join(' ')`;
+  const plain = await driver.evaluate(BACKGROUND);
+  await saveSettings({ environmentBorder: false, environmentTint: true });
+  await page.waitFor("no border on the open session", `!${PANE}.hasAttribute('data-environment-border')`);
+  const tint = await page.waitFor("the open terminal tinted", `(${BACKGROUND}) !== ${JSON.stringify(plain)} && (${BACKGROUND})`);
+  log(`the terminal's background: ${plain}, tinted ${tint}`);
+  await page.shot("05f-environment-tint");
+  await saveSettings({ environmentBorder: true, environmentTint: false });
+  await page.waitFor("the border back, and the tint gone", `${PANE}.hasAttribute('data-environment-border') && (${BACKGROUND}) === ${JSON.stringify(plain)}`);
+  await page.closeTab("Smoke key");
+  await page.closeTab("Smoke changed");
+}
+
 async function scenario(page) {
   step = "start";
   await page.waitFor("the connections", `document.querySelectorAll('[role=treeitem]').length === 2`);
@@ -245,6 +287,9 @@ async function scenario(page) {
   await page.shot("05b-before-close");
   await page.closeTab("Smoke password", { asks: true });
   await page.waitFor("no tab left", `document.querySelectorAll('[role=tab]').length === 0`);
+
+  step = "two environment types told apart by their text, and their settings change open sessions";
+  await environments(page);
 
   step = "cancel the passphrase";
   await page.open("Smoke key");

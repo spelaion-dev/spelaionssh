@@ -8,6 +8,8 @@
 // - It fits its pane, and tells the core its size in cells.
 // - Every byte it sends (typed, pasted, or its answers to the program) goes to the core marked
 //   with its view, and so does the focus: the core decides what reaches the program.
+import type { ToneItem } from "./bindings";
+import { tinted } from "./environment";
 import { paneKey } from "./shortcuts";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
@@ -24,12 +26,14 @@ const nextTask = messageChannelTasks();
 const encoder = new TextEncoder();
 const platform = platformOf(navigator.userAgent);
 
-/** The terminal's look from the theme's tokens (`--terminal-*` in `styles.css`). */
-function themeFromTokens(): ITheme {
+/** The terminal's look from the theme's tokens (`--terminal-*` in `styles.css`), its background
+ *  tinted with an environment type's tone (`--tone-*`) when there is one (SSH-131). */
+function themeFromTokens(tint: ToneItem | null = null): ITheme {
   const style = getComputedStyle(document.documentElement);
   const token = (name: string) => style.getPropertyValue(name).trim();
+  const background = token("--terminal-bg");
   return {
-    background: token("--terminal-bg"),
+    background: tint === null ? background : tinted(background, token(`--tone-${tint}`)),
     foreground: token("--terminal-fg"),
     cursor: token("--terminal-cursor"),
     cursorAccent: token("--terminal-bg"),
@@ -66,6 +70,8 @@ export class TerminalController {
   private mouse: Pick<Settings, "rightButton" | "middleButton" | "selectToCopy">;
   private readonly resizeObserver: ResizeObserver;
   private readonly themeObserver: MutationObserver;
+  /** The environment type's tone its background takes, if any (SSH-131). */
+  private tint: ToneItem | null = null;
   private lastSize = { cols: 0, rows: 0 };
   /** Removes every listener this terminal put on the page when it is disposed: the host
    *  element outlives it (React mounts a component twice in development). */
@@ -110,7 +116,7 @@ export class TerminalController {
     this.resizeObserver = new ResizeObserver(() => this.refit());
     this.resizeObserver.observe(host);
     this.themeObserver = new MutationObserver(() => {
-      this.term.options.theme = themeFromTokens();
+      this.term.options.theme = themeFromTokens(this.tint);
     });
     this.themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     void this.attach();
@@ -285,6 +291,13 @@ export class TerminalController {
   clear(): void {
     this.term.clear();
     this.term.focus();
+  }
+
+  /** Tints the background with an environment type's tone, or takes the tint away (`null`). */
+  setTint(tint: ToneItem | null): void {
+    if (tint === this.tint) return;
+    this.tint = tint;
+    this.term.options.theme = themeFromTokens(tint);
   }
 
   applySettings(settings: Settings): void {

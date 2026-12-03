@@ -65,6 +65,8 @@
         "bell": "visual",
         "cursor_blink": true,
         "cursor_shape": "block",
+        "environment_border": true,
+        "environment_tint": false,
         "font_size": 13,
         "renderer": "webgl",
         "scrollback": 2000,
@@ -341,6 +343,16 @@
         "cursor_shape": {
           "$ref": "#/$defs/CursorShape",
           "default": "block"
+        },
+        "environment_border": {
+          "description": "A session of a server with an environment type has a border of its type's tone around\nits pane (SSH-131, CONN-3). Its name is always written in the tab and the pane's header.",
+          "type": "boolean",
+          "default": true
+        },
+        "environment_tint": {
+          "description": "The terminal's background takes a tint of its type's tone, the text keeping its\ncontrast.",
+          "type": "boolean",
+          "default": false
         },
         "font_family": {
           "description": "A fixed-width font's family name; absent, the app's own list of monospace fonts.",

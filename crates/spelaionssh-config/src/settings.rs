@@ -180,6 +180,12 @@ pub struct TerminalSettings {
     /// What draws the terminals. WebGL being available does not mean it is fast: drawn in
     /// software (as in WSL) the DOM renderer was three times faster (ADR-005's evidence).
     pub renderer: Renderer,
+    /// A session of a server with an environment type has a border of its type's tone around
+    /// its pane (SSH-131, CONN-3). Its name is always written in the tab and the pane's header.
+    pub environment_border: bool,
+    /// The terminal's background takes a tint of its type's tone, the text keeping its
+    /// contrast.
+    pub environment_tint: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -203,6 +209,8 @@ impl Default for TerminalSettings {
             bell: Bell::Visual,
             term_type: "xterm-256color".into(),
             renderer: Renderer::Webgl,
+            environment_border: true,
+            environment_tint: false,
         }
     }
 }
