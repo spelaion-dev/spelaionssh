@@ -175,6 +175,7 @@ impl Connection {
                     hop: self.inner.hop,
                     host: self.inner.host.clone(),
                     slot: Some(SessionSlot::take(&self.inner.sessions)),
+                    pty: None,
                     _connection: self.inner.clone(),
                 }
             }),
@@ -368,6 +369,8 @@ pub struct SessionChannel {
     host: String,
     /// Counts the channel in [`Connection::sessions_open`] while it is open.
     slot: Option<SessionSlot>,
+    /// The terminal's size, once one was asked for: what the nudge after the start repeats.
+    pty: Option<(u32, u32)>,
     /// Declared last: the channel's close is sent before the connection can go.
     _connection: Arc<Shared>,
 }
@@ -392,7 +395,9 @@ impl SessionChannel {
     ) -> Result<(), TransportError> {
         let channel = self.channel()?;
         let sent = channel.request_pty(true, term, cols, rows, 0, 0, &[]).await;
-        self.reply("a terminal", sent).await
+        self.reply("a terminal", sent).await?;
+        self.pty = Some((cols, rows));
+        Ok(())
     }
 
     /// Asks the server to set the environment variable `name` for what starts on this channel:
@@ -443,13 +448,42 @@ impl SessionChannel {
     /// Starts the user's shell.
     pub async fn shell(&mut self) -> Result<(), TransportError> {
         let sent = self.channel()?.request_shell(true).await;
-        self.reply("a shell", sent).await
+        self.reply("a shell", sent).await?;
+        self.nudge().await;
+        Ok(())
     }
 
     /// Runs `command` (through the user's shell on the server).
     pub async fn exec(&mut self, command: &str) -> Result<(), TransportError> {
         let sent = self.channel()?.exec(true, command).await;
-        self.reply("the command", sent).await
+        self.reply("the command", sent).await?;
+        self.nudge().await;
+        Ok(())
+    }
+
+    /// Through a jump server, sends the last hop a message that asks for no reply, right after
+    /// the shell or the command started (SSH-110). A jump server's sshd leaves Nagle's algorithm
+    /// on for a connection that carries no terminal of its own, and the hop before it delays
+    /// its ACK (about 40 ms on Linux) when it has nothing to send back: the program's first
+    /// output waited behind the start's reply for that ACK. These few bytes cross every hop
+    /// after the reply, and each carries the ACK, so the output leaves at once (first byte
+    /// through two hops: about 48 ms before, a few ms after).
+    ///
+    /// The message is the terminal's size again (`window-change`, no reply): the same size
+    /// changes nothing (the system signals the program only when the size changes), and with no
+    /// terminal an OpenSSH server ignores it. Not a keepalive: one that asks for a reply has
+    /// the server answer before the output, which then waits for that answer's ACK; and
+    /// `russh` 0.65.4 queues one that asks for none as if it awaited a reply, so the next real
+    /// reply (a remote forward's) is taken for its and the connection ends. A failure here is
+    /// the connection's, which the channel reports.
+    async fn nudge(&self) {
+        if self.hop == 0 {
+            return;
+        }
+        let (cols, rows) = self.pty.unwrap_or((0, 0));
+        if let Ok(channel) = self.channel() {
+            let _ = channel.window_change(cols, rows, 0, 0).await;
+        }
     }
 
     /// Starts the subsystem `name` (`sftp`).

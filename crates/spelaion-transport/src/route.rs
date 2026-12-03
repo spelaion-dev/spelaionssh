@@ -471,6 +471,22 @@ impl client::Handler for HopHandler {
         }
     }
 
+    /// An OpenSSH server announces its host keys right after authentication, and with Nagle's
+    /// algorithm on (a connection with no terminal yet) whatever it sends next, such as the
+    /// first channel's confirmation, waits for our ACK of that announcement, which the system
+    /// delays (about 40 ms on Linux) when it has nothing to send (SSH-110). A keepalive carries
+    /// the ACK at once. It asks for a reply: `russh` 0.65.4 queues every keepalive as awaiting
+    /// one, and a server's reply to a later request (a remote forward's) would otherwise be
+    /// taken for this one's. The keys themselves are not used.
+    async fn openssh_ext_host_keys_announced(
+        &mut self,
+        _keys: Vec<russh::keys::PublicKey>,
+        session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        let _ = session.send_keepalive(true);
+        Ok(())
+    }
+
     async fn disconnected(
         &mut self,
         reason: DisconnectReason<Self::Error>,

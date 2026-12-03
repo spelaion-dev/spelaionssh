@@ -108,9 +108,16 @@ what was changed.
   channels are not counted. Report it as its own error (`SessionRefused`). What to do then
   is ADR-021: the core asks the person before a second connection of the same route. The
   transport never opens one on its own, and `NonInteractive` answers no.
-- **A session channel's first output takes about 45 ms** through a hop, and so does the first
-  channel right after authenticating; the cause is not known (SSH-110). Do not build on it
-  being fast, and do not paper over it.
+- **A session channel's first output took about 45 ms** through a hop, and so did the first
+  channel right after authenticating: Nagle's algorithm on a server's socket waiting for a
+  delayed ACK, which nothing of ours carried (SSH-110, ADR-003's evidence). What carries it:
+  `SessionChannel::nudge`, the terminal's size again (`window-change`, no reply) after a
+  shell's or command's reply through a jump server, and a keepalive in
+  `HopHandler::openssh_ext_host_keys_announced`. Keep both. **Never send a keepalive with
+  `want_reply = false`**: `russh` 0.65.4 queues it as awaiting a reply, and the next real
+  global reply (a remote forward's) is then taken for it and ends the connection. Through jump
+  servers the first channel still takes about 45 ms. `tests/first_output.rs` measures it with
+  `SPELAION_TEST_TIMING=1`.
 - A key with a passphrase loaded without one fails as `KeyIsEncrypted`, with a wrong one as
   `SshKey(Crypto)`: that is how to know to ask, and to ask again.
 - **Do not rely on `russh`'s `known_hosts` helpers** (read in 0.65.4 for ADR-011's
