@@ -147,11 +147,7 @@ pub(crate) fn load_types(dir: &Path, team: bool) -> TypesLayer {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return TypesLayer::Absent,
         Err(error) => {
-            return TypesLayer::Broken(FileProblem::new(
-                &file,
-                ProblemKind::Unreadable,
-                format!("it could not be read: {error}"),
-            ));
+            return TypesLayer::Broken(FileProblem::unreadable(&file, &error));
         }
     };
     match parse_types(&file, &text, team) {
@@ -180,14 +176,22 @@ pub(crate) fn parse_types(
                  {SCHEMA_VERSION}, and leaves the file as it is",
                 types.schema_version
             ),
-        ));
+        )
+        .because(crate::problem::ProblemReason::NewerVersion {
+            found: i64::from(types.schema_version),
+            reads: SCHEMA_VERSION,
+        }));
     }
     if types.schema_version == 0 {
         return Err(FileProblem::new(
             file,
             ProblemKind::Invalid,
             format!("`schema_version` is {SCHEMA_VERSION}"),
-        ));
+        )
+        .because(crate::problem::ProblemReason::WrongSchemaVersion {
+            expected: SCHEMA_VERSION,
+            found: Some(0),
+        }));
     }
     for (id, config) in &types.types {
         let invalid = |message: String| FileProblem::new(file, ProblemKind::Invalid, message);

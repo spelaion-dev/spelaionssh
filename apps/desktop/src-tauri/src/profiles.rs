@@ -37,7 +37,7 @@ pub struct ProfileItem {
     /// Its hops' hosts, in order.
     pub hops: Vec<String>,
     /// Its file does not load: why, with its file and line.
-    pub problem: Option<String>,
+    pub problem: Option<crate::problems::FileProblemItem>,
     /// The ids of the servers that go through it.
     pub used_by: Vec<String>,
 }
@@ -191,7 +191,7 @@ pub async fn list_profiles() -> CmdResult<Vec<ProfileItem>> {
                     name: summary.name,
                     proxy: None,
                     hops: Vec::new(),
-                    problem: Some(problem.to_string()),
+                    problem: Some((&problem).into()),
                     used_by,
                 },
             }

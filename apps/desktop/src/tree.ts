@@ -2,7 +2,7 @@
 // servers' ids name, the filter and its terms, the rows on screen and where the keys move.
 // Filtering a tree of 2,000 servers must answer within one frame (PERF-7): each server's text is
 // lowercased once, when the tree is built, and a filter only compares strings.
-import type { ConnectionTree_Serialize, FolderItem, TeamFolderItem } from "./bindings";
+import type { ConnectionTree_Serialize, FileProblemItem, FolderItem, TeamFolderItem } from "./bindings";
 import { type Connection, type ConnectionKey, displayName, keyText, sameKey } from "./connections.ts";
 
 export type Folder = {
@@ -13,7 +13,7 @@ export type Folder = {
   readonly name: string;
   readonly description: string | null;
   /** Its `_folder.toml` does not load. */
-  readonly problem: string | null;
+  readonly problem: FileProblemItem | null;
   readonly folders: readonly Folder[];
   readonly servers: readonly Connection[];
 };
@@ -29,7 +29,7 @@ export type Tree = {
    *  connections. */
   readonly teams: readonly Team[];
   /** The list of open team folders does not load: why. */
-  readonly teamsProblem: string | null;
+  readonly teamsProblem: FileProblemItem | null;
 };
 
 /** An open team folder: its `servers/` as a group of the tree, and where its trust stands. */

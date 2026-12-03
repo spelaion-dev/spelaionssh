@@ -1,5 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { problemText } from "../problems";
 import type { ProfileItem_Serialize, ProxyKindItem } from "../bindings";
 import { commands } from "../bindings";
 import { movedStep } from "../connections";
@@ -89,7 +90,7 @@ export function ProfilesDialog({ onClose }: { onClose: () => void }) {
                     <span className="profile-name">{profile.name}</span>
                     <span className="profile-route">
                       {profile.problem !== null
-                        ? t("profiles.broken", { detail: profile.problem })
+                        ? t("profiles.broken", { detail: problemText(t, profile.problem) })
                         : [...(profile.proxy ? [t("profiles.proxyPart", { address: profile.proxy })] : []), ...profile.hops].join(" → ")}
                     </span>
                     {profile.usedBy.length > 0 && (

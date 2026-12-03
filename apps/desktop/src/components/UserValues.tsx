@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { problemText } from "../problems";
 import { type CommandError, commands, type StoredItem, type UserValuesItem_Serialize } from "../bindings";
 import { errorText } from "../errorText";
 import { Icon } from "./Icons";
@@ -58,7 +59,7 @@ export function UserValues() {
       {variablesProblem !== null && (
         <p className="settings-banner" role="alert">
           <Icon name="error" />
-          <span>{t("values.variablesProblem", { detail: variablesProblem })}</span>
+          <span>{t("values.variablesProblem", { detail: problemText(t, variablesProblem) })}</span>
         </p>
       )}
       {variables.length === 0 && variablesProblem === null && <p className="field-help">{t("values.noVariables")}</p>}
