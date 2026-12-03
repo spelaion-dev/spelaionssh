@@ -220,6 +220,12 @@ jobs:
     name: App · ${{ matrix.name }} · frontend build
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    # Not on macOS: the page is built by Node alone, the same on every system, and Linux and
+    # Windows already build it. GitHub's macOS runners are short (2026-12-03: "not acquired by
+    # Runner of type hosted even after multiple attempts"), and every macOS job that waits is
+    # one more way for "CI passed" to fail with nothing wrong in the code. macOS still compiles
+    # the whole workspace, the app's Rust included, in "Rust · macOS", and the release builds
+    # its installer there.
     strategy:
       fail-fast: false
       matrix:
@@ -228,8 +234,6 @@ jobs:
             os: ubuntu-latest
           - name: Windows
             os: windows-latest
-          - name: macOS
-            os: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
