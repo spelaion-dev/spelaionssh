@@ -51,6 +51,8 @@ pub struct Config {
     session_log: SessionLogSettings,
     /// The person's `connection.x11_display`, for servers with X11 forwarding (SSH-72).
     x11_display: Option<String>,
+    /// The settings' `terminal.type`, for a server whose files name none (SSH-149).
+    terminal_type: Option<String>,
     /// Each open team folder's `connection-types.toml`.
     team_types: Vec<(FolderRoot, TypesLayer)>,
     /// `ssh/trusted-folders.toml`.
@@ -278,6 +280,7 @@ impl Config {
             network_defaults: NetworkOptions::default(),
             session_log: SessionLogSettings::default(),
             x11_display: None,
+            terminal_type: None,
             team_types: Vec::new(),
             trust: load_trust(personal),
             unreachable: Vec::new(),
@@ -592,6 +595,20 @@ impl Config {
         self
     }
 
+    /// The terminal type a session announces (`TERM`) when its server's files name none: the
+    /// person's `terminal.type` in `ssh/settings.toml` (SSH-149). Blank keeps the built-in one.
+    #[must_use]
+    pub fn with_terminal_type(mut self, term_type: &str) -> Config {
+        let term_type = term_type.trim();
+        self.terminal_type = (!term_type.is_empty()).then(|| term_type.to_owned());
+        self
+    }
+
+    /// The terminal type for a server whose files name none.
+    pub(crate) fn default_terminal_type(&self) -> Option<&str> {
+        self.terminal_type.as_deref()
+    }
+
     /// A connection's log: on when its files say `log = true` (`said`), or say nothing and the
     /// settings log every session. Where it goes is the person's alone.
     pub(crate) fn session_log_for(&self, said: Option<bool>) -> Option<SessionLog> {
@@ -726,6 +743,15 @@ impl Config {
             None => self.every_trusted_known_hosts(),
         };
         resolved.agent_access = self.agents.access(key);
+        // The settings' terminal type, for a server whose files name none.
+        let names_type = inherited
+            .server()
+            .terminal
+            .as_ref()
+            .is_some_and(|terminal| terminal.term_type.is_some());
+        if let (false, Some(term_type)) = (names_type, self.default_terminal_type()) {
+            resolved.terminal.term_type = term_type.to_owned();
+        }
         resolved.log = self.session_log_for(
             inherited
                 .server()

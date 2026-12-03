@@ -368,6 +368,34 @@ async function panesFill(page) {
   log(`a terminal fills its tab (${Math.round(terminal.h)} of ${Math.round(panel.h)} px high), and each pane its half`);
 }
 
+/** SSH-149 (SSH-48): settings saved in one window apply at once in another, and in the session
+ *  already open, without reopening it or restarting. */
+async function settingsLive(page) {
+  await driver.evaluate(`(window.__TAURI_INTERNALS__.invoke('open_window', { tabs: [] }), true)`);
+  await page.waitFor("a second window", `window.__TAURI_INTERNALS__.invoke('other_windows').then((w) => w.length === 1)`);
+  const TERMINAL = `document.querySelector('.tab-panel:not([hidden]) .terminal-host')`;
+  const FONT = `getComputedStyle(document.querySelector('.tab-panel:not([hidden]) .xterm-rows')).fontSize`;
+  const before = await driver.evaluate(`({ theme: document.documentElement.dataset.theme, font: ${FONT} })`);
+  const other = before.theme === "dark" ? "light" : "dark";
+  await saveSettings({ theme: other, fontSize: 17, scrollbar: false });
+  await page.waitFor("the open terminal's new font size", `${FONT} === '17px'`);
+  await page.waitFor("its scrollbar hidden", `${TERMINAL}.dataset.scrollbar === 'hidden'`);
+  await page.waitFor("this window's new theme", `document.documentElement.dataset.theme === '${other}'`);
+  // The other window hears the change on its own, a moment later: wait for it there.
+  let there = null;
+  for (let tries = 0; tries < 50 && there !== other; tries += 1) {
+    there = await driver.evaluateIn("window-2", "document.documentElement.dataset.theme");
+    if (there !== other) await new Promise((done) => setTimeout(done, 200));
+  }
+  if (there !== other) throw new Error(`the other window kept its theme: ${there}, not ${other}`);
+  await page.shot("05i-settings-live");
+  log(`the theme ${before.theme} → ${other} and the font ${before.font} → 17px applied in both windows and the open session`);
+  await saveSettings({ theme: "system", fontSize: 13, scrollbar: true });
+  await page.waitFor("the settings back", `${FONT} === '13px' && !${TERMINAL}.dataset.scrollbar`);
+  await driver.evaluateIn("window-2", `(window.__TAURI_INTERNALS__.invoke('close_window'), true)`);
+  await page.waitFor("the second window closed", `window.__TAURI_INTERNALS__.invoke('other_windows').then((w) => w.length === 0)`);
+}
+
 async function scenario(page) {
   step = "start";
   await page.waitFor("the connections", `document.querySelectorAll('[role=treeitem]').length === 2`);
@@ -423,6 +451,9 @@ async function scenario(page) {
 
   step = "move a running top to a new window and back, with no reconnect";
   await moveTopAndBack(page);
+
+  step = "a settings change shows in every window and in the session already open";
+  await settingsLive(page);
 
   step = "close the session";
   // A live session asks before it closes (SSH-23, the default setting).

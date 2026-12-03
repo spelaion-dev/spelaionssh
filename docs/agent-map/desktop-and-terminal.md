@@ -131,6 +131,15 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
   the tint's contrast from `styles.css`'s tokens; the smoke test checks the names, the border
   and the tint on open sessions. `.pane-body` is a flex column so the header and the terminal
   share the pane.
+- Settings applied live (SSH-149): `SettingsChanged` reaches every window, and each open
+  `TerminalController::applySettings` takes the font, size, scrollback, cursor, renderer, mouse,
+  the scrollbar (`data-scrollbar` on its host hides xterm.js's own), the bell (a flash of
+  `--shadow-bell`, a short tone made with Web Audio, or nothing) and scrolling on output
+  (`end` scrolls to the bottom after each write). The tabs' options, the window title and the
+  close question are read from `settingsRef` when used. A new session reads the settings'
+  terminal type and keepalive through `load_config` (`Config::with_terminal_type`), which
+  `open_session` reloads. The smoke test changes the theme, font size and scrollbar with a
+  second window open and checks both windows and the open terminal.
 - Several windows (SSH-41, WORK-3, ADR-004): `src-tauri/src/windows.rs` and `src/windows.ts`.
   Every window is the same page, built from the main window's description (`build_window`,
   label `window-N`). Moving a tab is the target window attaching views to its sessions (the
