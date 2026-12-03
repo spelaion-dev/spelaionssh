@@ -81,6 +81,11 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
   (`csp` for the built app, `devCsp` sent by Vite's server in development, see
   `vite.config.ts`). Its tests do not run on Windows (`test = false`): a Tauri test executable
   lacks the app manifest there.
+- A failed session's line (SSH-178): `sessionState.ts`'s `failureText` words each
+  `FailureKindItem` from its values, in English and Spanish; `sayText` says a `StateText`
+  whose list values (the ways of logging in tried) are translated item by item. Only what a
+  server or the system said (`detail`) stays in its own words. `terminal.test.mjs` words every
+  kind in both languages.
 - `src-tauri/src/error.rs`: `CommandError`, what every command answers when it fails, a
   generated tagged union (`kind`) the page switches on; its texts are the page's translations.
 - `src-tauri/src/panics.rs` and `macros/` (`spelaionssh-desktop-macros`): `#[command]`, the

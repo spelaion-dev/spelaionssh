@@ -11,7 +11,7 @@ use russh::keys::{PrivateKey, PrivateKeyWithHashAlg, PublicKey};
 
 use crate::log::Log;
 use crate::route::HopHandler;
-use crate::{AuthMethod, HopSpec, Interaction, SecretRequest, TransportError};
+use crate::{AuthAttempt, AuthMethod, HopSpec, Interaction, SecretRequest, TransportError};
 use crate::{AuthOutcome, LogEvent};
 use russh::keys::HashAlg;
 
@@ -32,11 +32,11 @@ pub(crate) async fn authenticate(
             AuthMethod::Agent => with_agent(session, hop, spec, &mut tried, &said).await?,
             AuthMethod::Key => with_key(session, hop, spec, ui, &mut tried, &said).await?,
             AuthMethod::Password => {
-                tried.push("password".to_string());
+                tried.push(AuthAttempt::Password);
                 with_password(session, hop, spec, ui, &said).await?
             }
             AuthMethod::KeyboardInteractive => {
-                tried.push("keyboard-interactive".to_string());
+                tried.push(AuthAttempt::KeyboardInteractive);
                 with_challenge(session, hop, spec, ui, &said).await?
             }
         };
@@ -218,7 +218,7 @@ async fn with_agent(
     session: &mut Handle<HopHandler>,
     hop: usize,
     spec: &HopSpec,
-    tried: &mut Vec<String>,
+    tried: &mut Vec<AuthAttempt>,
     said: &Said<'_>,
 ) -> Result<bool, TransportError> {
     let only = match spec.identity_file.as_deref() {
@@ -232,7 +232,7 @@ async fn with_agent(
                     path.display()
                 );
                 said.outcome(|| "agent".into(), AuthOutcome::Skipped { why: why.clone() });
-                tried.push(format!("agent ({why})"));
+                tried.push(AuthAttempt::Agent { detail: why });
                 return Ok(false);
             }
         },
@@ -277,7 +277,9 @@ async fn with_agent(
             other => described.push(describe("Pageant", other)),
         }
     }
-    tried.push(format!("agent ({})", described.join("; ")));
+    tried.push(AuthAttempt::Agent {
+        detail: described.join("; "),
+    });
     Ok(false)
 }
 
@@ -487,17 +489,23 @@ async fn with_key(
     hop: usize,
     spec: &HopSpec,
     ui: &Arc<dyn Interaction>,
-    tried: &mut Vec<String>,
+    tried: &mut Vec<AuthAttempt>,
     said: &Said<'_>,
 ) -> Result<bool, TransportError> {
     let candidates = key_candidates(spec);
     if candidates.is_empty() {
         let why = format!("none of {} in ~/.ssh", DEFAULT_KEYS.join(", "));
         said.outcome(|| "key".into(), AuthOutcome::Skipped { why: why.clone() });
-        tried.push(format!("key ({why})"));
+        tried.push(AuthAttempt::Key {
+            path: None,
+            detail: Some(why),
+        });
     }
     for path in candidates {
-        tried.push(format!("key {}", path.display()));
+        tried.push(AuthAttempt::Key {
+            path: Some(path.clone()),
+            detail: None,
+        });
         let key = Arc::new(load_key(&path, hop, spec, ui).await?);
         // The key by its path and its public fingerprint: never more.
         let named = format!(

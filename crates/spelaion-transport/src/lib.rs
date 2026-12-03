@@ -372,6 +372,47 @@ impl Interaction for NonInteractive {
         None
     }
 }
+/// One way of logging in that a hop tried and the server did not take, in the order tried
+/// (SSH-178): what the interface words in the person's language. Its text is the message's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuthAttempt {
+    Password,
+    KeyboardInteractive,
+    /// The agents, with what each did or why none was asked (the transport's own words).
+    Agent {
+        detail: String,
+    },
+    /// A key file, or, with no path, why no key file was tried.
+    Key {
+        path: Option<PathBuf>,
+        detail: Option<String>,
+    },
+}
+
+impl std::fmt::Display for AuthAttempt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AuthAttempt::Password => f.write_str("password"),
+            AuthAttempt::KeyboardInteractive => f.write_str("keyboard-interactive"),
+            AuthAttempt::Agent { detail } => write!(f, "agent ({detail})"),
+            AuthAttempt::Key {
+                path: Some(path), ..
+            } => write!(f, "key {}", path.display()),
+            AuthAttempt::Key { path: None, detail } => {
+                write!(f, "key ({})", detail.as_deref().unwrap_or("none"))
+            }
+        }
+    }
+}
+
+/// The attempts as the message lists them.
+fn attempts(tried: &[AuthAttempt]) -> String {
+    tried
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 
 /// What went wrong with a proxy, for the connection test's hints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -449,12 +490,12 @@ pub enum TransportError {
     #[error("hop {} ({host}): unknown server and its fingerprint was not confirmed", hop + 1)]
     HostKeyRejected { hop: usize, host: String },
 
-    #[error("hop {} ({user}@{host}): authentication rejected (tried: {})", hop + 1, tried.join(", "))]
+    #[error("hop {} ({user}@{host}): authentication rejected (tried: {})", hop + 1, attempts(tried))]
     Auth {
         hop: usize,
         host: String,
         user: String,
-        tried: Vec<String>,
+        tried: Vec<AuthAttempt>,
     },
 
     #[error("cancelled")]

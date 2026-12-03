@@ -842,7 +842,9 @@ impl Core {
                 crate::routes::Unavailable::Failed(error) => {
                     FilesError::Unavailable(error.to_string())
                 }
-                crate::routes::Unavailable::Refused(message) => FilesError::NoFreeSession(message),
+                crate::routes::Unavailable::Refused(refused) => {
+                    FilesError::NoFreeSession(refused.message)
+                }
             })?;
         let mut channel = opened.channel;
         let unavailable =
@@ -927,9 +929,10 @@ impl Core {
             .await
             .map_err(|unavailable| match unavailable {
                 crate::routes::Unavailable::Failed(error) => agent_says(&error),
-                crate::routes::Unavailable::Refused(message) => format!(
-                    "{message}; the server takes no more sessions now, held by other calls or \
-                     sessions: call again when one ends"
+                crate::routes::Unavailable::Refused(refused) => format!(
+                    "{}; the server takes no more sessions now, held by other calls or \
+                     sessions: call again when one ends",
+                    refused.message
                 ),
             })?;
         Ok((opened.channel, opened.lease))
@@ -1098,8 +1101,13 @@ impl Core {
                     message: error.to_string(),
                 },
             ),
-            Err(crate::routes::Unavailable::Refused(message)) => {
-                forwards.set(id, crate::forwards::ForwardState::Failed { message });
+            Err(crate::routes::Unavailable::Refused(refused)) => {
+                forwards.set(
+                    id,
+                    crate::forwards::ForwardState::Failed {
+                        message: refused.message,
+                    },
+                );
             }
         }
         Ok(id)

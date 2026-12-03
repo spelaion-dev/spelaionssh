@@ -294,7 +294,7 @@ impl Core {
             .await
             .map_err(|unavailable| match unavailable {
                 Unavailable::Failed(error) => ContainerError::Unavailable(error.to_string()),
-                Unavailable::Refused(message) => ContainerError::NoFreeSession(message),
+                Unavailable::Refused(refused) => ContainerError::NoFreeSession(refused.message),
             })?;
         Ok((opened.channel, opened.lease))
     }

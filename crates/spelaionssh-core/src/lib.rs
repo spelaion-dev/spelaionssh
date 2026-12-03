@@ -55,8 +55,9 @@ pub use check::{CheckOutcome, CheckPart, CheckStep, ConnectionCheck};
 pub use event::{CoreEvent, SessionNotice};
 pub use prompt::{Answer, AnswerError, Asker, AskerGone, Prompt, PromptId, Prompts, Question};
 pub use session::{
-    ConnectStage, DisconnectReason, Failure, FailureKind, GroupId, SessionId, SessionKind,
-    SessionState, SessionSummary, StoredKey, TerminalSize, ViewId,
+    ConnectStage, DisconnectReason, FailedHop, FailedPlace, Failure, FailureKind, GroupId,
+    LoginTried, ProxyProblem, SessionId, SessionKind, SessionState, SessionSummary, StoredKey,
+    TerminalSize, ViewId,
 };
 pub use unlocked::UnlockedKeys;
 pub use view::{

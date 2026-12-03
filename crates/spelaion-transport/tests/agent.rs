@@ -149,8 +149,9 @@ fn agent_said(error: &TransportError) -> String {
     match error {
         TransportError::Auth { tried, .. } => {
             assert_eq!(tried.len(), 1, "{tried:?}");
-            assert!(tried[0].starts_with("agent ("), "{tried:?}");
-            tried[0].clone()
+            let said = tried[0].to_string();
+            assert!(said.starts_with("agent ("), "{tried:?}");
+            said
         }
         other => panic!("expected an authentication error, got {other:?}"),
     }

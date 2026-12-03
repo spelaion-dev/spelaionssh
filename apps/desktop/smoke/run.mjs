@@ -392,7 +392,9 @@ async function scenario(page) {
   if (!prompt.includes("Smoke password")) throw new Error(`the dialog does not name the connection: ${prompt}`);
   await page.shot("03-unknown-host");
   await page.clickButton("Cancel");
-  await page.waitForStatus("unknown server and its fingerprint was not confirmed");
+  // Worded from the failure's kind and values (SSH-178): the hop counted from 1.
+  await page.waitForStatus("the key of hop 1 (");
+  await page.waitForStatus("was not accepted.");
   await page.closeTab("Smoke password");
 
   step = "accept the host key, then cancel the password";

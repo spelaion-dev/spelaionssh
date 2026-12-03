@@ -68,27 +68,90 @@ pub enum DisconnectReason {
 pub enum FailureKind {
     /// A server's key is not the one stored. Never offered for acceptance: the person removes
     /// the old key from `stored` deliberately (AUTH-4).
-    HostKeyChanged {
-        stored: StoredKey,
-    },
+    HostKeyChanged { stored: StoredKey },
     /// A server's key, or the authority that signed its certificate, is marked `@revoked` in a
     /// `known_hosts`. Refused like a changed key: never offered for acceptance.
-    HostKeyRevoked {
-        stored: StoredKey,
-    },
+    HostKeyRevoked { stored: StoredKey },
     /// An unknown server's key was not confirmed.
-    HostKeyRejected,
-    Authentication,
-    Unreachable,
-    Timeout,
-    Proxy,
+    HostKeyRejected { hop: FailedHop },
+    /// The hop did not take any way of logging in that was tried.
+    Authentication {
+        hop: FailedHop,
+        user: String,
+        tried: Vec<LoginTried>,
+    },
+    /// A hop, or a Telnet device, could not be reached; `detail` is what the system said.
+    Unreachable { place: FailedPlace, detail: String },
+    /// A hop did not answer in time.
+    Timeout { hop: FailedHop, seconds: u32 },
+    /// The proxy failed, in one of its ways; `detail` is what it or the system said.
+    Proxy {
+        proxy: String,
+        problem: ProxyProblem,
+        detail: String,
+    },
     /// The server would not open one more session on any of the route's connections (most
     /// often its `MaxSessions`), and no second connection was opened: the person said no, or
-    /// there was nobody to ask (ADR-021).
-    SessionRefused,
+    /// there was nobody to ask (ADR-021). With how many sessions it had open when it refused.
+    SessionRefused { hop: FailedHop, open: u32 },
     /// The person cancelled a prompt, or closed the session while it connected.
     Cancelled,
-    Other,
+    /// Anything else: what failed, in the transport's or the system's words.
+    Other { detail: String },
+}
+
+/// The part of a route that failed: its hop, counted from 1, and its host.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct FailedHop {
+    pub number: u32,
+    pub host: String,
+}
+
+impl FailedHop {
+    /// The hop at `index` (0-based, as the transport counts) of `host`.
+    pub fn at(index: usize, host: &str) -> Self {
+        Self {
+            number: u32::try_from(index).unwrap_or(u32::MAX - 1) + 1,
+            host: host.to_owned(),
+        }
+    }
+}
+
+/// Where a connection could not be made: a hop, or a Telnet device behind the route.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FailedPlace {
+    Hop { hop: FailedHop },
+    Device { host: String, port: u16 },
+}
+
+/// A way of logging in that was tried and not taken, as the interface names it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LoginTried {
+    Password,
+    KeyboardInteractive,
+    Agent,
+    /// A key file, or no key file at all when `path` is `None`.
+    Key {
+        path: Option<String>,
+    },
+}
+
+/// How a proxy failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyProblem {
+    /// The proxy itself could not be reached.
+    Unreachable,
+    /// It refused the user name or the password, or wants some we do not have.
+    Rejected,
+    /// It could not reach the host behind it.
+    Target,
+    /// It did not answer in time.
+    Timeout,
+    /// It answered something that is not a SOCKS or HTTP proxy's answer.
+    Protocol,
 }
 
 /// Where a `known_hosts` holds the key a server's key was refused for: its file and line
@@ -215,7 +278,11 @@ mod tests {
         SessionState::Failed {
             failure: Failure {
                 stage: ConnectStage::Hop { index: 1, total: 2 },
-                kind: FailureKind::Authentication,
+                kind: FailureKind::Authentication {
+                    hop: FailedHop::at(1, "web-1"),
+                    user: "ops".into(),
+                    tried: vec![LoginTried::Password],
+                },
                 message: "hop 2 (ops@web-1): authentication rejected".into(),
             },
         }

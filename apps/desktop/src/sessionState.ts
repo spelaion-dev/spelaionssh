@@ -1,9 +1,103 @@
 // A session's state as text (TERM-5, docs/ui-guidelines.md: state is written as text, never
 // shown by color alone). The state is the core's, read as its generated type.
-import type { SessionNoticeItem, SessionStateItem, StoredKeyItem } from "./bindings";
+import type { TFunction } from "i18next";
+import type { FailureKindItem, LoginTriedItem, SessionNoticeItem, SessionStateItem, StoredKeyItem } from "./bindings";
 
-/** A translation key and its values, in the `shell` namespace. */
-export type StateText = { readonly key: string; readonly values: Readonly<Record<string, string>> };
+/** A translation key and its values, in the `shell` namespace; a value that is a list of texts
+ *  (`lists`) is translated item by item and joined (`sayText`). */
+export type StateText = {
+  readonly key: string;
+  readonly values: Readonly<Record<string, string>>;
+  readonly lists?: Readonly<Record<string, readonly StateText[]>>;
+};
+
+/** A text in the interface's language: its lists' items said first, then joined. */
+export function sayText(t: TFunction<"shell">, text: StateText): string {
+  const values: Record<string, string> = { ...text.values };
+  for (const [name, items] of Object.entries(text.lists ?? {})) {
+    values[name] = items.map((item) => sayText(t, item)).join(t("shell:session.failure.listSeparator"));
+  }
+  return t(text.key, values);
+}
+
+/** A way of logging in that was tried, as the person reads it. */
+function triedText(tried: LoginTriedItem): StateText {
+  switch (tried.kind) {
+    case "password":
+      return { key: "session.failure.tried.password", values: {} };
+    case "keyboardInteractive":
+      return { key: "session.failure.tried.keyboardInteractive", values: {} };
+    case "agent":
+      return { key: "session.failure.tried.agent", values: {} };
+    case "key":
+      return tried.path === null || tried.path === undefined
+        ? { key: "session.failure.tried.noKey", values: {} }
+        : { key: "session.failure.tried.key", values: { path: tried.path } };
+    default: {
+      const unknown: never = tried;
+      return unknown;
+    }
+  }
+}
+
+/** Why a session did not connect, worded from its kind and values (SSH-178): only what a server
+ *  or the system said stays in its own words, inside a sentence of ours. */
+export function failureText(kind: FailureKindItem): StateText {
+  switch (kind.kind) {
+    case "hostKeyChanged":
+      return { key: "session.hostKeyChanged.status", values: {} };
+    case "hostKeyRevoked":
+      return { key: "session.hostKeyRevoked.status", values: {} };
+    // The person said no in a dialog, or closed the session while it connected.
+    case "cancelled":
+      return { key: "session.cancelled", values: {} };
+    case "hostKeyRejected":
+      return { key: "session.failure.hostKeyRejected", values: { hop: String(kind.hop.number), host: kind.hop.host } };
+    case "authentication": {
+      const values = { hop: String(kind.hop.number), host: kind.hop.host, user: kind.user };
+      return kind.tried.length === 0
+        ? { key: "session.failure.authenticationNothing", values }
+        : { key: "session.failure.authentication", values, lists: { tried: kind.tried.map(triedText) } };
+    }
+    case "unreachable": {
+      const place = kind.place;
+      switch (place.kind) {
+        case "hop":
+          return {
+            key: "session.failure.unreachableHop",
+            values: { hop: String(place.hop.number), host: place.hop.host, detail: kind.detail },
+          };
+        case "device":
+          return {
+            key: "session.failure.unreachableDevice",
+            values: { host: place.host, port: String(place.port), detail: kind.detail },
+          };
+        default: {
+          const unknown: never = place;
+          return unknown;
+        }
+      }
+    }
+    case "timeout":
+      return {
+        key: "session.failure.timeout",
+        values: { hop: String(kind.hop.number), host: kind.hop.host, seconds: String(kind.seconds) },
+      };
+    case "proxy":
+      return { key: `session.failure.proxy.${kind.problem}`, values: { proxy: kind.proxy, detail: kind.detail } };
+    case "sessionRefused":
+      return {
+        key: "session.failure.sessionRefused",
+        values: { hop: String(kind.hop.number), host: kind.hop.host, open: String(kind.open) },
+      };
+    case "other":
+      return { key: "session.failure.other", values: { detail: kind.detail } };
+    default: {
+      const unknown: never = kind;
+      return unknown;
+    }
+  }
+}
 
 /** The translation key and values of a state's text, in the `shell` namespace. */
 export function stateText(state: SessionStateItem): StateText {
@@ -43,27 +137,7 @@ export function stateText(state: SessionStateItem): StateText {
       }
     }
     case "failed":
-      switch (state.failure.kind.kind) {
-        case "hostKeyChanged":
-          return { key: "session.hostKeyChanged.status", values: {} };
-        case "hostKeyRevoked":
-          return { key: "session.hostKeyRevoked.status", values: {} };
-        // The person said no in a dialog, or closed the session while it connected.
-        case "cancelled":
-          return { key: "session.cancelled", values: {} };
-        case "hostKeyRejected":
-        case "authentication":
-        case "unreachable":
-        case "timeout":
-        case "proxy":
-        case "sessionRefused":
-        case "other":
-          return { key: "session.failed", values: { detail: state.failure.message } };
-        default: {
-          const unknown: never = state.failure.kind;
-          return unknown;
-        }
-      }
+      return failureText(state.failure.kind);
     case "closed":
       return { key: "session.closed", values: {} };
     default: {

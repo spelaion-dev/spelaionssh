@@ -278,7 +278,11 @@ async fn an_unknown_encoding_or_a_device_that_does_not_answer_is_a_failure_sayin
     let Some(SessionState::Failed { failure }) = terminal.states.last() else {
         unreachable!()
     };
-    assert_eq!(failure.kind, FailureKind::Other);
+    assert!(
+        matches!(&failure.kind, FailureKind::Other { detail } if detail.contains("klingon-8")),
+        "{:?}",
+        failure.kind
+    );
     assert!(failure.message.contains("klingon-8"), "{}", failure.message);
     core.close(terminal.session);
 
@@ -291,7 +295,17 @@ async fn an_unknown_encoding_or_a_device_that_does_not_answer_is_a_failure_sayin
     let Some(SessionState::Failed { failure }) = terminal.states.last() else {
         unreachable!()
     };
-    assert_eq!(failure.kind, FailureKind::Unreachable);
+    assert!(
+        matches!(
+            &failure.kind,
+            FailureKind::Unreachable {
+                place: spelaionssh_core::FailedPlace::Device { .. },
+                ..
+            }
+        ),
+        "{:?}",
+        failure.kind
+    );
     assert!(
         failure.message.starts_with("could not reach 127.0.0.1:1"),
         "{}",

@@ -416,6 +416,15 @@ Rules:
 - **A refused key names its file and line**: `FailureKind::HostKeyChanged` and
   `HostKeyRevoked` carry a `StoredKey` (the host, the `known_hosts` file and its line,
   counted from 1), for the window's blocking error (AUTH-4).
+- **Every failure carries its values** (SSH-178), so the window words it in the person's
+  language: `HostKeyRejected`, `Authentication` (the user and the ways of logging in tried,
+  `LoginTried`, in order), `Timeout` (its seconds) and `SessionRefused` (how many sessions
+  were open) name their hop as a `FailedHop`, counted from 1, with its host; `Unreachable`
+  names a `FailedPlace` (a hop, or a Telnet device's host and port); `Proxy` names the proxy
+  and its `ProxyProblem`. What a server, a proxy or the system said is a `detail` kept in its
+  own words, and `Other` carries only that. `Failure::message` stays the transport's English
+  sentence, for logs and details. The transport's `TransportError::Auth` lists its attempts as
+  `AuthAttempt`s, whose text is the message's.
 - **A server's connections** (ADR-003, ADR-021). The sessions of a saved connection share
   one `Connection`: a session's channel goes to the first of the route's connections with a
   free slot, and the first connection opens without asking. When every connection of the

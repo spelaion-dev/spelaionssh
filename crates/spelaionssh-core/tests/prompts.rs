@@ -364,7 +364,11 @@ async fn an_unknown_host_is_shown_with_its_fingerprint_and_trusted_only_when_acc
     // Cancelled: the session fails, saying the key was not confirmed, and stores nothing.
     let refusing = Window::new(&prompts, |_| Answer::Cancel);
     let (session, states) = open(core, &prompts, "unknown", &refusing).await;
-    assert_eq!(failure_kind(&states), FailureKind::HostKeyRejected);
+    assert!(
+        matches!(failure_kind(&states), FailureKind::HostKeyRejected { ref hop } if hop.number == 1),
+        "{:?}",
+        failure_kind(&states)
+    );
     let shown = refusing.shown();
     assert_eq!(shown.len(), 1, "{shown:?}");
     let (unknown_host, unknown_port) = &servers.unknown;
@@ -393,7 +397,11 @@ async fn an_unknown_host_is_shown_with_its_fingerprint_and_trusted_only_when_acc
     // Answered with a secret instead of a yes: it does not fit, so it is a no.
     let confused = Window::new(&prompts, |_| Answer::Secret(Secret::new("yes")));
     let (session, states) = open(core, &prompts, "unknown", &confused).await;
-    assert_eq!(failure_kind(&states), FailureKind::HostKeyRejected);
+    assert!(
+        matches!(failure_kind(&states), FailureKind::HostKeyRejected { ref hop } if hop.number == 1),
+        "{:?}",
+        failure_kind(&states)
+    );
     close(core, session).await;
 
     // Accepted: it connects, and its key goes to the app's file.

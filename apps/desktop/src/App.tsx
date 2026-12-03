@@ -47,7 +47,7 @@ import {
 import { errorText } from "./errorText";
 import { savePlaces } from "./teams";
 import { applyLanguage } from "./i18n";
-import { isTrouble, noticeText, refusedKey, stateText } from "./sessionState";
+import { isTrouble, noticeText, refusedKey, sayText, stateText } from "./sessionState";
 import {
   asksBeforeClosing,
   cycled,
@@ -1063,7 +1063,7 @@ function TabContent({
           {state && text && (
             <p className={isTrouble(state) ? "session-status session-trouble" : "session-status"} role="status">
               {isTrouble(state) && <Icon name="error" />}
-              <span>{t(text.key, { ...text.values })}</span>
+              <span>{sayText(t, text)}</span>
             </p>
           )}
         </>
