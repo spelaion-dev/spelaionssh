@@ -20,7 +20,11 @@ MaxStartups 200
 # The Docker client is in /usr/local/bin.
 Match User spelaion,spelaion-denied
   SetEnv PATH=/usr/local/bin:/usr/bin:/bin
+# /usr/bin has the real podman (spelaion-rootless's): the account with no engine has only /bin.
 Match User spelaion-noengine
-  SetEnv PATH=/usr/bin:/bin
+  SetEnv PATH=/bin
 Match User spelaion-podman
   SetEnv PATH=/opt/stand-in:/usr/bin:/bin
+# The real Podman, rootless; its runtime folder made by the entrypoint (no logind here).
+Match User spelaion-rootless
+  SetEnv PATH=/usr/bin:/bin XDG_RUNTIME_DIR=/run/user/1100
