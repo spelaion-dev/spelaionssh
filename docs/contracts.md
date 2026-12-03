@@ -259,6 +259,10 @@ impl Core {
         size: TerminalSize,
         interaction: Arc<dyn Interaction>,
     ) -> SessionId;
+    /// The session's connection log so far (TERM-12): what each hop of its route did (the
+    /// transport's `LogEvent`s, which hold no secret), what the core did with the connection,
+    /// and why each life stopped. Each line is also announced, as `CoreEvent::SessionLog`.
+    pub fn session_log(&self, session: SessionId) -> Vec<LogLine>;
 
     /// "Test connection" (ROUTE-5): each part of the server's route (proxy, hops, the server
     /// itself) reached in order on a connection of its own, its questions asked through

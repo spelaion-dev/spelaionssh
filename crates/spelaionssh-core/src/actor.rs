@@ -21,6 +21,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::mpsc;
 
 use crate::charset::Charset;
+use crate::connection_log::{self, Lines, Recorder};
 use crate::core::CoreRef;
 use crate::event::{CoreEvent, SessionNotice};
 use crate::output::RecentOutput;
@@ -103,6 +104,8 @@ pub(crate) struct Start {
     pub(crate) size: TerminalSize,
     pub(crate) recent_output_bytes: usize,
     pub(crate) commands: mpsc::UnboundedReceiver<Command>,
+    /// Its connection log, which the core lists.
+    pub(crate) log: Lines,
     pub(crate) core: CoreRef,
     pub(crate) typing: Arc<Typing>,
 }
@@ -149,11 +152,14 @@ pub(crate) async fn run(start: Start) {
         size,
         recent_output_bytes,
         commands,
+        log,
         core,
         typing,
     } = start;
+    let recorder = Recorder::new(session, log, core.clone());
     let mut actor = Actor {
         session,
+        recorder,
         core,
         commands,
         state: first_state(&connection),
@@ -179,6 +185,7 @@ pub(crate) async fn run(start: Start) {
         // The life's log ends with it: what was written is flushed, and the next life, if the
         // person starts one, writes a file of its own.
         actor.log = None;
+        actor.recorder.stopped(&stopped);
         actor.set_state(stopped);
         let Some(again) = actor.wait_for_the_person().await else {
             break;
@@ -200,6 +207,8 @@ pub(crate) struct StartLocal {
     pub(crate) size: TerminalSize,
     pub(crate) recent_output_bytes: usize,
     pub(crate) commands: mpsc::UnboundedReceiver<Command>,
+    /// Its connection log, which the core lists.
+    pub(crate) log: Lines,
     pub(crate) core: CoreRef,
     pub(crate) typing: Arc<Typing>,
 }
@@ -215,11 +224,14 @@ pub(crate) async fn run_local(start: StartLocal) {
         size,
         recent_output_bytes,
         commands,
+        log,
         core,
         typing,
     } = start;
+    let recorder = Recorder::new(session, log, core.clone());
     let mut actor = Actor {
         session,
+        recorder,
         core,
         commands,
         state: SessionState::Connecting {
@@ -237,6 +249,7 @@ pub(crate) async fn run_local(start: StartLocal) {
         after_answer: crate::settle::AfterAnswer::default(),
     };
     while let Some(stopped) = actor.live_local(&program, &args).await {
+        actor.recorder.stopped(&stopped);
         actor.set_state(stopped);
         if !actor.wait_for_restart().await {
             break;
@@ -248,6 +261,8 @@ pub(crate) async fn run_local(start: StartLocal) {
 
 struct Actor {
     session: SessionId,
+    /// Its connection log (TERM-12).
+    recorder: Recorder,
     core: CoreRef,
     commands: mpsc::UnboundedReceiver<Command>,
     state: SessionState,
@@ -355,6 +370,7 @@ impl Actor {
         let total = hops(connection);
         let (stages_sender, mut stages) = mpsc::unbounded_channel();
         let routes = self.routes.clone();
+        let (log, recording) = self.recorder.transport();
         // The route goes to the route's actor, which drops it, and its secrets, once the
         // request is answered.
         let request = routes.session(
@@ -363,10 +379,14 @@ impl Actor {
             Asker::Person,
             interaction,
             Some(stages_sender),
+            Some(Arc::new(log)),
         );
         let opened = self
             .while_connecting(request, Some(&mut stages), total)
-            .await?;
+            .await;
+        // What the connection tells from now on is other sessions' (ADR-021).
+        connection_log::stop(&recording);
+        let opened = opened?;
         self.report_not_saved(remembering);
         let opened = match opened {
             Ok(opened) => opened,
@@ -379,6 +399,9 @@ impl Actor {
             lease,
         } = opened;
         self.on_connection(number);
+        self.recorder.line(format!(
+            "the session's channel is on connection {number} of its server"
+        ));
         self.announce_legacy_algorithms(&shared);
 
         self.set_state(SessionState::Connecting {
@@ -458,11 +481,26 @@ impl Actor {
             let _ = stages_sender.send(stage);
         };
         let known_hosts = crate::route::known_hosts_for(self.routes.known_hosts(), connection);
-        let opening =
-            spelaion_transport::open_stream(&route, &known_hosts, &target, interaction, observer);
+        let (log, recording) = self.recorder.transport();
+        let opening = spelaion_transport::open_stream_logged(
+            &route,
+            &known_hosts,
+            &target,
+            interaction,
+            observer,
+            log,
+        );
         let opened = self
             .while_connecting(opening, Some(&mut stages), total)
-            .await?;
+            .await;
+        // The stream's own route serves this session alone; once it is up, nothing more of it
+        // is the log's.
+        connection_log::stop(&recording);
+        let opened = opened?;
+        if opened.is_ok() {
+            self.recorder
+                .line(format!("connected to {}:{}", target.host, target.port));
+        }
         // The route's secrets go with it, now that it is up or failed.
         drop(route);
         self.report_not_saved(remembering);
@@ -705,6 +743,8 @@ impl Actor {
         program: &std::path::Path,
         args: &[String],
     ) -> Option<SessionState> {
+        self.recorder
+            .line(format!("starting {} on this machine", program.display()));
         let mut pty = match crate::local::LocalPty::spawn(program, args, self.size) {
             Ok(pty) => pty,
             Err(message) => {

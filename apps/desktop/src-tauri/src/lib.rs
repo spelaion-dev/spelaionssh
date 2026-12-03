@@ -58,6 +58,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             sessions::list_sessions,
             sessions::open_session,
             sessions::open_quick_session,
+            sessions::session_log,
+            sessions::save_session_log,
             sessions::close_session,
             sessions::reconnect_session,
             sessions::detach_view,

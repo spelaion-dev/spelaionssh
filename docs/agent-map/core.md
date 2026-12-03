@@ -16,7 +16,13 @@ transport takes it) and `prompt` (SSH-22: the questions a session asks, as data 
 and the check of each answer against its question; `tests/prompts.rs` tries to get around it
 against the containers). Quick connections (SSH-38): `Core::open_quick` resolves a `QuickTarget` and starts a session
 like any other, with no `connection` in its summary; its entry keeps the target, which
-`reconnect` resolves again (`tests/quick.rs`). Reconnecting on request is there (SSH-37: `Core::reconnect`, the
+`reconnect` resolves again (`tests/quick.rs`). The connection log (SSH-156, TERM-12, `src/connection_log.rs`): each session's `Recorder` keeps
+its lines for its life (`Core::session_log`) and announces each (`CoreEvent::SessionLog`). A
+connection is opened with `connect_logged` (`routes.rs`, `Wanted::log`), or a Telnet stream with
+`open_stream_logged`; the session stops recording what its connection tells once its own
+channel is open, since the connection then serves other sessions too (ADR-021). A life that
+stops says why. `tests/connection_log.rs` finds no password, passphrase or wrong answer in a
+log. Reconnecting on request is there (SSH-37: `Core::reconnect`, the
 actor's loop of lives in `actor::run`). "Test connection" is `src/check.rs` (SSH-36, ROUTE-5):
 `Core::check_connection` and `Core::check_profile` read the route's secrets as a session does,
 connect on a connection of their own (never the shared one of `routes.rs`, so every hop and
