@@ -183,7 +183,9 @@
     "unlockedKeysHelp": "Claves desbloqueadas hasta cerrar SpelaionSSH: {{count}}. Una conexión que usa una no pide su frase de paso.",
     "lockKeys": "Bloquear claves",
     "keysLocked": "Claves bloqueadas: {{count}}. La próxima conexión que use una pedirá su frase de paso.",
-    "keys": "Claves y agentes"
+    "keys": "Claves y agentes",
+    "lockUnusedKeys": "Bloquear una clave sin usar tras, en minutos",
+    "lockUnusedKeysHelp": "Una clave desbloqueada hasta cerrar SpelaionSSH se vuelve a bloquear tras este tiempo sin usarse, y la próxima conexión que la use pide su frase de paso. 0 la mantiene hasta que la bloquees o se cierre la aplicación."
   },
   "tree": {
     "filter": "Filtrar las conexiones",

@@ -10,7 +10,7 @@ export const SETTINGS_CATEGORIES = ["appearance", "terminal", "scrolling", "mous
 export type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number];
 
 /** The settings' fields a person types (the rest are chosen from a list or ticked). */
-export type TypedField = "fontFamily" | "fontSize" | "scrollback" | "termType" | "windowTitle" | "keepaliveInterval";
+export type TypedField = "fontFamily" | "fontSize" | "scrollback" | "termType" | "windowTitle" | "keepaliveInterval" | "lockUnusedKeysAfter";
 
 /** The control of a setting the configuration refused, by its place in the file. */
 export function fieldOf(place: string): keyof Settings | null {
@@ -33,6 +33,8 @@ export function fieldOf(place: string): keyof Settings | null {
       return "windowTitle";
     case "connection.keepalive_interval":
       return "keepaliveInterval";
+    case "connection.lock_unused_keys_after":
+      return "lockUnusedKeysAfter";
     default:
       return null;
   }
@@ -50,7 +52,10 @@ export function wholeNumber(text: string, min: number, max: number): { readonly 
 }
 
 /** The range of each typed number, from the configuration's limits. */
-export function numberRange(field: "fontSize" | "scrollback" | "keepaliveInterval", limits: SettingsLimits): { min: number; max: number } {
+export function numberRange(
+  field: "fontSize" | "scrollback" | "keepaliveInterval" | "lockUnusedKeysAfter",
+  limits: SettingsLimits,
+): { min: number; max: number } {
   switch (field) {
     case "fontSize":
       return { min: limits.fontSizeMin, max: limits.fontSizeMax };
@@ -58,6 +63,8 @@ export function numberRange(field: "fontSize" | "scrollback" | "keepaliveInterva
       return { min: 0, max: limits.maxScrollback };
     case "keepaliveInterval":
       return { min: 0, max: limits.maxKeepaliveInterval };
+    case "lockUnusedKeysAfter":
+      return { min: 0, max: limits.maxLockUnusedKeysAfter };
     default: {
       const unknown: never = field;
       return unknown;

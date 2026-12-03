@@ -607,3 +607,46 @@ async fn one_passphrase_opens_two_sessions_until_the_keys_are_locked() {
     assert!(!seen.is_empty());
     assert!(!seen.contains(env::KEY_PASSPHRASE), "{seen}");
 }
+
+/// The setting "lock an unused key after" (SSH-160) drives the time a key unlocked until the app
+/// closes may go unused (`unused_key_limit`: one minute is 60 seconds, which the configuration's
+/// own test checks). Here the same limit, short: a key used within it opens the next session
+/// with no question; once unused for longer, the next session asks for its passphrase again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_unused_for_longer_than_the_limit_asks_again() {
+    let Some(servers) = servers() else { return };
+    let fixture = fixture(&servers, false);
+    let core = &fixture.core;
+    let prompts = Prompts::new();
+    let limit = Duration::from_secs(2);
+    prompts.unlocked_keys().set_idle_limit(Some(limit));
+    let keeping = Window::new(&prompts, |question| match question {
+        Question::KeyPassphrase { can_keep: true, .. } => {
+            Answer::SecretUntilClosed(Secret::new(env::KEY_PASSPHRASE))
+        }
+        other => panic!("only a key's passphrase, offered to keep: {other:?}"),
+    });
+
+    let (first, states) = open(core, &prompts, "passphrase", &keeping).await;
+    assert_eq!(states.last(), Some(&SessionState::Connected), "{states:?}");
+    assert_eq!(keeping.shown().len(), 1);
+    close(core, first).await;
+
+    // Within the limit: no question.
+    let (second, states) = open(core, &prompts, "passphrase", &keeping).await;
+    assert_eq!(states.last(), Some(&SessionState::Connected), "{states:?}");
+    assert_eq!(
+        keeping.shown().len(),
+        1,
+        "used within the limit: nothing asked"
+    );
+    close(core, second).await;
+
+    // Unused for longer: locked again, and asked.
+    tokio::time::sleep(limit + Duration::from_millis(500)).await;
+    assert_eq!(prompts.unlocked_keys().count(), 0, "locked after the limit");
+    let (third, states) = open(core, &prompts, "passphrase", &keeping).await;
+    assert_eq!(states.last(), Some(&SessionState::Connected), "{states:?}");
+    assert_eq!(keeping.shown().len(), 2, "unused for longer: asked again");
+    close(core, third).await;
+}

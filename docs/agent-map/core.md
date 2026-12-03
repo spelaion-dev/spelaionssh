@@ -145,7 +145,8 @@ passphrase question offers it (`Question::KeyPassphrase::can_keep`; the window's
 the key (`remember_passphrase`), finds it for the next connection that names that key file
 (`remembered_passphrase`) and forgets it if it no longer unlocks it. "Lock keys" is
 `UnlockedKeys::lock_all`; `set_idle_limit` forgets keys unused for a time (the setting that
-drives it is still to come). This process's memory alone: `spelaionssh mcp` never sees it.
+drives it is `[connection] lock_unused_keys_after` in `ssh/settings.toml`, SSH-160, applied by
+the app at start and whenever the settings are saved). This process's memory alone: `spelaionssh mcp` never sees it.
 
 `src/keys.rs` (SSH-135, AUTH-9): the keys page's list, `Core::keys`. Every key file a server
 names (each server resolved, so a variable is replaced and a team folder not trusted or changed

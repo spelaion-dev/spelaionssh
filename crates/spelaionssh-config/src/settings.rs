@@ -39,6 +39,10 @@ pub const MAX_SCROLLBACK: u32 = 1_000_000;
 /// The longest keepalive interval, in seconds.
 pub const MAX_KEEPALIVE_INTERVAL: u32 = 3_600;
 
+/// The longest time a key unlocked until the app closes may go unused before it is locked, in
+/// minutes: a day.
+pub const MAX_LOCK_UNUSED_KEYS_AFTER: u32 = 1_440;
+
 /// The longest window title pattern, in characters.
 pub const MAX_WINDOW_TITLE: usize = 200;
 
@@ -359,13 +363,27 @@ pub struct ConnectionDefaults {
     /// Seconds between keepalives for a server that sets none; 0 sends none. Up to 3,600.
     #[schemars(range(max = 3_600))]
     pub keepalive_interval: u32,
+    /// Minutes a key unlocked until the app closes may go unused before it is locked again;
+    /// 0 keeps it until "Lock keys" or the app closes. Up to 1,440 (a day).
+    #[schemars(range(max = 1_440))]
+    pub lock_unused_keys_after: u32,
 }
 
 impl Default for ConnectionDefaults {
     fn default() -> Self {
         Self {
             keepalive_interval: 15,
+            lock_unused_keys_after: 0,
         }
+    }
+}
+
+impl ConnectionDefaults {
+    /// How long an unlocked key may go unused before it is locked; `None`: until "Lock keys"
+    /// or the app closes.
+    pub fn unused_key_limit(&self) -> Option<std::time::Duration> {
+        (self.lock_unused_keys_after > 0)
+            .then(|| std::time::Duration::from_secs(u64::from(self.lock_unused_keys_after) * 60))
     }
 }
 
@@ -447,6 +465,15 @@ impl Settings {
                 format!(
                     "{} seconds is more than 3,600",
                     self.connection.keepalive_interval
+                ),
+            );
+        }
+        if self.connection.lock_unused_keys_after > MAX_LOCK_UNUSED_KEYS_AFTER {
+            push(
+                "connection.lock_unused_keys_after",
+                format!(
+                    "{} minutes is more than 1,440 (a day)",
+                    self.connection.lock_unused_keys_after
                 ),
             );
         }
@@ -704,6 +731,11 @@ mod tests {
                 s.connection.keepalive_interval = 3_601;
                 s
             }),
+            ("connection.lock_unused_keys_after", {
+                let mut s = Settings::default();
+                s.connection.lock_unused_keys_after = 1_441;
+                s
+            }),
         ];
         for (field, settings) in bad {
             match save_settings(dir.path(), &settings) {
@@ -766,5 +798,27 @@ mod tests {
         };
         assert_eq!(chosen.middle(), MiddleButton::Paste);
         assert_eq!(Mouse::default().right_button, RightButton::Menu);
+    }
+
+    /// SSH-160: the time an unlocked key may go unused, in minutes; 0 keeps it.
+    #[test]
+    fn an_unused_key_is_locked_after_the_minutes_set() {
+        let mut connection = ConnectionDefaults::default();
+        assert_eq!(connection.unused_key_limit(), None, "kept by default");
+        connection.lock_unused_keys_after = 1;
+        assert_eq!(
+            connection.unused_key_limit(),
+            Some(std::time::Duration::from_secs(60))
+        );
+        connection.lock_unused_keys_after = MAX_LOCK_UNUSED_KEYS_AFTER;
+        assert_eq!(
+            connection.unused_key_limit(),
+            Some(std::time::Duration::from_secs(86_400))
+        );
+        let read: Settings =
+            toml::from_str("schema_version = 1\n[connection]\nlock_unused_keys_after = 5\n")
+                .unwrap();
+        assert_eq!(read.connection.lock_unused_keys_after, 5);
+        assert_eq!(read.connection.keepalive_interval, 15);
     }
 }

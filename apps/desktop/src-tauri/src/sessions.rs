@@ -39,10 +39,12 @@ impl Sessions {
     pub fn start() -> Option<Self> {
         let personal = personal_folder()?;
         let core = Core::new(load_config(&personal), KnownHosts::for_user(&personal));
-        Some(Self {
-            core,
-            prompts: Prompts::new(),
-        })
+        let prompts = Prompts::new();
+        // From the start, unlocked keys are locked after the settings' time without use.
+        prompts
+            .unlocked_keys()
+            .set_idle_limit(crate::settings::current().connection.unused_key_limit());
+        Some(Self { core, prompts })
     }
 
     /// The core, with the files read again first, so what was just saved is what it uses.
