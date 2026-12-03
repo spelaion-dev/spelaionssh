@@ -109,6 +109,10 @@ pub enum SessionKindItem {
     Telnet,
     /// A program on this machine behind a pseudo-terminal (SSH-92).
     Local,
+    /// A shell in a container of an SSH server's host (SSH-94).
+    ContainerShell,
+    /// A container's logs, followed.
+    ContainerLogs,
 }
 
 impl From<SessionKind> for SessionKindItem {
@@ -117,6 +121,8 @@ impl From<SessionKind> for SessionKindItem {
             SessionKind::Ssh => Self::Ssh,
             SessionKind::Telnet => Self::Telnet,
             SessionKind::Local => Self::Local,
+            SessionKind::ContainerShell => Self::ContainerShell,
+            SessionKind::ContainerLogs => Self::ContainerLogs,
         }
     }
 }
@@ -154,8 +160,16 @@ impl From<ConnectStage> for ConnectStageItem {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum DisconnectReasonItem {
-    Ended { exit_status: Option<u32> },
-    Lost { message: String },
+    Ended {
+        exit_status: Option<u32>,
+    },
+    Lost {
+        message: String,
+    },
+    /// A container session's container is no longer running (SSH-94).
+    ContainerEnded {
+        exit_status: Option<u32>,
+    },
 }
 
 impl From<DisconnectReason> for DisconnectReasonItem {
@@ -163,6 +177,9 @@ impl From<DisconnectReason> for DisconnectReasonItem {
         match reason {
             DisconnectReason::Ended { exit_status } => Self::Ended { exit_status },
             DisconnectReason::Lost { message } => Self::Lost { message },
+            DisconnectReason::ContainerEnded { exit_status } => {
+                Self::ContainerEnded { exit_status }
+            }
         }
     }
 }
