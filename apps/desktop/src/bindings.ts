@@ -655,9 +655,9 @@ export type ConnectionListing_Deserialize =
 /**  Its name (its file's when it has none); the rest with its folders' defaults applied. */
 { kind: "server"; name: string; description?: string | null; tags: string[]; protocol: ProtocolItem; host: string; 
 /**  As written: it may name a variable. `null` when neither it nor a folder says one. */
-user?: string | null; environment?: EnvironmentItem | null } | 
+user?: string | null; environment?: EnvironmentItem_Deserialize | null } | 
 /**  Its file does not load: why, with its file and line. */
-{ kind: "broken"; problem: string } | 
+{ kind: "broken"; problem: FileProblemItem_Deserialize } | 
 /**  Its team folder cannot be reached: its host as last trusted, if it was. */
 { kind: "unreachable"; host?: string | null };
 
@@ -665,9 +665,9 @@ export type ConnectionListing_Serialize =
 /**  Its name (its file's when it has none); the rest with its folders' defaults applied. */
 { kind: "server"; name: string; description: string | null; tags: string[]; protocol: ProtocolItem; host: string; 
 /**  As written: it may name a variable. `null` when neither it nor a folder says one. */
-user: string | null; environment: EnvironmentItem | null } | 
+user: string | null; environment: EnvironmentItem_Serialize | null } | 
 /**  Its file does not load: why, with its file and line. */
-{ kind: "broken"; problem: string } | 
+{ kind: "broken"; problem: FileProblemItem_Serialize } | 
 /**  Its team folder cannot be reached: its host as last trusted, if it was. */
 { kind: "unreachable"; host: string | null };
 
@@ -690,7 +690,7 @@ export type ConnectionTree_Deserialize = {
 	 *  The list of open team folders does not load: none is open until it does. Why, with
 	 *  its file and line.
 	 */
-	teamsProblem?: string | null,
+	teamsProblem?: FileProblemItem_Deserialize | null,
 };
 
 /**
@@ -706,7 +706,7 @@ export type ConnectionTree_Serialize = {
 	 *  The list of open team folders does not load: none is open until it does. Why, with
 	 *  its file and line.
 	 */
-	teamsProblem: string | null,
+	teamsProblem: FileProblemItem_Serialize | null,
 };
 
 /**  A file of the connections changed on disk: every window reads the tree again. */
@@ -734,13 +734,25 @@ export type EnvVarItem = {
 };
 
 /**  A server's environment type as its badge: always its name as text. */
-export type EnvironmentItem = { kind: "type"; id: string; name: string; tone: ToneItem; 
+export type EnvironmentItem = EnvironmentItem_Serialize | EnvironmentItem_Deserialize;
+
+/**  A server's environment type as its badge: always its name as text. */
+export type EnvironmentItem_Deserialize = { kind: "type"; id: string; name: string; tone: ToneItem; 
 /**  It asks first before what reaches several sessions or agents. */
 guarded: boolean } | 
 /**  No type has this id. */
 { kind: "unknown"; label: string } | 
 /**  A file of types does not load. */
-{ kind: "broken"; label: string; problem: string };
+{ kind: "broken"; label: string; problem: FileProblemItem_Deserialize };
+
+/**  A server's environment type as its badge: always its name as text. */
+export type EnvironmentItem_Serialize = { kind: "type"; id: string; name: string; tone: ToneItem; 
+/**  It asks first before what reaches several sessions or agents. */
+guarded: boolean } | 
+/**  No type has this id. */
+{ kind: "unknown"; label: string } | 
+/**  A file of types does not load. */
+{ kind: "broken"; label: string; problem: FileProblemItem_Serialize };
 
 /**  What an export carried. */
 export type ExportSummaryItem = {
@@ -831,6 +843,25 @@ export type FieldChangeItem_Serialize = {
 	weakensConnection: boolean,
 };
 
+/**  A file that does not load: the file, its line and column when known (from 1), and why. */
+export type FileProblemItem = FileProblemItem_Serialize | FileProblemItem_Deserialize;
+
+/**  A file that does not load: the file, its line and column when known (from 1), and why. */
+export type FileProblemItem_Deserialize = {
+	file: string,
+	line?: number | null,
+	column?: number | null,
+	reason: ProblemReasonItem_Deserialize,
+};
+
+/**  A file that does not load: the file, its line and column when known (from 1), and why. */
+export type FileProblemItem_Serialize = {
+	file: string,
+	line: number | null,
+	column: number | null,
+	reason: ProblemReasonItem_Serialize,
+};
+
 /**  `files.protocol`: SFTP or SCP, forced. */
 export type FilesProtocolItem = "sftp" | "scp";
 
@@ -847,7 +878,7 @@ export type FolderItem_Deserialize = {
 	name: string,
 	description?: string | null,
 	/**  Its file does not load: no server below it opens until it does. */
-	problem?: string | null,
+	problem?: FileProblemItem_Deserialize | null,
 };
 
 /**  A directory of `servers/` with a `_folder.toml`. */
@@ -860,7 +891,7 @@ export type FolderItem_Serialize = {
 	name: string,
 	description: string | null,
 	/**  Its file does not load: no server below it opens until it does. */
-	problem: string | null,
+	problem: FileProblemItem_Serialize | null,
 };
 
 /**  A value typed for a named secret. */
@@ -1227,6 +1258,15 @@ export type PreviewItemView_Serialize = {
 
 export type PreviewStateItem = { kind: "new" } | { kind: "exists" } | { kind: "refused"; reason: string };
 
+/**  Why a file did not load. */
+export type ProblemReasonItem = ProblemReasonItem_Serialize | ProblemReasonItem_Deserialize;
+
+/**  Why a file did not load. */
+export type ProblemReasonItem_Deserialize = { kind: "couldNotRead"; detail: string } | { kind: "folderCouldNotRead"; detail: string } | { kind: "nameNotText" } | { kind: "unknownField"; field: string } | { kind: "missingField"; field: string } | { kind: "toml"; detail: string } | { kind: "missingSchemaVersion"; expected: number } | { kind: "newerVersion"; found: string; reads: number } | { kind: "wrongSchemaVersion"; expected: number; found?: string | null } | { kind: "other"; detail: string };
+
+/**  Why a file did not load. */
+export type ProblemReasonItem_Serialize = { kind: "couldNotRead"; detail: string } | { kind: "folderCouldNotRead"; detail: string } | { kind: "nameNotText" } | { kind: "unknownField"; field: string } | { kind: "missingField"; field: string } | { kind: "toml"; detail: string } | { kind: "missingSchemaVersion"; expected: number } | { kind: "newerVersion"; found: string; reads: number } | { kind: "wrongSchemaVersion"; expected: number; found: string | null } | { kind: "other"; detail: string };
+
 /**
  *  What the profile editor shows and saves: every field of SpelaionDB's file that a shell's
  *  route uses. Its AWS SSM and Kubernetes tables, which SpelaionSSH does not speak, are kept as
@@ -1272,7 +1312,7 @@ export type ProfileItem_Deserialize = {
 	/**  Its hops' hosts, in order. */
 	hops: string[],
 	/**  Its file does not load: why, with its file and line. */
-	problem?: string | null,
+	problem?: FileProblemItem_Deserialize | null,
 	/**  The ids of the servers that go through it. */
 	usedBy: string[],
 };
@@ -1286,7 +1326,7 @@ export type ProfileItem_Serialize = {
 	/**  Its hops' hosts, in order. */
 	hops: string[],
 	/**  Its file does not load: why, with its file and line. */
-	problem: string | null,
+	problem: FileProblemItem_Serialize | null,
 	/**  The ids of the servers that go through it. */
 	usedBy: string[],
 };
@@ -1864,14 +1904,14 @@ export type SettingsState = SettingsState_Serialize | SettingsState_Deserialize;
 export type SettingsState_Deserialize = {
 	settings: SettingsItem_Deserialize,
 	/**  The file does not load: the defaults apply, and saving is refused until it is fixed. */
-	problem?: string | null,
+	problem?: FileProblemItem_Deserialize | null,
 };
 
 /**  The settings as the file says them, or every default and why the file is not used. */
 export type SettingsState_Serialize = {
 	settings: SettingsItem_Serialize,
 	/**  The file does not load: the defaults apply, and saving is refused until it is fixed. */
-	problem: string | null,
+	problem: FileProblemItem_Serialize | null,
 };
 
 export type SidebarSideItem = "left" | "right";
@@ -1996,7 +2036,7 @@ export type UserValuesItem_Deserialize = {
 	 *  `user.toml` does not load: why. Its variables are not listed, and nothing is written
 	 *  over it.
 	 */
-	variablesProblem?: string | null,
+	variablesProblem?: FileProblemItem_Deserialize | null,
 };
 
 /**  This person's values: their variables and the named secrets their connections use. */
@@ -2007,7 +2047,7 @@ export type UserValuesItem_Serialize = {
 	 *  `user.toml` does not load: why. Its variables are not listed, and nothing is written
 	 *  over it.
 	 */
-	variablesProblem: string | null,
+	variablesProblem: FileProblemItem_Serialize | null,
 };
 
 /**  A variable of `user.toml`, as this person gave it. */

@@ -75,7 +75,7 @@ pub struct UserValuesItem {
     pub secrets: Vec<StoredSecretItem>,
     /// `user.toml` does not load: why. Its variables are not listed, and nothing is written
     /// over it.
-    pub variables_problem: Option<String>,
+    pub variables_problem: Option<crate::problems::FileProblemItem>,
 }
 
 fn reloaded(state: &State<'_, Option<Sessions>>) -> CmdResult<spelaionssh_core::Core> {
@@ -161,7 +161,7 @@ pub async fn user_values(state: State<'_, Option<Sessions>>) -> CmdResult<UserVa
                 .problems()
                 .into_iter()
                 .find(|problem| problem.file.ends_with(spelaionssh_config::USER_FILE))
-                .map(|problem| problem.to_string()),
+                .map(|problem| (&problem).into()),
         ),
     };
     let core = core(&state)?;

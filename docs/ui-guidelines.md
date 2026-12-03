@@ -331,6 +331,9 @@ Loading, empty, populated, disabled, success and error are all states to design.
 
 - **Wording:** "Could not *action*: *detail*" (`Could not connect to db-1: …`), the detail as the
   core gave it, naming the hop counted from 1 when there are several, never reworded or dropped.
+  The core's and the configuration's details come as types with their values, which the page
+  words in the interface's language (`src/problems.ts` for a file that does not load); only what
+  a server, the system or another program said stays in its own words.
   Then, when it is not obvious, what to do: "Reconnect: nothing you typed is sent again."
 - **Next to the cause:** under the field for validation; inside the dialog, above its buttons,
   for a dialog's action; in the session's tab for a session. A lost connection shows "Connection
