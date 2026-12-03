@@ -44,6 +44,10 @@ pub const HTTP_PROXY: &str = "SPELAION_TEST_HTTP_PROXY";
 pub const SOCKS_OPEN: &str = "SPELAION_TEST_SOCKS_OPEN";
 /// The same HTTP `CONNECT` proxy without authentication.
 pub const HTTP_PROXY_OPEN: &str = "SPELAION_TEST_HTTP_PROXY_OPEN";
+/// SOCKS4 and SOCKS4a without authentication: names are resolved, and connections made, on the
+/// target's side (OpenSSH's dynamic forward through it), so `127.0.0.1` is the target's own
+/// loopback and its echo service there is [`inside::ECHO`].
+pub const SOCKS4: &str = "SPELAION_TEST_SOCKS4";
 /// The folder of generated keys and `known_hosts`. A relative path is taken from the
 /// repository's root.
 pub const KEYS: &str = "SPELAION_TEST_KEYS";

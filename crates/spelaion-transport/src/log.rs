@@ -128,6 +128,7 @@ impl fmt::Display for LogEvent {
                     Via::Proxy { kind, host, port } => {
                         let kind = match kind {
                             ProxyKind::Socks5 => "SOCKS5",
+                            ProxyKind::Socks4 => "SOCKS4",
                             ProxyKind::Http => "HTTP",
                         };
                         write!(f, "through the {kind} proxy {host}:{port}")

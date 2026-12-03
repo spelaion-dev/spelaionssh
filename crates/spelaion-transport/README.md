@@ -42,6 +42,11 @@ Not from SpelaionDB, so not in the table below: nothing to take back there.
   no `authorized_keys` logging in with its certificate beside it and named (testing/docker's
   `user_ca`), and a two-question keyboard-interactive exchange against a russh server of the
   test's own.
+- **SOCKS4 and SOCKS4a** (SSH-126, ROUTE-8): `ProxyKind::Socks4` and `proxy.rs`'s `socks4`
+  (an IPv4 address as SOCKS4, a name as SOCKS4a; a user id, never a password, so nothing is
+  asked and a password given is refused). Not yet a network profile's value: SpelaionDB must
+  accept it first (SDB-568). **`tests/socks4.rs`**: testing/docker's SOCKS4 proxy alone, to a
+  name and to an address, and before one hop and two.
 - **`src/knock.rs`** (SSH-121): port knocking, `RouteSpec::knock` (a field SpelaionDB's
   `TunnelSpec` does not have) and `knock`, called by `Route::connect_observed` through
   `knock_first_hop` before the first hop is connected to. **`tests/knock.rs`**: the order and

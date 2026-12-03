@@ -1,9 +1,11 @@
-//! SOCKS5 and HTTP CONNECT clients (SpelaionDB's ADR-027): a TCP connection to the proxy, then
-//! a tunnel through it to `host:port`. The target name is sent as a name, so the proxy resolves
-//! it (like `socks5h`): internal names only the proxy knows work.
+//! SOCKS5, SOCKS4 and HTTP CONNECT clients (SpelaionDB's ADR-027): a TCP connection to the
+//! proxy, then a tunnel through it to `host:port`. The target name is sent as a name, so the
+//! proxy resolves it (like `socks5h`; SOCKS4a for SOCKS4): internal names only the proxy knows
+//! work.
 //!
 //! Small enough to keep here instead of a dependency: RFC 1928 (SOCKS5) with RFC 1929
-//! (username and password), and `CONNECT` with `Proxy-Authorization: Basic`.
+//! (username and password), SOCKS4 with its 4a extension (a user id, no password), and
+//! `CONNECT` with `Proxy-Authorization: Basic`.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -27,6 +29,8 @@ pub(crate) async fn connect(
     ui: &Arc<dyn Interaction>,
 ) -> Result<TcpStream, TransportError> {
     let password = match (&proxy.user, &proxy.password) {
+        // SOCKS4 has a user id and no password: nothing to ask; one given is refused below.
+        _ if proxy.kind == ProxyKind::Socks4 => None,
         (Some(_), Some(password)) => Some(Secret::new(password.expose())),
         (Some(user), None) => Some(
             ui.ask_secret(&SecretRequest::ProxyPassword {
@@ -56,6 +60,12 @@ pub(crate) async fn connect(
         let user = proxy.user.as_deref();
         match proxy.kind {
             ProxyKind::Socks5 => socks5(&mut stream, host, port, user, password.as_ref()).await,
+            ProxyKind::Socks4 if proxy.password.is_some() => Err((
+                ProxyFailure::Rejected,
+                "a SOCKS4 proxy takes a user id and no password, and this one has a password"
+                    .into(),
+            )),
+            ProxyKind::Socks4 => socks4(&mut stream, host, port, user).await,
             ProxyKind::Http => http_connect(&mut stream, host, port, user, password.as_ref()).await,
         }
         .map_err(fail)?;
@@ -100,6 +110,58 @@ pub(crate) async fn check(proxy: &ProxySpec, timeout: Duration) -> Result<(), Tr
             format!("no answer in {} s", timeout.as_secs()),
         ))
     })?
+}
+
+/// SOCKS4 `CONNECT`: to an IPv4 address as SOCKS4, to a name as SOCKS4a (the proxy resolves
+/// it), with the user id if there is one.
+async fn socks4(
+    stream: &mut TcpStream,
+    host: &str,
+    port: u16,
+    user: Option<&str>,
+) -> Result<(), Failure> {
+    let io = |e: std::io::Error| (ProxyFailure::Protocol, format!("the connection broke: {e}"));
+    let user = user.unwrap_or_default();
+    if user.contains('\0') || host.contains('\0') {
+        return Err((
+            ProxyFailure::Protocol,
+            "SOCKS4 cannot send a user id or a host name with a NUL in it".into(),
+        ));
+    }
+    let mut request = vec![0x04, 0x01];
+    request.extend_from_slice(&port.to_be_bytes());
+    match host.parse::<std::net::Ipv4Addr>() {
+        Ok(address) => {
+            request.extend_from_slice(&address.octets());
+            request.extend_from_slice(user.as_bytes());
+            request.push(0);
+        }
+        Err(_) => {
+            // SOCKS4a: the address 0.0.0.x (x not 0), then the name after the user id.
+            request.extend_from_slice(&[0, 0, 0, 1]);
+            request.extend_from_slice(user.as_bytes());
+            request.push(0);
+            request.extend_from_slice(host.as_bytes());
+            request.push(0);
+        }
+    }
+    stream.write_all(&request).await.map_err(io)?;
+    let mut reply = [0u8; 8];
+    stream.read_exact(&mut reply).await.map_err(io)?;
+    if reply[0] != 0x00 && reply[0] != 0x04 {
+        return Err((ProxyFailure::Protocol, "it is not a SOCKS4 proxy".into()));
+    }
+    match reply[1] {
+        0x5a => Ok(()),
+        0x5c | 0x5d => Err((
+            ProxyFailure::Rejected,
+            "the proxy refused the user id (it checks it with identd)".into(),
+        )),
+        _ => Err((
+            ProxyFailure::Target,
+            format!("it refused or could not reach {host}:{port}"),
+        )),
+    }
 }
 
 async fn socks5(
