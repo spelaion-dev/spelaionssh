@@ -37,6 +37,9 @@ The design behind it:
 - [`docs/configuration.md`](docs/configuration.md): the configuration files, with a complete
   example of a team folder and of the personal folder.
 - [`docs/contracts.md`](docs/contracts.md): what each crate gives the others, type by type.
+- [`docs/team-repository.md`](docs/team-repository.md): a team's first repository of
+  connections, from an empty repository to a second person connecting, with the template in
+  [`templates/team-repository/`](templates/team-repository/).
 - `testing/docker`: the servers the tests run against, in containers, with its README.
 - `crates/` and `apps/`: the crates the architecture names and the desktop app.
 

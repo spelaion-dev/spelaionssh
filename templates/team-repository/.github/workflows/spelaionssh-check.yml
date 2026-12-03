@@ -1,0 +1,35 @@
+# Checks the team folder (.spelaion/) on every pull request and push, with `spelaionssh check`:
+# a file that does not load, a route that names something missing, a malformed variable, an
+# invalid secret reference, a password written in a file, a private key anywhere in the
+# repository, or agent access turned on fails it. It reads only the repository: no secret, no
+# keychain, no trust.
+name: SpelaionSSH check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  # The first release with `spelaionssh check`. Pin the one your team uses.
+  SPELAIONSSH_VERSION: v0.2.0
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install spelaionssh
+        run: |
+          # The keychain library the CLI links on Linux.
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev pkg-config
+          cargo install --locked --git https://github.com/spelaion-dev/spelaionssh \
+            --tag "$SPELAIONSSH_VERSION" spelaionssh-cli
+      # --strict: warnings (a production server with agent forwarding, a broken known_hosts
+      # line) fail it too. Drop it to let them pass with a note.
+      - name: Check the team folder
+        run: spelaionssh check --strict .

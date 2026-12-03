@@ -1,0 +1,9 @@
+#:schema https://spelaion.dev/schema/ssh/server.schema.json
+schema_version = 1
+name = "Database (staging)"
+host = "db.staging.example.internal"
+env = "staging"
+# This server takes no keys: the directory password, which every person keeps once in their
+# own keychain under the name `directory`. The file names the secret; it never holds it.
+auth = ["password"]
+password = { secret = "keychain:directory" }
