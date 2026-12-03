@@ -507,7 +507,18 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
               const pane = tabs.tabs.find((candidate) => candidate.id === paneId);
               return pane ? (
                 // The pane the pointer goes down in takes the focus.
-                <div className="pane-body" onPointerDownCapture={() => paneId !== focused && setTabs((now) => focusedPane(now, paneId))}>
+                <div
+                  className="pane-body"
+                  data-environment={pane.environment?.tone}
+                  data-environment-border={(pane.environment && settings?.environmentBorder) || undefined}
+                  onPointerDownCapture={() => paneId !== focused && setTabs((now) => focusedPane(now, paneId))}
+                >
+                  {/* The server's environment type, always written (SSH-131, CONN-3). */}
+                  {pane.environment && (
+                    <div className="pane-header">
+                      <span className={`badge tone-${pane.environment.tone}`}>{pane.environment.name}</span>
+                    </div>
+                  )}
                   <TabContent
                     tab={pane}
                     visible={id === tabs.active && shown}
@@ -840,6 +851,7 @@ function TabContent({
               settings={settings}
               label={tab.name}
               guardedType={tab.guardedType}
+              tint={settings.environmentTint ? (tab.environment?.tone ?? null) : null}
               onTitle={(title) => onTitle(session.session, title)}
             />
           )}

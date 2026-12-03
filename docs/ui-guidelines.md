@@ -204,6 +204,13 @@ the tab strip over the sessions.
   are always in the context menu.
 - **Badges.** Soft: the tone's `-soft` background and `-fg` text, `--text-xs` at 600,
   `--radius-sm`, 2px by 6px of padding, in sentence case.
+- **A session's environment type** (SSH-131, CONN-3): its name, as a badge of its tone, in its
+  tab and in its pane's header above the terminal, always as text: never told by color alone.
+  With the settings (Terminal), a border of the tone around the pane (`--edge`, drawn over its
+  edge; on by default) and a tint of it on the terminal's background (`TINT_SHARE` of the
+  tone mixed into `--terminal-bg`, off by default). The tint keeps the text's contrast at 7:1
+  or more in both themes, checked by `scripts/environment.test.mjs` against these tokens. A
+  guarded type looks like any other of its tone: what makes it guarded is that it asks.
 - **Forms.** Labels above their fields in `--text-sm`; help under the field in `--muted`; an
   error under the field in red with an icon, saying what is wrong and how to fix it, keeping
   what was typed. A compact technical control without a visible label has an accessible name.

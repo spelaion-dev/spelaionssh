@@ -233,6 +233,20 @@ export function SettingsDialog({
               ]}
               onChange={(value) => change("renderer", value)}
             />
+            <Check
+              id={`${id}-environment-border`}
+              label={t("settings.environmentBorder")}
+              help={t("settings.environmentBorderHelp")}
+              checked={settings.environmentBorder}
+              onChange={(value) => change("environmentBorder", value)}
+            />
+            <Check
+              id={`${id}-environment-tint`}
+              label={t("settings.environmentTint")}
+              help={t("settings.environmentTintHelp")}
+              checked={settings.environmentTint}
+              onChange={(value) => change("environmentTint", value)}
+            />
             <TypedText
               id={`${id}-term`}
               label={t("settings.termType")}

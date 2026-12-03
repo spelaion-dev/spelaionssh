@@ -184,6 +184,8 @@ export function TabStrip({
             >
               <Icon name={state && isTrouble(state) ? "error" : "session"} />
               <span className="tab-name">{name}</span>
+              {/* Its environment type, always as text (SSH-131): never by color alone. */}
+              {tab.environment && <span className={`badge tone-${tab.environment.tone}`}>{tab.environment.name}</span>}
               {short && <span className={state && isTrouble(state) ? "tab-state tab-state-trouble" : "tab-state"}>{t(short.key)}</span>}
             </button>
             <button

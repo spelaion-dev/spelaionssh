@@ -1,3 +1,4 @@
+import type { ToneItem } from "../bindings";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { pastePreview } from "../paste";
@@ -18,6 +19,7 @@ export function TerminalView({
   settings,
   label,
   guardedType,
+  tint,
   onTitle,
 }: {
   session: number;
@@ -29,6 +31,8 @@ export function TerminalView({
   label: string;
   /** The name of the server's environment type when it is guarded (asks first), else `null`. */
   guardedType: string | null;
+  /** The environment type's tone its background takes, when the settings say so (SSH-131). */
+  tint: ToneItem | null;
   /** The program set the terminal's title: text from the server, as it came. */
   onTitle: (title: string) => void;
 }) {
@@ -66,6 +70,10 @@ export function TerminalView({
   useEffect(() => {
     controller.current?.applySettings(settings);
   }, [settings]);
+
+  useEffect(() => {
+    controller.current?.setTint(tint);
+  }, [tint, session]);
 
   const closeQuestion = () => {
     setQuestion(null);

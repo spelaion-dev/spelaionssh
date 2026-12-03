@@ -948,6 +948,39 @@ button {
   line-height: var(--leading-xs);
   white-space: nowrap;
 }
+/* A session's environment type (SSH-131): its name above the terminal, and, with the
+   settings, a border of its tone around the pane drawn over its edge. */
+.pane-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-xs) var(--space-sm);
+  border-bottom: var(--hairline) solid var(--line);
+}
+.pane-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.pane-body[data-environment-border] {
+  outline: var(--edge) solid var(--tone-neutral);
+  outline-offset: calc(-1 * var(--edge));
+}
+.pane-body[data-environment-border][data-environment="green"] {
+  outline-color: var(--tone-green);
+}
+.pane-body[data-environment-border][data-environment="blue"] {
+  outline-color: var(--tone-blue);
+}
+.pane-body[data-environment-border][data-environment="amber"] {
+  outline-color: var(--tone-amber);
+}
+.pane-body[data-environment-border][data-environment="red"] {
+  outline-color: var(--tone-red);
+}
 .tone-neutral {
   color: var(--tone-neutral-fg);
   background: var(--tone-neutral-soft);

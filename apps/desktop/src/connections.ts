@@ -2,6 +2,7 @@
 // what it saves, the tabs a connection opens, and the text of a command's error. Every file is
 // read and written by the configuration, through the commands of `bindings.ts`: nothing here
 // decides what a file may say, only what the person typed.
+import type { Environment } from "./environment";
 import type {
   AuthMethodItem,
   CommandError,
@@ -489,6 +490,9 @@ export type Tab = {
   /** The name of its environment type when that type is guarded (asks before a paste of
    *  several lines, among others), else `null`. */
   readonly guardedType: string | null;
+  /** Its environment type, as it shows in the tab and the pane's header (SSH-131); `null`
+   *  when its files name none. */
+  readonly environment: Environment | null;
   readonly session: TabSession;
   /** A name the person gave the tab: it always wins. */
   readonly customName: string | null;
@@ -567,6 +571,10 @@ export function opened(tabs: Tabs, connection: Connection, id: number): Tabs {
       listing.kind === "server" && listing.environment?.kind === "type" && listing.environment.guarded
         ? listing.environment.name
         : null,
+    environment:
+      listing.kind === "server" && listing.environment?.kind === "type"
+        ? { name: listing.environment.name, tone: listing.environment.tone }
+        : null,
     session: { kind: "opening" },
     customName: null,
     remoteTitle: null,
@@ -586,6 +594,7 @@ export function openedQuick(tabs: Tabs, target: QuickItem, session: number, id: 
     host: target.host,
     user: target.user,
     guardedType: null,
+    environment: null,
     session: { kind: "open", session },
     customName: null,
     remoteTitle: null,
