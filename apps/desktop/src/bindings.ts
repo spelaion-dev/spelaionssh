@@ -548,6 +548,12 @@ export type FieldChangeItem_Serialize = {
 	field: string,
 	before: string | null,
 	after: string | null,
+	/**
+	 *  The change turns on a field that weakens the connection (ADR-019): the configuration's
+	 *  `FieldChange::weakens_connection`, shown as a mark. Never read back: accepting compares
+	 *  only the field and its values.
+	 */
+	weakensConnection: boolean,
 };
 
 /**  A directory of `servers/` with a `_folder.toml`. */

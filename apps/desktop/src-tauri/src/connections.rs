@@ -758,10 +758,16 @@ fn root_text(root: &FolderRoot) -> String {
 
 /// One field of a review, as written before and after (`null`: not there).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct FieldChangeItem {
     pub field: String,
     pub before: Option<String>,
     pub after: Option<String>,
+    /// The change turns on a field that weakens the connection (ADR-019): the configuration's
+    /// `FieldChange::weakens_connection`, shown as a mark. Never read back: accepting compares
+    /// only the field and its values.
+    #[serde(default, skip_deserializing)]
+    pub weakens_connection: bool,
 }
 
 /// What of a team folder an item of the review is.
@@ -801,6 +807,7 @@ impl From<ItemReview> for ReviewItemView {
                 .changes
                 .into_iter()
                 .map(|change| FieldChangeItem {
+                    weakens_connection: change.weakens_connection(),
                     field: change.field,
                     before: change.before,
                     after: change.after,

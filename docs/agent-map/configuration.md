@@ -122,6 +122,10 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   the configuration reads (the personal ones and each open folder's `.spelaion/`), never their
   text: the app compares it every two seconds to notice a pull or a share's change.
 
+- `FieldChange::weakens_connection` (SSH-158): a change of a server's or folder file's key
+  that `Field::named` reads as a field whose `weakens_connection()` is true, turned on
+  (`after` is `true` and `before` was not). The review's mark and `check`'s warning come from
+  `Field`, never from a list of names.
 - `check.rs`: `check_team_folder(root)` for `spelaionssh check` (SSH-87). It walks the team
   folder with the same readers as `Config` (`find_servers`, `find_profiles`, `load_types`,
   `inherit`), never `Config::load`, which reads the personal folder. Each server is checked by

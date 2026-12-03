@@ -4,7 +4,8 @@
 // passphrase; and checks that a changed key is a blocking error with no way to accept it.
 // Then a team folder (SSH-84): opened, refused until trusted, trusted; its connection's host
 // changed in the files while the app is open, the folder says so without a restart, the
-// connection is refused, the change is reviewed and accepted, and it connects. And a newcomer's
+// connection is refused, the change is reviewed (the legacy algorithms it turns on marked as
+// weakening the connection) and accepted, and it connects. And a newcomer's
 // values (SSH-85): a team connection that names a user variable and a named secret asks for
 // both in one dialog, a second that names the same asks nothing, and the secret is removed
 // from the keychain in the settings (where the system has a keychain; elsewhere only the
@@ -94,8 +95,9 @@ function hostName(host, port) {
 /** The team folder's server, before a pull changes its host. */
 const TEAM_HOST_BEFORE = "smoke-before.invalid";
 
-function teamServer(host) {
-  return `schema_version = 1\nname = "Team web"\nhost = "${host}"\nport = ${config.port}\nuser = "${config.user}"\nauth = ["password"]\n`;
+function teamServer(host, legacy = false) {
+  const switched = legacy ? "legacy_algorithms = true\n" : "";
+  return `schema_version = 1\nname = "Team web"\nhost = "${host}"\nport = ${config.port}\nuser = "${config.user}"\nauth = ["password"]\n${switched}`;
 }
 
 /** A team server that names a user variable and a named secret. */
@@ -300,8 +302,8 @@ async function scenario(page) {
   await page.clickButton("Trust");
   await page.waitFor("the team folder trusted", `!(${groupSays("Not trusted")}) && ${groupSays("")}`);
 
-  step = "a pull changes the host while the app is open";
-  writeFileSync(dirs.teamFile, teamServer(config.host));
+  step = "a pull changes the host, and turns the legacy algorithms on, while the app is open";
+  writeFileSync(dirs.teamFile, teamServer(config.host, true));
   await page.waitFor("the folder saying it has a change to review", groupSays("Changes to review: 1"));
   await page.shot("09-team-changed");
   await page.open("Team web");
@@ -314,6 +316,10 @@ async function scenario(page) {
   const review = await page.waitForDialog(TEAM_HOST_BEFORE);
   if (!review.startsWith("Changes in smoke-team") || !review.includes(config.host)) {
     throw new Error(`the review does not show the host before and after: ${review}`);
+  }
+  // SSH-158, ADR-019: the switch turned on is marked, as the configuration says.
+  if (!review.includes("legacy_algorithms") || !review.includes("Weakens the connection")) {
+    throw new Error(`the review does not mark the legacy algorithms turned on: ${review}`);
   }
   await page.shot("10-team-review");
   await page.clickButton("Accept all (1)");

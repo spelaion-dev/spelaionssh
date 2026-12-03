@@ -1556,6 +1556,10 @@ button {
   font-family: var(--font-code);
   overflow-wrap: anywhere;
 }
+.review-mark {
+  margin-inline-start: var(--space-sm);
+  font-family: var(--font-ui);
+}
 .review-actions {
   flex: none;
   margin: 0;

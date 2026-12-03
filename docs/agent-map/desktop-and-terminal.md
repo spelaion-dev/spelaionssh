@@ -82,7 +82,11 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
 - `src/teams.ts`, `components/OpenTeamFolder.tsx`, `components/ReviewChanges.tsx`
   (`scripts/teams.test.mjs`): a group's need (trust, review or nothing), the folder typed by
   its path (no file dialog yet: SSH-88), and the review, field by field, accepted per item or
-  whole; a refusal because the files changed again reads the review again. In `src/tree.ts`
+  whole; a refusal because the files changed again reads the review again. A change that
+  turns `legacy_algorithms` on carries an amber "Weakens the connection" mark (SSH-158): its
+  `FieldChangeItem::weakens_connection` is the configuration's
+  `FieldChange::weakens_connection`, never a list in the page, and is not read back when
+  accepting. In `src/tree.ts`
   each open team folder is a `Team` whose root folder is its group row, after the personal
   rows; folders are told apart across layers by `folderKey`.
 - `src-tauri/src/profiles.rs` (SSH-36): the network profiles' commands and the connection
@@ -268,8 +272,9 @@ password, types a command and reads its output on a row of its own, closes the t
 key's passphrase, gives a wrong one and then the right one, and sees a changed key refused with
 its file and line and nothing to accept it. Then (SSH-84) it opens a team folder by its path,
 sees it untrusted and its connection refused, trusts it, changes the connection's host in the
-file while the app runs, waits for the group to say it has a change to review, sees the
-connection refused, reviews and accepts the change, and connects. After each answer it checks
+file while the app runs (turning `legacy_algorithms` on too), waits for the group to say it
+has a change to review, sees the connection refused, reviews the change (the switch marked as
+weakening the connection) and accepts it, and connects. After each answer it checks
 that the secret is in no field and nowhere in the page. Screenshots and a log go to `smoke/out` (CI keeps them).
 - `smoke/build.mjs`: the debug build with the page inside; on Windows its window's
   `additionalBrowserArgs` opens WebView2's debugging port. GitHub's Windows runners ignore

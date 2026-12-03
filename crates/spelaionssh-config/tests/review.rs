@@ -486,3 +486,58 @@ fn the_fingerprint_changes_when_a_file_is_written_added_or_removed() {
     fx.trust();
     assert_ne!(before, files_fingerprint(personal, &folders));
 }
+
+/// A pull that turns `legacy_algorithms` on, in a server or in a folder file above it, is
+/// marked as weakening the connection (ADR-019); turning it off, or any other field, is not.
+#[test]
+fn a_pull_that_turns_the_legacy_algorithms_on_is_marked() {
+    let fx = Fixture::new();
+    fx.team_file(
+        "servers/prod/db.toml",
+        "schema_version = 1\nhost = \"db.internal\"\nlegacy_algorithms = true\n",
+    );
+    fx.trust();
+    fx.team_file(
+        "servers/prod/web.toml",
+        "schema_version = 1\nname = \"Web\"\nhost = \"web2.internal\"\nlegacy_algorithms = true\n",
+    );
+    fx.team_file(
+        "servers/prod/_folder.toml",
+        "schema_version = 1\nuser = \"ops\"\nlegacy_algorithms = true\n",
+    );
+    fx.team_file(
+        "servers/prod/db.toml",
+        "schema_version = 1\nhost = \"db.internal\"\nlegacy_algorithms = false\n",
+    );
+    let marked: Vec<(String, bool)> = fx
+        .review()
+        .iter()
+        .flat_map(|item| item.changes.iter())
+        .map(|change| (change.field.clone(), change.weakens_connection()))
+        .collect();
+    assert_eq!(
+        marked,
+        [
+            ("servers/prod/db.toml: legacy_algorithms".to_owned(), false),
+            ("servers/prod/web.toml: host".to_owned(), false),
+            ("servers/prod/web.toml: legacy_algorithms".to_owned(), true),
+            (
+                "servers/prod/_folder.toml: legacy_algorithms".to_owned(),
+                true
+            ),
+        ],
+        "{marked:#?}"
+    );
+    // The same name in a file that is not a server's or a folder's means nothing.
+    assert!(
+        !change("tunnels/jump.toml: legacy_algorithms", None, Some("true")).weakens_connection()
+    );
+    assert!(
+        !change(
+            "servers/prod/web.toml: legacy_algorithms",
+            Some("true"),
+            Some("true")
+        )
+        .weakens_connection()
+    );
+}

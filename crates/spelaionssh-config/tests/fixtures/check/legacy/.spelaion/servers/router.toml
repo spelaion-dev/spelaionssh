@@ -1,0 +1,4 @@
+schema_version = 1
+host = "10.0.0.1"
+user = "admin"
+legacy_algorithms = true
