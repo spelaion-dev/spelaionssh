@@ -1,0 +1,151 @@
+# What the Kubernetes tests list (SSH-99), applied by k3s itself on start: its server reads
+# every manifest in /var/lib/rancher/k3s/server/manifests.
+#
+# - spelaion-apps: a deployment of two pods with two containers each, a stateful set, a daemon
+#   set and a job that has run to its end.
+# - spelaion-secret: a deployment the reader account may not see.
+# - The user spelaion-reader (a static token of tokens.csv) may read spelaion-apps only.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: spelaion-apps
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: spelaion-secret
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: spelaion-apps
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: web }
+  template:
+    metadata:
+      labels: { app: web }
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: main
+          image: alpine:3.20
+          imagePullPolicy: IfNotPresent
+          command: ["sleep", "infinity"]
+        - name: sidecar
+          image: alpine:3.20
+          imagePullPolicy: IfNotPresent
+          command: ["sleep", "infinity"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: db
+  namespace: spelaion-apps
+spec:
+  clusterIP: None
+  selector: { app: db }
+  ports: [{ port: 5432 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: db
+  namespace: spelaion-apps
+spec:
+  serviceName: db
+  replicas: 1
+  selector:
+    matchLabels: { app: db }
+  template:
+    metadata:
+      labels: { app: db }
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: db
+          image: alpine:3.20
+          imagePullPolicy: IfNotPresent
+          command: ["sleep", "infinity"]
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: agent
+  namespace: spelaion-apps
+spec:
+  selector:
+    matchLabels: { app: agent }
+  template:
+    metadata:
+      labels: { app: agent }
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: agent
+          image: alpine:3.20
+          imagePullPolicy: IfNotPresent
+          command: ["sleep", "infinity"]
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: once
+  namespace: spelaion-apps
+spec:
+  template:
+    metadata:
+      labels: { app: once }
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: once
+          image: alpine:3.20
+          imagePullPolicy: IfNotPresent
+          command: ["echo", "done"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hidden
+  namespace: spelaion-secret
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: hidden }
+  template:
+    metadata:
+      labels: { app: hidden }
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: hidden
+          image: alpine:3.20
+          imagePullPolicy: IfNotPresent
+          command: ["sleep", "infinity"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: reader
+  namespace: spelaion-apps
+rules:
+  - apiGroups: ["", "apps", "batch"]
+    resources: ["pods", "deployments", "statefulsets", "daemonsets", "jobs"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: reader
+  namespace: spelaion-apps
+subjects:
+  - kind: User
+    name: spelaion-reader
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: Role
+  name: reader
+  apiGroup: rbac.authorization.k8s.io
