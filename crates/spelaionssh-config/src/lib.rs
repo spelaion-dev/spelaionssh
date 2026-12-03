@@ -69,7 +69,7 @@ mod vars;
 pub use added_keys::{
     AddedKeysError, KEYS_FILE, add_key_file, added_keys, expand_home, remove_key_file,
 };
-pub use agents::AGENTS_FILE;
+pub use agents::{AGENTS_FILE, AgentsWriteError, set_agent_access};
 pub use before_connect::{
     BEFORE_CONNECT_FILE, BeforeConnectError, allow_before_connect, before_connect_allowed,
 };
@@ -356,6 +356,18 @@ impl AgentAccess {
     pub fn any(self) -> bool {
         self.run_commands || self.read_files || self.write_files
     }
+}
+
+/// A server as the agents page lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentServer {
+    pub key: ConnectionKey,
+    pub access: AgentAccess,
+    /// Turning agent access on asks twice (MCP-8): its environment type is guarded, or it
+    /// cannot be told now.
+    pub guarded: bool,
+    /// Its environment type's name, when it resolves to one.
+    pub environment: Option<String>,
 }
 
 /// The keychain service of every entry: the brand's, shared with SpelaionDB (ADR-017).

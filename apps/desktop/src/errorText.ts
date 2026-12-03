@@ -36,7 +36,10 @@ export type Action =
   | "import"
   | "checkUpdate"
   | "installUpdate"
-  | "startXServer";
+  | "startXServer"
+  | "readAgents"
+  | "saveAgents"
+  | "readAudit";
 
 function actionText(t: TFunction<"shell">, action: Action): string {
   switch (action) {
@@ -104,6 +107,12 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.installUpdate");
     case "startXServer":
       return t("shell:errors.actions.startXServer");
+    case "readAgents":
+      return t("shell:errors.actions.readAgents");
+    case "saveAgents":
+      return t("shell:errors.actions.saveAgents");
+    case "readAudit":
+      return t("shell:errors.actions.readAudit");
     default: {
       const unknown: never = action;
       return unknown;
