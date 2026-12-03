@@ -98,8 +98,9 @@ with it, so the whole path is tried on every pull request that touches it.
 | macOS 12 or later | `SpelaionSSH_X.Y.Z_universal.dmg` | One app for Apple Silicon and Intel; opening the dmg shows the license to agree to, then the app is dragged onto Applications. |
 | Linux, x86-64 | `.deb` (Debian, Ubuntu), `.rpm` (Fedora, openSUSE), `.AppImage` (any) | The deb and the rpm take WebKitGTK 4.1 from the system; the AppImage carries it. Built on Ubuntu 22.04, so they run on systems as old as it. |
 
-PERF-2 (an installer under 20 MB) is checked on every build and fails it when an installer is
-over. The AppImage is measured and shown, not held to it: it carries WebKitGTK and GTK, which
+PERF-2 (an installer under 20 MB) is checked on every build: an installer over it fails the
+release in the `budgets` job, unless the owner already knows and is deciding (see "Performance
+budgets"). The AppImage is measured and shown, not held to it: it carries WebKitGTK and GTK, which
 every other installer takes from the system.
 
 ## Performance budgets
@@ -108,17 +109,22 @@ Every release's notes end with a table of the budgets PERF-1 to PERF-8
 (`docs/product-spec.md`), written by `apps/desktop/scripts/budgets.mjs` from what the
 workflow measured on its runners:
 
-| Budget | Where it is measured | Held |
+| Budget | Where it is measured | Fails the release when missed |
 |---|---|---|
 | PERF-1, launch to a usable window | The built app, on the Windows and Linux runners: started six times over a personal folder of its own, the first not counted, each timed until its page has drawn and tells the app (`page_ready`, which writes a line on stderr only when `SPELAION_REPORT_STARTUP` is set). Linux draws on a virtual display, in software. | Yes, the median of five on each system. |
 | PERF-2, installer size | Each installer. | Yes, but the AppImage, which carries WebKitGTK. |
-| PERF-3, memory of one window | The same starts, 3 s after each is usable: the app and its webview's processes, as the private working set on Windows and the proportional set size on Linux. | On Windows. On Linux it is reported: it is missed on a real laptop too, and whether it changes there is the owner's to decide (SSH-141). |
-| PERF-4, PERF-5, PERF-6 | Not yet: they need a server and real key presses (`scripts/measure.mjs`). The table shows the last figure measured by hand, saying where and when. | No. |
+| PERF-3, memory of one window | The same starts, 3 s after each is usable: the app and its webview's processes, as the private working set on Windows and the proportional set size on Linux. | Yes, but on Linux it is a known miss (below): about 305 MB on a real laptop too, and whether the budget changes there is the owner's to decide (SSH-141). |
+| PERF-4, PERF-5, PERF-6 | Not yet: they need a server and real key presses (`scripts/measure.mjs`, SSH-181). The table shows the last figure measured by hand, saying where and when. | No. |
 | PERF-7, filtering 2,000 connections | The tree's filter in Node on the Linux runner, as its test runs it. | Yes. |
-| PERF-8, input to 50 sessions | Nothing to measure: sending to several sessions at once is not built. | No. |
+| PERF-8, input to 50 sessions | Nothing to measure: sending to several sessions at once is not built (SSH-182). | No. |
 
-A budget that is held and missed fails the `budgets` job, after the table is in the run's
-summary, and nothing is published. macOS is not measured: a runner has no real GPU or
+A missed budget fails the `budgets` job, after the table is in the run's summary, and nothing
+is published. The exception is a miss the owner already knows about and is deciding: it is
+listed in `apps/desktop/scripts/budgets-known-misses.json` with the budget, where it is missed
+(a system, or an installer's kind for PERF-2), the item where the owner decides and why. The
+table shows it as missed, naming the item, and the release goes on. A miss anywhere else, or
+of any other budget, still fails it. When a known miss is met again the table says its line
+can go; take it out then, and when the owner's decision lands. macOS is not measured: a runner has no real GPU or
 display, and its figures say nothing a Mac would (PLAT-4). A runner is not the mid-range
 laptop the budgets are for, nor a steady machine: the table tells a regression, not what a
 person will see.
