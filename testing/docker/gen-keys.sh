@@ -17,6 +17,9 @@
 #   hostkeys/<server>/  each SSH server's ed25519 host key, kept across containers; bastion1
 #                       also has an ECDSA P-256 and an RSA one
 #   known_hosts         those host keys under the names and ports a test uses to reach them
+#   user_ca, id_cert, id_cert-cert.pub
+#                       a user certificate authority the targets trust, and a key that logs in
+#                       only with its certificate from it (id_cert is in no authorized_keys)
 #   host_ca             the authority that signs target's host certificate (host_ca.pub is what
 #                       a `@cert-authority` line trusts); no known_hosts line here names it
 #   hostkeys/target/ssh_host_ed25519_key-cert.pub
@@ -87,6 +90,13 @@ host_key bastion2 ed25519 bastion2 "[bastion2]:2200" "[bastion2]:2201" \
 host_key target ed25519 target "[127.0.0.1]:24222"
 host_key target-nosftp ed25519 target-nosftp "[127.0.0.1]:24223"
 mv known_hosts.new known_hosts
+
+# A user certificate authority, which the targets trust (TrustedUserCAKeys), and a client key
+# that logs in only with its certificate from it: id_cert is in no authorized_keys.
+[ -f user_ca ] || ssh-keygen -q -t ed25519 -N "" -C spelaion-test-user-ca -f user_ca
+client_key id_cert "" spelaion-test-cert -t ed25519
+[ -f id_cert-cert.pub ] || ssh-keygen -q -s user_ca -I spelaion-test-cert -n spelaion \
+  -V always:forever id_cert.pub
 
 # A host certificate authority and target's certificate from it, valid with no end date.
 [ -f host_ca ] || ssh-keygen -q -t ed25519 -N "" -C spelaion-test-host-ca -f host_ca

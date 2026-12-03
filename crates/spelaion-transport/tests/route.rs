@@ -144,6 +144,7 @@ fn hop(host: &str, port: u16, identity: &str) -> HopSpec {
         identity_file: Some(key(identity)),
         password: None,
         command: None,
+        certificate: None,
     }
 }
 

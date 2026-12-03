@@ -67,6 +67,11 @@ pub struct ServerFile {
     /// `~/` is the home folder. Not for Telnet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity_file: Option<String>,
+    /// An OpenSSH certificate of `identity_file`'s key, when it is not beside the key
+    /// (`<key>-cert.pub`, which is found without this). This server's own: a folder cannot
+    /// say it. `~/` is the home folder. Not for Telnet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub certificate: Option<String>,
     /// Where the password is, never the password. Not for Telnet: the device asks, and the
     /// person answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -126,6 +131,7 @@ impl ServerFile {
             user: None,
             auth: None,
             identity_file: None,
+            certificate: None,
             password: None,
             tunnel: None,
             keepalive_interval: None,

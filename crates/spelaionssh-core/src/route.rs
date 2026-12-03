@@ -45,6 +45,7 @@ pub fn hop_spec(hop: &ResolvedHop, password: Option<Secret>) -> HopSpec {
         identity_file: hop.identity_file.clone(),
         password,
         command: hop.command.clone(),
+        certificate: hop.certificate.clone(),
     }
 }
 
@@ -187,6 +188,7 @@ mod tests {
                 entry: format!("ssh~/{host}/password"),
             }),
             command: None,
+            certificate: None,
         }
     }
 

@@ -53,6 +53,7 @@ impl Chain {
             identity_file: Some(self.keys.join(key)),
             password: None,
             command: None,
+            certificate: None,
         }
     }
 

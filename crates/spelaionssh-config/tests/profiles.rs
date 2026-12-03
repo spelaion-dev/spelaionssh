@@ -95,6 +95,7 @@ fn a_profile_of_a_proxy_and_two_hops_is_the_servers_route() {
         identity_file: None,
         password: None,
         command: None,
+        certificate: None,
     };
     assert_eq!(
         resolved.route.hops,

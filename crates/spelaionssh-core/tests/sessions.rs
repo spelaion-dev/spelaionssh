@@ -1926,6 +1926,7 @@ async fn through_bastion1(bastion: &(String, u16), keys: &Path, port: u16) -> u1
             identity_file: Some(keys.join("id_ed25519")),
             password: None,
             command: None,
+            certificate: None,
         }],
         ..Default::default()
     };

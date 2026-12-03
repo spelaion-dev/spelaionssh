@@ -486,15 +486,21 @@ async fn with_key(
             key.public_key().fingerprint(HashAlg::Sha256)
         );
 
-        // User certificate next to the key (`id_ed25519-cert.pub`), like OpenSSH.
-        let mut cert_path = path.as_os_str().to_owned();
-        cert_path.push("-cert.pub");
-        if let Ok(cert) = russh::keys::load_openssh_certificate(PathBuf::from(cert_path)) {
+        // The key's certificate: the one the server's file names, else the one beside the key
+        // (`id_ed25519-cert.pub`), like OpenSSH. A named one that cannot be read, or that is
+        // not this key's, says so rather than being skipped.
+        if let Some(cert) =
+            certificate_for(spec, &path, &key).map_err(|e| hop_error(hop, spec, e))?
+        {
+            let (cert, cert_path) = cert;
             let result = session
                 .authenticate_openssh_cert(&spec.user, key.clone(), cert)
                 .await
                 .map_err(|e| hop_error(hop, spec, e))?;
-            said.result(|| format!("certificate of key {named}"), &result);
+            said.result(
+                || format!("certificate {} of key {named}", cert_path.display()),
+                &result,
+            );
             if accepted(&result) {
                 return Ok(true);
             }
@@ -515,6 +521,41 @@ async fn with_key(
         }
     }
     Ok(false)
+}
+
+/// The certificate to offer with `key` (read from `key_path`): the hop's named certificate,
+/// else `<key>-cert.pub` beside the key; `None` when there is neither. A named certificate
+/// that cannot be read, or that certifies another key, is an error naming its file; one beside
+/// the key that cannot be read is ignored, as OpenSSH does.
+fn certificate_for(
+    spec: &HopSpec,
+    key_path: &Path,
+    key: &PrivateKey,
+) -> Result<Option<(russh::keys::Certificate, PathBuf)>, String> {
+    let (path, named) = match &spec.certificate {
+        Some(named) => (named.clone(), true),
+        None => {
+            let mut beside = key_path.as_os_str().to_owned();
+            beside.push("-cert.pub");
+            (PathBuf::from(beside), false)
+        }
+    };
+    let cert = match russh::keys::load_openssh_certificate(&path) {
+        Ok(cert) => cert,
+        Err(_) if !named => return Ok(None),
+        Err(e) => return Err(format!("reading the certificate {}: {e}", path.display())),
+    };
+    if cert.public_key() != key.public_key().key_data() {
+        if named {
+            return Err(format!(
+                "the certificate {} is not for the key {}",
+                path.display(),
+                key_path.display()
+            ));
+        }
+        return Ok(None);
+    }
+    Ok(Some((cert, path)))
 }
 
 // -------------------------------------------------------------------------- password
@@ -708,6 +749,7 @@ mod tests {
             identity_file: None,
             password: None,
             command: None,
+            certificate: None,
         }
     }
 

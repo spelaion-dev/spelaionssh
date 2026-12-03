@@ -128,8 +128,10 @@ and the Telnet server logs in.
   and `localhost`, with no end date. A client that trusts `host_ca.pub` with a
   `@cert-authority` line is shown it; OpenSSH's client asks for certificates by default and,
   with no such line, checks the key inside against `known_hosts` as before.
-- Not here yet: keyboard-interactive authentication (Alpine's OpenSSH has no PAM) and user
-  certificates. The items that need them add them.
+- The targets trust `keys/user_ca.pub` for user certificates: `id_cert` logs in with
+  `id_cert-cert.pub`, and not without it.
+- Not here: keyboard-interactive authentication (Alpine's OpenSSH has no PAM). The
+  transport's tests use a small SSH server of their own for it.
 
 ## Keys
 
@@ -148,6 +150,8 @@ the next `up` makes new ones.
 | `id_ecdsa_pem`, `id_ecdsa_pkcs8` | `id_ecdsa` as SEC1 PEM and as PKCS#8, without a passphrase |
 | `authorized_keys` | what every SSH server accepts for `spelaion`: `id_ed25519`, `id_ed25519_pass`, `id_rsa`, `id_agent`, `id_ecdsa`, and the PuTTY test keys of `crates/spelaion-transport/tests/fixtures/ppk` (`ppk_rsa.pub`, `ppk_ed25519.pub`) |
 | `hostkeys/<server>/` | each SSH server's ed25519 host key, the same across containers; bastion1 also has `ssh_host_ecdsa_key` (P-256) and `ssh_host_rsa_key` (3072) |
+| `user_ca`, `user_ca.pub` | a user certificate authority, which the targets trust (`TrustedUserCAKeys`) |
+| `id_cert`, `id_cert-cert.pub` | a key that is in no `authorized_keys`, and its certificate from `user_ca` for `spelaion`: it logs in to the targets only with the certificate |
 | `host_ca`, `host_ca.pub` | the authority of target's host certificate; no `known_hosts` line names it |
 | `hostkeys/target/ssh_host_ed25519_key-cert.pub` | target's host certificate, from `host_ca` |
 | `known_hosts` | every one of those host keys under the names a test reaches them by: `[127.0.0.1]:24221` (its three types), `bastion2`, `[bastion2]:2200`, `[bastion2]:2201`, `[bastion2]:2210` to `[bastion2]:2217`, `target`, `[127.0.0.1]:24222`, `target-nosftp`, `[127.0.0.1]:24223` |

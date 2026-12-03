@@ -35,6 +35,7 @@ pub enum Field {
     User,
     Auth,
     IdentityFile,
+    Certificate,
     Password,
     Tunnel,
     KeepaliveInterval,
@@ -57,7 +58,7 @@ impl Field {
     /// `description` are each server's own.
     pub fn inherited(&self) -> bool {
         match self {
-            Field::Name | Field::Description | Field::Host => false,
+            Field::Name | Field::Description | Field::Host | Field::Certificate => false,
             Field::Tags
             | Field::Protocol
             | Field::Env
@@ -89,6 +90,7 @@ impl Field {
             Field::User
             | Field::Auth
             | Field::IdentityFile
+            | Field::Certificate
             | Field::Password
             | Field::LegacyAlgorithms
             | Field::SessionCommand
@@ -128,6 +130,7 @@ impl Field {
             | Field::User
             | Field::Auth
             | Field::IdentityFile
+            | Field::Certificate
             | Field::Password
             | Field::Tunnel
             | Field::KeepaliveInterval
@@ -158,6 +161,7 @@ impl fmt::Display for Field {
             Field::User => "user",
             Field::Auth => "auth",
             Field::IdentityFile => "identity_file",
+            Field::Certificate => "certificate",
             Field::Password => "password",
             Field::Tunnel => "tunnel",
             Field::KeepaliveInterval => "keepalive_interval",
@@ -238,6 +242,7 @@ struct Layer<'a> {
     user: Option<&'a String>,
     auth: Option<&'a Vec<AuthMethod>>,
     identity_file: Option<&'a String>,
+    certificate: Option<&'a String>,
     password: Option<&'a PasswordRef>,
     tunnel: Option<&'a String>,
     keepalive_interval: Option<u32>,
@@ -261,6 +266,8 @@ impl<'a> Layer<'a> {
             user: folder.user.as_ref(),
             auth: folder.auth.as_ref(),
             identity_file: folder.identity_file.as_ref(),
+            // A folder never names a certificate: it is each server's own.
+            certificate: None,
             password: folder.password.as_ref(),
             tunnel: folder.tunnel.as_ref(),
             keepalive_interval: folder.keepalive_interval,
@@ -284,6 +291,7 @@ impl<'a> Layer<'a> {
             user: server.user.as_ref(),
             auth: server.auth.as_ref(),
             identity_file: server.identity_file.as_ref(),
+            certificate: server.certificate.as_ref(),
             password: server.password.as_ref(),
             tunnel: server.tunnel.as_ref(),
             keepalive_interval: server.keepalive_interval,
@@ -303,6 +311,7 @@ impl<'a> Layer<'a> {
             user: None,
             auth: None,
             identity_file: None,
+            certificate: None,
             password: None,
             legacy_algorithms: None,
             session: None,
@@ -376,6 +385,7 @@ pub(crate) fn inherit(
             Field::IdentityFile,
             layer.identity_file.cloned()
         );
+        replace!(certificate, Field::Certificate, layer.certificate.cloned());
         replace!(password, Field::Password, layer.password.cloned());
         replace!(tunnel, Field::Tunnel, layer.tunnel.cloned());
         replace!(

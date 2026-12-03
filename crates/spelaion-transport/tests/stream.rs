@@ -94,6 +94,7 @@ fn hop(host: &str, port: u16, keys: &Path) -> HopSpec {
         identity_file: Some(keys.join("id_ed25519")),
         password: None,
         command: None,
+        certificate: None,
     }
 }
 

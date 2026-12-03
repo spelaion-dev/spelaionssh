@@ -108,6 +108,7 @@ impl Target {
                 identity_file: identity,
                 password: None,
                 command: None,
+                certificate: None,
             }],
             ..Default::default()
         }

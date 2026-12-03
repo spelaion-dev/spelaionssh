@@ -433,9 +433,16 @@ The nearest value wins: the server's own, then each `_folder.toml` going up to `
   variable by variable.
 - `host`, `name` and `description` are never inherited. A folder's own `name` and
   `description` are for the folder in the tree, and a folder file has no `host`.
+- `certificate` is each server's own, and a folder file has none: the OpenSSH certificate of
+  the server's key, as WinSSHTerm's "Certificate" field (`certificate = "~/certs/web-cert.pub"`).
+  Without it, `<key>-cert.pub` beside `identity_file` is offered when it is there, as OpenSSH
+  does. A certificate named here that cannot be read, or that is another key's, is an error
+  that names the file. SSH only; a hop of a network profile (SpelaionDB's file) has only the
+  one beside its key.
 - `tunnel = ""` means no profile, whatever a folder above says.
 - A folder's SSH-only defaults (`user`, `auth`, `identity_file`, `password`, `[session]`) do
-  not reach a Telnet server. Written in a Telnet server's own file, they are an error.
+  not reach a Telnet server. Written in a Telnet server's own file, they are an error, and so
+  is `certificate`.
 - A folder file that does not load holds back every server below it until it does: its
   defaults are never skipped.
 

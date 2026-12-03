@@ -445,6 +445,9 @@ pub(crate) fn route_of(
             identity_file,
             password,
             command: hop.command.clone(),
+            // A profile is SpelaionDB's file and names no certificate (ADR-017): a hop of it
+            // has only the one beside its key.
+            certificate: None,
         });
     }
     if !problems.is_empty() {

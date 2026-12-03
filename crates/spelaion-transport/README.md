@@ -35,6 +35,13 @@ Not from SpelaionDB, so not in the table below: nothing to take back there.
   (channels opened). **`tests/connection_log.rs`**: a failed login through two hops, and a
   password, a passphrase and a keyboard-interactive answer (against a russh server of the
   test's own) kept out of the log and its file.
+- **Certificates and keyboard-interactive** (SSH-31): `HopSpec::certificate` (the server
+  file's `certificate`), offered with the key in `auth.rs`'s `certificate_for` before the plain
+  key, else `<key>-cert.pub` beside the key as before; a named certificate that cannot be read
+  or is another key's is an error with its file. **`tests/kbdint_certificates.rs`**: a key in
+  no `authorized_keys` logging in with its certificate beside it and named (testing/docker's
+  `user_ca`), and a two-question keyboard-interactive exchange against a russh server of the
+  test's own.
 - **`src/knock.rs`** (SSH-121): port knocking, `RouteSpec::knock` (a field SpelaionDB's
   `TunnelSpec` does not have) and `knock`, called by `Route::connect_observed` through
   `knock_first_hop` before the first hop is connected to. **`tests/knock.rs`**: the order and

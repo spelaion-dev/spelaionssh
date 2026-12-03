@@ -153,6 +153,7 @@ fn the_smallest_ssh_server_resolves_with_every_default() {
                 identity_file: None,
                 password: None,
                 command: None,
+                certificate: None,
             }
         }
     );
@@ -210,6 +211,7 @@ x11 = true
                 identity_file: Some(PathBuf::from("/keys/deploy_ed25519")),
                 password: None,
                 command: None,
+                certificate: None,
             }
         }
     );
