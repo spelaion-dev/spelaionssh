@@ -116,6 +116,12 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
   the passphrase as `SecretText`, read from its field when sent and the field emptied after.
   `src/transfer.ts` (`scripts/transfer.test.mjs`) gives each item's and outcome's text. The
   preview lists each server's host and warns when it forwards the agent (both from the core).
+- The split panes' layout (SSH-173): `.panes`, `.pane-split-row|column`, `.pane-slot` (its
+  inline `flex-grow` is the layout's share), `.pane` (`--shadow-pane`, the focused one
+  `--shadow-pane-focused`; a zoomed one covers the tab, absolutely placed) and `.pane-divider`
+  (`--space-xs`, `--line`, `--accent` on hover). They shipped with SSH-40 without styles, so a
+  terminal filled half its tab. The smoke test measures a terminal against its tab, and each
+  pane of a split to the right and down against its half.
 - A session's environment type (SSH-131, CONN-3): `Tab::environment` (name and tone, from the
   listing's `EnvironmentItem::Type`), a badge in the tab strip and in `.pane-header` above the
   terminal. `[terminal] environment_border` (on) puts `data-environment-border` on
