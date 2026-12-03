@@ -132,6 +132,15 @@ message names a key, an agent and `prompt`.
 (`Actor::plan`). A failure says how the program ended and what it wrote on its error output,
 never its standard output (the password) nor the command line (`tests/references.rs`).
 
+`src/unlocked.rs` (SSH-134, AUTH-8): `UnlockedKeys`, the keys unlocked until the app closes,
+owned by `Prompts` (`Prompts::unlocked_keys`) and shared by every session's interaction. A key
+passphrase question offers it (`Question::KeyPassphrase::can_keep`; the window's default) and
+`Answer::SecretUntilClosed` takes it; the transport keeps the passphrase only once it unlocked
+the key (`remember_passphrase`), finds it for the next connection that names that key file
+(`remembered_passphrase`) and forgets it if it no longer unlocks it. "Lock keys" is
+`UnlockedKeys::lock_all`; `set_idle_limit` forgets keys unused for a time (the setting that
+drives it is still to come). This process's memory alone: `spelaionssh mcp` never sees it.
+
 `tests/secrets.rs` tries every way out: `Debug`, serde, error messages, a keychain that fails,
 forgets or garbles, and every `log` record of a real login (russh logs through `log`).
 `the_system_keychain_keeps_reads_and_forgets_an_entry` uses this machine's keychain and skips,

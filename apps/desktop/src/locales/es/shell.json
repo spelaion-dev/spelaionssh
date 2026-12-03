@@ -174,7 +174,11 @@
     "languageEs": "Español",
     "close": "Cerrar los ajustes",
     "categories": "Categorías",
-    "terminalNote": "La fuente, el tamaño, el cursor, el historial y el renderizador del terminal se aplican al momento; la campana, la barra de desplazamiento y el tipo de terminal surten efecto cuando llegan las funciones que los usan."
+    "terminalNote": "La fuente, el tamaño, el cursor, el historial y el renderizador del terminal se aplican al momento; la campana, la barra de desplazamiento y el tipo de terminal surten efecto cuando llegan las funciones que los usan.",
+    "unlockedKeys": "Claves desbloqueadas",
+    "unlockedKeysHelp": "Claves desbloqueadas hasta cerrar SpelaionSSH: {{count}}. Una conexión que usa una no pide su frase de paso.",
+    "lockKeys": "Bloquear claves",
+    "keysLocked": "Claves bloqueadas: {{count}}. La próxima conexión que use una pedirá su frase de paso."
   },
   "tree": {
     "filter": "Filtrar las conexiones",
@@ -242,7 +246,8 @@
       "file": "{{file}}",
       "field": "Frase de paso",
       "retry": "Esa frase de paso no ha desbloqueado la clave. Vuelve a intentarlo.",
-      "unlock": "Desbloquear la clave"
+      "unlock": "Desbloquear la clave",
+      "keep": "Mantener esta clave desbloqueada hasta cerrar SpelaionSSH"
     },
     "password": {
       "title": "Contraseña",

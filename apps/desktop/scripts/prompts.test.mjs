@@ -9,8 +9,8 @@ import { NO_PROMPTS, promptTexts, withEvent, withoutPrompt, withPending } from "
 
 const QUESTIONS = [
   { kind: "unknownHost", hop: 1, host: "web-1", port: 2222, algorithm: "ssh-ed25519", fingerprint: "SHA256:abc" },
-  { kind: "keyPassphrase", hop: 0, keyFile: "C:\\Users\\ops\\.ssh\\id_ed25519", retry: false },
-  { kind: "keyPassphrase", hop: 0, keyFile: "/home/ops/.ssh/id_ed25519", retry: true },
+  { kind: "keyPassphrase", hop: 0, keyFile: "C:\\Users\\ops\\.ssh\\id_ed25519", retry: false, canKeep: true },
+  { kind: "keyPassphrase", hop: 0, keyFile: "/home/ops/.ssh/id_ed25519", retry: true, canKeep: false },
   { kind: "password", hop: 2, user: "ops", host: "db-1" },
   { kind: "proxyPassword", user: "proxyuser", host: "proxy.example" },
   { kind: "challenge", hop: 0, host: "web-1", instructions: "Two-factor", prompt: "Code: ", echo: true },
@@ -82,4 +82,10 @@ test("a dialog shows the fingerprint, the key file and the server's own words as
   assert.ok(promptTexts("c", QUESTIONS[2]).retry, "a retry says the passphrase was wrong");
   assert.equal(promptTexts("c", QUESTIONS[5]).serverText, "Two-factor\nCode: ");
   assert.equal(promptTexts("c", QUESTIONS[6]).serverText, "Password: ");
+});
+
+test("a key's passphrase may keep the key unlocked until the app closes, where offered alone", () => {
+  const offered = QUESTIONS.map((question) => promptTexts("c", question).keep?.key ?? null);
+  // Only the first passphrase question offers it (`canKeep`); no other question has the choice.
+  assert.deepEqual(offered, [null, "prompts.keyPassphrase.keep", null, null, null, null, null, null]);
 });

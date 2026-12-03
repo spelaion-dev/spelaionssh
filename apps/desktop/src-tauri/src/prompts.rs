@@ -55,6 +55,9 @@ pub enum QuestionItem {
         hop: u32,
         key_file: String,
         retry: bool,
+        /// The window offers to keep the key unlocked until the app closes (checked by
+        /// default); the answer is then `secretUntilClosed`.
+        can_keep: bool,
     },
     Password {
         hop: u32,
@@ -104,10 +107,12 @@ impl From<&Question> for QuestionItem {
                 hop,
                 key_file,
                 retry,
+                can_keep,
             } => Self::KeyPassphrase {
                 hop: small(*hop),
                 key_file: key_file.display().to_string(),
                 retry: *retry,
+                can_keep: *can_keep,
             },
             Question::Password {
                 hop,
@@ -218,6 +223,11 @@ pub enum AnswerItem {
     SecretToRemember {
         secret: SecretText,
     },
+    /// A key's passphrase, the key kept unlocked until the app closes once it unlocked it:
+    /// only for a question that offers it (`canKeep`).
+    SecretUntilClosed {
+        secret: SecretText,
+    },
 }
 
 impl From<AnswerItem> for Answer {
@@ -227,6 +237,7 @@ impl From<AnswerItem> for Answer {
             AnswerItem::Accept => Answer::Accept,
             AnswerItem::Secret { secret } => Answer::Secret(secret.0),
             AnswerItem::SecretToRemember { secret } => Answer::SecretToRemember(secret.0),
+            AnswerItem::SecretUntilClosed { secret } => Answer::SecretUntilClosed(secret.0),
         }
     }
 }
@@ -297,6 +308,19 @@ pub async fn answer_prompt(
             AnswerError::Gone => CommandError::PromptGone,
             AnswerError::DoesNotFit => CommandError::PromptCancelled,
         })
+}
+
+/// "Lock keys" (SSH-134): forgets every key unlocked until the app closes, at once. The next
+/// connection that names one asks for its passphrase again. Returns how many were unlocked.
+#[command]
+pub async fn lock_keys(state: State<'_, Option<Sessions>>) -> CmdResult<u32> {
+    Ok(small(prompts(&state)?.unlocked_keys().lock_all()))
+}
+
+/// How many keys are unlocked until the app closes now.
+#[command]
+pub async fn unlocked_keys(state: State<'_, Option<Sessions>>) -> CmdResult<u32> {
+    Ok(small(prompts(&state)?.unlocked_keys().count()))
 }
 
 /// The questions still waiting for this window, oldest first: for a page that starts again

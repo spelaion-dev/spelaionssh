@@ -312,6 +312,7 @@ export function SettingsDialog({
       case "connections":
         return (
           <>
+            <UnlockedKeys />
             <p className="settings-note">{t("settings.laterNote")}</p>
             <TypedNumber
               id={`${id}-keepalive`}
@@ -591,6 +592,46 @@ function TypedNumber({
       />
       {shown && <FieldError id={`${id}-error`} text={shown} />}
       {help && <Help id={`${id}-help`} text={help} />}
+    </div>
+  );
+}
+
+/** Keys unlocked until the app closes (SSH-134): how many, and "Lock keys", which forgets them
+ *  all at once. The core holds them; nothing of a key reaches the page but this count. */
+function UnlockedKeys() {
+  const { t } = useTranslation("shell");
+  const [count, setCount] = useState<number | null>(null);
+  const [locked, setLocked] = useState<number | null>(null);
+  const id = useId();
+
+  useEffect(() => {
+    void commands.unlockedKeys().then((result) => {
+      if (result.status === "ok") setCount(result.data);
+    });
+  }, []);
+
+  const lock = async () => {
+    const result = await commands.lockKeys();
+    if (result.status === "ok") {
+      setLocked(result.data);
+      setCount(0);
+    }
+  };
+
+  return (
+    <div className="field">
+      <label htmlFor={id}>{t("settings.unlockedKeys")}</label>
+      <p className="field-help">{t("settings.unlockedKeysHelp", { count: count ?? 0 })}</p>
+      <div>
+        <button id={id} type="button" className="button" disabled={count === 0} onClick={() => void lock()}>
+          {t("settings.lockKeys")}
+        </button>
+      </div>
+      {locked !== null && (
+        <p className="field-help" role="status">
+          {t("settings.keysLocked", { count: locked })}
+        </p>
+      )}
     </div>
   );
 }

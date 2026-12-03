@@ -560,3 +560,50 @@ async fn closing_a_session_while_it_asks_withdraws_the_question() {
     );
     assert!(prompts.pending(WINDOW).is_empty());
 }
+
+/// A key unlocked until the app closes (SSH-134): two sessions with one question, the second
+/// connecting with no question at all; after "Lock keys" the next one asks again. No event of
+/// the core holds the passphrase.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_passphrase_opens_two_sessions_until_the_keys_are_locked() {
+    let Some(servers) = servers() else { return };
+    let fixture = fixture(&servers, false);
+    let core = &fixture.core;
+    let prompts = Prompts::new();
+    let mut all_events = core.subscribe();
+    let keeping = Window::new(&prompts, |question| match question {
+        Question::KeyPassphrase { can_keep: true, .. } => {
+            Answer::SecretUntilClosed(Secret::new(env::KEY_PASSPHRASE))
+        }
+        other => panic!("only a key's passphrase, offered to keep: {other:?}"),
+    });
+
+    let (first, states) = open(core, &prompts, "passphrase", &keeping).await;
+    assert_eq!(states.last(), Some(&SessionState::Connected), "{states:?}");
+    assert_eq!(keeping.shown().len(), 1);
+    assert_eq!(prompts.unlocked_keys().count(), 1);
+    // Each session is gone before the next opens: a server's sessions share its connection
+    // (ADR-021), and the next one must log in again to show what the unlocked key does.
+    close(core, first).await;
+
+    let (second, states) = open(core, &prompts, "passphrase", &keeping).await;
+    assert_eq!(states.last(), Some(&SessionState::Connected), "{states:?}");
+    assert_eq!(keeping.shown().len(), 1, "the second session asked nothing");
+    close(core, second).await;
+
+    assert_eq!(prompts.unlocked_keys().lock_all(), 1);
+    let (third, states) = open(core, &prompts, "passphrase", &keeping).await;
+    assert_eq!(states.last(), Some(&SessionState::Connected), "{states:?}");
+    assert_eq!(keeping.shown().len(), 2, "locked: asked again");
+    close(core, third).await;
+
+    // Every event the core emitted, in the form an adapter would serialize it.
+    let mut seen = String::new();
+    while let Ok(Some(event)) =
+        tokio::time::timeout(Duration::from_millis(200), all_events.recv()).await
+    {
+        seen.push_str(&format!("{event:?}\n"));
+    }
+    assert!(!seen.is_empty());
+    assert!(!seen.contains(env::KEY_PASSPHRASE), "{seen}");
+}
