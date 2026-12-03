@@ -39,6 +39,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+mod added_keys;
 mod atomic;
 mod check;
 mod config;
@@ -58,6 +59,7 @@ mod trust;
 mod types;
 mod vars;
 
+pub use added_keys::{AddedKeysError, KEYS_FILE, add_key_file, added_keys, remove_key_file};
 pub use check::{CheckError, CheckReport, Finding, Severity, check_team_folder};
 pub use config::{
     Config, ConnectionSummary, FolderListing, FolderSummary, FolderTrust, ItemReview, Listing,
@@ -274,6 +276,13 @@ pub const KEYCHAIN_SERVICE: &str = "Spelaion";
 /// connection's.
 pub fn server_password_entry(key: &ConnectionKey) -> String {
     SecretOwner::Server(key.clone()).own_entry()
+}
+
+/// The keychain entry of a key file's remembered passphrase (SpelaionDB's ADR-090):
+/// `key:<canonical path>`, shared with SpelaionDB. `canonical` is the path the transport
+/// canonicalized, never text a file writes; no file can name a `key:` entry.
+pub fn key_passphrase_entry(canonical: &std::path::Path) -> String {
+    format!("key:{}", canonical.display())
 }
 
 /// Where a secret's value is, never the value (ADR-008).

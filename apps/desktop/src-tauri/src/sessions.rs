@@ -39,7 +39,8 @@ impl Sessions {
     pub fn start() -> Option<Self> {
         let personal = personal_folder()?;
         let core = Core::new(load_config(&personal), KnownHosts::for_user(&personal));
-        let prompts = Prompts::new();
+        // A key's passphrase may be remembered in the system keychain (SSH-163).
+        let prompts = Prompts::with_keychain(Arc::new(spelaionssh_core::secrets::SystemKeychain));
         // From the start, unlocked keys are locked after the settings' time without use.
         prompts
             .unlocked_keys()
@@ -59,7 +60,7 @@ impl Sessions {
     pub(crate) fn keys_now(&self) -> CmdResult<Vec<spelaionssh_core::keys::KeyEntry>> {
         let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
         self.core.reload(load_config(&personal));
-        Ok(self.core.keys(self.prompts.unlocked_keys()))
+        Ok(self.core.keys(&self.prompts))
     }
 
     /// Tells every window of every change the core announces, in order.

@@ -263,7 +263,8 @@
       "field": "Passphrase",
       "retry": "That passphrase did not unlock the key. Try again.",
       "unlock": "Unlock key",
-      "keep": "Keep this key unlocked until SpelaionSSH closes"
+      "keep": "Keep this key unlocked until SpelaionSSH closes",
+      "remember": "Remember it in the system keychain"
     },
     "password": {
       "title": "Password",
@@ -470,7 +471,17 @@
       "sshAgent": "ssh-agent",
       "openSsh": "OpenSSH agent",
       "pageant": "Pageant"
-    }
+    },
+    "inKeychain": "Passphrase in the keychain",
+    "forget": "Forget passphrase",
+    "forgotten": "The passphrase of {{file}} is forgotten: the next connection that uses it asks for it.",
+    "remove": "Remove from the list",
+    "removed": "{{file}} is no longer on the list. The file itself is not touched.",
+    "addLabel": "Add a key file",
+    "addPlaceholder": "~/.ssh/id_deploy",
+    "add": "Add",
+    "added": "{{file}} is on the list.",
+    "notChanged": "Nothing was changed: {{detail}}"
   },
   "teams": {
     "openAction": "Open team folder…",

@@ -70,8 +70,12 @@ pub struct KeyItem {
     pub servers: Vec<String>,
     /// Tried when a server names no key.
     pub default: bool,
+    /// The person added it to the page: it can be removed from the list.
+    pub added: bool,
     /// Unlocked until the app closes now.
     pub unlocked: bool,
+    /// Its passphrase is remembered in the system keychain: it can be forgotten.
+    pub in_keychain: bool,
     /// The agents that hold it now, by its fingerprint.
     pub in_agents: Vec<AgentKindItem>,
 }
@@ -170,7 +174,9 @@ fn page(keys: Vec<KeyEntry>, agents: Vec<(AgentKind, AgentState)>) -> KeysPage {
                 file,
                 servers: entry.servers,
                 default: entry.default,
+                added: entry.added,
                 unlocked: entry.unlocked,
+                in_keychain: entry.in_keychain,
                 in_agents,
             }
         })
@@ -200,6 +206,44 @@ pub async fn lock_key(path: String, state: State<'_, Option<Sessions>>) -> CmdRe
     let was = unlocked.is_unlocked(&key);
     unlocked.forget(&key);
     Ok(was)
+}
+
+/// Adds a key file to the page's list (`ssh/keys.toml`), as typed (`~/` is the home folder).
+#[command]
+pub async fn add_key(path: String) -> CmdResult<()> {
+    let personal = spelaionssh_config::personal_folder().ok_or(CommandError::NoPersonalFolder)?;
+    spelaionssh_config::add_key_file(&personal, &path)
+        .map(|_| ())
+        .map_err(|error| CommandError::NotSaved {
+            detail: error.to_string(),
+        })
+}
+
+/// Removes a key file the person added from the page's list; the file itself is not touched.
+#[command]
+pub async fn remove_key(path: String) -> CmdResult<()> {
+    let personal = spelaionssh_config::personal_folder().ok_or(CommandError::NoPersonalFolder)?;
+    spelaionssh_config::remove_key_file(&personal, Path::new(&path))
+        .map(|_| ())
+        .map_err(|error| CommandError::NotSaved {
+            detail: error.to_string(),
+        })
+}
+
+/// "Forget passphrase": deletes the key's passphrase from the system keychain. The next
+/// connection that needs the key asks for it.
+#[command]
+pub async fn forget_key_passphrase(
+    path: String,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<()> {
+    let sessions = state.as_ref().ok_or(CommandError::NoPersonalFolder)?;
+    sessions
+        .prompts
+        .forget_passphrase_in_keychain(Path::new(&path))
+        .map_err(|error| CommandError::NotSaved {
+            detail: error.to_string(),
+        })
 }
 
 /// Loads one of the page's keys into `agent`, asking in this window for its passphrase if it
@@ -237,7 +281,7 @@ pub async fn load_key_into_agent(
 mod tests {
     use super::*;
     use spelaionssh_core::keys::keys;
-    use spelaionssh_core::{Config, UnlockedKeys};
+    use spelaionssh_core::{Config, Prompts};
 
     /// A throwaway key, made for this test only: no server accepts it.
     const PRIVATE: &str = "-----BEGIN OPENSSH PRIVATE KEY-----
@@ -280,7 +324,7 @@ ozonEr+q2q1FpxTK5kLfAAAAB2ZpeHR1cmUBAgMEBQY=
                 }],
             },
         )];
-        let shown = page(keys(&config, &UnlockedKeys::new()), agents);
+        let shown = page(keys(&config, &Prompts::new()), agents);
         let json = serde_json::to_string(&shown).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
 

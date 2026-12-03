@@ -55,6 +55,9 @@ export type PromptTexts = {
   /** A key's passphrase may keep the key unlocked until the app closes (checked by default):
    *  the label of that choice, or `null` where it is not offered. */
   readonly keep: Text | null;
+  /** A key's passphrase may also be remembered in the system keychain (unticked; SSH-163):
+   *  the label of that choice, or `null` where there is no keychain or it is not offered. */
+  readonly remember: Text | null;
 };
 
 function text(key: string, values: Record<string, string> = {}): Text {
@@ -87,6 +90,7 @@ export function promptTexts(connection: string, question: QuestionItem): PromptT
         action: text("unknownHost.accept"),
         takes: { kind: "accept" },
         keep: null,
+        remember: null,
       };
     case "keyPassphrase":
       return {
@@ -99,6 +103,7 @@ export function promptTexts(connection: string, question: QuestionItem): PromptT
         action: text("keyPassphrase.unlock"),
         takes: { kind: "secret", shown: false },
         keep: question.canKeep ? text("keyPassphrase.keep") : null,
+        remember: question.canKeep && question.canRemember ? text("keyPassphrase.remember") : null,
       };
     case "password":
       return {
@@ -111,6 +116,7 @@ export function promptTexts(connection: string, question: QuestionItem): PromptT
         action: text("password.logIn"),
         takes: { kind: "secret", shown: false },
         keep: null,
+        remember: null,
       };
     case "proxyPassword":
       return {
@@ -123,6 +129,7 @@ export function promptTexts(connection: string, question: QuestionItem): PromptT
         action: text("proxyPassword.connect"),
         takes: { kind: "secret", shown: false },
         keep: null,
+        remember: null,
       };
     case "challenge": {
       const written = [question.instructions, question.prompt].filter((part) => part.trim() !== "").join("\n");
@@ -136,6 +143,7 @@ export function promptTexts(connection: string, question: QuestionItem): PromptT
         action: text("challenge.answer"),
         takes: { kind: "secret", shown: question.echo },
         keep: null,
+        remember: null,
       };
     }
     case "anotherConnection":
@@ -155,6 +163,7 @@ export function promptTexts(connection: string, question: QuestionItem): PromptT
         action: text("anotherConnection.open"),
         takes: { kind: "accept" },
         keep: null,
+        remember: null,
       };
     default: {
       const unknown: never = question;

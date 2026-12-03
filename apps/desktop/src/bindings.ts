@@ -133,6 +133,15 @@ export const commands = {
 	 *  loaded.
 	 */
 	loadKeyIntoAgent: (path: string, agent: AgentKindItem) => typedError<null, CommandError>(__TAURI_INVOKE("load_key_into_agent", { path, agent })),
+	/**  Adds a key file to the page's list (`ssh/keys.toml`), as typed (`~/` is the home folder). */
+	addKey: (path: string) => typedError<null, CommandError>(__TAURI_INVOKE("add_key", { path })),
+	/**  Removes a key file the person added from the page's list; the file itself is not touched. */
+	removeKey: (path: string) => typedError<null, CommandError>(__TAURI_INVOKE("remove_key", { path })),
+	/**
+	 *  "Forget passphrase": deletes the key's passphrase from the system keychain. The next
+	 *  connection that needs the key asks for it.
+	 */
+	forgetKeyPassphrase: (path: string) => typedError<null, CommandError>(__TAURI_INVOKE("forget_key_passphrase", { path })),
 	/**
 	 *  The window's title, built by the page from the tab in front and the settings' pattern
 	 *  (SSH-23): from the server's own configuration only, never from what a server sent.
@@ -601,8 +610,12 @@ export type KeyItem = {
 	servers: string[],
 	/**  Tried when a server names no key. */
 	default: boolean,
+	/**  The person added it to the page: it can be removed from the list. */
+	added: boolean,
 	/**  Unlocked until the app closes now. */
 	unlocked: boolean,
+	/**  Its passphrase is remembered in the system keychain: it can be forgotten. */
+	inKeychain: boolean,
 	/**  The agents that hold it now, by its fingerprint. */
 	inAgents: AgentKindItem[],
 };
@@ -749,7 +762,12 @@ export type QuestionItem =
  *  The window offers to keep the key unlocked until the app closes (checked by
  *  default); the answer is then `secretUntilClosed`.
  */
-canKeep: boolean } | { kind: "password"; hop: number; user: string; host: string; 
+canKeep: boolean; 
+/**
+ *  The window offers to remember it in the system keychain too (unticked); the answer
+ *  is then `secretToRemember`.
+ */
+canRemember: boolean } | { kind: "password"; hop: number; user: string; host: string; 
 /**
  *  The window may offer to remember it in the system keychain; the answer is then
  *  `secretToRemember`.

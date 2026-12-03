@@ -263,7 +263,8 @@
       "field": "Frase de paso",
       "retry": "Esa frase de paso no ha desbloqueado la clave. Vuelve a intentarlo.",
       "unlock": "Desbloquear la clave",
-      "keep": "Mantener esta clave desbloqueada hasta cerrar SpelaionSSH"
+      "keep": "Mantener esta clave desbloqueada hasta cerrar SpelaionSSH",
+      "remember": "Recordarla en el llavero del sistema"
     },
     "password": {
       "title": "Contraseña",
@@ -470,7 +471,17 @@
       "sshAgent": "ssh-agent",
       "openSsh": "el agente de OpenSSH",
       "pageant": "Pageant"
-    }
+    },
+    "inKeychain": "Frase de paso en el llavero",
+    "forget": "Olvidar la frase de paso",
+    "forgotten": "La frase de paso de {{file}} se ha olvidado: la próxima conexión que la use la pedirá.",
+    "remove": "Quitar de la lista",
+    "removed": "{{file}} ya no está en la lista. El archivo no se toca.",
+    "addLabel": "Añadir un archivo de clave",
+    "addPlaceholder": "~/.ssh/id_deploy",
+    "add": "Añadir",
+    "added": "{{file}} está en la lista.",
+    "notChanged": "No se cambió nada: {{detail}}"
   },
   "teams": {
     "openAction": "Abrir carpeta de equipo…",
