@@ -71,6 +71,7 @@ mirror_enum!(
         Several
     }
 );
+mirror_enum!(LogFormatItem = LogFormat { Text, Raw });
 
 /// Every setting, as the settings page shows and saves it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -111,6 +112,13 @@ pub struct SettingsItem {
     pub check_updates_on_start: bool,
     /// Offer pre-releases too, not only releases (SSH-76).
     pub offer_prereleases: bool,
+    /// Every session writes its log, unless its server or a folder says otherwise (TERM-8).
+    pub log_every_session: bool,
+    /// An absolute path; empty for the personal folder's `ssh/logs`.
+    pub log_directory: String,
+    /// The file's name, from `SettingsLimits::log_file_placeholders`.
+    pub log_file_name: String,
+    pub log_format: LogFormatItem,
 }
 
 impl From<&config::Settings> for SettingsItem {
@@ -144,6 +152,10 @@ impl From<&config::Settings> for SettingsItem {
             follow_active_tab: s.tree.follow_active_tab,
             check_updates_on_start: s.updates.check_on_start,
             offer_prereleases: s.updates.prereleases,
+            log_every_session: s.session_log.every_session,
+            log_directory: s.session_log.directory.clone(),
+            log_file_name: s.session_log.file_name.clone(),
+            log_format: s.session_log.format.into(),
         }
     }
 }
@@ -202,6 +214,12 @@ impl From<SettingsItem> for config::Settings {
                 check_on_start: s.check_updates_on_start,
                 prereleases: s.offer_prereleases,
             },
+            session_log: config::SessionLogSettings {
+                every_session: s.log_every_session,
+                directory: s.log_directory.trim().to_owned(),
+                file_name: s.log_file_name.trim().to_owned(),
+                format: s.log_format.into(),
+            },
         }
     }
 }
@@ -227,6 +245,9 @@ pub struct SettingsLimits {
     pub max_lock_unused_keys_after: u32,
     pub max_window_title: u32,
     pub window_title_placeholders: Vec<String>,
+    pub log_file_placeholders: Vec<String>,
+    /// The folder of the logs when the settings name none.
+    pub default_log_directory: String,
 }
 
 /// The settings were saved: every window applies them.
@@ -278,6 +299,18 @@ pub async fn settings_limits() -> CmdResult<SettingsLimits> {
             .iter()
             .map(|p| (*p).to_owned())
             .collect(),
+        log_file_placeholders: config::LOG_FILE_PLACEHOLDERS
+            .iter()
+            .map(|p| (*p).to_owned())
+            .collect(),
+        default_log_directory: personal_folder()
+            .map(|personal| {
+                config::SessionLogSettings::default()
+                    .directory_in(&personal)
+                    .display()
+                    .to_string()
+            })
+            .unwrap_or_default(),
     })
 }
 

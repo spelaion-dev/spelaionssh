@@ -19,8 +19,8 @@ network profile by name, the connect timeout, port knocking), Terminal and Sessi
 environment variables, agent and X11 forwarding, keepalive). A value a folder gives is shown as
 its placeholder, with the file it comes from (`connection_inherited`); a section the server's
 own file says nothing in starts closed and says so. The fields later items bring (start
-directory, login commands, the log, files, forwards, `legacy_algorithms`: SSH-120, SSH-121,
-SSH-123, SSH-73, SSH-50, SSH-67, SSH-159) are not there, and what the editor does not show is
+directory, login commands, files, forwards, `legacy_algorithms`: SSH-120, SSH-121,
+SSH-123, SSH-73, SSH-67, SSH-159) are not there, and what the editor does not show is
 kept as the file says it. The network profiles (SSH-36): a list and an editor (`ProfilesDialog`),
 from the side panel's header or a server's Route section, writing SpelaionDB's file through the
 configuration (its SSM and Kubernetes tables kept). "Test connection" in either editor saves

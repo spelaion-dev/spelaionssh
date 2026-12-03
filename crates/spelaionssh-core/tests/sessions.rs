@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use spelaionssh_config::ConnectionId;
+use spelaionssh_config::{ConnectionId, LogFormat, SessionLogSettings};
 use spelaionssh_core::{
     AnotherConnection, BATCH_MAX_BYTES, Config, ConnectStage, ConnectionKey, Core, CoreEvent,
     DisconnectReason, FailureKind, HIGH_WATER_BYTES, HostInfo, InputOrigin, Interaction,
@@ -646,7 +646,8 @@ fn announced(events: &[CoreEvent], session: SessionId) -> Vec<SessionState> {
             | CoreEvent::SessionNotices { .. }
             | CoreEvent::SessionRemoved { .. }
             | CoreEvent::GroupChanged { .. }
-            | CoreEvent::SecretNotSaved { .. } => None,
+            | CoreEvent::SecretNotSaved { .. }
+            | CoreEvent::SessionLogFailed { .. } => None,
         })
         .collect()
 }
@@ -2025,6 +2026,7 @@ async fn events_of(
             | CoreEvent::SessionNotices { session: id, .. }
             | CoreEvent::SessionOnConnection { session: id, .. }
             | CoreEvent::SecretNotSaved { session: id, .. }
+            | CoreEvent::SessionLogFailed { session: id, .. }
             | CoreEvent::SessionRemoved { session: id } => *id == session,
             CoreEvent::GroupChanged { .. } => false,
         })
@@ -2102,4 +2104,137 @@ async fn a_session_with_a_legacy_algorithm_names_it_and_one_that_uses_none_says_
     assert!(summary.legacy_algorithms.is_empty());
     core.close(legacy);
     core.close(modern);
+}
+
+/// What is typed at a hidden prompt, which the log must never hold.
+const TYPED_SECRET: &str = "typed-secret-8e2d71";
+
+/// A session log (TERM-8, SEC-2): the output is in the file, as text without its control
+/// sequences, and what was typed at a hidden prompt never is. A server named `../x` writes its
+/// log inside the log folder all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_log_holds_the_output_and_never_what_was_typed() {
+    let Some(servers) = servers() else { return };
+    let dir = tempfile::tempdir().expect("a temporary folder");
+    let root = dir.path();
+    let logs = root.join("logs");
+    let identity = servers.keys.join("id_ed25519");
+    let (host, port) = &servers.target;
+    let logged = format!(
+        "{}[session]\nlog = true\n",
+        server(host, *port, "[\"key\"]", Some(&identity))
+    );
+    write(root, "servers/target.toml", &logged);
+    write(
+        root,
+        "servers/escape.toml",
+        &format!("name = \"../x\"\n{logged}"),
+    );
+    let name = if *port == 22 {
+        host.clone()
+    } else {
+        format!("[{host}]:{port}")
+    };
+    let known_hosts = root.join("known_hosts");
+    std::fs::write(
+        &known_hosts,
+        format!("{name} {}\n", host_key(&servers.keys, "target")),
+    )
+    .expect("known_hosts written");
+    let config = Config::load(root, &[]).with_session_log(SessionLogSettings {
+        every_session: false,
+        directory: logs.display().to_string(),
+        file_name: "{name}.log".into(),
+        format: LogFormat::Text,
+    });
+    let core = Core::new(
+        config,
+        KnownHosts {
+            team_files: Vec::new(),
+            user_file: None,
+            app_file: known_hosts,
+        },
+    );
+
+    let session = core
+        .open(&key("target"), SIZE, Arc::new(NonInteractive))
+        .await
+        .expect("the target resolves");
+    let mut view = View::attach(&core, session, true);
+    view.until_connected().await;
+    view.type_line(session, "printf '\\033[1;32mgreen-%s\\033[0m\\n' $((40+2))");
+    view.until_text("green-42").await;
+    view.type_line(
+        session,
+        "read -rsp 'secret-please: ' SECRET; echo \"read-${#SECRET}-chars\"",
+    );
+    view.until_text("secret-please: ").await;
+    view.type_line(session, TYPED_SECRET);
+    view.until_text(&format!("read-{}-chars", TYPED_SECRET.len()))
+        .await;
+    core.close(session);
+    view.until_state("closed", |state| *state == SessionState::Closed)
+        .await;
+
+    let file = logs.join("target.log");
+    let text = written(&file, &format!("read-{}-chars", TYPED_SECRET.len())).await;
+    assert!(text.contains("green-42"), "{text}");
+    assert!(
+        !text.contains('\u{1b}'),
+        "control sequences in the text log: {text:?}"
+    );
+    assert!(
+        !text.contains(TYPED_SECRET),
+        "the typed secret is in the log: {text}"
+    );
+    // The view got the same output, and the secret never came back from the server either.
+    assert!(!view.text().contains(TYPED_SECRET));
+
+    let escape = core
+        .open(&key("escape"), SIZE, Arc::new(NonInteractive))
+        .await
+        .expect("the server named ../x resolves");
+    let mut view = View::attach(&core, escape, true);
+    view.until_connected().await;
+    view.type_line(escape, "echo escaped-$((40+2))");
+    view.until_text("escaped-42").await;
+    core.close(escape);
+    view.until_state("closed", |state| *state == SessionState::Closed)
+        .await;
+    let inside = logs.join(".._x.log");
+    written(&inside, "escaped-42").await;
+    assert!(!root.join("x.log").exists());
+    let files: Vec<String> = std::fs::read_dir(&logs)
+        .expect("the log folder")
+        .map(|entry| {
+            entry
+                .expect("an entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(files.len(), 2, "{files:?}");
+}
+
+/// The text of the log `file` once it holds `needle`: the file is written by a thread of its
+/// own, and flushed when the session's life ends.
+async fn written(file: &Path, needle: &str) -> String {
+    let waited = tokio::time::timeout(LIMIT, async {
+        loop {
+            let text = std::fs::read_to_string(file).unwrap_or_default();
+            if text.contains(needle) {
+                return text;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    waited.unwrap_or_else(|_| {
+        panic!(
+            "{} never held {needle}: {:?}",
+            file.display(),
+            std::fs::read_to_string(file)
+        )
+    })
 }

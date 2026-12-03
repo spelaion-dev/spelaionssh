@@ -285,7 +285,8 @@ async fn settled(events: &mut Subscription<CoreEvent>, session: SessionId) -> Ve
                 | CoreEvent::LegacyAlgorithms { .. }
                 | CoreEvent::SessionNotices { .. }
                 | CoreEvent::GroupChanged { .. }
-                | CoreEvent::SecretNotSaved { .. } => continue,
+                | CoreEvent::SecretNotSaved { .. }
+                | CoreEvent::SessionLogFailed { .. } => continue,
             };
             let done = matches!(state, SessionState::Connected | SessionState::Failed { .. });
             states.push(state);

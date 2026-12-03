@@ -281,6 +281,10 @@ pub struct SessionSection {
     /// Forward X11. Off when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x11: Option<bool>,
+    /// Write the session's output to a file (TERM-8), where and how the person's settings say:
+    /// `true` turns it on, `false` off. Absent, the settings' `every_session` decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log: Option<bool>,
 }
 
 /// `[files]` (FILE-9): how the file explorer and transfers reach the server.

@@ -107,7 +107,8 @@ async fn run(core: &Core) -> (String, Vec<SessionNotice>) {
                     | CoreEvent::SessionRemoved { .. }
                     | CoreEvent::LegacyAlgorithms { .. }
                     | CoreEvent::GroupChanged { .. }
-                    | CoreEvent::SecretNotSaved { .. } => {}
+                    | CoreEvent::SecretNotSaved { .. }
+                    | CoreEvent::SessionLogFailed { .. } => {}
                 },
             }
         }

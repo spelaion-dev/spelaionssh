@@ -49,6 +49,16 @@
         "on_output": "stay"
       }
     },
+    "session_log": {
+      "description": "Writing sessions' output to files (TERM-8, SSH-50).",
+      "$ref": "#/$defs/SessionLogSettings",
+      "default": {
+        "directory": "",
+        "every_session": false,
+        "file_name": "{name}_{date}_{time}.log",
+        "format": "text"
+      }
+    },
     "tabs": {
       "description": "What tabs do, and the window's title (SSH-23).",
       "$ref": "#/$defs/TabSettings",
@@ -209,6 +219,21 @@
         "es"
       ]
     },
+    "LogFormat": {
+      "description": "What a log file holds.",
+      "oneOf": [
+        {
+          "description": "The text as shown: the output's characters and line breaks, without the terminal's\ncontrol sequences (colors, cursor moves, titles).",
+          "type": "string",
+          "const": "text"
+        },
+        {
+          "description": "The bytes as the server sent them, control sequences and all, in its encoding.",
+          "type": "string",
+          "const": "raw"
+        }
+      ]
+    },
     "MiddleButton": {
       "type": "string",
       "enum": [
@@ -294,6 +319,32 @@
           "description": "When new output arrives while the person has scrolled up.",
           "$ref": "#/$defs/OnOutput",
           "default": "stay"
+        }
+      },
+      "additionalProperties": false
+    },
+    "SessionLogSettings": {
+      "description": "`[session_log]` of the settings.",
+      "type": "object",
+      "properties": {
+        "directory": {
+          "description": "Where the files go: an absolute path. Empty is `ssh/logs` in the personal folder.",
+          "type": "string",
+          "default": ""
+        },
+        "every_session": {
+          "description": "Every session writes its log, unless its server or a folder above says `log = false`.",
+          "type": "boolean",
+          "default": false
+        },
+        "file_name": {
+          "description": "The file's name, from `{name}`, `{host}`, `{date}` (`2026-12-03`) and `{time}`\n(`14-05-09`). No folders: it is always a file of the directory.",
+          "type": "string",
+          "default": "{name}_{date}_{time}.log"
+        },
+        "format": {
+          "$ref": "#/$defs/LogFormat",
+          "default": "text"
         }
       },
       "additionalProperties": false

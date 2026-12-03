@@ -1035,7 +1035,8 @@ impl Shared {
             }
             CoreEvent::SessionOpened { .. }
             | CoreEvent::GroupChanged { .. }
-            | CoreEvent::SecretNotSaved { .. } => {}
+            | CoreEvent::SecretNotSaved { .. }
+            | CoreEvent::SessionLogFailed { .. } => {}
         }
         directory.announce(event);
     }

@@ -78,6 +78,7 @@ const NOTHING_SAID = {
   filesProtocol: null,
   filesPort: null,
   filesNameEncoding: null,
+  sessionLog: null,
 };
 
 test("a form saves what was typed, trimmed, and nothing for what was left empty", () => {
@@ -99,6 +100,7 @@ test("a form saves what was typed, trimmed, and nothing for what was left empty"
     ],
     agentForwarding: "on",
     x11: "off",
+    sessionLog: "on",
   };
   assert.deepEqual(fieldsOf(form), {
     ok: {
@@ -116,6 +118,7 @@ test("a form saves what was typed, trimmed, and nothing for what was left empty"
       sessionEnv: [{ name: "LANG", value: "C.UTF-8" }],
       agentForwarding: true,
       x11: false,
+      sessionLog: true,
     },
   });
   assert.deepEqual(fieldsOf({ ...EMPTY_FORM, host: "h" }).ok, NOTHING_SAID);

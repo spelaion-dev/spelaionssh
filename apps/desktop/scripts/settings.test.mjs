@@ -12,6 +12,8 @@ test("a refused setting is shown at its control", () => {
   assert.equal(fieldOf("tabs.window_title"), "windowTitle");
   assert.equal(fieldOf("terminal.type"), "termType");
   assert.equal(fieldOf("connection.keepalive_interval"), "keepaliveInterval");
+  assert.equal(fieldOf("session_log.directory"), "logDirectory");
+  assert.equal(fieldOf("session_log.file_name"), "logFileName");
   assert.equal(fieldOf("connection.lock_unused_keys_after"), "lockUnusedKeysAfter");
   assert.equal(fieldOf("something.else"), null);
 });

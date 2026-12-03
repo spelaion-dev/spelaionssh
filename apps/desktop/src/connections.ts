@@ -153,6 +153,7 @@ export type Form = {
   readonly filesProtocol: FilesChoice;
   readonly filesPort: string;
   readonly filesNameEncoding: string;
+  readonly sessionLog: Switch;
 };
 
 /** `files.protocol` in the editor. */
@@ -188,6 +189,7 @@ export const EMPTY_FORM: Form = {
   filesProtocol: "default",
   filesPort: "",
   filesNameEncoding: "",
+  sessionLog: "default",
 };
 
 /** The ordered list for `methods`: those first, on, in their order; the rest after, off. */
@@ -251,6 +253,7 @@ export function formOf(fields: ConnectionFields_Serialize): Form {
     filesProtocol: fields.filesProtocol ?? "default",
     filesPort: number(fields.filesPort),
     filesNameEncoding: text(fields.filesNameEncoding),
+    sessionLog: switchOf(fields.sessionLog),
   };
 }
 
@@ -340,6 +343,7 @@ export function fieldsOf(form: Form): { readonly ok: ConnectionFields_Deserializ
       filesProtocol: ssh && form.filesProtocol !== "default" ? form.filesProtocol : null,
       filesPort: ssh ? filesPort : null,
       filesNameEncoding: ssh ? said(form.filesNameEncoding) : null,
+      sessionLog: ssh ? flagOf(form.sessionLog) : null,
     },
   };
 }
@@ -420,6 +424,7 @@ export function sectionsSaid(fields: ConnectionFields_Serialize): Set<Section> {
     fields.sessionEnv !== null ||
     fields.agentForwarding !== null ||
     fields.x11 !== null ||
+    fields.sessionLog !== null ||
     fields.keepaliveInterval !== null ||
     fields.keepaliveCount !== null
   ) {

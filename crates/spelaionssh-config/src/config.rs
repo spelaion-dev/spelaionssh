@@ -23,8 +23,8 @@ use crate::vars::{self, Piece, UserVariables, load_user_variables};
 use crate::{
     AgentAccess, AuthMethod, ConnectionId, ConnectionKey, FieldChange, FileOptions, FolderRoot,
     Knock, KnockProtocol, NetworkOptions, PortKnock, ResolveError, ResolvedConnection,
-    ResolvedEndpoint, ResolvedHop, ResolvedRoute, SecretOwner, SecretRef, SessionOptions,
-    TeamKnownHosts, TerminalOptions, secret_reference,
+    ResolvedEndpoint, ResolvedHop, ResolvedRoute, SecretOwner, SecretRef, SessionLog,
+    SessionLogSettings, SessionOptions, TeamKnownHosts, TerminalOptions, secret_reference,
 };
 
 /// The personal folder and the open team folders, loaded. A file that does not load is a
@@ -46,6 +46,8 @@ pub struct Config {
     profiles: Vec<ProfileEntry>,
     /// What a server that says nothing of its network gets.
     network_defaults: NetworkOptions,
+    /// The settings' `[session_log]`.
+    session_log: SessionLogSettings,
     /// Each open team folder's `connection-types.toml`.
     team_types: Vec<(FolderRoot, TypesLayer)>,
     /// `ssh/trusted-folders.toml`.
@@ -269,6 +271,7 @@ impl Config {
             types: load_types(personal, false),
             profiles: Vec::new(),
             network_defaults: NetworkOptions::default(),
+            session_log: SessionLogSettings::default(),
             team_types: Vec::new(),
             trust: load_trust(personal),
             unreachable: Vec::new(),
@@ -580,6 +583,25 @@ impl Config {
         self
     }
 
+    /// A connection's log: on when its files say `log = true` (`said`), or say nothing and the
+    /// settings log every session. Where it goes is the person's alone.
+    pub(crate) fn session_log_for(&self, said: Option<bool>) -> Option<SessionLog> {
+        said.unwrap_or(self.session_log.every_session)
+            .then(|| SessionLog {
+                directory: self.session_log.directory_in(&self.personal),
+                file_name: self.session_log.file_name.clone(),
+                format: self.session_log.format,
+            })
+    }
+
+    /// The person's `[session_log]` in `ssh/settings.toml`: whether every session writes its
+    /// log, and where and how the logs are written (TERM-8).
+    #[must_use]
+    pub fn with_session_log(mut self, settings: SessionLogSettings) -> Config {
+        self.session_log = settings;
+        self
+    }
+
     pub fn resolve(&self, key: &ConnectionKey) -> Result<ResolvedConnection, ResolveError> {
         self.resolve_with(key, &|name| std::env::var(name).ok())
     }
@@ -686,6 +708,13 @@ impl Config {
             None => self.every_trusted_known_hosts(),
         };
         resolved.agent_access = self.agents.access(key);
+        resolved.log = self.session_log_for(
+            inherited
+                .server()
+                .session
+                .as_ref()
+                .and_then(|session| session.log),
+        );
         Ok(resolved)
     }
 
@@ -2111,6 +2140,7 @@ pub(crate) fn check_server(
         agent_access: AgentAccess::default(),
         // Set by `resolve_with`, from the trust of the folders.
         team_known_hosts: Vec::new(),
+        log: None,
     })
 }
 

@@ -186,6 +186,8 @@ impl Config {
             legacy_algorithms: false,
             agent_access: AgentAccess::default(),
             team_known_hosts: self.every_trusted_known_hosts(),
+            // No file to say otherwise: the settings decide.
+            log: self.session_log_for(None),
         }
     }
 }

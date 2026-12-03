@@ -348,6 +348,13 @@
             "type": "string"
           }
         },
+        "log": {
+          "description": "Write the session's output to a file (TERM-8), where and how the person's settings say:\n`true` turns it on, `false` off. Absent, the settings' `every_session` decides.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "x11": {
           "description": "Forward X11. Off when absent.",
           "type": [

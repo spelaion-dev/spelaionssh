@@ -440,6 +440,8 @@ export type ConnectionFields_Deserialize = {
 	/**  A port for files that is not the shell's: a connection of its own. */
 	filesPort?: number | null,
 	filesNameEncoding?: string | null,
+	/**  `[session] log`: the session's output written to a file, where the settings say. */
+	sessionLog?: boolean | null,
 };
 
 /**
@@ -482,6 +484,8 @@ export type ConnectionFields_Serialize = {
 	/**  A port for files that is not the shell's: a connection of its own. */
 	filesPort: number | null,
 	filesNameEncoding: string | null,
+	/**  `[session] log`: the session's output written to a file, where the settings say. */
+	sessionLog: boolean | null,
 };
 
 /**  One connection of the list. Nothing in it is resolved: a host may name a variable. */
@@ -846,6 +850,8 @@ export type LanguageItem = "system" | "en" | "es";
 
 export type LineKindItem = "key" | "revoked" | "certAuthority" | "unknown";
 
+export type LogFormatItem = "text" | "raw";
+
 export type MiddleButtonItem = "paste" | "nothing";
 
 /**  What a connection needs that the person has not given: asked together, once. */
@@ -1126,7 +1132,12 @@ export type SessionEvent_Deserialize = { event: "opened"; session: SessionItem_D
  *  A password the person asked to remember was not saved in the system keychain;
  *  `message` says why, never the password. The session goes on.
  */
-{ event: "secretNotSaved"; session: SessionIdItem; message: string };
+{ event: "secretNotSaved"; session: SessionIdItem; message: string } | 
+/**
+ *  The session's log could not be written; `message` names the file and why. The session
+ *  goes on.
+ */
+{ event: "sessionLogFailed"; session: SessionIdItem; message: string };
 
 /**  What the core announced, told to every window. */
 export type SessionEvent_Serialize = { event: "opened"; session: SessionItem_Serialize } | { event: "changed"; session: SessionIdItem; state: SessionStateItem_Serialize } | 
@@ -1142,7 +1153,12 @@ export type SessionEvent_Serialize = { event: "opened"; session: SessionItem_Ser
  *  A password the person asked to remember was not saved in the system keychain;
  *  `message` says why, never the password. The session goes on.
  */
-{ event: "secretNotSaved"; session: SessionIdItem; message: string };
+{ event: "secretNotSaved"; session: SessionIdItem; message: string } | 
+/**
+ *  The session's log could not be written; `message` names the file and why. The session
+ *  goes on.
+ */
+{ event: "sessionLogFailed"; session: SessionIdItem; message: string };
 
 /**  A session's id on the page. Exact up to 2^53, far past any run of the app. */
 export type SessionIdItem = number;
@@ -1262,6 +1278,13 @@ export type SettingsItem_Deserialize = {
 	checkUpdatesOnStart: boolean,
 	/**  Offer pre-releases too, not only releases (SSH-76). */
 	offerPrereleases: boolean,
+	/**  Every session writes its log, unless its server or a folder says otherwise (TERM-8). */
+	logEverySession: boolean,
+	/**  An absolute path; empty for the personal folder's `ssh/logs`. */
+	logDirectory: string,
+	/**  The file's name, from `SettingsLimits::log_file_placeholders`. */
+	logFileName: string,
+	logFormat: LogFormatItem,
 };
 
 /**  Every setting, as the settings page shows and saves it. */
@@ -1301,6 +1324,13 @@ export type SettingsItem_Serialize = {
 	checkUpdatesOnStart: boolean,
 	/**  Offer pre-releases too, not only releases (SSH-76). */
 	offerPrereleases: boolean,
+	/**  Every session writes its log, unless its server or a folder says otherwise (TERM-8). */
+	logEverySession: boolean,
+	/**  An absolute path; empty for the personal folder's `ssh/logs`. */
+	logDirectory: string,
+	/**  The file's name, from `SettingsLimits::log_file_placeholders`. */
+	logFileName: string,
+	logFormat: LogFormatItem,
 };
 
 /**  What the settings may be, as the configuration checks them. */
@@ -1313,6 +1343,9 @@ export type SettingsLimits = {
 	maxLockUnusedKeysAfter: number,
 	maxWindowTitle: number,
 	windowTitlePlaceholders: string[],
+	logFilePlaceholders: string[],
+	/**  The folder of the logs when the settings name none. */
+	defaultLogDirectory: string,
 };
 
 /**  The settings as the file says them, or every default and why the file is not used. */

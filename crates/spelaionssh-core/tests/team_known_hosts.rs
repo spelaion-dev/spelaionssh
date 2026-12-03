@@ -179,7 +179,8 @@ async fn settled(
                 | CoreEvent::LegacyAlgorithms { .. }
                 | CoreEvent::SessionNotices { .. }
                 | CoreEvent::GroupChanged { .. }
-                | CoreEvent::SecretNotSaved { .. } => {}
+                | CoreEvent::SecretNotSaved { .. }
+                | CoreEvent::SessionLogFailed { .. } => {}
             }
         }
     })

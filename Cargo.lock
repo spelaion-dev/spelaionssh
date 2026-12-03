@@ -4741,6 +4741,7 @@ dependencies = [
  "dbus-secret-service-keyring-store",
  "encoding_rs",
  "getrandom 0.4.3",
+ "jiff 1.1.0",
  "keyring-core",
  "log",
  "russh-sftp",
@@ -4754,6 +4755,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "vt100",
+ "vte",
  "windows-native-keyring-store",
  "zeroize",
 ]

@@ -13,6 +13,10 @@ publish.workspace = true
 async-trait.workspace = true
 # A Telnet device's character encoding (`terminal.encoding`, ADR-012).
 encoding_rs.workspace = true
+# The session log (TERM-8): the text form reads the output as a terminal does, with the parser
+# vt100 itself uses, and the file's name holds the local date and time.
+vte = "0.15"
+jiff = "1"
 spelaion-transport.workspace = true
 spelaionssh-config.workspace = true
 # The audit of agents' calls (agents.rs, ADR-011, ADR-013).

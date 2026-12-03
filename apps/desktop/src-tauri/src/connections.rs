@@ -331,6 +331,8 @@ pub struct ConnectionFields {
     /// A port for files that is not the shell's: a connection of its own.
     pub files_port: Option<u16>,
     pub files_name_encoding: Option<String>,
+    /// `[session] log`: the session's output written to a file, where the settings say.
+    pub session_log: Option<bool>,
 }
 
 impl ConnectionFields {
@@ -384,6 +386,7 @@ impl ConnectionFields {
             files_protocol: files.protocol.map(Into::into),
             files_port: files.port,
             files_name_encoding: files.name_encoding,
+            session_log: session.log,
         }
     }
 
@@ -443,6 +446,7 @@ impl ConnectionFields {
                 }),
             agent_forwarding: self.agent_forwarding,
             x11: self.x11,
+            log: self.session_log,
         };
         server.session = (session != SessionSection::default()).then_some(session);
         let files = FilesSection {
@@ -537,6 +541,7 @@ fn shown(server: &ServerFile, field: &Field) -> Option<String> {
         }),
         Field::FilesPort => files.port.map(|port| port.to_string()),
         Field::FilesNameEncoding => files.name_encoding,
+        Field::SessionLog => flag(session.log),
     }
 }
 

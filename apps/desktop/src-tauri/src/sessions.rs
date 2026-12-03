@@ -366,6 +366,12 @@ pub enum SessionEvent {
         session: SessionIdItem,
         message: String,
     },
+    /// The session's log could not be written; `message` names the file and why. The session
+    /// goes on.
+    SessionLogFailed {
+        session: SessionIdItem,
+        message: String,
+    },
 }
 
 impl From<CoreEvent> for SessionEvent {
@@ -416,6 +422,10 @@ impl From<CoreEvent> for SessionEvent {
                 members: members.into_iter().map(|m| SessionIdItem(m.0)).collect(),
             },
             CoreEvent::SecretNotSaved { session, message } => Self::SecretNotSaved {
+                session: SessionIdItem(session.0),
+                message,
+            },
+            CoreEvent::SessionLogFailed { session, message } => Self::SessionLogFailed {
                 session: SessionIdItem(session.0),
                 message,
             },
@@ -537,8 +547,10 @@ pub async fn open_quick_session(
 /// The personal folder's files and the open team folders', with the settings' keepalive for
 /// servers that set none.
 pub(crate) fn load_config(personal: &std::path::Path) -> spelaionssh_config::Config {
+    let settings = crate::settings::current();
     crate::connections::load_all(personal)
-        .with_keepalive_interval(crate::settings::current().connection.keepalive_interval)
+        .with_keepalive_interval(settings.connection.keepalive_interval)
+        .with_session_log(settings.session_log)
 }
 
 /// Connects a disconnected or failed session again, in the same tab: the files are read again

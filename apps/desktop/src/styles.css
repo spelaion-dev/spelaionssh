@@ -1256,6 +1256,12 @@ button {
   font-weight: 600;
   line-height: var(--leading-lg);
 }
+.settings-subheading {
+  margin: var(--space-lg) 0 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+  line-height: var(--leading-md);
+}
 .settings-field {
   max-width: var(--settings-field-w);
 }

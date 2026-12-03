@@ -309,6 +309,12 @@ follow_active_tab = false       # the tree selects the server of the tab in fron
 [updates]                       # the app's signed updates, from its GitHub releases
 check_on_start = true           # ask for a newer version when the app starts
 prereleases = false             # offer pre-releases too (0.3.0-rc.1)
+
+[session_log]                   # writing sessions' output to files (TERM-8)
+every_session = false           # a server or folder can still turn its own on or off
+directory = ""                  # a full path; empty is ssh/logs in this folder
+file_name = "{name}_{date}_{time}.log"  # {name}, {host}, {date}, {time}; no folders
+format = "text"                 # text (as shown) or raw (the bytes the server sent)
 ```
 
 ### `ssh/agents.toml`
@@ -542,6 +548,32 @@ name_encoding = "iso-8859-1"  # absent: utf-8
 - SSH only: a Telnet server cannot have it, and a folder's does not reach one. No external
   program is ever started (ADR-010).
 
+## Session log
+
+A session can write what its server sends to a file (TERM-8):
+
+```toml
+[session]
+log = true
+```
+
+- Off unless something turns it on. `log = true` in a server's or a folder's `[session]` turns
+  it on, `false` keeps it off, and a server that says nothing follows the settings'
+  `every_session`. A folder's value is inherited like any other of `[session]`; SSH only, so a
+  Telnet device logs when `every_session` is on.
+- Where and how are yours alone: the folder, the file's name and its form are in
+  `[session_log]` of your settings, so a team folder can turn a server's log on but never
+  choose where it goes. The server's name and host are written into the file's name with
+  `/`, `\`, `:` and the other characters a system refuses replaced by `_`: a server named
+  `../x` writes `.._x.log`, in the log folder.
+- Only the server's output is written, never what you type: a password typed at a prompt
+  that does not echo it is not in the file. A program that shows what you type shows it in
+  the file too, as on the screen.
+- `text` is what the screen shows: the characters and line breaks, without colors and cursor
+  moves. `raw` is the bytes as they came, in the server's encoding.
+- Each connection writes a new file, named with the date and time it started; one that never
+  connects writes none. A file that cannot be written stops the log, not the session.
+
 ## Variables
 
 | Form | Value |
@@ -608,7 +640,8 @@ The nearest value wins: the server's own, then each `_folder.toml` going up to `
 - A single value replaces: `user`, `port`, `env`, `tunnel`, `password`, `knock_pause_ms`,
   `legacy_algorithms`.
 - A list replaces whole: `auth`, `tags`, `knock`.
-- A table merges field by field: `[terminal]`, `[session]`, `[files]`; `env` inside `[session]` merges
+- A table merges field by field: `[terminal]`, `[session]` (`log` among them), `[files]`;
+  `env` inside `[session]` merges
   variable by variable.
 - `host`, `name` and `description` are never inherited. A folder's own `name` and
   `description` are for the folder in the tree, and a folder file has no `host`.

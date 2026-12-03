@@ -630,6 +630,18 @@ export function ConnectionDialog({
                   />
                 </div>
               </div>
+              <div className="field-row">
+                <div className="field-grow">
+                  <SelectField
+                    id={field("sessionLog")}
+                    label={t("editor.sessionLog")}
+                    help={t("editor.sessionLogHelp")}
+                    value={form.sessionLog}
+                    options={switchChoices("session.log")}
+                    onChange={(value) => set("sessionLog", value)}
+                  />
+                </div>
+              </div>
             </>
           )}
           <div className="field-row">
