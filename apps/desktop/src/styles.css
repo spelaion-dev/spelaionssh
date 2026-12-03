@@ -948,6 +948,74 @@ button {
   line-height: var(--leading-xs);
   white-space: nowrap;
 }
+/* ---------------------------------------------------------------- split panes */
+/* A split tab's panes (SSH-40, SSH-173): a split lays its places out side by side (row) or one
+   under another (column), each growing by its share; the divider sits after each place but the
+   last, on the split's axis. A pane fills its place; the focused one of a split shows it. A
+   zoomed pane covers the whole tab, the others keeping their place under it. */
+.panes {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.pane-split {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.pane-split-row,
+.pane-split-row > .pane-slot {
+  flex-direction: row;
+}
+.pane-split-column,
+.pane-split-column > .pane-slot {
+  flex-direction: column;
+}
+.pane-slot {
+  display: flex;
+  flex-basis: 0;
+  min-width: 0;
+  min-height: 0;
+}
+.pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  box-shadow: var(--shadow-pane);
+}
+.pane[data-focused] {
+  box-shadow: var(--shadow-pane-focused);
+}
+.pane[hidden] {
+  display: none;
+}
+.pane-zoomed {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-sticky);
+  background: var(--terminal-bg);
+}
+.pane-divider {
+  flex: none;
+  background: var(--line);
+}
+.pane-divider:hover {
+  background: var(--accent);
+}
+.pane-split-row > .pane-slot > .pane-divider {
+  width: var(--space-xs);
+  cursor: col-resize;
+}
+.pane-split-column > .pane-slot > .pane-divider {
+  height: var(--space-xs);
+  cursor: row-resize;
+}
+
 /* A session's environment type (SSH-131): its name above the terminal, and, with the
    settings, a border of its tone around the pane drawn over its edge. */
 .pane-header {

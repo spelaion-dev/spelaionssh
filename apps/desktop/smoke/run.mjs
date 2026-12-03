@@ -232,6 +232,49 @@ async function environments(page) {
   await page.closeTab("Smoke changed");
 }
 
+/** The rectangles of the tab in front and of its terminals, `[panel, ...terminals]`. */
+function boxes() {
+  return driver.evaluate(`(() => {
+    const panel = document.querySelector('.tab-panel:not([hidden])');
+    const box = (e) => { const r = e.getBoundingClientRect(); return { w: r.width, h: r.height }; };
+    return [box(panel), ...[...panel.querySelectorAll('.terminal-host')].map(box)];
+  })()`);
+}
+
+/** SSH-173 (SSH-40): a single terminal fills its whole tab; a split tab shows both panes,
+ *  each filling its half, with a divider between them. */
+async function panesFill(page) {
+  const [panel, terminal] = await boxes();
+  // The status line under it and the padding take a little; the rest is the terminal's.
+  if (!(terminal && terminal.h >= panel.h * 0.85 && terminal.w >= panel.w * 0.95)) {
+    throw new Error(`the terminal does not fill its tab: ${JSON.stringify({ panel, terminal })}`);
+  }
+  // Alt+Shift+Plus splits to the right, Alt+Shift+Minus down: each time a second session of
+  // the same server, in a pane of its own; then Ctrl+Shift+W closes it, asking first.
+  for (const [key, row] of [["+", true], ["-", false]]) {
+    await driver.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', altKey: true, shiftKey: true, bubbles: true }))`);
+    await page.waitFor("two panes and a divider", `document.querySelectorAll('.tab-panel:not([hidden]) .pane').length === 2 && !!document.querySelector('.tab-panel:not([hidden]) .pane-divider')`);
+    await page.waitFor("the second pane connected", `document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host').length === 2`);
+    const [split, one, other] = await boxes();
+    for (const half of [one, other]) {
+      const along = row ? half.w / split.w : half.h / split.h;
+      const across = row ? half.h / split.h : half.w / split.w;
+      if (!(half && along >= 0.4 && along <= 0.6 && across >= 0.8)) {
+        throw new Error(`a pane does not fill its half: ${JSON.stringify({ row, split, one, other })}`);
+      }
+    }
+    await page.shot(row ? "05g-split-right" : "05h-split-down");
+    await driver.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'W', ctrlKey: true, shiftKey: true, bubbles: true }))`);
+    await page.waitFor("the question before closing a live session", `document.querySelector('dialog[open]')?.innerText`);
+    const confirm = await page.mark("the confirmation's action", `document.querySelector('dialog[open] .button-danger, dialog[open] .button-primary')`);
+    await driver.evaluate(`document.querySelector(${JSON.stringify(confirm)}).click()`);
+    await page.waitFor("one terminal again", `document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host').length === 1 && !document.querySelector('.tab-panel:not([hidden]) .pane-divider')`);
+    const [again, alone] = await boxes();
+    if (!(alone && alone.h >= again.h * 0.85)) throw new Error(`the terminal does not fill its tab again: ${JSON.stringify({ again, alone })}`);
+  }
+  log(`a terminal fills its tab (${Math.round(terminal.h)} of ${Math.round(panel.h)} px high), and each pane its half`);
+}
+
 async function scenario(page) {
   step = "start";
   await page.waitFor("the connections", `document.querySelectorAll('[role=treeitem]').length === 2`);
@@ -281,6 +324,9 @@ async function scenario(page) {
   await page.typeInTerminal(config.command);
   await page.waitForTerminal(config.expect);
   await page.shot("05-command");
+
+  step = "the terminal fills its tab, and a split shows both panes filling their halves";
+  await panesFill(page);
 
   step = "close the session";
   // A live session asks before it closes (SSH-23, the default setting).
