@@ -2,6 +2,7 @@
 // what it saves, the tabs a connection opens, and the text of a command's error. Every file is
 // read and written by the configuration, through the commands of `bindings.ts`: nothing here
 // decides what a file may say, only what the person typed.
+import type { ContainerTab } from "./containers";
 import type { Environment } from "./environment";
 import type {
   AuthMethodItem,
@@ -532,6 +533,8 @@ export type Tab = {
   readonly remoteTitle: string | null;
   /** A quick connection's target (CONN-5): no file holds it until it is saved. */
   readonly quick: QuickItem | null;
+  /** A container's session (SSH-95): the container it opens again, on its host's connection. */
+  readonly container: ContainerTab | null;
   /** The server's files are shown beside the terminal (SSH-53). */
   readonly filesPanel: boolean;
 };
@@ -545,8 +548,9 @@ export type Tabs = { readonly tabs: readonly Tab[]; readonly active: number | nu
 
 export const NO_TABS: Tabs = { tabs: [], active: null, groups: new Map() };
 
-/** A tab moved here from another window (SSH-41), added to the strip and in front. */
-export function adopted(tabs: Tabs, tab: Tab): Tabs {
+/** `tab`, its session already open, added to the strip and in front: a tab moved here from
+ *  another window (SSH-41), or a container's (SSH-95). */
+export function addedTab(tabs: Tabs, tab: Tab): Tabs {
   return withLeader(tabs, tab);
 }
 
@@ -618,6 +622,7 @@ export function opened(tabs: Tabs, connection: Connection, id: number): Tabs {
     customName: null,
     remoteTitle: null,
     quick: null,
+    container: null,
     filesPanel: false,
   };
   return withLeader(tabs, tab);
@@ -639,9 +644,10 @@ export function withFilesPanel(tabs: Tabs, id: number, shown: boolean): Tabs {
 }
 
 /** Whether a tab can show its server's files: an SSH server's, saved (a quick connection's key
- *  names no file the core can open files from). */
+ *  names no file the core can open files from), and not a container's session: those would be
+ *  its host's files, not the container's. */
 export function hasFiles(tab: Tab): boolean {
-  return tab.protocol === "ssh" && tab.quick === null;
+  return tab.protocol === "ssh" && tab.quick === null && tab.container === null;
 }
 
 /** A quick connection's tab, its session already opened: after the others, and active. Its
@@ -661,6 +667,7 @@ export function openedQuick(tabs: Tabs, target: QuickItem, session: number, id: 
     customName: null,
     remoteTitle: null,
     quick: target,
+    container: null,
     filesPanel: false,
   };
   return { ...tabs, tabs: [...tabs.tabs, tab], active: id };

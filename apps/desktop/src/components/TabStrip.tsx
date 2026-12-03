@@ -36,6 +36,7 @@ export function TabStrip({
   onMove,
   onSplit,
   onTile,
+  onContainers,
   splitTabs,
   windows,
   onMoveToWindow,
@@ -60,6 +61,8 @@ export function TabStrip({
   onSplit: (id: number, direction: "row" | "column") => void;
   /** Lays a split tab's panes out as an even grid. */
   onTile: (id: number) => void;
+  /** Shows its host's containers beside the tab's focused pane (SSH-95). */
+  onContainers: (id: number) => void;
   /** The tabs that are split into panes. */
   splitTabs: ReadonlySet<number>;
   /** The app's other windows, which a tab can be moved to. */
@@ -114,6 +117,7 @@ export function TabStrip({
     { id: "splitRight", label: t("panes.splitRight"), onSelect: () => onSplit(tab.id, "row") },
     { id: "splitDown", label: t("panes.splitDown"), onSelect: () => onSplit(tab.id, "column") },
     { id: "tile", label: t("panes.tile"), disabled: !splitTabs.has(tab.id), onSelect: () => onTile(tab.id) },
+    { id: "containers", label: t("containers.menu"), disabled: tab.quick !== null || tab.container !== null, onSelect: () => onContainers(tab.id) },
     {
       id: "reconnect",
       label: t("tabs.reconnect"),

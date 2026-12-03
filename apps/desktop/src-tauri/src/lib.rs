@@ -8,6 +8,7 @@
 
 mod agents;
 mod connections;
+mod containers;
 mod edits;
 mod error;
 mod files;
@@ -135,6 +136,9 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             transfer::export_connections,
             transfer::preview_import,
             transfer::import_connections,
+            containers::host_containers,
+            containers::container_action,
+            containers::open_container_session,
             settings::get_settings,
             settings::settings_limits,
             settings::save_settings,

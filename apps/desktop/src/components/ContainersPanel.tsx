@@ -1,0 +1,264 @@
+import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { type ContainerActionItem, type ContainerItem, type ContainerSessionItem, commands, type HostContainersItem } from "../bindings";
+import type { Tab } from "../connections";
+import { type ContainerTab, confirmations, filtered, stateKey } from "../containers";
+import { errorText } from "../errorText";
+import { Dialog } from "./Dialog";
+import { Icon } from "./Icons";
+
+type Listing =
+  | { readonly kind: "loading" }
+  | { readonly kind: "loaded"; readonly host: HostContainersItem }
+  | { readonly kind: "failed"; readonly message: string };
+
+/** Where a container's session opens. */
+export type OpenIn = "pane" | "tab";
+
+/** A host's containers beside its session's terminal (SSH-95, CONT-1 to CONT-4): their state as
+ *  text, a filter, and a shell, the logs, start, stop and restart. A change asks first, twice on
+ *  a server whose environment type is guarded. The arrows move in the list, Enter opens the
+ *  shell, Escape closes the panel. */
+export function ContainersPanel({
+  host,
+  onOpen,
+  onClose,
+}: {
+  /** The host's tab: its connection, its name and whether its type is guarded. */
+  host: Tab;
+  onOpen: (container: ContainerTab, where: OpenIn) => void;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation("shell");
+  const id = useId();
+  const list = useRef<HTMLUListElement>(null);
+  const [listing, setListing] = useState<Listing>({ kind: "loading" });
+  const [filter, setFilter] = useState("");
+  const [selected, setSelected] = useState(0);
+  const [openIn, setOpenIn] = useState<OpenIn>("pane");
+  const [asking, setAsking] = useState<{ readonly action: ContainerActionItem; readonly name: string; readonly step: 1 | 2 } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    const result = await commands.hostContainers(host.key);
+    setListing(
+      result.status === "ok" ? { kind: "loaded", host: result.data } : { kind: "failed", message: errorText(t, "open", result.error) },
+    );
+  }, [host.key, t]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  useEffect(() => {
+    list.current?.focus();
+  }, [listing.kind]);
+
+  const engine = listing.kind === "loaded" && listing.host.kind === "listed" ? listing.host.engine : null;
+  const shown = listing.kind === "loaded" && listing.host.kind === "listed" ? filtered(listing.host.containers, filter) : [];
+  const current: ContainerItem | undefined = shown[Math.min(selected, shown.length - 1)];
+
+  const open = (session: ContainerSessionItem) => {
+    if (engine && current) onOpen({ engine, name: current.name, session }, openIn);
+  };
+  const act = async (action: ContainerActionItem, name: string) => {
+    if (!engine) return;
+    setNotice(null);
+    const result = await commands.containerAction(host.key, engine, name, action);
+    if (result.status === "error") setNotice(errorText(t, "open", result.error));
+    await load();
+  };
+  const confirm = () => {
+    if (!asking) return;
+    if (asking.step < confirmations(host.guardedType !== null)) {
+      setAsking({ ...asking, step: 2 });
+      return;
+    }
+    setAsking(null);
+    void act(asking.action, asking.name);
+  };
+
+  const onListKey = (event: KeyboardEvent<HTMLUListElement>) => {
+    switch (event.key) {
+      case "ArrowDown":
+        event.preventDefault();
+        setSelected((index) => Math.min(index + 1, Math.max(shown.length - 1, 0)));
+        return;
+      case "ArrowUp":
+        event.preventDefault();
+        setSelected((index) => Math.max(index - 1, 0));
+        return;
+      case "Home":
+        event.preventDefault();
+        setSelected(0);
+        return;
+      case "End":
+        event.preventDefault();
+        setSelected(Math.max(shown.length - 1, 0));
+        return;
+      case "Enter":
+        event.preventDefault();
+        open("shell");
+        return;
+      default:
+        return;
+    }
+  };
+
+  const body = () => {
+    switch (listing.kind) {
+      case "loading":
+        return <p className="containers-note">{t("containers.loading")}</p>;
+      case "failed":
+        return (
+          <p className="containers-note containers-trouble" role="alert">
+            <Icon name="error" />
+            <span>{listing.message}</span>
+          </p>
+        );
+      case "loaded":
+        switch (listing.host.kind) {
+          case "noEngine":
+            return <p className="containers-note">{t("containers.noEngine")}</p>;
+          case "notAllowed":
+            return (
+              <p className="containers-note" role="status">
+                {t("containers.notAllowed", { engine: listing.host.engine, message: listing.host.message })}
+              </p>
+            );
+          case "listed":
+            return shown.length === 0 ? (
+              <p className="containers-note">{t(filter === "" ? "containers.none" : "containers.noMatch")}</p>
+            ) : (
+              <ul
+                ref={list}
+                className="containers-list"
+                role="listbox"
+                tabIndex={0}
+                aria-label={t("containers.list")}
+                aria-activedescendant={current ? `${id}-${current.id}` : undefined}
+                onKeyDown={onListKey}
+              >
+                {shown.map((container, index) => {
+                  const state = stateKey(container.state);
+                  return (
+                    <li
+                      key={container.id}
+                      id={`${id}-${container.id}`}
+                      role="option"
+                      aria-selected={container === current}
+                      className="containers-row"
+                      onClick={() => setSelected(index)}
+                      onDoubleClick={() => engine && onOpen({ engine, name: container.name, session: "shell" }, openIn)}
+                    >
+                      <span className="containers-name">{container.name}</span>
+                      <span className={container.state.state === "running" ? "badge tone-green" : "badge tone-neutral"}>
+                        {t(state.key, { ...state.values })}
+                      </span>
+                      <span className="containers-image">{container.image}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            );
+          default: {
+            const unknown: never = listing.host;
+            return unknown;
+          }
+        }
+      default: {
+        const unknown: never = listing;
+        return unknown;
+      }
+    }
+  };
+
+  const disabled = !engine || !current;
+  return (
+    <aside
+      className="containers-panel"
+      aria-label={t("containers.title", { name: host.name })}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !asking) {
+          event.preventDefault();
+          onClose();
+        }
+      }}
+    >
+      <div className="containers-header">
+        <h3 className="containers-heading">{t("containers.heading")}</h3>
+        <button type="button" className="icon-button" aria-label={t("containers.refresh")} title={t("containers.refresh")} onClick={() => void load()}>
+          <Icon name="reached" />
+        </button>
+        <button type="button" className="icon-button" aria-label={t("containers.close")} title={t("containers.close")} onClick={onClose}>
+          <Icon name="close" />
+        </button>
+      </div>
+      <input
+        className="field-input containers-filter"
+        type="search"
+        aria-label={t("containers.filter")}
+        placeholder={t("containers.filter")}
+        value={filter}
+        onChange={(event) => {
+          setFilter(event.target.value);
+          setSelected(0);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown") {
+            event.preventDefault();
+            list.current?.focus();
+          }
+        }}
+      />
+      {body()}
+      {notice !== null && (
+        <p className="containers-note containers-trouble" role="alert">
+          <Icon name="error" />
+          <span>{notice}</span>
+        </p>
+      )}
+      <div className="containers-actions">
+        <button type="button" className="button button-primary" disabled={disabled} onClick={() => open("shell")}>
+          {t("containers.shell")}
+        </button>
+        <button type="button" className="button" disabled={disabled} onClick={() => open("logs")}>
+          {t("containers.logs")}
+        </button>
+        {(["start", "stop", "restart"] as const).map((action) => (
+          <button
+            key={action}
+            type="button"
+            className="button"
+            disabled={disabled}
+            onClick={() => current && setAsking({ action, name: current.name, step: 1 })}
+          >
+            {t(`containers.${action}`)}
+          </button>
+        ))}
+        <label className="containers-open-in">
+          <span>{t("containers.openIn")}</span>
+          <select className="field-input" value={openIn} onChange={(event) => setOpenIn(event.target.value === "tab" ? "tab" : "pane")}>
+            <option value="pane">{t("containers.inPane")}</option>
+            <option value="tab">{t("containers.inTab")}</option>
+          </select>
+        </label>
+      </div>
+      {asking && (
+        <Dialog title={t(`containers.ask.${asking.action}`, { name: asking.name })} size="sm" onCancel={() => setAsking(null)}>
+          <p className="dialog-text">
+            {asking.step === 1
+              ? t("containers.ask.body", { name: asking.name, host: host.name })
+              : t("containers.ask.guarded", { name: asking.name, type: host.guardedType ?? "" })}
+          </p>
+          <div className="dialog-actions">
+            <button type="button" className="button" data-autofocus onClick={() => setAsking(null)}>
+              {t("dialog.cancel")}
+            </button>
+            <button type="button" className={asking.action === "start" ? "button button-primary" : "button button-danger"} onClick={confirm}>
+              {t(`containers.${asking.action}`)}
+            </button>
+          </div>
+        </Dialog>
+      )}
+    </aside>
+  );
+}
