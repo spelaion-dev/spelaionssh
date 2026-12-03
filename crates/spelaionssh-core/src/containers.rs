@@ -222,10 +222,10 @@ pub fn container_name(name: &str) -> Result<&str, ContainerError> {
 }
 
 /// The output of a command run to its end.
-struct Ran {
-    stdout: Vec<u8>,
-    stderr: Vec<u8>,
-    status: Option<u32>,
+pub(crate) struct Ran {
+    pub(crate) stdout: Vec<u8>,
+    pub(crate) stderr: Vec<u8>,
+    pub(crate) status: Option<u32>,
 }
 
 /// The exit status of a command the shell did not find.
@@ -288,9 +288,9 @@ impl Core {
         }
     }
 
-    /// Runs `command`, built by this module, on `key`'s host to its end: its own channel of the
-    /// host's connection, no PTY, no input.
-    async fn run_on_host(
+    /// Runs `command`, built by this module or `kube` (ADR-022), on `key`'s host to its end: its
+    /// own channel of the host's connection, no PTY, no input.
+    pub(crate) async fn run_on_host(
         &self,
         key: &ConnectionKey,
         interaction: std::sync::Arc<dyn Interaction>,

@@ -16,13 +16,22 @@
 //!   [`LIMIT`].
 //! - A missing `kubectl`, credentials the cluster refuses, a namespace the account may not read
 //!   and a cluster that does not answer are states of their own, with `kubectl`'s own words.
+//! - **On an SSH connection** (CONT-10, SSH-104, [`Kubectl::on_host`]), for a cluster this
+//!   machine cannot reach: the host's own `kubectl` runs on an exec channel of the host's
+//!   connection, through its whole route, as Docker on a host does, and the host's kubeconfig
+//!   and account decide what is allowed. The command is ADR-022's: the fixed program
+//!   `kubectl`, fixed options, and checked names written bare; an argument with anything a
+//!   shell could read is refused before the host is asked.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use std::sync::Arc;
+
 use serde_json::Value;
-use spelaionssh_config::KubernetesSettings;
+use spelaion_transport::Interaction;
+use spelaionssh_config::{ConnectionKey, KubernetesSettings};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt};
 
 use crate::forwards::{Forward, ForwardId, ForwardOwner, ForwardState, Forwards, KubeTarget};
@@ -53,6 +62,9 @@ pub enum KubeError {
     Unreachable { message: String },
     #[error("kubectl did not answer within {} s, and was stopped", LIMIT.as_secs())]
     TimedOut,
+    /// The host whose `kubectl` runs it was not reached, or took no more sessions.
+    #[error("the host that runs kubectl was not reached: {message}")]
+    HostUnavailable { message: String },
     #[error("kubectl failed: {message}")]
     Failed { message: String },
     /// `kubectl` answered something that is not the JSON it gives.
@@ -138,11 +150,47 @@ pub enum ContainerState {
     Unknown,
 }
 
-/// The person's `kubectl`, with the kubeconfig it reads.
-#[derive(Debug, Clone)]
+/// The program a host runs: ADR-022's fixed program, found on the host's `PATH`.
+const HOST_KUBECTL: &str = "kubectl";
+
+/// The exit status of a command the host's shell did not find.
+const NOT_FOUND: u32 = 127;
+
+/// A `kubectl`: the person's, with the kubeconfig it reads, or a host's.
+#[derive(Clone)]
 pub struct Kubectl {
-    program: PathBuf,
-    kubeconfig: Option<PathBuf>,
+    way: Way,
+}
+
+#[derive(Clone)]
+enum Way {
+    Local {
+        program: PathBuf,
+        kubeconfig: Option<PathBuf>,
+    },
+    /// On `key`'s host, over its connection, asking as a session would in `interaction`'s
+    /// window when there is none.
+    Host {
+        core: crate::Core,
+        key: ConnectionKey,
+        interaction: Arc<dyn Interaction>,
+    },
+}
+
+impl std::fmt::Debug for Kubectl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.way {
+            Way::Local {
+                program,
+                kubeconfig,
+            } => f
+                .debug_struct("Kubectl")
+                .field("program", program)
+                .field("kubeconfig", kubeconfig)
+                .finish(),
+            Way::Host { key, .. } => f.debug_struct("Kubectl").field("host", key).finish(),
+        }
+    }
 }
 
 impl Kubectl {
@@ -162,14 +210,35 @@ impl Kubectl {
         let program = crate::tools::find_program(program.trim())
             .map_err(|why| KubeError::NotInstalled { why })?;
         Ok(Self {
-            program,
-            kubeconfig,
+            way: Way::Local {
+                program,
+                kubeconfig,
+            },
         })
     }
 
-    /// The program that runs, found on this machine.
+    /// The `kubectl` of `key`'s host (CONT-10, SSH-104): run on its connection, with the host's
+    /// own kubeconfig. Whether the host has one is known at the first call.
+    pub fn on_host(
+        core: &crate::Core,
+        key: ConnectionKey,
+        interaction: Arc<dyn Interaction>,
+    ) -> Self {
+        Self {
+            way: Way::Host {
+                core: core.clone(),
+                key,
+                interaction,
+            },
+        }
+    }
+
+    /// The program that runs: found on this machine, or the host's `kubectl`.
     pub fn program(&self) -> &Path {
-        &self.program
+        match &self.way {
+            Way::Local { program, .. } => program,
+            Way::Host { .. } => Path::new(HOST_KUBECTL),
+        }
     }
 
     /// The kubeconfig's contexts, by name.
@@ -286,6 +355,16 @@ impl Kubectl {
         port: u16,
         to_port: u16,
     ) -> Result<ForwardId, KubeError> {
+        let Way::Local {
+            program,
+            kubeconfig,
+        } = &self.way
+        else {
+            // On a host it would listen on the host's loopback, not on this machine's.
+            return Err(KubeError::Failed {
+                message: "a port-forward runs this machine's kubectl, not a host's".into(),
+            });
+        };
         let mut args = vec!["port-forward".into(), context_arg(context)?];
         args.push(namespace_arg(namespace)?);
         args.push("--address=127.0.0.1".into());
@@ -323,8 +402,8 @@ impl Kubectl {
                 to_port,
             },
         );
-        let mut command = self.command(&args);
-        let (task_forwards, program) = (forwards.clone(), self.program.clone());
+        let mut command = local_command(program, kubeconfig.as_deref(), &args);
+        let (task_forwards, program) = (forwards.clone(), program.clone());
         let task = tokio::spawn(async move {
             let message = forward_until_it_ends(&task_forwards, id, &mut command, &program).await;
             task_forwards.set(id, ForwardState::Failed { message });
@@ -333,43 +412,112 @@ impl Kubectl {
         Ok(id)
     }
 
-    /// `kubectl` with `args`, after the kubeconfig named.
-    fn command(&self, args: &[String]) -> tokio::process::Command {
-        let mut command = tokio::process::Command::new(&self.program);
-        if let Some(kubeconfig) = &self.kubeconfig {
-            // Both, so neither the app's KUBECONFIG nor kubectl's default is read instead.
-            command.arg(format!("--kubeconfig={}", kubeconfig.display()));
-            command.env("KUBECONFIG", kubeconfig);
-        }
-        command
-            .args(args)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true);
-        #[cfg(windows)]
-        command.creation_flags(0x0800_0000);
-        command
-    }
-
-    /// Runs `kubectl` once with `args`, after the kubeconfig named: its standard output, or why
-    /// it failed.
+    /// Runs `kubectl` once with `args`: its standard output, or why it failed.
     async fn run(&self, args: Vec<String>) -> Result<Vec<u8>, KubeError> {
-        let mut command = self.command(&args);
-        let output = match tokio::time::timeout(LIMIT, command.output()).await {
-            Err(_) => return Err(KubeError::TimedOut),
-            Ok(Err(error)) => {
-                return Err(KubeError::NotInstalled {
-                    why: format!("{} could not start: {error}", self.program.display()),
-                });
-            }
-            Ok(Ok(output)) => output,
-        };
-        if output.status.success() {
-            return Ok(output.stdout);
+        match &self.way {
+            Way::Local {
+                program,
+                kubeconfig,
+            } => run_here(program, kubeconfig.as_deref(), &args).await,
+            Way::Host {
+                core,
+                key,
+                interaction,
+            } => run_on_host(core, key, interaction.clone(), &args).await,
         }
-        Err(classify(&String::from_utf8_lossy(&output.stderr)))
     }
+}
+
+/// This machine's `program` with `args`, after the kubeconfig named.
+fn local_command(
+    program: &Path,
+    kubeconfig: Option<&Path>,
+    args: &[String],
+) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new(program);
+    if let Some(kubeconfig) = kubeconfig {
+        // Both, so neither the app's KUBECONFIG nor kubectl's default is read instead.
+        command.arg(format!("--kubeconfig={}", kubeconfig.display()));
+        command.env("KUBECONFIG", kubeconfig);
+    }
+    command
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
+    command
+}
+
+/// Runs this machine's `program` once with `args`, after the kubeconfig named.
+async fn run_here(
+    program: &Path,
+    kubeconfig: Option<&Path>,
+    args: &[String],
+) -> Result<Vec<u8>, KubeError> {
+    let mut command = local_command(program, kubeconfig, args);
+    let output = match tokio::time::timeout(LIMIT, command.output()).await {
+        Err(_) => return Err(KubeError::TimedOut),
+        Ok(Err(error)) => {
+            return Err(KubeError::NotInstalled {
+                why: format!("{} could not start: {error}", program.display()),
+            });
+        }
+        Ok(Ok(output)) => output,
+    };
+    if output.status.success() {
+        return Ok(output.stdout);
+    }
+    Err(classify(&String::from_utf8_lossy(&output.stderr)))
+}
+
+/// Runs the host's `kubectl` once with `args` on an exec channel of `key`'s connection
+/// (ADR-022): the fixed program, then each argument written bare, every one of which must hold
+/// nothing a shell could read.
+async fn run_on_host(
+    core: &crate::Core,
+    key: &ConnectionKey,
+    interaction: Arc<dyn Interaction>,
+    args: &[String],
+) -> Result<Vec<u8>, KubeError> {
+    if let Some(unsafe_arg) = args.iter().find(|arg| !bare(arg)) {
+        return Err(KubeError::BadName {
+            what: "name to send to a host",
+            name: unsafe_arg.clone(),
+        });
+    }
+    let command = format!("{HOST_KUBECTL} {}", args.join(" "));
+    let ran = tokio::time::timeout(LIMIT, core.run_on_host(key, interaction, &command))
+        .await
+        .map_err(|_| KubeError::TimedOut)?
+        .map_err(|error| match error {
+            crate::containers::ContainerError::Unavailable(message)
+            | crate::containers::ContainerError::NoFreeSession(message) => {
+                KubeError::HostUnavailable { message }
+            }
+            other @ (crate::containers::ContainerError::InvalidName { .. }
+            | crate::containers::ContainerError::Failed { .. }) => KubeError::Failed {
+                message: other.to_string(),
+            },
+        })?;
+    match ran.status {
+        Some(0) => Ok(ran.stdout),
+        Some(NOT_FOUND) => Err(KubeError::NotInstalled {
+            why: "the host has no kubectl on its PATH".into(),
+        }),
+        Some(_) | None => Err(classify(&String::from_utf8_lossy(&ran.stderr))),
+    }
+}
+
+/// Whether `arg` may be written bare in a command a POSIX shell reads (ADR-022's part 3): only
+/// letters, digits and `_ . / : @ = , -`, none of which a shell interprets there.
+fn bare(arg: &str) -> bool {
+    !arg.is_empty()
+        && arg
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_./:@=,-".contains(c))
 }
 
 /// Runs `kubectl port-forward` until it exits, telling `forwards` when it listens. Returns why
@@ -833,6 +981,35 @@ mod tests {
             forwards.list().is_empty(),
             "nothing was listed, nothing ran"
         );
+    }
+
+    #[test]
+    fn only_what_a_shell_reads_as_itself_is_sent_to_a_host() {
+        for good in [
+            "--context=arn:aws:eks:eu-west-1:1:cluster/prod",
+            "--context=me@cluster",
+            "--namespace=spelaion-apps",
+            "--selector=app=web,app.kubernetes.io/name=web-1.0",
+            "deployments.apps,statefulsets.apps",
+        ] {
+            assert!(bare(good), "{good}");
+        }
+        for bad in [
+            "--context=a'b",
+            "--context=a b",
+            "--context=a;b",
+            "--context=$(id)",
+            "--context=`id`",
+            r"--context=a\b",
+            "--context=a\"b",
+            "--context=a|b",
+            "--context=a&b",
+            "--context=a*",
+            "--context=~root",
+            "",
+        ] {
+            assert!(!bare(bad), "{bad}");
+        }
     }
 
     #[test]

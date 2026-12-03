@@ -448,8 +448,13 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   "Forwarding from 127.0.0.1:…" line; when the child exits, its standard error is the
   `Failed` message. Tested against the fixtures' `spelaion-forward/echo`: it answers, and the
   forward is down after its pod is deleted.
-- Not here yet: a session in a pod (`kubectl exec` in a local pseudo-terminal), clusters
-  through a bastion (CONT-10), and a team folder's cluster entries (CONT-11).
+- `Kubectl::on_host` (SSH-104) runs the same listings through `Core::run_on_host`
+  (containers.rs's channel of the host's connection); `bare` is the last check, on every
+  argument, before the command is joined. Tested against testing/docker's `kubehost` behind
+  both bastions (`tests/kube_host.rs`): its three accounts (administrator, reader, no
+  `kubectl`) and ADR-022's hostile names, with SFTP showing that nothing they say ran.
+- Not here yet: a session in a pod (`kubectl exec`, locally or on a host), and a team folder's
+  cluster entries (CONT-11).
 
 ## How the actor works
 - Typing at a BusyBox prompt (SSH-184, `src/settle.rs`): BusyBox's `ash` asks the terminal

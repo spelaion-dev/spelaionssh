@@ -1,0 +1,22 @@
+# The host that has kubectl (SSH-104): keys only, a shell, SFTP (for the tests to look at the
+# host's files), and each account's PATH as its role needs.
+Port 22
+HostKey /etc/ssh/ssh_host_ed25519_key
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+
+# The keys come from ./keys, mounted at /keys (on Windows, 0777), which StrictModes refuses.
+StrictModes no
+AuthorizedKeysFile /keys/authorized_keys
+PermitTTY yes
+Subsystem sftp /usr/lib/ssh/sftp-server
+LogLevel VERBOSE
+PerSourcePenalties no
+MaxStartups 200
+
+Match User spelaion,spelaion-reader
+  SetEnv PATH=/usr/local/bin:/usr/bin:/bin
+Match User spelaion-nokubectl
+  SetEnv PATH=/usr/bin:/bin
