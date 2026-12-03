@@ -284,6 +284,12 @@ jobs:
           path: dist/*
           if-no-files-found: error
           retention-days: 14
+      # SSH-175: every update artifact verifies against the public key this build gave the app
+      # (the committed one for a tag; the throwaway one in a rehearsal). A secret that is not
+      # the key the app trusts stops the run here, before the job that publishes.
+      - name: Check the update signatures against the key the app trusts
+        shell: bash
+        run: node apps/desktop/scripts/release.mjs verify-artifacts dist "$RUNNER_TEMP/update.conf.json"
       # PERF-2: an installer under 20 MB. The AppImage carries WebKitGTK and GTK themselves, so
       # it is measured and reported, not held to the budget (docs/releasing.md).
       - name: Check the installers' size (PERF-2)
