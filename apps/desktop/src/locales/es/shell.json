@@ -559,5 +559,11 @@
     "personal": "Personal",
     "saveIn": "Guardar en",
     "saveInHelp": "Tu carpeta personal, o una carpeta de equipo en la que confías y puedes guardar. Un archivo guardado en una carpeta de equipo no necesita revisión en este equipo; tus compañeros lo revisan en el repositorio."
+  },
+  "quick": {
+    "label": "Conexión rápida",
+    "placeholder": "usuario@host:puerto, ssh:// o telnet://",
+    "notSaved": "{{target}} es una conexión rápida: no está guardada.",
+    "save": "Guardar la conexión…"
   }
 }

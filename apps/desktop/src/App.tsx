@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { commands, events, type MissingValuesItem, type SessionStateItem, type SettingsState_Serialize } from "./bindings";
 import { ActivityBar } from "./components/ActivityBar";
+import { ConnectionDialog } from "./components/ConnectionDialog";
 import { Dialog } from "./components/Dialog";
 import { EmptyState } from "./components/EmptyState";
 import { Icon } from "./components/Icons";
@@ -21,8 +22,14 @@ import {
   type Tab,
   type Tabs,
   withSession,
+  openedQuick,
+  type QuickItem,
+  quickForm,
+  savedQuick,
+  type Section,
 } from "./connections";
 import { errorText } from "./errorText";
+import { savePlaces } from "./teams";
 import { applyLanguage } from "./i18n";
 import { isTrouble, refusedKey, stateText } from "./sessionState";
 import {
@@ -225,6 +232,22 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     startSession(id, connection.key);
   };
 
+  /** Opens a quick connection (CONN-5) in a new tab: `null`, or why what was typed is not one
+   *  (said under the field, where it was typed). */
+  const openQuick = async (text: string): Promise<string | null> => {
+    const result = await commands.openQuickSession(text, OPENING_SIZE);
+    if (result.status === "error") return errorText(t, "open", result.error);
+    const id = newTabId();
+    setTabs((current) => openedQuick(current, result.data.target, result.data.session, id));
+    return null;
+  };
+
+  /** The tab whose quick connection is being saved, in the connection editor. */
+  const [savingQuick, setSavingQuick] = useState<{ readonly tab: number; readonly target: QuickItem } | null>(null);
+  /** The connection the tree shows next, after one was saved here: it reloads and selects it. */
+  const [treeReload, setTreeReload] = useState<{ readonly key: Connection["key"]; readonly n: number } | null>(null);
+  const showInTree = (key: Connection["key"]) => setTreeReload((current) => ({ key, n: (current?.n ?? 0) + 1 }));
+
   /** Opens the session of tab `id`, and gives the tab its session or the refusal. */
   const startSession = (id: number, key: Connection["key"]) => {
     void commands.openSession(key, OPENING_SIZE).then((result) => {
@@ -243,6 +266,11 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const duplicateTab = (id: number) => {
     const tab = tabsRef.current.tabs.find((candidate) => candidate.id === id);
     if (!tab) return;
+    if (tab.quick) {
+      // A quick connection is opened again from what was typed.
+      void openQuick(tab.quick.text);
+      return;
+    }
     const copy = newTabId();
     setTabs((current) => duplicated(current, tab, copy));
     startSession(copy, tab.key);
@@ -300,6 +328,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           onOpen={openConnection}
           activeKey={active ? active.key : null}
           followActiveTab={settings?.followActiveTab ?? false}
+          onQuick={openQuick}
+          reloadTo={treeReload}
         />
       )}
       <main className="main" aria-label={t("sessions.label")}>
@@ -334,6 +364,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                 onDismissNotSaved={dismissNotSaved}
                 settings={settings}
                 onTitle={(session, text) => setTabs((current) => withRemoteTitle(current, session, text))}
+                onSaveQuick={(target) => setSavingQuick({ tab: tab.id, target })}
               />
             </div>
           ))}
@@ -351,6 +382,24 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             const { connection } = asking;
             setAsking(null);
             openTab(connection);
+          }}
+        />
+      )}
+      {savingQuick && (
+        <ConnectionDialog
+          // A quick connection is saved among the personal ones; moving it to a team folder is
+          // the tree's.
+          mode={{ kind: "add", places: savePlaces([]) }}
+          initial={quickForm(savingQuick.target)}
+          said={SAVE_QUICK_SECTIONS}
+          onCancel={() => setSavingQuick(null)}
+          onChanged={showInTree}
+          onSaved={(key) => {
+            const saving = savingQuick;
+            setSavingQuick(null);
+            const name = quickForm(saving.target).name;
+            setTabs((current) => savedQuick(current, saving.tab, key, name));
+            showInTree(key);
           }}
         />
       )}
@@ -482,6 +531,9 @@ function SettingsUnavailable({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** Saving a quick connection opens on what was typed, and how it logs in. */
+const SAVE_QUICK_SECTIONS: ReadonlySet<Section> = new Set(["general", "authentication"]);
+
 function TabContent({
   tab,
   visible,
@@ -491,6 +543,7 @@ function TabContent({
   onDismissNotSaved,
   settings,
   onTitle,
+  onSaveQuick,
 }: {
   tab: Tab;
   visible: boolean;
@@ -502,6 +555,8 @@ function TabContent({
   settings: Settings | null;
   /** The program of session `session` set its terminal's title. */
   onTitle: (session: number, title: string) => void;
+  /** Saves the tab's quick connection, in the connection editor. */
+  onSaveQuick: (target: QuickItem) => void;
 }) {
   const { t } = useTranslation("shell");
   const session = tab.session;
@@ -523,6 +578,14 @@ function TabContent({
       const unsaved = notSaved.get(session.session) ?? null;
       return (
         <>
+          {tab.quick && (
+            <div className="session-banner session-quick" role="status">
+              <span>{t("quick.notSaved", { target: tab.quick.text })}</span>
+              <button type="button" className="button" onClick={() => tab.quick && onSaveQuick(tab.quick)}>
+                {t("quick.save")}
+              </button>
+            </div>
+          )}
           {/* Never silent (ADR-019): a session on a legacy algorithm names it while it lasts. */}
           {weak.length > 0 && (
             <p className="session-banner" role="status">

@@ -683,14 +683,23 @@ impl Config {
         // open folder's (SpelaionDB's ADR-022 and ADR-075).
         resolved.team_known_hosts = match &key.folder {
             Some(folder) => self.trusted_known_hosts(folder).into_iter().collect(),
-            None => self
-                .team_types
-                .iter()
-                .filter_map(|(root, _)| self.trusted_known_hosts(root))
-                .collect(),
+            None => self.every_trusted_known_hosts(),
         };
         resolved.agent_access = self.agents.access(key);
         Ok(resolved)
+    }
+
+    /// Every open, trusted folder's `known_hosts`, as a personal server checks keys against.
+    pub(crate) fn every_trusted_known_hosts(&self) -> Vec<TeamKnownHosts> {
+        self.team_types
+            .iter()
+            .filter_map(|(root, _)| self.trusted_known_hosts(root))
+            .collect()
+    }
+
+    /// What a server that says nothing of its network gets.
+    pub(crate) fn network_defaults(&self) -> NetworkOptions {
+        self.network_defaults
     }
 
     /// The network profile `name`, for a server of `layer` (ADR-017): a team's server looks in

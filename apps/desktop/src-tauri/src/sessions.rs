@@ -442,6 +442,57 @@ pub async fn open_session(
     Ok(SessionIdItem(session.0))
 }
 
+/// A quick connection's target as the page shows it (CONN-5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct QuickItem {
+    /// As it is typed again: what names the tab and reopens it.
+    pub text: String,
+    pub protocol: crate::connections::ProtocolItem,
+    pub user: Option<String>,
+    pub host: String,
+    /// Written only when it was typed; the protocol's own otherwise.
+    pub port: Option<u16>,
+}
+
+/// A quick connection opened: its session, and what it reaches.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct QuickOpened {
+    pub session: SessionIdItem,
+    pub target: QuickItem,
+}
+
+/// Opens a quick connection (CONN-5): `text` is `user@host:port`, `ssh://…` or `telnet://…`,
+/// read by the configuration. No file is saved. Its questions are asked in this window.
+#[command]
+pub async fn open_quick_session(
+    text: String,
+    size: TerminalSizeItem,
+    window: WebviewWindow,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<QuickOpened> {
+    let target =
+        spelaionssh_config::QuickTarget::parse(&text).map_err(|error| CommandError::NotOpened {
+            detail: error.to_string(),
+        })?;
+    let core = core(&state)?;
+    let prompts = state
+        .as_ref()
+        .map(|sessions| sessions.prompts.clone())
+        .ok_or(CommandError::NoPersonalFolder)?;
+    let interaction = crate::prompts::interaction(&prompts, &window, target.text());
+    let session = core.open_quick(&target, size.into(), interaction);
+    Ok(QuickOpened {
+        session: SessionIdItem(session.0),
+        target: QuickItem {
+            text: target.text(),
+            protocol: target.protocol.into(),
+            user: target.user.clone(),
+            host: target.host.clone(),
+            port: target.port,
+        },
+    })
+}
+
 /// The personal folder's files and the open team folders', with the settings' keepalive for
 /// servers that set none.
 pub(crate) fn load_config(personal: &std::path::Path) -> spelaionssh_config::Config {

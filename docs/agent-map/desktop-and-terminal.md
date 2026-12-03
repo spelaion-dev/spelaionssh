@@ -51,6 +51,11 @@ reference is the keychain and its entry is empty) offers "Remember it in the sys
 unchecked, and answers `secretToRemember` when it is ticked; the core saves it once the server
 accepted it. `SessionEvent::SecretNotSaved` is a notice over that session's terminal, with the
 core's message, until the person dismisses it; the session goes on.
+Quick connect (SSH-38, CONN-5): a field over the tree takes `user@host:port`, `ssh://` or
+`telnet://`; Enter opens a tab (`open_quick_session`, which the configuration parses) or says
+under the field why it is not one. The tab says it is not saved, with "Save connection…": the
+connection editor, filled with what was typed; once saved, the tab is that connection's and the
+tree selects it. Duplicating a quick tab opens the same target again.
 Copy and paste (SSH-24): each system's keys, the terminal's menu, the mouse's buttons and
 select-to-copy as the settings say, and a paste of several lines that waits for the person,
 saying so on a guarded environment. A session on legacy algorithms names them in an amber

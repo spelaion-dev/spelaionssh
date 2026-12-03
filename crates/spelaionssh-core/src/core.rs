@@ -18,7 +18,8 @@ use crate::secrets::{
     Keychain, Programs, SystemKeychain, SystemPrograms, read_route_secrets_with, read_secrets_with,
 };
 use spelaionssh_config::{
-    Config, ConnectionKey, ProfileResolveError, ResolveError, ResolvedEndpoint,
+    Config, ConnectionKey, ProfileResolveError, QuickTarget, ResolveError, ResolvedConnection,
+    ResolvedEndpoint,
 };
 use tokio::sync::mpsc;
 
@@ -102,6 +103,9 @@ struct Directory {
 struct Entry {
     summary: SessionSummary,
     commands: mpsc::UnboundedSender<Command>,
+    /// A quick connection's target (CONN-5): what it is resolved from again to reconnect, since
+    /// no file holds it.
+    quick: Option<QuickTarget>,
 }
 
 /// The command "Install on a server" runs (SSH-136): fixed, the key read from its standard
@@ -251,6 +255,35 @@ impl Core {
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .resolve(key)?;
+        Ok(self.start(connection, Some(key.clone()), None, size, interaction))
+    }
+
+    /// Opens a quick connection (CONN-5): `target` with every default, no file saved. It is
+    /// reconnected from the same target; no key of it names a saved connection.
+    pub fn open_quick(
+        &self,
+        target: &QuickTarget,
+        size: TerminalSize,
+        interaction: Arc<dyn Interaction>,
+    ) -> SessionId {
+        let connection = self
+            .shared
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .resolve_quick(target);
+        self.start(connection, None, Some(target.clone()), size, interaction)
+    }
+
+    /// Starts the session of a resolved connection; `key` is its saved connection, if any.
+    fn start(
+        &self,
+        connection: ResolvedConnection,
+        key: Option<ConnectionKey>,
+        quick: Option<QuickTarget>,
+        size: TerminalSize,
+        interaction: Arc<dyn Interaction>,
+    ) -> SessionId {
         let kind = match connection.endpoint {
             ResolvedEndpoint::Ssh { .. } => SessionKind::Ssh,
             ResolvedEndpoint::Telnet { .. } => SessionKind::Telnet,
@@ -261,7 +294,7 @@ impl Core {
         let summary = SessionSummary {
             session,
             kind,
-            connection: Some(key.clone()),
+            connection: key,
             name: connection.name.clone(),
             state: state.clone(),
             connection_number: None,
@@ -276,9 +309,14 @@ impl Core {
                 name: summary.name.clone(),
                 state,
             });
-            directory
-                .sessions
-                .insert(session, Entry { summary, commands });
+            directory.sessions.insert(
+                session,
+                Entry {
+                    summary,
+                    commands,
+                    quick,
+                },
+            );
         }
         tokio::spawn(actor::run(Start {
             session,
@@ -292,7 +330,7 @@ impl Core {
             commands: receiver,
             core: Arc::downgrade(&self.shared),
         }));
-        Ok(session)
+        session
     }
 
     /// Tests the connection `key` (ROUTE-5): each part of its route reached in order on a
@@ -395,21 +433,21 @@ impl Core {
         session: SessionId,
         interaction: Arc<dyn Interaction>,
     ) -> Result<(), ResolveError> {
-        let key = self
-            .shared
-            .directory()
-            .sessions
-            .get(&session)
-            .and_then(|entry| entry.summary.connection.clone());
-        let Some(key) = key else {
-            return Ok(());
+        let (key, quick) = match self.shared.directory().sessions.get(&session) {
+            Some(entry) => (entry.summary.connection.clone(), entry.quick.clone()),
+            None => return Ok(()),
         };
-        let connection = self
+        let config = self
             .shared
             .config
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .resolve(&key)?;
+            .clone();
+        let connection = match (key, quick) {
+            (Some(key), _) => config.resolve(&key)?,
+            (None, Some(target)) => config.resolve_quick(&target),
+            (None, None) => return Ok(()),
+        };
         self.shared.send(
             session,
             Command::Reconnect(Box::new(Again {

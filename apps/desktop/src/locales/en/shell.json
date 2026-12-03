@@ -559,5 +559,11 @@
     "personal": "Personal",
     "saveIn": "Save in",
     "saveInHelp": "Your personal folder, or a team folder you trust and may save in. A file saved in a team folder needs no review on this machine; your teammates review it in the repository."
+  },
+  "quick": {
+    "label": "Quick connect",
+    "placeholder": "user@host:port, ssh:// or telnet://",
+    "notSaved": "{{target}} is a quick connection: it is not saved.",
+    "save": "Save connection…"
   }
 }
