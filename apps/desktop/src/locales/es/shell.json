@@ -97,7 +97,8 @@
       "import": "importar las conexiones",
       "checkUpdate": "buscar una actualización",
       "installUpdate": "instalar la actualización",
-      "startXServer": "arrancar el servidor X"
+      "startXServer": "arrancar el servidor X",
+      "saveLog": "guardar el registro de la conexión"
     },
     "internal": "un error interno en {{command}}. Vuelve a intentarlo; si se repite, avísanos.",
     "noPersonalFolder": "no se encontró la carpeta personal. Indica en SPELAION_USER_DIR qué carpeta usar.",
@@ -345,7 +346,8 @@
       },
       "sessionRefused": "El salto {{hop}} ({{host}}) no quiso abrir una sesión más, con {{open}} abiertas: puede limitar las sesiones de una conexión, y no se abrió una segunda conexión.",
       "other": "No se pudo conectar: {{detail}}"
-    }
+    },
+    "failed": "No se pudo conectar: {{detail}}"
   },
   "prompts": {
     "unknownHost": {
@@ -893,5 +895,14 @@
     "failed": "No se escribió: {{path}}: {{message}}",
     "close": "Cerrar",
     "filePlaceholder": "~/.ssh/config"
+  },
+  "log": {
+    "title": "Registro de la conexión",
+    "save": "Guardar en un archivo",
+    "close": "Cerrar el registro de la conexión",
+    "help": "Lo que hizo cada salto, según el transporte, y por qué paró la sesión. No contiene ninguna contraseña ni respuesta. No aparece un keepalive sin respuesta: la biblioteca SSH no los comunica.",
+    "empty": "Todavía nada.",
+    "saved": "Guardado en {{path}}",
+    "menu": "Registro de la conexión"
   }
 }

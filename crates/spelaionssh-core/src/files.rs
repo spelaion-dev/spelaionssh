@@ -309,6 +309,7 @@ impl Opener {
                 asker,
                 self.interaction.clone(),
                 None,
+                None,
             )
             .await
             .map_err(|unavailable| match unavailable {

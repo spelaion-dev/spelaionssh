@@ -290,7 +290,7 @@ impl Core {
             })?;
         let opened = self
             .routes()
-            .session(&connection, route, Asker::Person, interaction, None)
+            .session(&connection, route, Asker::Person, interaction, None, None)
             .await
             .map_err(|unavailable| match unavailable {
                 Unavailable::Failed(error) => ContainerError::Unavailable(error.to_string()),

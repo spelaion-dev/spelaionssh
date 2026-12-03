@@ -2015,3 +2015,45 @@ button {
   word-break: break-all;
 }
 
+/* ---------------------------------------------------------------- connection log */
+/* A session's connection log (SSH-156): a panel over the status line, opened from the tab's
+   menu. */
+.log-panel {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-xs);
+  max-height: var(--paste-preview-h);
+  padding: var(--space-sm) var(--space-lg);
+  border-top: var(--hairline) solid var(--line);
+  background: var(--panel);
+}
+.log-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+}
+.log-title {
+  flex: 1;
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+.log-help {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.log-lines {
+  flex: 1;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  font-family: var(--font-code);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

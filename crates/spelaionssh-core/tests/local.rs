@@ -5,7 +5,8 @@
 //!
 //! What they check: output and the exit status; a resize the program sees; a flood with a view
 //! that acknowledges slowly; that a session with no view gets past ConPTY's cursor query; and
-//! that closing the session leaves no process behind, not even one the program started.
+//! that closing the session leaves no process behind, not even one the program started; and
+//! that its connection log tells what started and how it ended.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -200,6 +201,22 @@ async fn a_programs_output_and_exit_status_are_the_sessions() {
                 exit_status: Some(3)
             }
         }
+    );
+    // Its connection log (SSH-156) tells what started and how it ended.
+    let log: Vec<String> = core
+        .session_log(session)
+        .into_iter()
+        .map(|line| line.text)
+        .collect();
+    assert!(
+        log.first().is_some_and(|line| line.starts_with("starting ")
+            && line.ends_with(" on this machine")),
+        "{log:?}"
+    );
+    assert_eq!(
+        log.last().map(String::as_str),
+        Some("the session ended (exit status 3)"),
+        "{log:?}"
     );
     // Reconnecting starts the program again.
     core.reconnect(session, Arc::new(spelaionssh_core::NonInteractive))

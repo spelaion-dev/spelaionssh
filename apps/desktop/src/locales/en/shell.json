@@ -97,7 +97,8 @@
       "import": "import the connections",
       "checkUpdate": "look for an update",
       "installUpdate": "install the update",
-      "startXServer": "start the X server"
+      "startXServer": "start the X server",
+      "saveLog": "save the connection log"
     },
     "internal": "an internal error in {{command}}. Try again; if it happens again, please report it.",
     "noPersonalFolder": "the personal folder was not found. Set SPELAION_USER_DIR to the folder to use.",
@@ -345,7 +346,8 @@
       },
       "sessionRefused": "Hop {{hop}} ({{host}}) would not open one more session, with {{open}} open: it may limit the sessions of one connection, and no second connection was opened.",
       "other": "Could not connect: {{detail}}"
-    }
+    },
+    "failed": "Could not connect: {{detail}}"
   },
   "prompts": {
     "unknownHost": {
@@ -893,5 +895,14 @@
     "failed": "Not written: {{path}}: {{message}}",
     "close": "Close",
     "filePlaceholder": "~/.ssh/config"
+  },
+  "log": {
+    "title": "Connection log",
+    "save": "Save to a file",
+    "close": "Close the connection log",
+    "help": "What each hop did, from the transport, and why the session stopped. It holds no password or answer. A missed keepalive is not in it: the SSH library does not tell them.",
+    "empty": "Nothing yet.",
+    "saved": "Saved to {{path}}",
+    "menu": "Connection log"
   }
 }

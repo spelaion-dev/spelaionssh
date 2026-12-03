@@ -36,6 +36,7 @@ export function TabStrip({
   splitTabs,
   windows,
   onMoveToWindow,
+  onLog,
 }: {
   tabs: Tabs;
   /** Each session's state, as the core announced it. */
@@ -60,6 +61,8 @@ export function TabStrip({
   windows: readonly WindowItem[];
   /** Moves the tab, its session kept, to the window `to`, or to a new one (`null`). */
   onMoveToWindow: (id: number, to: string | null) => void;
+  /** Opens or closes the session's connection log (SSH-156). */
+  onLog: (id: number) => void;
 }) {
   const { t } = useTranslation("shell");
   const [menu, setMenu] = useState<{ readonly tab: Tab; readonly x: number; readonly y: number } | null>(null);
@@ -119,6 +122,7 @@ export function TabStrip({
       disabled: !movable(tab),
       onSelect: () => onMoveToWindow(tab.id, other.label),
     })),
+    { id: "log", label: t("log.menu"), disabled: sessionOf(tab) === null, onSelect: () => onLog(tab.id) },
     { id: "closeOthers", label: t("tabs.closeOthers"), disabled: tabs.tabs.length < 2, onSelect: () => onCloseOthers(tab.id) },
     { id: "close", label: t("tabs.closeTab"), onSelect: () => onClose(tab.id) },
   ];
