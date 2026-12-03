@@ -6,8 +6,10 @@ repository's CI and `mcp`, the server agents talk to (ADR-011, ADR-014).
 ## State
 `spelaionssh check` is there (SSH-87): `check_team_folder` in `spelaionssh-config`
 (`check.rs`), printed by `apps/cli` with hand-written argument parsing (one command so far, no
-dependency for it). The audit and agent access in the core with SSH-60; the
-server and its first tools with SSH-61, its non-interactive policy with SSH-62, the file
+dependency for it). Agent access and the audit are in the core (SSH-60,
+`spelaionssh_core::agents`): a tool calls `Core::agent_call` with its `Capability` and its
+request, and gets back its result or an `AgentError` whose text is what the agent reads;
+listing is `Core::agent_connections`. The server and its first tools come with SSH-61, its non-interactive policy with SSH-62, the file
 tools with SSH-63, the threat model with SSH-65.
 
 ## `spelaionssh check`

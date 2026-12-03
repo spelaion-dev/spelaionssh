@@ -4,9 +4,11 @@
 folder. Audit entries, the windows to restore, recent servers.
 
 ## State
-The file, its migrations and recent connections are in (SSH-45). The workspace to restore
-arrives with SSH-46; the audit, with its first writer, with SSH-60. Each adds its tables as a
-new migration.
+The file, its migrations and recent connections are in (SSH-45); the audit, migration 2
+(SSH-60): `audit_entry`, one row per call of an agent, with triggers that refuse an update or a
+delete from any program, and `append_audit` / `audit` (latest first). The workspace to restore
+arrives with SSH-46. Each adds its tables as a new migration. Retention (ADR-013: a setting)
+will need a migration that replaces the delete trigger with a rule of its own.
 
 ## How it is built
 - `Store` is a handle to an actor: one thread owns the `rusqlite` connection and runs the

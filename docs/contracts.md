@@ -466,13 +466,22 @@ impl Files {
 ## Store and MCP
 
 In code: `spelaionssh_store::{Store, StoreError, ConnectionRef, RecentConnection,
-SCHEMA_VERSION, FILE_NAME}`. The workspace to restore (SSH-46) and the audit (SSH-60) add
-their functions there.
+SCHEMA_VERSION, FILE_NAME}`, and the audit (SSH-60): `Store::append_audit`, `Store::audit`,
+`AuditEntry`, `AuditRecord`, `AuditAction`, `AuditOutcome`. The workspace to restore (SSH-46)
+adds its functions there.
 
 - `spelaionssh-store` offers typed functions; no SQL leaves it. Audit entries are appended,
   never changed, and an agent's call is written before its result is returned.
 - `spelaionssh-mcp` drives the core like any adapter, with `NonInteractive`. A command an
   agent runs has its own channel and no view; its input is `InputOrigin::Agent`.
+- **Every call of an agent goes through `spelaionssh_core::agents`** (SSH-60):
+  `Core::agent_connections(audit, client)` lists only what `ssh/agents.toml` lets agents see;
+  `Core::agent_call(audit, AgentCall, run)` checks that the server is visible and the call's
+  `Capability` is on, resolves the connection through the configuration's gate, runs `run`,
+  and appends the `AuditEntry` (a refusal's too) before returning. When the entry cannot be
+  written, the result is dropped (`AgentError::NotAudited`). An adapter never checks access
+  itself and never writes the audit itself; `AuditLog` is implemented for `Store`.
+- The table refuses an update or a delete of an audit entry from any program.
 
 ## Errors
 

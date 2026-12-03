@@ -12,6 +12,7 @@
 //! [`Store`] is a handle to an actor: one thread owns the SQLite connection and runs the
 //! calls of every clone in order, so the store can be shared across tasks without a lock.
 
+mod audit;
 mod database;
 mod error;
 mod migrations;
@@ -23,6 +24,7 @@ use std::time::SystemTime;
 
 use tokio::sync::oneshot;
 
+pub use crate::audit::{AuditAction, AuditEntry, AuditOutcome, AuditRecord};
 use crate::database::Database;
 pub use crate::error::{DatabaseError, StoreError};
 pub use crate::recent::{ConnectionRef, RecentConnection};
@@ -119,6 +121,18 @@ impl Store {
     /// was not there.
     pub async fn forget_recent(&self, connection: ConnectionRef) -> Result<(), StoreError> {
         self.call(move |db| db.forget_recent(&connection)).await
+    }
+
+    /// Appends one call of an agent to the audit, committed before this returns; its sequence
+    /// number. There is no function that changes or deletes an entry, and the table refuses
+    /// both from any process.
+    pub async fn append_audit(&self, entry: AuditEntry) -> Result<u64, StoreError> {
+        self.call(move |db| db.append_audit(&entry)).await
+    }
+
+    /// The `limit` latest audit entries, the latest first.
+    pub async fn audit(&self, limit: usize) -> Result<Vec<AuditRecord>, StoreError> {
+        self.call(move |db| db.audit(limit)).await
     }
 
     /// The `limit` most recently opened connections, the latest first.

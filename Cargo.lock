@@ -4478,6 +4478,7 @@ dependencies = [
  "serde",
  "spelaion-transport",
  "spelaionssh-config",
+ "spelaionssh-store",
  "spelaionssh-testing",
  "tempfile",
  "thiserror 2.0.21",

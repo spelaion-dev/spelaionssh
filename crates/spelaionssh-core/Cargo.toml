@@ -15,6 +15,8 @@ async-trait.workspace = true
 encoding_rs.workspace = true
 spelaion-transport.workspace = true
 spelaionssh-config.workspace = true
+# The audit of agents' calls (agents.rs, ADR-011, ADR-013).
+spelaionssh-store.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["sync", "rt", "macros", "time", "io-util", "fs"] }

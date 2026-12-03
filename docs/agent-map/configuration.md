@@ -115,6 +115,12 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   named by a missing variable is not known yet: its secrets come on the next ask.
   `remove_user_variable` drops one key of `[vars]` with `toml_edit`, keeping the rest of the
   file (SpelaionDB's too) and never rewriting one that does not load.
+- `agents.rs` (SSH-60): `ssh/agents.toml` in the personal folder, `deny_unknown_fields`;
+  a folder written in it is made canonical (`team_folder_root`) when it can be, so it matches
+  the root the app names a team folder by. A file that does not load turns access off for
+  every server and is a problem. `Config::agent_access` (off for a server that is not
+  there), `Config::agent_connections`, and `resolve_with` sets `ResolvedConnection::
+  agent_access`. Nothing in a team folder is read for it.
 - Writing in any layer (SSH-88): `Config::save_server`, `delete_server` and `move_server`
   take a `ConnectionKey`. In a team folder they need it open, not read-only
   (`open_folders::is_read_only`, read from disk), reachable and trusted (the trust file on

@@ -142,6 +142,19 @@ impl Core {
         }
     }
 
+    /// Runs `read` with the files as last loaded; the lock is never held across an `.await`.
+    pub(crate) fn with_config<R>(&self, read: impl FnOnce(&Config) -> R) -> R {
+        let config = self.shared.config();
+        read(&config)
+    }
+
+    /// The connections agents may see, with what each allows (`ssh/agents.toml`).
+    pub(crate) fn agent_access_list(
+        &self,
+    ) -> Vec<(ConnectionKey, spelaionssh_config::AgentAccess)> {
+        self.with_config(Config::agent_connections)
+    }
+
     /// What `key` needs that this person has not given (TEAM-8): its `${user.*}` variables
     /// with no value and its named secrets not in the keychain, to ask together, once. A team
     /// folder's connection that is not trusted, or changed, is refused first.
