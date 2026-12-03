@@ -2,7 +2,9 @@
   "activityBar": "Barra de actividades",
   "withShortcut": "{{label}} ({{shortcut}})",
   "views": {
-    "connections": "Conexiones"
+    "connections": "Conexiones",
+    "transfers": "Transferencias",
+    "transfersActive": "Transferencias ({{count}} en curso)"
   },
   "sidePanel": {
     "hide": "Ocultar el panel lateral"
@@ -101,7 +103,9 @@
       "deleteScheme": "eliminar el esquema de color",
       "openFiles": "abrir los archivos del servidor",
       "listFiles": "leer la carpeta",
-      "changeFiles": "cambiar los archivos"
+      "changeFiles": "cambiar los archivos",
+      "changeTransfer": "cambiar la transferencia",
+      "download": "descargar"
     },
     "internal": "un error interno en {{command}}. Vuelve a intentarlo; si se repite, avísanos.",
     "noPersonalFolder": "no se encontró la carpeta personal. Indica en SPELAION_USER_DIR qué carpeta usar.",
@@ -783,6 +787,36 @@
     "deleteFolderBody": "Se eliminarán {{name}} y todo lo que contiene de {{path}} en el servidor. No se puede deshacer.",
     "deleteConfirm": "Eliminar",
     "empty": "Esta carpeta está vacía.",
-    "onlyHidden": "Aquí solo hay archivos ocultos."
+    "onlyHidden": "Aquí solo hay archivos ocultos.",
+    "download": "Descargar",
+    "queued": "{{name}} está en cola hacia {{local}}: lo verás en Transferencias.",
+    "existsTitle": "Ya está ahí",
+    "existsBody": "{{local}} ya existe. ¿Lo reemplazas por {{name}} del servidor, lo continúas desde lo que hay o conservas lo que existe y lo saltas?",
+    "existsSkip": "Saltar lo que existe",
+    "existsResume": "Continuarlo",
+    "existsReplace": "Reemplazar"
+  },
+  "transfers": {
+    "clearFinished": "Quitar las terminadas",
+    "emptyTitle": "No hay transferencias",
+    "emptyText": "Los archivos que descargues desde el explorador de un servidor se ponen en cola aquí, con su progreso, en todas las ventanas.",
+    "pause": "Pausar {{name}}",
+    "resume": "Reanudar {{name}}",
+    "retry": "Reintentar {{name}}",
+    "cancel": "Cancelar {{name}}",
+    "downloadRoute": "{{server}}: {{remote}} → {{local}}",
+    "uploadRoute": "{{local}} → {{server}}: {{remote}}",
+    "state": {
+      "queued": "En cola",
+      "noFreeSession": "Esperando una sesión libre: {{message}}",
+      "running": "{{done}} de {{total}} · {{speed}}",
+      "runningNoTotal": "{{done}} · {{speed}} · tamaño aún desconocido",
+      "paused": "En pausa en {{done}} de {{total}}",
+      "pausedNoTotal": "En pausa en {{done}}",
+      "done": "Terminada · {{bytes}}",
+      "doneFiles": "Terminada · {{files}} archivos · {{bytes}}",
+      "failed": "Falló: {{message}}",
+      "cancelled": "Cancelada"
+    }
   }
 }

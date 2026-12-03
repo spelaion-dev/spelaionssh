@@ -22,6 +22,7 @@ mod schemes;
 mod sessions;
 mod settings;
 mod transfer;
+mod transfers;
 
 pub use error::{CmdResult, CommandError};
 
@@ -64,6 +65,13 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             files::files_rename,
             files::files_delete,
             files::files_set_permissions,
+            transfers::transfers_list,
+            transfers::transfer_cancel,
+            transfers::transfer_pause,
+            transfers::transfer_resume,
+            transfers::transfers_clear_finished,
+            transfers::download_place,
+            transfers::transfer_download,
             sessions::open_quick_session,
             sessions::session_log,
             sessions::save_session_log,
@@ -108,7 +116,9 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             settings::SettingsChanged,
             connections::ConnectionsChanged,
             sessions::SessionEvent,
-            prompts::PromptEvent
+            prompts::PromptEvent,
+            transfers::TransferChanged,
+            transfers::TransfersCleared
         ])
         .typ::<CommandError>()
 }

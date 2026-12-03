@@ -3,6 +3,7 @@
    the build otherwise). Taken from SpelaionDB's, so both products look the same. `theme.ts`
    sets data-theme on <html> to light or dark, following the system. */
 :root {
+  --progress-h: 4px;
   --files-col-mode: 92px;
   --files-col-date: 132px;
   --files-col-size: 80px;
