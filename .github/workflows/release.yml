@@ -1,4 +1,4 @@
-# Releases (SSH-75, PLAT-1, PLAT-2, PERF-2). Pushing a tag `vX.Y.Z` whose commit is on `main`
+# Releases (SSH-75, PLAT-1, PLAT-2, PERF-2, SSH-77). Pushing a tag `vX.Y.Z` whose commit is on `main`
 # builds the installers, checks that each one installs and starts on a clean system, and attaches
 # them to the tag's GitHub release:
 #
@@ -24,6 +24,14 @@
 # build updates to a newer one and that a tampered or wrongly signed update is refused; a tag
 # is not published unless it passes.
 #
+# Performance budgets (SSH-77): the Windows and Linux jobs time the built app's start to a usable
+# window and read the memory of that window (PERF-1, PERF-3), the Linux job times the tree's
+# filter (PERF-7), and the `budgets` job writes one table of every budget, PERF-1 to PERF-8, that
+# goes into the release's notes. A missed budget fails the run, so nothing is published over it,
+# unless the miss is one the owner knows about and is deciding, listed with its item in
+# `scripts/budgets-known-misses.json`: that one is shown as missed and does not fail
+# (`scripts/budgets.mjs`, `docs/releasing.md`).
+#
 # Rehearsal: a pull request that changes this file, the app's Tauri configuration or the
 # release scripts runs every job but the last one, as does running the workflow by hand on any
 # branch (once this file is on `main`): the installers are built, checked and kept as the run's
@@ -47,10 +55,13 @@ on:
       - .github/workflows/release.yml
       - apps/desktop/src-tauri/tauri.conf.json
       - apps/desktop/scripts/release.mjs
+      - apps/desktop/scripts/budgets.mjs
+      - apps/desktop/scripts/budgets-known-misses.json
       - apps/desktop/scripts/start-in-container.sh
       - apps/desktop/scripts/update-e2e.mjs
       - apps/desktop/src-tauri/tauri.update.conf.json
       - apps/desktop/src-tauri/src/update.rs
+      - apps/desktop/src-tauri/src/startup.rs
   workflow_dispatch:
 
 # Nothing by default: each job says what it needs.
@@ -172,7 +183,7 @@ jobs:
           sudo apt-get -o Acquire::Retries=5 update
           sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends pkg-config \
             libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libxdo-dev libssl-dev \
-            libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
+            libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev xvfb
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
         with:
           toolchain: 1.99.1
@@ -291,7 +302,9 @@ jobs:
         shell: bash
         run: node apps/desktop/scripts/release.mjs verify-artifacts dist "$RUNNER_TEMP/update.conf.json"
       # PERF-2: an installer under 20 MB. The AppImage carries WebKitGTK and GTK themselves, so
-      # it is measured and reported, not held to the budget (docs/releasing.md).
+      # it is measured and reported, not held to the budget (docs/releasing.md). Here an
+      # installer over it is a warning: the `budgets` job holds it, with the misses the owner
+      # already knows about (scripts/budgets-known-misses.json).
       - name: Check the installers' size (PERF-2)
         shell: bash
         run: |
@@ -299,7 +312,43 @@ jobs:
           for file in dist/*; do
             case "$file" in *.sig | *.tar.gz) ;; *) installers+=("$file") ;; esac
           done
-          node apps/desktop/scripts/release.mjs sizes "${installers[@]}" >> "$GITHUB_STEP_SUMMARY"
+          if ! node apps/desktop/scripts/release.mjs sizes "${installers[@]}" >> "$GITHUB_STEP_SUMMARY"; then
+            echo "::warning title=PERF-2::An installer is over 20 MB: the budgets job decides whether the release goes on."
+          fi
+      # PERF-1 and PERF-3: the built app (the one inside the installers) started six times over
+      # a personal folder of its own, the first not counted; each start is timed until its page
+      # says it is usable, and the memory of the app and its webview is read 3 s later. Linux
+      # draws on a virtual display, in software. macOS is not measured: a runner has no real
+      # GPU or display, and its figures say nothing a Mac would (PLAT-4).
+      - name: Measure the start and the memory of a window (PERF-1, PERF-3)
+        if: runner.os != 'macOS'
+        working-directory: apps/desktop
+        shell: bash
+        run: |
+          binary=
+          for file in ../../target/release/spelaionssh-desktop.exe ../../target/release/spelaionssh-desktop; do
+            if [ -f "$file" ]; then binary=$file; fi
+          done
+          test -n "$binary" || { echo "::error::There is no built app in target/release."; exit 1; }
+          mkdir -p "$RUNNER_TEMP/budgets"
+          out="$RUNNER_TEMP/budgets/launch-${{ matrix.name }}.json"
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a node scripts/budgets.mjs launch "$binary" "$out"
+          else
+            node scripts/budgets.mjs launch "$binary" "$out"
+          fi
+      # PERF-7: the tree's filter over 2,000 servers, in Node as its test runs it.
+      - name: Time the tree's filter (PERF-7)
+        if: runner.os == 'Linux'
+        working-directory: apps/desktop
+        run: node scripts/budgets.mjs tree "$RUNNER_TEMP/budgets/tree.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.os != 'macOS'
+        with:
+          name: budgets-${{ matrix.name }}
+          path: ${{ runner.temp }}/budgets/*.json
+          if-no-files-found: error
+          retention-days: 14
 
       # ── Install and start each installer ────────────────────────────────────────────────
       # Each check installs the installer the way a person would, starts the installed app
@@ -431,6 +480,45 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # SSH-77: every budget of PERF-1 to PERF-8 in one table, from the installers and the figures
+  # the installers' jobs measured. A miss that is not in budgets-known-misses.json fails here,
+  # after the table is in the run's summary; the release job puts the table in the notes.
+  budgets:
+    name: Performance budgets
+    needs: app
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: installers-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: budgets-*
+          path: budgets
+          merge-multiple: true
+      - name: Write the table, and hold the budgets
+        shell: bash
+        run: |
+          set -o pipefail
+          node apps/desktop/scripts/budgets.mjs report dist budgets/*.json | tee budgets.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: performance-budgets
+          path: budgets.md
+          if-no-files-found: error
+          retention-days: 14
+
   # Done when of SSH-76, on each system: the app built twice (0.0.1 and 0.0.2, signed with a
   # throwaway key made by the test), the older updates to the newer, and a tampered update and
   # one signed by another key are refused (`scripts/update-e2e.mjs`).
@@ -483,7 +571,7 @@ jobs:
 
   release:
     name: Attach to the release
-    needs: [version, app, manifest, update-test]
+    needs: [version, app, manifest, update-test, budgets]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -503,6 +591,10 @@ jobs:
         with:
           name: release-notes
           path: notes
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: performance-budgets
+          path: budgets
       - name: Make or complete the release
         shell: bash
         env:
@@ -514,11 +606,18 @@ jobs:
           set -euo pipefail
           ls -l dist
           test -s dist/latest.json || { echo "::error::No latest.json: nothing is published without the signed update manifest."; exit 1; }
+          test -s budgets/budgets.md || { echo "::error::No table of the performance budgets for the notes."; exit 1; }
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            echo "The release $GITHUB_REF_NAME exists: its installers are added, and its notes and state stay as they are."
+            echo "The release $GITHUB_REF_NAME exists: its installers are added, its notes get the performance budgets, and its state stays as it is."
             gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+            gh release view "$GITHUB_REF_NAME" --json body -q .body > notes/existing.md
+            if ! grep -q '^## Performance budgets' notes/existing.md; then
+              { cat notes/existing.md; echo; cat budgets/budgets.md; } > notes/with-budgets.md
+              gh release edit "$GITHUB_REF_NAME" --notes-file notes/with-budgets.md
+            fi
           else
-            flags=(--draft --verify-tag --title "SpelaionSSH $VERSION" --notes-file notes/notes.md)
+            { cat notes/notes.md; echo; cat budgets/budgets.md; } > notes/release.md
+            flags=(--draft --verify-tag --title "SpelaionSSH $VERSION" --notes-file notes/release.md)
             if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
             gh release create "$GITHUB_REF_NAME" "${flags[@]}" dist/*
             if [ "$PRERELEASE" = true ]; then

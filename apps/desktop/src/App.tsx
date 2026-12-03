@@ -192,6 +192,12 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // The window is usable once its first frame is drawn: said once, for the performance budgets
+  // (SSH-77, PERF-1); the app ignores it unless asked to report it.
+  useEffect(() => {
+    requestAnimationFrame(() => requestAnimationFrame(() => void commands.pageReady()));
+  }, []);
+
   // The main window looks for an update once, at start, when the settings say so; a failure
   // then is kept for the Updates category and interrupts nothing.
   useEffect(() => {
