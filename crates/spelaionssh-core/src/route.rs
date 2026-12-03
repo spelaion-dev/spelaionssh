@@ -227,6 +227,7 @@ mod tests {
             terminal: TerminalOptions::default(),
             session: SessionOptions::default(),
             files: spelaionssh_config::FileOptions::default(),
+            tools: Vec::new(),
             network: NetworkOptions {
                 keepalive_interval: None,
                 keepalive_count: 5,

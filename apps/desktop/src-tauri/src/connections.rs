@@ -542,6 +542,16 @@ fn shown(server: &ServerFile, field: &Field) -> Option<String> {
         Field::FilesPort => files.port.map(|port| port.to_string()),
         Field::FilesNameEncoding => files.name_encoding,
         Field::SessionLog => flag(session.log),
+        Field::Tools => server.tools.as_ref().map(|tools| {
+            tools
+                .iter()
+                .map(|tool| match tool.port {
+                    Some(port) => format!("{}:{port}", tool.name),
+                    None => tool.name.clone(),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        }),
     }
 }
 

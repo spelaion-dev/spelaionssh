@@ -13,6 +13,7 @@ use crate::open_folders::is_read_only;
 use crate::problem::FileProblem;
 use crate::profiles::{self, ProfileError, ProfileFile, TUNNELS_DIR, find_profiles};
 use crate::save::{self, DeleteError, SaveError};
+use crate::tools::{ToolsState, load_tools};
 use crate::tree::{MoveError, move_personal_server};
 use crate::trust::{
     Snapshot, TrustError, TrustFile, TrustState, TrustedFolder, changes, known_hosts_changes,
@@ -59,6 +60,8 @@ pub struct Config {
     unreachable: Vec<FolderRoot>,
     /// `ssh/agents.toml`: what agents may do on which server (SSH-60).
     agents: AgentsState,
+    /// `ssh/tools.toml` and the app's own tools (ADR-018).
+    tools: ToolsState,
 }
 
 /// A network profile of `tunnels/`, read or not.
@@ -279,6 +282,7 @@ impl Config {
             trust: load_trust(personal),
             unreachable: Vec::new(),
             agents: load_agents(personal),
+            tools: load_tools(personal),
         };
         config.load_layer(None, &personal.join(SERVERS_DIR));
         config.load_profiles(None, &personal.join(TUNNELS_DIR));
@@ -480,12 +484,14 @@ impl Config {
             AgentsState::Broken(problem) => Some(problem.clone()),
             AgentsState::Loaded(_) => None,
         };
+        let tools = self.tools.problem().cloned();
         servers
             .chain(folders)
             .chain(profiles)
             .chain(team_types)
             .chain(trust)
             .chain(agents)
+            .chain(tools)
             .chain(user)
             .chain(types)
             .chain(self.problems.iter().cloned())
@@ -731,7 +737,22 @@ impl Config {
         if resolved.session.x11 {
             resolved.session.x11_display.clone_from(&self.x11_display);
         }
+        // A server names tools; what each starts is the person's own definition or the app's.
+        for tool in &mut resolved.tools {
+            tool.definition = self.tools.find(&tool.name);
+            if tool.port.is_none() {
+                tool.port = tool
+                    .definition
+                    .as_ref()
+                    .and_then(|definition| definition.port);
+            }
+        }
         Ok(resolved)
+    }
+
+    /// Every tool there is (ADR-018): the person's, then the app's they do not redefine.
+    pub fn tools(&self) -> Vec<crate::ToolDefinition> {
+        self.tools.all()
     }
 
     /// Every open, trusted folder's `known_hosts`, as a personal server checks keys against.
@@ -2065,9 +2086,13 @@ pub(crate) fn check_server(
         }
     };
     let knock = port_knock(server, &route, &mut problems);
+    let tools = tool_uses(server, &mut problems);
+    // A server that opens in a tool needs no SSH on its target (ADR-018): no user is asked of
+    // it, and its terminal is never opened.
+    let opens_in_tool = tools.iter().any(|tool| tool.opens);
 
     let endpoint = match protocol {
-        Protocol::Ssh => ssh_endpoint(key, server, host, port, &mut problems),
+        Protocol::Ssh => ssh_endpoint(key, server, host, port, opens_in_tool, &mut problems),
         Protocol::Telnet => {
             // Only the server's own file can say these here: a folder's SSH-only defaults do
             // not reach a Telnet server.
@@ -2147,6 +2172,7 @@ pub(crate) fn check_server(
         terminal,
         session,
         files,
+        tools,
         network,
         knock,
         // A folder's reaches only SSH servers (`ssh_only`), and a Telnet server's own is
@@ -2166,6 +2192,7 @@ fn ssh_endpoint(
     server: &ServerFile,
     host: &str,
     port: u16,
+    opens_in_tool: bool,
     problems: &mut Problems<'_>,
 ) -> ResolvedEndpoint {
     let user = match server.user.as_deref().map(str::trim) {
@@ -2174,6 +2201,7 @@ fn ssh_endpoint(
             problems.push(Field::User, "`user` is empty");
             String::new()
         }
+        None if opens_in_tool => String::new(),
         None => {
             problems.push(Field::User, "an SSH server needs a `user`");
             String::new()
@@ -2301,6 +2329,47 @@ fn file_options(server: &ServerFile, problems: &mut Problems<'_>) -> FileOptions
         None => {}
     }
     options
+}
+
+/// The tools a server names (ADR-018), checked: a name a tool can have, each once, a port that
+/// is one, and at most one that opens instead of a terminal. What each starts is looked up
+/// later, in the person's tools: a name the machine has not is not an error here.
+fn tool_uses(server: &ServerFile, problems: &mut Problems<'_>) -> Vec<crate::ResolvedTool> {
+    let mut tools: Vec<crate::ResolvedTool> = Vec::new();
+    for tool in server.tools.iter().flatten() {
+        let name = tool.name.trim();
+        if !crate::tools::valid_tool_name(name) {
+            problems.push(
+                Field::Tools,
+                format!("`{name}` cannot name a tool: lower-case letters, digits, `-` and `_`"),
+            );
+            continue;
+        }
+        if tools.iter().any(|known| known.name == name) {
+            problems.push(Field::Tools, format!("the tool `{name}` is listed twice"));
+            continue;
+        }
+        if tool.port == Some(0) {
+            problems.push(
+                Field::Tools,
+                format!("the tool `{name}`: port 0 is not a port"),
+            );
+            continue;
+        }
+        tools.push(crate::ResolvedTool {
+            name: name.to_owned(),
+            port: tool.port,
+            opens: tool.open.unwrap_or(false),
+            definition: None,
+        });
+    }
+    if tools.iter().filter(|tool| tool.opens).count() > 1 {
+        problems.push(
+            Field::Tools,
+            "more than one tool says `open = true`: at most one opens instead of a terminal",
+        );
+    }
+    tools
 }
 
 /// The knock sequence, knocked at the first address `route` reaches. Knocking opens a port to

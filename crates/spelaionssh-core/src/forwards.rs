@@ -84,6 +84,8 @@ struct Entry {
     forward: Forward,
     state: ForwardState,
     task: Option<JoinHandle<()>>,
+    /// A task that serves it from elsewhere (a tool's forward), stopped with it.
+    abort: Option<tokio::task::AbortHandle>,
 }
 
 #[derive(Default)]
@@ -153,6 +155,7 @@ impl Forwards {
                 forward,
                 state: ForwardState::Opening,
                 task: None,
+                abort: None,
             },
         );
         announce(&mut state, id, ForwardState::Opening);
@@ -196,6 +199,16 @@ impl Forwards {
         }
     }
 
+    /// Gives `id` the task that serves it, so that stopping it stops the task (a tool's
+    /// forward, SSH-127). Stopped meanwhile: the task is stopped at once.
+    pub(crate) fn attach(&self, id: ForwardId, task: tokio::task::AbortHandle) {
+        let mut state = self.lock();
+        match state.entries.get_mut(&id) {
+            Some(entry) if entry.state != ForwardState::Stopped => entry.abort = Some(task),
+            Some(_) | None => task.abort(),
+        }
+    }
+
     /// Stops a forward: its listener closes, its connections end, and its hold of the server's
     /// connection is let go. A finished one is left as it is.
     pub fn stop(&self, id: ForwardId) {
@@ -205,6 +218,9 @@ impl Forwards {
         };
         if let Some(task) = entry.task.take() {
             task.abort();
+        }
+        if let Some(abort) = entry.abort.take() {
+            abort.abort();
         }
         match entry.state {
             ForwardState::Opening | ForwardState::Listening { .. } => {

@@ -107,6 +107,30 @@ fn an_agents_file_in_the_team_folder_is_an_error() {
     );
 }
 
+/// ADR-018: a team folder names tools, never programs. A `tools.toml` in it is an error, and
+/// a server that tries to name a program fails on the unknown field; one that only names a
+/// tool, with its port, is fine and needs no user (it opens in the tool).
+#[test]
+fn a_team_folder_cannot_define_a_tool_or_name_a_program() {
+    assert_found(
+        &check("tools"),
+        &[
+            (
+                Error,
+                "servers/win.toml",
+                Some(7),
+                "unknown field `program`",
+            ),
+            (
+                Error,
+                "tools.toml",
+                None,
+                "a tool, and the program it starts, is written only in each person's own",
+            ),
+        ],
+    );
+}
+
 #[test]
 fn every_file_that_does_not_load_is_named_with_its_line() {
     // The server below the broken folder file is not checked until it loads: its defaults

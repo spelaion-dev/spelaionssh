@@ -181,6 +181,7 @@ impl Config {
             terminal: TerminalOptions::default(),
             session: SessionOptions::default(),
             files: crate::FileOptions::default(),
+            tools: Vec::new(),
             network: self.network_defaults(),
             knock: None,
             legacy_algorithms: false,

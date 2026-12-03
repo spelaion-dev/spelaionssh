@@ -19,7 +19,7 @@ use indexmap::IndexMap;
 use crate::AuthMethod;
 use crate::model::{
     FilesSection, FolderFile, KnockStep, PasswordRef, Protocol, ServerFile, SessionSection,
-    TerminalSection,
+    TerminalSection, ToolUse,
 };
 
 /// One field of a server, as [`InheritedServer::origin`] names it. Written as in the file,
@@ -56,6 +56,7 @@ pub enum Field {
     FilesPort,
     FilesNameEncoding,
     SessionLog,
+    Tools,
 }
 
 impl Field {
@@ -90,6 +91,7 @@ impl Field {
             "files.protocol" => Field::FilesProtocol,
             "files.port" => Field::FilesPort,
             "files.name_encoding" => Field::FilesNameEncoding,
+            "tools" => Field::Tools,
             "session.command" => Field::SessionCommand,
             "session.agent_forwarding" => Field::SessionAgentForwarding,
             "session.x11" => Field::SessionX11,
@@ -127,7 +129,8 @@ impl Field {
             | Field::SessionX11
             | Field::FilesProtocol
             | Field::FilesPort
-            | Field::FilesNameEncoding => true,
+            | Field::FilesNameEncoding
+            | Field::Tools => true,
             Field::SessionLog => true,
         }
     }
@@ -164,7 +167,8 @@ impl Field {
             | Field::Knock
             | Field::KnockPauseMs
             | Field::TerminalType
-            | Field::TerminalEncoding => false,
+            | Field::TerminalEncoding
+            | Field::Tools => false,
         }
     }
 
@@ -199,7 +203,8 @@ impl Field {
             | Field::SessionX11
             | Field::FilesProtocol
             | Field::FilesPort
-            | Field::FilesNameEncoding => false,
+            | Field::FilesNameEncoding
+            | Field::Tools => false,
             Field::SessionLog => false,
         }
     }
@@ -237,6 +242,7 @@ impl fmt::Display for Field {
             Field::FilesPort => "files.port",
             Field::FilesNameEncoding => "files.name_encoding",
             Field::SessionLog => "session.log",
+            Field::Tools => "tools",
         };
         f.write_str(name)
     }
@@ -315,6 +321,7 @@ struct Layer<'a> {
     terminal: Option<&'a TerminalSection>,
     session: Option<&'a SessionSection>,
     files: Option<&'a FilesSection>,
+    tools: Option<&'a Vec<ToolUse>>,
 }
 
 impl<'a> Layer<'a> {
@@ -341,6 +348,7 @@ impl<'a> Layer<'a> {
             terminal: folder.terminal.as_ref(),
             session: folder.session.as_ref(),
             files: folder.files.as_ref(),
+            tools: folder.tools.as_ref(),
         }
     }
 
@@ -366,6 +374,7 @@ impl<'a> Layer<'a> {
             terminal: server.terminal.as_ref(),
             session: server.session.as_ref(),
             files: server.files.as_ref(),
+            tools: server.tools.as_ref(),
         }
     }
 
@@ -469,6 +478,7 @@ pub(crate) fn inherit(
             layer.connect_timeout
         );
         replace!(knock, Field::Knock, layer.knock.cloned());
+        replace!(tools, Field::Tools, layer.tools.cloned());
         replace!(knock_pause_ms, Field::KnockPauseMs, layer.knock_pause_ms);
         replace!(
             legacy_algorithms,

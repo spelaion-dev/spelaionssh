@@ -1,0 +1,7 @@
+schema_version = 1
+host = "console.internal"
+
+[[tools]]
+name = "vnc"
+port = 5901
+open = true

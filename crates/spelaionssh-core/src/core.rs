@@ -121,6 +121,8 @@ pub(crate) struct Shared {
     transfers: crate::transfers::Transfers,
     /// Port forwards, for every window (SSH-67).
     forwards: crate::forwards::Forwards,
+    /// External tools started, for every window (SSH-127).
+    tools: crate::tools::Tools,
     next_session: AtomicU64,
     next_view: AtomicU64,
     /// How long a connection an agent used stays open once idle, in milliseconds (ADR-011).
@@ -184,6 +186,7 @@ impl Core {
                 routes: Routes::new(known_hosts),
                 transfers: crate::transfers::Transfers::new(),
                 forwards: crate::forwards::Forwards::new(),
+                tools: crate::tools::Tools::new(),
                 next_session: AtomicU64::new(1),
                 next_view: AtomicU64::new(1),
                 agent_idle_ms: AtomicU64::new(AGENT_IDLE_DEFAULT.as_millis() as u64),
@@ -792,6 +795,105 @@ impl Core {
                 ),
             })?;
         Ok((opened.channel, opened.lease))
+    }
+
+    /// The external tools started (SSH-127, ADR-018), for every window.
+    pub fn tools(&self) -> &crate::tools::Tools {
+        &self.shared.tools
+    }
+
+    /// Opens `key`'s server in its tool `name` (ADR-018). Only the person calls this: never an
+    /// agent, the MCP server or a reconnect.
+    ///
+    /// Refused before anything starts, saying why: the server does not resolve, names no such
+    /// tool, the person's machine has no tool of that name (not set up) or not its program. A
+    /// server behind hops or a proxy gets a forward on `127.0.0.1`, on a free port, through
+    /// its route to the tool's port, listed with the other forwards; the route's questions go
+    /// through `interaction`. Then the program starts, from its list of arguments.
+    pub async fn start_tool(
+        &self,
+        key: &ConnectionKey,
+        name: &str,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<crate::tools::ToolId, String> {
+        let connection = self
+            .shared
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .resolve(key)
+            .map_err(|error| error.to_string())?;
+        let tool = connection
+            .tools
+            .iter()
+            .find(|tool| tool.name == name)
+            .cloned()
+            .ok_or_else(|| format!("{} has no tool `{name}`", connection.name))?;
+        let definition = tool.definition.clone().ok_or_else(|| {
+            format!(
+                "the tool `{name}` is not set up on this machine: define it in your \
+                 ssh/tools.toml"
+            )
+        })?;
+        let program = crate::tools::find_program(&definition.program)?;
+        let way = if connection.route.hops.is_empty() && connection.route.proxy.is_none() {
+            crate::tools::Way::Direct
+        } else {
+            let port = tool.port.ok_or_else(|| {
+                format!("the tool `{name}` names no port of the server to forward")
+            })?;
+            let (owned, keychain, programs) = (
+                connection.clone(),
+                self.shared.keychain.clone(),
+                self.shared.programs.clone(),
+            );
+            let read = tokio::task::spawn_blocking(move || {
+                read_secrets_with(
+                    &owned,
+                    keychain.as_ref(),
+                    &|name| std::env::var(name).ok(),
+                    programs.as_ref(),
+                )
+            })
+            .await
+            .map_err(|_| "reading the route's passwords stopped".to_string())?
+            .map_err(|error| error.to_string())?;
+            // The route's jump servers, and the server's port as the stream's target: the
+            // server itself needs no SSH (ADR-018).
+            let (spec, host) = match crate::route::plan(&connection, read.secrets) {
+                crate::route::Plan::Connection { mut route } => {
+                    let server = route
+                        .hops
+                        .pop()
+                        .ok_or_else(|| "the route has no hops".to_string())?;
+                    // The server's own switch is not for its jump servers (ADR-019).
+                    route.legacy_algorithms = false;
+                    (route, server.host)
+                }
+                crate::route::Plan::Stream { route, target } => (route, target.host),
+            };
+            crate::tools::Way::Route {
+                spec: Box::new(spec),
+                target: spelaion_transport::Target { host, port },
+                known_hosts: crate::route::known_hosts_for(
+                    self.shared.routes.known_hosts(),
+                    &connection,
+                ),
+                interaction,
+            }
+        };
+        Ok(crate::tools::start(
+            &self.shared.tools,
+            &self.shared.forwards,
+            crate::tools::Launch {
+                key: key.clone(),
+                connection,
+                tool,
+                definition,
+                program,
+                way,
+            },
+        ))
     }
 
     /// The port forwards (SSH-67), for every window.
