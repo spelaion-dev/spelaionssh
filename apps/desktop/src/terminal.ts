@@ -13,13 +13,15 @@ import { tinted } from "./environment";
 import { isAppKeyInTerminal } from "./keymap";
 import { paneKey } from "./shortcuts";
 import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon } from "@xterm/addon-search";
+import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { type ITheme, Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import type { SessionStateItem } from "./bindings";
 import { commands } from "./bindings";
 import type { Settings } from "./settings";
-import { asksBeforePasting, copiesOnKey, platformOf } from "./paste";
+import { asksBeforePasting, copiesOnKey, platformOf, searchesOnKey } from "./paste";
 import { Feed, messageChannelTasks } from "./terminalFeed";
 import { attachView, terminalInput } from "./terminalIpc";
 
@@ -42,6 +44,13 @@ function themeFromTokens(tint: ToneItem | null = null): ITheme {
   };
 }
 
+/** A scheme's colors with an environment type's tone mixed into its background (SSH-131). */
+function withTint(scheme: ITheme, tint: ToneItem | null): ITheme {
+  if (tint === null || scheme.background === undefined) return scheme;
+  const tone = getComputedStyle(document.documentElement).getPropertyValue(`--tone-${tint}`).trim();
+  return { ...scheme, background: tinted(scheme.background, tone) };
+}
+
 function fontFamily(settings: Settings): string {
   const stack = getComputedStyle(document.documentElement).getPropertyValue("--font-code").trim();
   return settings.fontFamily ? `"${settings.fontFamily.replaceAll('"', "")}", ${stack}` : stack;
@@ -58,11 +67,15 @@ export type TerminalEvents = {
   readonly onPasteQuestion: (text: string, paste: () => void) => void;
   /** The right button, set to open the terminal's menu, was pressed here. */
   readonly onMenu: (x: number, y: number) => void;
+  /** The search key (Ctrl+Shift+F, ⌘F) was pressed in this terminal (SSH-49). */
+  readonly onSearch: () => void;
 };
 
 export class TerminalController {
   private readonly term: Terminal;
   private readonly fit = new FitAddon();
+  /** Search in the scrollback (SSH-49, TERM-2). */
+  private readonly search = new SearchAddon();
   private webgl: WebglAddon | null = null;
   private readonly feed: Feed;
   private view: number | null = null;
@@ -73,6 +86,8 @@ export class TerminalController {
   private readonly themeObserver: MutationObserver;
   /** The environment type's tone its background takes, if any (SSH-131). */
   private tint: ToneItem | null = null;
+  /** The colors of the session's scheme; `null` for the app's own of its theme. */
+  private scheme: ITheme | null = null;
   private lastSize = { cols: 0, rows: 0 };
   /** Removes every listener this terminal put on the page when it is disposed: the host
    *  element outlives it (React mounts a component twice in development). */
@@ -104,6 +119,14 @@ export class TerminalController {
       theme: themeFromTokens(),
     });
     this.term.loadAddon(this.fit);
+    this.term.loadAddon(this.search);
+    // A link opens on Ctrl+click (⌘ on macOS), never on a plain click that may only select;
+    // the core's side opens only http and https links (SSH-49).
+    this.term.loadAddon(
+      new WebLinksAddon((event, uri) => {
+        if (event.ctrlKey || event.metaKey) void commands.openLink(uri);
+      }),
+    );
     this.term.open(host);
     this.feed = new Feed({
       // Output that arrives while scrolled up stays where the person is, or brings the view to
@@ -131,7 +154,8 @@ export class TerminalController {
     this.resizeObserver = new ResizeObserver(() => this.refit());
     this.resizeObserver.observe(host);
     this.themeObserver = new MutationObserver(() => {
-      this.term.options.theme = themeFromTokens(this.tint);
+      // A scheme of its own keeps its colors whatever the app's theme (SSH-49).
+      this.applyTheme();
     });
     this.themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     void this.attach();
@@ -174,6 +198,36 @@ export class TerminalController {
   }
 
   /** On screen or not. On screen it holds WebGL (when allowed), fits and takes the focus. */
+  /** The next match of `term` going up through the scrollback (`backwards`) or down: whether
+   *  there is one. It is selected and scrolled into view. */
+  find(term: string, backwards: boolean, caseSensitive: boolean): boolean {
+    if (term === "") {
+      this.search.clearDecorations();
+      return false;
+    }
+    const options = { caseSensitive };
+    return backwards ? this.search.findPrevious(term, options) : this.search.findNext(term, options);
+  }
+
+  /** The search is over: its selection goes, and the keys go back to the terminal. */
+  endSearch(): void {
+    this.search.clearDecorations();
+    this.term.clearSelection();
+    this.term.focus();
+  }
+
+  /** The session's color scheme (SSH-49): its colors, or `null` for the app's own of its
+   *  theme. Applied at once, to what is on screen too. */
+  setScheme(colors: ITheme | null): void {
+    this.scheme = colors;
+    this.applyTheme();
+  }
+
+  /** The scheme's colors, or the theme's, with the environment type's tint on its background. */
+  private applyTheme(): void {
+    this.term.options.theme = this.scheme === null ? themeFromTokens(this.tint) : withTint(this.scheme, this.tint);
+  }
+
   setVisible(visible: boolean, focus = true): void {
     this.visible = visible;
     if (visible) {
@@ -227,6 +281,11 @@ export class TerminalController {
       // command's keys that are not the shell's (SSH-47).
       if (paneKey(event) !== null) return false;
       if (event.type === "keydown" && isAppKeyInTerminal(event)) return false;
+      if (event.type === "keydown" && searchesOnKey(event, platform)) {
+        event.preventDefault();
+        this.events.onSearch();
+        return false;
+      }
       return true;
     });
     // The system's paste (Ctrl+V, Ctrl+Shift+V, ⌘V, the middle button on Linux) arrives as a
@@ -314,7 +373,7 @@ export class TerminalController {
   setTint(tint: ToneItem | null): void {
     if (tint === this.tint) return;
     this.tint = tint;
-    this.term.options.theme = themeFromTokens(tint);
+    this.applyTheme();
   }
 
   /** The program rang the bell: a flash of the terminal, a short tone, or nothing. */

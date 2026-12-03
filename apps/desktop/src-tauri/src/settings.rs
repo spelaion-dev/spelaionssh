@@ -103,6 +103,9 @@ pub struct SettingsItem {
     pub environment_border: bool,
     /// A tint of that tone on their terminals' background.
     pub environment_tint: bool,
+    /// The color scheme of a server whose files name none: `system`, `light`, `dark` or one of
+    /// the person's (SSH-49).
+    pub scheme: String,
     pub on_output: OnOutputItem,
     pub right_button: RightButtonItem,
     pub middle_button: MiddleButtonItem,
@@ -163,6 +166,7 @@ impl From<&config::Settings> for SettingsItem {
             renderer: s.terminal.renderer.into(),
             environment_border: s.terminal.environment_border,
             environment_tint: s.terminal.environment_tint,
+            scheme: s.terminal.scheme.clone(),
             on_output: s.scrolling.on_output.into(),
             right_button: s.mouse.right_button.into(),
             middle_button: s.mouse.middle().into(),
@@ -217,6 +221,7 @@ impl From<SettingsItem> for config::Settings {
                 renderer: s.renderer.into(),
                 environment_border: s.environment_border,
                 environment_tint: s.environment_tint,
+                scheme: s.scheme.trim().to_owned(),
             },
             scrolling: config::Scrolling {
                 on_output: s.on_output.into(),

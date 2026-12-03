@@ -270,6 +270,9 @@ pub struct TerminalSettings {
     /// The terminal's background takes a tint of its type's tone, the text keeping its
     /// contrast.
     pub environment_tint: bool,
+    /// The color scheme of a server whose files name none (SSH-49): `system` for the app's own
+    /// of its theme, `light`, `dark`, or one of `ssh/schemes/`.
+    pub scheme: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -295,6 +298,7 @@ impl Default for TerminalSettings {
             renderer: Renderer::Webgl,
             environment_border: true,
             environment_tint: false,
+            scheme: crate::SYSTEM_SCHEME.into(),
         }
     }
 }
@@ -648,6 +652,18 @@ impl Settings {
             push(
                 "terminal.type",
                 "a terminal type is a name like xterm-256color: letters, digits and - + . _".into(),
+            );
+        }
+        let scheme = &self.terminal.scheme;
+        if scheme.is_empty()
+            || scheme.len() > 64
+            || !scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            push(
+                "terminal.scheme",
+                "a scheme's name is letters, digits, - and _".into(),
             );
         }
         let title = &self.tabs.window_title;

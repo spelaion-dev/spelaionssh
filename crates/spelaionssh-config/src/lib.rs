@@ -58,6 +58,7 @@ mod quick;
 mod references;
 mod save;
 mod schema;
+mod schemes;
 mod settings;
 mod tools;
 mod transfer;
@@ -110,6 +111,11 @@ pub use quick::{QuickError, QuickTarget};
 pub use references::{SecretOwner, secret_reference};
 pub use save::{DeleteError, SaveError, delete_personal_server, save_personal_server};
 pub use schema::{folder_schema, server_schema};
+pub use schemes::{
+    AnsiColors, SCHEMES_DIR, SYSTEM_SCHEME, Scheme, SchemeChoice, SchemeError, SchemeFile,
+    builtin_schemes, choose_scheme, delete_scheme, is_color, load_schemes, parse_scheme,
+    save_scheme,
+};
 pub use settings::{
     Appearance, Bell, CloseQuestion, Closing, ConnectionDefaults, CursorShape, FONT_SIZES,
     INTERFACE_SIZES, InvalidSetting, KubernetesSettings, LanguageChoice, MAX_KEEPALIVE_INTERVAL,
@@ -242,6 +248,8 @@ pub struct TerminalOptions {
     pub term_type: String,
     /// The name of the character encoding of what the server sends.
     pub encoding: String,
+    /// The color scheme the files name (SSH-49); `None` for the person's default.
+    pub scheme: Option<String>,
 }
 
 impl Default for TerminalOptions {
@@ -249,6 +257,7 @@ impl Default for TerminalOptions {
         Self {
             term_type: "xterm-256color".into(),
             encoding: "utf-8".into(),
+            scheme: None,
         }
     }
 }

@@ -39,6 +39,26 @@ export function platformOf(userAgent: string): Platform {
  *  terminal's ^C), as Windows Terminal does; on macOS ⌘C. Pasting needs no key of its own: the
  *  system's paste (Ctrl+V, Ctrl+Shift+V, ⌘V) reaches the terminal as a paste, and is asked
  *  about there. */
+/** Whether a key opens the terminal's search (SSH-49): Ctrl+Shift+F, ⌘F on macOS. Ctrl+F alone
+ *  stays the terminal's: shells and editors use it. */
+export function searchesOnKey(
+  key: { readonly key: string; readonly ctrlKey: boolean; readonly shiftKey: boolean; readonly altKey: boolean; readonly metaKey: boolean },
+  platform: Platform,
+): boolean {
+  if (key.altKey || key.key.toLowerCase() !== "f") return false;
+  switch (platform) {
+    case "macos":
+      return key.metaKey && !key.ctrlKey;
+    case "windows":
+    case "linux":
+      return key.ctrlKey && key.shiftKey && !key.metaKey;
+    default: {
+      const unknown: never = platform;
+      return unknown;
+    }
+  }
+}
+
 export function copiesOnKey(
   key: { readonly key: string; readonly ctrlKey: boolean; readonly shiftKey: boolean; readonly altKey: boolean; readonly metaKey: boolean },
   platform: Platform,

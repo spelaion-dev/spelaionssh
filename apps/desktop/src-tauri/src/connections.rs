@@ -328,6 +328,8 @@ pub struct ConnectionFields {
     pub keepalive_count: Option<u32>,
     pub terminal_type: Option<String>,
     pub terminal_encoding: Option<String>,
+    /// The color scheme's id (SSH-49); `null` for a folder's, else the person's default.
+    pub terminal_scheme: Option<String>,
     pub session_command: Option<String>,
     pub session_env: Option<Vec<EnvVarItem>>,
     pub agent_forwarding: Option<bool>,
@@ -384,6 +386,7 @@ impl ConnectionFields {
             keepalive_count: server.keepalive_count,
             terminal_type: terminal.term_type,
             terminal_encoding: terminal.encoding,
+            terminal_scheme: terminal.scheme,
             session_command: session.command,
             session_env: session.env.map(|env| {
                 env.into_iter()
@@ -442,6 +445,7 @@ impl ConnectionFields {
         let terminal = TerminalSection {
             term_type: said(self.terminal_type),
             encoding: said(self.terminal_encoding),
+            scheme: said(self.terminal_scheme),
         };
         server.terminal = (terminal != TerminalSection::default()).then_some(terminal);
         let session = SessionSection {
@@ -542,6 +546,7 @@ fn shown(server: &ServerFile, field: &Field) -> Option<String> {
         Field::LegacyAlgorithms => flag(server.legacy_algorithms),
         Field::TerminalType => terminal.term_type,
         Field::TerminalEncoding => terminal.encoding,
+        Field::TerminalScheme => terminal.scheme,
         Field::SessionCommand => session.command,
         Field::SessionEnv(name) => session.env.and_then(|env| env.get(name).cloned()),
         Field::SessionAgentForwarding => flag(session.agent_forwarding),

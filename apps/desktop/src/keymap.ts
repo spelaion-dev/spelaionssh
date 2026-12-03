@@ -25,6 +25,7 @@ export type CommandId =
   | "close_pane"
   | "zoom_pane"
   | "tile_panes"
+  | "search_scrollback"
   | "keys_page"
   | "known_hosts";
 
@@ -53,6 +54,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: "close_pane", keys: "" },
   { id: "zoom_pane", keys: "" },
   { id: "tile_panes", keys: "" },
+  { id: "search_scrollback", keys: "" },
   { id: "keys_page", keys: "" },
   { id: "known_hosts", keys: "" },
 ];
@@ -64,7 +66,15 @@ export const FIXED_KEYS: Readonly<Partial<Record<CommandId, string>>> = {
   split_down: "Shift+Alt+-",
   close_pane: "Ctrl+Shift+W",
   zoom_pane: "Ctrl+Shift+Enter",
+  // The terminal's own search (SSH-49): Ctrl+Shift+F, ⌘F on macOS (`searchesOnKey`).
+  search_scrollback: "Ctrl+Shift+F",
 };
+
+/** A command's fixed keys as the reader's system has them: the search is ⌘F on macOS. */
+export function fixedKeys(id: CommandId, mac: boolean): string {
+  if (mac && id === "search_scrollback") return "Ctrl+F";
+  return FIXED_KEYS[id] ?? "";
+}
 
 /** Keys taken by other parts of the app, which no command may have: the panes' (split, close,
  *  zoom, and the arrows that focus, resize and swap) and the windows' (SSH-41). */
@@ -87,6 +97,7 @@ export const RESERVED: readonly string[] = [
   "Ctrl+Alt+ArrowRight",
   "Ctrl+Alt+ArrowUp",
   "Ctrl+Alt+ArrowDown",
+  "Ctrl+Shift+F",
   "Ctrl+Shift+M",
   "Ctrl+Shift+N",
 ];
@@ -204,7 +215,7 @@ export function setKeysInForce(current: ReadonlyMap<CommandId, string>): void {
 /** A command's keys now: its own, else its default, else a pane's fixed keys; `""` for none. */
 export function keysNow(id: CommandId): string {
   const own = inForce.get(id) ?? "";
-  return own !== "" ? own : (FIXED_KEYS[id] ?? "");
+  return own !== "" ? own : fixedKeys(id, onMac());
 }
 
 /** Whether a key press in a focused terminal is the app's: a command's keys that are not the
@@ -238,6 +249,7 @@ export function needsTab(id: CommandId): boolean {
     case "close_pane":
     case "zoom_pane":
     case "tile_panes":
+    case "search_scrollback":
       return true;
     case "command_palette":
     case "toggle_side_panel":

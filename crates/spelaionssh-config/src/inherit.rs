@@ -47,6 +47,7 @@ pub enum Field {
     LegacyAlgorithms,
     TerminalType,
     TerminalEncoding,
+    TerminalScheme,
     SessionCommand,
     /// One variable of `[session] env`, by name.
     SessionEnv(String),
@@ -94,6 +95,7 @@ impl Field {
             "files.name_encoding" => Field::FilesNameEncoding,
             "tools" => Field::Tools,
             "before_connect" => Field::BeforeConnect,
+            "terminal.scheme" => Field::TerminalScheme,
             "session.command" => Field::SessionCommand,
             "session.agent_forwarding" => Field::SessionAgentForwarding,
             "session.x11" => Field::SessionX11,
@@ -125,6 +127,7 @@ impl Field {
             | Field::LegacyAlgorithms
             | Field::TerminalType
             | Field::TerminalEncoding
+            | Field::TerminalScheme
             | Field::SessionCommand
             | Field::SessionEnv(_)
             | Field::SessionAgentForwarding
@@ -172,7 +175,8 @@ impl Field {
             | Field::TerminalType
             | Field::TerminalEncoding
             | Field::Tools
-            | Field::BeforeConnect => false,
+            | Field::BeforeConnect
+            | Field::TerminalScheme => false,
         }
     }
 
@@ -201,6 +205,7 @@ impl Field {
             | Field::KnockPauseMs
             | Field::TerminalType
             | Field::TerminalEncoding
+            | Field::TerminalScheme
             | Field::SessionCommand
             | Field::SessionEnv(_)
             | Field::SessionAgentForwarding
@@ -239,6 +244,7 @@ impl fmt::Display for Field {
             Field::LegacyAlgorithms => "legacy_algorithms",
             Field::TerminalType => "terminal.type",
             Field::TerminalEncoding => "terminal.encoding",
+            Field::TerminalScheme => "terminal.scheme",
             Field::SessionCommand => "session.command",
             Field::SessionEnv(variable) => return write!(f, "session.env.{variable}"),
             Field::SessionAgentForwarding => "session.agent_forwarding",
@@ -509,6 +515,10 @@ pub(crate) fn inherit(
             if let Some(encoding) = &terminal.encoding {
                 target.encoding = Some(encoding.clone());
                 set(Field::TerminalEncoding);
+            }
+            if let Some(scheme) = &terminal.scheme {
+                target.scheme = Some(scheme.clone());
+                set(Field::TerminalScheme);
             }
         }
         if let Some(files) = layer.files {

@@ -7,6 +7,7 @@ import {
   commands,
   events,
   type MissingValuesItem,
+  type SchemeItem,
   type SessionNoticeItem,
   type SessionStateItem,
   type SettingsState_Serialize,
@@ -49,6 +50,7 @@ import {
 } from "./connections";
 import { errorText } from "./errorText";
 import { savePlaces } from "./teams";
+import { chooseScheme, type SchemeChoice, SYSTEM_SCHEME, terminalColors } from "./schemes";
 import { applyLanguage } from "./i18n";
 import { isTrouble, noticeText, refusedKey, sayText, stateText } from "./sessionState";
 import {
@@ -96,6 +98,17 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const [legacy, setLegacy] = useState<ReadonlyMap<number, readonly string[]>>(new Map());
   // What each session's options did (SSH-71): a forwarded agent, what the server refused.
   const [notices, setNotices] = useState<ReadonlyMap<number, readonly SessionNoticeItem[]>>(new Map());
+  // The color schemes (SSH-49), and the one each tab's connection names in its files (`null`:
+  // the person's default). A scheme edited in Settings is here as it is edited.
+  const [schemes, setSchemes] = useState<readonly SchemeItem[]>([]);
+  // The palette's "Search the scrollback" (SSH-49): the pane asked, and how many times.
+  const [searchAsked, setSearchAsked] = useState<{ readonly pane: number; readonly times: number }>({ pane: -1, times: 0 });
+  const [tabSchemes, setTabSchemes] = useState<ReadonlyMap<number, string | null>>(new Map());
+  const reloadSchemes = () => {
+    void commands.colorSchemes().then((result) => {
+      if (result.status === "ok") setSchemes(result.data.schemes);
+    });
+  };
   // A password the person asked to remember that the keychain did not keep, per session, until
   // the person dismisses it (SSH-155): the session goes on, and the person must know.
   const [notSaved, setNotSaved] = useState<ReadonlyMap<number, string>>(new Map());
@@ -221,6 +234,26 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   useEffect(() => {
     if (checksOnStart(getCurrentWebviewWindow().label, settingsRef.current?.checkUpdatesOnStart ?? false)) void checkForUpdate();
   }, []);
+  useEffect(reloadSchemes, []);
+
+  // Which scheme each tab's connection names: asked once per tab, and again whenever the files
+  // change (an edit, a pull).
+  const schemeKeys = tabs.tabs.map((tab) => `${tab.id} ${tab.key.folder ?? ""} ${tab.key.id}`).join("\n");
+  const [filesChanged, setFilesChanged] = useState(0);
+  useEffect(() => {
+    const listening = events.connectionsChanged.listen(() => setFilesChanged((n) => n + 1));
+    return () => {
+      void listening.then((unlisten) => unlisten());
+    };
+  }, []);
+  useEffect(() => {
+    for (const tab of tabsRef.current.tabs) {
+      void commands.connectionScheme(tab.key).then((result) => {
+        const scheme = result.status === "ok" ? result.data : null;
+        setTabSchemes((current) => (current.get(tab.id) === scheme && current.has(tab.id) ? current : new Map(current).set(tab.id, scheme)));
+      });
+    }
+  }, [schemeKeys, filesChanged]);
 
   // Every window hears what any of them saved, and applies it. The settings this window started
   // with were read before it listened: once it listens, they are read again, so a change saved
@@ -673,6 +706,12 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       case "tile_panes":
         if (active !== null) tilePanes(active);
         return;
+      case "search_scrollback":
+        if (active !== null) {
+          const pane = focusedOf(tabsRef.current.groups, active);
+          setSearchAsked((now) => ({ pane, times: now.times + 1 }));
+        }
+        return;
       default: {
         const unknown: never = id;
         return unknown;
@@ -804,6 +843,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                     onToggleLog={toggleLog}
                     onLog={setLogOf}
                     settings={settings}
+                    scheme={chooseScheme(schemes, tabSchemes.get(paneId) ?? null, settings?.scheme ?? SYSTEM_SCHEME)}
+                    searchAsked={searchAsked.pane === paneId ? searchAsked.times : 0}
                     onTitle={(session, text) => setTabs((current) => withRemoteTitle(current, session, text))}
                     onSaveQuick={(target) => setSavingQuick({ tab: paneId, target })}
                     onKnownHosts={openKnownHosts}
@@ -898,6 +939,11 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
               setSettingsOpen(null);
               setInstalling(offer);
             }}
+            schemes={schemes}
+            onSchemeDraft={(id, colors) =>
+              setSchemes((current) => current.map((scheme) => (scheme.id === id ? { ...scheme, colors } : scheme)))
+            }
+            onSchemesChanged={reloadSchemes}
           />
         ) : (
           <SettingsUnavailable onClose={() => setSettingsOpen(null)} />
@@ -1046,6 +1092,8 @@ function TabContent({
   onToggleLog,
   onLog,
   settings,
+  scheme,
+  searchAsked,
   onTitle,
   onSaveQuick,
   onKnownHosts,
@@ -1070,6 +1118,10 @@ function TabContent({
   onToggleLog: (session: number) => void;
   onLog: (session: number, lines: readonly string[]) => void;
   settings: Settings | null;
+  /** Its color scheme, and the name its files gave that the person does not have. */
+  scheme: SchemeChoice;
+  /** Its terminal's count of searches the palette asked for (SSH-49). */
+  searchAsked: number;
   /** The program of session `session` set its terminal's title. */
   onTitle: (session: number, title: string) => void;
   /** Saves the tab's quick connection, in the connection editor. */
@@ -1117,6 +1169,11 @@ function TabContent({
                 {t("quick.save")}
               </button>
             </div>
+          )}
+          {scheme.missing !== null && (
+            <p className="session-banner session-scheme" role="status">
+              <span>{t("schemes.missing", { name: scheme.missing })}</span>
+            </p>
           )}
           {/* Never silent (ADR-019): a session on a legacy algorithm names it while it lasts. */}
           {weak.length > 0 && (
@@ -1182,12 +1239,14 @@ function TabContent({
           {settings && !refused && (
             <TerminalView
               session={session.session}
+              colors={scheme.scheme ? terminalColors(scheme.scheme.colors) : null}
               visible={visible}
               focused={focused}
               settings={settings}
               label={tab.name}
               guardedType={tab.guardedType}
               tint={settings.environmentTint ? (tab.environment?.tone ?? null) : null}
+              searchAsked={searchAsked}
               onTitle={(title) => onTitle(session.session, title)}
             />
           )}
