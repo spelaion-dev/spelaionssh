@@ -522,12 +522,19 @@ impl Work {
 
     async fn run(&self) -> Result<Finished, FilesError> {
         self.progress.total.store(u64::MAX, Ordering::SeqCst);
-        let session = self.files.queued_transfer_session().await?;
-        let result = match &self.job {
-            Job::Download { remote, local } => self.download(&session, remote, local).await,
-            Job::Upload { local, remote } => self.upload(&session, local, remote).await,
+        // Without SFTP each file goes by SCP, on a channel of its own (SSH-57).
+        let session = if self.files.without_sftp_subsystem() {
+            None
+        } else {
+            Some(self.files.queued_transfer_session().await?)
         };
-        let _ = session.close().await;
+        let result = match &self.job {
+            Job::Download { remote, local } => self.download(session.as_ref(), remote, local).await,
+            Job::Upload { local, remote } => self.upload(session.as_ref(), local, remote).await,
+        };
+        if let Some(session) = session {
+            let _ = session.close().await;
+        }
         result
     }
 
@@ -580,7 +587,7 @@ impl Work {
 
     async fn download(
         &self,
-        session: &SftpSession,
+        session: Option<&SftpSession>,
         remote: &RemotePath,
         local: &Path,
     ) -> Result<Finished, FilesError> {
@@ -618,6 +625,26 @@ impl Work {
                     continue;
                 }
                 (Some(have), WhenExists::Resume) => have.min(size),
+            };
+            let Some(session) = session else {
+                // SCP sends a file whole: it starts again from the beginning.
+                let (_, stopped) = self
+                    .files
+                    .scp_download(
+                        crate::routes::Asker::App,
+                        &path,
+                        &target,
+                        &|bytes| {
+                            self.progress.done.fetch_add(bytes, Ordering::SeqCst);
+                        },
+                        &|| self.stopped(),
+                    )
+                    .await?;
+                if stopped {
+                    return Ok(Finished::Stopped);
+                }
+                self.progress.files.fetch_add(1, Ordering::SeqCst);
+                continue;
             };
             self.progress.done.fetch_add(start, Ordering::SeqCst);
             let mut input = session
@@ -672,7 +699,7 @@ impl Work {
 
     async fn upload(
         &self,
-        session: &SftpSession,
+        session: Option<&SftpSession>,
         local: &Path,
         remote: &RemotePath,
     ) -> Result<Finished, FilesError> {
@@ -710,6 +737,25 @@ impl Work {
                 }
                 (_, WhenExists::Resume) => had_partial.unwrap_or(0).min(size),
                 (true, WhenExists::Replace) | (false, _) => 0,
+            };
+            let Some(session) = session else {
+                let (_, stopped) = self
+                    .files
+                    .scp_upload(
+                        crate::routes::Asker::App,
+                        &path,
+                        &target,
+                        &|bytes| {
+                            self.progress.done.fetch_add(bytes, Ordering::SeqCst);
+                        },
+                        &|| self.stopped(),
+                    )
+                    .await?;
+                if stopped {
+                    return Ok(Finished::Stopped);
+                }
+                self.progress.files.fetch_add(1, Ordering::SeqCst);
+                continue;
             };
             self.progress.done.fetch_add(start, Ordering::SeqCst);
             let mut input = tokio::fs::File::open(&path)

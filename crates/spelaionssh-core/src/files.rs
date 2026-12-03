@@ -520,7 +520,8 @@ struct Features {
 
 /// A server's files: the explorer's SFTP channel, and how to open a transfer's.
 pub struct Files {
-    explorer: Mutex<Arc<Explorer>>,
+    /// `None` for a server without SFTP: everything goes by commands and SCP (SSH-57).
+    explorer: Option<Mutex<Arc<Explorer>>>,
     opener: Opener,
     features: Features,
     number: u32,
@@ -565,7 +566,14 @@ impl Files {
             interaction,
             how,
         };
-        let channel = opener.channel(route, Asker::Person).await?;
+        let channel = match opener.channel(route, Asker::Person).await {
+            Ok(channel) => channel,
+            // No SFTP subsystem: listings by commands, contents by SCP (FILE-6, SSH-57).
+            Err(FilesError::NoSftp(why)) if matches!(opener.how, How::Subsystem) => {
+                return Files::without_sftp(opener, why).await;
+            }
+            Err(error) => return Err(error),
+        };
         let number = channel.number;
         let (explorer, version) = start(channel).await?;
         let offers = |name: &str| version.extensions.contains_key(name);
@@ -579,12 +587,49 @@ impl Files {
                 .any(|name| name.ends_with("@openssh.com")),
         };
         Ok(Files {
-            explorer: Mutex::new(Arc::new(explorer)),
+            explorer: Some(Mutex::new(Arc::new(explorer))),
             opener,
             features,
             number,
             names: Mutex::new(Names::default()),
         })
+    }
+
+    /// Files of a server with no SFTP subsystem, where it has `scp` (SSH-57).
+    async fn without_sftp(opener: Opener, why: String) -> Result<Files, FilesError> {
+        let (status, _, _, number) = run_on(&opener, "command -v scp").await?;
+        if status != 0 {
+            return Err(FilesError::NoSftp(format!(
+                "{why}; and it has no scp either"
+            )));
+        }
+        Ok(Files {
+            explorer: None,
+            opener,
+            features: Features::default(),
+            number,
+            names: Mutex::new(Names::default()),
+        })
+    }
+
+    /// Whether these files go by commands and SCP, the server having no SFTP: then
+    /// [`Files::missing`] says what cannot be done.
+    pub fn without_sftp_subsystem(&self) -> bool {
+        self.explorer.is_none()
+    }
+
+    /// What cannot be done on these files, and why: nothing with SFTP.
+    pub fn missing(&self) -> &'static [Missing] {
+        if self.explorer.is_none() {
+            &[
+                Missing::NamesNotUtf8,
+                Missing::Times,
+                Missing::OwnerNames,
+                Missing::Resume,
+            ]
+        } else {
+            &[]
+        }
     }
 
     /// Which connection of the server's route the explorer is on: 1 when it shares the
@@ -593,12 +638,16 @@ impl Files {
         self.number
     }
 
-    fn raw(&self) -> Arc<RawSftpSession> {
-        self.explorer
+    fn raw(&self) -> Result<Arc<RawSftpSession>, FilesError> {
+        let explorer = self
+            .explorer
+            .as_ref()
+            .ok_or_else(|| FilesError::NoSftp("the server has no SFTP subsystem".into()))?;
+        Ok(explorer
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .raw
-            .clone()
+            .clone())
     }
 
     /// Replaces the explorer's channel after a request timed out: the server may be stuck on
@@ -607,11 +656,11 @@ impl Files {
         let Ok(route) = self.opener.route() else {
             return;
         };
-        if let Ok(channel) = self.opener.channel(route, Asker::Person).await
+        if let Some(current) = &self.explorer
+            && let Ok(channel) = self.opener.channel(route, Asker::Person).await
             && let Ok((explorer, _)) = start(channel).await
         {
-            *self
-                .explorer
+            *current
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = Arc::new(explorer);
         }
@@ -630,8 +679,27 @@ impl Files {
     /// link) and nothing is opened but the folder.
     pub fn list(&self, path: &RemotePath) -> Listing {
         let (sender, receiver) = mpsc::channel(8);
-        let raw = self.raw();
         let path = path.clone();
+        let raw = match self.raw() {
+            Ok(raw) => raw,
+            Err(_) => {
+                // No SFTP: one batch, from a command.
+                let command = shell_list(&path);
+                let opener = self.opener.clone_handle();
+                tokio::spawn(async move {
+                    let result = match command {
+                        Ok(command) => match run_on(&opener, &command).await {
+                            Ok((0, out, _, _)) => Ok(parse_listing(&out)),
+                            Ok((_, _, err, _)) => Err(shell_failure(&path, &err)),
+                            Err(error) => Err(error),
+                        },
+                        Err(error) => Err(error),
+                    };
+                    let _ = sender.send(result).await;
+                });
+                return receiver;
+            }
+        };
         tokio::spawn(async move {
             let handle = match raw.opendir(path.as_bytes()).await {
                 Ok(handle) => handle.handle,
@@ -686,7 +754,10 @@ impl Files {
 
     /// What `path` is, following a link.
     pub async fn stat(&self, path: &RemotePath) -> Result<Metadata, FilesError> {
-        match self.raw().stat(path.as_bytes()).await {
+        if self.explorer.is_none() {
+            return self.shell_stat(path, true).await;
+        }
+        match self.raw()?.stat(path.as_bytes()).await {
             Ok(attrs) => Ok(Metadata::of(&attrs.attrs)),
             Err(error) => Err(self.failed(path, error).await),
         }
@@ -694,7 +765,10 @@ impl Files {
 
     /// What `path` is itself: a link is a link.
     pub async fn lstat(&self, path: &RemotePath) -> Result<Metadata, FilesError> {
-        match self.raw().lstat(path.as_bytes()).await {
+        if self.explorer.is_none() {
+            return self.shell_stat(path, false).await;
+        }
+        match self.raw()?.lstat(path.as_bytes()).await {
             Ok(attrs) => Ok(Metadata::of(&attrs.attrs)),
             Err(error) => Err(self.failed(path, error).await),
         }
@@ -702,7 +776,10 @@ impl Files {
 
     /// The absolute form of `path` (`.` is the home folder).
     pub async fn real_path(&self, path: &RemotePath) -> Result<RemotePath, FilesError> {
-        match self.raw().realpath(path.as_bytes()).await {
+        if self.explorer.is_none() {
+            return self.shell_path(path, "readlink -f --", &[]).await;
+        }
+        match self.raw()?.realpath(path.as_bytes()).await {
             Ok(name) => name
                 .files
                 .into_iter()
@@ -717,8 +794,11 @@ impl Files {
     }
 
     pub async fn make_folder(&self, path: &RemotePath) -> Result<(), FilesError> {
+        if self.explorer.is_none() {
+            return self.shell_do(path, "mkdir --", &[]).await;
+        }
         match self
-            .raw()
+            .raw()?
             .mkdir(path.as_bytes(), FileAttributes::default())
             .await
         {
@@ -728,7 +808,10 @@ impl Files {
     }
 
     pub async fn remove_file(&self, path: &RemotePath) -> Result<(), FilesError> {
-        match self.raw().remove(path.as_bytes()).await {
+        if self.explorer.is_none() {
+            return self.shell_do(path, "rm --", &[]).await;
+        }
+        match self.raw()?.remove(path.as_bytes()).await {
             Ok(_) => Ok(()),
             Err(error) => Err(self.failed(path, error).await),
         }
@@ -736,7 +819,10 @@ impl Files {
 
     /// Removes an empty folder.
     pub async fn remove_folder(&self, path: &RemotePath) -> Result<(), FilesError> {
-        match self.raw().rmdir(path.as_bytes()).await {
+        if self.explorer.is_none() {
+            return self.shell_do(path, "rmdir --", &[]).await;
+        }
+        match self.raw()?.rmdir(path.as_bytes()).await {
             Ok(_) => Ok(()),
             Err(error) => Err(self.failed(path, error).await),
         }
@@ -745,6 +831,9 @@ impl Files {
     /// Removes `path` and, if it is a folder, everything in it: the server refuses a folder
     /// that is not empty, so the tree is walked. A link is removed, never followed.
     pub async fn remove_tree(&self, path: &RemotePath) -> Result<(), FilesError> {
+        if self.explorer.is_none() {
+            return self.shell_do(path, "rm -rf --", &[]).await;
+        }
         if self.lstat(path).await?.kind != EntryKind::Folder {
             return self.remove_file(path).await;
         }
@@ -776,7 +865,20 @@ impl Files {
         to: &RemotePath,
         replace: bool,
     ) -> Result<(), FilesError> {
-        let raw = self.raw();
+        if self.explorer.is_none() {
+            // Without replace, an existing `to` is an error, as with SFTP.
+            let command = if replace { "mv -f --" } else { "mv -n --" };
+            let to_quoted = quote(to)?;
+            self.shell_do(from, command, &[to_quoted.as_str()]).await?;
+            if !replace && self.shell_stat(from, false).await.is_ok() {
+                return Err(FilesError::Failed {
+                    path: to.display(),
+                    message: "it exists already".into(),
+                });
+            }
+            return Ok(());
+        }
+        let raw = self.raw()?;
         let renamed = if replace && self.features.posix_rename {
             raw.posix_rename(from.as_bytes(), to.as_bytes()).await
         } else {
@@ -790,11 +892,15 @@ impl Files {
 
     /// Sets the permission bits of `path` (setuid, setgid and sticky included).
     pub async fn set_permissions(&self, path: &RemotePath, mode: u32) -> Result<(), FilesError> {
+        if self.explorer.is_none() {
+            let mode = format!("{:o}", mode & 0o7777);
+            return self.shell_before(path, "chmod", &[mode.as_str()]).await;
+        }
         let attrs = FileAttributes {
             permissions: Some(mode & 0o7777),
             ..FileAttributes::empty()
         };
-        match self.raw().setstat(path.as_bytes(), attrs).await {
+        match self.raw()?.setstat(path.as_bytes(), attrs).await {
             Ok(_) => Ok(()),
             Err(error) => Err(self.failed(path, error).await),
         }
@@ -807,12 +913,15 @@ impl Files {
         modified: u32,
         accessed: u32,
     ) -> Result<(), FilesError> {
+        if self.explorer.is_none() {
+            return Err(missing(path, Missing::Times));
+        }
         let attrs = FileAttributes {
             mtime: Some(modified),
             atime: Some(accessed),
             ..FileAttributes::empty()
         };
-        match self.raw().setstat(path.as_bytes(), attrs).await {
+        match self.raw()?.setstat(path.as_bytes(), attrs).await {
             Ok(_) => Ok(()),
             Err(error) => Err(self.failed(path, error).await),
         }
@@ -820,7 +929,10 @@ impl Files {
 
     /// Where the link `path` points, as written in it.
     pub async fn read_link(&self, path: &RemotePath) -> Result<RemotePath, FilesError> {
-        match self.raw().readlink(path.as_bytes()).await {
+        if self.explorer.is_none() {
+            return self.shell_path(path, "readlink --", &[]).await;
+        }
+        match self.raw()?.readlink(path.as_bytes()).await {
             Ok(name) => name
                 .files
                 .into_iter()
@@ -840,7 +952,11 @@ impl Files {
         link: &RemotePath,
         target: &RemotePath,
     ) -> Result<(), FilesError> {
-        let raw = self.raw();
+        if self.explorer.is_none() {
+            let target = quote(target)?;
+            return self.shell_after(link, "ln -s --", &[target.as_str()]).await;
+        }
+        let raw = self.raw()?;
         // OpenSSH's server reads the request's arguments the other way round.
         let made = if self.features.openssh {
             raw.symlink(target.as_bytes(), link.as_bytes()).await
@@ -859,6 +975,12 @@ impl Files {
         existing: &RemotePath,
         link: &RemotePath,
     ) -> Result<(), FilesError> {
+        if self.explorer.is_none() {
+            let link_quoted = quote(link)?;
+            return self
+                .shell_do(existing, "ln --", &[link_quoted.as_str()])
+                .await;
+        }
         if !self.features.hardlink {
             return Err(FilesError::Failed {
                 path: link.display(),
@@ -866,7 +988,7 @@ impl Files {
             });
         }
         match self
-            .raw()
+            .raw()?
             .hardlink(existing.as_bytes(), link.as_bytes())
             .await
         {
@@ -898,10 +1020,11 @@ impl Files {
         };
         if self.features.users_groups && (!users_missing.is_empty() || !groups_missing.is_empty()) {
             let request = users_groups_request(&users_missing, &groups_missing);
-            if let Ok(Packet::ExtendedReply(reply)) = self
-                .raw()
-                .extended("users-groups-by-id@openssh.com", request)
-                .await
+            // Without SFTP there is no way to ask: the numbers stay as they are.
+            if let Ok(raw) = self.raw()
+                && let Ok(Packet::ExtendedReply(reply)) = raw
+                    .extended("users-groups-by-id@openssh.com", request)
+                    .await
                 && let Some((users, groups)) = users_groups_reply(&reply.data)
             {
                 let mut names = self.names.lock().unwrap_or_else(|p| p.into_inner());
@@ -958,6 +1081,12 @@ impl Files {
     /// its own. Anything that is not a regular file is refused before it is opened. Returns the
     /// bytes written.
     pub async fn download(&self, remote: &RemotePath, local: &Path) -> Result<u64, FilesError> {
+        if self.explorer.is_none() {
+            return self
+                .scp_download(Asker::Person, remote, local, &|_| {}, &|| false)
+                .await
+                .map(|(bytes, _)| bytes);
+        }
         let kind = self.lstat(remote).await?.kind;
         if kind != EntryKind::File {
             return Err(FilesError::NotARegularFile {
@@ -990,6 +1119,12 @@ impl Files {
     /// beside it and renamed over `remote` once complete, so a failed upload leaves no partial
     /// file under the final name. Returns the bytes written.
     pub async fn upload(&self, local: &Path, remote: &RemotePath) -> Result<u64, FilesError> {
+        if self.explorer.is_none() {
+            return self
+                .scp_upload(Asker::Person, local, remote, &|_| {}, &|| false)
+                .await
+                .map(|(bytes, _)| bytes);
+        }
         let mut input = tokio::fs::File::open(local)
             .await
             .map_err(|error| local_error(local, &error))?;
@@ -1134,6 +1269,459 @@ fn users_groups_reply(data: &[u8]) -> Option<(Vec<String>, Vec<String>)> {
     let (users, rest) = string(data)?;
     let (groups, _) = string(rest)?;
     Some((names(users)?, names(groups)?))
+}
+
+/// What cannot be done on a server without SFTP (SSH-57), where files go by commands and SCP.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Missing {
+    /// A name that is not UTF-8 cannot be written in a command.
+    NamesNotUtf8,
+    /// Setting when a file was modified.
+    Times,
+    /// The names of owners and groups (their numbers are listed).
+    OwnerNames,
+    /// SCP sends a file whole: a transfer starts again from the beginning.
+    Resume,
+}
+
+fn missing(path: &RemotePath, what: Missing) -> FilesError {
+    let why = match what {
+        Missing::NamesNotUtf8 => "a name that is not UTF-8 needs SFTP, which this server has not",
+        Missing::Times => "setting a file's times needs SFTP, which this server has not",
+        Missing::OwnerNames => "owner names need SFTP, which this server has not",
+        Missing::Resume => "SCP sends a file whole: it cannot continue a transfer",
+    };
+    FilesError::Failed {
+        path: path.display(),
+        message: why.into(),
+    }
+}
+
+/// `path` as one word of a POSIX shell's command line: in single quotes, a quote written as
+/// `'\''`. Only UTF-8 with no NUL can be written; nothing in it is ever run.
+fn quote(path: &RemotePath) -> Result<String, FilesError> {
+    let text =
+        std::str::from_utf8(path.as_bytes()).map_err(|_| missing(path, Missing::NamesNotUtf8))?;
+    if text.contains('\0') {
+        return Err(missing(path, Missing::NamesNotUtf8));
+    }
+    Ok(format!("'{}'", text.replace('\'', "'\\''")))
+}
+
+/// The command that lists `folder` without SFTP: each entry's `stat` (not followed), one line
+/// each: hex mode, size, modified, accessed, uid, gid, name.
+fn shell_list(folder: &RemotePath) -> Result<String, FilesError> {
+    Ok(format!(
+        "cd -- {} && for f in .* *; do case $f in .|..) continue;; esac; \
+         [ -e \"$f\" ] || [ -L \"$f\" ] || continue; stat -c '%f %s %Y %X %u %g %n' -- \"$f\"; done",
+        quote(folder)?
+    ))
+}
+
+/// One line of `stat -c '%f %s %Y %X %u %g …'`: the metadata, and what follows (the name).
+fn parse_stat(line: &[u8]) -> Option<(Metadata, Vec<u8>)> {
+    let mut rest = line;
+    let mut fields = Vec::new();
+    for _ in 0..6 {
+        let space = rest
+            .iter()
+            .position(|byte| *byte == b' ')
+            .unwrap_or(rest.len());
+        fields.push(std::str::from_utf8(&rest[..space]).ok()?.to_owned());
+        rest = rest.get(space + 1..).unwrap_or_default();
+    }
+    let mode = u32::from_str_radix(&fields[0], 16).ok()?;
+    let metadata = Metadata {
+        kind: EntryKind::of(Some(mode)),
+        size: fields[1].parse().ok(),
+        permissions: Some(mode & 0o7777),
+        uid: fields[4].parse().ok(),
+        gid: fields[5].parse().ok(),
+        modified: fields[2].parse().ok(),
+        accessed: fields[3].parse().ok(),
+    };
+    Some((metadata, rest.to_vec()))
+}
+
+fn parse_listing(out: &[u8]) -> Vec<Entry> {
+    out.split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .filter_map(parse_stat)
+        .map(|(metadata, name)| Entry { name, metadata })
+        .collect()
+}
+
+/// What a command's error output says, as the error SFTP would have given.
+fn shell_failure(path: &RemotePath, stderr: &str) -> FilesError {
+    let path_text = path.display();
+    if stderr.contains("No such file") {
+        FilesError::NoSuchFile { path: path_text }
+    } else if stderr.contains("Permission denied") {
+        FilesError::PermissionDenied { path: path_text }
+    } else {
+        FilesError::Failed {
+            path: path_text,
+            message: stderr.trim().to_owned(),
+        }
+    }
+}
+
+/// Runs `command` on a channel of its own: its exit status, output, error output, and which
+/// connection of the route it ran on.
+async fn run_on(opener: &Opener, command: &str) -> Result<(u32, Vec<u8>, String, u32), FilesError> {
+    let opened = opener.session(opener.route()?, Asker::Person).await?;
+    let mut channel = opened.channel;
+    channel
+        .exec(command)
+        .await
+        .map_err(|error| FilesError::Unavailable(error.to_string()))?;
+    let (mut out, mut err, mut status) = (Vec::new(), Vec::new(), 255);
+    while let Some(event) = channel.next().await {
+        match event {
+            spelaion_transport::ChannelEvent::Data(bytes) => out.extend(bytes),
+            spelaion_transport::ChannelEvent::Stderr(bytes) => err.extend(bytes),
+            spelaion_transport::ChannelEvent::ExitStatus(code) => status = code,
+            spelaion_transport::ChannelEvent::Eof
+            | spelaion_transport::ChannelEvent::ExitSignal { .. } => {}
+        }
+    }
+    drop(channel);
+    drop(opened.lease);
+    Ok((
+        status,
+        out,
+        String::from_utf8_lossy(&err).into_owned(),
+        opened.number,
+    ))
+}
+
+impl Opener {
+    /// Another handle to the same route, for a task of its own (files without SFTP only: no
+    /// `sudo` password is copied).
+    fn clone_handle(&self) -> Opener {
+        Opener {
+            routes: self.routes.clone(),
+            connection: self.connection.clone(),
+            interaction: self.interaction.clone(),
+            how: How::Subsystem,
+        }
+    }
+}
+
+/// Bytes read from a channel, for the SCP protocol: lines, single bytes and runs of content.
+struct ScpReader {
+    channel: spelaion_transport::SessionChannel,
+    buffer: std::collections::VecDeque<u8>,
+}
+
+impl ScpReader {
+    async fn fill(&mut self) -> Result<(), FilesError> {
+        loop {
+            match self.channel.next().await {
+                Some(spelaion_transport::ChannelEvent::Data(bytes)) => {
+                    self.buffer.extend(bytes);
+                    return Ok(());
+                }
+                Some(spelaion_transport::ChannelEvent::Stderr(bytes)) => {
+                    return Err(FilesError::Failed {
+                        path: "scp".into(),
+                        message: String::from_utf8_lossy(&bytes).trim().to_owned(),
+                    });
+                }
+                Some(_) => {}
+                None => {
+                    return Err(FilesError::Failed {
+                        path: "scp".into(),
+                        message: "the server's scp ended".into(),
+                    });
+                }
+            }
+        }
+    }
+
+    async fn byte(&mut self) -> Result<u8, FilesError> {
+        while self.buffer.is_empty() {
+            self.fill().await?;
+        }
+        Ok(self.buffer.pop_front().unwrap_or_default())
+    }
+
+    async fn line(&mut self) -> Result<Vec<u8>, FilesError> {
+        let mut line = Vec::new();
+        loop {
+            let byte = self.byte().await?;
+            if byte == b'\n' {
+                return Ok(line);
+            }
+            line.push(byte);
+        }
+    }
+
+    /// SCP's answer: 0 is yes; 1 or 2 is a message, then a line.
+    async fn answer(&mut self, path: &RemotePath) -> Result<(), FilesError> {
+        match self.byte().await? {
+            0 => Ok(()),
+            _ => {
+                let message = self.line().await?;
+                Err(shell_failure(path, &String::from_utf8_lossy(&message)))
+            }
+        }
+    }
+}
+
+impl Files {
+    /// Runs `<command> <path> <after…>`, every word quoted, and checks it succeeded.
+    async fn shell_do(
+        &self,
+        path: &RemotePath,
+        command: &str,
+        after: &[&str],
+    ) -> Result<(), FilesError> {
+        let line = format!("{command} {} {}", quote(path)?, after.join(" "));
+        self.shell_checked(path, &line).await.map(|_| ())
+    }
+
+    /// Runs `<command> <before…> -- <path>`.
+    async fn shell_before(
+        &self,
+        path: &RemotePath,
+        command: &str,
+        before: &[&str],
+    ) -> Result<(), FilesError> {
+        let line = format!("{command} {} -- {}", before.join(" "), quote(path)?);
+        self.shell_checked(path, &line).await.map(|_| ())
+    }
+
+    /// Runs `<command> <after…> <path>`: for `ln -s -- target link`.
+    async fn shell_after(
+        &self,
+        path: &RemotePath,
+        command: &str,
+        before_path: &[&str],
+    ) -> Result<(), FilesError> {
+        let line = format!("{command} {} {}", before_path.join(" "), quote(path)?);
+        self.shell_checked(path, &line).await.map(|_| ())
+    }
+
+    /// Runs `<command> <path>` and gives its output as a path.
+    async fn shell_path(
+        &self,
+        path: &RemotePath,
+        command: &str,
+        after: &[&str],
+    ) -> Result<RemotePath, FilesError> {
+        let line = format!("{command} {} {}", quote(path)?, after.join(" "));
+        let out = self.shell_checked(path, &line).await?;
+        let trimmed = out.strip_suffix(b"\n").unwrap_or(&out);
+        Ok(RemotePath::new(trimmed.to_vec()))
+    }
+
+    async fn shell_checked(&self, path: &RemotePath, line: &str) -> Result<Vec<u8>, FilesError> {
+        match run_on(&self.opener, line).await? {
+            (0, out, _, _) => Ok(out),
+            (_, _, err, _) => Err(shell_failure(path, &err)),
+        }
+    }
+
+    async fn shell_stat(&self, path: &RemotePath, follow: bool) -> Result<Metadata, FilesError> {
+        let flag = if follow { "-L " } else { "" };
+        let line = format!("stat {flag}-c '%f %s %Y %X %u %g' -- {}", quote(path)?);
+        let out = self.shell_checked(path, &line).await?;
+        parse_stat(out.strip_suffix(b"\n").unwrap_or(&out))
+            .map(|(metadata, _)| metadata)
+            .ok_or_else(|| FilesError::Failed {
+                path: path.display(),
+                message: "stat said something unexpected".into(),
+            })
+    }
+
+    /// Downloads the regular file `remote` by SCP (`scp -f` on the server). `progress` hears
+    /// each run of bytes; `stopped` is asked between them. The bytes written, and whether it
+    /// was stopped before the end.
+    pub(crate) async fn scp_download(
+        &self,
+        asker: Asker,
+        remote: &RemotePath,
+        local: &Path,
+        progress: &(dyn Fn(u64) + Sync),
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) -> Result<(u64, bool), FilesError> {
+        let kind = self.shell_stat(remote, false).await?.kind;
+        if kind != EntryKind::File {
+            return Err(FilesError::NotARegularFile {
+                path: remote.display(),
+                kind,
+            });
+        }
+        let opened = self.opener.session(self.opener.route()?, asker).await?;
+        let mut channel = opened.channel;
+        channel
+            .exec(&format!("scp -f -- {}", quote(remote)?))
+            .await
+            .map_err(|error| FilesError::Unavailable(error.to_string()))?;
+        channel
+            .write(&[0])
+            .await
+            .map_err(|e| FilesError::Unavailable(e.to_string()))?;
+        let mut reader = ScpReader {
+            channel,
+            buffer: std::collections::VecDeque::new(),
+        };
+        // `C<mode> <size> <name>`, or an error.
+        let header = loop {
+            let first = reader.byte().await?;
+            match first {
+                b'C' => break reader.line().await?,
+                1 | 2 => {
+                    let message = reader.line().await?;
+                    return Err(shell_failure(remote, &String::from_utf8_lossy(&message)));
+                }
+                _ => {
+                    let _ = reader.line().await?;
+                }
+            }
+        };
+        let header = String::from_utf8_lossy(&header).into_owned();
+        let size: u64 = header
+            .split(' ')
+            .nth(1)
+            .and_then(|size| size.parse().ok())
+            .ok_or_else(|| FilesError::Failed {
+                path: remote.display(),
+                message: format!("scp said {header:?}"),
+            })?;
+        reader
+            .channel
+            .write(&[0])
+            .await
+            .map_err(|e| FilesError::Unavailable(e.to_string()))?;
+        let mut out = tokio::fs::File::create(local)
+            .await
+            .map_err(|error| local_error(local, &error))?;
+        let mut left = size;
+        while left > 0 {
+            if stopped() {
+                return Ok((size - left, true));
+            }
+            if reader.buffer.is_empty() {
+                reader.fill().await?;
+            }
+            let take = (reader.buffer.len() as u64).min(left) as usize;
+            let chunk: Vec<u8> = reader.buffer.drain(..take).collect();
+            out.write_all(&chunk)
+                .await
+                .map_err(|error| local_error(local, &error))?;
+            left -= take as u64;
+            progress(take as u64);
+        }
+        out.flush()
+            .await
+            .map_err(|error| local_error(local, &error))?;
+        reader.answer(remote).await?;
+        reader
+            .channel
+            .write(&[0])
+            .await
+            .map_err(|e| FilesError::Unavailable(e.to_string()))?;
+        drop(reader);
+        drop(opened.lease);
+        Ok((size, false))
+    }
+
+    /// Uploads `local` by SCP (`scp -t` on the server), under a temporary name beside
+    /// `remote`, renamed over it once whole: a stopped or failed upload leaves no partial file
+    /// under the final name. The bytes sent, and whether it was stopped before the end.
+    pub(crate) async fn scp_upload(
+        &self,
+        asker: Asker,
+        local: &Path,
+        remote: &RemotePath,
+        progress: &(dyn Fn(u64) + Sync),
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) -> Result<(u64, bool), FilesError> {
+        let mut input = tokio::fs::File::open(local)
+            .await
+            .map_err(|error| local_error(local, &error))?;
+        let size = input
+            .metadata()
+            .await
+            .map_err(|error| local_error(local, &error))?
+            .len();
+        let mut partial = remote.as_bytes().to_vec();
+        partial.extend_from_slice(b".spelaion-part");
+        let partial = RemotePath::new(partial);
+        let result = async {
+            let opened = self.opener.session(self.opener.route()?, asker).await?;
+            let mut channel = opened.channel;
+            channel
+                .exec(&format!("scp -t -- {}", quote(&partial)?))
+                .await
+                .map_err(|error| FilesError::Unavailable(error.to_string()))?;
+            let mut reader = ScpReader {
+                channel,
+                buffer: std::collections::VecDeque::new(),
+            };
+            reader.answer(&partial).await?;
+            let name = partial
+                .as_bytes()
+                .rsplit(|byte| *byte == b'/')
+                .next()
+                .map(|name| String::from_utf8_lossy(name).into_owned())
+                .unwrap_or_default();
+            let header = format!("C0644 {size} {name}\n");
+            reader
+                .channel
+                .write(header.as_bytes())
+                .await
+                .map_err(|e| FilesError::Unavailable(e.to_string()))?;
+            reader.answer(&partial).await?;
+            let mut buffer = vec![0u8; 256 * 1024];
+            let mut sent = 0u64;
+            while sent < size {
+                if stopped() {
+                    return Ok((sent, true));
+                }
+                let read = tokio::io::AsyncReadExt::read(&mut input, &mut buffer)
+                    .await
+                    .map_err(|error| local_error(local, &error))?;
+                if read == 0 {
+                    break;
+                }
+                reader
+                    .channel
+                    .write(&buffer[..read])
+                    .await
+                    .map_err(|e| FilesError::Unavailable(e.to_string()))?;
+                sent += read as u64;
+                progress(read as u64);
+            }
+            reader
+                .channel
+                .write(&[0])
+                .await
+                .map_err(|e| FilesError::Unavailable(e.to_string()))?;
+            reader.answer(&partial).await?;
+            let _ = reader.channel.eof().await;
+            drop(reader);
+            drop(opened.lease);
+            Ok::<(u64, bool), FilesError>((sent, false))
+        }
+        .await;
+        match result {
+            Ok((sent, false)) => {
+                self.rename(&partial, remote, true).await?;
+                Ok((sent, false))
+            }
+            Ok((sent, true)) => {
+                let _ = self.remove_file(&partial).await;
+                Ok((sent, true))
+            }
+            Err(error) => {
+                let _ = self.remove_file(&partial).await;
+                Err(error)
+            }
+        }
+    }
 }
 
 #[cfg(test)]
