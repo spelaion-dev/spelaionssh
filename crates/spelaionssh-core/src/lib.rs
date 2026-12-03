@@ -26,6 +26,7 @@ pub mod agents;
 mod charset;
 pub mod check;
 mod core;
+pub mod edits;
 pub mod event;
 pub mod files;
 pub mod keys;

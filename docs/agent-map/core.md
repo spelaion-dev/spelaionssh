@@ -181,6 +181,14 @@ it only once the passphrase unlocked the key (`secrets::remember`, written and r
 deletes it when it no longer does, remembering for each key where its passphrase came from.
 `Prompts::passphrase_in_keychain` and `forget_passphrase_in_keychain` are the keys page's.
 
+Editing a server's file locally (SSH-56, FILE-5, `src/edits.rs`, `Core::edits`): `Edits::open`
+downloads a regular file to a folder of its own under the app's temporary folder (owner-only on
+Unix) and watches it by polling twice a second; a save that stopped changing is uploaded, its
+mode put back. The server's copy is known by size and time of change: one that differs before
+an upload is `EditState::Conflict`, and nothing is uploaded until `resolve` (overwrite, or take
+the server's copy, which is not uploaded back). `close`, `close_owner` (an explorer that goes)
+and `close_all` (the app that exits) delete the local copies. `tests/edits.rs` saves twice and
+sees the conflict against the containers.
 `Core::install_public_key` (SSH-136): "Install on a server", through a channel of the server's
 connection. The command is the fixed `INSTALL_PUBLIC_KEY` and the key line goes on its standard
 input (ADR-022); it makes `~/.ssh` and `authorized_keys` owner-only when missing, ends a last

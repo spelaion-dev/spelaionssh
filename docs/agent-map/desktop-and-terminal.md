@@ -132,6 +132,11 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
   accepting. In `src/tree.ts`
   each open team folder is a `Team` whose root folder is its group row, after the personal
   rows; folders are told apart across layers by `folderKey`.
+- `src-tauri/src/edits.rs` (SSH-56): "Edit" in the explorer (F4): `edit_open` opens the core's
+  local copy with the system's editor for its kind of file (the `open` crate, the path as one
+  argument), `edit_resolve` answers a conflict, `edit_close` stops; `EditChanged` goes to every
+  window. Closing an explorer closes its edits (`files_close`), and the app's exit all of them.
+  The explorer lists its edits over its columns, says each upload, and asks about a conflict.
 - `src-tauri/src/transfers.rs` (SSH-55): the queue's commands and its two events.
   `src/transfers.ts` is the panel's logic that needs no window (`scripts/transfers.test.mjs`);
   `components/TransfersPanel.tsx` the panel and `useTransfers`.

@@ -35,7 +35,8 @@ export type Action =
   | "listFiles"
   | "changeFiles"
   | "changeTransfer"
-  | "download";
+  | "download"
+  | "edit";
 
 function actionText(t: TFunction<"shell">, action: Action): string {
   switch (action) {
@@ -101,6 +102,8 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.changeTransfer");
     case "download":
       return t("shell:errors.actions.download");
+    case "edit":
+      return t("shell:errors.actions.edit");
     default: {
       const unknown: never = action;
       return unknown;

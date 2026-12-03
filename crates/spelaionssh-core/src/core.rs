@@ -119,6 +119,8 @@ pub(crate) struct Shared {
     routes: Routes,
     /// Uploads and downloads, for every window (SSH-52).
     transfers: crate::transfers::Transfers,
+    /// The edits in the person's own editor, shared by every window (SSH-56).
+    edits: crate::edits::Edits,
     next_session: AtomicU64,
     next_view: AtomicU64,
     /// How long a connection an agent used stays open once idle, in milliseconds (ADR-011).
@@ -181,6 +183,7 @@ impl Core {
                 programs,
                 routes: Routes::new(known_hosts),
                 transfers: crate::transfers::Transfers::new(),
+                edits: crate::edits::Edits::default(),
                 next_session: AtomicU64::new(1),
                 next_view: AtomicU64::new(1),
                 agent_idle_ms: AtomicU64::new(AGENT_IDLE_DEFAULT.as_millis() as u64),
@@ -746,6 +749,12 @@ impl Core {
     /// window, each on an SFTP channel of its own.
     pub fn transfers(&self) -> &crate::transfers::Transfers {
         &self.shared.transfers
+    }
+
+    /// The edits of servers' files in the person's own editor (FILE-5, SSH-56), shared by every
+    /// window.
+    pub fn edits(&self) -> &crate::edits::Edits {
+        &self.shared.edits
     }
 
     /// Ends the session, whatever its state, and removes it. Its views are detached.

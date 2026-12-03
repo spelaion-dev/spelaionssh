@@ -441,6 +441,12 @@ impl Files {
   replaces the explorer's channel and is not sent again (`FilesError::TimedOut`).
 - **Nothing of a file's contents reaches an adapter's page**: they go between the disk and the
   server in the core. An upload is written beside its name and renamed over it once whole.
+- **Editing locally** (SSH-56, FILE-5): `Core::edits()` gives the core's `Edits`, shared by
+  every window (`spelaionssh_core::edits::{Edits, EditId, EditState, EditEvent, EditSummary,
+  Resolution}`). `open(owner, connection, files, remote)` downloads a regular file to a private
+  folder and watches it, returning its id and local path; each save is uploaded, never over a
+  server copy that changed meanwhile (`EditState::Conflict` until `resolve`); `close`,
+  `close_owner`, `close_all` delete the local copies; `list`, `state`, `subscribe`.
 - **The transfer queue** (SSH-52): `Core::transfers()` gives the core's `Transfers`, shared by
   every window (`spelaionssh_core::transfers::{Transfers, Job, WhenExists, TransferState,
   Waiting, TransferEvent, TransferSummary, TransferId}`). `add(connection, files, job,

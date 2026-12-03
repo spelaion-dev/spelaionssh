@@ -130,7 +130,11 @@ pub async fn files_open(
 
 /// Closes an explorer: its SFTP channel goes, and its connection with it if nothing else uses it.
 #[command]
-pub async fn files_close(handle: u32) -> CmdResult<()> {
+pub async fn files_close(handle: u32, state: State<'_, Option<Sessions>>) -> CmdResult<()> {
+    // Its edits go with it, and their local copies.
+    if let Some(sessions) = state.as_ref() {
+        sessions.core().edits().close_owner(u64::from(handle));
+    }
     OPEN.lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .as_mut()

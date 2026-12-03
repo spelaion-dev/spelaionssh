@@ -1986,3 +1986,37 @@ button {
 .transfer-progress::-moz-progress-bar {
   background: var(--accent);
 }
+
+/* The files being edited in the person's own editor (SSH-56): one line each, over the columns. */
+.files-edits {
+  flex: none;
+  margin: 0;
+  padding: 0;
+  border-bottom: var(--hairline) solid var(--line);
+  list-style: none;
+}
+.files-edit {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-xs) var(--space-md);
+  font-size: var(--text-sm);
+}
+.files-edit > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.files-edit > .icon {
+  flex: none;
+  color: var(--muted);
+}
+.files-edit-trouble {
+  color: var(--danger-fg);
+  background: var(--danger-soft);
+}
+.files-edit-trouble > .icon {
+  color: var(--danger-fg);
+}

@@ -7,6 +7,7 @@
 //! `npm run check` fails on a command declared otherwise.
 
 mod connections;
+mod edits;
 mod error;
 mod files;
 mod keys;
@@ -62,6 +63,9 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             files::files_rename,
             files::files_delete,
             files::files_set_permissions,
+            edits::edit_open,
+            edits::edit_resolve,
+            edits::edit_close,
             transfers::transfers_list,
             transfers::transfer_cancel,
             transfers::transfer_pause,
@@ -105,7 +109,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             sessions::SessionEvent,
             prompts::PromptEvent,
             transfers::TransferChanged,
-            transfers::TransfersCleared
+            transfers::TransfersCleared,
+            edits::EditChanged
         ])
         .typ::<CommandError>()
 }
@@ -182,7 +187,20 @@ pub fn run() {
             let _ = window.set_zoom(settings::interface_scale(size));
             Ok(())
         })
-        .run(tauri::generate_context!());
+        .build(tauri::generate_context!())
+        .map(|app| {
+            app.run(|app, event| {
+                use tauri::Manager as _;
+                // The edits' local copies go with the app.
+                if let tauri::RunEvent::Exit = event
+                    && let Some(Some(sessions)) = app
+                        .try_state::<Option<sessions::Sessions>>()
+                        .map(|state| state.inner().as_ref().map(sessions::Sessions::core))
+                {
+                    sessions.edits().close_all();
+                }
+            });
+        });
     if let Err(e) = result {
         eprintln!("could not start SpelaionSSH: {e}");
         std::process::exit(1);
