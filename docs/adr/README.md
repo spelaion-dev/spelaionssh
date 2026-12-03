@@ -31,7 +31,7 @@ ADR-001 to ADR-016 were accepted by the owner on 2026-12-01, ADR-017 to ADR-021 
 | [012](0012-telnet.md) | Telnet as a second session kind over the same routes | Accepted |
 | [013](0013-local-storage.md) | Local SQLite for the audit, the workspace and recents | Accepted |
 | [014](0014-team-folders.md) | Team folders: trust pinned to content, shared host keys, onboarding, `spelaionssh check` | Accepted |
-| [015](0015-containers-and-pods.md) | Containers and pods are sessions, reached with `docker`, `podman` and `kubectl`; a local shell too | Accepted, conditional (SSH-91) |
+| [015](0015-containers-and-pods.md) | Containers and pods are sessions, reached with `docker`, `podman` and `kubectl`; a local shell too | Accepted; experiment passed on Windows and Linux (SSH-91) |
 | [016](0016-license-repository-and-process.md) | Apache-2.0, public repository, CI as the reviewer, owner's approval for security files and ADRs, Plane | Accepted |
 | [017](0017-configuration-schema.md) | The schema of the configuration files, in the folders SpelaionDB already uses: `servers/`, shared network profiles, the brand's personal folder (amends ADR-006 and ADR-008) | Accepted |
 | [018](0018-external-tools.md) | External tools: a server opens in another program (RDP, VNC, a browser, the person's own), through its route; only the person chooses a program | Accepted |

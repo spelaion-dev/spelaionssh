@@ -1,6 +1,7 @@
 # ADR-015: Containers and pods are sessions, reached with the platform's own command
 
-- **Status:** Accepted, conditional on its own experiment (SSH-91)
+- **Status:** Accepted. Its experiment (SSH-91) passed on Windows and on Linux on 2026-12-03;
+  a pass on a Linux desktop and on macOS is still the owner's (see "Experiment")
 - **Date:** 2026-12-01
 - **Accepted by the owner:** 2026-12-01
 - **Builds on:** ADR-004 (sessions and views), ADR-008 and ADR-014 (team folders), ADR-011 (MCP)
@@ -59,6 +60,61 @@ moves files; it is not a cluster manager.
 - A host's containers are only as reachable as that host's account allows `docker`.
 - The local pseudo-terminal also gives a shell of the user's own machine as a session: the
   owner decided on 2026-12-01 to add it in the same release (WORK-8).
+
+## Experiment (SSH-91)
+`spikes/container-exec`, run on 2026-12-03. Results are in its README. Each way in got the
+same checks: the size, a resize, `top` and `vi`, Ctrl+C on a `sleep`, a 20 MB flood with the
+shell answering after it, and the container killed or the pod deleted under the session.
+
+**What works, everywhere it was run.**
+- **Docker over SSH:** `docker exec -it <container> sh` on an exec channel with a PTY, through
+  two hops, with the product's own transport. Windows client; the SSH side is the same code on
+  every system.
+  - A resize reaches the container (window-change, then Docker's own TTY), and Ctrl+C reaches
+    the program.
+  - The flood ran at 20 MB/s through both hops.
+  - A container killed ends the channel at once with exit status 137 (128 + SIGKILL, from
+    the `docker` client), and nothing hangs.
+  - The command follows ADR-022 with no quoting: a fixed program and options, and the name
+    checked against Docker's allowlist and written bare. Hostile names are refused before
+    anything is sent.
+- **`kubectl exec` and `docker exec` on the person's machine,** in a local pseudo-terminal:
+  - on Windows, ConPTY;
+  - on Linux, `openpty`, built and run in Alpine containers, not on a desktop.
+  Every check passed on both. A pod deleted ends the session about 2 s later (its grace
+  period, then `kubectl`); a container killed, at once (0.4 s through ConPTY).
+- **The local pseudo-terminal crate is `portable-pty` 0.9** (WezTerm's): one API over ConPTY
+  and `openpty`, a list of arguments with no shell, and a resize. It is what the core takes.
+
+**What the core must do, found on Windows:**
+- **Answer ConPTY's cursor query.** ConPTY sends `ESC[6n` when it starts and sends nothing more
+  until the terminal answers. xterm.js answers, but a local session that has no view yet
+  (opened in the background, or by an agent) would wait. The core answers it itself while no
+  view is attached.
+- **Resolve the program to its `.exe`.** `CreateProcess` through `portable-pty` picked a file
+  with no extension on the `PATH` (`Docker\resources\bin\docker`, and a `kubectl` in
+  `System32` that is not a program) and failed with "access denied". The core looks the
+  program up itself with `PATHEXT` and starts the full path. The person's settings may also
+  name the path (the personal layer only, as ADR-015 says).
+- **Know the end from the program, not from the output.** ConPTY keeps its output pipe open
+  after the program exits, so the session asks the child whether it has ended.
+- **Expect ConPTY to rewrite the output.** It turns on win32-input-mode (`ESC[?9001h`) and
+  focus reports (`ESC[?1004h`), redraws the whole screen once just after the first prompt, and
+  re-encodes what passes through it: 20 MB arrived as 22 MB, at 10–12 MB/s against 16–23 MB/s
+  on Linux. Plain VT input works; xterm.js does not speak win32-input-mode and sends VT. The
+  core's copy of the screen (ADR-004) must take ConPTY's redraws like any program's.
+- **Leave the first moment alone.** The spike waits 1.5 s after the first prompt before it
+  types: input sent while ConPTY redrew was not echoed once. The core never types for the
+  person; a person who types in that instant may lose a key, which is ConPTY's behaviour.
+- **Never touch the person's kubeconfig unasked.** The spike passed its own file both as
+  `--kubeconfig` and as `KUBECONFIG`. The machine it ran on has real clusters in its default
+  kubeconfig, which the spike never read. The core passes the kubeconfig the person named, or
+  none, and never changes the current context.
+
+**Not run:** macOS (there is no Mac; a GitHub runner has no Docker); a Linux desktop (the Linux
+run was in containers, with a pty but no desktop terminal); Podman (the same `exec` over SSH as
+Docker; its own check comes with the item that builds it). The owner's pass on a Linux desktop
+and on a Mac is the first block of the spike's README.
 
 ## Revisit if
 The experiment shows `exec` sessions are not solid enough through an SSH exec channel or a

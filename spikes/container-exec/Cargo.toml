@@ -1,0 +1,23 @@
+# SSH-91 (ADR-015's experiment): throwaway code. Not part of the root workspace.
+[package]
+name = "container-exec-spike"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# Its own workspace root, so the repository's workspace never picks it up.
+[workspace]
+
+[dependencies]
+anyhow = "1"
+async-trait = "0.1"
+# The local pseudo-terminal under test: ConPTY on Windows, a pty on Linux and macOS.
+portable-pty = "0.9"
+# The product's own transport, so what is measured is what the core would use. The spike
+# depends on the product, never the other way round.
+spelaion-transport = { path = "../../crates/spelaion-transport" }
+tokio = { version = "1", features = ["full"] }
+
+[profile.dev]
+debug = 0
