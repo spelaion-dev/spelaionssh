@@ -96,6 +96,19 @@ export const commands = {
 	 *  the window that called this.
 	 */
 	openSession: (key: ConnectionKeyItem_Deserialize, size: TerminalSizeItem) => typedError<SessionIdItem, CommandError>(__TAURI_INVOKE("open_session", { key, size })),
+	/**  The app's schemes, then the person's. */
+	colorSchemes: () => typedError<SchemesItem, CommandError>(__TAURI_INVOKE("color_schemes")),
+	/**  Opens the link `url` in the system's browser. */
+	openLink: (url: string) => typedError<null, CommandError>(__TAURI_INVOKE("open_link", { url })),
+	/**  Saves the person's scheme `id`, a new one or one of theirs replaced whole. */
+	saveColorScheme: (id: string, colors: SchemeColors) => typedError<null, CommandError>(__TAURI_INVOKE("save_color_scheme", { id, colors })),
+	/**  Deletes the person's scheme `id`. Sessions that used it go back to the default. */
+	deleteColorScheme: (id: string) => typedError<null, CommandError>(__TAURI_INVOKE("delete_color_scheme", { id })),
+	/**
+	 *  The scheme a connection's files name, its own or a folder's above it; `null` for the
+	 *  person's default, or for a connection that does not load.
+	 */
+	connectionScheme: (key: ConnectionKeyItem_Deserialize) => typedError<string | null, CommandError>(__TAURI_INVOKE("connection_scheme", { key })),
 	/**  Ends the session, whatever its state. */
 	closeSession: (session: SessionIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("close_session", { session })),
 	/**
@@ -371,6 +384,8 @@ export type ConnectionFields_Deserialize = {
 	keepaliveCount?: number | null,
 	terminalType?: string | null,
 	terminalEncoding?: string | null,
+	/**  The color scheme's id (SSH-49); `null` for a folder's, else the person's default. */
+	terminalScheme?: string | null,
 	sessionCommand?: string | null,
 	sessionEnv?: EnvVarItem[] | null,
 	agentForwarding?: boolean | null,
@@ -408,6 +423,8 @@ export type ConnectionFields_Serialize = {
 	keepaliveCount: number | null,
 	terminalType: string | null,
 	terminalEncoding: string | null,
+	/**  The color scheme's id (SSH-49); `null` for a folder's, else the person's default. */
+	terminalScheme: string | null,
 	sessionCommand: string | null,
 	sessionEnv: EnvVarItem[] | null,
 	agentForwarding: boolean | null,
@@ -877,6 +894,33 @@ export type ReviewItemView_Serialize = {
 export type RightButtonItem = "menu" | "paste";
 
 /**
+ *  A scheme's colors, `#rrggbb` or `#rrggbbaa`: the 16 in the terminal's order (black, red,
+ *  green, yellow, blue, magenta, cyan, white, then each bright one).
+ */
+export type SchemeColors = {
+	name: string,
+	background: string,
+	foreground: string,
+	cursor: string,
+	selection: string,
+	ansi: string[],
+};
+
+/**  A scheme in the list. */
+export type SchemeItem = {
+	id: string,
+	/**  One of the app's own: duplicated, never changed. */
+	builtin: boolean,
+	colors: SchemeColors,
+};
+
+export type SchemesItem = {
+	schemes: SchemeItem[],
+	/**  The scheme files that do not load: why, with the file. */
+	problems: string[],
+};
+
+/**
  *  A secret typed in a dialog. It becomes a `Secret` as the request is read; it prints as `***`
  *  and cannot be serialized, so it never goes back to the page, into an event or a log.
  */
@@ -995,6 +1039,11 @@ export type SettingsItem_Deserialize = {
 	bell: BellItem,
 	termType: string,
 	renderer: RendererItem,
+	/**
+	 *  The color scheme of a server whose files name none: `system`, `light`, `dark` or one of
+	 *  the person's (SSH-49).
+	 */
+	scheme: string,
 	onOutput: OnOutputItem,
 	rightButton: RightButtonItem,
 	middleButton: MiddleButtonItem,
@@ -1026,6 +1075,11 @@ export type SettingsItem_Serialize = {
 	bell: BellItem,
 	termType: string,
 	renderer: RendererItem,
+	/**
+	 *  The color scheme of a server whose files name none: `system`, `light`, `dark` or one of
+	 *  the person's (SSH-49).
+	 */
+	scheme: string,
 	onOutput: OnOutputItem,
 	rightButton: RightButtonItem,
 	middleButton: MiddleButtonItem,

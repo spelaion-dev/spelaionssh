@@ -89,7 +89,9 @@
       "saveValues": "save the values",
       "readValues": "read your values",
       "forgetValue": "remove the value",
-      "readOnly": "change how the team folder is opened"
+      "readOnly": "change how the team folder is opened",
+      "saveScheme": "save the color scheme",
+      "deleteScheme": "delete the color scheme"
     },
     "internal": "an internal error in {{command}}. Try again; if it happens again, please report it.",
     "noPersonalFolder": "the personal folder was not found. Set SPELAION_USER_DIR to the folder to use.",
@@ -204,7 +206,8 @@
     "keys": "Keys and agents",
     "lockUnusedKeys": "Lock an unused key after, in minutes",
     "lockUnusedKeysHelp": "A key unlocked until SpelaionSSH closes is locked again after this long without use, and the next connection that uses it asks for its passphrase. 0 keeps it until you lock it or the app closes.",
-    "values": "Variables and secrets"
+    "values": "Variables and secrets",
+    "schemes": "Color schemes"
   },
   "tree": {
     "filter": "Filter the connections",
@@ -559,5 +562,61 @@
     "personal": "Personal",
     "saveIn": "Save in",
     "saveInHelp": "Your personal folder, or a team folder you trust and may save in. A file saved in a team folder needs no review on this machine; your teammates review it in the repository."
+  },
+  "schemes": {
+    "label": "Color scheme",
+    "yourDefault": "Your default",
+    "help": "Its terminal's colors. A team folder may name one you do not have: then your default is used, and the tab says so.",
+    "notYours": "{{name}} (not one of yours)",
+    "missing": "The color scheme {{name}} is not one of yours: your default is used.",
+    "defaultLabel": "Color scheme",
+    "defaultHelp": "For every server whose files name none. A folder or a server can have its own.",
+    "system": "Follow the app's theme",
+    "scheme": "Scheme",
+    "duplicate": "Duplicate",
+    "copyName": "{{name}} (copy)",
+    "builtinName": "{{name}} (the app's)",
+    "builtinHelp": "One of the app's own: duplicate it to make one you can change.",
+    "ownHelp": "Yours, in ssh/schemes/{{id}}.toml. Its changes show at once in the sessions that use it; save to keep them.",
+    "preview": "How the scheme looks",
+    "previewSelected": "selected text",
+    "name": "Name",
+    "background": "Background",
+    "foreground": "Text",
+    "cursor": "Cursor",
+    "selection": "Selection",
+    "ansi": {
+      "black": "Black",
+      "red": "Red",
+      "green": "Green",
+      "yellow": "Yellow",
+      "blue": "Blue",
+      "magenta": "Magenta",
+      "cyan": "Cyan",
+      "white": "White",
+      "brightBlack": "Bright black",
+      "brightRed": "Bright red",
+      "brightGreen": "Bright green",
+      "brightYellow": "Bright yellow",
+      "brightBlue": "Bright blue",
+      "brightMagenta": "Bright magenta",
+      "brightCyan": "Bright cyan",
+      "brightWhite": "Bright white"
+    },
+    "delete": "Delete…",
+    "deleteTitle": "Delete this scheme?",
+    "deleteBody": "{{name}} is deleted from your folder. Sessions that use it go back to your default. This cannot be undone.",
+    "deleteConfirm": "Delete scheme",
+    "revert": "Undo changes",
+    "save": "Save scheme",
+    "previewPrompt": "ana@web-1:~$ ls"
+  },
+  "search": {
+    "label": "Search the scrollback",
+    "matchCase": "Match case",
+    "none": "No match",
+    "previous": "Previous match (Shift+Enter)",
+    "next": "Next match (Enter)",
+    "close": "Close the search (Escape)"
   }
 }

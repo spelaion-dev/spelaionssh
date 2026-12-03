@@ -68,7 +68,7 @@ with `_` is not a server.
 | `password` | `{ secret = "…" }`, a reference (below). |
 | `tunnel` | The name of a network profile; `""` for none. |
 | `keepalive_interval`, `keepalive_count`, `connect_timeout` | Seconds and a count, for a server with no profile; a profile's own apply to its hops. |
-| `[terminal]` | `type` (default `xterm-256color`), `encoding` (default `utf-8`). |
+| `[terminal]` | `type` (default `xterm-256color`), `encoding` (default `utf-8`), `scheme` (a color scheme's name, TERM-4; absent, the person's default; added by SSH-49). |
 | `[session]` | `command` (instead of the shell), `env` (a table), `agent_forwarding`, `x11` (both off). |
 
 Reserved, and fixed by the item that builds each: `[[forwards]]` (SSH-67) and `[container]`

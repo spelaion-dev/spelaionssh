@@ -68,6 +68,7 @@ const NOTHING_SAID = {
   keepaliveCount: null,
   terminalType: null,
   terminalEncoding: null,
+  terminalScheme: null,
   sessionCommand: null,
   sessionEnv: null,
   agentForwarding: null,
@@ -293,4 +294,11 @@ test("every error's text exists in English and Spanish, with its placeholders", 
       }
     }
   }
+});
+
+test("a server's color scheme is saved by its id, and empty leaves a folder's or the default", () => {
+  assert.equal(fieldsOf({ ...EMPTY_FORM, host: "h", terminalScheme: " prod-red " }).ok.terminalScheme, "prod-red");
+  assert.equal(fieldsOf({ ...EMPTY_FORM, host: "h" }).ok.terminalScheme, null);
+  assert.equal(formOf({ ...NOTHING_SAID, terminalScheme: "prod-red" }).terminalScheme, "prod-red");
+  assert.deepEqual([...sectionsSaid({ ...NOTHING_SAID, terminalScheme: "prod-red" })], ["general", "terminal"]);
 });

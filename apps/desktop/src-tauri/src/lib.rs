@@ -9,12 +9,14 @@
 mod connections;
 mod error;
 mod keys;
+mod links;
 #[cfg(feature = "measure")]
 mod measure;
 mod onboarding;
 mod panics;
 mod profiles;
 mod prompts;
+mod schemes;
 mod sessions;
 mod settings;
 
@@ -48,6 +50,11 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             connections::set_team_folder_read_only,
             sessions::list_sessions,
             sessions::open_session,
+            schemes::color_schemes,
+            links::open_link,
+            schemes::save_color_scheme,
+            schemes::delete_color_scheme,
+            schemes::connection_scheme,
             sessions::close_session,
             sessions::reconnect_session,
             sessions::detach_view,

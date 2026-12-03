@@ -243,7 +243,9 @@ in. A new action is added to this table in the same change.
 | The tree itself | moving a server | drag a server onto a folder, or onto the tree's empty space for the top (the same as Move to…) |
 | Tab strip | sessions and their tabs: a middle click closes, dragging reorders | Close |
 | A tab's menu (right click, the menu key, Shift+F10) | what acts on that tab | Rename…, Duplicate, Close other tabs, Close |
-| A terminal's menu (right click, unless Settings makes it paste) | what acts on that terminal's view | Copy, Paste, Select all, Search… (SSH-49), Clear |
+| A terminal's menu (right click, unless Settings makes it paste) | what acts on that terminal's view | Copy, Paste, Select all, Search… (SSH-49: a bar over the terminal), Clear |
+| A terminal's output | its links | Ctrl+click (⌘ on macOS) opens an http or https link in the system's browser |
+| Settings' Color schemes | the schemes | Duplicate, a scheme's colors, Save scheme, Undo changes, Delete… |
 
 - An option of one connection belongs in its form, one of one session in that session's tab,
   one of the whole app in Settings.
@@ -266,7 +268,7 @@ in. A new action is added to this table in the same change.
 | Anywhere (except a focused terminal) | Ctrl+B hide the side panel, or bring it back; Ctrl+, open Settings |
 | The Settings dialog | Escape or Ctrl+W close it; the app's other shortcuts do nothing while it is open |
 | Anywhere but a focused terminal | Ctrl+W close the tab in front (asking first when its session is live); Ctrl+PageDown and Ctrl+PageUp the next and previous tab |
-| A focused terminal | every key is the terminal's, except Ctrl+Shift+C copy (Windows: also Ctrl+C while text is selected; macOS: ⌘C) and the system's paste, which asks first for several lines |
+| A focused terminal | every key is the terminal's, except Ctrl+Shift+F (⌘F) search the scrollback, Ctrl+Shift+C copy (Windows: also Ctrl+C while text is selected; macOS: ⌘C) and the system's paste, which asks first for several lines |
 | The tab strip, focused | ← → the next and previous tab; Shift+← → move the tab; Home End the first and last |
 | The connection tree, focused | ↑ ↓ Home End select; → opens a folder, then goes into it; ← closes it, or goes to the folder above; Enter (or a double click) opens a server, or opens and closes a folder; F2 edit; Delete delete, after its confirmation; the menu key or Shift+F10 the row's menu; Escape cancels a drag |
 | The tree's filter | Enter opens the selected match, else the first; ↓ goes into the tree; Escape clears it |

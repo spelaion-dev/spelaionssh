@@ -297,6 +297,13 @@
             "null"
           ]
         },
+        "scheme": {
+          "description": "The color scheme (TERM-4, SSH-49): one of the person's own (`ssh/schemes/<name>.toml`) or\na built-in one (`light`, `dark`). The person's default when absent; a name they do not\nhave falls back to it, saying so.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "type": {
           "description": "The terminal type announced to the server (`TERM`). `xterm-256color` when absent.",
           "type": [

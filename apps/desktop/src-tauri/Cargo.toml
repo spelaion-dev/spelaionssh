@@ -61,6 +61,10 @@ spelaionssh-desktop-macros = { path = "../macros" }
 specta = { version = "=2.0.0-rc.26", features = ["derive"] }
 specta-typescript = "0.0.13"
 tauri = { version = "2", features = [] }
+# Opens a link of a terminal's output in the system's browser (SSH-49), from Rust: the page never
+# opens anything itself, and only http and https links are opened. (tauri-plugin-opener brings
+# zbus on Linux, whose crates `cargo deny` reports as unmaintained.)
+open = "5"
 tauri-specta = { version = "=2.0.0-rc.26", features = ["derive", "typescript"] }
 thiserror = { workspace = true }
 

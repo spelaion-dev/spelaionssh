@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { commands, events, type MissingValuesItem, type SessionStateItem, type SettingsState_Serialize } from "./bindings";
+import { commands, events, type MissingValuesItem, type SchemeItem, type SessionStateItem, type SettingsState_Serialize } from "./bindings";
 import { ActivityBar } from "./components/ActivityBar";
 import { Dialog } from "./components/Dialog";
 import { EmptyState } from "./components/EmptyState";
@@ -23,6 +23,7 @@ import {
   withSession,
 } from "./connections";
 import { errorText } from "./errorText";
+import { chooseScheme, type SchemeChoice, SYSTEM_SCHEME, terminalColors } from "./schemes";
 import { applyLanguage } from "./i18n";
 import { isTrouble, refusedKey, stateText } from "./sessionState";
 import {
@@ -58,6 +59,15 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const [states, setStates] = useState<ReadonlyMap<number, SessionStateItem>>(new Map());
   // The legacy algorithms each session is connected with, as the core named them (ADR-019).
   const [legacy, setLegacy] = useState<ReadonlyMap<number, readonly string[]>>(new Map());
+  // The color schemes (SSH-49), and the one each tab's connection names in its files (`null`:
+  // the person's default). A scheme edited in Settings is here as it is edited.
+  const [schemes, setSchemes] = useState<readonly SchemeItem[]>([]);
+  const [tabSchemes, setTabSchemes] = useState<ReadonlyMap<number, string | null>>(new Map());
+  const reloadSchemes = () => {
+    void commands.colorSchemes().then((result) => {
+      if (result.status === "ok") setSchemes(result.data.schemes);
+    });
+  };
   // A password the person asked to remember that the keychain did not keep, per session, until
   // the person dismisses it (SSH-155): the session goes on, and the person must know.
   const [notSaved, setNotSaved] = useState<ReadonlyMap<number, string>>(new Map());
@@ -119,6 +129,27 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  useEffect(reloadSchemes, []);
+
+  // Which scheme each tab's connection names: asked once per tab, and again whenever the files
+  // change (an edit, a pull).
+  const schemeKeys = tabs.tabs.map((tab) => `${tab.id} ${tab.key.folder ?? ""} ${tab.key.id}`).join("\n");
+  const [filesChanged, setFilesChanged] = useState(0);
+  useEffect(() => {
+    const listening = events.connectionsChanged.listen(() => setFilesChanged((n) => n + 1));
+    return () => {
+      void listening.then((unlisten) => unlisten());
+    };
+  }, []);
+  useEffect(() => {
+    for (const tab of tabsRef.current.tabs) {
+      void commands.connectionScheme(tab.key).then((result) => {
+        const scheme = result.status === "ok" ? result.data : null;
+        setTabSchemes((current) => (current.get(tab.id) === scheme && current.has(tab.id) ? current : new Map(current).set(tab.id, scheme)));
+      });
+    }
+  }, [schemeKeys, filesChanged]);
 
   // Every window hears what any of them saved, and applies it.
   useEffect(() => {
@@ -333,6 +364,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                 notSaved={notSaved}
                 onDismissNotSaved={dismissNotSaved}
                 settings={settings}
+                scheme={chooseScheme(schemes, tabSchemes.get(tab.id) ?? null, settings?.scheme ?? SYSTEM_SCHEME)}
                 onTitle={(session, text) => setTabs((current) => withRemoteTitle(current, session, text))}
               />
             </div>
@@ -362,6 +394,11 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             category={settingsOpen}
             onCategory={openSettings}
             onClose={() => setSettingsOpen(null)}
+            schemes={schemes}
+            onSchemeDraft={(id, colors) =>
+              setSchemes((current) => current.map((scheme) => (scheme.id === id ? { ...scheme, colors } : scheme)))
+            }
+            onSchemesChanged={reloadSchemes}
           />
         ) : (
           <SettingsUnavailable onClose={() => setSettingsOpen(null)} />
@@ -490,6 +527,7 @@ function TabContent({
   notSaved,
   onDismissNotSaved,
   settings,
+  scheme,
   onTitle,
 }: {
   tab: Tab;
@@ -500,6 +538,8 @@ function TabContent({
   notSaved: ReadonlyMap<number, string>;
   onDismissNotSaved: (session: number) => void;
   settings: Settings | null;
+  /** Its color scheme, and the name its files gave that the person does not have. */
+  scheme: SchemeChoice;
   /** The program of session `session` set its terminal's title. */
   onTitle: (session: number, title: string) => void;
 }) {
@@ -523,6 +563,11 @@ function TabContent({
       const unsaved = notSaved.get(session.session) ?? null;
       return (
         <>
+          {scheme.missing !== null && (
+            <p className="session-banner session-scheme" role="status">
+              <span>{t("schemes.missing", { name: scheme.missing })}</span>
+            </p>
+          )}
           {/* Never silent (ADR-019): a session on a legacy algorithm names it while it lasts. */}
           {weak.length > 0 && (
             <p className="session-banner" role="status">
@@ -560,6 +605,7 @@ function TabContent({
           {settings && !refused && (
             <TerminalView
               session={session.session}
+              colors={scheme.scheme ? terminalColors(scheme.scheme.colors) : null}
               visible={visible}
               settings={settings}
               label={tab.name}

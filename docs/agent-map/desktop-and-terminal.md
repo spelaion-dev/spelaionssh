@@ -51,6 +51,16 @@ reference is the keychain and its entry is empty) offers "Remember it in the sys
 unchecked, and answers `secretToRemember` when it is ticked; the core saves it once the server
 accepted it. `SessionEvent::SecretNotSaved` is a notice over that session's terminal, with the
 core's message, until the person dismisses it; the session goes on.
+Scrollback search, links and color schemes (SSH-49): Ctrl+Shift+F (⌘F) or the terminal's menu
+opens a search bar over the terminal (`@xterm/addon-search`; Enter, Shift+Enter, Escape); a
+link opens on Ctrl+click (`@xterm/addon-web-links`) through `open_link`, which opens only http
+and https URLs with a host (`links.rs`, the `open` crate's `that_detached`, the URL one
+argument: the page cannot open anything itself). Color schemes: `schemes.rs` lists, saves
+and deletes them, and `connection_scheme` gives the one a connection's files name; App keeps
+the list and each tab's choice (`src/schemes.ts`'s `chooseScheme`), and a terminal takes its
+scheme at once (`TerminalController::setScheme`), so a scheme edited in Settings' Color schemes
+shows in the open sessions that use it as it is edited. A name the person lacks says so in the
+tab. The server editor's Terminal section and Settings' Terminal (the default) choose one.
 Copy and paste (SSH-24): each system's keys, the terminal's menu, the mouse's buttons and
 select-to-copy as the settings say, and a paste of several lines that waits for the person,
 saying so on a guarded environment. A session on legacy algorithms names them in an amber

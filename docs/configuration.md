@@ -227,6 +227,7 @@ spelaion/
     ├── agents.toml             which servers agents may use
     ├── keys.toml               key files you added to the keys page
     ├── settings.toml           your preferences
+    ├── schemes/                your own color schemes, one file each
     └── state.db                the audit, the windows to restore, recent servers
 ```
 
@@ -278,6 +279,8 @@ cursor_blink = true
 bell = "visual"                 # visual, sound or none
 type = "xterm-256color"         # TERM, for a server that says none
 renderer = "webgl"              # webgl or dom: what draws the terminals
+scheme = "system"               # the color scheme of a server whose files name none: system
+                                # (the app's own of its theme), light, dark or one of ssh/schemes/
 
 [scrolling]
 on_output = "stay"              # stay or end, when output arrives while scrolled up
@@ -303,6 +306,29 @@ lock_unused_keys_after = 0      # minutes a key unlocked until the app closes ma
 [tree]
 follow_active_tab = false       # the tree selects the server of the tab in front
 ```
+
+### `ssh/schemes/<name>.toml`
+
+A color scheme of your own (TERM-4, SSH-49), made in Settings by duplicating one and changing
+its colors. A scheme is colors and nothing else, each `#rrggbb` (or `#rrggbbaa`):
+
+```toml
+schema_version = 1
+name = "Production red"
+background = "#1a0f10"
+foreground = "#f0e6e6"
+cursor = "#ffb938"
+selection = "#ff6b6b4d"
+
+[colors]
+black = "#484f58"
+red = "#ff7b72"
+# … green, yellow, blue, magenta, cyan, white, then bright_black to bright_white
+```
+
+A folder's or a server's `[terminal] scheme = "prod-red"` names one, `light` and `dark` being
+the app's own. A name you do not have (a team folder's, say) falls back to your default, and
+the session's tab says so.
 
 ### `ssh/agents.toml`
 

@@ -89,7 +89,9 @@
       "saveValues": "guardar los valores",
       "readValues": "leer tus valores",
       "forgetValue": "quitar el valor",
-      "readOnly": "cambiar cómo se abre la carpeta de equipo"
+      "readOnly": "cambiar cómo se abre la carpeta de equipo",
+      "saveScheme": "guardar el esquema de color",
+      "deleteScheme": "eliminar el esquema de color"
     },
     "internal": "un error interno en {{command}}. Vuelve a intentarlo; si se repite, avísanos.",
     "noPersonalFolder": "no se encontró la carpeta personal. Indica en SPELAION_USER_DIR qué carpeta usar.",
@@ -204,7 +206,8 @@
     "keys": "Claves y agentes",
     "lockUnusedKeys": "Bloquear una clave sin usar tras, en minutos",
     "lockUnusedKeysHelp": "Una clave desbloqueada hasta cerrar SpelaionSSH se vuelve a bloquear tras este tiempo sin usarse, y la próxima conexión que la use pide su frase de paso. 0 la mantiene hasta que la bloquees o se cierre la aplicación.",
-    "values": "Variables y secretos"
+    "values": "Variables y secretos",
+    "schemes": "Esquemas de color"
   },
   "tree": {
     "filter": "Filtrar las conexiones",
@@ -559,5 +562,61 @@
     "personal": "Personal",
     "saveIn": "Guardar en",
     "saveInHelp": "Tu carpeta personal, o una carpeta de equipo en la que confías y puedes guardar. Un archivo guardado en una carpeta de equipo no necesita revisión en este equipo; tus compañeros lo revisan en el repositorio."
+  },
+  "schemes": {
+    "label": "Esquema de color",
+    "yourDefault": "Tu predeterminado",
+    "help": "Los colores de su terminal. Una carpeta de equipo puede nombrar uno que no tienes: entonces se usa tu predeterminado, y la pestaña lo dice.",
+    "notYours": "{{name}} (no es tuyo)",
+    "missing": "El esquema de color {{name}} no es tuyo: se usa tu predeterminado.",
+    "defaultLabel": "Esquema de color",
+    "defaultHelp": "Para cada servidor cuyos archivos no nombran ninguno. Una carpeta o un servidor pueden tener el suyo.",
+    "system": "Seguir el tema de la aplicación",
+    "scheme": "Esquema",
+    "duplicate": "Duplicar",
+    "copyName": "{{name}} (copia)",
+    "builtinName": "{{name}} (de la aplicación)",
+    "builtinHelp": "Uno de los de la aplicación: duplícalo para tener uno que puedas cambiar.",
+    "ownHelp": "Tuyo, en ssh/schemes/{{id}}.toml. Sus cambios se ven al momento en las sesiones que lo usan; guárdalo para conservarlos.",
+    "preview": "Cómo se ve el esquema",
+    "previewSelected": "texto seleccionado",
+    "name": "Nombre",
+    "background": "Fondo",
+    "foreground": "Texto",
+    "cursor": "Cursor",
+    "selection": "Selección",
+    "ansi": {
+      "black": "Negro",
+      "red": "Rojo",
+      "green": "Verde",
+      "yellow": "Amarillo",
+      "blue": "Azul",
+      "magenta": "Magenta",
+      "cyan": "Cian",
+      "white": "Blanco",
+      "brightBlack": "Negro brillante",
+      "brightRed": "Rojo brillante",
+      "brightGreen": "Verde brillante",
+      "brightYellow": "Amarillo brillante",
+      "brightBlue": "Azul brillante",
+      "brightMagenta": "Magenta brillante",
+      "brightCyan": "Cian brillante",
+      "brightWhite": "Blanco brillante"
+    },
+    "delete": "Eliminar…",
+    "deleteTitle": "¿Eliminar este esquema?",
+    "deleteBody": "{{name}} se elimina de tu carpeta. Las sesiones que lo usan vuelven a tu predeterminado. No se puede deshacer.",
+    "deleteConfirm": "Eliminar esquema",
+    "revert": "Deshacer los cambios",
+    "save": "Guardar esquema",
+    "previewPrompt": "ana@web-1:~$ ls"
+  },
+  "search": {
+    "label": "Buscar en el historial",
+    "matchCase": "Distinguir mayúsculas",
+    "none": "Sin coincidencias",
+    "previous": "Coincidencia anterior (Mayús+Intro)",
+    "next": "Coincidencia siguiente (Intro)",
+    "close": "Cerrar la búsqueda (Escape)"
   }
 }
