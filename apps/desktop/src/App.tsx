@@ -53,6 +53,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const [settings, setSettings] = useState<Settings | null>(initial?.settings ?? null);
   const [settingsProblem, setSettingsProblem] = useState<string | null>(initial?.problem ?? null);
   const [states, setStates] = useState<ReadonlyMap<number, SessionStateItem>>(new Map());
+  // The legacy algorithms each session is connected with, as the core named them (ADR-019).
+  const [legacy, setLegacy] = useState<ReadonlyMap<number, readonly string[]>>(new Map());
   const nextTab = useRef(1);
   const newTabId = () => nextTab.current++;
   /** The Settings dialog, open on a category, or closed (`null`). */
@@ -120,6 +122,18 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   // The core's sessions: the list once, then every change it announces.
   useEffect(() => {
     const listening = events.sessionEvent.listen(({ payload }) => {
+      if (payload.event === "legacyAlgorithms") {
+        setLegacy((current) => new Map(current).set(payload.session, payload.algorithms));
+        return;
+      }
+      if (payload.event === "removed") {
+        setLegacy((current) => {
+          if (!current.has(payload.session)) return current;
+          const next = new Map(current);
+          next.delete(payload.session);
+          return next;
+        });
+      }
       setStates((current) => {
         const next = new Map(current);
         switch (payload.event) {
@@ -162,6 +176,15 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         setStates((current) => {
           const next = new Map(current);
           for (const session of result.data) if (!next.has(session.session)) next.set(session.session, session.state);
+          return next;
+        });
+        setLegacy((current) => {
+          const next = new Map(current);
+          for (const session of result.data) {
+            if (session.legacyAlgorithms.length > 0 && !next.has(session.session)) {
+              next.set(session.session, session.legacyAlgorithms);
+            }
+          }
           return next;
         });
       }
@@ -272,6 +295,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                 tab={tab}
                 visible={tab.id === tabs.active}
                 states={states}
+                legacy={legacy}
                 settings={settings}
                 onTitle={(session, text) => setTabs((current) => withRemoteTitle(current, session, text))}
               />
@@ -413,12 +437,14 @@ function TabContent({
   tab,
   visible,
   states,
+  legacy,
   settings,
   onTitle,
 }: {
   tab: Tab;
   visible: boolean;
   states: ReadonlyMap<number, SessionStateItem>;
+  legacy: ReadonlyMap<number, readonly string[]>;
   settings: Settings | null;
   /** The program of session `session` set its terminal's title. */
   onTitle: (session: number, title: string) => void;
@@ -439,8 +465,16 @@ function TabContent({
       const state = states.get(session.session);
       const text = state ? stateText(state) : null;
       const refused = state ? refusedKey(state) : null;
+      const weak = legacy.get(session.session) ?? [];
       return (
         <>
+          {/* Never silent (ADR-019): a session on a legacy algorithm names it while it lasts. */}
+          {weak.length > 0 && (
+            <p className="session-banner" role="status">
+              <Icon name="unencrypted" />
+              <span>{t("session.legacyAlgorithms", { algorithms: weak.join(", ") })}</span>
+            </p>
+          )}
           {refused && (
             <section className="key-refused" role="alert" aria-labelledby={`key-refused-${tab.id}`}>
               <h2 id={`key-refused-${tab.id}`} className="key-refused-title">

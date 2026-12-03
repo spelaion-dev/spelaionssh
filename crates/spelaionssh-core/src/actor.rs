@@ -237,6 +237,7 @@ impl Actor {
             lease,
         } = opened;
         self.on_connection(number);
+        self.announce_legacy_algorithms(&shared);
 
         self.set_state(SessionState::Connecting {
             stage: ConnectStage::Opening,
@@ -264,6 +265,25 @@ impl Actor {
         let stopped = self.connected(&shared, channel).await;
         drop(lease);
         stopped
+    }
+
+    /// Never silent (ADR-019): a session whose connection agreed a legacy algorithm says so,
+    /// naming it, as soon as the connection is up and before its terminal opens. With the
+    /// switch on and a server that offers better, nothing is said.
+    fn announce_legacy_algorithms(&self, connection: &Connection) {
+        let algorithms = connection
+            .algorithms()
+            .map(|agreed| agreed.legacy())
+            .unwrap_or_default();
+        if algorithms.is_empty() {
+            return;
+        }
+        if let Some(core) = self.core.upgrade() {
+            core.changed(CoreEvent::LegacyAlgorithms {
+                session: self.session,
+                algorithms,
+            });
+        }
     }
 
     /// A Telnet session (ADR-012): a byte stream to the device over the route, and the

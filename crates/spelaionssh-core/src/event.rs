@@ -31,6 +31,14 @@ pub enum CoreEvent {
     /// The session's channel is on connection `number` of its route: 1 for the first, 2 for
     /// a second one opened after asking the person (ADR-021).
     SessionOnConnection { session: SessionId, number: u32 },
+    /// The session is connected with a legacy algorithm, which only its server's
+    /// `legacy_algorithms` switch offers (ADR-019): `algorithms` names them. Announced once,
+    /// as soon as the connection is up (before the session is `Connected`), and never for a
+    /// session that uses none.
+    LegacyAlgorithms {
+        session: SessionId,
+        algorithms: Vec<String>,
+    },
     /// The session is closed and gone; its id is never used again.
     SessionRemoved { session: SessionId },
     /// An input group's members, after any change. No members: the group is gone.

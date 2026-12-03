@@ -250,6 +250,7 @@ impl From<SessionState> for SessionStateItem {
 
 /// A session as the core lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct SessionItem {
     pub session: SessionIdItem,
     pub kind: SessionKindItem,
@@ -259,6 +260,8 @@ pub struct SessionItem {
     /// Which connection of its route the session is on (1 the first, ADR-021); `None` until
     /// it has a channel.
     pub connection_number: Option<u32>,
+    /// The legacy algorithms it is connected with (ADR-019); empty when it uses none.
+    pub legacy_algorithms: Vec<String>,
 }
 
 impl From<SessionSummary> for SessionItem {
@@ -270,6 +273,7 @@ impl From<SessionSummary> for SessionItem {
             name: summary.name,
             state: summary.state.into(),
             connection_number: summary.connection_number,
+            legacy_algorithms: summary.legacy_algorithms,
         }
     }
 }
@@ -289,6 +293,11 @@ pub enum SessionEvent {
     OnConnection {
         session: SessionIdItem,
         number: u32,
+    },
+    /// The session is connected with legacy algorithms, which it names (ADR-019).
+    LegacyAlgorithms {
+        session: SessionIdItem,
+        algorithms: Vec<String>,
     },
     Removed {
         session: SessionIdItem,
@@ -323,6 +332,7 @@ impl From<CoreEvent> for SessionEvent {
                     name,
                     state: state.into(),
                     connection_number: None,
+                    legacy_algorithms: Vec::new(),
                 },
             },
             CoreEvent::SessionChanged { session, state } => Self::Changed {
@@ -332,6 +342,13 @@ impl From<CoreEvent> for SessionEvent {
             CoreEvent::SessionOnConnection { session, number } => Self::OnConnection {
                 session: SessionIdItem(session.0),
                 number,
+            },
+            CoreEvent::LegacyAlgorithms {
+                session,
+                algorithms,
+            } => Self::LegacyAlgorithms {
+                session: SessionIdItem(session.0),
+                algorithms,
             },
             CoreEvent::SessionRemoved { session } => Self::Removed {
                 session: SessionIdItem(session.0),

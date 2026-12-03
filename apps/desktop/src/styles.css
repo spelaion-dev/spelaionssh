@@ -616,6 +616,19 @@ button {
 .form .dialog-error {
   margin: 0;
 }
+/* A session that is weaker than it should be, for as long as it lasts: legacy algorithms. */
+.session-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  margin: 0;
+  padding: var(--space-sm) var(--space-lg);
+  border-bottom: var(--hairline) solid var(--line);
+  color: var(--warning-fg);
+  background: var(--warning-soft);
+  font-size: var(--text-sm);
+  line-height: var(--leading-prose);
+}
 /* A risk to know before going on, such as Telnet's lack of encryption: amber, with its icon. */
 .dialog-warning {
   display: flex;

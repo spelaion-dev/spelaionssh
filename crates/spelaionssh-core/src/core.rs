@@ -169,6 +169,7 @@ impl Core {
             name: connection.name.clone(),
             state: state.clone(),
             connection_number: None,
+            legacy_algorithms: Vec::new(),
         };
         {
             let mut directory = self.shared.directory();
@@ -297,6 +298,14 @@ impl Shared {
             CoreEvent::SessionOnConnection { session, number } => {
                 if let Some(entry) = directory.sessions.get_mut(session) {
                     entry.summary.connection_number = Some(*number);
+                }
+            }
+            CoreEvent::LegacyAlgorithms {
+                session,
+                algorithms,
+            } => {
+                if let Some(entry) = directory.sessions.get_mut(session) {
+                    entry.summary.legacy_algorithms.clone_from(algorithms);
                 }
             }
             CoreEvent::SessionRemoved { session } => {

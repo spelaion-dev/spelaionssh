@@ -380,7 +380,9 @@ export type SessionEvent = SessionEvent_Serialize | SessionEvent_Deserialize;
 /**  What the core announced, told to every window. */
 export type SessionEvent_Deserialize = { event: "opened"; session: SessionItem_Deserialize } | { event: "changed"; session: SessionIdItem; state: SessionStateItem_Deserialize } | 
 /**  The session is on connection `number` of its route (ADR-021). */
-{ event: "onConnection"; session: SessionIdItem; number: number } | { event: "removed"; session: SessionIdItem } | 
+{ event: "onConnection"; session: SessionIdItem; number: number } | 
+/**  The session is connected with legacy algorithms, which it names (ADR-019). */
+{ event: "legacyAlgorithms"; session: SessionIdItem; algorithms: string[] } | { event: "removed"; session: SessionIdItem } | 
 /**  Input groups arrive with SSH-42; their changes are passed on as they are. */
 { event: "groupChanged"; group: number; members: SessionIdItem[] } | 
 /**
@@ -392,7 +394,9 @@ export type SessionEvent_Deserialize = { event: "opened"; session: SessionItem_D
 /**  What the core announced, told to every window. */
 export type SessionEvent_Serialize = { event: "opened"; session: SessionItem_Serialize } | { event: "changed"; session: SessionIdItem; state: SessionStateItem_Serialize } | 
 /**  The session is on connection `number` of its route (ADR-021). */
-{ event: "onConnection"; session: SessionIdItem; number: number } | { event: "removed"; session: SessionIdItem } | 
+{ event: "onConnection"; session: SessionIdItem; number: number } | 
+/**  The session is connected with legacy algorithms, which it names (ADR-019). */
+{ event: "legacyAlgorithms"; session: SessionIdItem; algorithms: string[] } | { event: "removed"; session: SessionIdItem } | 
 /**  Input groups arrive with SSH-42; their changes are passed on as they are. */
 { event: "groupChanged"; group: number; members: SessionIdItem[] } | 
 /**
@@ -418,7 +422,9 @@ export type SessionItem_Deserialize = {
 	 *  Which connection of its route the session is on (1 the first, ADR-021); `None` until
 	 *  it has a channel.
 	 */
-	connection_number?: number | null,
+	connectionNumber?: number | null,
+	/**  The legacy algorithms it is connected with (ADR-019); empty when it uses none. */
+	legacyAlgorithms: string[],
 };
 
 /**  A session as the core lists it. */
@@ -432,7 +438,9 @@ export type SessionItem_Serialize = {
 	 *  Which connection of its route the session is on (1 the first, ADR-021); `None` until
 	 *  it has a channel.
 	 */
-	connection_number: number | null,
+	connectionNumber: number | null,
+	/**  The legacy algorithms it is connected with (ADR-019); empty when it uses none. */
+	legacyAlgorithms: string[],
 };
 
 export type SessionKindItem = "ssh" | "telnet";

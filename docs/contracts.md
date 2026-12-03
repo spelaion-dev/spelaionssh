@@ -238,6 +238,10 @@ Rules:
 
 - **The core resolves.** `open` takes a `ConnectionKey` and calls the configuration itself:
   no adapter can open something the configuration refused, so trust cannot be skipped.
+- **Never silent about a legacy algorithm** (ADR-019): a session whose connection agreed one
+  announces `CoreEvent::LegacyAlgorithms` with their names once, as soon as the connection is
+  up and before its terminal opens, and `SessionSummary::legacy_algorithms` keeps them for an
+  adapter that comes later. A session that uses none announces nothing.
 - **Failing to connect is a state, not an error.** `open` fails only with a `ResolveError`.
   A host key, a password, a hop that does not answer: the session exists and goes to
   `Failed`, where the person can read why and try again.

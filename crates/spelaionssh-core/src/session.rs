@@ -118,6 +118,9 @@ pub struct SessionSummary {
     /// Which connection of its route the session's channel is on (1 the first, ADR-021);
     /// `None` until it has a channel.
     pub connection_number: Option<u32>,
+    /// The legacy algorithms it is connected with, as
+    /// [`crate::CoreEvent::LegacyAlgorithms`] announced them; empty when it uses none.
+    pub legacy_algorithms: Vec<String>,
 }
 
 /// The life of a session. One enum, owned by the core; the transitions are

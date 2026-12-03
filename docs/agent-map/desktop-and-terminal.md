@@ -32,7 +32,9 @@ plain label); the window's title from the settings' pattern, set by `set_window_
 server's own configuration. Reconnecting from a tab is SSH-37's, the smoke test SSH-26's.
 Copy and paste (SSH-24): each system's keys, the terminal's menu, the mouse's buttons and
 select-to-copy as the settings say, and a paste of several lines that waits for the person,
-saying so on a guarded environment.
+saying so on a guarded environment. A session on legacy algorithms names them in an amber
+banner over its terminal while its tab is open (SSH-151, ADR-019), from
+`SessionEvent::LegacyAlgorithms` or the session's listing for a window that comes later.
 
 ## Where things are
 - `src-tauri/`: the Tauri crate (`spelaionssh-desktop`). `lib.rs` builds the app and its
@@ -60,7 +62,8 @@ saying so on a guarded environment.
 - `src-tauri/src/sessions.rs` (SSH-20): the app's `Core`, made at start over the personal
   folder, its events passed on to every window as `SessionEvent`, the session commands, and
   `ChannelSink`, the `ViewSink` over two channels: raw bytes for the output (each message the
-  batch's offset, 8 bytes little-endian, then its bytes) and typed states. `attach_view` and
+  batch's offset, 8 bytes little-endian, then its bytes; the copy of the screen comes once on
+  the same channel with the offset 2^64 − 1, which no batch has) and typed states. `attach_view` and
   `terminal_input` are `#[command(raw)]` (a channel of raw bytes, a raw request body, which
   tauri-specta cannot type); their wrappers are `src/terminalIpc.ts`. `open_session` reloads
   the files first (`Core::reload`), so a connection just added opens.
@@ -167,8 +170,8 @@ saying so on a guarded environment.
   terminal takes the focus.
 - **A view that attaches gets its rebuilt screen in two parts** (ADR-020): the batches that
   replay the recent output, then `ViewSink::screen`, the core's copy drawn on top, raw bytes
-  with no offset. The page writes both to the terminal in that order, and acknowledges the
-  batches as always.
+  with no offset (on the channel, the offset 2^64 − 1). The page writes the copy after the
+  replay, and acknowledges where the live stream starts only once the copy is drawn.
 - A window that loses focus sends `ESC[O` when the program asked for focus reports (vim
   does): with several windows on one session, only the owner's counts.
 - The terminals in the experiment had a fixed size (120x40): moving to a window of another

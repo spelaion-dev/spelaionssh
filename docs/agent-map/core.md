@@ -200,6 +200,10 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   the replay of the recent output, then the copy of the screen (`ViewSink::screen`), which
   has no offset.
 - ADR-020's speaking view is kept in `Views` (`may_speak`).
+- ADR-019's notice: right after an SSH connection is up, the actor reads
+  `Connection::algorithms()` and announces `CoreEvent::LegacyAlgorithms` when
+  `Algorithms::legacy()` names any; the directory keeps them in the session's summary. It
+  comes before the terminal is asked for, so a session that then fails still said it.
 - A channel that closes with no exit status waits up to a second for its connection to say
   it went down, to tell `Lost` from `Ended`. `kill -9 $PPID` in the test shell is how a lost
   connection is made against the container.
@@ -257,3 +261,10 @@ the cursor's style, and XTGETTCAP, which xterm.js does not answer); a view rebui
 replay answers them all again. With the rule, vim's buffer holds exactly what the speaking
 views typed. Letting every view speak, or a view speak before it has drawn its copy, makes
 vim take the replayed answers as keys and the test fail: it was tried both ways.
+
+The legacy algorithms' notice (SSH-151) is tested against bastion2's 2210, which speaks only
+legacy algorithms, and its port 22, which offers better, both with the switch on. The
+configuration cannot send a server through a bastion yet, so the test opens its own local
+port that leads there through bastion1 (`through_bastion1`, the transport's `Route::stream`).
+bastion2 is a jump server and refuses a terminal: the sessions end `Failed` at `Opening`,
+after the notice.
