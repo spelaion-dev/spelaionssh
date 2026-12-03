@@ -25,7 +25,8 @@
     "copyName": "{{name}} (copy)",
     "broken": "Does not load",
     "move": "Move to…",
-    "view": "View…"
+    "view": "View…",
+    "openFiles": "Open files"
   },
   "connectionDialog": {
     "addTitle": "New connection",
@@ -97,7 +98,10 @@
       "import": "import the connections",
       "saveLog": "save the connection log",
       "saveScheme": "save the color scheme",
-      "deleteScheme": "delete the color scheme"
+      "deleteScheme": "delete the color scheme",
+      "openFiles": "open the server's files",
+      "listFiles": "read the folder",
+      "changeFiles": "change the files"
     },
     "internal": "an internal error in {{command}}. Try again; if it happens again, please report it.",
     "noPersonalFolder": "the personal folder was not found. Set SPELAION_USER_DIR to the folder to use.",
@@ -131,7 +135,9 @@
     "renameTitle": "Rename tab",
     "renameLabel": "Name",
     "renameHelp": "Empty, the tab takes its connection's name again.",
-    "renameConfirm": "Rename tab"
+    "renameConfirm": "Rename tab",
+    "showFiles": "Show files",
+    "hideFiles": "Hide files"
   },
   "settings": {
     "title": "Settings",
@@ -736,5 +742,47 @@
     "previous": "Previous match (Shift+Enter)",
     "next": "Next match (Enter)",
     "close": "Close the search (Escape)"
+  },
+  "files": {
+    "label": "Files of {{name}}",
+    "path": "Path",
+    "up": "Folder above",
+    "hidden": "Hidden files",
+    "name": "Name",
+    "size": "Size",
+    "modified": "Modified",
+    "permissionsColumn": "Permissions",
+    "entries": "Entries of {{path}}",
+    "actions": "Actions for {{name}}",
+    "folderActions": "Actions for this folder",
+    "open": "Open",
+    "rename": "Rename…",
+    "permissions": "Permissions…",
+    "newFolder": "New folder…",
+    "refresh": "Refresh",
+    "delete": "Delete…",
+    "opening": "Opening the server's files…",
+    "listing": "Reading {{path}}…",
+    "count": "{{count}} entries · connection {{connection}}",
+    "countWithoutSftp": "{{count}} entries · connection {{connection}} · without SFTP: by commands and SCP, with no times or owner names",
+    "connectAgain": "Connect again",
+    "newFolderTitle": "New folder",
+    "renameTitle": "Rename",
+    "permissionsTitle": "Permissions of {{name}}",
+    "newName": "Name",
+    "nameInvalid": "A name cannot be empty, \".\" or \"..\", nor have a \"/\".",
+    "mode": "Permissions, in octal",
+    "modeHelp": "Three or four octal digits, as 755 or 0644.",
+    "modeInvalid": "Write three or four octal digits, as 755 or 0644.",
+    "create": "Create folder",
+    "renameConfirm": "Rename",
+    "setPermissions": "Set permissions",
+    "deleteFileTitle": "Delete the file?",
+    "deleteFolderTitle": "Delete the folder?",
+    "deleteFileBody": "{{name}} will be deleted from {{path}} on the server. It cannot be undone.",
+    "deleteFolderBody": "{{name}} and everything in it will be deleted from {{path}} on the server. It cannot be undone.",
+    "deleteConfirm": "Delete",
+    "empty": "This folder is empty.",
+    "onlyHidden": "Only hidden files here."
   }
 }

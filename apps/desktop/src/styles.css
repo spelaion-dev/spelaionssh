@@ -3,6 +3,10 @@
    the build otherwise). Taken from SpelaionDB's, so both products look the same. `theme.ts`
    sets data-theme on <html> to light or dark, following the system. */
 :root {
+  --files-col-mode: 92px;
+  --files-col-date: 132px;
+  --files-col-size: 80px;
+  --files-panel-w: 520px;
   --shadow-pane-focused: inset 0 0 0 var(--hairline) var(--accent);
   --shadow-pane: inset 0 0 0 var(--hairline) var(--line);
   /* Surfaces */
@@ -1916,3 +1920,5 @@ button {
   color: var(--muted);
   font-size: var(--text-sm);
 }
+
+

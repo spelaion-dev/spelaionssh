@@ -35,7 +35,10 @@ export type Action =
   | "forgetValue"
   | "readOnly"
   | "export"
-  | "import";
+  | "import"
+  | "openFiles"
+  | "listFiles"
+  | "changeFiles";
 
 function actionText(t: TFunction<"shell">, action: Action): string {
   switch (action) {
@@ -101,6 +104,12 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.export");
     case "import":
       return t("shell:errors.actions.import");
+    case "openFiles":
+      return t("shell:errors.actions.openFiles");
+    case "listFiles":
+      return t("shell:errors.actions.listFiles");
+    case "changeFiles":
+      return t("shell:errors.actions.changeFiles");
     default: {
       const unknown: never = action;
       return unknown;

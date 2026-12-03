@@ -5,6 +5,7 @@ import { ActivityBar } from "./components/ActivityBar";
 import { ConnectionDialog } from "./components/ConnectionDialog";
 import { Dialog } from "./components/Dialog";
 import { EmptyState } from "./components/EmptyState";
+import { FileExplorer } from "./components/FileExplorer";
 import { Icon } from "./components/Icons";
 import { MissingValues } from "./components/MissingValues";
 import { Panes } from "./components/Panes";
@@ -20,10 +21,12 @@ import {
   displayName,
   NO_TABS,
   opened,
+  openedFiles,
   sessionOf,
   type Tab,
   type Tabs,
   withSession,
+  withFilesPanel,
   openedQuick,
   type QuickItem,
   quickForm,
@@ -128,7 +131,12 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   /** The tab being renamed. */
   const [renaming, setRenaming] = useState<number | null>(null);
   // A connection that needs values the person has not given, asked before it opens (SSH-85).
-  const [asking, setAsking] = useState<{ readonly connection: Connection; readonly missing: MissingValuesItem } | null>(null);
+  const [asking, setAsking] = useState<{
+    readonly connection: Connection;
+    readonly missing: MissingValuesItem;
+    /** What opens once they are given: a session, or the server's files alone. */
+    readonly then: "session" | "files";
+  } | null>(null);
   // What the listeners below read without being made again.
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
@@ -293,11 +301,31 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   /** Opens a connection in a new tab; first, every value it needs that the person has not
    *  given is asked, together, once (TEAM-8). One the core refuses to look at (an untrusted or
    *  changed team folder) opens, and its tab says why. */
-  const openConnection = (connection: Connection) => {
+  const openConnection = (connection: Connection) => askValuesThen(connection, "session");
+  /** Opens a server's files on their own (SSH-53): a tab with no terminal, its explorer on a
+   *  connection of its own; its values asked first, as a session's are. */
+  const openFiles = (connection: Connection) => askValuesThen(connection, "files");
+  const askValuesThen = (connection: Connection, then: "session" | "files") => {
     void commands.missingValues(connection.key).then((result) => {
-      if (result.status === "ok" && asksValues(result.data)) setAsking({ connection, missing: result.data });
-      else openTab(connection);
+      if (result.status === "ok" && asksValues(result.data)) setAsking({ connection, missing: result.data, then });
+      else openThen(connection, then);
     });
+  };
+  const openThen = (connection: Connection, then: "session" | "files") => {
+    switch (then) {
+      case "session":
+        openTab(connection);
+        return;
+      case "files": {
+        const id = newTabId();
+        setTabs((current) => openedFiles(current, connection, id));
+        return;
+      }
+      default: {
+        const unknown: never = then;
+        return unknown;
+      }
+    }
   };
 
   const openTab = (connection: Connection) => {
@@ -348,7 +376,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     }
     const copy = newTabId();
     setTabs((current) => duplicated(current, tab, copy));
-    startSession(copy, tab.key);
+    // A tab of files alone is copied as one: its explorer opens its own channel.
+    if (tab.session.kind !== "noTerminal") startSession(copy, tab.key);
   };
 
   /** Splits the focused pane of the tab in front: a new session of the same connection beside
@@ -476,6 +505,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         <Sidebar
           onHide={() => setPanel(HIDDEN)}
           onOpen={openConnection}
+          onOpenFiles={openFiles}
           activeKey={active ? active.key : null}
           followActiveTab={settings?.followActiveTab ?? false}
           onQuick={openQuick}
@@ -501,6 +531,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           onSplit={splitPane}
           onTile={tilePanes}
           splitTabs={new Set(tabs.groups.keys())}
+          onToggleFiles={(id) => setTabs((current) => withFilesPanel(current, id, !current.tabs.find((tab) => tab.id === id)?.filesPanel))}
           onMove={(id, to) => setTabs((current) => moved(current, id, to))}
         />
         <div className="workspace">
@@ -569,9 +600,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           missing={asking.missing}
           onCancel={() => setAsking(null)}
           onSaved={() => {
-            const { connection } = asking;
+            const { connection, then } = asking;
             setAsking(null);
-            openTab(connection);
+            openThen(connection, then);
           }}
         />
       )}
@@ -776,6 +807,8 @@ function TabContent({
   switch (session.kind) {
     case "opening":
       return <p className="session-status">{t("session.opening")}</p>;
+    case "noTerminal":
+      return <FileExplorer connection={tab.key} name={tab.name} />;
     case "refused":
       return (
         <p className="session-status session-trouble" role="alert">
@@ -844,16 +877,20 @@ function TabContent({
           )}
           {/* A refused key never connected: there is no terminal to show under it. */}
           {settings && !refused && (
-            <TerminalView
-              session={session.session}
-              colors={scheme.scheme ? terminalColors(scheme.scheme.colors) : null}
-              visible={visible}
-              focused={focused}
-              settings={settings}
-              label={tab.name}
-              guardedType={tab.guardedType}
-              onTitle={(title) => onTitle(session.session, title)}
-            />
+            <div className="tab-split">
+              <TerminalView
+                session={session.session}
+                colors={scheme.scheme ? terminalColors(scheme.scheme.colors) : null}
+                visible={visible}
+                focused={focused}
+                settings={settings}
+                label={tab.name}
+                guardedType={tab.guardedType}
+                onTitle={(title) => onTitle(session.session, title)}
+              />
+              {/* Beside the terminal, on the session's connection when it can be (ADR-021). */}
+              {tab.filesPanel && <FileExplorer connection={tab.key} name={tab.name} />}
+            </div>
           )}
           {logsOpen.has(session.session) && (
             <LogPanel

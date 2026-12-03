@@ -8,6 +8,7 @@
 
 mod connections;
 mod error;
+mod files;
 mod keys;
 mod known_hosts;
 mod links;
@@ -55,6 +56,14 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             known_hosts::trust_host_authority,
             sessions::list_sessions,
             sessions::open_session,
+            files::files_open,
+            files::files_close,
+            files::files_list,
+            files::files_is_folder,
+            files::files_make_folder,
+            files::files_rename,
+            files::files_delete,
+            files::files_set_permissions,
             sessions::open_quick_session,
             sessions::session_log,
             sessions::save_session_log,
