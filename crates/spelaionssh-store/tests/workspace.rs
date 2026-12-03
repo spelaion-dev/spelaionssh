@@ -1,0 +1,152 @@
+//! The workspace to restore (SSH-46): what is saved comes back as it was, a new save replaces
+//! the old one whole, and the next start knows whether the last run ended or was cut short.
+
+use spelaionssh_store::{
+    ConnectionRef, PreviousRun, SavedLayout, SavedPane, SavedTab, SavedWindow, SharedLayout,
+    SplitDirection, Store, Workspace,
+};
+
+fn pane(connection: ConnectionRef, custom_name: Option<&str>) -> SavedLayout {
+    SavedLayout::Pane(SavedPane {
+        connection,
+        custom_name: custom_name.map(str::to_owned),
+    })
+}
+
+fn two_windows() -> Workspace {
+    Workspace {
+        windows: vec![
+            SavedWindow {
+                tabs: vec![
+                    SavedTab {
+                        layout: pane(ConnectionRef::personal("web-1"), Some("deploy")),
+                        focused: 0,
+                        zoomed: false,
+                    },
+                    SavedTab {
+                        layout: SavedLayout::Split {
+                            direction: SplitDirection::Row,
+                            children: vec![
+                                SharedLayout {
+                                    share: 0.3,
+                                    layout: pane(
+                                        ConnectionRef::in_folder("/teams/ops", "db-1"),
+                                        None,
+                                    ),
+                                },
+                                SharedLayout {
+                                    share: 0.7,
+                                    layout: SavedLayout::Split {
+                                        direction: SplitDirection::Column,
+                                        children: vec![
+                                            SharedLayout {
+                                                share: 0.5,
+                                                layout: pane(
+                                                    ConnectionRef::personal("web-1"),
+                                                    None,
+                                                ),
+                                            },
+                                            SharedLayout {
+                                                share: 0.5,
+                                                layout: pane(
+                                                    ConnectionRef::personal("web-2"),
+                                                    None,
+                                                ),
+                                            },
+                                        ],
+                                    },
+                                },
+                            ],
+                        },
+                        focused: 2,
+                        zoomed: true,
+                    },
+                ],
+                active: Some(1),
+            },
+            SavedWindow {
+                tabs: vec![SavedTab {
+                    layout: pane(ConnectionRef::personal("web-2"), None),
+                    focused: 0,
+                    zoomed: false,
+                }],
+                active: Some(0),
+            },
+        ],
+    }
+}
+
+#[tokio::test]
+async fn a_saved_workspace_comes_back_as_it_was_after_reopening_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.db");
+    let store = Store::open(&path).await.unwrap();
+    assert_eq!(store.workspace().await.unwrap(), Workspace::default());
+    store.save_workspace(two_windows()).await.unwrap();
+    drop(store);
+    let store = Store::open(&path).await.unwrap();
+    assert_eq!(store.workspace().await.unwrap(), two_windows());
+}
+
+#[tokio::test]
+async fn a_new_save_replaces_the_old_one_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("state.db")).await.unwrap();
+    store.save_workspace(two_windows()).await.unwrap();
+    let one = Workspace {
+        windows: vec![SavedWindow {
+            tabs: vec![SavedTab {
+                layout: pane(ConnectionRef::personal("web-3"), None),
+                focused: 0,
+                zoomed: false,
+            }],
+            active: Some(0),
+        }],
+    };
+    store.save_workspace(one.clone()).await.unwrap();
+    assert_eq!(store.workspace().await.unwrap(), one);
+    store.save_workspace(Workspace::default()).await.unwrap();
+    assert_eq!(store.workspace().await.unwrap(), Workspace::default());
+}
+
+#[tokio::test]
+async fn a_focus_past_the_panes_and_an_active_tab_past_the_strip_are_brought_back_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("state.db")).await.unwrap();
+    store
+        .save_workspace(Workspace {
+            windows: vec![SavedWindow {
+                tabs: vec![SavedTab {
+                    layout: pane(ConnectionRef::personal("web-1"), None),
+                    focused: 7,
+                    zoomed: false,
+                }],
+                active: Some(5),
+            }],
+        })
+        .await
+        .unwrap();
+    let back = store.workspace().await.unwrap();
+    assert_eq!(back.windows[0].tabs[0].focused, 0);
+    assert_eq!(back.windows[0].active, None);
+}
+
+#[tokio::test]
+async fn the_next_start_knows_whether_the_last_run_ended_or_was_cut_short() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.db");
+    let store = Store::open(&path).await.unwrap();
+    assert_eq!(store.begin_run().await.unwrap(), PreviousRun::None);
+    store.end_run().await.unwrap();
+    drop(store);
+
+    let store = Store::open(&path).await.unwrap();
+    assert_eq!(store.begin_run().await.unwrap(), PreviousRun::Ended);
+    // It crashes here: nothing says it ended.
+    drop(store);
+
+    let store = Store::open(&path).await.unwrap();
+    assert_eq!(store.begin_run().await.unwrap(), PreviousRun::CutShort);
+    store.end_run().await.unwrap();
+    assert_eq!(store.begin_run().await.unwrap(), PreviousRun::Ended);
+}

@@ -110,6 +110,8 @@ pub struct SettingsItem {
     pub close_on_clean_exit: bool,
     pub remote_title: bool,
     pub window_title: String,
+    /// The restored tabs connect at start, when the last run ended cleanly (SSH-46).
+    pub reopen_sessions: bool,
     pub close_question: CloseQuestionItem,
     pub keepalive_interval: u32,
     /// Minutes; 0 keeps an unlocked key until "Lock keys" or the app closes.
@@ -168,6 +170,7 @@ impl From<&config::Settings> for SettingsItem {
             close_on_clean_exit: s.tabs.close_on_clean_exit,
             remote_title: s.tabs.remote_title,
             window_title: s.tabs.window_title.clone(),
+            reopen_sessions: s.tabs.reopen_sessions,
             close_question: s.closing.ask.into(),
             keepalive_interval: s.connection.keepalive_interval,
             lock_unused_keys_after: s.connection.lock_unused_keys_after,
@@ -228,6 +231,7 @@ impl From<SettingsItem> for config::Settings {
                 close_on_clean_exit: s.close_on_clean_exit,
                 remote_title: s.remote_title,
                 window_title: s.window_title,
+                reopen_sessions: s.reopen_sessions,
             },
             closing: config::Closing {
                 ask: s.close_question.into(),

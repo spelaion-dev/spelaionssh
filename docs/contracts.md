@@ -694,8 +694,14 @@ prompt `Question::ToolBeforeConnecting` (SSH-129).
 
 In code: `spelaionssh_store::{Store, StoreError, ConnectionRef, RecentConnection,
 SCHEMA_VERSION, FILE_NAME}`, and the audit (SSH-60): `Store::append_audit`, `Store::audit`,
-`AuditEntry`, `AuditRecord`, `AuditAction`, `AuditOutcome`. The workspace to restore (SSH-46)
-adds its functions there.
+`AuditEntry`, `AuditRecord`, `AuditAction`, `AuditOutcome`. The workspace to restore (SSH-46):
+`Store::save_workspace` (whole, every time), `Store::workspace`, `Store::begin_run` (how the
+previous run ended: `PreviousRun::{None, Ended, CutShort}`) and `Store::end_run`, with
+`Workspace`, `SavedWindow`, `SavedTab`, `SavedLayout`, `SharedLayout`, `SavedPane` and
+`SplitDirection`. The app reaches them only through `spelaionssh_core::workspace`:
+`Workspaces::{open, start, save, end}`, and the rule `reopen(previous, asked)`, which says
+`Reopen::Connect` only when the person asked for it (`tabs.reopen_sessions`) and the last run
+ended; after a crash every restored tab waits for the person.
 
 - `spelaionssh-store` offers typed functions; no SQL leaves it. Audit entries are appended,
   never changed, and an agent's call is written before its result is returned.

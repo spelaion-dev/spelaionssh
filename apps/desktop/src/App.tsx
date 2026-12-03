@@ -72,6 +72,10 @@ import { chooseTheme } from "./theme";
 import { checksOnStart, type Offer, offered, type UpdateState } from "./updates";
 import { asksValues } from "./values";
 import { movedOf, tabOfMoved } from "./windows";
+import { restoredTabs, savedOf, waitingPanes } from "./workspace";
+
+/** How long the layout stays still before it is saved: a divider being dragged saves once. */
+const LAYOUT_SAVE_DELAY_MS = 400;
 
 /** The size a session opens at, before its terminal has fitted its pane and said its own. */
 const OPENING_SIZE = { cols: 120, rows: 32 };
@@ -516,12 +520,61 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     if (ask && first) {
       setConfirmClose({ ids: closing.map((tab) => tab.id), live, name: tabLabel(first, settingsRef.current?.remoteTitle ?? false), window: true });
     } else {
-      closeNow(closing.map((tab) => tab.id));
-      void commands.closeWindow();
+      void windowClosing().then(() => {
+        closeNow(closing.map((tab) => tab.id));
+        void commands.closeWindow();
+      });
     }
   };
   const closeWindowRef = useRef(closeWindow);
   closeWindowRef.current = closeWindow;
+
+  /** Connects a pane restored from the last run (SSH-46), as when it is opened. */
+  const connectWaiting = (id: number) => {
+    const tab = tabsRef.current.tabs.find((candidate) => candidate.id === id);
+    if (!tab || tab.session.kind !== "waiting") return;
+    setTabs((current) => withSession(current, id, { kind: "opening" }));
+    startSession(id, tab.key);
+  };
+
+  // The workspace (SSH-46, WORK-6): this window's saved tabs come back at start, waiting to
+  // connect unless the core says they connect; from then on its layout is saved as it changes.
+  // Nothing is saved before the saved one was read, and nothing once the window is closing.
+  const [restored, setRestored] = useState(false);
+  const closingRef = useRef(false);
+  useEffect(() => {
+    const restore = async () => {
+      const result = await commands.restoreWorkspace();
+      const saved = result.status === "ok" ? result.data : null;
+      if (saved && saved.window.tabs.length > 0) {
+        const listing = await commands.listConnections();
+        if (listing.status === "ok") {
+          const back = restoredTabs(saved.window, listing.data.connections, newTabId);
+          setTabs((current) => (current.tabs.length === 0 ? back : current));
+          if (saved.connect) {
+            for (const pane of waitingPanes(back)) {
+              setTabs((current) => withSession(current, pane.id, { kind: "opening" }));
+              startSession(pane.id, pane.key);
+            }
+          }
+        }
+      }
+      setRestored(true);
+    };
+    void restore();
+  }, []);
+  useEffect(() => {
+    if (!restored || closingRef.current) return;
+    const timer = setTimeout(() => {
+      if (!closingRef.current) void commands.saveWindowLayout(savedOf(tabs));
+    }, LAYOUT_SAVE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [tabs, restored]);
+  /** The window closes for good: the core keeps or drops its layout, before its tabs go. */
+  const windowClosing = async () => {
+    closingRef.current = true;
+    await commands.windowClosing();
+  };
 
   // This window's part of several (SSH-41): the tabs moved to it, the other windows a tab can
   // go to, and closing it once its tabs are closed.
@@ -752,6 +805,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                     onTitle={(session, text) => setTabs((current) => withRemoteTitle(current, session, text))}
                     onSaveQuick={(target) => setSavingQuick({ tab: paneId, target })}
                     onKnownHosts={openKnownHosts}
+                    onConnect={() => connectWaiting(paneId)}
                   />
                 </div>
               ) : null;
@@ -853,9 +907,16 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           name={confirmClose.name}
           onCancel={() => setConfirmClose(null)}
           onClose={() => {
-            closeNow(confirmClose.ids);
+            const { ids, window } = confirmClose;
             setConfirmClose(null);
-            if (confirmClose.window) void commands.closeWindow();
+            if (window) {
+              void windowClosing().then(() => {
+                closeNow(ids);
+                void commands.closeWindow();
+              });
+            } else {
+              closeNow(ids);
+            }
           }}
         />
       )}
@@ -986,6 +1047,7 @@ function TabContent({
   onTitle,
   onSaveQuick,
   onKnownHosts,
+  onConnect,
 }: {
   tab: Tab;
   visible: boolean;
@@ -1012,10 +1074,21 @@ function TabContent({
   onSaveQuick: (target: QuickItem) => void;
   /** Opens the known hosts page searching for `host`. */
   onKnownHosts: (host: string) => void;
+  /** Connects a pane restored from the last run. */
+  onConnect: () => void;
 }) {
   const { t } = useTranslation("shell");
   const session = tab.session;
   switch (session.kind) {
+    case "waiting":
+      return (
+        <div className="session-waiting">
+          <p className="session-status">{t("session.waiting")}</p>
+          <button type="button" className="button button-primary" autoFocus={visible && focused} onClick={onConnect}>
+            {t("session.connect")}
+          </button>
+        </div>
+      );
     case "opening":
       return <p className="session-status">{t("session.opening")}</p>;
     case "refused":

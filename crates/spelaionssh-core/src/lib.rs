@@ -53,6 +53,7 @@ pub mod transfers;
 pub mod unlocked;
 pub mod view;
 mod views;
+pub mod workspace;
 pub mod x_server;
 
 pub use crate::core::{CheckError, Core, PersonAction, Subscription};
