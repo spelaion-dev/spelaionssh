@@ -111,6 +111,10 @@ and the Telnet server logs in.
   the target reaches.
 - Every server has `vim` and `htop`, the full-screen programs the core's copy of the screen
   is tested with.
+- A second user, `spelaion-sudo`, with the same keys and password, for browsing files as root
+  (SSH-59): `spelaion` may start `/usr/lib/ssh/sftp-server` through `sudo` with no password,
+  `spelaion-sudo` only with its password; neither may run anything else through `sudo`.
+  `/root/secret.txt` holds `secret` and only root can read it.
 - SSH user: `spelaion`, on every server. Password `spelaion-test`: the targets accept it, the
   bastions do not. The Telnet login is the same user and password.
 - OpenSSH's per-source penalties are off on every SSH server (`PerSourcePenalties no`, in

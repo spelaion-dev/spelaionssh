@@ -436,8 +436,15 @@ impl Files {
     appends to a download's local file, or to an upload's partial file on the server, which
     is renamed over its name once whole; a cancelled upload removes its partial file.
   - Links, FIFOs, sockets and devices in a tree are left, never opened.
-- What follows is not here yet: the SCP fallback for a server without SFTP, browsing as
-  another user, editing a remote file, and the panels.
+- **As another user** (FILE-8, SSH-59): `Core::open_files_as(key, user, interaction)` starts
+  the server's SFTP program through `sudo -u <user>` for the explorer and every transfer of
+  those files. The program's fixed path is found first (`test -x`); `sudo -n` is tried, and
+  where `sudo` wants a password the login user's own is asked once
+  (`SecretRequest::Password`) and given on its input, kept in memory for those files' later
+  channels. `user` must be a plain account name (letters, digits, `_`, `-`, `.`), refused
+  before the server is asked otherwise; no other name reaches the command line.
+- What follows is not here yet: the SCP fallback for a server without SFTP, editing a remote
+  file, and the panels.
 
 ## Secrets
 

@@ -206,6 +206,13 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   folder that is not empty is walking the tree ourselves. Times are whole seconds.
 - File contents never pass through the page. A cancelled upload leaves no partial file under
   the final name.
+- **Done in `src/files.rs`, as another user (SSH-59)**: `Opener::how` is the `sftp`
+  subsystem or `sudo`; `sudo_channel` finds the program (`test -x` of `SFTP_SERVERS`), runs
+  `sudo -n`, and on "a password is required" asks the login user's password once and runs
+  `sudo -S -p ''`, waiting `SUDO_SETTLES` for it to fail ("try again" on its error output) before
+  handing the channel to SFTP. `tests/files_as_user.rs` reads `/root/secret.txt` in
+  testing/docker as `spelaion` (no password) and `spelaion-sudo` (its password, asked once),
+  and tries a wrong password and names that are not accounts.
 - **Done in `src/transfers.rs` (SSH-52)**: the queue, `Core::transfers`. A scheduler starts
   queued jobs in order while their connection runs fewer than two; each running job is a task
   with its own SFTP channel (`Files::queued_transfer_session`, `Asker::App`), a progress
