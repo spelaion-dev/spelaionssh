@@ -23,7 +23,11 @@ connect on a connection of their own (never the shared one of `routes.rs`, so ev
 host key is checked again), and place a failure on the last part the transport said it started
 (`RouteStage`), or on the server when the error is `TransportError::Target`; nothing typed is
 remembered. `tests/profile_route.rs` tries a proxy and two hops, a failing second hop, and a
-Telnet device behind a profile. Input groups arrive with
+Telnet device behind a profile. The known hosts page's changes are the core's (SSH-132:
+`Core::known_hosts`, `forget_host_key`, `trust_host_authority`, over the transport's
+`KnownHosts`; `tests/known_hosts_page.rs` removes a key and is asked again, unblocks a changed
+key only by removing its line, trusts a host authority, and tries to write the person's own
+file). Input groups arrive with
 SSH-42, the file client with SSH-51 and the transfer queue with SSH-52, forwards with
 SSH-67.
 

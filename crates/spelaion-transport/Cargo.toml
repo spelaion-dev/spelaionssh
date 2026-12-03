@@ -37,6 +37,8 @@ serde.workspace = true
 # The addresses of testing/docker, or a loud skip. It depends on nothing, so this crate still
 # depends on nothing else of SpelaionSSH.
 spelaionssh-testing.workspace = true
+# A folder of its own for each test of the known hosts page (src/known_hosts_page.rs).
+tempfile.workspace = true
 # test-util: the timing tests of src/route.rs run on tokio's paused clock, not the wall clock.
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "test-util"] }
 

@@ -32,7 +32,12 @@ state as text under it. Its questions while it connects (SSH-22): an unknown ser
 its fingerprint, a key's passphrase (saying when the one before was wrong), a password, a
 proxy's password, a keyboard-interactive question and ADR-021's second connection, each a
 dialog in the window that opened it; a changed or revoked key is a blocking error in the tab,
-naming the file and line of the stored key, with nothing that accepts it. The settings (SSH-48): a floating dialog with categories, as in SpelaionDB (SSH-154), saved by the
+naming the file and line of the stored key, with nothing that accepts it; its "Open known
+hosts…" opens Settings' Known hosts searching for that host (SSH-132: `known_hosts.rs`,
+`components/KnownHostsPage.tsx`, `src/knownHosts.ts`): the app's accepted keys and trusted
+host certificate authorities, each removed after a question that shows the line, an authority
+added; revoked keys; the person's own file and each team folder's, read-only. The commands take
+no path, only a line and its text, so the page cannot name another file. The settings (SSH-48): a floating dialog with categories, as in SpelaionDB (SSH-154), saved by the
 configuration in `ssh/settings.toml`; saving broadcasts `SettingsChanged` to every window, which
 applies the theme and the side panel's side, and sets every window's zoom to the interface
 size. The terminal's, mouse's, tabs' and connections' settings are stored for SSH-20, SSH-23,

@@ -282,11 +282,18 @@ async function scenario(page) {
   if (!/has changed/.test(refused) || !/known_hosts, line 1/.test(refused)) {
     throw new Error(`the changed-key error does not name its file and line: ${refused}`);
   }
+  // Its one button opens the known hosts page (SSH-132); nothing accepts the key.
   const offers = await driver.evaluate(
-    `document.querySelectorAll('dialog[open]').length + document.querySelectorAll('.tab-panel:not([hidden]) .key-refused button').length`,
+    `document.querySelectorAll('dialog[open]').length + [...document.querySelectorAll('.tab-panel:not([hidden]) .key-refused button')].filter((b) => b.innerText.trim() !== 'Open known hosts…').length`,
   );
   if (offers !== 0) throw new Error("a changed key offered a dialog or a button");
   await page.shot("07-key-changed");
+  await page.clickButton("Open known hosts…");
+  const page132 = await page.waitForDialog("Each server key you trusted");
+  if (!/line 1/i.test(page132)) throw new Error(`the known hosts page does not show the blocking line: ${page132}`);
+  await page.shot("07b-known-hosts");
+  await page.clickButton("Close settings", { label: true });
+  await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
   await page.closeTab("Smoke changed");
 
   step = "open a team folder";

@@ -236,7 +236,7 @@ fn host_name(host: &str, port: u16) -> String {
 
 /// The markers a `known_hosts` line can begin with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Marker {
+pub(crate) enum Marker {
     /// No marker: the line pins a key for its hosts.
     Pin,
     /// `@revoked`: the key must never be accepted for its hosts.
@@ -246,18 +246,18 @@ enum Marker {
 }
 
 /// One line that names a host.
-struct Entry<'a> {
-    line: usize,
-    marker: Result<Marker, &'a str>,
-    patterns: &'a str,
+pub(crate) struct Entry<'a> {
+    pub(crate) line: usize,
+    pub(crate) marker: Result<Marker, &'a str>,
+    pub(crate) patterns: &'a str,
     /// The key type and the key, if the line has them.
-    kind: Option<&'a str>,
-    encoded: Option<&'a str>,
+    pub(crate) kind: Option<&'a str>,
+    pub(crate) encoded: Option<&'a str>,
 }
 
 impl Entry<'_> {
     /// The line's key, checked against the type it names.
-    fn key(&self) -> Result<PublicKey, &'static str> {
+    pub(crate) fn key(&self) -> Result<PublicKey, &'static str> {
         let (Some(kind), Some(encoded)) = (self.kind, self.encoded) else {
             return Err("invalid host key entry");
         };
@@ -270,7 +270,7 @@ impl Entry<'_> {
 
 /// Every line of `content` with host patterns, numbered from 1; blank lines, comments and a
 /// marker alone are skipped (but counted).
-fn entries(content: &str) -> impl Iterator<Item = Entry<'_>> {
+pub(crate) fn entries(content: &str) -> impl Iterator<Item = Entry<'_>> {
     content.lines().enumerate().filter_map(|(index, line)| {
         let mut fields = line.split_whitespace();
         let first = fields.next().filter(|first| !first.starts_with('#'))?;
@@ -754,6 +754,7 @@ async fn decide_key(
 /// folder if needed. A new file begins with the line itself, and a file whose last line has no
 /// end gets one first, so no line is joined to another.
 fn learn(file: &Path, host: &str, port: u16, key: &PublicKey) -> std::io::Result<()> {
+    let _writing = crate::known_hosts_page::writing();
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent)?;
     }

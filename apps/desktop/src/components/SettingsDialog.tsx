@@ -9,6 +9,7 @@ import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
 import { KeysPage } from "./KeysPage";
 import { UserValues } from "./UserValues";
+import { KnownHostsPage } from "./KnownHostsPage";
 
 /** Settings, a floating dialog as in SpelaionDB (SSH-154): the categories on the left, the
  *  chosen one on the right. Every change is saved at once by the configuration in
@@ -21,12 +22,15 @@ export function SettingsDialog({
   category,
   onCategory,
   onClose,
+  knownHostsQuery = "",
 }: {
   settings: Settings;
   problem: string | null;
   category: SettingsCategory;
   onCategory: (category: SettingsCategory) => void;
   onClose: () => void;
+  /** What the known hosts page searches for when it opens: the changed-key error's host. */
+  knownHostsQuery?: string;
 }) {
   const { t } = useTranslation("shell");
   const [limits, setLimits] = useState<SettingsLimits | null>(null);
@@ -75,6 +79,8 @@ export function SettingsDialog({
         return t("settings.keys");
       case "values":
         return t("settings.values");
+      case "knownHosts":
+        return t("settings.knownHosts");
       default: {
         const unknown: never = which;
         return unknown;
@@ -348,6 +354,9 @@ export function SettingsDialog({
         );
       case "values":
         return <UserValues />;
+      case "knownHosts":
+        // Not a setting of `ssh/settings.toml`: the page is drawn on its own below.
+        return null;
       default: {
         const unknown: never = category;
         return unknown;
@@ -387,20 +396,26 @@ export function SettingsDialog({
           <h3 id={`${id}-category`} className="settings-heading">
             {categoryName(category)}
           </h3>
-          <p className="settings-intro">{t("settings.intro")}</p>
-          {problem !== null && (
-            <p className="settings-banner" role="alert">
-              <Icon name="error" />
-              <span>{t("settings.fileProblem", { detail: problem })}</span>
-            </p>
+          {category === "knownHosts" ? (
+            <KnownHostsPage query={knownHostsQuery} />
+          ) : (
+            <>
+              <p className="settings-intro">{t("settings.intro")}</p>
+              {problem !== null && (
+                <p className="settings-banner" role="alert">
+                  <Icon name="error" />
+                  <span>{t("settings.fileProblem", { detail: problem })}</span>
+                </p>
+              )}
+              {failure !== null && failure.field === null && (
+                <p className="settings-banner" role="alert">
+                  <Icon name="error" />
+                  <span>{failure.text}</span>
+                </p>
+              )}
+              <div className="form">{content()}</div>
+            </>
           )}
-          {failure !== null && failure.field === null && (
-            <p className="settings-banner" role="alert">
-              <Icon name="error" />
-              <span>{failure.text}</span>
-            </p>
-          )}
-          <div className="form">{content()}</div>
         </section>
       </div>
     </Dialog>

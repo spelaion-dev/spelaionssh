@@ -219,7 +219,8 @@ spelaion/
 ├── user.toml                   your values for the variables (shared with SpelaionDB)
 ├── servers/                    your own servers, in the same format
 ├── tunnels/                    your own network profiles (shared)
-├── known_hosts                 keys you accepted in the app (shared)
+├── known_hosts                 keys you accepted in the app, and the host certificate
+│                               authorities you trust there (shared)
 ├── connection-types.toml       your own environment types (shared)
 └── ssh/                        SpelaionSSH's own
     ├── team-folders.toml       the team folders you have open

@@ -87,6 +87,15 @@ export const commands = {
 	 *  it is never offered as a place to save, and nothing in it is changed from here.
 	 */
 	setTeamFolderReadOnly: (root: string, readOnly: boolean) => typedError<null, CommandError>(__TAURI_INVOKE("set_team_folder_read_only", { root, readOnly })),
+	/**  Every `known_hosts`, line by line, read now. */
+	knownHosts: () => typedError<KnownHostsItem_Serialize, CommandError>(__TAURI_INVOKE("known_hosts")),
+	/**
+	 *  Removes line `line` of the app's own `known_hosts`, only if it still says `text`. Nothing
+	 *  is connected to: the next connection to that host asks for its key as a first-time one.
+	 */
+	forgetKnownHost: (line: number, text: string) => typedError<null, CommandError>(__TAURI_INVOKE("forget_known_host", { line, text })),
+	/**  Trusts the host certificates `key` signs for `hosts`, in the app's own `known_hosts`. */
+	trustHostAuthority: (hosts: string, key: string) => typedError<null, CommandError>(__TAURI_INVOKE("trust_host_authority", { hosts, key })),
 	/**  Every session that exists, in the order they were opened. */
 	listSessions: () => typedError<SessionItem_Serialize[], CommandError>(__TAURI_INVOKE("list_sessions")),
 	/**
@@ -640,6 +649,54 @@ export type HopFields_Serialize = {
 	command: string | null,
 };
 
+/**  One line of a `known_hosts`. */
+export type HostLineItem = HostLineItem_Serialize | HostLineItem_Deserialize;
+
+/**  One line of a `known_hosts`. */
+export type HostLineItem_Deserialize = {
+	/**  Counted from 1, as every message names it. */
+	line: number,
+	/**  The line as written: what removing it sends back, so the core removes only that line. */
+	text: string,
+	kind: LineKindItem,
+	/**  Its host patterns; `null` when hashed (OpenSSH's `|1|…`), which cannot be read back. */
+	hosts?: string | null,
+	algorithm?: string | null,
+	fingerprint?: string | null,
+	problem?: string | null,
+};
+
+/**  One line of a `known_hosts`. */
+export type HostLineItem_Serialize = {
+	/**  Counted from 1, as every message names it. */
+	line: number,
+	/**  The line as written: what removing it sends back, so the core removes only that line. */
+	text: string,
+	kind: LineKindItem,
+	/**  Its host patterns; `null` when hashed (OpenSSH's `|1|…`), which cannot be read back. */
+	hosts: string | null,
+	algorithm: string | null,
+	fingerprint: string | null,
+	problem: string | null,
+};
+
+/**  One file's lines. */
+export type HostsFileItem = HostsFileItem_Serialize | HostsFileItem_Deserialize;
+
+/**  One file's lines. */
+export type HostsFileItem_Deserialize = {
+	file: string,
+	lines: HostLineItem_Deserialize[],
+	problem?: string | null,
+};
+
+/**  One file's lines. */
+export type HostsFileItem_Serialize = {
+	file: string,
+	lines: HostLineItem_Serialize[],
+	problem: string | null,
+};
+
 /**  A value a server takes from a folder above it, for the editor to show as inherited. */
 export type InheritedItem = {
 	/**  The field as the files write it: `user`, `terminal.type`, `session.env.LANG`. */
@@ -684,7 +741,26 @@ export type KnockItem = {
 	udp: boolean,
 };
 
+/**  Every file: the app's own (the only one the page changes), the person's, each team folder's. */
+export type KnownHostsItem = KnownHostsItem_Serialize | KnownHostsItem_Deserialize;
+
+/**  Every file: the app's own (the only one the page changes), the person's, each team folder's. */
+export type KnownHostsItem_Deserialize = {
+	app: HostsFileItem_Deserialize,
+	user?: HostsFileItem_Deserialize | null,
+	teams: HostsFileItem_Deserialize[],
+};
+
+/**  Every file: the app's own (the only one the page changes), the person's, each team folder's. */
+export type KnownHostsItem_Serialize = {
+	app: HostsFileItem_Serialize,
+	user: HostsFileItem_Serialize | null,
+	teams: HostsFileItem_Serialize[],
+};
+
 export type LanguageItem = "system" | "en" | "es";
+
+export type LineKindItem = "key" | "revoked" | "certAuthority" | "unknown";
 
 export type MiddleButtonItem = "paste" | "nothing";
 

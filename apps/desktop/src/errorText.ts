@@ -17,6 +17,9 @@ export type Action =
   | "readProfiles"
   | "saveProfile"
   | "deleteProfile"
+  | "readKnownHosts"
+  | "removeKnownHost"
+  | "trustAuthority"
   | "readSettings"
   | "saveSettings"
   | "openFolder"
@@ -55,6 +58,12 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.saveProfile");
     case "deleteProfile":
       return t("shell:errors.actions.deleteProfile");
+    case "readKnownHosts":
+      return t("shell:errors.actions.readKnownHosts");
+    case "removeKnownHost":
+      return t("shell:errors.actions.removeKnownHost");
+    case "trustAuthority":
+      return t("shell:errors.actions.trustAuthority");
     case "readSettings":
       return t("shell:errors.actions.readSettings");
     case "saveSettings":

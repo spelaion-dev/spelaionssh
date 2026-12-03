@@ -82,9 +82,18 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const lastCategory = useRef<SettingsCategory>("appearance");
   const settingsOpenRef = useRef(settingsOpen);
   settingsOpenRef.current = settingsOpen;
+  /** What the known hosts page searches for when Settings opens on it. */
+  const [knownHostsQuery, setKnownHostsQuery] = useState("");
   const openSettings = (category: SettingsCategory = lastCategory.current) => {
     lastCategory.current = category;
+    if (category !== "knownHosts") setKnownHostsQuery("");
     setSettingsOpen(category);
+  };
+  /** The changed-key error opens the known hosts page at its host: it never accepts the key. */
+  const openKnownHosts = (host: string) => {
+    setKnownHostsQuery(host);
+    lastCategory.current = "knownHosts";
+    setSettingsOpen("knownHosts");
   };
   /** Tabs waiting for the person to confirm closing their live sessions. */
   const [confirmClose, setConfirmClose] = useState<{ readonly ids: readonly number[]; readonly live: number; readonly name: string } | null>(null);
@@ -365,6 +374,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                 settings={settings}
                 onTitle={(session, text) => setTabs((current) => withRemoteTitle(current, session, text))}
                 onSaveQuick={(target) => setSavingQuick({ tab: tab.id, target })}
+                onKnownHosts={openKnownHosts}
               />
             </div>
           ))}
@@ -411,6 +421,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             category={settingsOpen}
             onCategory={openSettings}
             onClose={() => setSettingsOpen(null)}
+            knownHostsQuery={knownHostsQuery}
           />
         ) : (
           <SettingsUnavailable onClose={() => setSettingsOpen(null)} />
@@ -544,6 +555,7 @@ function TabContent({
   settings,
   onTitle,
   onSaveQuick,
+  onKnownHosts,
 }: {
   tab: Tab;
   visible: boolean;
@@ -557,6 +569,8 @@ function TabContent({
   onTitle: (session: number, title: string) => void;
   /** Saves the tab's quick connection, in the connection editor. */
   onSaveQuick: (target: QuickItem) => void;
+  /** Opens the known hosts page searching for `host`. */
+  onKnownHosts: (host: string) => void;
 }) {
   const { t } = useTranslation("shell");
   const session = tab.session;
@@ -617,6 +631,11 @@ function TabContent({
               <p className="key-refused-text">{t(refused.body.key, { ...refused.body.values })}</p>
               <p className="key-refused-where">{t(refused.where.key, { ...refused.where.values })}</p>
               <p className="key-refused-text">{t(refused.todo.key, { ...refused.todo.values })}</p>
+              <div>
+                <button type="button" className="button" onClick={() => onKnownHosts(refused.title.values.host ?? "")}>
+                  {t("knownHosts.open")}
+                </button>
+              </div>
             </section>
           )}
           {/* A refused key never connected: there is no terminal to show under it. */}
