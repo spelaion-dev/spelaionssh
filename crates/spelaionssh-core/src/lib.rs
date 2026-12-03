@@ -42,6 +42,7 @@ mod screen;
 pub mod secrets;
 pub mod session;
 mod session_log;
+mod settle;
 mod telnet;
 pub mod tools;
 pub mod transfer;
