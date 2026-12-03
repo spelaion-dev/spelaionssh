@@ -58,6 +58,15 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const [states, setStates] = useState<ReadonlyMap<number, SessionStateItem>>(new Map());
   // The legacy algorithms each session is connected with, as the core named them (ADR-019).
   const [legacy, setLegacy] = useState<ReadonlyMap<number, readonly string[]>>(new Map());
+  // A password the person asked to remember that the keychain did not keep, per session, until
+  // the person dismisses it (SSH-155): the session goes on, and the person must know.
+  const [notSaved, setNotSaved] = useState<ReadonlyMap<number, string>>(new Map());
+  const dismissNotSaved = (session: number) =>
+    setNotSaved((current) => {
+      const next = new Map(current);
+      next.delete(session);
+      return next;
+    });
   const nextTab = useRef(1);
   const newTabId = () => nextTab.current++;
   /** The Settings dialog, open on a category, or closed (`null`). */
@@ -131,7 +140,12 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         setLegacy((current) => new Map(current).set(payload.session, payload.algorithms));
         return;
       }
+      if (payload.event === "secretNotSaved") {
+        setNotSaved((current) => new Map(current).set(payload.session, payload.message));
+        return;
+      }
       if (payload.event === "removed") {
+        dismissNotSaved(payload.session);
         setLegacy((current) => {
           if (!current.has(payload.session)) return current;
           const next = new Map(current);
@@ -163,10 +177,6 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             break;
           case "onConnection":
           case "groupChanged":
-            break;
-          // A password not saved in the keychain: the session goes on. Showing it to the
-          // person is the session tab's notices, not yet built.
-          case "secretNotSaved":
             break;
           default: {
             const unknown: never = payload;
@@ -320,6 +330,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                 visible={tab.id === tabs.active}
                 states={states}
                 legacy={legacy}
+                notSaved={notSaved}
+                onDismissNotSaved={dismissNotSaved}
                 settings={settings}
                 onTitle={(session, text) => setTabs((current) => withRemoteTitle(current, session, text))}
               />
@@ -475,6 +487,8 @@ function TabContent({
   visible,
   states,
   legacy,
+  notSaved,
+  onDismissNotSaved,
   settings,
   onTitle,
 }: {
@@ -482,6 +496,9 @@ function TabContent({
   visible: boolean;
   states: ReadonlyMap<number, SessionStateItem>;
   legacy: ReadonlyMap<number, readonly string[]>;
+  /** Why the keychain did not keep the password a session's person asked to remember. */
+  notSaved: ReadonlyMap<number, string>;
+  onDismissNotSaved: (session: number) => void;
   settings: Settings | null;
   /** The program of session `session` set its terminal's title. */
   onTitle: (session: number, title: string) => void;
@@ -503,6 +520,7 @@ function TabContent({
       const text = state ? stateText(state) : null;
       const refused = state ? refusedKey(state) : null;
       const weak = legacy.get(session.session) ?? [];
+      const unsaved = notSaved.get(session.session) ?? null;
       return (
         <>
           {/* Never silent (ADR-019): a session on a legacy algorithm names it while it lasts. */}
@@ -511,6 +529,21 @@ function TabContent({
               <Icon name="unencrypted" />
               <span>{t("session.legacyAlgorithms", { algorithms: weak.join(", ") })}</span>
             </p>
+          )}
+          {unsaved !== null && (
+            <div className="session-banner session-notice" role="status">
+              <Icon name="error" />
+              <span>{t("session.secretNotSaved", { detail: unsaved })}</span>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label={t("session.dismiss")}
+                title={t("session.dismiss")}
+                onClick={() => onDismissNotSaved(session.session)}
+              >
+                <Icon name="close" />
+              </button>
+            </div>
           )}
           {refused && (
             <section className="key-refused" role="alert" aria-labelledby={`key-refused-${tab.id}`}>

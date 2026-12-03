@@ -222,6 +222,8 @@ async function scenario(page) {
   await page.waitForDialog("Trust this server's key?");
   await page.clickButton("Trust and connect");
   prompt = await page.waitForDialog("Password");
+  // Its password has no keychain reference: nothing offers to remember it (SSH-155).
+  if (/keychain/i.test(prompt)) throw new Error(`a password with no keychain reference offers to remember it: ${prompt}`);
   await page.shot("04-password");
   await page.clickButton("Cancel");
   await page.waitForStatus("Not connected: a question was cancelled.");

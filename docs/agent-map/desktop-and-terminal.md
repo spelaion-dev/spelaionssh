@@ -46,6 +46,11 @@ server's own configuration. The tab's menu reconnects a disconnected or failed s
 (SSH-37: `reconnect_session`, `canReconnect`), its questions in that window. The files are
 loaded with the settings' keepalive (`load_config` in `sessions.rs`). The smoke test is
 there (SSH-26, below).
+The keychain around a password (SSH-155): a password question with `canRemember` (its
+reference is the keychain and its entry is empty) offers "Remember it in the system keychain",
+unchecked, and answers `secretToRemember` when it is ticked; the core saves it once the server
+accepted it. `SessionEvent::SecretNotSaved` is a notice over that session's terminal, with the
+core's message, until the person dismisses it; the session goes on.
 Copy and paste (SSH-24): each system's keys, the terminal's menu, the mouse's buttons and
 select-to-copy as the settings say, and a paste of several lines that waits for the person,
 saying so on a guarded environment. A session on legacy algorithms names them in an amber

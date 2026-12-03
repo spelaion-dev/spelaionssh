@@ -116,7 +116,7 @@ export function promptTexts(connection: string, question: QuestionItem): PromptT
         action: text("password.logIn"),
         takes: { kind: "secret", shown: false },
         keep: null,
-        remember: null,
+        remember: question.canRemember ? text("password.remember") : null,
       };
     case "proxyPassword":
       return {
