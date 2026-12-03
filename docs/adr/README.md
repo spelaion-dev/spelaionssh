@@ -18,16 +18,16 @@ ADR-001 to ADR-016 were accepted by the owner on 2026-12-01, ADR-017 to ADR-021 
 | ADR | Decision | Status |
 |---|---|---|
 | [001](0001-core-boundary.md) | Core in Rust, independent of the shell; security lives in the core | Accepted |
-| [002](0002-desktop-shell.md) | Desktop shell: Tauri 2 + React, with SpelaionDB's interface rules; translated from the first screen | Accepted, conditional (phase 0: 1 and 3) |
+| [002](0002-desktop-shell.md) | Desktop shell: Tauri 2 + React, with SpelaionDB's interface rules; translated from the first screen | Accepted, conditional (phase 0: 3; 1 confirmed) |
 | [003](0003-in-process-ssh.md) | In-process SSH with `russh`, in a transport crate of our own started from SpelaionDB's (one connection per server up to its limit of sessions, amended by ADR-021) | Accepted (phase 0: 2, confirmed) |
 | [004](0004-sessions-and-views.md) | Sessions live in the core; windows, tabs and panes are views (what an attaching view receives superseded by ADR-020) | Accepted, conditional (phase 0: 3) |
-| [005](0005-terminal.md) | Terminal: xterm.js fed raw bytes with backpressure; replay buffer in the core ("the core never parses escape sequences" superseded by ADR-020) | Accepted, conditional (phase 0: 1) |
+| [005](0005-terminal.md) | Terminal: xterm.js fed raw bytes with backpressure; replay buffer in the core ("the core never parses escape sequences" superseded by ADR-020) | Accepted (phase 0: 1, confirmed) |
 | [006](0006-routes.md) | Routes: ordered hops, one proxy, an external command as escape hatch (how a connection names its route amended by ADR-017) | Accepted |
 | [007](0007-host-keys-and-prompts.md) | Host keys and prompts: `known_hosts`, first-use confirmation, a changed key blocks | Accepted |
 | [008](0008-configuration-and-secrets.md) | Configuration shared through git in SpelaionDB's `.spelaion/` folder: per-person variables, secrets by reference, nothing secret in a repository (its personal directory amended, and its schema given, by ADR-017) | Accepted |
 | [009](0009-multi-input.md) | Multi-input: input groups owned by the core | Accepted |
 | [010](0010-file-transfer.md) | Built-in SFTP with an SCP fallback; transfers are jobs in the core (how many at once amended by ADR-021) | Accepted (phase 0: 2, confirmed) |
-| [011](0011-mcp.md) | MCP: standalone `spelaionssh mcp` over stdio, access per connection and capability, audit | Accepted, conditional (phase 0: 4) |
+| [011](0011-mcp.md) | MCP: standalone `spelaionssh mcp` over stdio, access per connection and capability, audit | Accepted (phase 0: 4, confirmed) |
 | [012](0012-telnet.md) | Telnet as a second session kind over the same routes | Accepted |
 | [013](0013-local-storage.md) | Local SQLite for the audit, the workspace and recents | Accepted |
 | [014](0014-team-folders.md) | Team folders: trust pinned to content, shared host keys, onboarding, `spelaionssh check` | Accepted |

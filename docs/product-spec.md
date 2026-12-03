@@ -335,6 +335,17 @@ first experiment (ADR-005's evidence). What stands behind them, and what does no
 - PERF-5 was measured up to the command that hands the byte to the session, with one run of
   200 key presses: on Windows 3.2, 4.7 and 14.8 ms at the median, the 95th and the 99th; on
   the Linux laptop 1.5, 1.9 and 3.1 ms, the key going through XWayland.
+- PERF-1 and PERF-3 belong to phase 0's third experiment (ADR-004's evidence, SSH-3): on
+  Windows a window was usable 767 ms after the process started and used 85 MB with no session
+  (each extra window 27 MB), so both are met on that fast desktop. In WSL, drawing in
+  software, the first window took 406 MB; on the real Linux laptop an empty window used about
+  305 MB (SSH-113): **PERF-3 is missed on Linux**. The macOS runner took 2.0 s and 234 MB of
+  resident memory (an upper bound), which says nothing a Mac would. Whether PERF-3 changes for
+  Linux is the owner's to decide, with the windows measured on a real Linux machine
+  (SSH-141); until then it stands as written.
+- PERF-2 was measured on the installers of the release workflow (SSH-75): 5.1 MB (NSIS),
+  14.6 MB (universal dmg), 8.4 MB (deb and rpm): met. The AppImage, 86 MB, carries WebKitGTK
+  and GTK and is not held to it (`docs/releasing.md`).
 - PERF-6's second part was measured at 10.8 ms (Windows), 13.6 ms (WSL) and 5.9 ms (the
   Linux laptop) at the 95th percentile. The delay comes from what every session of a window shares with the page;
   bringing it down is an improvement still to find (SSH-112), not a requirement.
