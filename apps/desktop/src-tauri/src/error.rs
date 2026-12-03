@@ -56,6 +56,9 @@ pub enum CommandError {
     /// The question is no longer waiting: answered already, or its session was closed.
     #[error("the question is no longer waiting")]
     PromptGone,
+    /// The key was not loaded into the agent: why, in the person's terms (never a passphrase).
+    #[error("the key was not loaded: {detail}")]
+    KeyNotLoaded { detail: String },
     /// The answer did not fit the question, which the core cancelled.
     #[error("the answer did not fit the question, which was cancelled")]
     PromptCancelled,

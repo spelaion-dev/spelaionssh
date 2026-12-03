@@ -8,6 +8,7 @@
 
 mod connections;
 mod error;
+mod keys;
 #[cfg(feature = "measure")]
 mod measure;
 mod panics;
@@ -50,6 +51,9 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             prompts::pending_prompts,
             prompts::lock_keys,
             prompts::unlocked_keys,
+            keys::keys_page,
+            keys::lock_key,
+            keys::load_key_into_agent,
             sessions::set_window_title,
             settings::get_settings,
             settings::settings_limits,

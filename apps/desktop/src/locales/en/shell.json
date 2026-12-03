@@ -182,7 +182,8 @@
     "unlockedKeys": "Unlocked keys",
     "unlockedKeysHelp": "Keys unlocked until SpelaionSSH closes: {{count}}. A connection that uses one does not ask for its passphrase.",
     "lockKeys": "Lock keys",
-    "keysLocked": "Keys locked: {{count}}. The next connection that uses one asks for its passphrase."
+    "keysLocked": "Keys locked: {{count}}. The next connection that uses one asks for its passphrase.",
+    "keys": "Keys and agents"
   },
   "tree": {
     "filter": "Filter the connections",
@@ -425,5 +426,39 @@
     "deleteTitle": "Delete network profile?",
     "deleteBody": "{{name}} is removed for SpelaionSSH and SpelaionDB: its file is deleted. A profile a server goes through is not deleted. This cannot be undone.",
     "deleteConfirm": "Delete profile"
+  },
+  "keys": {
+    "keysTitle": "Your keys",
+    "none": "No server names a key file, and none of the default ones (~/.ssh/id_ed25519, id_ecdsa, id_rsa) exists.",
+    "fingerprint": "{{algorithm}} {{fingerprint}}",
+    "missing": "The file does not exist.",
+    "unreadable": "Its public key cannot be read without its passphrase: put its .pub file beside it to see its fingerprint.",
+    "usedBy": "Used by: {{names}}",
+    "default": "Tried when a server names no key.",
+    "unused": "No server names it.",
+    "inAgent": "In the {{agent}}.",
+    "unlocked": "Unlocked",
+    "lock": "Lock",
+    "locked": "{{file}} is locked: the next connection that uses it asks for its passphrase.",
+    "load": "Load into the {{agent}}…",
+    "loadTitle": "Load the key into the {{agent}}?",
+    "loadBody": "{{file}} will be handed to the {{agent}}. Any program that can reach the agent can then log in with it, until the agent forgets it or stops. If the key has a passphrase, it is asked next.",
+    "loadConfirm": "Load key",
+    "loaded": "{{file}} is in the {{agent}}.",
+    "notLoaded": "The key was not loaded: {{detail}}",
+    "agentsTitle": "Agents",
+    "agentAnswering": "Running. Keys it holds: {{count}}",
+    "agentNotRunning": "Not running: {{why}}",
+    "agentFailed": "It does not answer: {{message}}",
+    "agentKey": "{{algorithm}} {{fingerprint}} {{comment}}",
+    "noAgentWindows": "No agent is running. Start the system's OpenSSH Authentication Agent (the ssh-agent service, in Services), or open Pageant. SpelaionSSH starts and installs none.",
+    "noAgentUnix": "No agent is running. Start the system's ssh-agent in your session (for example, eval \"$(ssh-agent)\" in your shell's profile) before opening SpelaionSSH. SpelaionSSH starts and installs none.",
+    "refresh": "Check again",
+    "couldNotRead": "Could not read the keys: {{detail}}",
+    "agent": {
+      "sshAgent": "ssh-agent",
+      "openSsh": "OpenSSH agent",
+      "pageant": "Pageant"
+    }
   }
 }

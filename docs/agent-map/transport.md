@@ -128,6 +128,15 @@ Agents on Windows (OpenSSH's and Pageant) are tried by hand; say which were.
 method, four hops, and a failure at each hop in turn named by that hop.
 `tests/agent.rs` runs with `SPELAION_TEST_SSH_AGENT` (any value on Unix, where CI's servers job
 starts an `ssh-agent`; `openssh` or `pageant` on Windows) and puts its own keys into that agent.
+It also loads a key file with a passphrase through `add_key_file` (SSH-135) and checks the agent
+lists it by the fingerprint `key_file` gives.
+
+`src/agents.rs` (SSH-135, AUTH-9): the keys page's agents. `agent_state` asks each agent of the
+system (`AgentKind::on_this_system`) for its keys, as algorithm, public fingerprint and comment;
+`key_file` reads a key file's public part as authentication does (`.pub`, the OpenSSH or PuTTY
+key's own public lines, or the key when it has no passphrase); `add_key_file` loads a key into
+an agent, reaching the agent before it asks for the passphrase (`load_key_with`, the same loader
+as a login). Nothing starts or installs an agent.
 
 `tests/connection.rs` writes each test's own `known_hosts` from `keys/hostkeys/<server>/`
 under the address it reaches the server by, so it does not depend on the published ports. To

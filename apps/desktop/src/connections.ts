@@ -532,6 +532,7 @@ export function errorDetail(
       return { key: "errors.promptGone", values: {} };
     case "promptCancelled":
       return { key: "errors.promptCancelled", values: {} };
+    case "keyNotLoaded":
     case "notSaved":
     case "notTested":
     case "notDeleted":
