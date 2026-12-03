@@ -37,8 +37,8 @@ export function withPending(queue: PromptQueue, pending: readonly PromptItem[]):
 /** A translation key and its values, in the `shell` namespace. */
 export type Text = { readonly key: string; readonly values: Readonly<Record<string, string>> };
 
-/** What a dialog takes: a yes (an unknown key, a second connection) or a secret, typed with or
- *  without showing it. */
+/** What a dialog takes: a yes (an unknown key, a second connection, a team folder's tool to run
+ *  before connecting) or a secret, typed with or without showing it. */
 export type Takes = { readonly kind: "accept" } | { readonly kind: "secret"; readonly shown: boolean };
 
 /** Everything a question's dialog says. `detail` is shown as code (a fingerprint, a key file);
@@ -161,6 +161,19 @@ export function promptTexts(connection: string, question: QuestionItem): PromptT
         field: null,
         retry: null,
         action: text("anotherConnection.open"),
+        takes: { kind: "accept" },
+        keep: null,
+        remember: null,
+      };
+    case "toolBeforeConnecting":
+      return {
+        title: text("toolBeforeConnecting.title", { tool: question.tool }),
+        body: text("toolBeforeConnecting.body", { connection, tool: question.tool, folder: question.folder }),
+        detail: text("toolBeforeConnecting.program", { program: question.program }),
+        serverText: null,
+        field: null,
+        retry: null,
+        action: text("toolBeforeConnecting.allow"),
         takes: { kind: "accept" },
         keep: null,
         remember: null,

@@ -15,6 +15,13 @@
         "$ref": "#/$defs/AuthMethod"
       }
     },
+    "before_connect": {
+      "description": "The person's tool that runs before every server below connects, unless it names its\nown (`\"\"`: none).",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "connect_timeout": {
       "type": [
         "integer",

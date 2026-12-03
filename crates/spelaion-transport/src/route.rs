@@ -98,6 +98,11 @@ impl Interaction for Timed {
         self.inner.confirm_another_connection(request).await
     }
 
+    async fn confirm_tool_before_connecting(&self, request: &crate::ToolBeforeConnecting) -> bool {
+        let _open = self.asking.open();
+        self.inner.confirm_tool_before_connecting(request).await
+    }
+
     async fn ask_password(&self, request: &SecretRequest) -> Option<crate::PasswordAnswer> {
         let _open = self.asking.open();
         self.inner.ask_password(request).await

@@ -615,6 +615,28 @@ ADR-018, SSH-127).
   servers to the server's port) is listed in `Forwards` and closes when the program ends, or
   when the person stops it if the tool detaches.
 
+### Before connecting
+
+In code: `ResolvedConnection::before_connect` (`ResolvedBeforeConnect { name, definition }`),
+`spelaionssh_config::{before_connect_allowed, allow_before_connect, BEFORE_CONNECT_FILE}`,
+`ConnectStage::BeforeConnect { tool }`, `FailureKind::BeforeConnect`, and
+`Interaction::confirm_tool_before_connecting(&ToolBeforeConnecting)` (default no), asked as the
+prompt `Question::ToolBeforeConnecting` (SSH-129).
+
+- **Only the person's own tool runs:** `definition` comes only from their `ssh/tools.toml`,
+  never from a tool the app brings; `None` fails the session saying so.
+- **A team server's first use asks the person,** through the session's interaction, before the
+  tool runs. Only a yes is kept, in the personal folder, by the folder's root and the tool's
+  name; an interaction that does not override the method (the command line, the MCP server)
+  says no.
+- **The session's actor runs it** as the first stage of connecting, to its end, within the
+  tool's `time_limit`, from its list of arguments with no shell. A failure, a time out or a
+  program that does not start is `Failed { stage: BeforeConnect, kind: BeforeConnect }` and no
+  route is opened. Its output goes to the views and the copy of the screen, and never to the
+  session's log. Closing the session kills it.
+- **Agents:** `agent_call` refuses a server with `before_connect` (`AgentError::
+  RunsBeforeConnecting`), audited like any refusal.
+
 ## Secrets
 
 - The configuration gives a `SecretRef`; the core reads it when connecting, into a `Secret`,

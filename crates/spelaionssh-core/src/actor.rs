@@ -31,8 +31,9 @@ use crate::routes::{Asker, Opened, Routes, Unavailable};
 use crate::screen::ScreenCopy;
 use crate::secrets::{Keychain, KeychainInteraction, Programs, read_secrets_with};
 use crate::session::{
-    ConnectStage, DisconnectReason, FailedHop, FailedPlace, Failure, FailureKind, LoginTried,
-    ProxyProblem, SessionId, SessionState, StoredKey, TerminalSize, ViewId,
+    BeforeConnectProblem, ConnectStage, DisconnectReason, FailedHop, FailedPlace, Failure,
+    FailureKind, LoginTried, ProxyProblem, SessionId, SessionState, StoredKey, TerminalSize,
+    ViewId,
 };
 use crate::session_log::LogFile;
 use crate::telnet::Negotiation;
@@ -110,8 +111,21 @@ pub(crate) struct Start {
     pub(crate) typing: Arc<Typing>,
 }
 
-/// The state a session opens in: connecting, on the first part of its route.
+/// The state a session opens in: running the person's tool before connecting, when its server
+/// names one (ADR-018); else connecting, on the first part of its route.
 pub(crate) fn first_state(connection: &ResolvedConnection) -> SessionState {
+    match &connection.before_connect {
+        Some(before) => SessionState::Connecting {
+            stage: ConnectStage::BeforeConnect {
+                tool: before.name.clone(),
+            },
+        },
+        None => route_state(connection),
+    }
+}
+
+/// Connecting, on the first part of the route.
+fn route_state(connection: &ResolvedConnection) -> SessionState {
     let stage = if connection.route.proxy.is_some() {
         ConnectStage::Proxy
     } else {
@@ -325,6 +339,9 @@ impl Actor {
                 });
             }
         };
+        if let Err(stopped) = self.before_connect(connection, &interaction).await {
+            return stopped.map(|failure| SessionState::Failed { failure: *failure });
+        }
         let (plan, remember_in) = match self.plan(connection, &keychain, &programs).await {
             Ok(planned) => planned,
             Err(failure) => return Some(SessionState::Failed { failure: *failure }),
@@ -342,6 +359,92 @@ impl Actor {
                 self.live_telnet(route, target, connection, interaction, &remembering)
                     .await
             }
+        }
+    }
+
+    /// Runs the person's tool that runs before connecting, when the server names one
+    /// (ADR-018), then moves on to the route. A team folder's first ask for a given tool is put
+    /// to the person, and a yes is kept in their own folder. `Err` with why the session failed,
+    /// or `None` if the person closed it meanwhile.
+    async fn before_connect(
+        &mut self,
+        connection: &ResolvedConnection,
+        interaction: &Arc<dyn Interaction>,
+    ) -> Result<(), Option<Box<Failure>>> {
+        let Some(before) = &connection.before_connect else {
+            return Ok(());
+        };
+        let name = before.name.clone();
+        let stage = ConnectStage::BeforeConnect { tool: name.clone() };
+        self.set_state(SessionState::Connecting {
+            stage: stage.clone(),
+        });
+        let fail = |kind: FailureKind| {
+            let message = crate::before_connect::failure_message(&kind);
+            Err(Some(Box::new(Failure {
+                stage: stage.clone(),
+                kind,
+                message,
+            })))
+        };
+        let stopped = |problem: BeforeConnectProblem| FailureKind::BeforeConnect {
+            tool: name.clone(),
+            problem,
+        };
+        let Some(definition) = &before.definition else {
+            return fail(stopped(BeforeConnectProblem::NotDefined));
+        };
+        if let Some(root) = &connection.key.folder {
+            let Some(personal) = self.core.upgrade().map(|core| core.personal_folder()) else {
+                return Err(None);
+            };
+            match spelaionssh_config::before_connect_allowed(&personal, root, &name) {
+                Ok(true) => {}
+                Ok(false) => {
+                    let request = spelaion_transport::ToolBeforeConnecting {
+                        tool: name.clone(),
+                        program: definition.program.clone(),
+                        folder: root.as_path().to_path_buf(),
+                    };
+                    let asking = interaction.confirm_tool_before_connecting(&request);
+                    let Some(yes) = self.while_connecting(asking, None, 0).await else {
+                        return Err(None);
+                    };
+                    if !yes {
+                        return fail(FailureKind::Cancelled);
+                    }
+                    if let Err(error) =
+                        spelaionssh_config::allow_before_connect(&personal, root, &name)
+                    {
+                        return fail(stopped(BeforeConnectProblem::AnswerNotKept {
+                            detail: error.to_string(),
+                        }));
+                    }
+                }
+                Err(problem) => {
+                    return fail(stopped(BeforeConnectProblem::AnswersUnreadable {
+                        detail: problem.to_string(),
+                    }));
+                }
+            }
+        }
+        let values = crate::before_connect::values_of(connection);
+        let running = crate::before_connect::run(definition, &values);
+        // Closing the session drops the run, which kills the tool.
+        let Some(ran) = self.while_connecting(running, None, 0).await else {
+            return Err(None);
+        };
+        // Shown, and never logged: past the session's log, which holds the server's output.
+        let shown = crate::before_connect::for_the_terminal(&ran);
+        if !shown.is_empty() {
+            self.emit_utf8(&shown);
+        }
+        match ran.result {
+            Ok(()) => {
+                self.set_state(route_state(connection));
+                Ok(())
+            }
+            Err(problem) => fail(stopped(problem)),
         }
     }
 
@@ -540,7 +643,7 @@ impl Actor {
         let stage = self.stage();
         let failure = |message: String| {
             Box::new(Failure {
-                stage,
+                stage: stage.clone(),
                 kind: FailureKind::Other {
                     detail: message.clone(),
                 },
@@ -1079,7 +1182,7 @@ impl Actor {
     /// The part of connecting the session is on.
     fn stage(&self) -> ConnectStage {
         match &self.state {
-            SessionState::Connecting { stage } => *stage,
+            SessionState::Connecting { stage } => stage.clone(),
             SessionState::Connected
             | SessionState::Disconnected { .. }
             | SessionState::Failed { .. }

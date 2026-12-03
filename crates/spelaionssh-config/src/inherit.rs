@@ -57,6 +57,7 @@ pub enum Field {
     FilesNameEncoding,
     SessionLog,
     Tools,
+    BeforeConnect,
 }
 
 impl Field {
@@ -92,6 +93,7 @@ impl Field {
             "files.port" => Field::FilesPort,
             "files.name_encoding" => Field::FilesNameEncoding,
             "tools" => Field::Tools,
+            "before_connect" => Field::BeforeConnect,
             "session.command" => Field::SessionCommand,
             "session.agent_forwarding" => Field::SessionAgentForwarding,
             "session.x11" => Field::SessionX11,
@@ -130,7 +132,8 @@ impl Field {
             | Field::FilesProtocol
             | Field::FilesPort
             | Field::FilesNameEncoding
-            | Field::Tools => true,
+            | Field::Tools
+            | Field::BeforeConnect => true,
             Field::SessionLog => true,
         }
     }
@@ -168,7 +171,8 @@ impl Field {
             | Field::KnockPauseMs
             | Field::TerminalType
             | Field::TerminalEncoding
-            | Field::Tools => false,
+            | Field::Tools
+            | Field::BeforeConnect => false,
         }
     }
 
@@ -204,7 +208,8 @@ impl Field {
             | Field::FilesProtocol
             | Field::FilesPort
             | Field::FilesNameEncoding
-            | Field::Tools => false,
+            | Field::Tools
+            | Field::BeforeConnect => false,
             Field::SessionLog => false,
         }
     }
@@ -243,6 +248,7 @@ impl fmt::Display for Field {
             Field::FilesNameEncoding => "files.name_encoding",
             Field::SessionLog => "session.log",
             Field::Tools => "tools",
+            Field::BeforeConnect => "before_connect",
         };
         f.write_str(name)
     }
@@ -322,6 +328,7 @@ struct Layer<'a> {
     session: Option<&'a SessionSection>,
     files: Option<&'a FilesSection>,
     tools: Option<&'a Vec<ToolUse>>,
+    before_connect: Option<&'a String>,
 }
 
 impl<'a> Layer<'a> {
@@ -349,6 +356,7 @@ impl<'a> Layer<'a> {
             session: folder.session.as_ref(),
             files: folder.files.as_ref(),
             tools: folder.tools.as_ref(),
+            before_connect: folder.before_connect.as_ref(),
         }
     }
 
@@ -375,6 +383,7 @@ impl<'a> Layer<'a> {
             session: server.session.as_ref(),
             files: server.files.as_ref(),
             tools: server.tools.as_ref(),
+            before_connect: server.before_connect.as_ref(),
         }
     }
 
@@ -479,6 +488,11 @@ pub(crate) fn inherit(
         );
         replace!(knock, Field::Knock, layer.knock.cloned());
         replace!(tools, Field::Tools, layer.tools.cloned());
+        replace!(
+            before_connect,
+            Field::BeforeConnect,
+            layer.before_connect.cloned()
+        );
         replace!(knock_pause_ms, Field::KnockPauseMs, layer.knock_pause_ms);
         replace!(
             legacy_algorithms,

@@ -763,6 +763,13 @@ impl Config {
         if resolved.session.x11 {
             resolved.session.x11_display.clone_from(&self.x11_display);
         }
+        // Only one of the person's own tools runs before connecting: never one the app brings.
+        if let Some(before) = &mut resolved.before_connect {
+            before.definition = self
+                .tools
+                .find(&before.name)
+                .filter(|definition| !definition.built_in);
+        }
         // A server names tools; what each starts is the person's own definition or the app's.
         for tool in &mut resolved.tools {
             tool.definition = self.tools.find(&tool.name);
@@ -2113,6 +2120,7 @@ pub(crate) fn check_server(
     };
     let knock = port_knock(server, &route, &mut problems);
     let tools = tool_uses(server, &mut problems);
+    let before_connect = before_connect(server, &mut problems);
     // A server that opens in a tool needs no SSH on its target (ADR-018): no user is asked of
     // it, and its terminal is never opened.
     let opens_in_tool = tools.iter().any(|tool| tool.opens);
@@ -2199,6 +2207,7 @@ pub(crate) fn check_server(
         session,
         files,
         tools,
+        before_connect,
         network,
         knock,
         // A folder's reaches only SSH servers (`ssh_only`), and a Telnet server's own is
@@ -2396,6 +2405,29 @@ fn tool_uses(server: &ServerFile, problems: &mut Problems<'_>) -> Vec<crate::Res
         );
     }
     tools
+}
+
+/// The person's tool a server runs before it connects (ADR-018), checked: a name a tool can
+/// have, or `""` for none. Its definition is looked up later, in the person's own tools.
+fn before_connect(
+    server: &ServerFile,
+    problems: &mut Problems<'_>,
+) -> Option<crate::ResolvedBeforeConnect> {
+    let name = server.before_connect.as_deref()?.trim();
+    if name.is_empty() {
+        return None;
+    }
+    if !crate::tools::valid_tool_name(name) {
+        problems.push(
+            Field::BeforeConnect,
+            format!("`{name}` cannot name a tool: lower-case letters, digits, `-` and `_`"),
+        );
+        return None;
+    }
+    Some(crate::ResolvedBeforeConnect {
+        name: name.to_owned(),
+        definition: None,
+    })
 }
 
 /// The knock sequence, knocked at the first address `route` reaches. Knocking opens a port to
