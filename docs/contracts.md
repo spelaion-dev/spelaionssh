@@ -321,7 +321,7 @@ Rules:
   up and before its terminal opens, and `SessionSummary::legacy_algorithms` keeps them for an
   adapter that comes later. A session that uses none announces nothing.
 - **A local program is a session too** (SSH-92, ADR-015): `Core::open_local(LocalProgram {
-  name, program, args }, size)` gives a `SessionKind::Local` session, with the same lifecycle,
+  name, program, args, env }, size)` (`env`: variables set for it over this process's) gives a `SessionKind::Local` session, with the same lifecycle,
   views, copy of the screen and backpressure as a server's. It has no connection; reconnecting
   starts the program again.
   - The program is found first (`tools::find_program`; on Windows only with a `PATHEXT`
@@ -537,8 +537,25 @@ impl Core {
     pub fn open_container(&self, key: &ConnectionKey, target: ContainerTarget,
         size: TerminalSize, interaction: Arc<dyn Interaction>)
         -> Result<SessionId, ContainerError>;
+    /// This machine's own `docker`, else `podman` (SSH-98, CONT-13), from a list of
+    /// arguments; `NoEngine` where neither is found.
+    pub async fn local_containers(&self, engines: &LocalEngines)
+        -> Result<HostContainers, ContainerError>;
+    pub async fn local_container_action(&self, engines: &LocalEngines,
+        engine: ContainerEngine, name: &str, action: ContainerAction)
+        -> Result<(), ContainerError>;
+    /// A local container's shell or logs, as a `SessionKind::Local` session behind a
+    /// pseudo-terminal: the same arguments as the host's command, as a list.
+    pub fn open_local_container(&self, engines: &LocalEngines, target: ContainerTarget,
+        size: TerminalSize) -> Result<SessionId, ContainerError>;
 }
 ```
+
+- **This machine's engines** (`LocalEngines { path, env }`, SSH-98): by default this process's
+  `PATH` and environment, so the person's Docker context or `DOCKER_HOST` is used as their
+  own terminal would. The engine is found with `tools::find_program_on` (with `PATHEXT` on
+  Windows) and run by its full path, each argument one, never a shell; on Windows with no
+  console window of its own. A test gives its own daemon here and never reaches the machine's.
 
 - **A container session** (`SessionKind::ContainerShell`, `ContainerLogs`) is the host's
   connection with its program made the engine's: `docker exec -it <name> sh -c '…'` (the first

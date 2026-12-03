@@ -122,9 +122,15 @@ pub fn tool_arguments(template: &[String], values: &ToolValues) -> Result<Vec<St
 /// Windows a name is found only with an extension of `PATHEXT` (`.exe`, …): a file of that name
 /// with no extension is never started (ADR-015's finding).
 pub fn find_program(program: &str) -> Result<PathBuf, String> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    find_program_on(program, None)
+}
+
+/// [`find_program`] on `path` instead of this process's `PATH` when it is given (a test's, or
+/// one with no engine on it, SSH-98).
+pub fn find_program_on(program: &str, path: Option<&std::ffi::OsStr>) -> Result<PathBuf, String> {
+    let own = std::env::var_os("PATH").unwrap_or_default();
     let pathext = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE".into());
-    find_program_in(program, &path, &pathext, cfg!(windows))
+    find_program_in(program, path.unwrap_or(&own), &pathext, cfg!(windows))
 }
 
 /// [`find_program`] with the `PATH`, the `PATHEXT` and the system given.

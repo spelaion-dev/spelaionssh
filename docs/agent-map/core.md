@@ -394,6 +394,18 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   program ends. Tested through both bastions (`tests/container_sessions.rs`): a shell in `app`
   with a resize and its own exit status; `talker`'s logs followed; `talker` stopped under its
   shell and its logs, both `ContainerEnded`; hostile names opening nothing.
+- This machine's Docker (SSH-98): `local_containers` and `local_container_action` run the
+  engine found by `tools::find_program_on` from `ContainerEngine::list_arguments` and the verb,
+  in `spawn_blocking`, with `LocalEngines`' variables; `open_local_container` opens a
+  `SessionKind::Local` session (`open_local`) with `ContainerTarget::arguments`, the same fixed
+  parts as the host's command. Its end is the program's exit (no `ContainerEnded`: nothing asks
+  the engine afterwards), and reconnecting runs it again. Tested (`tests/local_containers.rs`)
+  with this machine's `docker` pointed at testing/docker's dockerhost over TLS
+  (`SPELAION_TEST_DOCKER_TLS`, the client certificate of `keys/dockertls`), never the machine's
+  own engine; and with a `PATH` that has no engine.
+- Found while testing it: `docker exec -it` drops what is typed in its first moments, its
+  prompt already shown (its output attaches before its input), over SSH (SSH-95's smoke) as
+  on ConPTY. A test presses Enter until the shell answers before typing.
 
 ## How the actor works
 - One task per session; `Core` methods only send it a command on an unbounded channel, so

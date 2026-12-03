@@ -144,6 +144,8 @@ services:
       - ./keys:/keys:ro
     ports:
       - "127.0.0.1:24250:22"
+      # Its daemon, for this machine's `docker` (SSH-98): TLS with keys/dockertls only.
+      - "127.0.0.1:24260:2376"
     networks: [inner, direct]
     healthcheck:
       test: ["CMD-SHELL", "nc -z 127.0.0.1 22 && test -f /run/containers-ready"]
