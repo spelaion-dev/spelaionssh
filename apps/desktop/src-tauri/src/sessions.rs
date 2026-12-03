@@ -597,6 +597,9 @@ fn terminal_input(
     request: tauri::ipc::Request<'_>,
     state: State<'_, Option<Sessions>>,
 ) -> Result<(), CommandError> {
+    // The measurement build: when the bytes of a key arrived (SSH-152).
+    #[cfg(feature = "measure")]
+    crate::measure::PROBE.on_input(std::time::Instant::now());
     let core = core(&state)?;
     let header = |name: &str| -> Option<u64> {
         request

@@ -8,6 +8,8 @@
 
 mod connections;
 mod error;
+#[cfg(feature = "measure")]
+mod measure;
 mod panics;
 mod prompts;
 mod sessions;
@@ -102,6 +104,8 @@ pub fn run() {
         .invoke_handler(move |invoke| {
             panics::catch_sync(invoke, |invoke| match invoke.message.command() {
                 "attach_view" | "terminal_input" => sessions::raw_handler(invoke),
+                #[cfg(feature = "measure")]
+                "measure_keys" | "measure_focus" => measure::handler(invoke),
                 _ => typed(invoke),
             })
         })
