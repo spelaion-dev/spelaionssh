@@ -61,6 +61,13 @@ pub enum CommandError {
     /// it is not used until the change is reviewed (ADR-014). The folder's root.
     #[error("it changed in its team folder {folder}: review the change first")]
     TeamFolderChanged { folder: String },
+    /// The team folder is open read-only, by the person's choice: nothing is saved in it from
+    /// here. Its root.
+    #[error("its team folder {folder} is open read-only")]
+    TeamFolderReadOnly { folder: String },
+    /// The team folder cannot be reached now (a share that is down). Its root.
+    #[error("its team folder {folder} cannot be reached")]
+    TeamFolderUnreachable { folder: String },
     /// The team folder was not opened or closed: why (not a team folder, out of reach).
     #[error("the folder was not opened: {detail}")]
     FolderNotOpened { detail: String },

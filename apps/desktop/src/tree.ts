@@ -37,6 +37,8 @@ export type Team = {
   readonly item: TeamFolderItem;
   /** Its `servers/` itself, the group's row. */
   readonly root: Folder;
+  /** Every folder by path, the root as `""`. */
+  readonly folders: ReadonlyMap<string, Folder>;
 };
 
 /** What tells folders apart across layers, for the expanded set: a personal folder's path,
@@ -87,7 +89,7 @@ export function buildTree(listing: ConnectionTree_Serialize, locale: string): Tr
       collator,
       index,
     );
-    return { item, root: { ...layer.root, name: item.name } };
+    return { item, root: { ...layer.root, name: item.name }, folders: layer.folders };
   });
   return { root: personal.root, index, folders: personal.folders, teams, teamsProblem: listing.teamsProblem ?? null };
 }
@@ -149,10 +151,10 @@ function buildLayer(
   for (const connection of connections) {
     const listingOf = connection.listing;
     const folder = folderText(folderOf(connection.key.id));
-    if (listingOf.kind === "broken") {
+    if (listingOf.kind === "broken" || listingOf.kind === "unreachable") {
       index.set(keyText(connection.key), {
         name: connection.key.id.toLowerCase(),
-        host: "",
+        host: listingOf.kind === "unreachable" ? (listingOf.host ?? "").toLowerCase() : "",
         user: "",
         tags: [],
         description: "",
@@ -346,4 +348,20 @@ export function keysToReveal(key: ConnectionKey): string[] {
 /** Every folder a server can be moved to: the top (`""`) and each folder, by path. */
 export function moveTargets(tree: Tree): string[] {
   return [...tree.folders.keys()].sort();
+}
+
+/** A folder a server can be moved to, in any layer: its team folder's root (`null`:
+ *  personal) and name, and its path (`""` for the top). */
+export type MoveTarget = { readonly team: string | null; readonly teamName: string | null; readonly path: string };
+
+/** Every folder a server can be moved to: the personal ones, then those of each team folder
+ *  `writable` allows (trusted, not read-only), each by path. */
+export function moveTargetsAcross(tree: Tree, writable: (team: TeamFolderItem) => boolean): MoveTarget[] {
+  const personal = moveTargets(tree).map((path) => ({ team: null, teamName: null, path }));
+  const teams = tree.teams
+    .filter((team) => writable(team.item))
+    .flatMap((team) =>
+      [...team.folders.keys()].sort().map((path) => ({ team: team.item.root, teamName: team.item.name, path })),
+    );
+  return [...personal, ...teams];
 }

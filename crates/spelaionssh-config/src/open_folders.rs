@@ -39,6 +39,64 @@ struct OpenFoldersFile {
 struct OpenFolder {
     /// Its root, canonical: the directory that holds `.spelaion/`.
     root: String,
+    /// The person's choice: nothing is saved in it from the app.
+    #[serde(default, skip_serializing_if = "is_false")]
+    read_only: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// An open team folder, as the person opened it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenTeamFolder {
+    pub root: FolderRoot,
+    /// Never offered as a place to save, and nothing in it is changed from the app.
+    pub read_only: bool,
+}
+
+/// The team folders the person has open, with how each was opened. A file that does not load
+/// opens none, and is the problem returned.
+pub fn open_team_folder_entries(personal: &Path) -> Result<Vec<OpenTeamFolder>, FileProblem> {
+    Ok(load(personal)?
+        .folders
+        .into_iter()
+        .map(|folder| OpenTeamFolder {
+            root: FolderRoot::new(folder.root),
+            read_only: folder.read_only,
+        })
+        .collect())
+}
+
+/// Whether the open team folder `root` is read-only; `None` when it is not open or the list
+/// does not load (then nothing is saved in it either).
+pub(crate) fn is_read_only(personal: &Path, root: &FolderRoot) -> Option<bool> {
+    let text = root.as_path().display().to_string();
+    load(personal)
+        .ok()?
+        .folders
+        .into_iter()
+        .find(|folder| folder.root == text)
+        .map(|folder| folder.read_only)
+}
+
+/// Opens an open team folder read-only, or not: the person's choice for that folder.
+pub fn set_team_folder_read_only(
+    personal: &Path,
+    root: &FolderRoot,
+    read_only: bool,
+) -> Result<(), OpenFolderError> {
+    let mut file = load(personal).map_err(OpenFolderError::Refused)?;
+    let text = root.as_path().display().to_string();
+    let Some(folder) = file.folders.iter_mut().find(|folder| folder.root == text) else {
+        return Err(OpenFolderError::NotOpen { root: root.clone() });
+    };
+    if folder.read_only != read_only {
+        folder.read_only = read_only;
+        save(personal, &file)?;
+    }
+    Ok(())
 }
 
 /// Why a folder was not opened or closed. The file, if it had one, is as it was.
@@ -50,6 +108,8 @@ pub enum OpenFolderError {
     Unreachable { path: PathBuf, source: io::Error },
     #[error("{0}; nothing was changed, so as not to write over it")]
     Refused(FileProblem),
+    #[error("the team folder {root} is not open")]
+    NotOpen { root: FolderRoot },
     #[error("{}: {source}", file.display())]
     Io { file: PathBuf, source: io::Error },
 }
@@ -104,7 +164,10 @@ pub fn open_team_folder(personal: &Path, path: &Path) -> Result<FolderRoot, Open
     let mut file = load(personal).map_err(OpenFolderError::Refused)?;
     let text = root.as_path().display().to_string();
     if !file.folders.iter().any(|folder| folder.root == text) {
-        file.folders.push(OpenFolder { root: text });
+        file.folders.push(OpenFolder {
+            root: text,
+            read_only: false,
+        });
         save(personal, &file)?;
     }
     Ok(root)

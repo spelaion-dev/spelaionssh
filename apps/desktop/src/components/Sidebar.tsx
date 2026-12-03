@@ -16,14 +16,14 @@ import {
 } from "../connections";
 import { errorText } from "../errorText";
 import { LIST_KEYS, SHORTCUTS, shortcutText } from "../shortcuts";
-import { teamNeed } from "../teams";
+import { canWrite, savePlaces, teamNeed } from "../teams";
 import {
   buildTree,
   folderKey,
   folderOf,
   isSelected,
   keysToReveal,
-  moveTargets,
+  moveTargetsAcross,
   parentIndex,
   parseFilter,
   type Row,
@@ -54,6 +54,7 @@ type DialogState =
   | { readonly kind: "none" }
   | { readonly kind: "add" }
   | { readonly kind: "edit"; readonly key: ConnectionKey; readonly form: Form; readonly said: ReadonlySet<Section> }
+  | { readonly kind: "view"; readonly key: ConnectionKey; readonly form: Form; readonly said: ReadonlySet<Section> }
   | { readonly kind: "profiles" }
   | { readonly kind: "delete"; readonly connection: Connection }
   | { readonly kind: "move"; readonly connection: Connection }
@@ -177,6 +178,31 @@ export function Sidebar({
     if (result.status === "ok") await reload();
     else setNotice(errorText(t, "trust", result.error));
   };
+  const setReadOnly = async (team: Team, readOnly: boolean) => {
+    setNotice(null);
+    const result = await commands.setTeamFolderReadOnly(team.item.root, readOnly);
+    if (result.status === "ok") await reload();
+    else setNotice(errorText(t, "readOnly", result.error));
+  };
+  const view = async (connection: Connection) => {
+    setNotice(null);
+    const result = await commands.connectionFields(connection.key);
+    if (result.status === "ok") {
+      setDialog({ kind: "view", key: connection.key, form: formOf(result.data), said: sectionsSaid(result.data) });
+    } else {
+      setNotice(errorText(t, "read", result.error));
+    }
+  };
+  /** The team folder of a connection, `null` for a personal one. */
+  const teamOf = (connection: Connection): Team | null =>
+    connection.key.folder === null ? null : (tree?.teams.find((team) => team.item.root === connection.key.folder) ?? null);
+  /** Whether a connection's file may be changed from here: a personal one, or one of a team
+   *  folder the app may save in (the configuration checks again). */
+  const changeable = (connection: Connection): boolean => {
+    const team = teamOf(connection);
+    return connection.key.folder === null || (team !== null && canWrite(team.item));
+  };
+
   const closeFolder = async (team: Team) => {
     setNotice(null);
     const result = await commands.closeTeamFolder(team.item.root);
@@ -206,10 +232,11 @@ export function Sidebar({
     if (result.status === "ok") await reload(result.data);
     else setNotice(errorText(t, "duplicate", result.error));
   };
+  /** Moves a personal server by dragging it onto a personal folder. */
   const move = async (connection: Connection, folder: string) => {
     if (folder === folderOf(connection.key.id)) return;
     setNotice(null);
-    const result = await commands.moveConnection(connection.key, folder);
+    const result = await commands.moveConnection(connection.key, folder, null);
     if (result.status === "ok") await reload(result.data);
     else setNotice(errorText(t, "move", result.error));
   };
@@ -238,15 +265,28 @@ export function Sidebar({
         if (need.kind === "review") {
           items.push({ id: "review", label: t("teams.review"), onSelect: () => setDialog({ kind: "review", team: row.team }) });
         }
+        if (row.team.item.trust.kind !== "unreachable") {
+          items.push(
+            row.team.item.readOnly
+              ? { id: "writable", label: t("teams.allowSaving"), onSelect: () => void setReadOnly(row.team, false) }
+              : { id: "readOnly", label: t("teams.makeReadOnly"), onSelect: () => void setReadOnly(row.team, true) },
+          );
+        }
         items.push({ id: "close", label: t("teams.close"), onSelect: () => void closeFolder(row.team) });
       }
       return items;
     }
     const connection = row.connection;
     const loads = connection.listing.kind === "server";
-    // A team folder's connections are the repository's: opened from here, changed there.
-    if (connection.key.folder !== null) {
-      return [{ id: "open", label: t("connections.open"), disabled: !loads, onSelect: () => open(connection) }];
+    // A team folder's connection the app may not change (not trusted, read-only, out of
+    // reach): opened from here, and a read-only one viewed in the editor.
+    if (!changeable(connection)) {
+      const team = teamOf(connection);
+      const items: MenuItem[] = [{ id: "open", label: t("connections.open"), disabled: !loads, onSelect: () => open(connection) }];
+      if (team?.item.readOnly && team.item.trust.kind === "trusted") {
+        items.push({ id: "view", label: t("connections.view"), disabled: !loads, onSelect: () => void view(connection) });
+      }
+      return items;
     }
     return [
       { id: "open", label: t("connections.open"), disabled: !loads, onSelect: () => open(connection) },
@@ -290,12 +330,12 @@ export function Sidebar({
     } else if (
       event.key === LIST_KEYS.edit &&
       current.kind === "server" &&
-      current.connection.key.folder === null &&
+      changeable(current.connection) &&
       current.connection.listing.kind === "server"
     ) {
       event.preventDefault();
       void edit(current.connection);
-    } else if (event.key === LIST_KEYS.delete && current.kind === "server" && current.connection.key.folder === null) {
+    } else if (event.key === LIST_KEYS.delete && current.kind === "server" && changeable(current.connection)) {
       event.preventDefault();
       setDialog({ kind: "delete", connection: current.connection });
     } else if (event.key === LIST_KEYS.menu || (event.shiftKey && event.key === LIST_KEYS.menuWithShift)) {
@@ -511,7 +551,7 @@ export function Sidebar({
       )}
       {dialog.kind === "add" && (
         <ConnectionDialog
-          mode={{ kind: "add" }}
+          mode={{ kind: "add", places: savePlaces(tree?.teams.map((team) => team.item) ?? []) }}
           initial={EMPTY_FORM}
           said={NEW_SERVER_SECTIONS}
           onCancel={closeDialog}
@@ -529,9 +569,24 @@ export function Sidebar({
           onChanged={afterChanged}
         />
       )}
+      {dialog.kind === "view" && (
+        <ConnectionDialog
+          mode={{ kind: "view", key: dialog.key }}
+          initial={dialog.form}
+          said={dialog.said}
+          onCancel={closeDialog}
+          onSaved={afterSaved}
+          onChanged={afterChanged}
+        />
+      )}
       {dialog.kind === "profiles" && <ProfilesDialog onClose={closeDialog} />}
       {dialog.kind === "move" && tree && (
-        <MoveConnection connection={dialog.connection} targets={moveTargets(tree)} onCancel={closeDialog} onMoved={afterSaved} />
+        <MoveConnection
+          connection={dialog.connection}
+          targets={moveTargetsAcross(tree, canWrite)}
+          onCancel={closeDialog}
+          onMoved={afterSaved}
+        />
       )}
       {dialog.kind === "openFolder" && (
         <OpenTeamFolder
@@ -608,6 +663,13 @@ function TeamBanner({ team, onTrust, onReview }: { team: Team; onTrust: () => vo
           </button>
         </div>
       );
+    case "unreachable":
+      return (
+        <div className="team-banner" role="status">
+          <Icon name="teamFolder" />
+          <span className="team-banner-text">{t("teams.unreachable", { name: team.item.name })}</span>
+        </div>
+      );
     default: {
       const unknown: never = need;
       return unknown;
@@ -666,6 +728,8 @@ function TreeRow({
           <span className="connection-name">{team.item.name}</span>
           {need.kind === "trust" && <span className="connection-broken">{t("teams.notTrusted")}</span>}
           {need.kind === "review" && <span className="connection-broken">{t("teams.toReview", { count: need.changes })}</span>}
+          {need.kind === "unreachable" && <span className="connection-broken">{t("teams.unreachableShort")}</span>}
+          {team.item.readOnly && <span className="badge tone-neutral">{t("teams.readOnly")}</span>}
         </span>
       </li>
     );

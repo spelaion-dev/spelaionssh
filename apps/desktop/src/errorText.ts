@@ -26,7 +26,8 @@ export type Action =
   | "accept"
   | "saveValues"
   | "readValues"
-  | "forgetValue";
+  | "forgetValue"
+  | "readOnly";
 
 function actionText(t: TFunction<"shell">, action: Action): string {
   switch (action) {
@@ -74,6 +75,8 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.readValues");
     case "forgetValue":
       return t("shell:errors.actions.forgetValue");
+    case "readOnly":
+      return t("shell:errors.actions.readOnly");
     default: {
       const unknown: never = action;
       return unknown;

@@ -90,15 +90,18 @@ fn every_server_file_is_listed_by_its_id_and_a_broken_one_beside_the_rest() {
             assert_eq!(server.protocol, Protocol::Ssh);
         }
         Listing::Broken(problem) => panic!("{problem}"),
+        Listing::Unreachable { .. } => panic!("a personal server is never unreachable"),
     }
     match &by_id("web").listing {
         // With no `name`, the file's name.
         Listing::Server(server) => assert_eq!(server.name, "web"),
         Listing::Broken(problem) => panic!("{problem}"),
+        Listing::Unreachable { .. } => panic!("a personal server is never unreachable"),
     }
     match &by_id("lab/switch").listing {
         Listing::Server(server) => assert_eq!(server.protocol, Protocol::Telnet),
         Listing::Broken(problem) => panic!("{problem}"),
+        Listing::Unreachable { .. } => panic!("a personal server is never unreachable"),
     }
     match &by_id("prod/broken").listing {
         Listing::Broken(problem) => {
@@ -106,14 +109,14 @@ fn every_server_file_is_listed_by_its_id_and_a_broken_one_beside_the_rest() {
             assert_eq!(problem.line, Some(3));
             assert_eq!(problem.kind, ProblemKind::Invalid);
         }
-        Listing::Server(_) => panic!("a broken file loaded"),
+        Listing::Server(_) | Listing::Unreachable { .. } => panic!("a broken file loaded"),
     }
     match &by_id("newer").listing {
         Listing::Broken(problem) => {
             assert_eq!(problem.file, newer);
             assert_eq!(problem.kind, ProblemKind::NewerVersion { found: 7 });
         }
-        Listing::Server(_) => panic!("a newer file loaded"),
+        Listing::Server(_) | Listing::Unreachable { .. } => panic!("a newer file loaded"),
     }
     let problems = config.problems();
     assert_eq!(problems.len(), 3, "{problems:?}");

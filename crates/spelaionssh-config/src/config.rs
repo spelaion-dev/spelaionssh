@@ -3,12 +3,16 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::folder::{self, SERVERS_DIR, TEAM_DIR};
+use crate::atomic;
+use crate::folder::{self, SERVERS_DIR, TEAM_DIR, invalid_id_reason};
 use crate::inherit::{Field, InheritedServer, inherit};
 use crate::model::PasswordRef;
 use crate::model::{FolderFile, Protocol, ServerFile, parse_folder, parse_server};
+use crate::open_folders::is_read_only;
 use crate::problem::FileProblem;
 use crate::profiles::{self, ProfileError, ProfileFile, TUNNELS_DIR, find_profiles};
+use crate::save::{self, DeleteError, SaveError};
+use crate::tree::{MoveError, move_personal_server};
 use crate::trust::{
     Snapshot, TrustError, TrustFile, TrustState, TrustedFolder, changes, known_hosts_changes,
     known_hosts_entries, load_trust, save_trust, snapshot_of, trusted_text,
@@ -45,6 +49,9 @@ pub struct Config {
     team_types: Vec<(FolderRoot, TypesLayer)>,
     /// `ssh/trusted-folders.toml`.
     trust: TrustState,
+    /// Open team folders whose `.spelaion/` cannot be reached (a share that is down): their
+    /// servers are listed from the last snapshot and used for nothing.
+    unreachable: Vec<FolderRoot>,
 }
 
 /// A network profile of `tunnels/`, read or not.
@@ -92,6 +99,11 @@ struct Entry {
 enum EntryState {
     Loaded(Box<ServerFile>),
     Broken(FileProblem),
+    /// Its team folder cannot be reached: listed from the last snapshot, with its host as it
+    /// was then.
+    Unreachable {
+        host: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -146,6 +158,11 @@ pub enum Listing {
     Server(ServerOverview),
     /// Its file does not load: the tree shows it with its problem.
     Broken(FileProblem),
+    /// Its team folder cannot be reached: listed as the last snapshot saw it, with its host
+    /// then (`None` for a folder never trusted, which lists nothing).
+    Unreachable {
+        host: Option<String>,
+    },
 }
 
 /// What the tree shows of a server: its own name, description and host, and its tags,
@@ -188,6 +205,9 @@ pub struct NamedSecret {
 pub enum FolderTrust {
     /// It is not among the folders the configuration was loaded with.
     NotOpen,
+    /// Open, and its `.spelaion/` cannot be reached (a share that is down): its servers are
+    /// listed from the last snapshot, and nothing of it is used.
+    Unreachable,
     /// Listed, and nothing of it is used until the person trusts it.
     Untrusted,
     /// Trusted; `review` holds every item that is not as it was then, each to be accepted
@@ -248,11 +268,16 @@ impl Config {
             network_defaults: NetworkOptions::default(),
             team_types: Vec::new(),
             trust: load_trust(personal),
+            unreachable: Vec::new(),
         };
         config.load_layer(None, &personal.join(SERVERS_DIR));
         config.load_profiles(None, &personal.join(TUNNELS_DIR));
         for root in folders {
             let team = root.as_path().join(TEAM_DIR);
+            if !team.is_dir() {
+                config.list_unreachable(root);
+                continue;
+            }
             config.load_layer(Some(root.clone()), &team.join(SERVERS_DIR));
             config.load_profiles(Some(root.clone()), &team.join(TUNNELS_DIR));
             config
@@ -267,6 +292,38 @@ impl Config {
             .folders
             .sort_by(|a, b| (&a.layer, &a.path).cmp(&(&b.layer, &b.path)));
         config
+    }
+
+    /// An open team folder that cannot be reached: its servers as its snapshot last saw them,
+    /// never dropped from the tree, and used for nothing.
+    fn list_unreachable(&mut self, root: &FolderRoot) {
+        self.unreachable.push(root.clone());
+        let servers = root.as_path().join(TEAM_DIR).join(SERVERS_DIR);
+        let snapshots = self
+            .trust
+            .folder(root)
+            .map(|trusted| trusted.servers.clone())
+            .unwrap_or_default();
+        for (id, snapshot) in snapshots {
+            let id = ConnectionId::new(id);
+            self.servers.push(Entry {
+                file: crate::folder::server_path(&servers, &id),
+                key: ConnectionKey {
+                    folder: Some(root.clone()),
+                    id,
+                },
+                state: EntryState::Unreachable {
+                    host: snapshot
+                        .get("host")
+                        .map(|value| value.trim_matches('"').to_owned()),
+                },
+            });
+        }
+    }
+
+    /// Whether the open team folder `root` could not be reached when the files were loaded.
+    pub fn is_unreachable(&self, root: &FolderRoot) -> bool {
+        self.unreachable.contains(root)
     }
 
     fn load_profiles(&mut self, layer: Option<FolderRoot>, tunnels: &Path) {
@@ -350,6 +407,7 @@ impl Config {
                         })
                     }
                     EntryState::Broken(problem) => Listing::Broken(problem.clone()),
+                    EntryState::Unreachable { host } => Listing::Unreachable { host: host.clone() },
                 },
             })
             .collect()
@@ -382,7 +440,7 @@ impl Config {
     pub fn problems(&self) -> Vec<FileProblem> {
         let servers = self.servers.iter().filter_map(|entry| match &entry.state {
             EntryState::Broken(problem) => Some(problem.clone()),
-            EntryState::Loaded(_) => None,
+            EntryState::Loaded(_) | EntryState::Unreachable { .. } => None,
         });
         let folders = self.folders.iter().filter_map(|entry| match &entry.state {
             FolderState::Broken(problem) => Some(problem.clone()),
@@ -436,6 +494,11 @@ impl Config {
                 Err(message) => message,
             },
             EntryState::Broken(problem) => problem.to_string(),
+            EntryState::Unreachable { .. } => {
+                return Err(ResolveError::Unreachable {
+                    folder: key.folder.clone().unwrap_or_else(|| FolderRoot::new("")),
+                });
+            }
         };
         Err(ResolveError::Invalid {
             key: key.clone(),
@@ -478,7 +541,7 @@ impl Config {
     pub fn server(&self, key: &ConnectionKey) -> Option<&ServerFile> {
         match &self.entry(key)?.state {
             EntryState::Loaded(server) => Some(server),
-            EntryState::Broken(_) => None,
+            EntryState::Broken(_) | EntryState::Unreachable { .. } => None,
         }
     }
 
@@ -523,6 +586,11 @@ impl Config {
             .entry(key)
             .ok_or_else(|| ResolveError::NotFound { key: key.clone() })?;
         if let Some(folder) = &key.folder {
+            if self.is_unreachable(folder) {
+                return Err(ResolveError::Unreachable {
+                    folder: folder.clone(),
+                });
+            }
             let Some(trusted) = self.trust.folder(folder) else {
                 return Err(ResolveError::Untrusted {
                     folder: folder.clone(),
@@ -866,6 +934,7 @@ impl Config {
             EntryState::Broken(_) => {
                 folder.servers.remove(&id);
             }
+            EntryState::Unreachable { .. } => return Err(TrustError::NotOpen(root.clone())),
         }
         for path in folders_above(&key.id) {
             match self.folder(Some(root), &path).map(|found| &found.state) {
@@ -901,6 +970,9 @@ impl Config {
     /// Where the open team folder `root` stands (TEAM-6): not open, not trusted, or trusted
     /// with every item that is not as it was then. Nothing is resolved to find it out.
     pub fn folder_trust(&self, root: &FolderRoot) -> FolderTrust {
+        if self.is_unreachable(root) {
+            return FolderTrust::Unreachable;
+        }
         if !self.team_types.iter().any(|(open, _)| open == root) {
             return FolderTrust::NotOpen;
         }
@@ -1051,7 +1123,7 @@ impl Config {
                         })
                         .and_then(|entry| match &entry.state {
                             EntryState::Loaded(server) => Some(snapshot_of_server(server)),
-                            EntryState::Broken(_) => None,
+                            EntryState::Broken(_) | EntryState::Unreachable { .. } => None,
                         });
                     set_snapshot(&mut folder.servers, id.to_string(), now);
                 }
@@ -1106,6 +1178,7 @@ impl Config {
                 error @ (ResolveError::NotFound { .. }
                 | ResolveError::Untrusted { .. }
                 | ResolveError::NeedsReview { .. }
+                | ResolveError::Unreachable { .. }
                 | ResolveError::Invalid { .. }),
             ) => return Err(error),
         };
@@ -1338,6 +1411,227 @@ impl Config {
             UserVariables::Loaded(vars) => Some(vars),
             UserVariables::Broken(_) => None,
         }
+    }
+}
+
+/// Why a server was not saved, moved or deleted. Nothing was written.
+#[derive(Debug, thiserror::Error)]
+pub enum LayerError {
+    #[error("the team folder {0} is not open")]
+    NotOpen(FolderRoot),
+    #[error("the team folder {0} is open read-only: nothing is saved in it from here")]
+    ReadOnly(FolderRoot),
+    #[error("the team folder {0} cannot be reached")]
+    Unreachable(FolderRoot),
+    #[error(transparent)]
+    Trust(#[from] TrustError),
+    /// The server changed in its team folder since it was trusted: saving over it would accept
+    /// a change nobody reviewed.
+    #[error("{item} changed in its team folder since you trusted it: review the change first")]
+    NeedsReview { item: String },
+    #[error("{}: a server is already there", file.display())]
+    Taken { file: PathBuf },
+    #[error("there is no connection {0}")]
+    NotFound(ConnectionKey),
+    #[error(transparent)]
+    Save(#[from] SaveError),
+    #[error(transparent)]
+    Delete(#[from] DeleteError),
+    #[error(transparent)]
+    Move(#[from] MoveError),
+    #[error("{}: {source}", file.display())]
+    Io {
+        file: PathBuf,
+        source: std::io::Error,
+    },
+}
+
+/// Saving, moving and deleting servers in any layer (SSH-88, TEAM-10). In a team folder, only
+/// one that is open and not read-only, reachable and trusted; and a server there only while it
+/// is as it was trusted. What the app writes there is the person's own: its snapshot is
+/// recorded, so it needs no review (ADR-014), and nothing else's is.
+impl Config {
+    /// `servers/` of a layer.
+    fn servers_dir(&self, folder: Option<&FolderRoot>) -> PathBuf {
+        match folder {
+            None => self.personal.join(SERVERS_DIR),
+            Some(root) => root.as_path().join(TEAM_DIR).join(SERVERS_DIR),
+        }
+    }
+
+    /// The trust file on disk, for a write into the team folder `root`: refused when the
+    /// folder is not open, read-only, out of reach or not trusted.
+    fn writable(&self, root: &FolderRoot) -> Result<TrustFile, LayerError> {
+        if self.is_unreachable(root) {
+            return Err(LayerError::Unreachable(root.clone()));
+        }
+        if !self.team_types.iter().any(|(open, _)| open == root) {
+            return Err(LayerError::NotOpen(root.clone()));
+        }
+        match is_read_only(&self.personal, root) {
+            Some(false) => {}
+            Some(true) => return Err(LayerError::ReadOnly(root.clone())),
+            None => return Err(LayerError::NotOpen(root.clone())),
+        }
+        let trust = self.trust_on_disk()?;
+        if !trust
+            .folders
+            .iter()
+            .any(|folder| folder.root == root.as_path().display().to_string())
+        {
+            return Err(TrustError::NotTrusted(root.clone()).into());
+        }
+        Ok(trust)
+    }
+
+    /// Refuses a team server that is not as it was trusted: one that changed, or is new and
+    /// never reviewed. A server that is not there is free.
+    fn unchanged(&self, trust: &TrustFile, key: &ConnectionKey) -> Result<(), LayerError> {
+        let Some(root) = &key.folder else {
+            return Ok(());
+        };
+        let Some(entry) = self.entry(key) else {
+            return Ok(());
+        };
+        let snapshot = trust
+            .folders
+            .iter()
+            .find(|folder| folder.root == root.as_path().display().to_string())
+            .and_then(|folder| folder.servers.get(key.id.as_str()));
+        let as_trusted = match &entry.state {
+            EntryState::Loaded(server) => snapshot == Some(&snapshot_of_server(server)),
+            // A file that does not load is never written over (`save_server` refuses it); one
+            // can be deleted or moved only if it was not trusted as something else.
+            EntryState::Broken(_) => snapshot.is_none(),
+            EntryState::Unreachable { .. } => return Err(LayerError::Unreachable(root.clone())),
+        };
+        if as_trusted {
+            Ok(())
+        } else {
+            Err(LayerError::NeedsReview {
+                item: ReviewItem::Server(key.id.clone()).label(),
+            })
+        }
+    }
+
+    /// Records (or forgets) one team server's snapshot in `trust`.
+    fn record(trust: &mut TrustFile, key: &ConnectionKey, server: Option<&ServerFile>) {
+        let Some(root) = &key.folder else {
+            return;
+        };
+        if let Some(folder) = trust
+            .folders
+            .iter_mut()
+            .find(|folder| folder.root == root.as_path().display().to_string())
+        {
+            set_snapshot(
+                &mut folder.servers,
+                key.id.to_string(),
+                server.map(snapshot_of_server),
+            );
+        }
+    }
+
+    /// Saves `server` as `key`, in its layer: a new file, or an existing one keeping its
+    /// comments and order. In a team folder, the snapshot of what was written is recorded.
+    pub fn save_server(
+        &self,
+        key: &ConnectionKey,
+        server: &ServerFile,
+    ) -> Result<PathBuf, LayerError> {
+        let Some(root) = &key.folder else {
+            return Ok(save::save_server(&self.servers_dir(None), &key.id, server)?);
+        };
+        let mut trust = self.writable(root)?;
+        self.unchanged(&trust, key)?;
+        let file = save::save_server(&self.servers_dir(Some(root)), &key.id, server)?;
+        Self::record(&mut trust, key, Some(server));
+        save_trust(&self.personal, &trust)?;
+        Ok(file)
+    }
+
+    /// Deletes server `key`'s file, in its layer; in a team folder, its snapshot too.
+    pub fn delete_server(&self, key: &ConnectionKey) -> Result<PathBuf, LayerError> {
+        let Some(root) = &key.folder else {
+            return Ok(save::delete_server(&self.servers_dir(None), &key.id)?);
+        };
+        let mut trust = self.writable(root)?;
+        self.unchanged(&trust, key)?;
+        let file = save::delete_server(&self.servers_dir(Some(root)), &key.id)?;
+        Self::record(&mut trust, key, None);
+        save_trust(&self.personal, &trust)?;
+        Ok(file)
+    }
+
+    /// Moves server `from` to `to`, in the same layer or another: its file as it is, comments
+    /// and all, never over another server. Into a team folder it is one new file there, its
+    /// snapshot recorded; out of one, its file and snapshot are gone.
+    pub fn move_server(
+        &self,
+        from: &ConnectionKey,
+        to: &ConnectionKey,
+    ) -> Result<PathBuf, LayerError> {
+        let Some(first) = from.folder.as_ref().or(to.folder.as_ref()) else {
+            return Ok(move_personal_server(&self.personal, &from.id, &to.id)?);
+        };
+        for id in [&from.id, &to.id] {
+            if let Some(reason) = invalid_id_reason(id.as_str()) {
+                return Err(SaveError::InvalidId {
+                    id: id.as_str().to_owned(),
+                    reason,
+                }
+                .into());
+            }
+        }
+        let mut trust = self.writable(first)?;
+        if let (Some(source), Some(target)) = (&from.folder, &to.folder)
+            && source != target
+        {
+            self.writable(target)?;
+        }
+        self.unchanged(&trust, from)?;
+        let source = crate::folder::server_path(&self.servers_dir(from.folder.as_ref()), &from.id);
+        let target = crate::folder::server_path(&self.servers_dir(to.folder.as_ref()), &to.id);
+        if self.entry(to).is_some() || target.exists() {
+            return Err(LayerError::Taken { file: target });
+        }
+        let io_error = |file: &Path| {
+            let file = file.to_path_buf();
+            move |source| LayerError::Io { file, source }
+        };
+        let text = match std::fs::read_to_string(&source) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(LayerError::NotFound(from.clone()));
+            }
+            Err(error) => return Err(io_error(&source)(error)),
+        };
+        // Into a team folder, only a file that loads: its snapshot is what is recorded.
+        let parsed = parse_server(&target, &text).ok();
+        if to.folder.is_some() && parsed.is_none() {
+            return Err(LayerError::Save(SaveError::Refused(
+                parse_server(&source, &text).err().unwrap_or_else(|| {
+                    FileProblem::new(
+                        &source,
+                        crate::problem::ProblemKind::Invalid,
+                        "it does not load".to_owned(),
+                    )
+                }),
+            )));
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(io_error(&target))?;
+        }
+        atomic::replace(&target, text.as_bytes()).map_err(io_error(&target))?;
+        if let Err(error) = std::fs::remove_file(&source) {
+            // The new file is there: take it back, so the server is in one place only.
+            let _ = std::fs::remove_file(&target);
+            return Err(io_error(&source)(error));
+        }
+        Self::record(&mut trust, from, None);
+        Self::record(&mut trust, to, parsed.as_ref());
+        save_trust(&self.personal, &trust)?;
+        Ok(target)
     }
 }
 

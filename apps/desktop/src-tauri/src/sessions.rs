@@ -489,6 +489,9 @@ pub(crate) fn not_opened(error: ResolveError) -> CommandError {
                 .map(|folder| folder.as_path().to_string_lossy().into_owned())
                 .unwrap_or_default(),
         },
+        ResolveError::Unreachable { folder } => CommandError::TeamFolderUnreachable {
+            folder: folder.as_path().to_string_lossy().into_owned(),
+        },
         ResolveError::NotFound { .. }
         | ResolveError::MissingVariables { .. }
         | ResolveError::Invalid { .. } => CommandError::NotOpened {

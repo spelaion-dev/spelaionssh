@@ -10,11 +10,13 @@ import {
   type FormProblem,
   fieldsOf,
   type KnockRow,
+  SECTIONS,
   type Section,
   type Switch,
   type TunnelChoice,
 } from "../connections";
 import { errorText } from "../errorText";
+import type { Place } from "../teams";
 import { CheckResults, useCheck } from "./CheckResults";
 import { Dialog } from "./Dialog";
 import { EditorSection, MethodList, SelectField, TextField } from "./Fields";
@@ -23,8 +25,10 @@ import { ProfilesDialog } from "./ProfilesDialog";
 
 /** What the editor does: add a connection, or edit one, starting from its own values. */
 export type ConnectionDialogMode =
-  | { readonly kind: "add" }
-  | { readonly kind: "edit"; readonly key: ConnectionKeyItem_Serialize };
+  | { readonly kind: "add"; readonly places: readonly Place[] }
+  | { readonly kind: "edit"; readonly key: ConnectionKeyItem_Serialize }
+  /** A read-only team folder's server: its values shown, nothing to change (SSH-88). */
+  | { readonly kind: "view"; readonly key: ConnectionKeyItem_Serialize };
 
 /** The server editor (SSH-36, CONN-1, ROUTE-5): its fields in sections, as WinSSHTerm's
  *  connection panel has them: General, Authentication, Route, Terminal and Session. A value a
@@ -54,11 +58,16 @@ export function ConnectionDialog({
   const { t } = useTranslation("shell");
   const [form, setForm] = useState<Form>(initial);
   const [saved, setSaved] = useState<Form>(initial);
-  const [key, setKey] = useState<ConnectionKeyItem_Serialize | null>(mode.kind === "edit" ? mode.key : null);
+  const [key, setKey] = useState<ConnectionKeyItem_Serialize | null>(mode.kind === "add" ? null : mode.key);
+  const viewing = mode.kind === "view";
+  const places = mode.kind === "add" ? mode.places : [];
+  // Where a new connection is saved: the first place, the personal folder.
+  const [team, setTeam] = useState<string | null>(places[0]?.team ?? null);
   const [problem, setProblem] = useState<FormProblem | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [open, setOpen] = useState<ReadonlySet<Section>>(said);
+  // Viewing, every section is open: their toggles are disabled with the rest.
+  const [open, setOpen] = useState<ReadonlySet<Section>>(viewing ? new Set(SECTIONS) : said);
   const [inherited, setInherited] = useState<readonly InheritedItem[]>([]);
   const [profiles, setProfiles] = useState<readonly string[]>([]);
   const [editingProfiles, setEditingProfiles] = useState(false);
@@ -118,7 +127,7 @@ export function ConnectionDialog({
     }
     setSaving(true);
     setFailure(null);
-    const result = key === null ? await commands.addConnection(checked.ok) : await commands.editConnection(key, checked.ok);
+    const result = key === null ? await commands.addConnection(checked.ok, team) : await commands.editConnection(key, checked.ok);
     setSaving(false);
     if (result.status === "error") {
       setFailure(errorText(t, "save", result.error));
@@ -233,12 +242,31 @@ export function ConnectionDialog({
 
   return (
     <Dialog
-      title={key === null ? t("connectionDialog.addTitle") : t("connectionDialog.editTitle")}
+      title={viewing ? t("connectionDialog.viewTitle") : key === null ? t("connectionDialog.addTitle") : t("connectionDialog.editTitle")}
       size="lg"
       onCancel={onCancel}
     >
       <form className="form editor" noValidate onSubmit={(event) => void submit(event)}>
+        {viewing && (
+          <p className="dialog-note" role="status">
+            {t("connectionDialog.readOnlyNote")}
+          </p>
+        )}
+        <fieldset className="editor-fieldset" disabled={viewing}>
         <EditorSection title={t("editor.general")} open={open.has("general")} onToggle={() => toggle("general")} closedNote={null}>
+          {places.length > 1 && (
+            <SelectField
+              id={field("place")}
+              label={t("places.saveIn")}
+              value={team ?? ""}
+              options={places.map((place) => ({
+                value: place.team ?? "",
+                label: place.name ?? t("places.personal"),
+              }))}
+              onChange={(value) => setTeam(value === "" ? null : value)}
+              help={t("places.saveInHelp")}
+            />
+          )}
           <TextField
             id={field("name")}
             label={t("connectionDialog.name")}
@@ -625,6 +653,7 @@ export function ConnectionDialog({
           </div>
         </EditorSection>
 
+        </fieldset>
         <CheckResults state={check.state} onCancel={check.cancel} />
         {failure !== null && (
           <p className="dialog-error" role="alert">
@@ -632,23 +661,31 @@ export function ConnectionDialog({
             <span>{failure}</span>
           </p>
         )}
-        <div className="dialog-actions">
-          <button
-            type="button"
-            className="button dialog-actions-start"
-            disabled={saving || check.state.kind === "running"}
-            onClick={() => void test()}
-            title={form !== saved || key === null ? t("check.savesFirst") : undefined}
-          >
-            {t("check.test")}
-          </button>
-          <button type="button" className="button" onClick={onCancel}>
-            {t("dialog.cancel")}
-          </button>
-          <button type="submit" className="button button-primary" disabled={saving}>
-            {key === null ? t("connectionDialog.add") : t("connectionDialog.save")}
-          </button>
-        </div>
+        {viewing ? (
+          <div className="dialog-actions">
+            <button type="button" className="button" onClick={onCancel}>
+              {t("dialog.close")}
+            </button>
+          </div>
+        ) : (
+          <div className="dialog-actions">
+            <button
+              type="button"
+              className="button dialog-actions-start"
+              disabled={saving || check.state.kind === "running"}
+              onClick={() => void test()}
+              title={form !== saved || key === null ? t("check.savesFirst") : undefined}
+            >
+              {t("check.test")}
+            </button>
+            <button type="button" className="button" onClick={onCancel}>
+              {t("dialog.cancel")}
+            </button>
+            <button type="submit" className="button button-primary" disabled={saving}>
+              {key === null ? t("connectionDialog.add") : t("connectionDialog.save")}
+            </button>
+          </div>
+        )}
       </form>
       {editingProfiles && (
         <ProfilesDialog

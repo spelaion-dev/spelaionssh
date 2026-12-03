@@ -79,6 +79,15 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
   (no edit, move, duplicate or delete: `NotPersonal`); `open_session` and
   `reconnect_session` turn the core's `Untrusted` and `NeedsReview` into
   `CommandError::TeamFolderUntrusted` and `TeamFolderChanged`, so the tab says where to act.
+- Saving where the person chooses (SSH-88): `add_connection(fields, team)`,
+  `edit_connection`, `duplicate_connection` (same layer), `delete_connection` and
+  `move_connection(key, folder, team)` work in any layer through the configuration's
+  `save_server`, `delete_server` and `move_server`; `layer_error` turns a read-only or
+  unreachable folder into `CommandError::TeamFolderReadOnly` / `TeamFolderUnreachable`.
+  `set_team_folder_read_only` is the group menu's "Open read-only". The editor's "Save in"
+  lists `savePlaces` (personal, then team folders `canWrite` allows); "Move to…" lists
+  `moveTargetsAcross`; a read-only folder's server opens in the editor as `view`, every field
+  in a disabled `fieldset`. Dragging moves only within the personal folder.
 - `src/teams.ts`, `components/OpenTeamFolder.tsx`, `components/ReviewChanges.tsx`
   (`scripts/teams.test.mjs`): a group's need (trust, review or nothing), the folder typed by
   its path (no file dialog yet: SSH-88), and the review, field by field, accepted per item or

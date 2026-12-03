@@ -10,7 +10,8 @@ export type ReviewItem = ReviewItemView_Serialize;
 export type TeamNeed =
   | { readonly kind: "none" }
   | { readonly kind: "trust" }
-  | { readonly kind: "review"; readonly changes: number };
+  | { readonly kind: "review"; readonly changes: number }
+  | { readonly kind: "unreachable" };
 
 export function teamNeed(team: TeamFolderItem): TeamNeed {
   const trust = team.trust;
@@ -19,11 +20,28 @@ export function teamNeed(team: TeamFolderItem): TeamNeed {
       return { kind: "trust" };
     case "trusted":
       return trust.changes === 0 ? { kind: "none" } : { kind: "review", changes: trust.changes };
+    case "unreachable":
+      return { kind: "unreachable" };
     default: {
       const unknown: never = trust;
       return unknown;
     }
   }
+}
+
+/** Whether the app may save in a team folder (SSH-88): trusted, reachable, and not opened
+ *  read-only. The configuration checks it again, and whether the server is as trusted. */
+export function canWrite(team: TeamFolderItem): boolean {
+  return team.trust.kind === "trusted" && !team.readOnly;
+}
+
+/** A place a connection can be saved in: the personal folder (`null`), or a team folder. */
+export type Place = { readonly team: string | null; readonly name: string | null };
+
+/** Where a new connection may go: the personal folder first, then every team folder the app
+ *  may save in, in the order they were opened. A read-only folder is never one. */
+export function savePlaces(teams: readonly TeamFolderItem[]): Place[] {
+  return [{ team: null, name: null }, ...teams.filter(canWrite).map((team) => ({ team: team.root, name: team.name }))];
 }
 
 /** Whether an item is new, gone or changed: new when no field was there before, gone when none

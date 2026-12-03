@@ -115,6 +115,18 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   named by a missing variable is not known yet: its secrets come on the next ask.
   `remove_user_variable` drops one key of `[vars]` with `toml_edit`, keeping the rest of the
   file (SpelaionDB's too) and never rewriting one that does not load.
+- Writing in any layer (SSH-88): `Config::save_server`, `delete_server` and `move_server`
+  take a `ConnectionKey`. In a team folder they need it open, not read-only
+  (`open_folders::is_read_only`, read from disk), reachable and trusted (the trust file on
+  disk), and the server as trusted (`unchanged`: a changed or never-reviewed server is
+  `LayerError::NeedsReview`); then they record that server's snapshot only (or remove it). A
+  move copies the file's bytes and deletes the source, never over another server; into a team
+  folder only a file that loads. `new_id_in` picks a free id per layer.
+- Unreachable team folders (SSH-88): an open folder whose `.spelaion/` is not a directory is
+  `FolderTrust::Unreachable`; its servers are `Listing::Unreachable` from the trust file's
+  snapshots (host as last trusted), and resolving one is `ResolveError::Unreachable`, before
+  the trust gate. `ssh/team-folders.toml` gains `read_only` per folder
+  (`set_team_folder_read_only`), SpelaionSSH's own file.
 - `open_folders.rs` (SSH-84): `ssh/team-folders.toml`, the open team folders by canonical
   root (`team_folder_root`: a directory with a `.spelaion` directory, Windows' `\\?\` drive
   prefix dropped). Opening trusts nothing, closing keeps the trust, a broken file opens none

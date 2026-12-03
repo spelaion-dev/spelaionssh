@@ -3,8 +3,18 @@
 // connections go in the tree.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fieldName, itemState, teamNeed } from "../src/teams.ts";
-import { buildTree, folderKey, isSelected, keysToReveal, moveTargets, parseFilter, selectionOf, visibleRows } from "../src/tree.ts";
+import { canWrite, fieldName, itemState, savePlaces, teamNeed } from "../src/teams.ts";
+import {
+  buildTree,
+  folderKey,
+  isSelected,
+  keysToReveal,
+  moveTargets,
+  moveTargetsAcross,
+  parseFilter,
+  selectionOf,
+  visibleRows,
+} from "../src/tree.ts";
 
 const TEAM = "C:\repos\infra";
 const server = (folder, id, host = "h") => ({
@@ -14,7 +24,7 @@ const server = (folder, id, host = "h") => ({
 const listing = (trust) => ({
   connections: [server(null, "web"), server(null, "prod/db"), server(TEAM, "web"), server(TEAM, "prod/db", "db.team")],
   folders: [{ team: TEAM, path: "prod", name: "Team production", description: null, problem: null }],
-  teams: [{ root: TEAM, name: "infra", trust }],
+  teams: [{ root: TEAM, name: "infra", trust, readOnly: false }],
   teamsProblem: null,
 });
 
@@ -73,4 +83,55 @@ test("revealing a team's server opens its group and folders; the filter searches
   );
   // A group with nothing that matches is not shown.
   assert.deepEqual(visibleRows(tree, new Set(), parseFilter("nothing-matches")), []);
+});
+
+test("a team folder is a place to save only while trusted, reachable and not read-only (SSH-88)", () => {
+  const team = (trust, readOnly = false) => ({ root: TEAM, name: "infra", trust, readOnly });
+  assert.equal(canWrite(team({ kind: "trusted", changes: 0 })), true);
+  // Changes waiting for review do not stop saving elsewhere: the configuration refuses only the
+  // server that changed.
+  assert.equal(canWrite(team({ kind: "trusted", changes: 2 })), true);
+  assert.equal(canWrite(team({ kind: "trusted", changes: 0 }, true)), false);
+  assert.equal(canWrite(team({ kind: "untrusted" })), false);
+  assert.equal(canWrite(team({ kind: "unreachable" })), false);
+  assert.deepEqual(teamNeed(team({ kind: "unreachable" })), { kind: "unreachable" });
+  const other = { root: "D:\share\infra", name: "infra", trust: { kind: "trusted", changes: 0 }, readOnly: true };
+  assert.deepEqual(savePlaces([team({ kind: "trusted", changes: 0 }), other]), [
+    { team: null, name: null },
+    { team: TEAM, name: "infra" },
+  ]);
+});
+
+test("a server can move into the folders of a team folder the app may save in, by root", () => {
+  const tree = buildTree(listing({ kind: "trusted", changes: 0 }), "en");
+  assert.deepEqual(
+    moveTargetsAcross(tree, canWrite).map((target) => [target.team, target.path]),
+    [
+      [null, ""],
+      [null, "prod"],
+      [TEAM, ""],
+      [TEAM, "prod"],
+    ],
+  );
+  const untrusted = buildTree(listing({ kind: "untrusted" }), "en");
+  assert.deepEqual(
+    moveTargetsAcross(untrusted, canWrite).map((target) => target.team),
+    [null, null],
+  );
+});
+
+test("an unreachable folder's servers are listed by id and found by their last host", () => {
+  const tree = buildTree(
+    {
+      connections: [{ key: { folder: TEAM, id: "web" }, listing: { kind: "unreachable", host: "web.internal" } }],
+      folders: [],
+      teams: [{ root: TEAM, name: "infra", trust: { kind: "unreachable" }, readOnly: false }],
+      teamsProblem: null,
+    },
+    "en",
+  );
+  assert.deepEqual(
+    visibleRows(tree, new Set(), parseFilter("host:web.internal")).map((row) => row.kind),
+    ["team", "server"],
+  );
 });

@@ -264,6 +264,8 @@ test("every error's text exists in English and Spanish, with its placeholders", 
     { kind: "folderNotOpened", detail: "d" },
     { kind: "trustNotRecorded", detail: "d" },
     { kind: "changedSinceShown", item: "i" },
+    { kind: "teamFolderReadOnly", folder: "f" },
+    { kind: "teamFolderUnreachable", folder: "f" },
   ];
   for (const locale of LOCALES) {
     const path = resolve(import.meta.dirname, `../src/locales/${locale}/shell.json`);
