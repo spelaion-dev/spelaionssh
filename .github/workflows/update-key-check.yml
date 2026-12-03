@@ -1,0 +1,65 @@
+# Checks that the update key in the repository's secrets is the one the app trusts (SSH-175):
+# it signs a throwaway file with TAURI_SIGNING_PRIVATE_KEY (and its password) and verifies the
+# signature against the public key in apps/desktop/src-tauri/tauri.update.conf.json, as the
+# app's updater would. A release signs with that secret, and installed apps refuse an update
+# signed by any other key: this says so before a tag does.
+#
+# It runs only by hand: Actions → "Update key check" → Run workflow, once this file is on the
+# default branch; until then, by pushing a branch named `update-key-check/<anything>`. It prints
+# nothing secret: the signature, the key ids and the trusted comment are all public. The secret
+# is unset before anything else runs.
+#
+# Versions: actions are pinned to a commit, the same ones as ci.yml: bump them together.
+name: Update key check
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["update-key-check/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: The secret signs for the app's public key
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - working-directory: apps/desktop
+        run: npm ci
+      - name: Sign a throwaway file with the secret, and verify it with the public key
+        working-directory: apps/desktop
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::There is no TAURI_SIGNING_PRIVATE_KEY secret (docs/releasing.md, \"Signing updates\")."
+            exit 1
+          fi
+          probe="$RUNNER_TEMP/update-key-probe.txt"
+          echo "SpelaionSSH update key check, run $GITHUB_RUN_ID" > "$probe"
+          # The CLI reads the key and its password from the environment.
+          if ! npx tauri signer sign --app-version 0.0.0 "$probe" > /dev/null 2> "$RUNNER_TEMP/sign.err"; then
+            echo "::error::The secret did not sign: a wrong password, or not a Tauri update key."
+            grep -v -i -e "key" "$RUNNER_TEMP/sign.err" || true
+            exit 1
+          fi
+          unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+          node scripts/release.mjs verify-signature "$probe" "$probe.sig"
+          {
+            echo "## Update key check"
+            echo
+            echo "The secret TAURI_SIGNING_PRIVATE_KEY signs for the public key in tauri.update.conf.json."
+          } >> "$GITHUB_STEP_SUMMARY"
