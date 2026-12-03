@@ -1067,6 +1067,10 @@ impl Core {
         forward: crate::forwards::Forward,
         interaction: Arc<dyn Interaction>,
     ) -> Result<crate::forwards::ForwardId, String> {
+        if matches!(forward, crate::forwards::Forward::Kubernetes { .. }) {
+            // Before any secret is read or any connection made.
+            return Err("a Kubernetes forward runs kubectl; it is not opened on a server".into());
+        }
         let connection = self
             .shared
             .config
@@ -1096,7 +1100,10 @@ impl Core {
             return Err("a Telnet device has no forwards".into());
         };
         let forwards = self.shared.forwards.clone();
-        let id = forwards.opening(key.clone(), forward.clone());
+        let id = forwards.opening(
+            crate::forwards::ForwardOwner::Connection(key.clone()),
+            forward.clone(),
+        );
         match self
             .shared
             .routes

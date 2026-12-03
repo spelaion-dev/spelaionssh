@@ -211,7 +211,8 @@ services:
           kubectl -n spelaion-apps rollout status deploy/web --timeout=1s >/dev/null 2>&1 &&
           kubectl -n spelaion-apps rollout status sts/db --timeout=1s >/dev/null 2>&1 &&
           kubectl -n spelaion-apps rollout status ds/agent --timeout=1s >/dev/null 2>&1 &&
-          kubectl -n spelaion-apps wait --for=condition=complete job/once --timeout=1s >/dev/null 2>&1
+          kubectl -n spelaion-apps wait --for=condition=complete job/once --timeout=1s >/dev/null 2>&1 &&
+          kubectl -n spelaion-forward rollout status deploy/echo --timeout=1s >/dev/null 2>&1
       interval: 3s
       retries: 100
 
