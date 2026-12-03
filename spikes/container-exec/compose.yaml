@@ -1,0 +1,89 @@
+# SSH-91 (ADR-015's experiment): containers and pods as exec sessions. Throwaway.
+#
+#   host ──42321──► bastion1 ──(mid)──► bastion2 ──(inner)──► dockerhost:22
+#                                                                 │ docker exec
+#                                                                 ▼
+#                                                           spelaionssh-spike-app
+#   host ──127.0.0.1:46443──► k3s (a one-node cluster: the pod `spike-pod`)
+#
+# `dockerhost` runs the host's Docker through its socket (Docker beside Docker), as a server
+# whose account may use `docker` would. The bastions are the SSH-2 spike's.
+#
+#   docker compose up -d --build --wait
+#   docker compose down -v        # when done: the cluster's image and volume are big
+name: spelaionssh-spike-exec
+
+services:
+  keys:
+    build: ../ssh-hops/docker/bastion
+    network_mode: none
+    volumes:
+      - ./keys:/keys
+      - ../ssh-hops/docker/gen-keys.sh:/gen-keys.sh:ro
+    command: ["/bin/sh", "/gen-keys.sh"]
+
+  bastion1:
+    build: ../ssh-hops/docker/bastion
+    depends_on:
+      keys: { condition: service_completed_successfully }
+    ports: ["127.0.0.1:42321:22"]
+    volumes: ["./keys/authorized:/etc/ssh/authorized_keys:ro"]
+    healthcheck: &ssh
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 22"]
+      interval: 1s
+      retries: 60
+    networks: [public, mid]
+
+  bastion2:
+    build: ../ssh-hops/docker/bastion
+    depends_on:
+      keys: { condition: service_completed_successfully }
+    volumes: ["./keys/authorized:/etc/ssh/authorized_keys:ro"]
+    healthcheck: *ssh
+    networks: [mid, inner]
+
+  # An SSH server whose user `spike` may run `docker`: the host of the containers.
+  dockerhost:
+    build: ./docker/dockerhost
+    depends_on:
+      keys: { condition: service_completed_successfully }
+    volumes:
+      - ./keys/authorized:/etc/ssh/authorized_keys:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck: *ssh
+    networks: [inner]
+
+  # The container a shell is opened in. A fixed name, as a person would pick it from a list.
+  app:
+    image: alpine:3.20
+    container_name: spelaionssh-spike-app
+    command: ["sleep", "infinity"]
+    init: true
+    network_mode: none
+
+  # A one-node Kubernetes cluster, reached from this machine only.
+  k3s:
+    image: rancher/k3s:v1.31.4-k3s1
+    privileged: true
+    command: ["server", "--disable=traefik,metrics-server", "--tls-san=127.0.0.1"]
+    environment:
+      K3S_KUBECONFIG_OUTPUT: /output/kubeconfig.yaml
+      K3S_KUBECONFIG_MODE: "644"
+    ports: ["127.0.0.1:46443:6443"]
+    volumes:
+      - ./kube:/output
+      - k3s:/var/lib/rancher/k3s
+    tmpfs: ["/run", "/var/run"]
+    healthcheck:
+      test: ["CMD-SHELL", "kubectl get --raw /readyz >/dev/null 2>&1"]
+      interval: 2s
+      retries: 90
+    networks: [public]
+
+networks:
+  public: {}
+  mid: { internal: true }
+  inner: { internal: true }
+
+volumes:
+  k3s: {}
