@@ -36,6 +36,9 @@ pub const TELNET: &str = "SPELAION_TEST_TELNET";
 /// An SSH server (the target's key) whose port opens only after [`KNOCK_SEQUENCE`] is knocked
 /// at the same host, once per sequence.
 pub const SSH_KNOCK: &str = "SPELAION_TEST_SSH_KNOCK";
+/// A host of containers (SSH-93): its own Docker daemon with the containers `app` (running)
+/// and `idle` (created), and the accounts `testing/docker/dockerhost/Dockerfile` names.
+pub const SSH_DOCKER: &str = "SPELAION_TEST_SSH_DOCKER";
 /// SOCKS5, with [`PROXY_USER`] and [`PROXY_PASSWORD`].
 pub const SOCKS: &str = "SPELAION_TEST_SOCKS";
 /// HTTP `CONNECT`, with [`PROXY_USER`] and [`PROXY_PASSWORD`].

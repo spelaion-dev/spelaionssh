@@ -25,6 +25,7 @@ mod actor;
 pub mod agents;
 mod charset;
 pub mod check;
+pub mod containers;
 mod core;
 pub mod event;
 pub mod files;

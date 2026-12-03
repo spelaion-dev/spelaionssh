@@ -498,6 +498,35 @@ impl Files {
   when the files open; a typed character it lacks is `FilesError::NotInNameEncoding`.
 - What follows is not here yet: editing a remote file, and the panels.
 
+## Containers
+
+In code: `spelaionssh_core::containers::{HostContainers, Container, ContainerState,
+ContainerEngine, ContainerAction, ContainerError, container_name}` (SSH-93, ADR-015).
+
+```rust
+impl Core {
+    /// The host's `docker`, else its `podman`, asked on channels of its connection.
+    pub async fn host_containers(&self, key: &ConnectionKey, interaction: Arc<dyn Interaction>)
+        -> Result<HostContainers, ContainerError>;
+    /// Start, stop or restart a container; the window has asked the person first.
+    pub async fn container_action(&self, key: &ConnectionKey, engine: ContainerEngine,
+        name: &str, action: ContainerAction, interaction: Arc<dyn Interaction>)
+        -> Result<(), ContainerError>;
+}
+```
+
+- `HostContainers` is an answer in every case: `Listed { engine, containers }`, `NoEngine`
+  (neither is on the account's `PATH`), or `NotAllowed { engine, message }` (the engine refused
+  this account, in its own words). `ContainerError` is for a host not reached, a server that
+  takes no more sessions, an engine that failed, and a name refused.
+- Every command is ADR-022's parts 1 to 3: a fixed program and verb, fixed options, and a name
+  that `container_name` accepted (`[a-zA-Z0-9][a-zA-Z0-9_.-]*`, at most 128), written bare. A
+  name it refuses is `InvalidName`, and nothing is sent. No probe of the shell is needed.
+- What the engine says is read from its JSON: Docker's `--format '{{json .}}'`, one value per
+  line; Podman's `--format json`, one array. Never its table.
+- The channels are on the host's shared connection (ADR-021), its shell's port, asking as a
+  session would in the window that called.
+
 ## Forwards
 
 In code: `spelaionssh_core::forwards::{Forwards, Forward, ForwardState, ForwardId, ForwardEvent,

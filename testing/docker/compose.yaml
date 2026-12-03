@@ -13,6 +13,7 @@
 #   host ──24281──► proxy (HTTP CONNECT) ──► the same
 #   host ──24282, 24283──► the same two proxies without authentication
 #   host ──24284──► SOCKS4/SOCKS4a (OpenSSH's dynamic forward, through target)
+#   host ──24250──► dockerhost       (a host of containers: Docker in Docker, a stand-in Podman)
 #
 # Each hop only sees the next one: "bastion2" does not resolve from the host, and "target"
 # does not resolve from bastion1. The bastions give no shell, only `direct-tcpip`.
@@ -128,6 +129,26 @@ services:
       # No connection at all: one to port 22 or a knock port would knock or use up a sequence,
       # and one to sshd would come from 127.0.0.1, where the gate's connections come from too.
       test: ["CMD-SHELL", "pgrep -f 'sshd -D' >/dev/null && pgrep -f gate.sh >/dev/null"]
+
+  # A host of containers (SSH-93, ADR-015): its own Docker daemon (privileged: Docker in
+  # Docker, so the machine's Docker is never reached) with the containers "app" (running) and
+  # "idle" (created), and accounts for the real engine, its "permission denied", no engine and
+  # a stand-in Podman (dockerhost/Dockerfile). Also behind bastion2 as "dockerhost".
+  dockerhost:
+    build: ./dockerhost
+    privileged: true
+    depends_on:
+      keys:
+        condition: service_completed_successfully
+    volumes:
+      - ./keys:/keys:ro
+    ports:
+      - "127.0.0.1:24250:22"
+    networks: [inner, direct]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 22 && test -f /run/containers-ready"]
+      interval: 1s
+      retries: 120
 
   # SOCKS5 (Dante) and HTTP CONNECT (tinyproxy), both with a username and a password. They
   # resolve names on their side and reach bastion2 and everything behind it.
