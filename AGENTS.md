@@ -91,7 +91,8 @@ outside the team.
   returned, and an agent's input is never repeated to an input group.
 - **No external SSH or file-transfer program.** `docker`, `podman` and `kubectl` are the
   exceptions of ADR-015, run from a list of arguments, never a shell line. A name (a
-  container, a pod, a host) never becomes part of a command line.
+  container, a pod, a host) never becomes part of a command line. A command sent to a server
+  over SSH has no list of arguments: it is built only as ADR-022 says.
 
 ## Rust style
 - Concurrency with actors: tokio tasks that communicate through channels with owned data.

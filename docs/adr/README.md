@@ -12,8 +12,8 @@ To change a decision the old ADR is not edited: a new one is written that supers
 the old one is marked **Superseded by ADR-XXX**. An agent may write an ADR; the owner accepts
 it by approving its pull request (ADR-016).
 
-ADR-001 to ADR-016 were accepted by the owner on 2026-12-01, and ADR-017 to ADR-021 on
-2026-12-02.
+ADR-001 to ADR-016 were accepted by the owner on 2026-12-01, ADR-017 to ADR-021 on
+2026-12-02, and ADR-022 and ADR-023 on 2026-12-03.
 
 | ADR | Decision | Status |
 |---|---|---|
@@ -38,3 +38,5 @@ ADR-001 to ADR-016 were accepted by the owner on 2026-12-01, and ADR-017 to ADR-
 | [019](0019-legacy-algorithms.md) | Legacy algorithms: off by default, turned on per server, never used silently | Accepted, conditional (SSH-130) |
 | [020](0020-screen-copy-and-view-input.md) | The core keeps each session's screen and rebuilds a view from it; one view at a time speaks to the program (supersedes parts of ADR-004 and ADR-005) | Accepted |
 | [021](0021-session-limit.md) | When a server refuses one more session: ask the person before a second connection of the same route; two transfers at once per connection; agents are refused (amends ADR-003 and ADR-010) | Accepted |
+| [022](0022-commands-on-an-ssh-exec-channel.md) | A command for an SSH exec channel: a fixed program, names checked against an allowlist (no leading `-`), paths as single-quoted words after `--` once a fixed probe showed the server's shell reads them as POSIX, nothing else of the person's input, secrets on standard input; hostile-name tests for every item (clarifies AGENTS.md's "never part of a command line" over SSH) | Accepted |
+| [023](0023-encrypted-export.md) | Personal servers, their folders, profiles and passwords move between machines in a passphrase-encrypted file (Argon2id, AES-256-GCM), secrets back to the keychain | Accepted |
