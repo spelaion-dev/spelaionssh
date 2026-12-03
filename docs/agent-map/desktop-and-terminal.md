@@ -111,6 +111,11 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
   lists `savePlaces` (personal, then team folders `canWrite` allows); "Move to…" lists
   `moveTargetsAcross`; a read-only folder's server opens in the editor as `view`, every field
   in a disabled `fieldset`. Dragging moves only within the personal folder.
+- `src-tauri/src/transfer.rs` and `components/MoveConnections.tsx` (SSH-74): export and import
+  of personal servers, in Settings → Connections; the file by its path (no file dialog yet),
+  the passphrase as `SecretText`, read from its field when sent and the field emptied after.
+  `src/transfer.ts` (`scripts/transfer.test.mjs`) gives each item's and outcome's text. The
+  preview lists each server's host and warns when it forwards the agent (both from the core).
 - `src/teams.ts`, `components/OpenTeamFolder.tsx`, `components/ReviewChanges.tsx`
   (`scripts/teams.test.mjs`): a group's need (trust, review or nothing), the folder typed by
   its path (no file dialog yet: SSH-88), and the review, field by field, accepted per item or

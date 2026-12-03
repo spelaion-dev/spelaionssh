@@ -127,6 +127,16 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   every server and is a problem. `Config::agent_access` (off for a server that is not
   there), `Config::agent_connections`, and `resolve_with` sets `ResolvedConnection::
   agent_access`. Nothing in a team folder is read for it.
+- `transfer.rs` (SSH-74): `Config::personal_items` (the chosen personal servers' texts, the
+  personal folder files above them, the personal profiles they name), `check_item` (a text
+  checked as its file would load, at its place) and `write_item` (atomic). Paths go through
+  the id rules, so a name in a file cannot climb out of `servers/` or `tunnels/`.
+  `used_item` gives an imported server with the folder files above it applied by the same
+  `inherit` a file on disk gets: the texts the import writes, and for every other directory
+  the file on disk. It says whether a value names `${env:…}` and whether the password
+  reference comes from a folder file kept here. Any new inherited field that can carry a
+  secret, a program or the machine's environment must be looked at there and in the core's
+  `plan`.
 - Writing in any layer (SSH-88): `Config::save_server`, `delete_server` and `move_server`
   take a `ConnectionKey`. In a team folder they need it open, not read-only
   (`open_folders::is_read_only`, read from disk), reachable and trusted (the trust file on

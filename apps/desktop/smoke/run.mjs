@@ -445,6 +445,42 @@ async function scenario(page) {
   await page.shot("15-read-only");
   await page.clickButton("Cancel");
 
+  step = "the personal connections are exported, and the file read back";
+  // SSH-74: the file is sealed with a passphrase; reading it back finds every item already here.
+  const exportFile = join(dirs.top, "moved.spelaion-ssh");
+  const PASSPHRASE = "smoke passphrase, long enough";
+  await page.clickButton("Settings", { label: true });
+  await page.clickButton("Connections");
+  await page.clickButton("Export connections…");
+  await page.waitForDialog("Export connections");
+  await page.fill("File", exportFile);
+  for (const label of ["Passphrase", "Passphrase again"]) {
+    const field = await page.field(label);
+    await driver.typeInto(field, PASSPHRASE);
+  }
+  await page.clickButton("Export");
+  const exported = await page.waitForDialog("Exported:");
+  log(`export: ${exported.replace(/\s+/g, " ")}`);
+  await page.noSecretInPage(PASSPHRASE);
+  if (!existsSync(exportFile)) throw new Error("the export wrote no file");
+  const sealedText = readFileSync(exportFile).toString("latin1");
+  if (sealedText.includes(config.host) || sealedText.includes("Smoke")) throw new Error("the file holds a server's text in clear");
+  await page.clickButton("Close");
+  await page.clickButton("Import connections…");
+  await page.waitForDialog("Import connections");
+  await page.fill("File", exportFile);
+  await driver.typeInto(await page.field("Passphrase"), PASSPHRASE);
+  await page.clickButton("Read file");
+  await page.waitForDialog("One of that name is here");
+  // Each server says where it would connect, before anything is imported.
+  await page.waitForDialog(`Connects to ${config.host}`);
+  await page.shot("16-import-preview");
+  await page.clickButton("Import");
+  await page.waitForDialog("Kept as it was");
+  await page.noSecretInPage(PASSPHRASE);
+  await page.clickButton("Close");
+  await page.clickButton("Close settings", { label: true });
+
   step = "the app is still running";
   if (!driver.alive()) throw new Error("the app ended on its own");
 }

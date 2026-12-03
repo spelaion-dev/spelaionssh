@@ -398,6 +398,30 @@ it, nothing is accepted and you read it again. A file that does not load is not 
 is shown with its problem, and reviewed once it loads. The app notices a change on disk
 while it is open (a pull, a shared folder), within a few seconds, without a restart.
 
+## Moving to another machine
+
+Settings → Connections → "Move to another machine" (SSH-74, ADR-023) exports your personal
+servers, the personal `_folder.toml` above them, the personal network profiles they name and
+the keychain values they name, into one file encrypted with a passphrase of at least 12
+characters (Argon2id and AES-256-GCM, the same choices as SpelaionDB's). Team folders are
+never in it: they move with their repository. Nor are `known_hosts`, the trust file,
+`user.toml` or your settings: the new machine asks each server's key again.
+
+Importing it on the new machine reads the file only with its passphrase; a changed byte is
+refused as a wrong passphrase is, and nothing is written. Every item is checked first and
+listed: new, already here (kept unless you choose to replace it), or not imported and why. An
+import never brings a server or profile whose password runs a program or is read from the
+environment (`cmd:`, `op://`, `env:`), a hop reached by a command, or a `${env:…}` variable;
+add those again by hand. A named secret is imported only when the file carries it and this
+machine keeps no other under that name. A server is checked with the `_folder.toml` files
+that will be above it afterwards, the file's or the ones this machine keeps: one that would
+take a named secret, a program or an environment variable from a folder file of this machine
+is not imported. The list shows each server's host, and says when a server forwards your SSH
+agent to it. Each item's passwords go to the keychain first, read
+back, then its file; if a step fails, what it changed is put back.
+
+The file is for moving passwords, not for keeping them: delete it once imported.
+
 ## Port knocking
 
 For a host whose firewall opens the SSH port only after a sequence of knocks on other ports,

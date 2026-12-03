@@ -147,6 +147,20 @@ the resolved `agent_access` checked again. `agent_call` appends the entry to the
 after the call and before returning it, refusals included; a log that fails drops the result.
 The config lock is held only inside `agent_check`, never across the call.
 
+`src/transfer/` (SSH-74, ADR-023): `sealed.rs` seals and opens the file (bytes only: Argon2id
+with the cost in the header, bounded on open before any work; AES-256-GCM with the header as
+associated data). `mod.rs` builds the JSON document from `Config::personal_items` and the
+keychain on export, and on import plans every item first (`plan`: the file checked as on
+disk, refused when it runs a program, reads `env:`/`op://`, names `${env:…}` or a named
+secret this machine keeps otherwise), then writes each whole (`write_whole`: secrets read
+back, then the file; undone on any failure). Entries are computed from the files, never taken
+from the document. A server is planned as it will be used (`spelaionssh_config::used_item`):
+with the folder files above it after the import, the document's where they are written
+(new, or named in `replace`) and this machine's elsewhere, so a folder file here never gives
+a server of the file a named secret, a program or `${env:…}`; a server below a refused or
+unwritten folder file is not imported. `PreviewItem` carries the server's host and whether
+it forwards the agent. `Core::export_personal`, `preview_import`, `import_personal`.
+
 `src/onboarding.rs` (SSH-85, TEAM-8): `Core::missing_values` is `Config::needs` (the
 `${user.*}` variables with no value and every `keychain:<name>` the server and its route name,
 behind the same trust gate as `resolve`) less the named secrets the keychain holds; none with

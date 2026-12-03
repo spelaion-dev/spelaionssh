@@ -57,6 +57,7 @@ mod references;
 mod save;
 mod schema;
 mod settings;
+mod transfer;
 mod tree;
 mod trust;
 mod types;
@@ -105,6 +106,10 @@ pub use settings::{
     Settings, SettingsError, SidebarSide, TabSettings, TerminalSettings, Theme, TreeSettings,
     WINDOW_TITLE_PLACEHOLDERS, load_settings, parse_settings, save_settings, settings_path,
     settings_schema,
+};
+pub use transfer::{
+    CheckedItem, ItemKind, ItemText, PersonalItems, TransferFileError, UsedItem, check_item,
+    personal_item_exists, personal_item_path, used_item, write_item,
 };
 pub use tree::{EnvironmentBadge, MoveError, move_personal_server};
 pub use trust::{TRUST_FILE, TrustError};

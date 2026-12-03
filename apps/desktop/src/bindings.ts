@@ -184,6 +184,15 @@ export const commands = {
 	setNamedSecret: (entry: string, secret: SecretText) => typedError<null, CommandError>(__TAURI_INVOKE("set_named_secret", { entry, secret })),
 	/**  Removes a named secret from the keychain: it is asked again when a connection needs it. */
 	forgetNamedSecret: (entry: string) => typedError<null, CommandError>(__TAURI_INVOKE("forget_named_secret", { entry })),
+	/**
+	 *  Exports every personal server, with its folder files, profiles and keychain values, to the
+	 *  file at `path`, sealed with `passphrase` (asked twice).
+	 */
+	exportConnections: (path: string, passphrase: SecretText, confirm: SecretText) => typedError<ExportSummaryItem, CommandError>(__TAURI_INVOKE("export_connections", { path, passphrase, confirm })),
+	/**  What importing the file at `path` would do, item by item. Nothing is written. */
+	previewImport: (path: string, passphrase: SecretText) => typedError<PreviewItemView_Serialize[], CommandError>(__TAURI_INVOKE("preview_import", { path, passphrase })),
+	/**  Imports the file at `path`; the items in `replace` replace the ones of the same name here. */
+	importConnections: (path: string, passphrase: SecretText, replace: ItemRef[]) => typedError<ImportedItemView[], CommandError>(__TAURI_INVOKE("import_connections", { path, passphrase, replace })),
 	getSettings: () => typedError<SettingsState_Serialize, CommandError>(__TAURI_INVOKE("get_settings")),
 	settingsLimits: () => typedError<SettingsLimits, CommandError>(__TAURI_INVOKE("settings_limits")),
 	/**
@@ -335,6 +344,11 @@ command: string } |
  *  review is to be read again. Its file under `.spelaion/`.
  */
 { kind: "changedSinceShown"; item: string } | 
+/**
+ *  An export or an import did not happen: why (a wrong passphrase or a changed file, a
+ *  file that is not ours, a passphrase too short). Nothing was written.
+ */
+{ kind: "transferNotDone"; detail: string } | 
 /**  The question is no longer waiting: answered already, or its session was closed. */
 { kind: "promptGone" } | 
 /**  The key was not loaded into the agent: why, in the person's terms (never a passphrase). */
@@ -563,6 +577,15 @@ guarded: boolean } |
 /**  A file of types does not load. */
 { kind: "broken"; label: string; problem: string };
 
+/**  What an export carried. */
+export type ExportSummaryItem = {
+	servers: number,
+	folders: number,
+	profiles: number,
+	secrets: number,
+	withoutKeychain: boolean,
+};
+
 /**  Why a session never connected; `message` names the hop and holds no secret. */
 export type FailureItem = {
 	stage: ConnectStageItem,
@@ -710,6 +733,13 @@ export type HostsFileItem_Serialize = {
 	problem: string | null,
 };
 
+export type ImportOutcomeItem = { kind: "imported" } | { kind: "replaced" } | { kind: "skipped" } | { kind: "refused"; reason: string } | { kind: "failed"; reason: string };
+
+export type ImportedItemView = {
+	item: ItemRef,
+	outcome: ImportOutcomeItem,
+};
+
 /**  A value a server takes from a folder above it, for the editor to show as inherited. */
 export type InheritedItem = {
 	/**  The field as the files write it: `user`, `terminal.type`, `session.env.LANG`. */
@@ -718,6 +748,15 @@ export type InheritedItem = {
 	value: string,
 	/**  The folder file it comes from, under the personal folder, with `/`. */
 	from: string,
+};
+
+/**  Which kind of personal file an item is. */
+export type ItemKindItem = "server" | "folder" | "profile";
+
+/**  An item of a connections file, by kind and name. */
+export type ItemRef = {
+	kind: ItemKindItem,
+	name: string,
 };
 
 /**  A key file's public part, or why the page cannot show it. */
@@ -797,6 +836,28 @@ export type NamedSecretItem = {
 export type OffsetItem = number;
 
 export type OnOutputItem = "stay" | "end";
+
+export type PreviewItemView = PreviewItemView_Serialize | PreviewItemView_Deserialize;
+
+export type PreviewItemView_Deserialize = {
+	item: ItemRef,
+	state: PreviewStateItem,
+	/**  A server's host as its file writes it: where it would connect. */
+	host?: string | null,
+	/**  The server forwards the person's SSH agent to that host. */
+	forwardsAgent: boolean,
+};
+
+export type PreviewItemView_Serialize = {
+	item: ItemRef,
+	state: PreviewStateItem,
+	/**  A server's host as its file writes it: where it would connect. */
+	host: string | null,
+	/**  The server forwards the person's SSH agent to that host. */
+	forwardsAgent: boolean,
+};
+
+export type PreviewStateItem = { kind: "new" } | { kind: "exists" } | { kind: "refused"; reason: string };
 
 /**
  *  What the profile editor shows and saves: every field of SpelaionDB's file that a shell's

@@ -1732,7 +1732,7 @@ fn set_snapshot(into: &mut BTreeMap<String, Snapshot>, key: String, now: Option<
 
 /// The directories of `servers/` whose `_folder.toml` applies to server `id`, from `servers/`
 /// itself (`""`) down to its own: `""`, `prod`, `prod/eu` for `prod/eu/web-1`.
-fn folders_above(id: &ConnectionId) -> Vec<String> {
+pub(crate) fn folders_above(id: &ConnectionId) -> Vec<String> {
     let mut paths = vec![String::new()];
     let parts: Vec<&str> = id.as_str().split('/').collect();
     for depth in 1..parts.len() {
