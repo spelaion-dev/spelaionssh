@@ -2287,6 +2287,37 @@ impl ViewSink for Timed {
     }
 }
 
+/// The batches that arrived while a key had been written less than `window` before, and how
+/// long that was, from `from` on: the time covered by `[key, key + window]` for each key.
+fn paced_while_typing(
+    keys: &[std::time::Instant],
+    batches: &[(std::time::Instant, usize)],
+    from: std::time::Instant,
+    window: Duration,
+) -> (usize, Duration) {
+    let counted = batches
+        .iter()
+        .filter(|(at, _)| {
+            *at >= from
+                && keys
+                    .iter()
+                    .any(|key| *key <= *at && at.duration_since(*key) < window)
+        })
+        .count();
+    let end = batches.last().map(|(at, _)| *at).unwrap_or(from);
+    let mut covered = Duration::ZERO;
+    let mut reached = from;
+    for key in keys {
+        let start = (*key).max(reached);
+        let stop = (*key + window).min(end);
+        if stop > start {
+            covered += stop - start;
+            reached = stop;
+        }
+    }
+    (counted, covered)
+}
+
 /// SSH-112: while the person types into one session, another that floods sends at most one
 /// batch of 128 KiB per frame, so the key does not wait behind its batches; the session typed
 /// into is not held back; and once typing stops, the flood goes back to full speed.
@@ -2335,9 +2366,11 @@ async fn while_one_session_is_typed_into_another_floods_at_a_gentler_pace() {
 
     // A key every 40 ms into the other session, for two seconds.
     let typing_started = std::time::Instant::now();
+    let mut keys = Vec::new();
     let mut paced = Vec::new();
     while typing_started.elapsed() < Duration::from_secs(2) {
         core.write(typed, b"x".to_vec(), InputOrigin::View(typing.id));
+        keys.push(std::time::Instant::now());
         let next = tokio::time::Instant::now() + Duration::from_millis(40);
         while let Ok(Some(batch)) = tokio::time::timeout_at(next, batches.recv()).await {
             // A batch already on its way when the first key came is not the new pace's.
@@ -2347,30 +2380,34 @@ async fn while_one_session_is_typed_into_another_floods_at_a_gentler_pace() {
         }
         typing.drain();
     }
-    assert!(paced.len() >= 20, "{} batches while typing", paced.len());
     let largest = paced.iter().map(|(_, len)| *len).max().unwrap_or(0);
     assert!(
         largest <= 128 * 1024,
         "a batch of {largest} bytes while another session was typed into"
     );
-    // A frame apart, as the core sends them; where the test sees them arrive, a loaded machine
-    // can deliver one late and the next on time, so the median is held to the frame and the
-    // shortest only to what back-to-back batches (about 1 ms apart without the pace) are not.
-    let mut gaps: Vec<Duration> = paced
-        .windows(2)
-        .map(|pair| pair[1].0.duration_since(pair[0].0))
-        .collect();
-    gaps.sort();
-    let median = gaps[gaps.len() / 2];
-    assert!(
-        median >= Duration::from_millis(14),
-        "batches {median:?} apart in the median while another session was typed into"
+    // At most one batch a frame. Counted, not timed one gap at a time: on a loaded machine
+    // the test's own task can see a batch late and the next on time, which says nothing of
+    // the pace. Only the time a key had been written less than 200 ms before counts (inside
+    // the core's 250 ms window), so a stretch where this task could not type is left out.
+    let (counted, covered) = paced_while_typing(
+        &keys,
+        &paced,
+        typing_started + Duration::from_millis(100),
+        Duration::from_millis(200),
     );
     assert!(
-        gaps[0] >= Duration::from_millis(4),
-        "two batches {:?} apart while another session was typed into",
-        gaps[0]
+        covered >= Duration::from_millis(500),
+        "keys were written for only {covered:?} of the two seconds"
     );
+    let frames = covered.as_secs_f64() / 0.016;
+    // With the pace turned off, 419 batches came in 1.9 s of typing, over twice this bound
+    // (185 there), each also over 128 KiB.
+    let bound = (frames * 1.5).ceil() as usize + 5;
+    assert!(
+        counted <= bound,
+        "{counted} batches in {covered:?} of typing ({frames:.0} frames) while another session was typed into"
+    );
+    assert!(counted >= 10, "{counted} batches in {covered:?} of typing");
     // The session typed into echoed every key meanwhile.
     typing
         .until("the keys' echo", |view| {
