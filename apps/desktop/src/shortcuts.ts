@@ -47,3 +47,58 @@ export function matches(event: KeyboardEvent, shortcut: Shortcut): boolean {
     event.key.toLowerCase() === shortcut.key.toLowerCase()
   );
 }
+
+/** What a pane key does (SSH-40). */
+export type PaneAction =
+  | { readonly kind: "split"; readonly direction: "row" | "column" }
+  | { readonly kind: "close" }
+  | { readonly kind: "zoom" }
+  | { readonly kind: "focus"; readonly side: "left" | "right" | "up" | "down" }
+  | { readonly kind: "resize"; readonly side: "left" | "right" | "up" | "down" }
+  | { readonly kind: "swap"; readonly side: "left" | "right" | "up" | "down" };
+
+/** A pane key: its modifiers (Ctrl stands for Cmd on macOS), and `e.key`. */
+export type PaneKey = {
+  readonly ctrl: boolean;
+  readonly alt: boolean;
+  readonly shift: boolean;
+  readonly key: string;
+  readonly action: PaneAction;
+};
+
+const ARROWS = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" } as const;
+
+/** The split panes' keys, as Windows Terminal has them. They act in a focused terminal too: the
+ *  terminal lets them through instead of sending them. */
+export const PANE_KEYS: readonly PaneKey[] = [
+  { ctrl: false, alt: true, shift: true, key: "+", action: { kind: "split", direction: "row" } },
+  { ctrl: false, alt: true, shift: true, key: "=", action: { kind: "split", direction: "row" } },
+  { ctrl: false, alt: true, shift: true, key: "_", action: { kind: "split", direction: "column" } },
+  { ctrl: false, alt: true, shift: true, key: "-", action: { kind: "split", direction: "column" } },
+  { ctrl: true, alt: false, shift: true, key: "W", action: { kind: "close" } },
+  { ctrl: true, alt: false, shift: true, key: "Enter", action: { kind: "zoom" } },
+  ...Object.entries(ARROWS).flatMap(([key, side]): PaneKey[] => [
+    { ctrl: false, alt: true, shift: false, key, action: { kind: "focus", side } },
+    { ctrl: false, alt: true, shift: true, key, action: { kind: "resize", side } },
+    { ctrl: true, alt: true, shift: false, key, action: { kind: "swap", side } },
+  ]),
+];
+
+/** The pane action of a key press, or `null`. */
+export function paneKey(event: Pick<KeyboardEvent, "ctrlKey" | "metaKey" | "altKey" | "shiftKey" | "key">): PaneAction | null {
+  const ctrl = event.ctrlKey || event.metaKey;
+  const found = PANE_KEYS.find(
+    (candidate) =>
+      candidate.ctrl === ctrl &&
+      candidate.alt === event.altKey &&
+      candidate.shift === event.shiftKey &&
+      candidate.key.toLowerCase() === event.key.toLowerCase(),
+  );
+  return found?.action ?? null;
+}
+
+/** A pane key as the reader's system writes it: `Alt+Shift+-`, `Ctrl+Shift+Enter`. */
+export function paneKeyText(key: PaneKey): string {
+  const parts = [key.ctrl ? (isMac ? "⌘" : "Ctrl") : null, key.shift ? "Shift" : null, key.alt ? (isMac ? "⌥" : "Alt") : null];
+  return [...parts.filter((part) => part !== null), key.key.replace("Arrow", "")].join("+");
+}

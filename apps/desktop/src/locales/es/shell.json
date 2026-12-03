@@ -611,5 +611,11 @@
     "removeKey": "Quitar la clave",
     "removeAuthority": "Quitar la autoridad",
     "line": "Línea {{line}}"
+  },
+  "panes": {
+    "splitRight": "Dividir a la derecha",
+    "splitDown": "Dividir hacia abajo",
+    "tile": "Ordenar los paneles en cuadrícula",
+    "divider": "Cambiar el tamaño de los paneles"
   }
 }

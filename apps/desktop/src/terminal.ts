@@ -8,6 +8,7 @@
 // - It fits its pane, and tells the core its size in cells.
 // - Every byte it sends (typed, pasted, or its answers to the program) goes to the core marked
 //   with its view, and so does the focus: the core decides what reaches the program.
+import { paneKey } from "./shortcuts";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { type ITheme, Terminal } from "@xterm/xterm";
@@ -152,12 +153,13 @@ export class TerminalController {
   }
 
   /** On screen or not. On screen it holds WebGL (when allowed), fits and takes the focus. */
-  setVisible(visible: boolean): void {
+  setVisible(visible: boolean, focus = true): void {
     this.visible = visible;
     if (visible) {
       this.useWebgl(this.renderer === "webgl");
       this.refit();
-      this.term.focus();
+      // Of a split tab's panes, only the focused one takes the keys (SSH-40).
+      if (focus) this.term.focus();
     } else {
       this.useWebgl(false);
     }
@@ -200,6 +202,8 @@ export class TerminalController {
         void this.copy();
         return false;
       }
+      // The split panes' keys are the window's, not the program's (SSH-40): not sent.
+      if (paneKey(event) !== null) return false;
       return true;
     });
     // The system's paste (Ctrl+V, Ctrl+Shift+V, ⌘V, the middle button on Linux) arrives as a

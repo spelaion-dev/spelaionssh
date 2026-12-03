@@ -14,6 +14,7 @@ import { Menu } from "./Menu";
 export function TerminalView({
   session,
   visible,
+  focused,
   settings,
   label,
   guardedType,
@@ -21,6 +22,8 @@ export function TerminalView({
 }: {
   session: number;
   visible: boolean;
+  /** Its tab's focused pane (SSH-40): it takes the keys when it is shown. */
+  focused: boolean;
   settings: Settings;
   /** What assistive technology calls it, and the paste question: the session's name. */
   label: string;
@@ -57,8 +60,8 @@ export function TerminalView({
   }, [session]);
 
   useEffect(() => {
-    controller.current?.setVisible(visible);
-  }, [visible]);
+    controller.current?.setVisible(visible, focused);
+  }, [visible, focused]);
 
   useEffect(() => {
     controller.current?.applySettings(settings);

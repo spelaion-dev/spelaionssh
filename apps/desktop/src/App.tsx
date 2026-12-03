@@ -7,6 +7,7 @@ import { Dialog } from "./components/Dialog";
 import { EmptyState } from "./components/EmptyState";
 import { Icon } from "./components/Icons";
 import { MissingValues } from "./components/MissingValues";
+import { Panes } from "./components/Panes";
 import { Prompts } from "./components/PromptDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
@@ -27,6 +28,10 @@ import {
   quickForm,
   savedQuick,
   type Section,
+  focusedPane,
+  splitTab,
+  stripTabs,
+  withGroup,
 } from "./connections";
 import { errorText } from "./errorText";
 import { savePlaces } from "./teams";
@@ -45,7 +50,8 @@ import {
   withRemoteTitle,
 } from "./tabs";
 import type { Settings, SettingsCategory } from "./settings";
-import { matches, SHORTCUTS } from "./shortcuts";
+import { matches, PANE_KEYS, paneKey, SHORTCUTS } from "./shortcuts";
+import { type Direction, focusedOf, neighbour, panesOf, resized, swapped, tiled, withSizes } from "./panes";
 import { CONNECTIONS, HIDDEN, type SidePanel, toggled } from "./sidePanel";
 import { chooseTheme } from "./theme";
 import { asksValues } from "./values";
@@ -130,6 +136,13 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       } else if ((matches(event, SHORTCUTS.nextTab) || matches(event, SHORTCUTS.previousTab)) && !inTerminal) {
         event.preventDefault();
         setTabs((current) => cycled(current, matches(event, SHORTCUTS.nextTab) ? 1 : -1));
+      } else {
+        // The panes' keys act in a focused terminal too: it lets them through (SSH-40).
+        const action = paneKey(event);
+        if (action !== null && tabsRef.current.active !== null) {
+          event.preventDefault();
+          paneAction(action);
+        }
       }
     };
     window.addEventListener("keydown", onKey);
@@ -273,7 +286,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   };
 
   const duplicateTab = (id: number) => {
-    const tab = tabsRef.current.tabs.find((candidate) => candidate.id === id);
+    const focused = focusedOf(tabsRef.current.groups, id);
+    const tab = tabsRef.current.tabs.find((candidate) => candidate.id === focused);
     if (!tab) return;
     if (tab.quick) {
       // A quick connection is opened again from what was typed.
@@ -285,17 +299,91 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     startSession(copy, tab.key);
   };
 
+  /** Splits the focused pane of the tab in front: a new session of the same connection beside
+   *  it (`row`) or below it (`column`), which takes the focus (SSH-40). */
+  const splitPane = (leader: number, direction: Direction) => {
+    const current = tabsRef.current;
+    const focused = focusedOf(current.groups, leader);
+    const of = current.tabs.find((candidate) => candidate.id === focused);
+    if (!of) return;
+    const id = newTabId();
+    const pane: Tab = { ...of, id, session: { kind: "opening" }, customName: null, remoteTitle: null };
+    setTabs((now) => splitTab(now, focused, direction, pane));
+    if (of.quick) {
+      // A quick connection's pane is opened again from what was typed: no file holds it.
+      void commands.openQuickSession(of.quick.text, OPENING_SIZE).then((result) => {
+        setTabs((now) =>
+          withSession(
+            now,
+            id,
+            result.status === "ok"
+              ? { kind: "open", session: result.data.session }
+              : { kind: "refused", message: errorText(t, "open", result.error) },
+          ),
+        );
+      });
+    } else {
+      startSession(id, of.key);
+    }
+  };
+
+  /** What a pane key does to the tab in front. */
+  const paneAction = (action: (typeof PANE_KEYS)[number]["action"]) => {
+    const current = tabsRef.current;
+    const leader = current.active;
+    if (leader === null) return;
+    const focused = focusedOf(current.groups, leader);
+    const layout = current.groups.get(leader)?.layout;
+    switch (action.kind) {
+      case "split":
+        splitPane(leader, action.direction);
+        return;
+      case "close":
+        requestClose([focused], false);
+        return;
+      case "zoom":
+        setTabs((now) => withGroup(now, leader, (group) => ({ ...group, zoomed: !group.zoomed })));
+        return;
+      case "focus": {
+        const next = layout ? neighbour(layout, focused, action.side) : null;
+        if (next !== null) setTabs((now) => focusedPane(now, next));
+        return;
+      }
+      case "resize":
+        setTabs((now) => withGroup(now, leader, (group) => ({ ...group, layout: resized(group.layout, focused, action.side) })));
+        return;
+      case "swap": {
+        const other = layout ? neighbour(layout, focused, action.side) : null;
+        if (other !== null) {
+          setTabs((now) => withGroup(now, leader, (group) => ({ ...group, layout: swapped(group.layout, focused, other) })));
+        }
+        return;
+      }
+      default: {
+        const unknown: never = action;
+        return unknown;
+      }
+    }
+  };
+
+  /** Lays the tab's panes out as an even grid, as WinSSHTerm's tiling does. */
+  const tilePanes = (leader: number) =>
+    setTabs((now) => withGroup(now, leader, (group) => ({ ...group, layout: tiled(panesOf(now.groups, leader)), zoomed: false })));
+
   /** Connects a tab's disconnected or failed session again, in the same tab (TERM-6): its
    *  questions are asked in this window, and nothing typed before is sent again. */
   const reconnectTab = (id: number) => {
-    const tab = tabsRef.current.tabs.find((candidate) => candidate.id === id);
+    const focused = focusedOf(tabsRef.current.groups, id);
+    const tab = tabsRef.current.tabs.find((candidate) => candidate.id === focused);
     const session = tab ? sessionOf(tab) : null;
     if (session !== null) void commands.reconnectSession(session);
   };
 
   /** Closing tabs ends their sessions, asking first as the settings say (WORK-1). */
-  const requestClose = (ids: readonly number[]) => {
-    const closing = tabsRef.current.tabs.filter((tab) => ids.includes(tab.id));
+  const requestClose = (ids: readonly number[], whole = true) => {
+    // A strip's tab is every pane of it; a pane alone when `whole` is false (SSH-40).
+    const panes = whole ? ids.flatMap((id) => panesOf(tabsRef.current.groups, id)) : ids;
+    const closing = tabsRef.current.tabs.filter((tab) => panes.includes(tab.id));
     if (closing.length === 0) return;
     const question = settingsRef.current?.closeQuestion ?? "liveSession";
     const { ask, live } = asksBeforeClosing(question, closing, statesRef.current);
@@ -315,7 +403,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     setTabs((current) => ids.reduce((acc, id) => closed(acc, id), current));
   };
 
-  const active = tabs.tabs.find((tab) => tab.id === tabs.active);
+  const strip = stripTabs(tabs);
+  const active = strip.find((tab) => tab.id === tabs.active);
   const remoteTitles = settings?.remoteTitle ?? false;
 
   // The window's title follows the tab in front, by the settings' pattern (SSH-23).
@@ -343,7 +432,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       )}
       <main className="main" aria-label={t("sessions.label")}>
         <TabStrip
-          tabs={tabs}
+          tabs={{ ...tabs, tabs: strip }}
           states={states}
           remoteTitles={remoteTitles}
           onActivate={(id) => setTabs((current) => ({ ...current, active: id }))}
@@ -352,32 +441,61 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           onRename={setRenaming}
           onDuplicate={duplicateTab}
           onReconnect={reconnectTab}
+          onSplit={splitPane}
+          onTile={tilePanes}
+          splitTabs={new Set(tabs.groups.keys())}
           onMove={(id, to) => setTabs((current) => moved(current, id, to))}
         />
         <div className="workspace">
-          {tabs.tabs.map((tab) => (
-            <div
-              key={tab.id}
-              id={`tab-panel-${tab.id}`}
-              role="tabpanel"
-              aria-labelledby={`tab-${tab.id}`}
-              className="tab-panel"
-              hidden={tab.id !== tabs.active}
-            >
-              <TabContent
-                tab={tab}
-                visible={tab.id === tabs.active}
-                states={states}
-                legacy={legacy}
-                notSaved={notSaved}
-                onDismissNotSaved={dismissNotSaved}
-                settings={settings}
-                onTitle={(session, text) => setTabs((current) => withRemoteTitle(current, session, text))}
-                onSaveQuick={(target) => setSavingQuick({ tab: tab.id, target })}
-                onKnownHosts={openKnownHosts}
-              />
-            </div>
-          ))}
+          {strip.map(({ id }) => {
+            const group = tabs.groups.get(id);
+            const focused = group?.focused ?? id;
+            const content = (paneId: number, shown: boolean) => {
+              const pane = tabs.tabs.find((candidate) => candidate.id === paneId);
+              return pane ? (
+                // The pane the pointer goes down in takes the focus.
+                <div className="pane-body" onPointerDownCapture={() => paneId !== focused && setTabs((now) => focusedPane(now, paneId))}>
+                  <TabContent
+                    tab={pane}
+                    visible={id === tabs.active && shown}
+                    focused={paneId === focused}
+                    states={states}
+                    legacy={legacy}
+                    notSaved={notSaved}
+                    onDismissNotSaved={dismissNotSaved}
+                    settings={settings}
+                    onTitle={(session, text) => setTabs((current) => withRemoteTitle(current, session, text))}
+                    onSaveQuick={(target) => setSavingQuick({ tab: paneId, target })}
+                    onKnownHosts={openKnownHosts}
+                  />
+                </div>
+              ) : null;
+            };
+            return (
+              <div
+                key={id}
+                id={`tab-panel-${id}`}
+                role="tabpanel"
+                aria-labelledby={`tab-${id}`}
+                className="tab-panel"
+                hidden={id !== tabs.active}
+              >
+                {group ? (
+                  <Panes
+                    layout={group.layout}
+                    zoomed={group.zoomed}
+                    focused={focused}
+                    pane={content}
+                    onSizes={(path, sizes) =>
+                      setTabs((now) => withGroup(now, id, (g) => ({ ...g, layout: withSizes(g.layout, path, sizes) })))
+                    }
+                  />
+                ) : (
+                  content(id, true)
+                )}
+              </div>
+            );
+          })}
           {!active && <EmptyState icon="session" title={t("sessions.emptyTitle")} text={t("sessions.emptyText")} />}
         </div>
       </main>
@@ -548,6 +666,7 @@ const SAVE_QUICK_SECTIONS: ReadonlySet<Section> = new Set(["general", "authentic
 function TabContent({
   tab,
   visible,
+  focused,
   states,
   legacy,
   notSaved,
@@ -559,6 +678,8 @@ function TabContent({
 }: {
   tab: Tab;
   visible: boolean;
+  /** It is its tab's focused pane: its terminal takes the keys. */
+  focused: boolean;
   states: ReadonlyMap<number, SessionStateItem>;
   legacy: ReadonlyMap<number, readonly string[]>;
   /** Why the keychain did not keep the password a session's person asked to remember. */
@@ -643,6 +764,7 @@ function TabContent({
             <TerminalView
               session={session.session}
               visible={visible}
+              focused={focused}
               settings={settings}
               label={tab.name}
               guardedType={tab.guardedType}
