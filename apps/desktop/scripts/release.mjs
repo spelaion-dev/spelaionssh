@@ -11,9 +11,13 @@
 //   node scripts/release.mjs manifest vX.Y.Z NOTES DIR
 //                                               DIR/latest.json, the signed update manifest, from
 //                                               the update artifacts in DIR and their `.sig` files
+//   node scripts/release.mjs verify-signature FILE SIG
+//                                               whether SIG, a Tauri update signature, is FILE
+//                                               signed by the key of tauri.update.conf.json
 //
 // Without a tag (a rehearsal) the versions must still agree, and the notes run up to HEAD.
 import { execFileSync } from "node:child_process";
+import { createHash, createPublicKey, verify } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -152,6 +156,42 @@ export function buildManifest({ tag, version, notes, date, files }) {
   return { manifest: { version, notes, pub_date: date, platforms }, skipped };
 }
 
+/** The second line of a minisign text that Tauri wraps in base64: a public key or a signature. */
+function minisignLines(base64Text) {
+  return Buffer.from(base64Text.trim(), "base64").toString("utf8").split(String.fromCharCode(10)).map((line) => line.trimEnd());
+}
+
+/**
+ * Whether `signature` (a Tauri update signature: minisign's, in base64) is `data` signed by
+ * `pubkey` (the updater's public key: minisign's, in base64), as the app's updater checks it:
+ * the same key id, the signature over the data (BLAKE2b-512 of it for minisign's "ED"), and the
+ * global signature over the signature and its trusted comment. Throws saying which part does
+ * not hold; returns the trusted comment.
+ */
+export function verifySignature(data, signature, pubkey) {
+  const key = Buffer.from(minisignLines(pubkey)[1] ?? "", "base64");
+  if (key.length !== 42 || key.subarray(0, 2).toString("latin1") !== "Ed") throw new Error("The public key is not a minisign Ed25519 key");
+  const lines = minisignLines(signature);
+  const sig = Buffer.from(lines[1] ?? "", "base64");
+  const comment = (lines[2] ?? "").replace(/^trusted comment: /, "");
+  const global = Buffer.from(lines[3] ?? "", "base64");
+  if (sig.length !== 74 || global.length !== 64 || !(lines[2] ?? "").startsWith("trusted comment: ")) {
+    throw new Error("The signature is not a minisign signature");
+  }
+  const id = (bytes) => Buffer.from(bytes).reverse().toString("hex").toUpperCase();
+  if (!sig.subarray(2, 10).equals(key.subarray(2, 10))) {
+    throw new Error(`Signed by key ${id(sig.subarray(2, 10))}, not by the app's key ${id(key.subarray(2, 10))}`);
+  }
+  const publicKey = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: key.subarray(10).toString("base64url") }, format: "jwk" });
+  const algorithm = sig.subarray(0, 2).toString("latin1");
+  const message = algorithm === "ED" ? createHash("blake2b512").update(data).digest() : data;
+  if (!verify(null, message, publicKey, sig.subarray(10))) throw new Error("The signature does not match the data");
+  if (!verify(null, Buffer.concat([sig.subarray(10), Buffer.from(comment, "utf8")]), publicKey, global)) {
+    throw new Error("The trusted comment does not match its signature");
+  }
+  return comment;
+}
+
 function git(...args) {
   return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
@@ -230,8 +270,16 @@ function main([command, ...args]) {
       for (const name of skipped) console.log(`::warning::${name} has no update signature: it is not in latest.json`);
       return;
     }
+    case "verify-signature": {
+      const [file, sig] = args;
+      if (!file || !sig) throw new Error("usage: release.mjs verify-signature FILE SIG");
+      const committed = JSON.parse(readFileSync(join(root, "apps", "desktop", "src-tauri", "tauri.update.conf.json"), "utf8"));
+      verifySignature(readFileSync(file), readFileSync(sig, "utf8"), committed.plugins.updater.pubkey);
+      console.log("The signature is the file signed by the key the app trusts (tauri.update.conf.json).");
+      return;
+    }
     default:
-      throw new Error("usage: release.mjs version [tag] | notes [tag] | sizes FILE… | update-config OUT [PUBKEY_FILE] | manifest TAG NOTES DIR");
+      throw new Error("usage: release.mjs version [tag] | notes [tag] | sizes FILE… | update-config OUT [PUBKEY_FILE] | manifest TAG NOTES DIR | verify-signature FILE SIG");
   }
 }
 

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
-import { INSTALLER_BUDGET, buildManifest, checkSizes, checkVersions, cratesVersion, formatNotes, signedVersion, updateConfig } from "./release.mjs";
+import { INSTALLER_BUDGET, buildManifest, checkSizes, checkVersions, cratesVersion, formatNotes, signedVersion, updateConfig, verifySignature } from "./release.mjs";
 
 const root = resolve(import.meta.dirname, "../../..");
 
@@ -147,4 +147,54 @@ test("a manifest with a required artifact unsigned, or signed for another versio
   const missing = artifacts("0.2.0").filter((file) => !file.name.endsWith("-setup.exe"));
   assert.throws(() => buildManifest({ tag: "v0.2.0", version: "0.2.0", notes: "", date: "", files: missing }), /windows-x86_64/);
   assert.throws(() => buildManifest({ tag: "v0.2.0", version: "0.2.0", notes: "", date: "", files: artifacts("0.1.0") }), /signed for version 0\.1\.0/);
+});
+
+// ── The update key (SSH-175) ─────────────────────────────────────────────────────────────────
+// fixtures/update-probe.*: a file signed by the Tauri CLI with a throwaway key (its private half
+// was thrown away; only the public key and the signature are kept), bound to version 0.2.0.
+
+const fixtures = resolve(import.meta.dirname, "fixtures");
+const probe = readFileSync(resolve(fixtures, "update-probe.txt"));
+const probeSignature = readFileSync(resolve(fixtures, "update-probe.txt.sig"), "utf8");
+const probeKey = readFileSync(resolve(fixtures, "update-probe.key.pub"), "utf8");
+const NL = String.fromCharCode(10);
+
+/** `base64Text` (minisign's text in base64) with its line `index` replaced by `line`. */
+function withLine(base64Text, index, line) {
+  const lines = Buffer.from(base64Text.trim(), "base64").toString("utf8").split(NL);
+  lines[index] = line;
+  return Buffer.from(lines.join(NL)).toString("base64");
+}
+
+test("a signature the Tauri CLI made verifies against its key, and gives its trusted comment", () => {
+  assert.match(verifySignature(probe, probeSignature, probeKey), /version:0\.2\.0/);
+});
+
+test("a file changed after signing is refused", () => {
+  const changed = Buffer.from(probe);
+  changed[0] ^= 1;
+  assert.throws(() => verifySignature(changed, probeSignature, probeKey), /does not match the data/);
+});
+
+test("a signature checked against another key is refused, naming both key ids", () => {
+  const keyLine = Buffer.from(Buffer.from(probeKey.trim(), "base64").toString("utf8").split(NL)[1], "base64");
+  const other = Buffer.from(keyLine);
+  other[2] ^= 1;
+  assert.throws(() => verifySignature(probe, probeSignature, withLine(probeKey, 1, other.toString("base64"))), /Signed by key [0-9A-F]{16}, not by the app's key [0-9A-F]{16}/);
+});
+
+test("a trusted comment changed after signing is refused", () => {
+  const forged = withLine(probeSignature, 2, "trusted comment: timestamp:1 file:update-probe.txt version:9.9.9");
+  assert.throws(() => verifySignature(probe, forged, probeKey), /trusted comment does not match/);
+});
+
+test("what is not a minisign key or signature is refused", () => {
+  assert.throws(() => verifySignature(probe, probeSignature, Buffer.from("nothing").toString("base64")), /not a minisign Ed25519 key/);
+  assert.throws(() => verifySignature(probe, Buffer.from("nothing").toString("base64"), probeKey), /not a minisign signature/);
+});
+
+test("the committed public key is a minisign Ed25519 key", () => {
+  const key = Buffer.from(Buffer.from(committed.plugins.updater.pubkey, "base64").toString("utf8").split(NL)[1], "base64");
+  assert.equal(key.length, 42);
+  assert.equal(key.subarray(0, 2).toString("latin1"), "Ed");
 });

@@ -77,7 +77,12 @@ makes it and keeps it; no agent ever sees the private key or its password. Once,
 3. Put the public key, the contents of `spelaionssh-update.key.pub` as one line, in
    `apps/desktop/src-tauri/tauri.update.conf.json`, as `plugins.updater.pubkey`, through a pull
    request (it waits for the owner: `.github/CODEOWNERS`). Or give it to an agent to do so.
-4. Keep a copy of the private key and its password offline. Without them no further update
+4. Check that the secret signs for that public key: Actions → "Update key check" → Run
+   workflow (`.github/workflows/update-key-check.yml`; until it is on the default branch, push
+   a branch named `update-key-check/<anything>`). It signs a throwaway file with the secret and
+   verifies it as the app would, printing nothing secret. Run it again whenever either half
+   changes.
+5. Keep a copy of the private key and its password offline. Without them no further update
    can be signed, and every installed copy has to be reinstalled by hand to take a new key.
 
 The owner made the key on 2026-12-03 (minisign key id `51BCE9748007D511`): both secrets are
