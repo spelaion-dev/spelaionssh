@@ -34,6 +34,9 @@ use crate::routes::{Asker, Lease, Routes, Unavailable};
 
 /// Seconds an SFTP request may wait for its reply before its channel is replaced.
 const REQUEST_TIMEOUT_SECS: u64 = 15;
+/// The most user or group ids asked in one `users-groups-by-id@openssh.com` request: 4 bytes
+/// each, far below OpenSSH's 256 KiB packet limit, whose excess closes the channel.
+pub const OWNER_IDS_PER_REQUEST: usize = 4096;
 
 /// A path on the server, as its bytes: a name need not be UTF-8 (FILE-2).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -1067,7 +1070,9 @@ impl Files {
 
     /// The names of the users and groups `uids` and `gids` are, as the server knows them
     /// (`users-groups-by-id@openssh.com`), asked once each. An id the server does not name is
-    /// left out; a server without the extension names none.
+    /// left out; a server without the extension names none. Ids may repeat (every entry of a
+    /// folder names its owner): each distinct one is asked, at most [`OWNER_IDS_PER_REQUEST`]
+    /// in a request, since a request longer than the server's packet limit closes the channel.
     pub async fn owner_names(
         &self,
         uids: &[u32],
@@ -1075,33 +1080,46 @@ impl Files {
     ) -> (HashMap<u32, String>, HashMap<u32, String>) {
         let (users_missing, groups_missing): (Vec<u32>, Vec<u32>) = {
             let names = self.names.lock().unwrap_or_else(|p| p.into_inner());
-            (
-                uids.iter()
+            let missing = |ids: &[u32], known: &HashMap<u32, String>| -> Vec<u32> {
+                let distinct: std::collections::BTreeSet<u32> = ids
+                    .iter()
                     .copied()
-                    .filter(|id| !names.users.contains_key(id))
-                    .collect(),
-                gids.iter()
-                    .copied()
-                    .filter(|id| !names.groups.contains_key(id))
-                    .collect(),
-            )
+                    .filter(|id| !known.contains_key(id))
+                    .collect();
+                distinct.into_iter().collect()
+            };
+            (missing(uids, &names.users), missing(gids, &names.groups))
         };
-        if self.features.users_groups && (!users_missing.is_empty() || !groups_missing.is_empty()) {
-            let request = users_groups_request(&users_missing, &groups_missing);
-            // Without SFTP there is no way to ask: the numbers stay as they are.
-            if let Ok(raw) = self.raw()
-                && let Ok(Packet::ExtendedReply(reply)) = raw
+        // Without SFTP there is no way to ask: the numbers stay as they are.
+        if self.features.users_groups
+            && let Ok(raw) = self.raw()
+        {
+            let mut users_left = users_missing.as_slice();
+            let mut groups_left = groups_missing.as_slice();
+            while !users_left.is_empty() || !groups_left.is_empty() {
+                let (users_now, users_rest) =
+                    users_left.split_at(users_left.len().min(OWNER_IDS_PER_REQUEST));
+                let (groups_now, groups_rest) =
+                    groups_left.split_at(groups_left.len().min(OWNER_IDS_PER_REQUEST));
+                users_left = users_rest;
+                groups_left = groups_rest;
+                let request = users_groups_request(users_now, groups_now);
+                let Ok(Packet::ExtendedReply(reply)) = raw
                     .extended("users-groups-by-id@openssh.com", request)
                     .await
-                && let Some((users, groups)) = users_groups_reply(&reply.data)
-            {
+                else {
+                    break;
+                };
+                let Some((users, groups)) = users_groups_reply(&reply.data) else {
+                    break;
+                };
                 let mut names = self.names.lock().unwrap_or_else(|p| p.into_inner());
-                for (id, name) in users_missing.iter().zip(users) {
+                for (id, name) in users_now.iter().zip(users) {
                     if !name.is_empty() {
                         names.users.insert(*id, name);
                     }
                 }
-                for (id, name) in groups_missing.iter().zip(groups) {
+                for (id, name) in groups_now.iter().zip(groups) {
                     if !name.is_empty() {
                         names.groups.insert(*id, name);
                     }
