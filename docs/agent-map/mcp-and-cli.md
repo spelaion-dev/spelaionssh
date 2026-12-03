@@ -20,7 +20,9 @@ after its last channel ends (SSH-62: `Asker::Agent { keep }` in the core's route
 minutes by default, `Core::set_agent_idle`), so the next call does not log in again; an idle
 close is void once a channel opened on it since, so a running command is never cut. What needs
 a person (an unknown server's key, a passphrase or password not kept, a changed key) is refused
-with what they do in the app (`agent_says` in `core.rs`). The file tools (SSH-63):
+with what they do in the app (`agent_says` in `core.rs`, from `PersonAction`, matched
+exhaustively over the transport's errors). The file tools say the same (SSH-169): a failed
+connection that needs the person is `FilesError::NeedsPerson`, which `agents::files_say` words. The file tools (SSH-63):
 `list_directory` and `read_file` under reading files, `write_file` under writing files, each
 through `agent_call` with its path in the audit (`agent_list_directory`, `agent_read_file`,
 `agent_write_file` in the core). They use the explorer's `Files`, opened with `NonInteractive`

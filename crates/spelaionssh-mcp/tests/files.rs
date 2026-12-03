@@ -323,3 +323,67 @@ async fn a_file_calls_connection_is_kept_for_the_agents_next_call() {
     );
     client.cancel().await.ok();
 }
+
+/// MCP-4 for the file tools (SSH-169): a file call that needs the person, a server key nobody
+/// accepted or a key whose passphrase is kept nowhere, is refused with what they do in
+/// SpelaionSSH, never asked.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_call_that_needs_the_person_says_what_to_do_in_the_app() {
+    let Some(target) = env::address(env::SSH_TARGET) else {
+        return;
+    };
+    let Some(stranger) = env::address(env::SSH_NOSFTP) else {
+        return;
+    };
+    let Some(keys) = env::keys() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let server = |address: &str, key: &str| {
+        let (host, port) = address.rsplit_once(':').unwrap();
+        format!(
+            "schema_version = 1\nhost = \"{host}\"\nport = {port}\nuser = \"{}\"\nauth = [\"key\"]\nidentity_file = '{}'\n",
+            env::SSH_USER,
+            keys.join(key).display()
+        )
+    };
+    write(
+        dir.path(),
+        "servers/stranger.toml",
+        &server(&stranger, "id_ed25519"),
+    );
+    write(
+        dir.path(),
+        "servers/locked.toml",
+        &server(&target, "id_ed25519_pass"),
+    );
+    write(
+        dir.path(),
+        AGENTS_FILE,
+        "schema_version = 1\n\n[[access]]\nserver = \"stranger\"\nread_files = true\n\n\
+         [[access]]\nserver = \"locked\"\nread_files = true\n",
+    );
+    // The stranger's key is left out: nobody accepted it.
+    let (_, stranger_port) = stranger.rsplit_once(':').unwrap();
+    let known: String = std::fs::read_to_string(keys.join("known_hosts"))
+        .unwrap()
+        .lines()
+        .filter(|line| !line.contains(&format!("]:{stranger_port} ")))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    std::fs::write(dir.path().join("known_hosts"), known).unwrap();
+    let client = connect(dir.path()).await;
+    for (connection, about) in [("stranger", "key"), ("locked", "passphrase")] {
+        let refused = call(
+            &client,
+            "read_file",
+            serde_json::json!({ "connection": connection, "path": "/etc/hostname" }),
+        )
+        .await;
+        let said = text(&refused);
+        assert_eq!(refused.is_error, Some(true), "{connection}: {said}");
+        assert!(said.contains("SpelaionSSH"), "{connection}: {said}");
+        assert!(said.contains(about), "{connection}: {said}");
+    }
+    client.cancel().await.ok();
+}

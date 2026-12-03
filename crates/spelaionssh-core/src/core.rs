@@ -29,30 +29,59 @@ use crate::routes::Routes;
 use crate::session::{SessionId, SessionKind, SessionSummary, TerminalSize, ViewId};
 use crate::view::{InputOrigin, RECENT_OUTPUT_DEFAULT_BYTES, ViewSink};
 
+/// What only the person can do when a connection failed (MCP-4), so an agent is told it
+/// instead of being asked anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PersonAction {
+    /// An unknown server's key: they check it and accept it in SpelaionSSH.
+    AcceptKey,
+    /// A passphrase or a password nobody keeps: they keep it, or load the key into an agent.
+    GiveSecret,
+    /// A changed or revoked key: they check it in SpelaionSSH; nothing accepts it here.
+    CheckKey,
+}
+
+impl PersonAction {
+    /// What `error` needs from the person, if anything.
+    pub(crate) fn of(error: &spelaion_transport::TransportError) -> Option<Self> {
+        use spelaion_transport::TransportError;
+        match error {
+            TransportError::HostKeyRejected { .. } => Some(Self::AcceptKey),
+            TransportError::Auth { .. } | TransportError::Cancelled => Some(Self::GiveSecret),
+            TransportError::HostKeyChanged { .. } | TransportError::HostKeyRevoked { .. } => {
+                Some(Self::CheckKey)
+            }
+            TransportError::Connect { .. }
+            | TransportError::Timeout { .. }
+            | TransportError::Proxy { .. }
+            | TransportError::Target { .. }
+            | TransportError::SessionRefused { .. }
+            | TransportError::Hop { .. }
+            | TransportError::Other(_) => None,
+        }
+    }
+
+    /// What an agent reads about it.
+    pub(crate) fn words(self) -> &'static str {
+        match self {
+            Self::AcceptKey => {
+                "the person opens this connection once in SpelaionSSH, checks the server's key and                  accepts it; then call again"
+            }
+            Self::GiveSecret => {
+                "it needs something only the person can give (a key's passphrase, a password): they                  keep it in SpelaionSSH or load the key into their SSH agent; then call again"
+            }
+            Self::CheckKey => {
+                "the person checks it in SpelaionSSH; nothing accepts a changed or revoked key here"
+            }
+        }
+    }
+}
+
 /// What an agent reads when its connection failed (MCP-4): what failed, and, where a person
 /// must act, what they do in the app. Nothing is ever asked of the agent.
 fn agent_says(error: &spelaion_transport::TransportError) -> String {
-    use spelaion_transport::TransportError;
-    let person = match error {
-        TransportError::HostKeyRejected { .. } => Some(
-            "the person opens this connection once in SpelaionSSH, checks the server's key and              accepts it; then call again",
-        ),
-        TransportError::Auth { .. } | TransportError::Cancelled => Some(
-            "it needs something only the person can give (a key's passphrase, a password): they              keep it in SpelaionSSH or load the key into their SSH agent; then call again",
-        ),
-        TransportError::HostKeyChanged { .. } | TransportError::HostKeyRevoked { .. } => Some(
-            "the person checks it in SpelaionSSH; nothing accepts a changed or revoked key here",
-        ),
-        TransportError::Connect { .. }
-        | TransportError::Timeout { .. }
-        | TransportError::Proxy { .. }
-        | TransportError::Target { .. }
-        | TransportError::SessionRefused { .. }
-        | TransportError::Hop { .. }
-        | TransportError::Other(_) => None,
-    };
-    match person {
-        Some(what) => format!("{error}: {what}"),
+    match PersonAction::of(error) {
+        Some(action) => format!("{error}: {}", action.words()),
         None => error.to_string(),
     }
 }
@@ -900,7 +929,7 @@ impl Core {
             self.agent_asker(),
         )
         .await
-        .map_err(|error| error.to_string())
+        .map_err(crate::agents::files_say)
     }
 
     /// An agent's call as the route actor sees it: never asks for a second connection, and
