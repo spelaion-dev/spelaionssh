@@ -128,7 +128,10 @@ pub(crate) fn public_key_of(identity: &Path) -> Option<PublicKey> {
 /// Reads a private key as russh does, and an OpenSSH P-256 key with a short scalar, which the
 /// `ssh-key` under russh refuses though OpenSSH writes and reads it (`short_key`, SSH-162). The
 /// first error stands when the second way does not read it either.
-fn decode_key(text: &str, passphrase: Option<&str>) -> Result<PrivateKey, russh::keys::Error> {
+pub(crate) fn decode_key(
+    text: &str,
+    passphrase: Option<&str>,
+) -> Result<PrivateKey, russh::keys::Error> {
     russh::keys::decode_secret_key(text, passphrase).or_else(|error| match error {
         russh::keys::Error::KeyIsEncrypted => Err(error),
         other => crate::short_key::short_p256(text, passphrase).ok_or(other),

@@ -175,6 +175,13 @@ it only once the passphrase unlocked the key (`secrets::remember`, written and r
 deletes it when it no longer does, remembering for each key where its passphrase came from.
 `Prompts::passphrase_in_keychain` and `forget_passphrase_in_keychain` are the keys page's.
 
+`Core::install_public_key` (SSH-136): "Install on a server", through a channel of the server's
+connection. The command is the fixed `INSTALL_PUBLIC_KEY` and the key line goes on its standard
+input (ADR-022); it makes `~/.ssh` and `authorized_keys` owner-only when missing, ends a last
+line with no end, adds the key once, and keeps the file's other lines and permissions.
+`tests/install_key.rs` checks a new key, installed twice, an existing file, a changed passphrase
+and a converted `.ppk`, all logging in; testing/docker's sshd also reads `.ssh/authorized_keys`.
+
 `src/keys.rs` (SSH-135, AUTH-9): the keys page's list, `Core::keys`. Every key file a server
 names (each server resolved, so a variable is replaced and a team folder not trusted or changed
 names nothing) and the default ones, each with its public part (the transport's `key_file`,
