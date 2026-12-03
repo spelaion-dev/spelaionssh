@@ -121,6 +121,12 @@ pub struct ServerFile {
     /// whatever a folder says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<ToolUse>>,
+    /// One of the person's own tools (`ssh/tools.toml`), by name, that runs to its end before
+    /// the session connects (ADR-018): never a program, never a tool the app brings. The first
+    /// time a team folder asks for a given tool, the person is asked. `""` for none, whatever
+    /// a folder says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_connect: Option<String>,
 }
 
 impl ServerFile {
@@ -151,6 +157,7 @@ impl ServerFile {
             session: None,
             files: None,
             tools: None,
+            before_connect: None,
         }
     }
 }
@@ -230,6 +237,10 @@ pub struct FolderFile {
     /// The tools every server below opens in, by name, unless it lists its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<ToolUse>>,
+    /// The person's tool that runs before every server below connects, unless it names its
+    /// own (`""`: none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_connect: Option<String>,
 }
 
 impl FolderFile {

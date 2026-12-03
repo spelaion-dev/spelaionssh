@@ -1259,6 +1259,11 @@ impl Shared {
         self.x_server.clone()
     }
 
+    /// The person's own folder, where their answers are kept.
+    pub(crate) fn personal_folder(&self) -> std::path::PathBuf {
+        self.config().personal_folder().to_path_buf()
+    }
+
     /// The files as last loaded. Held only while reading them, never across an `.await`.
     fn config(&self) -> RwLockReadGuard<'_, Config> {
         self.config

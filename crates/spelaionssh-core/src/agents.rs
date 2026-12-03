@@ -85,6 +85,13 @@ pub enum AgentError {
     /// what to do in the app.
     #[error("{0}: do it in SpelaionSSH first")]
     NotResolved(ResolveError),
+    /// The server runs one of the person's tools before it connects (ADR-018), which only a
+    /// connection the person opens does.
+    #[error(
+        "{id} runs the person's tool `{tool}` before it connects, which only a connection the \
+         person opens in SpelaionSSH does: agents cannot use it"
+    )]
+    RunsBeforeConnecting { id: String, tool: String },
     /// Allowed, and it failed: the core's own words.
     #[error("{message}")]
     Failed { message: String },
@@ -212,6 +219,13 @@ impl Core {
             return Err(AgentError::NotGranted {
                 id,
                 capability: call.capability.name(),
+            });
+        }
+        // A tool of the person's runs only for a connection they asked for (ADR-018).
+        if let Some(before) = &connection.before_connect {
+            return Err(AgentError::RunsBeforeConnecting {
+                id,
+                tool: before.name.clone(),
             });
         }
         Ok(connection)

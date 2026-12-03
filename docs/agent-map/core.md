@@ -58,6 +58,12 @@ and `close` drops it all on a thread of its own. `actor::run_local` and `live_lo
 the shell's loop, with `Command::Restart` for "reconnect"; `local_output` answers `ESC[6n`
 while `Views::is_empty`. `tests/local.rs` runs on every system with no testing/docker (the
 stand-in is the test binary; `stty size` or `mode con` for the size).
+Before connecting (SSH-129, `src/before_connect.rs`): `Actor::
+before_connect` runs first in `live`, while the state is `ConnectStage::BeforeConnect`. A team
+server's tool asks `Interaction::confirm_tool_before_connecting` unless
+`before_connect_allowed`, and keeps a yes with `allow_before_connect`. `before_connect::run`
+reads both pipes into 64 KiB, kills the child at `time_limit`, and its output goes through
+`emit_utf8`, past the log. `agent_check` refuses such a server (`tests/before_connect.rs`).
 
 Not there yet, and refused or skipped rather than half done: a password read from the
 keychain, 1Password or a command (the session fails saying so; the configuration does not

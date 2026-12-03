@@ -320,6 +320,13 @@ impl Interaction for KeychainInteraction {
         self.inner.confirm_another_connection(request).await
     }
 
+    async fn confirm_tool_before_connecting(
+        &self,
+        request: &spelaion_transport::ToolBeforeConnecting,
+    ) -> bool {
+        self.inner.confirm_tool_before_connecting(request).await
+    }
+
     async fn ask_password(&self, request: &SecretRequest) -> Option<PasswordAnswer> {
         self.inner.ask_password(request).await
     }
