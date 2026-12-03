@@ -196,6 +196,10 @@ into several of them, and move files between their machines and the servers.
 - **FILE-9** Per server: SFTP or SCP can be forced instead of chosen by the app, files can go
   through another port than the shell's, and the encoding of file names can be set for
   servers whose names are not UTF-8.
+- **FILE-10** Files and folders dropped on a terminal are uploaded to the directory its shell
+  is in, through the queue, with nothing to open first. The terminal shows where they will go
+  before they are dropped; where the shell does not report its directory, the drop asks where.
+  Nothing is typed into the shell.
 
 ### Containers and Kubernetes (CONT)
 - **CONT-1** For any SSH connection, a panel lists the host's containers (name, image,
