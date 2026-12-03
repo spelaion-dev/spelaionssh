@@ -663,6 +663,56 @@ button {
   line-height: var(--leading-sm);
   white-space: pre;
 }
+/* A newer version of the app, over the tabs until the person answers (SSH-76). */
+.update-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  margin: 0;
+  padding: var(--space-sm) var(--space-lg);
+  border-bottom: var(--hairline) solid var(--line);
+  color: var(--info-fg);
+  background: var(--info-soft);
+  font-size: var(--text-sm);
+}
+.update-notice-text {
+  flex: 1;
+}
+/* The update's own notes, as its release says them. */
+.update-notes-heading {
+  margin: var(--space-lg) 0 var(--space-sm);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.update-notes {
+  max-height: var(--paste-preview-h);
+  margin: 0 0 var(--space-lg);
+  padding: var(--space-md) var(--space-lg);
+  overflow: auto;
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  line-height: var(--leading-prose);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.update-progress {
+  width: 100%;
+  margin: var(--space-lg) 0 var(--space-sm);
+}
+.update-status {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  margin: 0 0 var(--space-lg);
+}
+.update-status .dialog-error {
+  margin: 0;
+}
+.update-status-actions {
+  display: flex;
+  gap: var(--space-md);
+}
 .dialog-actions {
   display: flex;
   justify-content: flex-end;

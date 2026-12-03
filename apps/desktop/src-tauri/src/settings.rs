@@ -103,6 +103,10 @@ pub struct SettingsItem {
     /// Minutes; 0 keeps an unlocked key until "Lock keys" or the app closes.
     pub lock_unused_keys_after: u32,
     pub follow_active_tab: bool,
+    /// Ask for a newer version when the app starts (SSH-76).
+    pub check_updates_on_start: bool,
+    /// Offer pre-releases too, not only releases (SSH-76).
+    pub offer_prereleases: bool,
 }
 
 impl From<&config::Settings> for SettingsItem {
@@ -132,6 +136,8 @@ impl From<&config::Settings> for SettingsItem {
             keepalive_interval: s.connection.keepalive_interval,
             lock_unused_keys_after: s.connection.lock_unused_keys_after,
             follow_active_tab: s.tree.follow_active_tab,
+            check_updates_on_start: s.updates.check_on_start,
+            offer_prereleases: s.updates.prereleases,
         }
     }
 }
@@ -183,6 +189,10 @@ impl From<SettingsItem> for config::Settings {
             },
             tree: config::TreeSettings {
                 follow_active_tab: s.follow_active_tab,
+            },
+            updates: config::UpdateSettings {
+                check_on_start: s.check_updates_on_start,
+                prereleases: s.offer_prereleases,
             },
         }
     }

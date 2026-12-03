@@ -6,7 +6,7 @@ import type { SettingsItem_Serialize, SettingsLimits } from "./bindings";
 export type Settings = SettingsItem_Serialize;
 
 /** The categories of the Settings dialog, in its list's order. */
-export const SETTINGS_CATEGORIES = ["appearance", "terminal", "scrolling", "mouse", "tabs", "connections", "keys", "values", "knownHosts"] as const;
+export const SETTINGS_CATEGORIES = ["appearance", "terminal", "scrolling", "mouse", "tabs", "connections", "keys", "values", "knownHosts", "updates"] as const;
 export type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number];
 
 /** The settings' fields a person types (the rest are chosen from a list or ticked). */

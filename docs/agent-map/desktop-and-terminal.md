@@ -350,3 +350,31 @@ installer is and what people see while they are not signed by the operating syst
 - Found on the way: the NSIS installer is 4.9 MB, and installs into
   `%LOCALAPPDATA%\SpelaionSSH\spelaionssh-desktop.exe`, with `uninstall.exe` beside it. The
   release build's window is titled "SpelaionSSH", which the Windows check reads.
+
+### Updates (SSH-76)
+The app updates itself from the project's GitHub releases; `docs/releasing.md`, "Updates" and
+"Signing updates", says what it does and how the key is set.
+- `src-tauri/src/update.rs` (a security file: `.github/CODEOWNERS` covers `*update*`):
+  `check_for_update`, `live_session_count`, `install_update`, and `UpdateProgress`. Tauri's
+  updater plugin downloads and verifies (signature and signed version) before anything closes;
+  `install_update` refuses with `LiveSessions` when more sessions are live than the person was
+  told would close, closes every session through the core, installs and restarts. A failure
+  is `UpdateRefused` (the signature) or `UpdateFailed`; the check's, `UpdateCheckFailed`.
+- The plugin is registered only when the build's configuration has `plugins.updater`, which only
+  `tauri.update.conf.json` gives (merged by the release workflow and the update test): `npm
+  run tauri build` and the smoke build have no updater (`UpdateCheckItem::NotConfigured`). The
+  page has no permission on the plugin's own commands.
+- Pre-releases: the settings' `[updates] prereleases` makes the check read the project's list of
+  releases and pass the newest manifest to the plugin (`newest_manifest`, tested); otherwise the
+  plugin reads the stable manifest of `tauri.update.conf.json`.
+- `--features update-test` (like `measure`, never in a release): at start the app checks and
+  installs, writing each step to `spelaionssh-update-test.jsonl` in the system's temporary
+  folder, which `scripts/update-e2e.mjs` reads. Its configuration lets the updater use HTTP to
+  127.0.0.1; `release.mjs update-config` refuses that for a release.
+- The page: `src/updates.ts` (tested by `scripts/updates.test.mjs`), `components/Updates.tsx`
+  (the notice over the tabs, the update dialog, the Updates category of Settings). The main
+  window checks once at start when the settings say so.
+- Found on the way: Tauri's bundler refuses `createUpdaterArtifacts` without `plugins.updater`
+  in the configuration, and `generate_context!` then needs `serde_json` as a dependency. The
+  CLI (2.13) signs the version into the signature's trusted comment, which
+  `requireSignedVersion` checks.

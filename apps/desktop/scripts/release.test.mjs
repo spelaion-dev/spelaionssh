@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
-import { INSTALLER_BUDGET, checkSizes, checkVersions, cratesVersion, formatNotes } from "./release.mjs";
+import { INSTALLER_BUDGET, buildManifest, checkSizes, checkVersions, cratesVersion, formatNotes, signedVersion, updateConfig } from "./release.mjs";
 
 const root = resolve(import.meta.dirname, "../../..");
 
@@ -72,4 +72,79 @@ test("an installer at or over 20 MB fails PERF-2, and the AppImage is reported, 
   assert.match(table, /setup\.exe \| 5\.0 MB \| met/);
   assert.match(table, /dmg \| 20\.0 MB \| \*\*over\*\*/);
   assert.match(table, /AppImage \| 90\.0 MB \| not held to it/);
+});
+
+// ── Signed updates (SSH-76) ────────────────────────────────────────────────────────────────
+
+const committed = JSON.parse(readFileSync(resolve(root, "apps/desktop/src-tauri/tauri.update.conf.json"), "utf8"));
+
+/** A Tauri update signature's shape: minisign's two comments, made for `version`. */
+function signature(version) {
+  const lines = ["untrusted comment: signature from tauri secret key", "RUQ9", `trusted comment: timestamp:1796288305 file:x version:${version}`, "P4vs", ""];
+  return Buffer.from(lines.join(String.fromCharCode(10))).toString("base64");
+}
+
+test("the committed update configuration verifies signed versions from the project's releases only", () => {
+  const updater = committed.plugins.updater;
+  assert.equal(updater.requireSignedVersion, true);
+  assert.equal(committed.bundle.createUpdaterArtifacts, true);
+  assert.ok(updater.endpoints.every((url) => url.startsWith("https://github.com/spelaion-dev/spelaionssh/releases/")));
+  assert.ok(!("dangerousInsecureTransportProtocol" in updater));
+});
+
+test("a build without the public key is refused, saying where the key goes", () => {
+  const empty = structuredClone(committed);
+  empty.plugins.updater.pubkey = "";
+  assert.throws(() => updateConfig(empty, null), /no public key.*docs\/releasing\.md/);
+  assert.equal(updateConfig(empty, " dGhyb3dhd2F5 ").plugins.updater.pubkey, "dGhyb3dhd2F5");
+});
+
+test("an update configuration that weakens verification or looks elsewhere is refused", () => {
+  const keyed = structuredClone(committed);
+  keyed.plugins.updater.pubkey = "a2V5";
+  assert.doesNotThrow(() => updateConfig(keyed, null));
+  const unsigned = structuredClone(keyed);
+  unsigned.plugins.updater.requireSignedVersion = false;
+  assert.throws(() => updateConfig(unsigned, null), /requireSignedVersion/);
+  const insecure = structuredClone(keyed);
+  insecure.plugins.updater.dangerousInsecureTransportProtocol = true;
+  assert.throws(() => updateConfig(insecure, null), /dangerous/);
+  const elsewhere = structuredClone(keyed);
+  elsewhere.plugins.updater.endpoints = ["https://example.com/latest.json"];
+  assert.throws(() => updateConfig(elsewhere, null), /endpoint/);
+});
+
+test("the version a signature was made for is read from its trusted comment", () => {
+  assert.equal(signedVersion(signature("0.2.0")), "0.2.0");
+  const unversioned = ["untrusted comment: x", "RUQ", "trusted comment: timestamp:1 file:x", "AA", ""].join(String.fromCharCode(10));
+  assert.equal(signedVersion(Buffer.from(unversioned).toString("base64")), null);
+});
+
+const artifacts = (version) => [
+  { name: "SpelaionSSH_0.2.0_x64-setup.exe", signature: signature(version) },
+  { name: "SpelaionSSH_0.2.0_universal.app.tar.gz", signature: signature(version) },
+  { name: "SpelaionSSH_0.2.0_amd64.AppImage", signature: signature(version) },
+  { name: "spelaionssh_0.2.0_amd64.deb", signature: signature(version) },
+  { name: "SpelaionSSH-0.2.0-1.x86_64.rpm", signature: null },
+  { name: "SpelaionSSH_0.2.0_universal.dmg", signature: null },
+];
+
+test("the manifest names every platform's signed artifact on the tag's release", () => {
+  const { manifest, skipped } = buildManifest({ tag: "v0.2.0", version: "0.2.0", notes: "Notes", date: "2026-12-03T00:00:00Z", files: artifacts("0.2.0") });
+  assert.equal(manifest.version, "0.2.0");
+  assert.deepEqual(Object.keys(manifest.platforms).sort(), [
+    "darwin-aarch64", "darwin-aarch64-app", "darwin-x86_64", "darwin-x86_64-app",
+    "linux-x86_64", "linux-x86_64-appimage", "linux-x86_64-deb", "windows-x86_64", "windows-x86_64-nsis",
+  ]);
+  assert.equal(manifest.platforms["windows-x86_64"].url, "https://github.com/spelaion-dev/spelaionssh/releases/download/v0.2.0/SpelaionSSH_0.2.0_x64-setup.exe");
+  assert.equal(manifest.platforms["darwin-aarch64"].url, manifest.platforms["darwin-x86_64"].url);
+  assert.deepEqual(skipped, ["SpelaionSSH-0.2.0-1.x86_64.rpm"]);
+});
+
+test("a manifest with a required artifact unsigned, or signed for another version, is refused", () => {
+  const unsigned = artifacts("0.2.0").map((file) => (file.name.endsWith(".AppImage") ? { ...file, signature: null } : file));
+  assert.throws(() => buildManifest({ tag: "v0.2.0", version: "0.2.0", notes: "", date: "", files: unsigned }), /linux-x86_64.*no \.sig/);
+  const missing = artifacts("0.2.0").filter((file) => !file.name.endsWith("-setup.exe"));
+  assert.throws(() => buildManifest({ tag: "v0.2.0", version: "0.2.0", notes: "", date: "", files: missing }), /windows-x86_64/);
+  assert.throws(() => buildManifest({ tag: "v0.2.0", version: "0.2.0", notes: "", date: "", files: artifacts("0.1.0") }), /signed for version 0\.1\.0/);
 });

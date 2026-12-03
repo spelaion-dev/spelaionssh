@@ -91,4 +91,23 @@ pub enum CommandError {
     /// The answer did not fit the question, which the core cancelled.
     #[error("the answer did not fit the question, which was cancelled")]
     PromptCancelled,
+    /// Looking for an update failed (no connection, GitHub did not answer): why. Nothing
+    /// changed.
+    #[error("could not look for an update: {detail}")]
+    UpdateCheckFailed { detail: String },
+    /// More sessions are live than the person was told installing would close: how many now.
+    /// Nothing was downloaded or closed; the page asks again.
+    #[error("{count} sessions are live")]
+    LiveSessions { count: u32 },
+    /// The update to install is not the one the last check offered: check again. Nothing
+    /// changed.
+    #[error("that update is no longer the one offered")]
+    UpdateGone,
+    /// The update arrived but is not what SpelaionSSH's key signed for that version: tampered
+    /// with, or signed by someone else. It was refused; nothing was installed or closed.
+    #[error("the update to {version} was refused: {detail}")]
+    UpdateRefused { version: String, detail: String },
+    /// The update could not be downloaded or installed: why. The running version stays.
+    #[error("the update was not installed: {detail}")]
+    UpdateFailed { detail: String },
 }

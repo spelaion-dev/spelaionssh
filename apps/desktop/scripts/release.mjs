@@ -4,10 +4,17 @@
 //                                               prints `version=…` and `prerelease=…`
 //   node scripts/release.mjs notes [vX.Y.Z]     the notes a new release gets, in Markdown
 //   node scripts/release.mjs sizes FILE…        each installer against PERF-2, as a Markdown table
+//   node scripts/release.mjs update-config OUT [PUBKEY_FILE]
+//                                               the updater's configuration a build uses (SSH-76):
+//                                               tauri.update.conf.json, which must hold the
+//                                               public key; a rehearsal gives a throwaway one
+//   node scripts/release.mjs manifest vX.Y.Z NOTES DIR
+//                                               DIR/latest.json, the signed update manifest, from
+//                                               the update artifacts in DIR and their `.sig` files
 //
 // Without a tag (a rehearsal) the versions must still agree, and the notes run up to HEAD.
 import { execFileSync } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -70,6 +77,81 @@ export function checkSizes(files) {
   return { table: lines.join("\n"), over: rows.filter((row) => row.over).map((row) => row.name) };
 }
 
+/** Where every update the app accepts comes from: the project's own GitHub releases. */
+export const RELEASES = "https://github.com/spelaion-dev/spelaionssh/releases";
+
+/**
+ * The updater's configuration for a build: the committed `tauri.update.conf.json`, or in a
+ * rehearsal the same with a throwaway key's `pubkey`. Refused without a public key, without
+ * signed versions, or with a source other than the project's releases: an update the app could
+ * not verify is never built.
+ */
+export function updateConfig(committed, pubkey) {
+  const config = structuredClone(committed);
+  const updater = config.plugins?.updater;
+  if (!updater) throw new Error("tauri.update.conf.json has no plugins.updater");
+  if (pubkey !== null) updater.pubkey = pubkey.trim();
+  if (typeof updater.pubkey !== "string" || updater.pubkey.trim() === "") {
+    throw new Error(
+      "tauri.update.conf.json has no public key, so no update could be verified: the owner generates the update key and puts its public half there (docs/releasing.md, \"Signing updates\").",
+    );
+  }
+  if (updater.requireSignedVersion !== true) throw new Error("tauri.update.conf.json must keep requireSignedVersion true");
+  if (updater.dangerousInsecureTransportProtocol || updater.dangerousAcceptInvalidCerts || updater.dangerousAcceptInvalidHostnames) {
+    throw new Error("tauri.update.conf.json must not turn on any of the updater's dangerous options");
+  }
+  const endpoints = updater.endpoints ?? [];
+  if (endpoints.length === 0 || !endpoints.every((url) => url.startsWith(`${RELEASES}/`))) {
+    throw new Error(`Every updater endpoint must be on ${RELEASES}/`);
+  }
+  if (config.bundle?.createUpdaterArtifacts !== true) throw new Error("tauri.update.conf.json must set bundle.createUpdaterArtifacts");
+  return config;
+}
+
+/**
+ * The platforms of the update manifest and the artifact each takes, as the updater looks them
+ * up (`{os}-{arch}-{installer}`, then `{os}-{arch}`). The universal macOS app serves both
+ * architectures. The first three must be there; a deb or an rpm only with its signature.
+ */
+export const UPDATE_TARGETS = [
+  { keys: ["windows-x86_64", "windows-x86_64-nsis"], match: /-setup\.exe$/, required: true },
+  { keys: ["darwin-aarch64", "darwin-x86_64", "darwin-aarch64-app", "darwin-x86_64-app"], match: /\.app\.tar\.gz$/, required: true },
+  { keys: ["linux-x86_64", "linux-x86_64-appimage"], match: /\.AppImage$/, required: true },
+  { keys: ["linux-x86_64-deb"], match: /\.deb$/, required: false },
+  { keys: ["linux-x86_64-rpm"], match: /\.rpm$/, required: false },
+];
+
+/** The version a Tauri update signature was made for, from its trusted comment. */
+export function signedVersion(signature) {
+  const text = Buffer.from(signature.trim(), "base64").toString("utf8");
+  const comment = text.split("\n").find((line) => line.startsWith("trusted comment:"));
+  return comment?.match(/(?:^|\s)version:(\S+)/)?.[1] ?? null;
+}
+
+/**
+ * The update manifest (`latest.json`) for `tag`: each platform's artifact, its signature and
+ * its address on the tag's release. Refused when a required artifact or its signature is
+ * missing, or when a signature was made for another version: unsigned update metadata is never
+ * published.
+ */
+export function buildManifest({ tag, version, notes, date, files }) {
+  const platforms = {};
+  const skipped = [];
+  for (const target of UPDATE_TARGETS) {
+    const artifact = files.find((file) => target.match.test(file.name));
+    if (!artifact || artifact.signature === null) {
+      if (target.required) throw new Error(`No signed update artifact for ${target.keys[0]} (${artifact ? `${artifact.name} has no .sig` : "nothing matches"})`);
+      if (artifact) skipped.push(artifact.name);
+      continue;
+    }
+    const signed = signedVersion(artifact.signature);
+    if (signed !== version) throw new Error(`${artifact.name} was signed for version ${signed ?? "(none)"}, not ${version}`);
+    const url = `${RELEASES}/download/${encodeURIComponent(tag)}/${encodeURIComponent(artifact.name)}`;
+    for (const key of target.keys) platforms[key] = { signature: artifact.signature.trim(), url };
+  }
+  return { manifest: { version, notes, pub_date: date, platforms }, skipped };
+}
+
 function git(...args) {
   return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
@@ -118,8 +200,38 @@ function main([command, ...args]) {
       if (over.length) throw new Error(`Over PERF-2's 20 MB: ${over.join(", ")}`);
       return;
     }
+    case "update-config": {
+      const [out, pubkeyFile] = args;
+      if (!out) throw new Error("No output file given");
+      const committed = JSON.parse(readFileSync(join(root, "apps", "desktop", "src-tauri", "tauri.update.conf.json"), "utf8"));
+      const pubkey = pubkeyFile ? readFileSync(pubkeyFile, "utf8") : null;
+      writeFileSync(out, `${JSON.stringify(updateConfig(committed, pubkey), null, 2)}\n`);
+      return;
+    }
+    case "manifest": {
+      const [tag, notesFile, dir] = args;
+      if (!tag || !notesFile || !dir) throw new Error("usage: release.mjs manifest vX.Y.Z NOTES DIR");
+      const { version } = checkVersions(tag, readVersions());
+      const files = readdirSync(dir)
+        .filter((name) => !name.endsWith(".sig") && name !== "latest.json")
+        .map((name) => {
+          const sig = join(dir, `${name}.sig`);
+          return { name, signature: existsSync(sig) ? readFileSync(sig, "utf8") : null };
+        });
+      const { manifest, skipped } = buildManifest({
+        tag,
+        version,
+        notes: readFileSync(notesFile, "utf8").trim(),
+        date: new Date().toISOString(),
+        files,
+      });
+      writeFileSync(join(dir, "latest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+      console.log(`latest.json for ${version}: ${Object.keys(manifest.platforms).join(", ")}`);
+      for (const name of skipped) console.log(`::warning::${name} has no update signature: it is not in latest.json`);
+      return;
+    }
     default:
-      throw new Error("usage: release.mjs version [tag] | notes [tag] | sizes FILE…");
+      throw new Error("usage: release.mjs version [tag] | notes [tag] | sizes FILE… | update-config OUT [PUBKEY_FILE] | manifest TAG NOTES DIR");
   }
 }
 

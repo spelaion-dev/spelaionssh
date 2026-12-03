@@ -1,7 +1,7 @@
 # Releasing
 
-How a release is built and published, what its installers are, and what people see while they
-are not signed by the operating system. The workflow is `.github/workflows/release.yml`; the
+How a release is built and published, what its installers are, how the app updates itself,
+and what people see while the installers are not signed by the operating system. The workflow is `.github/workflows/release.yml`; the
 process around it (a pull request `dev` → `main`, merged with a merge commit, nothing else into
 `dev` until it is tagged) is in `AGENTS.md`, "Branches".
 
@@ -25,8 +25,64 @@ installs and starts on a clean system, and attaches them to the tag's GitHub rel
   into the release notes as they are, `AGENTS.md`). A version with a suffix (`0.2.0-rc.1`) is
   marked as a pre-release; any other is published as the latest release.
 
-A failed build, size check or start check publishes nothing: the release is made, as a draft
-first, only after every installer passed.
+A failed build, size check, start check or update test publishes nothing: the release is made,
+as a draft first, only after every installer passed. With the installers it carries the
+update artifacts, their signatures and `latest.json` (below).
+
+## Updates
+
+The app updates itself from the project's GitHub releases (SSH-76, PLAT-2):
+
+- **What is offered.** Releases only, by default: the app reads
+  `releases/latest/download/latest.json`, which GitHub serves from the latest release and
+  never from a pre-release. With **Settings → Updates → Offer pre-releases** it reads the
+  project's list of releases instead and takes the newest that has a `latest.json`,
+  pre-release or not. Only a version newer than the running one is ever offered.
+- **When.** The main window looks once when the app starts (**Look for updates when the app
+  starts**, on by default), and **Check now** looks again. A failed check interrupts nothing.
+- **Installing** happens only when the person chooses **Install and restart**. The dialog says
+  first how many sessions are live: installing closes every session, and nothing reconnects
+  or is sent again afterwards (the app always starts with no sessions).
+- **Verified first.** The update is downloaded and its signature checked against the public
+  key built into the app, together with the version it was signed for, before any session
+  closes or anything is installed. A tampered update, or one signed by any other key, is
+  refused with a message saying so, and the running version stays as it was.
+- On Windows the installer runs on its own, showing only its progress, and starts the new
+  version; on macOS and with the AppImage the app is replaced in place and starts again. An
+  installation from the deb or the rpm is updated with the same package, which asks for the
+  administrator's password (`pkexec`).
+- A copy built from source, or the smoke test's, has no updater and says so in Settings.
+
+The release workflow builds every installer with `apps/desktop/src-tauri/tauri.update.conf.json`,
+which gives the updater its public key and where to look, and makes each update artifact's
+signature (`.sig`): the NSIS installer, the macOS app as a `.app.tar.gz`, the AppImage (and the
+deb and rpm). `latest.json` names each with its signature and its address on the release; it is
+written by `release.mjs manifest`, which refuses a missing signature, or one made for another
+version. The whole check is `release.mjs update-config`: no public key, signed versions turned
+off, a dangerous option or an address outside the project's releases, and the build stops.
+
+## Signing updates
+
+Updates are signed with Tauri's own update key (decided by the owner on 2026-12-03). The owner
+makes it and keeps it; no agent ever sees the private key or its password. Once, from
+`apps/desktop` on the owner's machine:
+
+1. Make the key pair, with a password:
+   `npm run tauri signer generate -- -w ~/.tauri/spelaionssh-update.key`
+   It writes `spelaionssh-update.key` (private) and `spelaionssh-update.key.pub` (public).
+2. Store the private key and its password as repository secrets:
+   `gh secret set TAURI_SIGNING_PRIVATE_KEY -R spelaion-dev/spelaionssh < ~/.tauri/spelaionssh-update.key`
+   `gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD -R spelaion-dev/spelaionssh` (it asks for the
+   password; set an empty one only if the key has none).
+3. Put the public key, the contents of `spelaionssh-update.key.pub` as one line, in
+   `apps/desktop/src-tauri/tauri.update.conf.json`, as `plugins.updater.pubkey`, through a pull
+   request (it waits for the owner: `.github/CODEOWNERS`). Or give it to an agent to do so.
+4. Keep a copy of the private key and its password offline. Without them no further update
+   can be signed, and every installed copy has to be reinstalled by hand to take a new key.
+
+Until both are there, a tag fails at its first job ("Updates cannot be signed"), before
+anything is built; a rehearsal signs with a throwaway key made on the runner and thrown away
+with it, so the whole path is tried on every pull request that touches it.
 
 ## The installers
 
@@ -53,6 +109,12 @@ secret is read. The run's summary shows the installers' sizes and the notes a re
 - **Versions**: the tag, `tauri.conf.json`, `package.json` and `Cargo.toml` agree
   (`apps/desktop/scripts/release.mjs version`).
 - **Size**: each installer against PERF-2 (`release.mjs sizes`).
+- **Update manifest**: `latest.json` from the signatures (`release.mjs manifest`).
+- **Update test** (`apps/desktop/scripts/update-e2e.mjs`), on each system: two throwaway keys
+  made by the test, the app built as 0.0.1 and 0.0.2 with `--features update-test` (a build that
+  checks and installs at start, never released), and a manifest served from 127.0.0.1. With
+  0.0.1 installed, an update with one byte changed is refused, the same update signed by the
+  other key is refused, and the update as built installs 0.0.2, which starts by itself.
 - **Install and start**: each installer is installed as a person would and the installed app
   is started with a personal folder of its own; it passes when the app still runs, with its
   window open, 20 seconds later.

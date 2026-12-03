@@ -9,6 +9,8 @@ import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
 import { MoveConnections } from "./MoveConnections";
 import { KeysPage } from "./KeysPage";
+import type { Offer, UpdateState } from "../updates";
+import { UpdateStatus } from "./Updates";
 import { UserValues } from "./UserValues";
 import { KnownHostsPage } from "./KnownHostsPage";
 
@@ -24,6 +26,9 @@ export function SettingsDialog({
   onCategory,
   onClose,
   knownHostsQuery = "",
+  update,
+  onCheckUpdate,
+  onInstallUpdate,
 }: {
   settings: Settings;
   problem: string | null;
@@ -32,6 +37,10 @@ export function SettingsDialog({
   onClose: () => void;
   /** What the known hosts page searches for when it opens: the changed-key error's host. */
   knownHostsQuery?: string;
+  /** What this window knows of updates (SSH-76), for the Updates category. */
+  update: UpdateState;
+  onCheckUpdate: () => void;
+  onInstallUpdate: (offer: Offer) => void;
 }) {
   const { t } = useTranslation("shell");
   const [limits, setLimits] = useState<SettingsLimits | null>(null);
@@ -82,6 +91,8 @@ export function SettingsDialog({
         return t("settings.values");
       case "knownHosts":
         return t("settings.knownHosts");
+      case "updates":
+        return t("settings.updates");
       default: {
         const unknown: never = which;
         return unknown;
@@ -359,6 +370,26 @@ export function SettingsDialog({
       case "knownHosts":
         // Not a setting of `ssh/settings.toml`: the page is drawn on its own below.
         return null;
+      case "updates":
+        return (
+          <>
+            <UpdateStatus update={update} onCheck={onCheckUpdate} onInstall={onInstallUpdate} />
+            <Check
+              id={`${id}-check-updates`}
+              label={t("settings.checkOnStart")}
+              help={t("settings.checkOnStartHelp")}
+              checked={settings.checkUpdatesOnStart}
+              onChange={(value) => change("checkUpdatesOnStart", value)}
+            />
+            <Check
+              id={`${id}-prereleases`}
+              label={t("settings.prereleases")}
+              help={t("settings.prereleasesHelp")}
+              checked={settings.offerPrereleases}
+              onChange={(value) => change("offerPrereleases", value)}
+            />
+          </>
+        );
       default: {
         const unknown: never = category;
         return unknown;

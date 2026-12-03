@@ -54,7 +54,9 @@ installers: for Windows 10 and 11 (`-setup.exe`, installed per user, no administ
 macOS 12 or later (a universal `.dmg`) and Linux (`.AppImage`, `.deb`, `.rpm`). They are not
 signed by Windows or Apple yet: Windows' SmartScreen asks to confirm (**More info** → **Run
 anyway**), and macOS asks once to allow the app in **System Settings → Privacy & Security**
-(**Open Anyway**), or with right-click → **Open** before macOS 15.
+(**Open Anyway**), or with right-click → **Open** before macOS 15. Once installed, the app
+updates itself from the releases when you choose to, after checking each update's signature;
+pre-releases only if you ask for them in **Settings → Updates**.
 [`docs/releasing.md`](docs/releasing.md) says more, and how a release is made.
 
 ## Build and test
