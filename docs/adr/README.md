@@ -25,7 +25,7 @@ ADR-001 to ADR-016 were accepted by the owner on 2026-12-01, ADR-017 to ADR-021 
 | [006](0006-routes.md) | Routes: ordered hops, one proxy, an external command as escape hatch (how a connection names its route amended by ADR-017) | Accepted |
 | [007](0007-host-keys-and-prompts.md) | Host keys and prompts: `known_hosts`, first-use confirmation, a changed key blocks | Accepted |
 | [008](0008-configuration-and-secrets.md) | Configuration shared through git in SpelaionDB's `.spelaion/` folder: per-person variables, secrets by reference, nothing secret in a repository (its personal directory amended, and its schema given, by ADR-017) | Accepted |
-| [009](0009-multi-input.md) | Multi-input: input groups owned by the core | Accepted |
+| [009](0009-multi-input.md) | Multi-input: input groups owned by the core (what a group repeats amended by ADR-024) | Accepted |
 | [010](0010-file-transfer.md) | Built-in SFTP with an SCP fallback; transfers are jobs in the core (how many at once amended by ADR-021) | Accepted (phase 0: 2, confirmed) |
 | [011](0011-mcp.md) | MCP: standalone `spelaionssh mcp` over stdio, access per connection and capability, audit | Accepted (phase 0: 4, confirmed) |
 | [012](0012-telnet.md) | Telnet as a second session kind over the same routes | Accepted |
@@ -40,3 +40,4 @@ ADR-001 to ADR-016 were accepted by the owner on 2026-12-01, ADR-017 to ADR-021 
 | [021](0021-session-limit.md) | When a server refuses one more session: ask the person before a second connection of the same route; two transfers at once per connection; agents are refused (amends ADR-003 and ADR-010) | Accepted |
 | [022](0022-commands-on-an-ssh-exec-channel.md) | A command for an SSH exec channel: a fixed program, names checked against an allowlist (no leading `-`), paths as single-quoted words after `--` once a fixed probe showed the server's shell reads them as POSIX, nothing else of the person's input, secrets on standard input; hostile-name tests for every item (clarifies AGENTS.md's "never part of a command line" over SSH) | Accepted |
 | [023](0023-encrypted-export.md) | Personal servers, their folders, profiles and passwords move between machines in a passphrase-encrypted file (Argon2id, AES-256-GCM), secrets back to the keychain | Accepted |
+| [024](0024-terminal-answers-and-input-groups.md) | An input group repeats what the person typed: the core keeps from the group the answers to queries the program is waiting for, noted by its copy's parser (amends ADR-009) | Proposed |
