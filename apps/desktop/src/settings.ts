@@ -1,7 +1,7 @@
 // The settings' logic that needs no window (SSH-48): which control a refused setting belongs
 // to, and what a number typed in the page is. The configuration reads, checks and saves the
 // file; every window applies what it saved when it hears `settingsChanged`.
-import type { SettingsItem_Serialize, SettingsLimits } from "./bindings";
+import type { FileProblemItem, SettingsItem_Serialize, SettingsLimits } from "./bindings";
 
 export type Settings = SettingsItem_Serialize;
 
@@ -140,7 +140,7 @@ export function argumentsOf(text: string): string[] {
 }
 
 /** What a window's settings are now, and the problem of the file they were read from. */
-export type SettingsNow = { readonly settings: Settings; readonly problem: string | null };
+export type SettingsNow = { readonly settings: Settings; readonly problem: FileProblemItem | null };
 
 /**
  * Keeps a window on the settings saved last. It read them before it listened (`main.tsx`), so a

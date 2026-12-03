@@ -101,7 +101,7 @@ pub use open_folders::{
     open_team_folder, open_team_folder_entries, open_team_folders, set_team_folder_read_only,
     team_folder_root,
 };
-pub use problem::{FileProblem, ProblemKind};
+pub use problem::{FileProblem, ProblemKind, ProblemReason};
 pub use profiles::{
     ProfileError, ProfileFile, ProfileHop, ProfileKubernetes, ProfileProxy, ProfileProxyKind,
     ProfileSsm, TUNNELS_DIR, parse_profile, save_personal_profile,

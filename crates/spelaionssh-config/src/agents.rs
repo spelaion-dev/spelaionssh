@@ -10,7 +10,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::model::SCHEMA_VERSION;
-use crate::problem::{FileProblem, ProblemKind};
+use crate::problem::FileProblem;
 use crate::{AgentAccess, ConnectionId, ConnectionKey, FolderRoot};
 
 /// The file of agent access, under the personal folder.
@@ -75,11 +75,7 @@ pub(crate) fn load_agents(personal: &Path) -> AgentsState {
             return AgentsState::Loaded(Vec::new());
         }
         Err(error) => {
-            return AgentsState::Broken(FileProblem::new(
-                &file,
-                ProblemKind::Unreadable,
-                format!("it could not be read: {error}"),
-            ));
+            return AgentsState::Broken(FileProblem::unreadable(&file, &error));
         }
     };
     if let Err(problem) = crate::model::check_version(&file, &text) {

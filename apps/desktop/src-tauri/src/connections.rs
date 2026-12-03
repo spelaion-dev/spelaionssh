@@ -148,7 +148,7 @@ pub struct ConnectionTree {
     pub teams: Vec<TeamFolderItem>,
     /// The list of open team folders does not load: none is open until it does. Why, with
     /// its file and line.
-    pub teams_problem: Option<String>,
+    pub teams_problem: Option<crate::problems::FileProblemItem>,
 }
 
 /// An open team folder: a group of the tree.
@@ -188,7 +188,7 @@ pub struct FolderItem {
     pub name: String,
     pub description: Option<String>,
     /// Its file does not load: no server below it opens until it does.
-    pub problem: Option<String>,
+    pub problem: Option<crate::problems::FileProblemItem>,
 }
 
 /// The fixed palette of an environment type's badge; it moves with a tab to another window
@@ -229,7 +229,10 @@ pub enum EnvironmentItem {
     /// No type has this id.
     Unknown { label: String },
     /// A file of types does not load.
-    Broken { label: String, problem: String },
+    Broken {
+        label: String,
+        problem: crate::problems::FileProblemItem,
+    },
 }
 
 impl EnvironmentItem {
@@ -244,7 +247,7 @@ impl EnvironmentItem {
             EnvironmentBadge::Unknown { label } => Self::Unknown { label },
             EnvironmentBadge::Broken(problem) => Self::Broken {
                 label: label.to_owned(),
-                problem: problem.to_string(),
+                problem: (&problem).into(),
             },
         }
     }
@@ -272,7 +275,9 @@ pub enum ConnectionListing {
         environment: Option<EnvironmentItem>,
     },
     /// Its file does not load: why, with its file and line.
-    Broken { problem: String },
+    Broken {
+        problem: crate::problems::FileProblemItem,
+    },
     /// Its team folder cannot be reached: its host as last trusted, if it was.
     Unreachable { host: Option<String> },
 }
@@ -661,7 +666,7 @@ pub async fn list_connections() -> CmdResult<ConnectionTree> {
     let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
     let (entries, teams_problem) = match open_team_folder_entries(&personal) {
         Ok(entries) => (entries, None),
-        Err(problem) => (Vec::new(), Some(problem.to_string())),
+        Err(problem) => (Vec::new(), Some((&problem).into())),
     };
     let roots: Vec<FolderRoot> = entries.iter().map(|entry| entry.root.clone()).collect();
     let config = Config::load(&personal, &roots);
@@ -707,7 +712,7 @@ pub async fn list_connections() -> CmdResult<ConnectionTree> {
                     }),
                 },
                 Listing::Broken(problem) => ConnectionListing::Broken {
-                    problem: problem.to_string(),
+                    problem: problem.into(),
                 },
                 Listing::Unreachable { host } => {
                     ConnectionListing::Unreachable { host: host.clone() }
@@ -737,7 +742,7 @@ pub async fn list_connections() -> CmdResult<ConnectionTree> {
                     .to_owned(),
                 path: folder.path,
                 description: None,
-                problem: Some(problem.to_string()),
+                problem: Some((&problem).into()),
             },
         })
         .collect();

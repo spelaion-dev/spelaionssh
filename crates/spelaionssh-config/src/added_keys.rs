@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::atomic;
-use crate::problem::{FileProblem, ProblemKind};
+use crate::problem::FileProblem;
 
 /// The file, under the personal folder.
 pub const KEYS_FILE: &str = "ssh/keys.toml";
@@ -59,11 +59,7 @@ fn read(personal: &Path) -> Result<KeysFile, FileProblem> {
             });
         }
         Err(error) => {
-            return Err(FileProblem::new(
-                &file,
-                ProblemKind::Unreadable,
-                format!("it could not be read: {error}"),
-            ));
+            return Err(FileProblem::unreadable(&file, &error));
         }
     };
     crate::model::check_version(&file, &text)?;

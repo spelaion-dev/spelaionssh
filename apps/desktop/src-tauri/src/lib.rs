@@ -15,6 +15,7 @@ mod measure;
 mod onboarding;
 mod openssh;
 mod panics;
+mod problems;
 mod profiles;
 mod prompts;
 mod sessions;

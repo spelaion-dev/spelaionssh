@@ -274,7 +274,7 @@ impl From<SettingsItem> for config::Settings {
 pub struct SettingsState {
     pub settings: SettingsItem,
     /// The file does not load: the defaults apply, and saving is refused until it is fixed.
-    pub problem: Option<String>,
+    pub problem: Option<crate::problems::FileProblemItem>,
 }
 
 /// What the settings may be, as the configuration checks them.
@@ -324,7 +324,7 @@ pub async fn get_settings() -> CmdResult<SettingsState> {
         },
         Err(problem) => SettingsState {
             settings: SettingsItem::from(&config::Settings::default()),
-            problem: Some(problem.to_string()),
+            problem: Some((&problem).into()),
         },
     })
 }

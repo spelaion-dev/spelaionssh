@@ -730,6 +730,11 @@ ended; after a crash every restored tab waits for the person.
   the file and its line. Never a secret.
 - What the window must tell apart is a type (`FailureKind`, `ResolveError`), never a message
   to search in.
+- **What the window words is a type with its values, never an English sentence** (SSH-153). A
+  file that does not load is a `FileProblem` whose `reason` (`ProblemReason`) names why with its
+  values: a field, a version, the system's or the TOML reader's own words in `detail`. Its
+  `message` is the English for the command line and the logs; the window words `reason`. A new
+  problem the configuration writes gets a variant, not a sentence in `Other`.
 
 ## Not fixed yet
 

@@ -1,6 +1,8 @@
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { FileProblemItem } from "./bindings";
+import { problemText } from "./problems";
 import {
   commands,
   events,
@@ -88,7 +90,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const [panel, setPanel] = useState<SidePanel>(CONNECTIONS);
   const [tabs, setTabs] = useState<Tabs>(NO_TABS);
   const [settings, setSettings] = useState<Settings | null>(initial?.settings ?? null);
-  const [settingsProblem, setSettingsProblem] = useState<string | null>(initial?.problem ?? null);
+  const [settingsProblem, setSettingsProblem] = useState<FileProblemItem | null>(initial?.problem ?? null);
   const [states, setStates] = useState<ReadonlyMap<number, SessionStateItem>>(new Map());
   // The legacy algorithms each session is connected with, as the core named them (ADR-019).
   const [legacy, setLegacy] = useState<ReadonlyMap<number, readonly string[]>>(new Map());
@@ -885,7 +887,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         (settings ? (
           <SettingsDialog
             settings={settings}
-            problem={settingsProblem}
+            problem={settingsProblem === null ? null : problemText(t, settingsProblem)}
             category={settingsOpen}
             onCategory={openSettings}
             onClose={() => setSettingsOpen(null)}
