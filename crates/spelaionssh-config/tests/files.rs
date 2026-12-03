@@ -269,13 +269,13 @@ fn the_folder_schema_is_a_servers_without_host_and_certificate() {
     assert_eq!(schema["additionalProperties"], false);
     assert_eq!(schema["required"], serde_json::json!(["schema_version"]));
     let server = serde_json::to_value(server_schema()).unwrap();
-    // Every field of a server but `host` and `certificate` (each server's own): so no field
-    // for agent access either.
+    // Every field of a server but `host`, `certificate` and `container` (each server's own):
+    // so no field for agent access either.
     let mut expected: Vec<&String> = server["properties"]
         .as_object()
         .unwrap()
         .keys()
-        .filter(|name| *name != "host" && *name != "certificate")
+        .filter(|name| !["host", "certificate", "container"].contains(&name.as_str()))
         .collect();
     let mut found: Vec<&String> = schema["properties"].as_object().unwrap().keys().collect();
     expected.sort();

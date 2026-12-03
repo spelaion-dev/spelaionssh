@@ -400,6 +400,144 @@ impl Core {
     }
 }
 
+impl From<spelaionssh_config::ContainerEngineName> for ContainerEngine {
+    fn from(engine: spelaionssh_config::ContainerEngineName) -> Self {
+        match engine {
+            spelaionssh_config::ContainerEngineName::Docker => ContainerEngine::Docker,
+            spelaionssh_config::ContainerEngineName::Podman => ContainerEngine::Podman,
+        }
+    }
+}
+
+impl From<spelaionssh_config::ContainerSessionKind> for ContainerSession {
+    fn from(session: spelaionssh_config::ContainerSessionKind) -> Self {
+        match session {
+            spelaionssh_config::ContainerSessionKind::Shell => ContainerSession::Shell,
+            spelaionssh_config::ContainerSessionKind::Logs => ContainerSession::Logs,
+        }
+    }
+}
+
+/// How long a saved container's lookup may take on its host.
+const LOOKUP_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Runs `command`, built by this module, to its end on its own channel of `connection`, no
+/// PTY, no input; `None` when the channel could not be had or it did not end in time.
+async fn exec_to_end(connection: &spelaion_transport::Connection, command: &str) -> Option<Ran> {
+    let mut channel = connection.open_session().await.ok()?;
+    channel.exec(command).await.ok()?;
+    let _ = channel.eof().await;
+    let mut ran = Ran {
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+        status: None,
+    };
+    let done = tokio::time::timeout(LOOKUP_LIMIT, async {
+        while let Some(event) = channel.next().await {
+            match event {
+                ChannelEvent::Data(bytes) => ran.stdout.extend(bytes),
+                ChannelEvent::Stderr(bytes) => ran.stderr.extend(bytes),
+                ChannelEvent::ExitStatus(code) => ran.status = Some(code),
+                ChannelEvent::Eof | ChannelEvent::ExitSignal { .. } => {}
+            }
+        }
+    })
+    .await;
+    channel.close().await;
+    done.ok().map(|()| ran)
+}
+
+/// The container a saved container names (SSH-96, CONT-6), found among its host's with the
+/// fixed listing (no name or label ever reaches a command line: they are compared here). None,
+/// or more than one, is a message that says so and names what there is.
+pub(crate) async fn find_saved(
+    connection: &spelaion_transport::Connection,
+    saved: &spelaionssh_config::SavedContainer,
+) -> Result<ContainerTarget, String> {
+    let engines: Vec<ContainerEngine> = match saved.engine {
+        Some(engine) => vec![engine.into()],
+        None => ContainerEngine::ALL.to_vec(),
+    };
+    for engine in engines {
+        let ran = exec_to_end(connection, engine.list_command())
+            .await
+            .ok_or_else(|| format!("{} did not answer on this server's host", engine.program()))?;
+        match ran.status {
+            Some(0) => {
+                let containers =
+                    parse_list(engine, &ran.stdout).map_err(|error| error.to_string())?;
+                return pick(engine, &containers, saved);
+            }
+            Some(NOT_FOUND) if saved.engine.is_none() => continue,
+            Some(NOT_FOUND) => {
+                return Err(format!("this server's host has no {}", engine.program()));
+            }
+            Some(_) | None => {
+                return Err(format!(
+                    "{} said: {}",
+                    engine.program(),
+                    first_line(&ran.stderr)
+                ));
+            }
+        }
+    }
+    Err("this server's host has neither docker nor podman".into())
+}
+
+/// The one container of `containers` that `saved` names, as a session's target.
+fn pick(
+    engine: ContainerEngine,
+    containers: &[Container],
+    saved: &spelaionssh_config::SavedContainer,
+) -> Result<ContainerTarget, String> {
+    use spelaionssh_config::ContainerFind;
+    let (matches, missing, many): (Vec<&Container>, String, String) = match &saved.find {
+        ContainerFind::Name(name) => (
+            containers.iter().filter(|c| &c.name == name).collect(),
+            format!("no container named {name}"),
+            format!("the name {name}"),
+        ),
+        ContainerFind::Label { key, value } => (
+            containers
+                .iter()
+                .filter(|c| c.labels.get(key) == Some(value))
+                .collect(),
+            format!("no container with the label {key}={value}"),
+            format!("the label {key}={value}"),
+        ),
+    };
+    let names = |list: &[&Container]| {
+        list.iter()
+            .map(|c| c.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    match matches.as_slice() {
+        [one] => Ok(ContainerTarget {
+            engine,
+            name: one.name.clone(),
+            session: saved.session.into(),
+        }),
+        [] => {
+            let all: Vec<&Container> = containers.iter().collect();
+            Err(if all.is_empty() {
+                format!("{} has {missing}: it has no containers", engine.program())
+            } else {
+                format!(
+                    "{} has {missing}; its containers: {}",
+                    engine.program(),
+                    names(&all)
+                )
+            })
+        }
+        several => Err(format!(
+            "{} containers have {many}: {}. Name the one to open in `[container] name`",
+            several.len(),
+            names(several)
+        )),
+    }
+}
+
 fn first_line(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes)
         .lines()

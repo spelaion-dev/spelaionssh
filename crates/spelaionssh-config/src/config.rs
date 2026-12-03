@@ -2154,6 +2154,7 @@ pub(crate) fn check_server(
     let knock = port_knock(server, &route, &mut problems);
     let tools = tool_uses(server, &mut problems);
     let before_connect = before_connect(server, &mut problems);
+    let container = saved_container(server, protocol, &mut problems);
     // A server that opens in a tool needs no SSH on its target (ADR-018): no user is asked of
     // it, and its terminal is never opened.
     let opens_in_tool = tools.iter().any(|tool| tool.opens);
@@ -2251,6 +2252,7 @@ pub(crate) fn check_server(
         agent_access: AgentAccess::default(),
         // Set by `resolve_with`, from the trust of the folders.
         team_known_hosts: Vec::new(),
+        container,
         log: None,
     })
 }
@@ -2402,6 +2404,88 @@ fn file_options(server: &ServerFile, problems: &mut Problems<'_>) -> FileOptions
         None => {}
     }
     options
+}
+
+/// The longest container name or label part `[container]` takes.
+const MAX_CONTAINER_TEXT: usize = 128;
+
+/// Whether `text` is a container's name as Docker and Podman allow it: letters, digits, `_`,
+/// `.` and `-`, starting with a letter or a digit (ADR-022's allowlist: nothing a shell reads).
+fn container_name_ok(text: &str) -> bool {
+    text.len() <= MAX_CONTAINER_TEXT
+        && text
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+}
+
+/// Whether `text` is a label's key or value `[container]` takes: letters, digits and `_`, `.`,
+/// `-`, `/`, `:`, starting with a letter or a digit; none of them means anything to a shell.
+fn label_part_ok(text: &str) -> bool {
+    text.len() <= MAX_CONTAINER_TEXT
+        && text
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-' | '/' | ':'))
+}
+
+/// A server's `[container]` (SSH-96), checked: an SSH server, exactly one of `name` and
+/// `label`, and each as a container's name or a label may be. `None` for a server without one.
+fn saved_container(
+    server: &ServerFile,
+    protocol: Protocol,
+    problems: &mut Problems<'_>,
+) -> Option<crate::SavedContainer> {
+    let section = server.container.as_ref()?;
+    let mut refuse = |message: String| problems.list.push((None, message));
+    if protocol == Protocol::Telnet {
+        refuse("`[container]` is not for a Telnet server: containers are reached over SSH".into());
+        return None;
+    }
+    let find = match (section.name.as_deref(), section.label.as_deref()) {
+        (Some(_), Some(_)) => {
+            refuse("`[container]` says both `name` and `label`: give one".into());
+            return None;
+        }
+        (None, None) => {
+            refuse("`[container]` says neither `name` nor `label`: give one".into());
+            return None;
+        }
+        (Some(name), None) => {
+            if !container_name_ok(name) {
+                refuse(format!(
+                    "`[container] name` `{name}` is not a container's name: letters, digits, `_`, `.` and `-`, starting with a letter or a digit"
+                ));
+                return None;
+            }
+            crate::ContainerFind::Name(name.to_owned())
+        }
+        (None, Some(label)) => match label.split_once('=') {
+            Some((key, value)) if label_part_ok(key) && label_part_ok(value) => {
+                crate::ContainerFind::Label {
+                    key: key.to_owned(),
+                    value: value.to_owned(),
+                }
+            }
+            _ => {
+                refuse(format!(
+                    "`[container] label` `{label}` is not `key=value`, each of letters, digits, `_`, `.`, `-`, `/` and `:`, starting with a letter or a digit"
+                ));
+                return None;
+            }
+        },
+    };
+    Some(crate::SavedContainer {
+        engine: section.engine,
+        find,
+        session: section.session.unwrap_or_default(),
+    })
 }
 
 /// The tools a server names (ADR-018), checked: a name a tool can have, each once, a port that

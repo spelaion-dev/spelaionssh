@@ -221,6 +221,7 @@ impl Config {
             team_known_hosts: self.every_trusted_known_hosts(),
             // No file to say otherwise: the settings decide.
             log: self.session_log_for(None),
+            container: None,
         }
     }
 }

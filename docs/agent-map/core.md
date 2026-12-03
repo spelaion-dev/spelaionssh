@@ -454,6 +454,16 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   is on the session's connection, which only the session's lease keeps (see "A server's connections"
   above).
 
+- A container saved as a connection (SSH-96): `actor::live_ssh`, once the channel is open and
+  before the shell starts, calls `containers::find_saved` when the connection has a
+  `SavedContainer`: the engine's fixed `list_command` on its own channel (`exec_to_end`, 20 s at
+  most), the match made in Rust by name or label (`pick`), then `in_container` and
+  `self.container`, so `container_reason` works as for SSH-94's sessions. Tested
+  (`tests/saved_containers.rs`) against dockerhost: by name; by label after `app` is renamed
+  from a shell on the host (and named back); several matches (`team=ops` is on `app` and
+  `talker`), none, and a name that is gone, each failing with the containers named. The
+  configuration's side is `spelaionssh-config`'s `tests/saved_container.rs`, review included.
+
 ## Kubernetes (`src/kube.rs`, SSH-99)
 - `Kubectl` holds the program found and the kubeconfig named; each listing builds its
   arguments with `context_arg`, `namespace_arg` and `selector_arg`, which refuse a name before
