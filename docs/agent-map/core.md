@@ -234,6 +234,15 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   (`scp_download`, `scp_upload`, the protocol read with `ScpReader`). `tests/files_without_sftp.rs`
   browses, changes, transfers (also through the queue) against testing/docker's target-nosftp,
   and uses a name made to run a command.
+- **The shell is asked before a quoted path or a script is sent (SSH-168, ADR-022).** `quote`
+  is safe only in a POSIX shell: `fish` ends a single-quoted word at `\'`, and what follows
+  runs; `tcsh` replaces a `!` inside one. `without_sftp` and `Core::install_public_key` first
+  run the fixed `SHELL_PROBE` (nothing of the person's in it) and go on only when
+  `reads_quotes_as_posix` says the answer is a POSIX shell's; otherwise they refuse, saying
+  so. Any new command that carries a quoted path, or is a script, sends the probe first on its
+  connection. A command made of fixed words and a checked name (`sudo -u <user>`) needs none.
+  testing/docker's `spelaion-fish` and `spelaion-tcsh` are refused in
+  `tests/files_without_sftp.rs` and `tests/install_key.rs`.
 - **Done in `src/files.rs`, as another user (SSH-59)**: `Opener::how` is the `sftp`
   subsystem or `sudo`; `sudo_channel` finds the program (`test -x` of `SFTP_SERVERS`), runs
   `sudo -n`, and on "a password is required" asks the login user's password once and runs

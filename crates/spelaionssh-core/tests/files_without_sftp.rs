@@ -248,3 +248,51 @@ async fn a_server_without_sftp_is_browsed_and_transferred_by_commands_and_scp() 
         Err(FilesError::NoSuchFile { .. })
     ));
 }
+
+/// A login whose shell is not a POSIX one (ADR-022): `fish` would run part of a file's name as
+/// a command, and `tcsh` would use another name than the one chosen. Neither is sent a quoted
+/// path or a script: asked first with a fixed probe, its files are not offered by commands.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_login_shell_that_is_not_posix_gets_no_command_with_a_path() {
+    let Some(address) = env::address(env::SSH_NOSFTP) else {
+        return;
+    };
+    let Some(keys) = env::keys() else {
+        return;
+    };
+    let (host, port) = address.rsplit_once(':').unwrap();
+    for user in env::SSH_USERS_NOT_POSIX {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "servers/nosftp.toml",
+            &format!(
+                "schema_version = 1\nhost = \"{host}\"\nport = {port}\nuser = \"{user}\"\n\
+                 auth = [\"key\"]\nidentity_file = '{}'\n",
+                keys.join("id_ed25519").display()
+            ),
+        );
+        let host_key =
+            std::fs::read_to_string(keys.join("hostkeys/target-nosftp/ssh_host_ed25519_key.pub"))
+                .unwrap();
+        let typed: Vec<&str> = host_key.split_whitespace().take(2).collect();
+        let known = dir.path().join("known_hosts");
+        std::fs::write(&known, format!("[{host}]:{port} {}\n", typed.join(" "))).unwrap();
+        let core = Core::new(
+            Config::load(dir.path(), &[]),
+            KnownHosts {
+                team_files: Vec::new(),
+                user_file: Some(known),
+                app_file: dir.path().join("app_known_hosts"),
+            },
+        );
+        let key = ConnectionKey::personal(ConnectionId::new("nosftp"));
+        match core.open_files(&key, Arc::new(NonInteractive)).await {
+            Err(FilesError::NoSftp(message)) => {
+                assert!(message.contains("POSIX shell"), "{user}: {message}");
+            }
+            Err(other) => panic!("{user}: {other}"),
+            Ok(_) => panic!("{user}: its files were opened by commands"),
+        }
+    }
+}

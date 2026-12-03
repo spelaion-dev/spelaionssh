@@ -115,6 +115,9 @@ and the Telnet server logs in.
   (SSH-59): `spelaion` may start `/usr/lib/ssh/sftp-server` through `sudo` with no password,
   `spelaion-sudo` only with its password; neither may run anything else through `sudo`.
   `/root/secret.txt` holds `secret` and only root can read it.
+- Two more users with the same keys and password, whose login shell is not a POSIX one:
+  `spelaion-fish` (`fish`) and `spelaion-tcsh` (`tcsh`). The app sends them no quoted path and
+  no script (ADR-022): its files by commands and its key install are refused for them.
 - The targets read each user's own `~/.ssh/authorized_keys` too, after `/keys/authorized_keys`:
   the keys the app installs on a server (SSH-136). A test leaves it absent when it ends.
 - SSH user: `spelaion`, on every server. Password `spelaion-test`: the targets accept it, the
