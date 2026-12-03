@@ -442,6 +442,12 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   address nothing answers; hostile names; and the file unchanged after every call. A child
   process started with a poisoned `KUBECONFIG` shows that the named file is the one read.
   Never the person's own kubeconfig: its default holds real clusters.
+- `Kubectl::port_forward` (SSH-103) registers a `Forward::Kubernetes` in `Forwards`, owned by
+  `ForwardOwner::Cluster`, and runs `kubectl port-forward` in a task `attach`ed to it, so
+  stopping the forward drops the child (`kill_on_drop`). `listening_port` reads kubectl's
+  "Forwarding from 127.0.0.1:…" line; when the child exits, its standard error is the
+  `Failed` message. Tested against the fixtures' `spelaion-forward/echo`: it answers, and the
+  forward is down after its pod is deleted.
 - Not here yet: a session in a pod (`kubectl exec` in a local pseudo-terminal), clusters
   through a bastion (CONT-10), and a team folder's cluster entries (CONT-11).
 

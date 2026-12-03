@@ -397,7 +397,7 @@ async fn run(tools: &Tools, forwards: &Forwards, id: ToolId, launch: Launch) -> 
             .map_err(|error| error.to_string())?
             .port();
         let forward_id = forwards.opening(
-            key.clone(),
+            crate::forwards::ForwardOwner::Connection(key.clone()),
             Forward::Local {
                 port: local,
                 to_host: target.host.clone(),

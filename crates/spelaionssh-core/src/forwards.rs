@@ -9,6 +9,9 @@
 //!   connection there comes back and is connected to the forward's target from this machine.
 //! - **Nothing reopens on its own**: a forward whose connection ends is `Failed`, with why, and
 //!   stays so until the person starts it again.
+//! - **A Kubernetes forward** (CONT-9, SSH-103) is `kubectl port-forward`'s, run by
+//!   [`crate::kube::Kubectl::port_forward`]: listed here with the others, and `Failed` with
+//!   `kubectl`'s message when it exits.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -47,6 +50,32 @@ pub enum Forward {
     /// A SOCKS5 proxy on `127.0.0.1:port` (0: a free port): each connection asks where to go,
     /// and goes there from the server.
     Dynamic { port: u16 },
+    /// `kubectl port-forward` on `127.0.0.1:port` (0: a free port) to `to_port` of a pod or a
+    /// service of `namespace`, in `context` (CONT-9, SSH-103).
+    Kubernetes {
+        port: u16,
+        context: String,
+        namespace: String,
+        target: KubeTarget,
+        to_port: u16,
+    },
+}
+
+/// What a Kubernetes forward reaches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KubeTarget {
+    Pod(String),
+    Service(String),
+}
+
+/// Whose forward it is: a server's, on its connection, or a cluster's, through `kubectl`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ForwardOwner {
+    Connection(ConnectionKey),
+    /// A cluster, by the kubeconfig context its forward names.
+    Cluster {
+        context: String,
+    },
 }
 
 /// A forward's lifecycle: one enum, its transitions in [`Forwards`].
@@ -67,7 +96,7 @@ pub enum ForwardState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForwardSummary {
     pub id: ForwardId,
-    pub connection: ConnectionKey,
+    pub owner: ForwardOwner,
     pub forward: Forward,
     pub state: ForwardState,
 }
@@ -80,7 +109,7 @@ pub struct ForwardEvent {
 }
 
 struct Entry {
-    connection: ConnectionKey,
+    owner: ForwardOwner,
     forward: Forward,
     state: ForwardState,
     task: Option<JoinHandle<()>>,
@@ -127,7 +156,7 @@ impl Forwards {
             .iter()
             .map(|(id, entry)| ForwardSummary {
                 id: *id,
-                connection: entry.connection.clone(),
+                owner: entry.owner.clone(),
                 forward: entry.forward.clone(),
                 state: entry.state.clone(),
             })
@@ -144,14 +173,14 @@ impl Forwards {
     }
 
     /// A new forward, `Opening`, before its connection is asked for.
-    pub(crate) fn opening(&self, connection: ConnectionKey, forward: Forward) -> ForwardId {
+    pub(crate) fn opening(&self, owner: ForwardOwner, forward: Forward) -> ForwardId {
         let mut state = self.lock();
         state.next += 1;
         let id = ForwardId(state.next);
         state.entries.insert(
             id,
             Entry {
-                connection,
+                owner,
                 forward,
                 state: ForwardState::Opening,
                 task: None,
@@ -264,6 +293,9 @@ async fn serve(
     connection: &Connection,
 ) -> Result<(), String> {
     match forward {
+        Forward::Kubernetes { .. } => {
+            Err("a Kubernetes forward is kubectl's, not a server connection's".into())
+        }
         Forward::Local {
             port,
             to_host,

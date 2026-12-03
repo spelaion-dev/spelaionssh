@@ -186,3 +186,39 @@ async fn each_kind_of_forward_reaches_a_service_behind_the_bastions() {
     forwards.stop(remote);
     assert_eq!(forwards.clear_finished(), 3);
 }
+
+/// A Kubernetes forward is kubectl's (SSH-103): asked of a server's connection it is refused
+/// before anything is read or listed. It needs no server.
+#[tokio::test]
+async fn a_kubernetes_forward_is_not_opened_on_a_server() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "servers/target.toml",
+        "schema_version = 1\nhost = \"127.0.0.1\"\nport = 9\nuser = \"nobody\"\n",
+    );
+    let core = Core::new(
+        Config::load(dir.path(), &[]),
+        KnownHosts {
+            team_files: Vec::new(),
+            user_file: None,
+            app_file: dir.path().join("app_known_hosts"),
+        },
+    );
+    let target = ConnectionKey::personal(ConnectionId::new("target"));
+    let refused = core
+        .open_forward(
+            &target,
+            Forward::Kubernetes {
+                port: 0,
+                context: "admin".into(),
+                namespace: "apps".into(),
+                target: spelaionssh_core::forwards::KubeTarget::Service("web".into()),
+                to_port: 80,
+            },
+            Arc::new(NonInteractive),
+        )
+        .await;
+    assert!(refused.is_err());
+    assert!(core.forwards().list().is_empty(), "nothing was listed");
+}
