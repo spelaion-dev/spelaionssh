@@ -114,6 +114,9 @@ pub struct ServerFile {
     /// What the session starts with. Not for Telnet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionSection>,
+    /// How the file explorer and transfers reach the server. Not for Telnet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<FilesSection>,
 }
 
 impl ServerFile {
@@ -142,6 +145,7 @@ impl ServerFile {
             legacy_algorithms: None,
             terminal: None,
             session: None,
+            files: None,
         }
     }
 }
@@ -214,6 +218,10 @@ pub struct FolderFile {
     /// folders below and the server's. Not applied to a Telnet server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionSection>,
+    /// Merged field by field with the `[files]` of the folders below and the server's. Not
+    /// applied to a Telnet server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<FilesSection>,
 }
 
 impl FolderFile {
@@ -273,6 +281,33 @@ pub struct SessionSection {
     /// Forward X11. Off when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x11: Option<bool>,
+}
+
+/// `[files]` (FILE-9): how the file explorer and transfers reach the server.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FilesSection {
+    /// `sftp` or `scp`, forced. When absent: SFTP, and commands with SCP on a server that has
+    /// no SFTP.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<FilesProtocol>,
+    /// The server's port for files when it is not the shell's: the files then go on a
+    /// connection of their own, through the same route, never on the session's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1))]
+    pub port: Option<u16>,
+    /// The character encoding of the server's file names, for showing and typing them: a name
+    /// stays the bytes the server gave. `utf-8` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_encoding: Option<String>,
+}
+
+/// `files.protocol`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum FilesProtocol {
+    Sftp,
+    Scp,
 }
 
 /// `password = { secret = "<reference>" }`: where a password is, never the password

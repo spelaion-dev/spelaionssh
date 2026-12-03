@@ -18,7 +18,8 @@ use indexmap::IndexMap;
 
 use crate::AuthMethod;
 use crate::model::{
-    FolderFile, KnockStep, PasswordRef, Protocol, ServerFile, SessionSection, TerminalSection,
+    FilesSection, FolderFile, KnockStep, PasswordRef, Protocol, ServerFile, SessionSection,
+    TerminalSection,
 };
 
 /// One field of a server, as [`InheritedServer::origin`] names it. Written as in the file,
@@ -51,6 +52,9 @@ pub enum Field {
     SessionEnv(String),
     SessionAgentForwarding,
     SessionX11,
+    FilesProtocol,
+    FilesPort,
+    FilesNameEncoding,
 }
 
 impl Field {
@@ -82,6 +86,9 @@ impl Field {
             "legacy_algorithms" => Field::LegacyAlgorithms,
             "terminal.type" => Field::TerminalType,
             "terminal.encoding" => Field::TerminalEncoding,
+            "files.protocol" => Field::FilesProtocol,
+            "files.port" => Field::FilesPort,
+            "files.name_encoding" => Field::FilesNameEncoding,
             "session.command" => Field::SessionCommand,
             "session.agent_forwarding" => Field::SessionAgentForwarding,
             "session.x11" => Field::SessionX11,
@@ -115,7 +122,10 @@ impl Field {
             | Field::SessionCommand
             | Field::SessionEnv(_)
             | Field::SessionAgentForwarding
-            | Field::SessionX11 => true,
+            | Field::SessionX11
+            | Field::FilesProtocol
+            | Field::FilesPort
+            | Field::FilesNameEncoding => true,
         }
     }
 
@@ -132,7 +142,10 @@ impl Field {
             | Field::SessionCommand
             | Field::SessionEnv(_)
             | Field::SessionAgentForwarding
-            | Field::SessionX11 => true,
+            | Field::SessionX11
+            | Field::FilesProtocol
+            | Field::FilesPort
+            | Field::FilesNameEncoding => true,
             Field::Name
             | Field::Description
             | Field::Tags
@@ -179,7 +192,10 @@ impl Field {
             | Field::SessionCommand
             | Field::SessionEnv(_)
             | Field::SessionAgentForwarding
-            | Field::SessionX11 => false,
+            | Field::SessionX11
+            | Field::FilesProtocol
+            | Field::FilesPort
+            | Field::FilesNameEncoding => false,
         }
     }
 }
@@ -212,6 +228,9 @@ impl fmt::Display for Field {
             Field::SessionEnv(variable) => return write!(f, "session.env.{variable}"),
             Field::SessionAgentForwarding => "session.agent_forwarding",
             Field::SessionX11 => "session.x11",
+            Field::FilesProtocol => "files.protocol",
+            Field::FilesPort => "files.port",
+            Field::FilesNameEncoding => "files.name_encoding",
         };
         f.write_str(name)
     }
@@ -289,6 +308,7 @@ struct Layer<'a> {
     legacy_algorithms: Option<bool>,
     terminal: Option<&'a TerminalSection>,
     session: Option<&'a SessionSection>,
+    files: Option<&'a FilesSection>,
 }
 
 impl<'a> Layer<'a> {
@@ -314,6 +334,7 @@ impl<'a> Layer<'a> {
             legacy_algorithms: folder.legacy_algorithms,
             terminal: folder.terminal.as_ref(),
             session: folder.session.as_ref(),
+            files: folder.files.as_ref(),
         }
     }
 
@@ -338,6 +359,7 @@ impl<'a> Layer<'a> {
             legacy_algorithms: server.legacy_algorithms,
             terminal: server.terminal.as_ref(),
             session: server.session.as_ref(),
+            files: server.files.as_ref(),
         }
     }
 
@@ -351,6 +373,7 @@ impl<'a> Layer<'a> {
             password: None,
             legacy_algorithms: None,
             session: None,
+            files: None,
             ..self
         }
     }
@@ -456,6 +479,21 @@ pub(crate) fn inherit(
             if let Some(encoding) = &terminal.encoding {
                 target.encoding = Some(encoding.clone());
                 set(Field::TerminalEncoding);
+            }
+        }
+        if let Some(files) = layer.files {
+            let target = merged.files.get_or_insert_with(FilesSection::default);
+            if let Some(protocol) = files.protocol {
+                target.protocol = Some(protocol);
+                set(Field::FilesProtocol);
+            }
+            if let Some(port) = files.port {
+                target.port = Some(port);
+                set(Field::FilesPort);
+            }
+            if let Some(encoding) = &files.name_encoding {
+                target.name_encoding = Some(encoding.clone());
+                set(Field::FilesNameEncoding);
             }
         }
         if let Some(session) = layer.session {

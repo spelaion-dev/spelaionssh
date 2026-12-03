@@ -376,7 +376,7 @@ fn an_invalid_server_is_refused_with_every_reason() {
         ("no-user", "host = \"h\"\n", vec!["needs a `user`"]),
         (
             "empty",
-            "host = \" \"\nuser = \"\"\nport = 0\nauth = []\nconnect_timeout = 0\n[terminal]\ntype = \"\"\n",
+            "host = \" \"\nuser = \"\"\nport = 0\nauth = []\nconnect_timeout = 0\n[terminal]\ntype = \"\"\n[files]\nport = 0\nname_encoding = \" \"\n",
             vec![
                 "`host` is empty",
                 "`user` is empty",
@@ -384,16 +384,19 @@ fn an_invalid_server_is_refused_with_every_reason() {
                 "`auth` lists no way",
                 "`connect_timeout` is 0",
                 "`terminal.type` is empty",
+                "`files.port` is 0",
+                "`files.name_encoding` is empty",
             ],
         ),
         (
             "telnet",
-            "protocol = \"telnet\"\nhost = \"h\"\nuser = \"u\"\nauth = [\"agent\"]\npassword = { secret = \"prompt\" }\n[session]\ncommand = \"x\"\n",
+            "protocol = \"telnet\"\nhost = \"h\"\nuser = \"u\"\nauth = [\"agent\"]\npassword = { secret = \"prompt\" }\n[session]\ncommand = \"x\"\n[files]\nprotocol = \"scp\"\n",
             vec![
                 "`user` is not for a Telnet",
                 "`auth`",
                 "`password`",
                 "`[session]`",
+                "`[files]` is not for a Telnet",
             ],
         ),
     ];

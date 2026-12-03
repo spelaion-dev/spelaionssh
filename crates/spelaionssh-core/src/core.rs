@@ -526,7 +526,10 @@ impl Core {
     }
 
     /// Opens the files of `key`'s server (ADR-010, SSH-51): an SFTP channel on its route's
-    /// connection, the one its sessions use, so nothing logs in again when one is open. A
+    /// connection, the one its sessions use, so nothing logs in again when one is open. Its
+    /// `[files]` decide the rest (FILE-9): SCP forced, or SFTP with no fallback; another port,
+    /// on a connection of their own through the same route, with the secrets it reads and the
+    /// keys the person unlocked; the encoding names are shown and typed in. A
     /// server with no connection yet is connected to as a session would be, its secrets read
     /// and its questions asked through `interaction`. Every SFTP channel is a session the server
     /// counts (ADR-021).
@@ -581,13 +584,20 @@ impl Core {
         crate::files::FilesError,
     > {
         use crate::files::FilesError;
-        let connection = self
+        let mut connection = self
             .shared
             .config
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .resolve(key)
             .map_err(|error| FilesError::Unavailable(error.to_string()))?;
+        // A port for files (`files.port`, FILE-9): the same route and credentials to another
+        // port of the server, so a connection of the files' own, in the same route actor.
+        if let (Some(port), spelaionssh_config::ResolvedEndpoint::Ssh { server }) =
+            (connection.files.port, &mut connection.endpoint)
+        {
+            server.port = port;
+        }
         let (owned, keychain, programs) = (
             connection.clone(),
             self.shared.keychain.clone(),

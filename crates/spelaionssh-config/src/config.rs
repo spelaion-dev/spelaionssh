@@ -21,10 +21,10 @@ use crate::trust::{
 use crate::types::{TypeRefusal, TypesLayer, load_types, resolve_type, safeguards_snapshot};
 use crate::vars::{self, Piece, UserVariables, load_user_variables};
 use crate::{
-    AgentAccess, AuthMethod, ConnectionId, ConnectionKey, FieldChange, FolderRoot, Knock,
-    KnockProtocol, NetworkOptions, PortKnock, ResolveError, ResolvedConnection, ResolvedEndpoint,
-    ResolvedHop, ResolvedRoute, SecretOwner, SecretRef, SessionOptions, TeamKnownHosts,
-    TerminalOptions, secret_reference,
+    AgentAccess, AuthMethod, ConnectionId, ConnectionKey, FieldChange, FileOptions, FolderRoot,
+    Knock, KnockProtocol, NetworkOptions, PortKnock, ResolveError, ResolvedConnection,
+    ResolvedEndpoint, ResolvedHop, ResolvedRoute, SecretOwner, SecretRef, SessionOptions,
+    TeamKnownHosts, TerminalOptions, secret_reference,
 };
 
 /// The personal folder and the open team folders, loaded. A file that does not load is a
@@ -2001,6 +2001,10 @@ pub(crate) fn check_server(
     };
 
     let terminal = terminal_options(server, &mut problems);
+    let files = match protocol {
+        Protocol::Ssh => file_options(server, &mut problems),
+        Protocol::Telnet => FileOptions::default(),
+    };
     // A server's own keep-alive and timeout apply when it has no network profile; with one,
     // the profile's apply to every hop (ADR-017). `tunnel = ""` is no profile, whatever a
     // folder above says.
@@ -2058,6 +2062,12 @@ pub(crate) fn check_server(
                         .into(),
                 ));
             }
+            if server.files.is_some() {
+                problems.list.push((
+                    None,
+                    "`[files]` is not for a Telnet server: it has no file transfer".into(),
+                ));
+            }
             ResolvedEndpoint::Telnet {
                 host: host.to_owned(),
                 port,
@@ -2090,6 +2100,7 @@ pub(crate) fn check_server(
         environment,
         terminal,
         session,
+        files,
         network,
         knock,
         // A folder's reaches only SSH servers (`ssh_only`), and a Telnet server's own is
@@ -2223,6 +2234,24 @@ fn terminal_options(server: &ServerFile, problems: &mut Problems<'_>) -> Termina
             Some(value) => *target = value.to_owned(),
             None => {}
         }
+    }
+    options
+}
+
+fn file_options(server: &ServerFile, problems: &mut Problems<'_>) -> FileOptions {
+    let mut options = FileOptions::default();
+    let Some(files) = &server.files else {
+        return options;
+    };
+    options.protocol = files.protocol;
+    match files.port {
+        Some(0) => problems.push(Field::FilesPort, "`files.port` is 0"),
+        port => options.port = port,
+    }
+    match files.name_encoding.as_deref().map(str::trim) {
+        Some("") => problems.push(Field::FilesNameEncoding, "`files.name_encoding` is empty"),
+        Some(label) => options.name_encoding = label.to_owned(),
+        None => {}
     }
     options
 }

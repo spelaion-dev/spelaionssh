@@ -45,6 +45,17 @@
         "null"
       ]
     },
+    "files": {
+      "description": "How the file explorer and transfers reach the server. Not for Telnet.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FilesSection"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "host": {
       "description": "The server's name or address.",
       "type": "string"
@@ -209,6 +220,49 @@
         "password",
         "keyboard-interactive"
       ]
+    },
+    "FilesProtocol": {
+      "description": "`files.protocol`.",
+      "type": "string",
+      "enum": [
+        "sftp",
+        "scp"
+      ]
+    },
+    "FilesSection": {
+      "description": "`[files]` (FILE-9): how the file explorer and transfers reach the server.",
+      "type": "object",
+      "properties": {
+        "name_encoding": {
+          "description": "The character encoding of the server's file names, for showing and typing them: a name\nstays the bytes the server gave. `utf-8` when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "port": {
+          "description": "The server's port for files when it is not the shell's: the files then go on a\nconnection of their own, through the same route, never on the session's.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 1
+        },
+        "protocol": {
+          "description": "`sftp` or `scp`, forced. When absent: SFTP, and commands with SCP on a server that has\nno SFTP.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FilesProtocol"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "KnockProtocol": {
       "description": "How a port is knocked (ROUTE-7). In a file it is written `tcp` or `udp`.",

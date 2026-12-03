@@ -14,10 +14,10 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_config::{
     AuthMethod, Config, ConnectionId, ConnectionKey, DeleteError, EnvironmentBadge, Field,
-    FieldChange, FolderListing, FolderRoot, FolderTrust, ItemReview, KnockProtocol, KnockStep,
-    LayerError, Listing, MoveError, OpenFolderError, PasswordRef, Protocol, ReviewItem, ServerFile,
-    SessionSection, TerminalSection, Tone, TrustError, open_team_folder_entries, open_team_folders,
-    personal_folder,
+    FieldChange, FilesProtocol, FilesSection, FolderListing, FolderRoot, FolderTrust, ItemReview,
+    KnockProtocol, KnockStep, LayerError, Listing, MoveError, OpenFolderError, PasswordRef,
+    Protocol, ReviewItem, ServerFile, SessionSection, TerminalSection, Tone, TrustError,
+    open_team_folder_entries, open_team_folders, personal_folder,
 };
 use spelaionssh_desktop_macros::command;
 
@@ -75,6 +75,32 @@ impl From<ProtocolItem> for Protocol {
         match protocol {
             ProtocolItem::Ssh => Self::Ssh,
             ProtocolItem::Telnet => Self::Telnet,
+        }
+    }
+}
+
+/// `files.protocol`: SFTP or SCP, forced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum FilesProtocolItem {
+    Sftp,
+    Scp,
+}
+
+impl From<FilesProtocol> for FilesProtocolItem {
+    fn from(protocol: FilesProtocol) -> Self {
+        match protocol {
+            FilesProtocol::Sftp => Self::Sftp,
+            FilesProtocol::Scp => Self::Scp,
+        }
+    }
+}
+
+impl From<FilesProtocolItem> for FilesProtocol {
+    fn from(protocol: FilesProtocolItem) -> Self {
+        match protocol {
+            FilesProtocolItem::Sftp => Self::Sftp,
+            FilesProtocolItem::Scp => Self::Scp,
         }
     }
 }
@@ -300,12 +326,18 @@ pub struct ConnectionFields {
     pub session_env: Option<Vec<EnvVarItem>>,
     pub agent_forwarding: Option<bool>,
     pub x11: Option<bool>,
+    /// `null` lets the app choose: SFTP, then commands with SCP.
+    pub files_protocol: Option<FilesProtocolItem>,
+    /// A port for files that is not the shell's: a connection of its own.
+    pub files_port: Option<u16>,
+    pub files_name_encoding: Option<String>,
 }
 
 impl ConnectionFields {
     fn of(server: &ServerFile) -> Self {
         let terminal = server.terminal.clone().unwrap_or_default();
         let session = server.session.clone().unwrap_or_default();
+        let files = server.files.clone().unwrap_or_default();
         Self {
             name: server.name.clone().unwrap_or_default(),
             description: server.description.clone(),
@@ -349,6 +381,9 @@ impl ConnectionFields {
             }),
             agent_forwarding: session.agent_forwarding,
             x11: session.x11,
+            files_protocol: files.protocol.map(Into::into),
+            files_port: files.port,
+            files_name_encoding: files.name_encoding,
         }
     }
 
@@ -410,6 +445,12 @@ impl ConnectionFields {
             x11: self.x11,
         };
         server.session = (session != SessionSection::default()).then_some(session);
+        let files = FilesSection {
+            protocol: self.files_protocol.map(Into::into),
+            port: self.files_port,
+            name_encoding: said(self.files_name_encoding),
+        };
+        server.files = (files != FilesSection::default()).then_some(files);
         if server.protocol == Some(Protocol::Telnet) {
             server.user = None;
             server.auth = None;
@@ -418,6 +459,7 @@ impl ConnectionFields {
             server.password = None;
             server.legacy_algorithms = None;
             server.session = None;
+            server.files = None;
         }
     }
 }
@@ -439,6 +481,7 @@ fn shown(server: &ServerFile, field: &Field) -> Option<String> {
     let flag = |value: Option<bool>| value.map(|value| value.to_string());
     let terminal = server.terminal.clone().unwrap_or_default();
     let session = server.session.clone().unwrap_or_default();
+    let files = server.files.clone().unwrap_or_default();
     match field {
         Field::Name | Field::Description | Field::Host | Field::Certificate => None,
         Field::Tags => server.tags.as_ref().map(|tags| tags.join(", ")),
@@ -488,6 +531,12 @@ fn shown(server: &ServerFile, field: &Field) -> Option<String> {
         Field::SessionEnv(name) => session.env.and_then(|env| env.get(name).cloned()),
         Field::SessionAgentForwarding => flag(session.agent_forwarding),
         Field::SessionX11 => flag(session.x11),
+        Field::FilesProtocol => files.protocol.map(|protocol| match protocol {
+            FilesProtocol::Sftp => "sftp".to_owned(),
+            FilesProtocol::Scp => "scp".to_owned(),
+        }),
+        Field::FilesPort => files.port.map(|port| port.to_string()),
+        Field::FilesNameEncoding => files.name_encoding,
     }
 }
 

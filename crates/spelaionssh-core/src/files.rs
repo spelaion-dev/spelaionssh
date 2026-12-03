@@ -25,7 +25,7 @@ use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::client::{Config as SftpConfig, RawSftpSession, SftpSession};
 use russh_sftp::protocol::{FileAttributes, OpenFlags, Packet, StatusCode};
 use spelaion_transport::{Interaction, RouteSpec, Secret, TransportError};
-use spelaionssh_config::{ResolvedConnection, ResolvedEndpoint};
+use spelaionssh_config::{FilesProtocol, ResolvedConnection, ResolvedEndpoint};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 
@@ -166,6 +166,14 @@ pub enum FilesError {
     TimedOut { path: String },
     #[error("{path}: {message}")]
     Local { path: String, message: String },
+    /// `files.name_encoding` names no encoding `encoding_rs` knows (the WHATWG's labels).
+    #[error("unknown character encoding \"{0}\" in files.name_encoding")]
+    UnknownNameEncoding(String),
+    /// A name typed has a character the server's `files.name_encoding` cannot hold.
+    #[error(
+        "\"{name}\": a character of it has no place in {encoding}, the server's encoding of names"
+    )]
+    NotInNameEncoding { name: String, encoding: String },
 }
 
 fn failure(path: &RemotePath, error: SftpError) -> FilesError {
@@ -520,12 +528,15 @@ struct Features {
 
 /// A server's files: the explorer's SFTP channel, and how to open a transfer's.
 pub struct Files {
-    /// `None` for a server without SFTP: everything goes by commands and SCP (SSH-57).
+    /// `None` for a server without SFTP, or whose file forces SCP: everything goes by commands
+    /// and SCP (SSH-57).
     explorer: Option<Mutex<Arc<Explorer>>>,
     opener: Opener,
     features: Features,
     number: u32,
     names: Mutex<Names>,
+    /// `files.name_encoding`: how names are shown and typed, never what they are.
+    name_encoding: &'static encoding_rs::Encoding,
 }
 
 #[derive(Default)]
@@ -547,6 +558,10 @@ impl Files {
         if matches!(connection.endpoint, ResolvedEndpoint::Telnet { .. }) {
             return Err(FilesError::NotSsh);
         }
+        let label = connection.files.name_encoding.trim();
+        let name_encoding = encoding_rs::Encoding::for_label(label.as_bytes())
+            .ok_or_else(|| FilesError::UnknownNameEncoding(label.to_owned()))?;
+        let forced = connection.files.protocol;
         let how = match as_user {
             None => How::Subsystem,
             Some(user) if plain_user(user) => How::Sudo {
@@ -566,11 +581,31 @@ impl Files {
             interaction,
             how,
         };
+        if forced == Some(FilesProtocol::Scp) {
+            return match &opener.how {
+                How::Subsystem => {
+                    Files::without_sftp(opener, "files.protocol is scp".into(), name_encoding).await
+                }
+                How::Sudo { user, .. } => Err(FilesError::Failed {
+                    path: format!("sudo -u {user}"),
+                    message: "browsing as another account needs SFTP, and files.protocol is scp"
+                        .into(),
+                }),
+            };
+        }
         let channel = match opener.channel(route, Asker::Person).await {
             Ok(channel) => channel,
-            // No SFTP subsystem: listings by commands, contents by SCP (FILE-6, SSH-57).
-            Err(FilesError::NoSftp(why)) if matches!(opener.how, How::Subsystem) => {
-                return Files::without_sftp(opener, why).await;
+            // No SFTP subsystem: listings by commands, contents by SCP (FILE-6, SSH-57), unless
+            // the server's file says SFTP.
+            Err(FilesError::NoSftp(why))
+                if matches!(opener.how, How::Subsystem) && forced.is_none() =>
+            {
+                return Files::without_sftp(opener, why, name_encoding).await;
+            }
+            Err(FilesError::NoSftp(why)) if forced == Some(FilesProtocol::Sftp) => {
+                return Err(FilesError::NoSftp(format!(
+                    "{why}; files.protocol is sftp, so SCP is not tried"
+                )));
             }
             Err(error) => return Err(error),
         };
@@ -592,11 +627,17 @@ impl Files {
             features,
             number,
             names: Mutex::new(Names::default()),
+            name_encoding,
         })
     }
 
-    /// Files of a server with no SFTP subsystem, where it has `scp` (SSH-57).
-    async fn without_sftp(opener: Opener, why: String) -> Result<Files, FilesError> {
+    /// Files of a server with no SFTP subsystem, or whose file forces SCP, where it has `scp`
+    /// (SSH-57).
+    async fn without_sftp(
+        opener: Opener,
+        why: String,
+        name_encoding: &'static encoding_rs::Encoding,
+    ) -> Result<Files, FilesError> {
         let (status, _, _, number) = run_on(&opener, "command -v scp").await?;
         if status != 0 {
             return Err(FilesError::NoSftp(format!(
@@ -609,11 +650,37 @@ impl Files {
             features: Features::default(),
             number,
             names: Mutex::new(Names::default()),
+            name_encoding,
         })
     }
 
-    /// Whether these files go by commands and SCP, the server having no SFTP: then
-    /// [`Files::missing`] says what cannot be done.
+    /// A name or a path of the server as a person reads it, in the server's
+    /// `files.name_encoding` (UTF-8 unless its file says another): a byte that does not decode
+    /// is shown as U+FFFD. The name itself stays the server's bytes: an entry is used again by
+    /// them, whatever it shows.
+    pub fn name_text(&self, bytes: &[u8]) -> String {
+        self.name_encoding
+            .decode_without_bom_handling(bytes)
+            .0
+            .into_owned()
+    }
+
+    /// A name a person typed, as the server's bytes in its `files.name_encoding`; refused when
+    /// a character has no place in that encoding, never sent changed.
+    pub fn name_bytes(&self, text: &str) -> Result<Vec<u8>, FilesError> {
+        let (bytes, written_in, unmappable) = self.name_encoding.encode(text);
+        // An encoding that is only decoded (UTF-16) is written as UTF-8 by `encode`.
+        if unmappable || written_in != self.name_encoding {
+            return Err(FilesError::NotInNameEncoding {
+                name: text.to_owned(),
+                encoding: self.name_encoding.name().to_owned(),
+            });
+        }
+        Ok(bytes.into_owned())
+    }
+
+    /// Whether these files go by commands and SCP, the server having no SFTP or its file
+    /// forcing SCP: then [`Files::missing`] says what cannot be done.
     pub fn without_sftp_subsystem(&self) -> bool {
         self.explorer.is_none()
     }

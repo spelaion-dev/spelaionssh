@@ -226,6 +226,7 @@ mod tests {
             legacy_algorithms: false,
             terminal: TerminalOptions::default(),
             session: SessionOptions::default(),
+            files: spelaionssh_config::FileOptions::default(),
             network: NetworkOptions {
                 keepalive_interval: None,
                 keepalive_count: 5,

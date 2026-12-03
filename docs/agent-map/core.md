@@ -241,6 +241,17 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   handing the channel to SFTP. `tests/files_as_user.rs` reads `/root/secret.txt` in
   testing/docker as `spelaion` (no password) and `spelaion-sudo` (its password, asked once),
   and tries a wrong password and names that are not accounts.
+- **Done for `[files]` (SSH-123, FILE-9)**: `Core::files` moves the endpoint to `files.port`
+  before planning the route, so the files get a connection of their own in the same route
+  actor (`same_route` tells it apart; no "another connection?" question, since none of the
+  route's connections serves it), with the secrets read again and the unlocked keys; a typed
+  password that was not kept is asked again. `Files::open` reads `files.protocol` (`scp` goes
+  to `without_sftp` at once; `sftp` never falls back) and `files.name_encoding`
+  (`name_text`/`name_bytes`, with `encoding_rs`; names stay bytes everywhere else, and a name
+  typed with a character the encoding lacks is refused). `tests/files_options.rs`: SCP forced
+  on the target, SFTP forced on target-nosftp, the shell on the one-session port with the files
+  on the normal one and one passphrase question in all, and a Latin-1 name shown right with the
+  encoding and downloaded and renamed without it.
 - **Done in `src/transfers.rs` (SSH-52)**: the queue, `Core::transfers`. A scheduler starts
   queued jobs in order while their connection runs fewer than two; each running job is a task
   with its own SFTP channel (`Files::queued_transfer_session`, `Asker::App`), a progress

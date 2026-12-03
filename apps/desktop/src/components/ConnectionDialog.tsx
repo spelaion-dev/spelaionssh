@@ -121,7 +121,9 @@ export function ConnectionDialog({
               checked.problem.field === "keepaliveInterval" ||
               checked.problem.field === "keepaliveCount"
             ? "session"
-            : "route";
+            : checked.problem.field === "filesPort"
+              ? "files"
+              : "route";
       setOpen((now) => new Set([...now, section]));
       return null;
     }
@@ -219,6 +221,8 @@ export function ConnectionDialog({
         return t("editor.keepaliveCountInvalid");
       case "knockPause":
         return t("editor.knockPauseInvalid");
+      case "filesPort":
+        return t("connectionDialog.portInvalid");
       case "knock":
       case "sessionEnv":
         return null;
@@ -652,6 +656,56 @@ export function ConnectionDialog({
             />
           </div>
         </EditorSection>
+
+        {ssh && (
+          <EditorSection
+            title={t("editor.files")}
+            open={open.has("files")}
+            onToggle={() => toggle("files")}
+            closedNote={closedNote("files")}
+          >
+            <SelectField
+              id={field("filesProtocol")}
+              label={t("editor.filesProtocol")}
+              value={form.filesProtocol}
+              options={[
+                {
+                  value: "default",
+                  label: from("files.protocol")
+                    ? t("editor.asFolders", { value: from("files.protocol")?.value })
+                    : t("editor.filesProtocolDefault"),
+                },
+                { value: "sftp", label: t("editor.filesSftp") },
+                { value: "scp", label: t("editor.filesScp") },
+              ]}
+              onChange={(value) => set("filesProtocol", value)}
+              help={from("files.protocol") ? t("editor.inheritedFrom", { file: from("files.protocol")?.from }) : null}
+            />
+            <div className="field-row">
+              <TextField
+                className="field field-port"
+                id={field("filesPort")}
+                label={t("editor.filesPort")}
+                value={form.filesPort}
+                onChange={(value) => set("filesPort", value)}
+                placeholder={placeholder("files.port")}
+                help={inheritedHelp("files.port", t("editor.filesPortHelp"))}
+                error={problemText("filesPort")}
+                numeric
+              />
+              <TextField
+                className="field field-grow"
+                id={field("filesNameEncoding")}
+                label={t("editor.filesNameEncoding")}
+                value={form.filesNameEncoding}
+                onChange={(value) => set("filesNameEncoding", value)}
+                placeholder={placeholder("files.name_encoding", "utf-8")}
+                help={inheritedHelp("files.name_encoding", t("editor.filesNameEncodingHelp"))}
+                code
+              />
+            </div>
+          </EditorSection>
+        )}
 
         </fieldset>
         <CheckResults state={check.state} onCancel={check.cancel} />
