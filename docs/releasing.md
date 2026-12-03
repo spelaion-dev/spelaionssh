@@ -115,6 +115,9 @@ secret is read. The run's summary shows the installers' sizes and the notes a re
 - **Versions**: the tag, `tauri.conf.json`, `package.json` and `Cargo.toml` agree
   (`apps/desktop/scripts/release.mjs version`).
 - **Size**: each installer against PERF-2 (`release.mjs sizes`).
+- **Update signatures** (SSH-175): every update artifact verifies against the public key its
+  build gave the app (`release.mjs verify-artifacts`): for a tag the committed one, so a secret
+  that is not the key the app trusts stops the run before anything is published.
 - **Update manifest**: `latest.json` from the signatures (`release.mjs manifest`).
 - **Update test** (`apps/desktop/scripts/update-e2e.mjs`), on each system: two throwaway keys
   made by the test, the app built as 0.0.1 and 0.0.2 with `--features update-test` (a build that

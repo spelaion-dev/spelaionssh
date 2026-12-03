@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
-import { INSTALLER_BUDGET, buildManifest, checkSizes, checkVersions, cratesVersion, formatNotes, signedVersion, updateConfig, verifySignature } from "./release.mjs";
+import { INSTALLER_BUDGET, buildManifest, checkSizes, checkVersions, cratesVersion, formatNotes, signedVersion, updateConfig, verifyArtifacts, verifySignature } from "./release.mjs";
 
 const root = resolve(import.meta.dirname, "../../..");
 
@@ -197,4 +197,16 @@ test("the committed public key is a minisign Ed25519 key", () => {
   const key = Buffer.from(Buffer.from(committed.plugins.updater.pubkey, "base64").toString("utf8").split(NL)[1], "base64");
   assert.equal(key.length, 42);
   assert.equal(key.subarray(0, 2).toString("latin1"), "Ed");
+});
+
+test("update artifacts signed by the key the app trusts pass, and a release signed by another key is refused before publishing", () => {
+  const artifact = { name: "update-probe.txt", data: probe, signature: probeSignature };
+  assert.deepEqual(verifyArtifacts([artifact], probeKey), ["update-probe.txt"]);
+  // The committed key is the owner's, not the throwaway one that signed the fixture: as if the
+  // secret were not the key the app carries.
+  assert.throws(
+    () => verifyArtifacts([artifact], committed.plugins.updater.pubkey),
+    /update-probe\.txt\.sig does not verify .*Signed by key [0-9A-F]{16}, not by the app's key 51BCE9748007D511.*TAURI_SIGNING_PRIVATE_KEY is not the key.*Nothing was published/,
+  );
+  assert.throws(() => verifyArtifacts([], probeKey), /No update artifact/);
 });

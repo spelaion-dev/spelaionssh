@@ -11,6 +11,10 @@
 //   node scripts/release.mjs manifest vX.Y.Z NOTES DIR
 //                                               DIR/latest.json, the signed update manifest, from
 //                                               the update artifacts in DIR and their `.sig` files
+//   node scripts/release.mjs verify-artifacts DIR CONFIG
+//                                               every update artifact in DIR against its `.sig`
+//                                               and the public key of CONFIG (the updater's
+//                                               configuration the build used): before publishing
 //   node scripts/release.mjs verify-signature FILE SIG
 //                                               whether SIG, a Tauri update signature, is FILE
 //                                               signed by the key of tauri.update.conf.json
@@ -192,6 +196,26 @@ export function verifySignature(data, signature, pubkey) {
   return comment;
 }
 
+/**
+ * Every update artifact (`files`: its name, its bytes and its `.sig`) verified against
+ * `pubkey`, the key the app built with them trusts. Throws on the first that does not verify,
+ * saying that the secret that signed is not the key whose public half the app carries: a
+ * release with it would have its updates refused by every installed copy (SSH-175).
+ */
+export function verifyArtifacts(files, pubkey) {
+  if (files.length === 0) throw new Error("No update artifact to verify");
+  for (const { name, data, signature } of files) {
+    try {
+      verifySignature(data, signature, pubkey);
+    } catch (error) {
+      throw new Error(
+        `${name}.sig does not verify against the public key the app trusts (${error.message}). TAURI_SIGNING_PRIVATE_KEY is not the key whose public half is in tauri.update.conf.json: installed copies would refuse this release's updates. Nothing was published.`,
+      );
+    }
+  }
+  return files.map(({ name }) => name);
+}
+
 function git(...args) {
   return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
@@ -270,6 +294,19 @@ function main([command, ...args]) {
       for (const name of skipped) console.log(`::warning::${name} has no update signature: it is not in latest.json`);
       return;
     }
+    case "verify-artifacts": {
+      const [dir, config] = args;
+      if (!dir || !config) throw new Error("usage: release.mjs verify-artifacts DIR CONFIG");
+      const pubkey = JSON.parse(readFileSync(config, "utf8")).plugins.updater.pubkey;
+      const files = readdirSync(dir)
+        .filter((name) => name.endsWith(".sig"))
+        .map((sig) => {
+          const name = sig.slice(0, -".sig".length);
+          return { name, data: readFileSync(join(dir, name)), signature: readFileSync(join(dir, sig), "utf8") };
+        });
+      for (const name of verifyArtifacts(files, pubkey)) console.log(`${name}: signed by the key the app trusts`);
+      return;
+    }
     case "verify-signature": {
       const [file, sig] = args;
       if (!file || !sig) throw new Error("usage: release.mjs verify-signature FILE SIG");
@@ -279,7 +316,7 @@ function main([command, ...args]) {
       return;
     }
     default:
-      throw new Error("usage: release.mjs version [tag] | notes [tag] | sizes FILE… | update-config OUT [PUBKEY_FILE] | manifest TAG NOTES DIR | verify-signature FILE SIG");
+      throw new Error("usage: release.mjs version [tag] | notes [tag] | sizes FILE… | update-config OUT [PUBKEY_FILE] | manifest TAG NOTES DIR | verify-artifacts DIR CONFIG | verify-signature FILE SIG");
   }
 }
 
