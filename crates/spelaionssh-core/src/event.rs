@@ -69,4 +69,15 @@ pub enum SessionNotice {
     /// The server did not set these environment variables (an OpenSSH server sets only the
     /// names its `AcceptEnv` lists): the session goes on without them.
     EnvRefused { names: Vec<String> },
+    /// X11 is forwarded to `display` (SSH-72): while the connection is up, a program on the
+    /// server can show windows on it, watch it and type into it.
+    X11Forwarded { display: String },
+    /// The server refused X11 forwarding: the session goes on without it.
+    X11Refused,
+    /// X11 is not forwarded because no X server answers here (`display`, `None` when none is
+    /// set), and why: the session goes on without it.
+    X11Unavailable {
+        display: Option<String>,
+        why: String,
+    },
 }

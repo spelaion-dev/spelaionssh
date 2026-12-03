@@ -19,7 +19,8 @@ export type TypedField =
   | "keepaliveInterval"
   | "lockUnusedKeysAfter"
   | "logDirectory"
-  | "logFileName";
+  | "logFileName"
+  | "x11Display";
 
 /** The control of a setting the configuration refused, by its place in the file. */
 export function fieldOf(place: string): keyof Settings | null {
@@ -47,7 +48,9 @@ export function fieldOf(place: string): keyof Settings | null {
     case "session_log.directory":
       return "logDirectory";
     case "session_log.file_name":
-      return "logFileName";
+      return "logFileName"
+    case "connection.x11_display":
+      return "x11Display";
     default:
       return null;
   }

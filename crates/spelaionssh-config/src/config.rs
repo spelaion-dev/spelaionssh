@@ -48,6 +48,8 @@ pub struct Config {
     network_defaults: NetworkOptions,
     /// The settings' `[session_log]`.
     session_log: SessionLogSettings,
+    /// The person's `connection.x11_display`, for servers with X11 forwarding (SSH-72).
+    x11_display: Option<String>,
     /// Each open team folder's `connection-types.toml`.
     team_types: Vec<(FolderRoot, TypesLayer)>,
     /// `ssh/trusted-folders.toml`.
@@ -272,6 +274,7 @@ impl Config {
             profiles: Vec::new(),
             network_defaults: NetworkOptions::default(),
             session_log: SessionLogSettings::default(),
+            x11_display: None,
             team_types: Vec::new(),
             trust: load_trust(personal),
             unreachable: Vec::new(),
@@ -602,6 +605,15 @@ impl Config {
         self
     }
 
+    /// The X display servers with `session.x11` forward to: the person's
+    /// `connection.x11_display` in `ssh/settings.toml`. Empty, the app's `DISPLAY`.
+    #[must_use]
+    pub fn with_x11_display(mut self, display: &str) -> Config {
+        let display = display.trim();
+        self.x11_display = (!display.is_empty()).then(|| display.to_owned());
+        self
+    }
+
     pub fn resolve(&self, key: &ConnectionKey) -> Result<ResolvedConnection, ResolveError> {
         self.resolve_with(key, &|name| std::env::var(name).ok())
     }
@@ -715,6 +727,10 @@ impl Config {
                 .as_ref()
                 .and_then(|session| session.log),
         );
+        // The person's display, never a file's: a server's file only turns forwarding on.
+        if resolved.session.x11 {
+            resolved.session.x11_display.clone_from(&self.x11_display);
+        }
         Ok(resolved)
     }
 
@@ -2114,6 +2130,7 @@ pub(crate) fn check_server(
                 .collect(),
             agent_forwarding: session.agent_forwarding.unwrap_or(false),
             x11: session.x11.unwrap_or(false),
+            x11_display: None,
         },
         None => SessionOptions::default(),
     };

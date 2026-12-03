@@ -414,6 +414,32 @@ impl SessionChannel {
         self.answer("agent forwarding", sent).await
     }
 
+    /// Asks the server to forward X11 to `display` for this channel (SSH-72): `false` when it
+    /// refuses. The server is given a made-up cookie, never the display's own; a program there
+    /// that does not present it is dropped before anything reaches the display. Before the
+    /// shell or the command; the caller checks that the display answers first.
+    pub async fn request_x11(
+        &mut self,
+        display: &crate::x11::X11Display,
+    ) -> Result<bool, TransportError> {
+        let forwarding = self
+            ._connection
+            .route
+            .x11_forwarding(display)
+            .ok_or_else(|| TransportError::Other("no cookie could be made up for X11".into()))?;
+        let sent = self
+            .channel()?
+            .request_x11(
+                true,
+                false,
+                "MIT-MAGIC-COOKIE-1",
+                forwarding.fake_hex(),
+                forwarding.screen(),
+            )
+            .await;
+        self.answer("X11 forwarding", sent).await
+    }
+
     /// Starts the user's shell.
     pub async fn shell(&mut self) -> Result<(), TransportError> {
         let sent = self.channel()?.request_shell(true).await;

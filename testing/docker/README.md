@@ -111,6 +111,8 @@ and the Telnet server logs in.
   local ones.
 - The targets accept the environment variables `LANG` and `SPELAION_*` (`AcceptEnv`, SSH-71), so
   a test sees one set and another refused, and allow agent forwarding (OpenSSH's default).
+- The targets forward X11 (`X11Forwarding yes`, SSH-72), with `xauth` for sshd's cookie and
+  `xset` as a client to try it. The X server is the test's own, on this machine.
 - Both targets run an echo service on their own `127.0.0.1:7777`, which only a forward from
   the target reaches.
 - Every server has `vim` and `htop`, the full-screen programs the core's copy of the screen

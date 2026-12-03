@@ -627,6 +627,7 @@ export function ConnectionDialog({
                     value={form.x11}
                     options={switchChoices("session.x11")}
                     onChange={(value) => set("x11", value)}
+                    help={inheritedHelp("session.x11", t("editor.x11Help"))}
                   />
                 </div>
               </div>

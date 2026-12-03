@@ -107,6 +107,8 @@ pub struct SettingsItem {
     pub keepalive_interval: u32,
     /// Minutes; 0 keeps an unlocked key until "Lock keys" or the app closes.
     pub lock_unused_keys_after: u32,
+    /// The X display for X11 forwarding (SSH-72); empty, the app's `DISPLAY`.
+    pub x11_display: String,
     pub follow_active_tab: bool,
     /// Ask for a newer version when the app starts (SSH-76).
     pub check_updates_on_start: bool,
@@ -149,6 +151,7 @@ impl From<&config::Settings> for SettingsItem {
             close_question: s.closing.ask.into(),
             keepalive_interval: s.connection.keepalive_interval,
             lock_unused_keys_after: s.connection.lock_unused_keys_after,
+            x11_display: s.connection.x11_display.clone(),
             follow_active_tab: s.tree.follow_active_tab,
             check_updates_on_start: s.updates.check_on_start,
             offer_prereleases: s.updates.prereleases,
@@ -206,6 +209,7 @@ impl From<SettingsItem> for config::Settings {
             connection: config::ConnectionDefaults {
                 keepalive_interval: s.keepalive_interval,
                 lock_unused_keys_after: s.lock_unused_keys_after,
+                x11_display: s.x11_display,
             },
             tree: config::TreeSettings {
                 follow_active_tab: s.follow_active_tab,

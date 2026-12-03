@@ -1125,7 +1125,7 @@ export type SessionEvent_Deserialize = { event: "opened"; session: SessionItem_D
 /**  The session is connected with legacy algorithms, which it names (ADR-019). */
 { event: "legacyAlgorithms"; session: SessionIdItem; algorithms: string[] } | 
 /**  What the session's options did (SSH-71): agent forwarding on, or what the server refused. */
-{ event: "notices"; session: SessionIdItem; notices: SessionNoticeItem[] } | { event: "removed"; session: SessionIdItem } | 
+{ event: "notices"; session: SessionIdItem; notices: SessionNoticeItem_Deserialize[] } | { event: "removed"; session: SessionIdItem } | 
 /**  Input groups arrive with SSH-42; their changes are passed on as they are. */
 { event: "groupChanged"; group: number; members: SessionIdItem[] } | 
 /**
@@ -1146,7 +1146,7 @@ export type SessionEvent_Serialize = { event: "opened"; session: SessionItem_Ser
 /**  The session is connected with legacy algorithms, which it names (ADR-019). */
 { event: "legacyAlgorithms"; session: SessionIdItem; algorithms: string[] } | 
 /**  What the session's options did (SSH-71): agent forwarding on, or what the server refused. */
-{ event: "notices"; session: SessionIdItem; notices: SessionNoticeItem[] } | { event: "removed"; session: SessionIdItem } | 
+{ event: "notices"; session: SessionIdItem; notices: SessionNoticeItem_Serialize[] } | { event: "removed"; session: SessionIdItem } | 
 /**  Input groups arrive with SSH-42; their changes are passed on as they are. */
 { event: "groupChanged"; group: number; members: SessionIdItem[] } | 
 /**
@@ -1181,7 +1181,7 @@ export type SessionItem_Deserialize = {
 	/**  The legacy algorithms it is connected with (ADR-019); empty when it uses none. */
 	legacyAlgorithms: string[],
 	/**  What its options did (SSH-71); empty when they said nothing. */
-	notices: SessionNoticeItem[],
+	notices: SessionNoticeItem_Deserialize[],
 };
 
 /**  A session as the core lists it. */
@@ -1199,13 +1199,16 @@ export type SessionItem_Serialize = {
 	/**  The legacy algorithms it is connected with (ADR-019); empty when it uses none. */
 	legacyAlgorithms: string[],
 	/**  What its options did (SSH-71); empty when they said nothing. */
-	notices: SessionNoticeItem[],
+	notices: SessionNoticeItem_Serialize[],
 };
 
 export type SessionKindItem = "ssh" | "telnet";
 
 /**  Something a session's options did, for the window to say (SSH-71). */
-export type SessionNoticeItem = 
+export type SessionNoticeItem = SessionNoticeItem_Serialize | SessionNoticeItem_Deserialize;
+
+/**  Something a session's options did, for the window to say (SSH-71). */
+export type SessionNoticeItem_Deserialize = 
 /**
  *  The person's agent is forwarded to the server: it can ask the agent to sign while the
  *  connection is up.
@@ -1214,7 +1217,37 @@ export type SessionNoticeItem =
 /**  The server refused to forward the agent. */
 { notice: "agentForwardingRefused" } | 
 /**  The server did not set these environment variables. */
-{ notice: "envRefused"; names: string[] };
+{ notice: "envRefused"; names: string[] } | 
+/**
+ *  X11 is forwarded to `display`: the server can show windows on it, watch it and type
+ *  into it.
+ */
+{ notice: "x11Forwarded"; display: string } | 
+/**  The server refused X11 forwarding. */
+{ notice: "x11Refused" } | 
+/**  No X server answers here (`display`, `null` when none is set): not forwarded, and why. */
+{ notice: "x11Unavailable"; display?: string | null; why: string };
+
+/**  Something a session's options did, for the window to say (SSH-71). */
+export type SessionNoticeItem_Serialize = 
+/**
+ *  The person's agent is forwarded to the server: it can ask the agent to sign while the
+ *  connection is up.
+ */
+{ notice: "agentForwarded" } | 
+/**  The server refused to forward the agent. */
+{ notice: "agentForwardingRefused" } | 
+/**  The server did not set these environment variables. */
+{ notice: "envRefused"; names: string[] } | 
+/**
+ *  X11 is forwarded to `display`: the server can show windows on it, watch it and type
+ *  into it.
+ */
+{ notice: "x11Forwarded"; display: string } | 
+/**  The server refused X11 forwarding. */
+{ notice: "x11Refused" } | 
+/**  No X server answers here (`display`, `null` when none is set): not forwarded, and why. */
+{ notice: "x11Unavailable"; display: string | null; why: string };
 
 /**  The life of a session, as the core owns it. */
 export type SessionStateItem = SessionStateItem_Serialize | SessionStateItem_Deserialize;
@@ -1273,6 +1306,8 @@ export type SettingsItem_Deserialize = {
 	keepaliveInterval: number,
 	/**  Minutes; 0 keeps an unlocked key until "Lock keys" or the app closes. */
 	lockUnusedKeysAfter: number,
+	/**  The X display for X11 forwarding (SSH-72); empty, the app's `DISPLAY`. */
+	x11Display: string,
 	followActiveTab: boolean,
 	/**  Ask for a newer version when the app starts (SSH-76). */
 	checkUpdatesOnStart: boolean,
@@ -1319,6 +1354,8 @@ export type SettingsItem_Serialize = {
 	keepaliveInterval: number,
 	/**  Minutes; 0 keeps an unlocked key until "Lock keys" or the app closes. */
 	lockUnusedKeysAfter: number,
+	/**  The X display for X11 forwarding (SSH-72); empty, the app's `DISPLAY`. */
+	x11Display: string,
 	followActiveTab: boolean,
 	/**  Ask for a newer version when the app starts (SSH-76). */
 	checkUpdatesOnStart: boolean,

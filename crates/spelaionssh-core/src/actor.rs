@@ -902,6 +902,9 @@ async fn start_shell(
             SessionNotice::AgentForwardingRefused
         });
     }
+    if connection.session.x11 {
+        notices.push(x11(&mut channel, connection).await?);
+    }
     channel
         .request_pty(
             &connection.terminal.term_type,
@@ -914,6 +917,49 @@ async fn start_shell(
         None => channel.shell().await?,
     }
     Ok((channel, notices))
+}
+
+/// How long the display is given to answer before a session opens without X11 (SSH-72).
+const X11_ANSWER: Duration = Duration::from_secs(2);
+
+/// Asks for X11 forwarding (SSH-72), to the display of the person's settings or, when they
+/// set none, the app's `DISPLAY`, once it answers. Nothing is asked of the server when there is
+/// no display or it does not answer: the session opens without it, saying why.
+async fn x11(
+    channel: &mut SessionChannel,
+    connection: &ResolvedConnection,
+) -> Result<SessionNotice, TransportError> {
+    let text = connection.session.x11_display.clone().or_else(|| {
+        std::env::var("DISPLAY")
+            .ok()
+            .filter(|display| !display.trim().is_empty())
+    });
+    let Some(text) = text else {
+        return Ok(SessionNotice::X11Unavailable {
+            display: None,
+            why: "no display is set in the settings, and the app has no DISPLAY".into(),
+        });
+    };
+    let display = match spelaion_transport::X11Display::parse(&text) {
+        Ok(display) => display,
+        Err(why) => {
+            return Ok(SessionNotice::X11Unavailable {
+                display: Some(text),
+                why,
+            });
+        }
+    };
+    if let Err(why) = display.answers(X11_ANSWER).await {
+        return Ok(SessionNotice::X11Unavailable {
+            display: Some(text),
+            why,
+        });
+    }
+    Ok(if channel.request_x11(&display).await? {
+        SessionNotice::X11Forwarded { display: text }
+    } else {
+        SessionNotice::X11Refused
+    })
 }
 
 /// Why a shell channel closed: the program ended (the server said how), or the connection was

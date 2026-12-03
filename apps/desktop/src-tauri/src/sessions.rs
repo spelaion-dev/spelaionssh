@@ -299,6 +299,16 @@ pub enum SessionNoticeItem {
     AgentForwardingRefused,
     /// The server did not set these environment variables.
     EnvRefused { names: Vec<String> },
+    /// X11 is forwarded to `display`: the server can show windows on it, watch it and type
+    /// into it.
+    X11Forwarded { display: String },
+    /// The server refused X11 forwarding.
+    X11Refused,
+    /// No X server answers here (`display`, `null` when none is set): not forwarded, and why.
+    X11Unavailable {
+        display: Option<String>,
+        why: String,
+    },
 }
 
 impl From<SessionNotice> for SessionNoticeItem {
@@ -307,6 +317,9 @@ impl From<SessionNotice> for SessionNoticeItem {
             SessionNotice::AgentForwarded => Self::AgentForwarded,
             SessionNotice::AgentForwardingRefused => Self::AgentForwardingRefused,
             SessionNotice::EnvRefused { names } => Self::EnvRefused { names },
+            SessionNotice::X11Forwarded { display } => Self::X11Forwarded { display },
+            SessionNotice::X11Refused => Self::X11Refused,
+            SessionNotice::X11Unavailable { display, why } => Self::X11Unavailable { display, why },
         }
     }
 }
@@ -551,6 +564,7 @@ pub(crate) fn load_config(personal: &std::path::Path) -> spelaionssh_config::Con
     crate::connections::load_all(personal)
         .with_keepalive_interval(settings.connection.keepalive_interval)
         .with_session_log(settings.session_log)
+        .with_x11_display(&settings.connection.x11_display)
 }
 
 /// Connects a disconnected or failed session again, in the same tab: the files are read again
