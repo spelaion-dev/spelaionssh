@@ -165,6 +165,13 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
   accepting. In `src/tree.ts`
   each open team folder is a `Team` whose root folder is its group row, after the personal
   rows; folders are told apart across layers by `folderKey`.
+- `src-tauri/src/forwards.rs` (SSH-68, FWD-2): "Start forwards" in a server's menu in the tree
+  starts its files' checked `[[forwards]]` (`forwards_start`, through `Core::open_forward`, its
+  questions in this window); the Forwards view of the side panel lists the core's forwards with
+  their state (where each listens, or why it failed, in the core's words), Stop and "Clear
+  stopped and failed"; `ForwardChanged` and `ForwardsCleared` go to every window, kept with the
+  transfers' `QueueKeeper`. The editor's Forwards section edits a server's own list.
+  `src/forwards.ts` is the logic that needs no window (`scripts/forwards.test.mjs`).
 - `src-tauri/src/transfers.rs` (SSH-55): the queue's commands and its two events.
   `src/transfers.ts` is the panel's logic that needs no window (`scripts/transfers.test.mjs`);
   `components/TransfersPanel.tsx` the panel and `useTransfers`.

@@ -4,7 +4,8 @@
   "views": {
     "connections": "Connections",
     "transfers": "Transfers",
-    "transfersActive": "Transfers ({{count}} in progress)"
+    "transfersActive": "Transfers ({{count}} in progress)",
+    "forwardsRunning": "Forwards ({{count}} running)"
   },
   "sidePanel": {
     "hide": "Hide side panel"
@@ -105,7 +106,9 @@
       "listFiles": "read the folder",
       "changeFiles": "change the files",
       "changeTransfer": "change the transfer",
-      "download": "download"
+      "download": "download",
+      "changeForward": "change the forward",
+      "startForwards": "start the forwards"
     },
     "internal": "an internal error in {{command}}. Try again; if it happens again, please report it.",
     "noPersonalFolder": "the personal folder was not found. Set SPELAION_USER_DIR to the folder to use.",
@@ -817,6 +820,41 @@
       "doneFiles": "Done · {{files}} files · {{bytes}}",
       "failed": "Failed: {{message}}",
       "cancelled": "Cancelled"
+    }
+  },
+  "forwards": {
+    "title": "Forwards",
+    "start": "Start forwards",
+    "stop": "Stop the forward of {{name}}",
+    "clearFinished": "Clear stopped and failed",
+    "emptyTitle": "No forwards",
+    "emptyText": "A server's forwards, set in its editor, start from its menu in the tree, with no terminal. They show here, in every window.",
+    "none": "{{name}} has no forwards: add them in its editor's Forwards section.",
+    "started": "{{count}} forwards of {{name}} are starting: Forwards shows them.",
+    "add": "Add a forward",
+    "remove": "Remove forward {{number}}",
+    "kind": "Kind",
+    "kindLocal": "Local",
+    "kindRemote": "Remote",
+    "kindDynamic": "Dynamic (SOCKS)",
+    "port": "Port",
+    "toHost": "To host",
+    "toPort": "To port",
+    "help": "Started from the server's menu in the tree, with no terminal. A local or dynamic forward listens on this computer's 127.0.0.1 only; a remote one on the server's. Port 0 lets the system choose.",
+    "inherited": "From {{file}}: {{value}}. Add one to replace them.",
+    "invalid": "A port from 0 to 65535; a local or remote forward also needs where it goes, a host and a port from 1.",
+    "local": "127.0.0.1:{{port}} → {{to}}, from the server",
+    "localAny": "127.0.0.1 (a free port) → {{to}}, from the server",
+    "remote": "The server's 127.0.0.1:{{port}} → {{to}}, from this computer",
+    "remoteAny": "The server's 127.0.0.1 (a port it chooses) → {{to}}, from this computer",
+    "dynamic": "SOCKS proxy on 127.0.0.1:{{port}}, through the server",
+    "dynamicAny": "SOCKS proxy on 127.0.0.1 (a free port), through the server",
+    "state": {
+      "opening": "Opening…",
+      "listening": "Listening on 127.0.0.1:{{port}}",
+      "listeningRemote": "The server listens on its port {{port}}",
+      "failed": "Failed: {{message}}",
+      "stopped": "Stopped"
     }
   }
 }

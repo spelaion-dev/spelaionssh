@@ -1923,3 +1923,8 @@ button {
 }
 
 
+
+/* A server's forwards in its editor (SSH-68): kind, port, and where it goes, on one row. */
+.forward-row {
+  flex-wrap: wrap;
+}

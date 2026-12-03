@@ -81,9 +81,9 @@ pub use import_openssh::{
 };
 pub use inherit::{Field, InheritedServer};
 pub use model::{
-    FOLDER_FILE, FOLDER_SCHEMA_URL, FilesProtocol, FilesSection, FolderFile, KnockStep,
-    PasswordRef, Protocol, SCHEMA_VERSION, SERVER_SCHEMA_URL, ServerFile, SessionSection,
-    TerminalSection, parse_folder, parse_server,
+    FOLDER_FILE, FOLDER_SCHEMA_URL, FilesProtocol, FilesSection, FolderFile, ForwardEntry,
+    ForwardKind, KnockStep, PasswordRef, Protocol, SCHEMA_VERSION, SERVER_SCHEMA_URL, ServerFile,
+    SessionSection, TerminalSection, parse_folder, parse_server,
 };
 pub use open_folders::{
     OPEN_FOLDERS_FILE, OpenFolderError, OpenTeamFolder, close_team_folder, files_fingerprint,
@@ -459,6 +459,9 @@ pub struct ResolvedConnection {
     pub environment: Option<Environment>,
     pub terminal: TerminalOptions,
     pub session: SessionOptions,
+    /// The forwards the window can start for it (SSH-68), checked: each local or remote one
+    /// has where it goes, and a dynamic one has none. Empty for Telnet.
+    pub forwards: Vec<ForwardEntry>,
     /// Always the default for Telnet.
     pub files: FileOptions,
     pub network: NetworkOptions,
@@ -612,6 +615,7 @@ mod tests {
             files: FileOptions::default(),
             network: NetworkOptions::default(),
             knock: None,
+            forwards: Vec::new(),
             legacy_algorithms: false,
             agent_access: AgentAccess::default(),
             team_known_hosts: Vec::new(),

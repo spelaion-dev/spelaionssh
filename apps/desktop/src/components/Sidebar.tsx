@@ -246,6 +246,14 @@ export function Sidebar({
     }
   };
 
+  /** Starts a server's forwards, as its files say them, and says how many or why none. */
+  const forwardsOf = async (connection: Connection) => {
+    setNotice(null);
+    const result = await commands.forwardsStart(connection.key);
+    if (result.status === "error") setNotice(errorText(t, "startForwards", result.error));
+    else if (result.data.length === 0) setNotice(t("forwards.none", { name: displayName(connection) }));
+    else setNotice(t("forwards.started", { name: displayName(connection), count: String(result.data.length) }));
+  };
   const open = (connection: Connection) => {
     if (connection.listing.kind === "server") onOpen(connection);
   };
@@ -316,6 +324,13 @@ export function Sidebar({
       disabled: connection.listing.kind !== "server" || connection.listing.protocol !== "ssh",
       onSelect: () => onOpenFiles(connection),
     };
+    // The forwards of its files, started with no terminal (SSH-68).
+    const startForwards: MenuItem = {
+      id: "forwards",
+      label: t("forwards.start"),
+      disabled: connection.listing.kind !== "server" || connection.listing.protocol !== "ssh",
+      onSelect: () => void forwardsOf(connection),
+    };
     // A team folder's connection the app may not change (not trusted, read-only, out of
     // reach): opened from here, and a read-only one viewed in the editor.
     if (!changeable(connection)) {
@@ -323,6 +338,7 @@ export function Sidebar({
       const items: MenuItem[] = [
         { id: "open", label: t("connections.open"), disabled: !loads, onSelect: () => open(connection) },
         files,
+        startForwards,
       ];
       if (team?.item.readOnly && team.item.trust.kind === "trusted") {
         items.push({ id: "view", label: t("connections.view"), disabled: !loads, onSelect: () => void view(connection) });
@@ -332,6 +348,7 @@ export function Sidebar({
     return [
       { id: "open", label: t("connections.open"), disabled: !loads, onSelect: () => open(connection) },
       files,
+      startForwards,
       { id: "edit", label: t("connections.edit"), disabled: !loads, onSelect: () => void edit(connection) },
       { id: "duplicate", label: t("connections.duplicate"), disabled: !loads, onSelect: () => void duplicate(connection) },
       { id: "move", label: t("connections.move"), onSelect: () => setDialog({ kind: "move", connection }) },

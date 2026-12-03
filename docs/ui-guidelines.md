@@ -234,7 +234,8 @@ in. A new action is added to this table in the same change.
 
 | Place | What goes there | Today |
 |---|---|---|
-| Activity bar | the side panel's views; Settings at the bottom, which opens its dialog | Connections, Transfers (with the count of jobs still working), Settings |
+| Activity bar | the side panel's views; Settings at the bottom, which opens its dialog | Connections, Transfers (with the count of jobs still working), Forwards (with the count of forwards working), Settings |
+| The forwards view (SSH-68) | each forward | Stop; Clear stopped and failed in its header |
 | The transfers panel (SSH-55) | each job of the queue | Pause, Resume, Try again (a failed one), Cancel; Clear finished in its header |
 | A server's files (SSH-53), an entry or the folder | what acts on that entry, or on the folder | Open, Download, Rename…, Permissions…, New folder…, Refresh, Delete… |
 | The side panel, over the tree | quick connect (SSH-38) | the field: Enter opens a tab, Escape clears it |
@@ -242,7 +243,7 @@ in. A new action is added to this table in the same change.
 | Side panel header | the view itself | New connection…, Network profiles…, Hide side panel |
 | A server's editor | the server, and what it goes through | Test connection (saves first), Network profiles… in its Route section |
 | A network profile's editor | that profile | Test connection (saves first), Delete… |
-| A connection's menu (right click, the menu key, Shift+F10, or its row's "…") | what acts on that connection | Open, Edit…, Duplicate, Move to…, Delete… |
+| A connection's menu (right click, the menu key, Shift+F10, or its row's "…") | what acts on that connection | Open, Open files (SSH-53), Start forwards (SSH-68), Edit…, Duplicate, Move to…, Delete… |
 | A folder's menu in the tree | the folder | Expand or Collapse |
 | The tree itself | moving a server | drag a server onto a folder, or onto the tree's empty space for the top (the same as Move to…) |
 | Tab strip | sessions and their tabs: a middle click closes, dragging reorders | Close |

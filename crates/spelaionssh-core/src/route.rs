@@ -223,6 +223,7 @@ mod tests {
             },
             environment: None,
             knock: None,
+            forwards: Vec::new(),
             legacy_algorithms: false,
             terminal: TerminalOptions::default(),
             session: SessionOptions::default(),

@@ -9,6 +9,7 @@
 mod connections;
 mod error;
 mod files;
+mod forwards;
 mod keys;
 mod known_hosts;
 mod links;
@@ -65,6 +66,11 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             files::files_rename,
             files::files_delete,
             files::files_set_permissions,
+            forwards::forwards_list,
+            forwards::connection_forwards,
+            forwards::forwards_start,
+            forwards::forward_stop,
+            forwards::forwards_clear_finished,
             transfers::transfers_list,
             transfers::transfer_cancel,
             transfers::transfer_pause,
@@ -118,7 +124,9 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             sessions::SessionEvent,
             prompts::PromptEvent,
             transfers::TransferChanged,
-            transfers::TransfersCleared
+            transfers::TransfersCleared,
+            forwards::ForwardChanged,
+            forwards::ForwardsCleared
         ])
         .typ::<CommandError>()
 }

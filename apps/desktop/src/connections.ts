@@ -114,6 +114,8 @@ export type TunnelChoice =
   | { readonly kind: "profile"; readonly name: string };
 
 export type KnockRow = { readonly port: string; readonly udp: boolean };
+/** One of a server's forwards, as typed (SSH-68). */
+export type ForwardRow = { readonly kind: "local" | "remote" | "dynamic"; readonly port: string; readonly toHost: string; readonly toPort: string };
 export type EnvRow = { readonly name: string; readonly value: string };
 
 /** What the editor's fields hold, as typed. */
@@ -139,6 +141,9 @@ export type Form = {
    *  added. */
   readonly knockNone: boolean;
   readonly knockPause: string;
+  readonly forwards: readonly ForwardRow[];
+  /** The file says `forwards = []`: none whatever a folder says. Kept while none is added. */
+  readonly forwardsNone: boolean;
   readonly connectTimeout: string;
   readonly keepaliveInterval: string;
   readonly keepaliveCount: string;
@@ -179,6 +184,8 @@ export const EMPTY_FORM: Form = {
   knock: [],
   knockNone: false,
   knockPause: "",
+  forwards: [],
+  forwardsNone: false,
   connectTimeout: "",
   keepaliveInterval: "",
   keepaliveCount: "",
@@ -244,6 +251,13 @@ export function formOf(fields: ConnectionFields_Serialize): Form {
     knock: (fields.knock ?? []).map((step) => ({ port: String(step.port), udp: step.udp })),
     knockNone: fields.knock !== null && fields.knock.length === 0,
     knockPause: number(fields.knockPauseMs),
+    forwards: (fields.forwards ?? []).map((forward) => ({
+      kind: forward.kind,
+      port: String(forward.port),
+      toHost: forward.toHost ?? "",
+      toPort: forward.toPort === null ? "" : String(forward.toPort),
+    })),
+    forwardsNone: fields.forwards !== undefined && fields.forwards !== null && fields.forwards.length === 0,
     connectTimeout: number(fields.connectTimeout),
     keepaliveInterval: number(fields.keepaliveInterval),
     keepaliveCount: number(fields.keepaliveCount),
@@ -267,6 +281,7 @@ export type FormProblem =
       readonly field: "host" | "port" | "knockPause" | "connectTimeout" | "keepaliveInterval" | "keepaliveCount" | "filesPort";
     }
   | { readonly field: "knock"; readonly row: number }
+  | { readonly field: "forward"; readonly row: number }
   | { readonly field: "sessionEnv"; readonly row: number };
 
 /** The text's whole number from `min` to `max`, `null` when empty, `NaN` when not one. */
@@ -307,6 +322,18 @@ export function fieldsOf(form: Form): { readonly ok: ConnectionFields_Deserializ
     if (knockPort === null || Number.isNaN(knockPort)) return { problem: { field: "knock", row } };
     knock.push({ port: knockPort, udp: step.udp });
   }
+  const forwards: { kind: ForwardRow["kind"]; port: number; toHost: string | null; toPort: number | null }[] = [];
+  for (const [row, forward] of form.forwards.entries()) {
+    const listen = wholeNumber(forward.port, 0, 65535);
+    if (listen === null || Number.isNaN(listen)) return { problem: { field: "forward", row } };
+    if (forward.kind === "dynamic") {
+      forwards.push({ kind: forward.kind, port: listen, toHost: null, toPort: null });
+      continue;
+    }
+    const toPort = wholeNumber(forward.toPort, 1, 65535);
+    if (forward.toHost.trim() === "" || toPort === null || Number.isNaN(toPort)) return { problem: { field: "forward", row } };
+    forwards.push({ kind: forward.kind, port: listen, toHost: forward.toHost.trim(), toPort });
+  }
   const env: EnvRow[] = [];
   for (const [row, variable] of form.sessionEnv.entries()) {
     if (variable.name.trim() === "" && variable.value.trim() === "") continue;
@@ -335,6 +362,8 @@ export function fieldsOf(form: Form): { readonly ok: ConnectionFields_Deserializ
       tunnel: tunnelOf(form.tunnel),
       knock: knock.length > 0 ? knock : form.knockNone ? [] : null,
       knockPauseMs: numbers.knockPause ?? null,
+      // SSH only: a Telnet device has no forwards.
+      forwards: ssh && forwards.length > 0 ? forwards : ssh && form.forwardsNone ? [] : null,
       connectTimeout: numbers.connectTimeout ?? null,
       keepaliveInterval: numbers.keepaliveInterval ?? null,
       keepaliveCount: numbers.keepaliveCount ?? null,
@@ -409,9 +438,9 @@ function authOf(choice: AuthChoice, steps: readonly AuthStep[]): AuthMethodItem[
 }
 
 /** The editor's sections, in order. */
-export type Section = "general" | "authentication" | "route" | "terminal" | "session" | "files";
+export type Section = "general" | "authentication" | "route" | "terminal" | "session" | "files" | "forwards";
 
-export const SECTIONS: readonly Section[] = ["general", "authentication", "route", "terminal", "session", "files"];
+export const SECTIONS: readonly Section[] = ["general", "authentication", "route", "terminal", "session", "files", "forwards"];
 
 /** Which sections a server's own file says something in: the editor opens those and closes
  *  the rest, whose fields all keep a folder's value or the default. */
@@ -443,6 +472,7 @@ export function sectionsSaid(fields: ConnectionFields_Serialize): Set<Section> {
     said.add("session");
   }
   if (fields.filesProtocol !== null || fields.filesPort !== null || fields.filesNameEncoding !== null) said.add("files");
+  if ((fields.forwards ?? null) !== null) said.add("forwards");
   return said;
 }
 

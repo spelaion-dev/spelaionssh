@@ -40,6 +40,8 @@ export type Action =
   | "listFiles"
   | "changeFiles"
   | "changeTransfer"
+  | "changeForward"
+  | "startForwards"
   | "download";
 
 function actionText(t: TFunction<"shell">, action: Action): string {
@@ -114,6 +116,10 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.changeFiles");
     case "changeTransfer":
       return t("shell:errors.actions.changeTransfer");
+    case "changeForward":
+      return t("shell:errors.actions.changeForward");
+    case "startForwards":
+      return t("shell:errors.actions.startForwards");
     case "download":
       return t("shell:errors.actions.download");
     default: {

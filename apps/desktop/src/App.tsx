@@ -16,6 +16,8 @@ import { Sidebar } from "./components/Sidebar";
 import { TabStrip } from "./components/TabStrip";
 import { TerminalView } from "./components/TerminalView";
 import { TransfersPanel, useTransfers } from "./components/TransfersPanel";
+import { ForwardsPanel, useForwards } from "./components/ForwardsPanel";
+import { runningCount } from "./forwards";
 import {
   type Connection,
   closed,
@@ -73,6 +75,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const { t } = useTranslation("shell");
   const [panel, setPanel] = useState<SidePanel>(CONNECTIONS);
   const transfers = useTransfers();
+  const forwards = useForwards();
   const [tabs, setTabs] = useState<Tabs>(NO_TABS);
   const [settings, setSettings] = useState<Settings | null>(initial?.settings ?? null);
   const [settingsProblem, setSettingsProblem] = useState<string | null>(initial?.problem ?? null);
@@ -502,6 +505,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         panel={panel}
         settingsOpen={settingsOpen !== null}
         activeTransfers={activeCount(transfers)}
+        runningForwards={runningCount(forwards)}
         onPress={(view) => setPanel((current) => pressed(current, view))}
         onSettings={() => openSettings()}
       />
@@ -517,6 +521,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         />
       )}
       {panel.kind === "transfers" && <TransfersPanel transfers={transfers} onHide={() => setPanel(HIDDEN)} />}
+      {panel.kind === "forwards" && <ForwardsPanel forwards={forwards} onHide={() => setPanel(HIDDEN)} />}
       <main className="main" aria-label={t("sessions.label")}>
         <TabStrip
           tabs={{ ...tabs, tabs: strip }}

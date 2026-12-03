@@ -470,6 +470,39 @@ knock_pause_ms = 200
   bypassing the proxy you chose. Neither is what the person asked for.
 - A knock waits for no answer, and one that fails is not an error: the connection that follows
   says what happened, naming the address that did not answer.
+
+## Port forwards
+
+A server's forwards are started from its menu in the tree, "Start forwards", with no terminal
+needed, and listed in the window's Forwards view with their state, until stopped:
+
+```toml
+[[forwards]]
+type = "local"        # 127.0.0.1:15432 here → db.internal:5432, from the server
+port = 15432
+to_host = "db.internal"
+to_port = 5432
+
+[[forwards]]
+type = "remote"       # the server's 127.0.0.1:8080 → 127.0.0.1:3000, from this computer
+port = 8080
+to_host = "127.0.0.1"
+to_port = 3000
+
+[[forwards]]
+type = "dynamic"      # a SOCKS5 proxy on 127.0.0.1:1080, through the server
+port = 1080
+```
+
+- A local or dynamic forward listens on this computer's `127.0.0.1` only; a remote one asks the
+  server to listen on its own `127.0.0.1`. There is no field for another address.
+- `port = 0` lets the system (or, for a remote forward, the server) choose; the Forwards view
+  says which.
+- A local or remote forward needs `to_host` and `to_port`; a dynamic one has neither. A file
+  that says otherwise does not resolve, naming the forward by its number.
+- A folder's `[[forwards]]` reach every server in it and below, unless one says its own: a list
+  replaces, and `forwards = []` says none. A Telnet server has none.
+- A forward whose connection ends fails, saying why, and is not opened again on its own.
 - `knock` is a list: a server's own replaces a folder's whole, and `knock = []` knocks nothing
   whatever a folder says. From a team folder, the sequence is one more field of the review of
   its changes.

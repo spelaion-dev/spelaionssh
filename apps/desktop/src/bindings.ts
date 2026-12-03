@@ -123,6 +123,23 @@ export const commands = {
 	filesDelete: (handle: number, path: string, folder: boolean) => typedError<null, CommandError>(__TAURI_INVOKE("files_delete", { handle, path, folder })),
 	/**  Sets `path`'s permission bits (`0o7777`). */
 	filesSetPermissions: (handle: number, path: string, mode: number) => typedError<null, CommandError>(__TAURI_INVOKE("files_set_permissions", { handle, path, mode })),
+	/**  Every forward the core has, oldest first. */
+	forwardsList: () => typedError<ForwardRunItem_Serialize[], CommandError>(__TAURI_INVOKE("forwards_list")),
+	/**
+	 *  The forwards a connection's files give, checked, with the files read again first: what
+	 *  "Start forwards" starts. Refused, with why, when the connection does not resolve.
+	 */
+	connectionForwards: (key: ConnectionKeyItem_Deserialize) => typedError<ForwardItem_Serialize[], CommandError>(__TAURI_INVOKE("connection_forwards", { key })),
+	/**
+	 *  "Start forwards": every forward of a connection's files, on its server's connection,
+	 *  connecting as a session would (its questions in this window) when there is none. Returns
+	 *  them at once, `Opening`; each goes `Listening` or `Failed`.
+	 */
+	forwardsStart: (key: ConnectionKeyItem_Deserialize) => typedError<ForwardIdItem[], CommandError>(__TAURI_INVOKE("forwards_start", { key })),
+	/**  Stops a forward: its listener closes and its connections end. */
+	forwardStop: (id: ForwardIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("forward_stop", { id })),
+	/**  Forgets the stopped and failed forwards, in every window. Returns how many. */
+	forwardsClearFinished: () => typedError<number, CommandError>(__TAURI_INVOKE("forwards_clear_finished")),
 	/**  Every transfer, oldest first. */
 	transfersList: () => typedError<TransferItem_Serialize[], CommandError>(__TAURI_INVOKE("transfers_list")),
 	transferCancel: (id: TransferIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("transfer_cancel", { id })),
@@ -267,6 +284,8 @@ export const commands = {
 /** Events */
 export const events = {
 	connectionsChanged: makeEvent<ConnectionsChanged, ConnectionsChanged>("connections-changed"),
+	forwardChanged: makeEvent<ForwardChanged, ForwardChanged>("forward-changed"),
+	forwardsCleared: makeEvent<ForwardsCleared, ForwardsCleared>("forwards-cleared"),
 	promptEvent: makeEvent<PromptEvent, PromptEvent>("prompt-event"),
 	sessionEvent: makeEvent<SessionEvent_Serialize, SessionEvent_Deserialize>("session-event"),
 	settingsChanged: makeEvent<SettingsChanged_Serialize, SettingsChanged_Deserialize>("settings-changed"),
@@ -454,6 +473,8 @@ export type ConnectionFields_Deserialize = {
 	/**  `[]` knocks nothing whatever a folder says. */
 	knock?: KnockItem[] | null,
 	knockPauseMs?: number | null,
+	/**  The server's own `[[forwards]]` (SSH-68); `[]` is none whatever a folder says. */
+	forwards?: ForwardItem_Deserialize[] | null,
 	connectTimeout?: number | null,
 	keepaliveInterval?: number | null,
 	keepaliveCount?: number | null,
@@ -503,6 +524,8 @@ export type ConnectionFields_Serialize = {
 	/**  `[]` knocks nothing whatever a folder says. */
 	knock: KnockItem[] | null,
 	knockPauseMs: number | null,
+	/**  The server's own `[[forwards]]` (SSH-68); `[]` is none whatever a folder says. */
+	forwards: ForwardItem_Serialize[] | null,
 	connectTimeout: number | null,
 	keepaliveInterval: number | null,
 	keepaliveCount: number | null,
@@ -791,6 +814,73 @@ export type FolderItem_Serialize = {
 	/**  Its file does not load: no server below it opens until it does. */
 	problem: string | null,
 };
+
+/**  A forward changed, told to every window. */
+export type ForwardChanged = {
+	id: ForwardIdItem,
+	state: ForwardStateItem,
+};
+
+/**  A forward's id on the page. */
+export type ForwardIdItem = number;
+
+/**
+ *  One of a server's `[[forwards]]` (SSH-68): its kind, the port to listen on, and where each
+ *  connection goes (not for a dynamic one).
+ */
+export type ForwardItem = ForwardItem_Serialize | ForwardItem_Deserialize;
+
+/**
+ *  One of a server's `[[forwards]]` (SSH-68): its kind, the port to listen on, and where each
+ *  connection goes (not for a dynamic one).
+ */
+export type ForwardItem_Deserialize = {
+	kind: ForwardKindItem,
+	port: number,
+	toHost?: string | null,
+	toPort?: number | null,
+};
+
+/**
+ *  One of a server's `[[forwards]]` (SSH-68): its kind, the port to listen on, and where each
+ *  connection goes (not for a dynamic one).
+ */
+export type ForwardItem_Serialize = {
+	kind: ForwardKindItem,
+	port: number,
+	toHost: string | null,
+	toPort: number | null,
+};
+
+/**  What a forward does (SSH-68). */
+export type ForwardKindItem = "local" | "remote" | "dynamic";
+
+/**  A running (or finished) forward, as the window lists it. */
+export type ForwardRunItem = ForwardRunItem_Serialize | ForwardRunItem_Deserialize;
+
+/**  A running (or finished) forward, as the window lists it. */
+export type ForwardRunItem_Deserialize = {
+	id: ForwardIdItem,
+	connection: ConnectionKeyItem_Deserialize,
+	forward: ForwardItem_Deserialize,
+	state: ForwardStateItem,
+};
+
+/**  A running (or finished) forward, as the window lists it. */
+export type ForwardRunItem_Serialize = {
+	id: ForwardIdItem,
+	connection: ConnectionKeyItem_Serialize,
+	forward: ForwardItem_Serialize,
+	state: ForwardStateItem,
+};
+
+/**  A forward's lifecycle, as the core has it (`ForwardState`). */
+export type ForwardStateItem = { kind: "opening" } | 
+/**  Listening on this machine's `127.0.0.1:port`, or on the server's for a remote forward. */
+{ kind: "listening"; port: number } | { kind: "failed"; message: string } | { kind: "stopped" };
+
+/**  The finished forwards were cleared, told to every window: each lists them again. */
+export type ForwardsCleared = null;
 
 /**  A value typed for a named secret. */
 export type GivenSecret = {

@@ -48,6 +48,16 @@
         }
       ]
     },
+    "forwards": {
+      "description": "The forwards of every server in it and below, unless a folder below or the server says\nits own (a list replaces). Not applied to a Telnet server.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/ForwardEntry"
+      }
+    },
     "identity_file": {
       "description": "A private key, outside any repository. Not applied to a Telnet server.",
       "type": [
@@ -245,6 +255,63 @@
         }
       },
       "additionalProperties": false
+    },
+    "ForwardEntry": {
+      "description": "One of `[[forwards]]` (SSH-68): `{ type = \"local\", port = 8080, to_host = \"db\",\nto_port = 5432 }`, or `{ type = \"dynamic\", port = 1080 }`. Listening is on `127.0.0.1` only\n(FWD-3).",
+      "type": "object",
+      "properties": {
+        "port": {
+          "description": "The port to listen on; 0 lets the system (or, for a remote forward, the server) choose.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "to_host": {
+          "description": "Where each connection goes: not for a dynamic forward.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to_port": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "type": {
+          "$ref": "#/$defs/ForwardKind"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "port"
+      ]
+    },
+    "ForwardKind": {
+      "description": "What a forward does (FWD-1).",
+      "oneOf": [
+        {
+          "description": "Listens on this machine's `127.0.0.1:port` and connects to `to_host:to_port` from the\nserver.",
+          "type": "string",
+          "const": "local"
+        },
+        {
+          "description": "The server listens on its `127.0.0.1:port` and connects to `to_host:to_port` from this\nmachine.",
+          "type": "string",
+          "const": "remote"
+        },
+        {
+          "description": "A SOCKS5 proxy on this machine's `127.0.0.1:port`: each connection goes where it asks,\nfrom the server.",
+          "type": "string",
+          "const": "dynamic"
+        }
+      ]
     },
     "KnockProtocol": {
       "description": "How a port is knocked (ROUTE-7). In a file it is written `tcp` or `udp`.",

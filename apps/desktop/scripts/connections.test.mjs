@@ -80,6 +80,7 @@ const NOTHING_SAID = {
   filesPort: null,
   filesNameEncoding: null,
   legacyAlgorithms: null,
+  forwards: null,
 };
 
 test("a form saves what was typed, trimmed, and nothing for what was left empty", () => {
@@ -367,4 +368,22 @@ test("a server's color scheme is saved by its id, and empty leaves a folder's or
   assert.equal(fieldsOf({ ...EMPTY_FORM, host: "h" }).ok.terminalScheme, null);
   assert.equal(formOf({ ...NOTHING_SAID, terminalScheme: "prod-red" }).terminalScheme, "prod-red");
   assert.deepEqual([...sectionsSaid({ ...NOTHING_SAID, terminalScheme: "prod-red" })], ["general", "terminal"]);
+});
+
+test("a server's forwards round-trip, are checked by row, open their section, and never go on a Telnet server", () => {
+  const forwards = [
+    { kind: "local", port: 15432, toHost: "db", toPort: 5432 },
+    { kind: "dynamic", port: 1080, toHost: null, toPort: null },
+  ];
+  const fields = { ...NOTHING_SAID, forwards };
+  const form = formOf(fields);
+  assert.deepEqual(form.forwards[1], { kind: "dynamic", port: "1080", toHost: "", toPort: "" });
+  assert.deepEqual(fieldsOf({ ...form, host: "h" }).ok.forwards, forwards);
+  assert.ok(sectionsSaid(fields).has("forwards"));
+  assert.ok(!sectionsSaid(NOTHING_SAID).has("forwards"));
+  const missing = { ...form, host: "h", forwards: [{ kind: "remote", port: "8080", toHost: "", toPort: "80" }] };
+  assert.deepEqual(fieldsOf(missing).problem, { field: "forward", row: 0 });
+  assert.deepEqual(fieldsOf({ ...form, host: "h", forwards: [{ kind: "local", port: "70000", toHost: "a", toPort: "1" }] }).problem, { field: "forward", row: 0 });
+  assert.equal(fieldsOf({ ...form, host: "h", protocol: "telnet" }).ok.forwards, null);
+  assert.deepEqual(fieldsOf({ ...formOf({ ...NOTHING_SAID, forwards: [] }), host: "h" }).ok.forwards, [], "forwards = [] is kept");
 });

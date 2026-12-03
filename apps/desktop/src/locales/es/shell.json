@@ -4,7 +4,8 @@
   "views": {
     "connections": "Conexiones",
     "transfers": "Transferencias",
-    "transfersActive": "Transferencias ({{count}} en curso)"
+    "transfersActive": "Transferencias ({{count}} en curso)",
+    "forwardsRunning": "Reenvíos ({{count}} activos)"
   },
   "sidePanel": {
     "hide": "Ocultar el panel lateral"
@@ -105,7 +106,9 @@
       "listFiles": "leer la carpeta",
       "changeFiles": "cambiar los archivos",
       "changeTransfer": "cambiar la transferencia",
-      "download": "descargar"
+      "download": "descargar",
+      "changeForward": "cambiar el reenvío",
+      "startForwards": "iniciar los reenvíos"
     },
     "internal": "un error interno en {{command}}. Vuelve a intentarlo; si se repite, avísanos.",
     "noPersonalFolder": "no se encontró la carpeta personal. Indica en SPELAION_USER_DIR qué carpeta usar.",
@@ -817,6 +820,41 @@
       "doneFiles": "Terminada · {{files}} archivos · {{bytes}}",
       "failed": "Falló: {{message}}",
       "cancelled": "Cancelada"
+    }
+  },
+  "forwards": {
+    "title": "Reenvíos",
+    "start": "Iniciar reenvíos",
+    "stop": "Detener el reenvío de {{name}}",
+    "clearFinished": "Quitar los detenidos y fallidos",
+    "emptyTitle": "No hay reenvíos",
+    "emptyText": "Los reenvíos de un servidor, definidos en su editor, se inician desde su menú en el árbol, sin terminal. Aparecen aquí, en todas las ventanas.",
+    "none": "{{name}} no tiene reenvíos: añádelos en la sección Reenvíos de su editor.",
+    "started": "Se están iniciando {{count}} reenvíos de {{name}}: los verás en Reenvíos.",
+    "add": "Añadir un reenvío",
+    "remove": "Quitar el reenvío {{number}}",
+    "kind": "Tipo",
+    "kindLocal": "Local",
+    "kindRemote": "Remoto",
+    "kindDynamic": "Dinámico (SOCKS)",
+    "port": "Puerto",
+    "toHost": "Hacia el host",
+    "toPort": "Hacia el puerto",
+    "help": "Se inician desde el menú del servidor en el árbol, sin terminal. Uno local o dinámico escucha solo en 127.0.0.1 de este equipo; uno remoto, en el del servidor. El puerto 0 deja elegir al sistema.",
+    "inherited": "De {{file}}: {{value}}. Añade uno para sustituirlos.",
+    "invalid": "Un puerto de 0 a 65535; uno local o remoto necesita además adónde va, un host y un puerto desde 1.",
+    "local": "127.0.0.1:{{port}} → {{to}}, desde el servidor",
+    "localAny": "127.0.0.1 (un puerto libre) → {{to}}, desde el servidor",
+    "remote": "127.0.0.1:{{port}} del servidor → {{to}}, desde este equipo",
+    "remoteAny": "127.0.0.1 del servidor (un puerto que elige) → {{to}}, desde este equipo",
+    "dynamic": "Proxy SOCKS en 127.0.0.1:{{port}}, a través del servidor",
+    "dynamicAny": "Proxy SOCKS en 127.0.0.1 (un puerto libre), a través del servidor",
+    "state": {
+      "opening": "Abriendo…",
+      "listening": "Escuchando en 127.0.0.1:{{port}}",
+      "listeningRemote": "El servidor escucha en su puerto {{port}}",
+      "failed": "Falló: {{message}}",
+      "stopped": "Detenido"
     }
   }
 }

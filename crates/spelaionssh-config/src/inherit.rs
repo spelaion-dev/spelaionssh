@@ -18,8 +18,8 @@ use indexmap::IndexMap;
 
 use crate::AuthMethod;
 use crate::model::{
-    FilesSection, FolderFile, KnockStep, PasswordRef, Protocol, ServerFile, SessionSection,
-    TerminalSection,
+    FilesSection, FolderFile, ForwardEntry, KnockStep, PasswordRef, Protocol, ServerFile,
+    SessionSection, TerminalSection,
 };
 
 /// One field of a server, as [`InheritedServer::origin`] names it. Written as in the file,
@@ -56,6 +56,7 @@ pub enum Field {
     FilesProtocol,
     FilesPort,
     FilesNameEncoding,
+    Forwards,
 }
 
 impl Field {
@@ -90,6 +91,7 @@ impl Field {
             "files.protocol" => Field::FilesProtocol,
             "files.port" => Field::FilesPort,
             "files.name_encoding" => Field::FilesNameEncoding,
+            "forwards" => Field::Forwards,
             "terminal.scheme" => Field::TerminalScheme,
             "session.command" => Field::SessionCommand,
             "session.agent_forwarding" => Field::SessionAgentForwarding,
@@ -128,7 +130,8 @@ impl Field {
             | Field::SessionX11
             | Field::FilesProtocol
             | Field::FilesPort
-            | Field::FilesNameEncoding => true,
+            | Field::FilesNameEncoding
+            | Field::Forwards => true,
         }
     }
 
@@ -148,7 +151,8 @@ impl Field {
             | Field::SessionX11
             | Field::FilesProtocol
             | Field::FilesPort
-            | Field::FilesNameEncoding => true,
+            | Field::FilesNameEncoding
+            | Field::Forwards => true,
             Field::Name
             | Field::Description
             | Field::Tags
@@ -200,7 +204,8 @@ impl Field {
             | Field::SessionX11
             | Field::FilesProtocol
             | Field::FilesPort
-            | Field::FilesNameEncoding => false,
+            | Field::FilesNameEncoding
+            | Field::Forwards => false,
         }
     }
 }
@@ -237,6 +242,7 @@ impl fmt::Display for Field {
             Field::FilesProtocol => "files.protocol",
             Field::FilesPort => "files.port",
             Field::FilesNameEncoding => "files.name_encoding",
+            Field::Forwards => "forwards",
         };
         f.write_str(name)
     }
@@ -315,6 +321,7 @@ struct Layer<'a> {
     terminal: Option<&'a TerminalSection>,
     session: Option<&'a SessionSection>,
     files: Option<&'a FilesSection>,
+    forwards: Option<&'a Vec<ForwardEntry>>,
 }
 
 impl<'a> Layer<'a> {
@@ -341,6 +348,7 @@ impl<'a> Layer<'a> {
             terminal: folder.terminal.as_ref(),
             session: folder.session.as_ref(),
             files: folder.files.as_ref(),
+            forwards: folder.forwards.as_ref(),
         }
     }
 
@@ -366,6 +374,7 @@ impl<'a> Layer<'a> {
             terminal: server.terminal.as_ref(),
             session: server.session.as_ref(),
             files: server.files.as_ref(),
+            forwards: server.forwards.as_ref(),
         }
     }
 
@@ -380,6 +389,7 @@ impl<'a> Layer<'a> {
             legacy_algorithms: None,
             session: None,
             files: None,
+            forwards: None,
             ..self
         }
     }
@@ -469,6 +479,7 @@ pub(crate) fn inherit(
             layer.connect_timeout
         );
         replace!(knock, Field::Knock, layer.knock.cloned());
+        replace!(forwards, Field::Forwards, layer.forwards.cloned());
         replace!(knock_pause_ms, Field::KnockPauseMs, layer.knock_pause_ms);
         replace!(
             legacy_algorithms,

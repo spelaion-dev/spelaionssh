@@ -9,6 +9,7 @@ import {
   type Form,
   type FormProblem,
   fieldsOf,
+  type ForwardRow,
   type KnockRow,
   SECTIONS,
   type Section,
@@ -132,7 +133,9 @@ export function ConnectionDialog({
             ? "session"
             : checked.problem.field === "filesPort"
               ? "files"
-              : "route";
+              : checked.problem.field === "forward"
+                ? "forwards"
+                : "route";
       setOpen((now) => new Set([...now, section]));
       return null;
     }
@@ -233,6 +236,7 @@ export function ConnectionDialog({
       case "filesPort":
         return t("connectionDialog.portInvalid");
       case "knock":
+      case "forward":
       case "sessionEnv":
         return null;
       default: {
@@ -241,12 +245,16 @@ export function ConnectionDialog({
       }
     }
   };
-  const rowProblem = (name: "knock" | "sessionEnv", row: number) =>
+  const rowProblem = (name: "knock" | "forward" | "sessionEnv", row: number) =>
     problem?.field === name && "row" in problem && problem.row === row;
 
   const setKnock = (rows: KnockRow[]) => {
     setForm((current) => ({ ...current, knock: rows }));
     if (problem?.field === "knock") setProblem(null);
+  };
+  const setForwards = (rows: ForwardRow[]) => {
+    setForm((current) => ({ ...current, forwards: rows }));
+    if (problem?.field === "forward") setProblem(null);
   };
   const setEnv = (rows: EnvRow[]) => {
     setForm((current) => ({ ...current, sessionEnv: rows }));
@@ -752,6 +760,91 @@ export function ConnectionDialog({
                 help={inheritedHelp("files.name_encoding", t("editor.filesNameEncodingHelp"))}
                 code
               />
+            </div>
+          </EditorSection>
+        )}
+
+        {ssh && (
+          <EditorSection
+            title={t("forwards.title")}
+            open={open.has("forwards")}
+            onToggle={() => toggle("forwards")}
+            closedNote={closedNote("forwards")}
+          >
+            <div className="row-list">
+              <p className="field-help">
+                {from("forwards") && form.forwards.length === 0
+                  ? t("forwards.inherited", { value: from("forwards")?.value, file: from("forwards")?.from })
+                  : t("forwards.help")}
+              </p>
+              {form.forwards.map((row, index) => (
+                // Rows have no identity but their place; they are edited in place.
+                <div key={index} className="list-row forward-row">
+                  <SelectField
+                    id={field(`forward-kind-${index}`)}
+                    label={t("forwards.kind")}
+                    value={row.kind}
+                    options={[
+                      { value: "local", label: t("forwards.kindLocal") },
+                      { value: "remote", label: t("forwards.kindRemote") },
+                      { value: "dynamic", label: t("forwards.kindDynamic") },
+                    ]}
+                    onChange={(value) =>
+                      setForwards(form.forwards.map((r, i) => (i === index ? { ...r, kind: value as ForwardRow["kind"] } : r)))
+                    }
+                  />
+                  <TextField
+                    className="field field-port"
+                    id={field(`forward-port-${index}`)}
+                    label={t("forwards.port")}
+                    value={row.port}
+                    onChange={(value) => setForwards(form.forwards.map((r, i) => (i === index ? { ...r, port: value } : r)))}
+                    error={rowProblem("forward", index) ? t("forwards.invalid") : null}
+                    numeric
+                    code
+                  />
+                  {row.kind !== "dynamic" && (
+                    <>
+                      <TextField
+                        className="field field-grow"
+                        id={field(`forward-to-host-${index}`)}
+                        label={t("forwards.toHost")}
+                        value={row.toHost}
+                        onChange={(value) => setForwards(form.forwards.map((r, i) => (i === index ? { ...r, toHost: value } : r)))}
+                        code
+                      />
+                      <TextField
+                        className="field field-port"
+                        id={field(`forward-to-port-${index}`)}
+                        label={t("forwards.toPort")}
+                        value={row.toPort}
+                        onChange={(value) => setForwards(form.forwards.map((r, i) => (i === index ? { ...r, toPort: value } : r)))}
+                        numeric
+                        code
+                      />
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label={t("forwards.remove", { number: index + 1 })}
+                    title={t("forwards.remove", { number: index + 1 })}
+                    onClick={() => setForwards(form.forwards.filter((_, i) => i !== index))}
+                  >
+                    <Icon name="remove" />
+                  </button>
+                </div>
+              ))}
+              <div>
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => setForwards([...form.forwards, { kind: "local", port: "", toHost: "127.0.0.1", toPort: "" }])}
+                >
+                  <Icon name="add" />
+                  {t("forwards.add")}
+                </button>
+              </div>
             </div>
           </EditorSection>
         )}
