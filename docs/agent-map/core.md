@@ -214,6 +214,13 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   folder that is not empty is walking the tree ourselves. Times are whole seconds.
 - File contents never pass through the page. A cancelled upload leaves no partial file under
   the final name.
+- **Done in `src/files.rs`, without SFTP (SSH-57)**: when the `sftp` subsystem is refused and
+  `command -v scp` succeeds, `Files` has no explorer channel and every operation branches to
+  a command (`run_on`, one channel each, `quote` making a path one single-quoted word; a name
+  that is not UTF-8 cannot be written and is `Missing::NamesNotUtf8`) or to SCP
+  (`scp_download`, `scp_upload`, the protocol read with `ScpReader`). `tests/files_without_sftp.rs`
+  browses, changes, transfers (also through the queue) against testing/docker's target-nosftp,
+  and uses a name made to run a command.
 - **Done in `src/files.rs`, as another user (SSH-59)**: `Opener::how` is the `sftp`
   subsystem or `sudo`; `sudo_channel` finds the program (`test -x` of `SFTP_SERVERS`), runs
   `sudo -n`, and on "a password is required" asks the login user's password once and runs

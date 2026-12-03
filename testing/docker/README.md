@@ -50,7 +50,7 @@ turns a missing variable into a failure.
 |---|---|---|
 | `SPELAION_TEST_SSH_BASTION` | `127.0.0.1:24221` | bastion1, the chain's first hop |
 | `SPELAION_TEST_SSH_TARGET` | `127.0.0.1:24222` | the target, directly (no hops) |
-| `SPELAION_TEST_SSH_NOSFTP` | `127.0.0.1:24223` | the target without the SFTP subsystem |
+| `SPELAION_TEST_SSH_NOSFTP` | `127.0.0.1:24223` | the target without the SFTP subsystem (it has `scp`, for the SCP fallback) |
 | `SPELAION_TEST_SSH_ONE_SESSION` | `127.0.0.1:24224` | the target's server allowing one session per connection |
 | `SPELAION_TEST_TELNET` | `127.0.0.1:24230` | the Telnet server |
 | `SPELAION_TEST_SSH_KNOCK` | `127.0.0.1:24240` | the knock host: SSH only after the knock sequence |

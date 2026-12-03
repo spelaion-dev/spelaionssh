@@ -443,8 +443,13 @@ impl Files {
   (`SecretRequest::Password`) and given on its input, kept in memory for those files' later
   channels. `user` must be a plain account name (letters, digits, `_`, `-`, `.`), refused
   before the server is asked otherwise; no other name reaches the command line.
-- What follows is not here yet: the SCP fallback for a server without SFTP, editing a remote
-  file, and the panels.
+- **A server without SFTP** (FILE-6, SSH-57): `open_files` gives `Files` all the same, where the
+  server has `scp`; `without_sftp_subsystem()` says so and `missing()` lists what cannot be
+  done (`Missing::NamesNotUtf8`, `Times`, `OwnerNames`, `Resume`), each refused with its reason.
+  Listings and changes go by commands (`stat -c`, `mv`, `rm`, `ln`, `chmod`…), every path
+  quoted as one word; contents by the SCP protocol (`scp -f` / `scp -t` on the server), an
+  upload under a temporary name renamed once whole. The queue sends each file by SCP, whole.
+- What follows is not here yet: editing a remote file, and the panels.
 
 ## Secrets
 

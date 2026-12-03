@@ -4,8 +4,9 @@
 FROM alpine:3.22
 
 # vim and htop: the full-screen programs the core's copy of the screen is tested with.
+# openssh-client-default: scp, whose server end the SCP fallback speaks to (SSH-57).
 RUN apk add --no-cache openssh-server openssh-keygen openssh-sftp-server busybox-extras socat \
-    vim htop sudo \
+    vim htop sudo openssh-client-default \
  && adduser -D -s /bin/sh spelaion \
  # The target's password; the bastions refuse passwords. Also the Telnet login.
  && echo 'spelaion:spelaion-test' | chpasswd \
