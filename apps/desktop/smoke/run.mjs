@@ -1,7 +1,9 @@
 // The smoke test of the real app (SSH-26): it starts the built app, adds a connection, accepts
 // a host key, types a command, reads its output and closes, and on the way answers and
 // cancels each question a session asks (SSH-22): an unknown server's key, a password, a key's
-// passphrase; and checks that a changed key is a blocking error with no way to accept it.
+// passphrase; and checks that a changed key is a blocking error with no way to accept it. A
+// running top moves to a new window and back with no reconnect, and a question opens in the
+// window that asked (SSH-41).
 // Then a team folder (SSH-84): opened, refused until trusted, trusted; its connection's host
 // changed in the files while the app is open, the folder says so without a restart, the
 // connection is refused, the change is reviewed (the legacy algorithms it turns on marked as
@@ -37,6 +39,8 @@
 //   SMOKE_PASSPHRASE      its passphrase (default spelaion-test)
 //   SMOKE_COMMAND, SMOKE_EXPECT  a command whose output holds what its line does not
 //                         (default `echo smoke-$((40 + 2))`, smoke-42)
+//   SMOKE_SHELL           the server's shell, sh or cmd (default: cmd when SMOKE_COMMAND is
+//                         written for it, with `^`; else sh)
 //   SMOKE_ARTIFACTS       where screenshots and the log go (default smoke/out)
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -64,10 +68,35 @@ const config = {
   passphrase: process.env.SMOKE_PASSPHRASE ?? "spelaion-test",
   command: process.env.SMOKE_COMMAND ?? "echo smoke-$((40 + 2))",
   expect: process.env.SMOKE_EXPECT ?? "smoke-42",
+  shell: process.env.SMOKE_SHELL ?? (process.env.SMOKE_COMMAND?.includes("^") ? "cmd" : "sh"),
   artifacts: resolve(process.env.SMOKE_ARTIFACTS ?? join(here, "out")),
 };
 
 mkdirSync(config.artifacts, { recursive: true });
+
+/** What the moving windows' step types in the server's shell (SSH-41): a mark kept in a
+ *  variable of the shell, read back later (the same mark means the same shell, so nothing
+ *  reconnected: a reconnect starts another), and a program that keeps printing until it is
+ *  stopped. The lines typed never hold what their output does. */
+const SHELLS = {
+  sh: {
+    setMark: "SMOKE_MARK=mark-$((40 + 1))",
+    echoMark: "echo $SMOKE_MARK",
+    program: "top -d 1",
+    // procps' top, or busybox's.
+    running: String.raw`/^(top -|Load average)/`,
+    stop: "q",
+  },
+  cmd: {
+    setMark: "set SMOKE_MARK=mark-4^1",
+    echoMark: "echo %SMOKE_MARK%",
+    program: "ping -t 127.0.0.1",
+    running: String.raw`/^Reply from/`,
+    stop: "\u0003",
+  },
+};
+const SHELL = SHELLS[config.shell];
+if (!SHELL) throw new Error(`SMOKE_SHELL is sh or cmd, not ${config.shell}`);
 const logLines = [];
 function log(line) {
   const text = `[${new Date().toISOString()}] ${String(line).trimEnd()}`;
@@ -232,6 +261,70 @@ async function environments(page) {
   await page.closeTab("Smoke changed");
 }
 
+/** An expression for the rows of the terminal of the tab in front, as text. */
+function rows() {
+  return `[...document.querySelectorAll('.tab-panel:not([hidden]) .xterm-rows > div')].map((r) => r.textContent)`;
+}
+
+
+/** Presses Ctrl+Shift+`key` in the page, as the app's keys hear it. */
+function pressCtrlShift(key) {
+  return driver.evaluate(
+    `window.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, ctrlKey: true, shiftKey: true, bubbles: true }))`,
+  );
+}
+
+/** SSH-41 (WORK-3, ADR-004): a tab moves to a new window and back with its session, never a
+ *  reconnect; its screen is rebuilt there; and a question is asked in the window that asked. */
+async function moveTopAndBack(page) {
+  await page.typeInTerminal(SHELL.setMark);
+  await page.typeInTerminal(SHELL.program);
+  await page.waitFor(`"${SHELL.program}" on the screen`, `${rows()}.some((r) => ${SHELL.running}.test(r.trim()))`);
+  const session = await driver.evaluate(`window.__TAURI_INTERNALS__.invoke('list_sessions').then((s) => s.map((x) => x.session))`);
+  // Ctrl+Shift+M: the tab in front to a new window.
+  await pressCtrlShift("M");
+  await page.waitFor("the tab gone from the first window", `document.querySelectorAll('[role=tab]').length === 0`);
+  await driver.switchTo("window-1");
+  await page.waitFor("the moved tab in the new window", `[...document.querySelectorAll('[role=tab]')].some((t) => t.textContent.includes('Smoke password'))`);
+  await page.waitFor(`"${SHELL.program}" rebuilt and running in the new window`, `${rows()}.some((r) => ${SHELL.running}.test(r.trim()))`);
+  const moved = await driver.evaluate(`window.__TAURI_INTERNALS__.invoke('list_sessions').then((s) => s.map((x) => x.session))`);
+  if (JSON.stringify(moved) !== JSON.stringify(session)) throw new Error(`the sessions changed: ${session} became ${moved}`);
+  await page.shot("05c-moved-to-new-window");
+
+  // A question is asked in the window that asked: this one, never the first. (A second
+  // session of "Smoke password" would share its connection and ask nothing, ADR-021.)
+  await page.open("Smoke key");
+  await page.waitForDialog("Unlock private key");
+  const elsewhere = await driver.evaluateIn("main", `document.querySelector('dialog[open]')?.innerText ?? null`);
+  if (elsewhere) throw new Error(`the first window shows a question it did not ask: ${elsewhere}`);
+  await page.clickButton("Cancel");
+  await page.waitForStatus("Not connected: a question was cancelled.");
+  await page.closeTab("Smoke key");
+
+  // Back, by the tab's menu: "Move to" the first window, named by its title.
+  const tab = await page.mark("the moved tab", `[...document.querySelectorAll('[role=tab]')].find((t) => t.textContent.includes('Smoke password'))`);
+  await driver.evaluate(`(() => { const b = document.querySelector(${JSON.stringify(tab)}).getBoundingClientRect();
+    document.querySelector(${JSON.stringify(tab)}).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: b.left + 5, clientY: b.top + 5 })); })()`);
+  const item = await page.mark("the menu's Move to the first window", `[...document.querySelectorAll('[role=menuitem]')].find((e) => e.textContent.startsWith('Move to SpelaionSSH'))`);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(item)}).click()`);
+  await page.waitFor("no tab left in the new window", `document.querySelectorAll('[role=tab]').length === 0`);
+  // An empty window closes at once when asked: not awaited, since the page goes with it.
+  await driver.evaluate(`(window.__TAURI_INTERNALS__.invoke('close_window'), true)`);
+  await driver.switchTo("main");
+  await page.waitFor("the new window closed", `window.__TAURI_INTERNALS__.invoke('other_windows').then((w) => w.length === 0)`);
+  await page.waitFor("the tab back in the first window", `[...document.querySelectorAll('[role=tab]')].some((t) => t.textContent.includes('Smoke password'))`);
+  await page.waitFor(`"${SHELL.program}" rebuilt and running in the first window`, `${rows()}.some((r) => ${SHELL.running}.test(r.trim()))`);
+  await page.shot("05d-moved-back");
+  // The program stops; the same shell is there, with the mark set before the moves.
+  const input = await page.mark("the terminal's input", `document.querySelector('.tab-panel:not([hidden]) .xterm-helper-textarea')`);
+  await driver.typeInto(input, SHELL.stop);
+  // busybox's top leaves its last screen where it was: the shell's prompt comes after it.
+  await page.waitFor("the shell's prompt again", `/[$>]$/.test((${rows()}.filter((r) => r.trim() !== '').at(-1) ?? '').trim())`);
+  await page.typeInTerminal(SHELL.echoMark);
+  await page.waitFor("the mark set before the moves", `${rows()}.some((r) => r.trim() === 'mark-41')`);
+  log("the same shell after both moves: its mark is still set");
+}
+
 /** The rectangles of the tab in front and of its terminals, `[panel, ...terminals]`. */
 function boxes() {
   return driver.evaluate(`(() => {
@@ -327,6 +420,9 @@ async function scenario(page) {
 
   step = "the terminal fills its tab, and a split shows both panes filling their halves";
   await panesFill(page);
+
+  step = "move a running top to a new window and back, with no reconnect";
+  await moveTopAndBack(page);
 
   step = "close the session";
   // A live session asks before it closes (SSH-23, the default setting).

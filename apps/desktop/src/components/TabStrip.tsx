@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { SessionStateItem } from "../bindings";
+import type { SessionStateItem, WindowItem } from "../bindings";
 import { sessionOf, type Tab, type Tabs } from "../connections";
 import { canReconnect, isTrouble, shortState, stateText } from "../sessionState";
 import { tabLabel } from "../tabs";
+import { outsideWindow } from "../windows";
 import { Icon } from "./Icons";
 import { Menu, type MenuItem } from "./Menu";
 
@@ -16,7 +17,8 @@ type Drag = { readonly id: number; readonly x: number; readonly moving: boolean;
  *  for it, else the server's title when the settings allow it, else its connection's; the
  *  session's state written beside the name while it is not connected. A middle click closes a
  *  tab; dragging one reorders it; its menu (right click, the menu key or Shift+F10) renames,
- *  duplicates, reconnects a session that is disconnected or failed, and closes. The arrows move between tabs; with Shift they move the tab. It draws
+ *  duplicates, reconnects a session that is disconnected or failed, moves it to another window
+ *  or a new one (as dropping it outside the window does, SSH-41), and closes. The arrows move between tabs; with Shift they move the tab. It draws
  *  no tablist while there is no tab: an empty one is a list of nothing to assistive technology. */
 export function TabStrip({
   tabs,
@@ -32,6 +34,8 @@ export function TabStrip({
   onSplit,
   onTile,
   splitTabs,
+  windows,
+  onMoveToWindow,
 }: {
   tabs: Tabs;
   /** Each session's state, as the core announced it. */
@@ -52,6 +56,10 @@ export function TabStrip({
   onTile: (id: number) => void;
   /** The tabs that are split into panes. */
   splitTabs: ReadonlySet<number>;
+  /** The app's other windows, which a tab can be moved to. */
+  windows: readonly WindowItem[];
+  /** Moves the tab, its session kept, to the window `to`, or to a new one (`null`). */
+  onMoveToWindow: (id: number, to: string | null) => void;
 }) {
   const { t } = useTranslation("shell");
   const [menu, setMenu] = useState<{ readonly tab: Tab; readonly x: number; readonly y: number } | null>(null);
@@ -73,8 +81,10 @@ export function TabStrip({
       }
       if (moving !== drag.moving || to !== drag.to) setDrag({ ...drag, moving, to });
     };
-    const onUp = () => {
-      if (drag.moving && drag.to !== null) {
+    const onUp = (event: PointerEvent) => {
+      if (drag.moving && outsideWindow(event.clientX, event.clientY, window.innerWidth, window.innerHeight)) {
+        onMoveToWindow(drag.id, null);
+      } else if (drag.moving && drag.to !== null) {
         const from = tabs.tabs.findIndex((tab) => tab.id === drag.id);
         onMove(drag.id, drag.to > from ? drag.to - 1 : drag.to);
       }
@@ -102,9 +112,18 @@ export function TabStrip({
       disabled: !canReconnect(sessionStateOf(tab)),
       onSelect: () => onReconnect(tab.id),
     },
+    { id: "moveToNewWindow", label: t("tabs.moveToNewWindow"), disabled: !movable(tab), onSelect: () => onMoveToWindow(tab.id, null) },
+    ...windows.map((other) => ({
+      id: `moveTo:${other.label}`,
+      label: t("tabs.moveToWindow", { title: other.title }),
+      disabled: !movable(tab),
+      onSelect: () => onMoveToWindow(tab.id, other.label),
+    })),
     { id: "closeOthers", label: t("tabs.closeOthers"), disabled: tabs.tabs.length < 2, onSelect: () => onCloseOthers(tab.id) },
     { id: "close", label: t("tabs.closeTab"), onSelect: () => onClose(tab.id) },
   ];
+  /** Only an open session moves: one still opening, or refused, stays. */
+  const movable = (tab: Tab) => tab.session.kind === "open";
   const sessionStateOf = (tab: Tab): SessionStateItem | undefined => {
     const session = sessionOf(tab);
     return session === null ? undefined : states.get(session);

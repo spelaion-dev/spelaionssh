@@ -517,6 +517,11 @@ export type Tabs = { readonly tabs: readonly Tab[]; readonly active: number | nu
 
 export const NO_TABS: Tabs = { tabs: [], active: null, groups: new Map() };
 
+/** A tab moved here from another window (SSH-41), added to the strip and in front. */
+export function adopted(tabs: Tabs, tab: Tab): Tabs {
+  return withLeader(tabs, tab);
+}
+
 /** `tab` added to the strip, after its other tabs and before the panes that are not leaders. */
 function withLeader(tabs: Tabs, tab: Tab): Tabs {
   const others = followers(tabs.groups);

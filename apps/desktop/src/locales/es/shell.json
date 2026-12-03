@@ -129,6 +129,8 @@
     "rename": "Renombrar…",
     "duplicate": "Duplicar",
     "reconnect": "Reconectar",
+    "moveToNewWindow": "Mover a una ventana nueva",
+    "moveToWindow": "Mover a {{title}}",
     "closeOthers": "Cerrar las demás pestañas",
     "closeTab": "Cerrar",
     "actions": "Acciones de {{name}}",

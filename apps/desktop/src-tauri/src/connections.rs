@@ -191,8 +191,9 @@ pub struct FolderItem {
     pub problem: Option<String>,
 }
 
-/// The fixed palette of an environment type's badge.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+/// The fixed palette of an environment type's badge; it moves with a tab to another window
+/// (SSH-41).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum ToneItem {
     Neutral,
