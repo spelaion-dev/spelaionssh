@@ -29,6 +29,9 @@ export function TabStrip({
   onDuplicate,
   onReconnect,
   onMove,
+  onSplit,
+  onTile,
+  splitTabs,
 }: {
   tabs: Tabs;
   /** Each session's state, as the core announced it. */
@@ -43,6 +46,12 @@ export function TabStrip({
   /** Connects the tab's session again: offered only when it is disconnected or failed. */
   onReconnect: (id: number) => void;
   onMove: (id: number, to: number) => void;
+  /** Splits the tab's focused pane beside it (`row`) or below it (`column`), SSH-40. */
+  onSplit: (id: number, direction: "row" | "column") => void;
+  /** Lays a split tab's panes out as an even grid. */
+  onTile: (id: number) => void;
+  /** The tabs that are split into panes. */
+  splitTabs: ReadonlySet<number>;
 }) {
   const { t } = useTranslation("shell");
   const [menu, setMenu] = useState<{ readonly tab: Tab; readonly x: number; readonly y: number } | null>(null);
@@ -84,6 +93,9 @@ export function TabStrip({
   const menuItems = (tab: Tab): MenuItem[] => [
     { id: "rename", label: t("tabs.rename"), onSelect: () => onRename(tab.id) },
     { id: "duplicate", label: t("tabs.duplicate"), onSelect: () => onDuplicate(tab.id) },
+    { id: "splitRight", label: t("panes.splitRight"), onSelect: () => onSplit(tab.id, "row") },
+    { id: "splitDown", label: t("panes.splitDown"), onSelect: () => onSplit(tab.id, "column") },
+    { id: "tile", label: t("panes.tile"), disabled: !splitTabs.has(tab.id), onSelect: () => onTile(tab.id) },
     {
       id: "reconnect",
       label: t("tabs.reconnect"),

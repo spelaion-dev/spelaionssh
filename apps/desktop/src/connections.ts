@@ -13,6 +13,17 @@ import type {
   ProtocolItem,
   QuickItem_Serialize,
 } from "./bindings";
+import {
+  type Direction,
+  focusedOf,
+  followers,
+  type Group,
+  type Groups,
+  leaderOf,
+  paneIds,
+  removeFromLayout,
+  splitLayout,
+} from "./panes.ts";
 
 export type Connection = ConnectionItem_Serialize;
 export type ConnectionKey = ConnectionKeyItem_Serialize;
@@ -468,9 +479,56 @@ export type Tab = {
 
 export type QuickItem = QuickItem_Serialize;
 
-export type Tabs = { readonly tabs: readonly Tab[]; readonly active: number | null };
+/** The window's tabs: every pane (`tabs`, the strip's tabs first, in order, then the panes
+ *  of split tabs that are not their leader), the strip's tab in front, and each split tab's
+ *  layout (SSH-40, `panes.ts`). */
+export type Tabs = { readonly tabs: readonly Tab[]; readonly active: number | null; readonly groups: Groups };
 
-export const NO_TABS: Tabs = { tabs: [], active: null };
+export const NO_TABS: Tabs = { tabs: [], active: null, groups: new Map() };
+
+/** `tab` added to the strip, after its other tabs and before the panes that are not leaders. */
+function withLeader(tabs: Tabs, tab: Tab): Tabs {
+  const others = followers(tabs.groups);
+  const at = tabs.tabs.filter((candidate) => !others.has(candidate.id)).length;
+  return { ...tabs, tabs: [...tabs.tabs.slice(0, at), tab, ...tabs.tabs.slice(at)], active: tab.id };
+}
+
+/** The strip's tabs, in order: each split tab shown as its focused pane (its session, state and
+ *  title), under its leader's id and with the name the person gave the tab. */
+export function stripTabs(tabs: Tabs): Tab[] {
+  const others = followers(tabs.groups);
+  return tabs.tabs
+    .filter((tab) => !others.has(tab.id))
+    .map((tab) => {
+      const focused = focusedOf(tabs.groups, tab.id);
+      if (focused === tab.id) return tab;
+      const pane = tabs.tabs.find((candidate) => candidate.id === focused);
+      return pane ? { ...pane, id: tab.id, customName: tab.customName } : tab;
+    });
+}
+
+/** Pane `id` split in `direction`, `pane` (a new session's tab) beside it with the focus. */
+export function splitTab(tabs: Tabs, id: number, direction: Direction, pane: Tab): Tabs {
+  const leader = leaderOf(tabs.groups, id);
+  const group = tabs.groups.get(leader);
+  const layout = splitLayout(group?.layout ?? { kind: "pane", id: leader }, id, direction, pane.id);
+  const groups = new Map(tabs.groups).set(leader, { layout, focused: pane.id, zoomed: false });
+  return { tabs: [...tabs.tabs, pane], active: leader, groups };
+}
+
+/** The tab whose leader is `leader` with its group changed by `change`. */
+export function withGroup(tabs: Tabs, leader: number, change: (group: Group) => Group): Tabs {
+  const group = tabs.groups.get(leader);
+  if (!group) return tabs;
+  return { ...tabs, groups: new Map(tabs.groups).set(leader, change(group)) };
+}
+
+/** Pane `id` takes the focus, and its tab comes to the front. */
+export function focusedPane(tabs: Tabs, id: number): Tabs {
+  const leader = leaderOf(tabs.groups, id);
+  const moved = withGroup(tabs, leader, (group) => ({ ...group, focused: id }));
+  return { ...moved, active: leader };
+}
 
 /** Opening a connection adds a tab after the others, as tab `id`, and makes it the active one;
  *  opening it again opens another, with a session of its own. */
@@ -492,7 +550,7 @@ export function opened(tabs: Tabs, connection: Connection, id: number): Tabs {
     remoteTitle: null,
     quick: null,
   };
-  return { tabs: [...tabs.tabs, tab], active: id };
+  return withLeader(tabs, tab);
 }
 
 /** A quick connection's tab, its session already opened: after the others, and active. Its
@@ -511,7 +569,7 @@ export function openedQuick(tabs: Tabs, target: QuickItem, session: number, id: 
     remoteTitle: null,
     quick: target,
   };
-  return { tabs: [...tabs.tabs, tab], active: id };
+  return { ...tabs, tabs: [...tabs.tabs, tab], active: id };
 }
 
 /** Tab `id`'s quick connection was saved as `key`, named `name`: the tab is that connection's
@@ -553,9 +611,33 @@ export function sessionOf(tab: Tab): number | null {
 export function closed(tabs: Tabs, id: number): Tabs {
   const index = tabs.tabs.findIndex((tab) => tab.id === id);
   if (index < 0) return tabs;
+  const leader = leaderOf(tabs.groups, id);
+  const group = tabs.groups.get(leader);
+  if (group) {
+    // A pane of a split tab: the others take its room; the tab stays.
+    const layout = removeFromLayout(group.layout, id);
+    const remaining = layout ? paneIds(layout) : [];
+    const next = id === leader ? (remaining[0] ?? leader) : leader;
+    let rest = tabs.tabs.filter((tab) => tab.id !== id);
+    if (next !== leader) {
+      // The new leader takes the old one's place in the strip.
+      const promoted = rest.find((tab) => tab.id === next);
+      rest = rest.filter((tab) => tab.id !== next);
+      if (promoted) rest.splice(index, 0, promoted);
+    }
+    const groups = new Map(tabs.groups);
+    groups.delete(leader);
+    if (layout && remaining.length > 1) {
+      const focused = group.focused === id ? (remaining[0] ?? next) : group.focused;
+      groups.set(next, { layout, focused, zoomed: group.zoomed && group.focused !== id });
+    }
+    return { tabs: rest, active: tabs.active === leader ? next : tabs.active, groups };
+  }
   const rest = tabs.tabs.filter((tab) => tab.id !== id);
+  const others = followers(tabs.groups);
+  const strip = rest.filter((tab) => !others.has(tab.id));
   const active =
-    tabs.active === id ? (rest[index] ?? rest[index - 1] ?? null)?.id ?? null : tabs.active;
+    tabs.active === id ? (strip[index] ?? strip[index - 1] ?? null)?.id ?? null : tabs.active;
   return { ...tabs, tabs: rest, active };
 }
 

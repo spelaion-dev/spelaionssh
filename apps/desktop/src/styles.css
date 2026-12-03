@@ -3,6 +3,8 @@
    the build otherwise). Taken from SpelaionDB's, so both products look the same. `theme.ts`
    sets data-theme on <html> to light or dark, following the system. */
 :root {
+  --shadow-pane-focused: inset 0 0 0 var(--hairline) var(--accent);
+  --shadow-pane: inset 0 0 0 var(--hairline) var(--line);
   /* Surfaces */
   --bg: #f6f7f9;
   --panel: #ffffff;
@@ -1712,3 +1714,5 @@ button {
   justify-content: flex-end;
   gap: var(--space-md);
 }
+
+

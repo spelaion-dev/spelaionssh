@@ -2,6 +2,7 @@
 // server sets made safe, the window's title, reordering, and when closing asks first.
 import type { SessionStateItem } from "./bindings";
 import { sessionOf, type Tab, type Tabs } from "./connections.ts";
+import { followers, leaderOf } from "./panes.ts";
 
 /** The longest label a server's title becomes, in characters. */
 export const REMOTE_TITLE_MAX = 60;
@@ -56,16 +57,19 @@ export function moved(tabs: Tabs, id: number, to: number): Tabs {
   const from = tabs.tabs.findIndex((tab) => tab.id === id);
   if (from < 0) return tabs;
   const rest = tabs.tabs.filter((tab) => tab.id !== id);
-  const at = Math.max(0, Math.min(to, rest.length));
+  // Only among the strip's tabs: the panes that are not leaders stay after them.
+  const strip = rest.filter((tab) => !followers(tabs.groups).has(tab.id)).length;
+  const at = Math.max(0, Math.min(to, strip));
   const tab = tabs.tabs[from] as Tab;
   return { ...tabs, tabs: [...rest.slice(0, at), tab, ...rest.slice(at)] };
 }
 
 /** The tab after or before the active one, going round. */
 export function cycled(tabs: Tabs, step: 1 | -1): Tabs {
-  const index = tabs.tabs.findIndex((tab) => tab.id === tabs.active);
-  if (index < 0 || tabs.tabs.length === 0) return tabs;
-  const next = tabs.tabs[(index + step + tabs.tabs.length) % tabs.tabs.length];
+  const strip = tabs.tabs.filter((tab) => !followers(tabs.groups).has(tab.id));
+  const index = strip.findIndex((tab) => tab.id === tabs.active);
+  if (index < 0 || strip.length === 0) return tabs;
+  const next = strip[(index + step + strip.length) % strip.length];
   return next ? { ...tabs, active: next.id } : tabs;
 }
 
@@ -106,9 +110,11 @@ export function endedCleanly(state: SessionStateItem): boolean {
  *  and user, not the person's name for it nor the server's title. */
 export function duplicated(tabs: Tabs, of: Tab, id: number): Tabs {
   const tab: Tab = { ...of, id, session: { kind: "opening" }, customName: null, remoteTitle: null };
-  const index = tabs.tabs.findIndex((candidate) => candidate.id === of.id);
+  // After the strip's tab it copies: a pane of a split tab is copied after its leader.
+  const leader = leaderOf(tabs.groups, of.id);
+  const index = tabs.tabs.findIndex((candidate) => candidate.id === leader);
   const at = index < 0 ? tabs.tabs.length : index + 1;
-  return { tabs: [...tabs.tabs.slice(0, at), tab, ...tabs.tabs.slice(at)], active: id };
+  return { ...tabs, tabs: [...tabs.tabs.slice(0, at), tab, ...tabs.tabs.slice(at)], active: id };
 }
 
 /** The tab of a session. */

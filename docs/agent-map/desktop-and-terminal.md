@@ -61,6 +61,14 @@ Quick connect (SSH-38, CONN-5): a field over the tree takes `user@host:port`, `s
 under the field why it is not one. The tab says it is not saved, with "Save connection…": the
 connection editor, filled with what was typed; once saved, the tab is that connection's and the
 tree selects it. Duplicating a quick tab opens the same target again.
+Split panes (SSH-40, WORK-2): every pane is a `Tab` with its session; a split tab is a group
+(`src/panes.ts`, tested in `scripts/panes.test.mjs`): its leader is the tab the strip lists
+(`stripTabs` shows it as its focused pane), the group holds the layout, the focused pane and
+whether it fills the tab. Panes that are not leaders come after every leader in `Tabs.tabs`,
+so `moved`, `cycled` and `closed` work on the strip; closing a leader passes the tab to the
+next pane. `components/Panes.tsx` draws the layout with draggable dividers; a terminal refits
+on its own (`ResizeObserver`). The panes' keys (`PANE_KEYS` in `shortcuts.ts`) are let through
+by a focused terminal's key handler instead of being sent, and the window acts on them.
 Copy and paste (SSH-24): each system's keys, the terminal's menu, the mouse's buttons and
 select-to-copy as the settings say, and a paste of several lines that waits for the person,
 saying so on a guarded environment. A session on legacy algorithms names them in an amber

@@ -611,5 +611,11 @@
     "removeKey": "Remove key",
     "removeAuthority": "Remove authority",
     "line": "Line {{line}}"
+  },
+  "panes": {
+    "splitRight": "Split to the right",
+    "splitDown": "Split down",
+    "tile": "Tile panes",
+    "divider": "Resize the panes"
   }
 }
