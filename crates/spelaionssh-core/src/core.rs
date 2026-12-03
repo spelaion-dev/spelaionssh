@@ -1079,7 +1079,10 @@ impl Core {
             return Err("a Telnet device has no forwards".into());
         };
         let forwards = self.shared.forwards.clone();
-        let id = forwards.opening(key.clone(), forward.clone());
+        let id = forwards.opening(
+            crate::forwards::ForwardOwner::Connection(key.clone()),
+            forward.clone(),
+        );
         match self
             .shared
             .routes

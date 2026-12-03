@@ -3,12 +3,14 @@
 //! cluster refuses, a cluster that does not answer, and names that try to become arguments.
 //! The person's kubeconfig is never read: every test writes its own, and one checks that a
 //! `KUBECONFIG` of the app's own environment is not read instead of the one named, and that no
-//! call changes the named one's current context. Without testing/docker's variables a test says
+//! call changes the named one's current context. A port-forward (SSH-103) reaches a service,
+//! and is down when its pod goes. Without testing/docker's variables a test says
 //! it was skipped, and skipped is not tested.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use spelaionssh_core::forwards::{ForwardOwner, ForwardState, Forwards, KubeTarget};
 use spelaionssh_core::kube::{
     ContainerState, KubeError, Kubectl, NamespacePhase, PodPhase, WorkloadKind,
 };
@@ -230,4 +232,181 @@ async fn with_a_kubeconfig_variable() {
     assert!(!contexts.contains(&"poisoned".to_owned()), "{contexts:?}");
     let namespaces = kubectl.namespaces("admin").await.unwrap();
     assert!(namespaces.iter().any(|n| n.name == APPS));
+}
+
+/// Waits for `id` to reach a state `wanted` accepts, for at most `limit`.
+async fn forward_state(
+    forwards: &Forwards,
+    id: spelaionssh_core::forwards::ForwardId,
+    limit: Duration,
+    wanted: impl Fn(&ForwardState) -> bool,
+) -> ForwardState {
+    tokio::time::timeout(limit, async {
+        loop {
+            if let Some(state) = forwards.state(id)
+                && wanted(&state)
+            {
+                return state;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the forward's state in time: {:?}", forwards.state(id)))
+}
+
+/// What the web server behind the forward answers, if it does.
+async fn fetch(port: u32) -> Option<String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let port = u16::try_from(port).ok()?;
+    let mut stream = tokio::time::timeout(
+        Duration::from_secs(5),
+        tokio::net::TcpStream::connect(("127.0.0.1", port)),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    stream.write_all(b"GET / HTTP/1.0\r\n\r\n").await.ok()?;
+    let mut answer = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut answer))
+        .await
+        .ok()?
+        .ok()?;
+    Some(String::from_utf8_lossy(&answer).into_owned())
+}
+
+/// A forward to a service reaches its pod on `127.0.0.1`; when the pod is deleted, kubectl
+/// ends and the forward is `Failed` with its message, and nothing starts it again. Stopping a
+/// forward ends its kubectl.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_forward_reaches_a_service_and_is_down_when_its_pod_goes() {
+    let Some(address) = env::address(env::KUBE) else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let file = kubeconfig(dir.path(), &address);
+    let kubectl = Kubectl::new(&kubectl_program(), Some(file.clone())).unwrap();
+    let namespace = "spelaion-forward";
+    // The pod behind the service, ready.
+    let pod = tokio::time::timeout(Duration::from_secs(180), async {
+        loop {
+            let pods = kubectl.pods("admin", namespace, None).await.unwrap();
+            if let Some(pod) = pods.iter().find(|pod| {
+                pod.phase == PodPhase::Running && pod.containers.iter().all(|c| c.ready)
+            }) {
+                return pod.name.clone();
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    })
+    .await
+    .expect("the echo pod, ready");
+
+    let forwards = Forwards::new();
+    let id = kubectl
+        .port_forward(
+            &forwards,
+            "admin",
+            namespace,
+            KubeTarget::Service("echo".into()),
+            0,
+            80,
+        )
+        .unwrap();
+    let listed = forwards.list();
+    assert_eq!(
+        listed[0].owner,
+        ForwardOwner::Cluster {
+            context: "admin".into()
+        }
+    );
+    let ForwardState::Listening { port } =
+        forward_state(&forwards, id, Duration::from_secs(30), |state| {
+            !matches!(state, ForwardState::Opening)
+        })
+        .await
+    else {
+        panic!("{:?}", forwards.state(id));
+    };
+    let answer = fetch(port).await.expect("the service answers");
+    assert!(answer.contains("spelaion-echo"), "{answer}");
+    let deleted = std::process::Command::new(kubectl.program())
+        .arg(format!("--kubeconfig={}", file.display()))
+        .args([
+            "--context=admin",
+            "--namespace=spelaion-forward",
+            "delete",
+            "pod",
+            &pod,
+            "--wait=false",
+        ])
+        .output()
+        .unwrap();
+    assert!(deleted.status.success(), "{deleted:?}");
+    // kubectl notices on the next connection, if not before.
+    let failed = tokio::time::timeout(Duration::from_secs(90), async {
+        loop {
+            if let Some(ForwardState::Failed { message }) = forwards.state(id) {
+                return message;
+            }
+            let _ = fetch(port).await;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    })
+    .await
+    .expect("the forward is down when its pod goes");
+    assert!(!failed.is_empty());
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(
+        matches!(forwards.state(id), Some(ForwardState::Failed { .. })),
+        "nothing started it again"
+    );
+
+    // Stopping one ends its kubectl: its port no longer answers.
+    let pod_ready = tokio::time::timeout(Duration::from_secs(120), async {
+        loop {
+            let pods = kubectl.pods("admin", namespace, None).await.unwrap();
+            if pods.iter().any(|p| {
+                p.name != pod
+                    && p.phase == PodPhase::Running
+                    && p.containers.iter().all(|c| c.ready)
+            }) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    })
+    .await;
+    assert!(pod_ready.is_ok(), "the deployment's new pod");
+    let id = kubectl
+        .port_forward(
+            &forwards,
+            "admin",
+            namespace,
+            KubeTarget::Service("echo".into()),
+            0,
+            80,
+        )
+        .unwrap();
+    let ForwardState::Listening { port } =
+        forward_state(&forwards, id, Duration::from_secs(30), |state| {
+            !matches!(state, ForwardState::Opening)
+        })
+        .await
+    else {
+        panic!("{:?}", forwards.state(id));
+    };
+    assert!(fetch(port).await.is_some());
+    forwards.stop(id);
+    assert_eq!(forwards.state(id), Some(ForwardState::Stopped));
+    let gone = tokio::time::timeout(Duration::from_secs(10), async {
+        while tokio::net::TcpStream::connect(("127.0.0.1", u16::try_from(port).unwrap()))
+            .await
+            .is_ok()
+        {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await;
+    assert!(gone.is_ok(), "its kubectl ended");
 }

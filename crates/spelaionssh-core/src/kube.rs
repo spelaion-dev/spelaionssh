@@ -23,6 +23,9 @@ use std::time::Duration;
 
 use serde_json::Value;
 use spelaionssh_config::KubernetesSettings;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt};
+
+use crate::forwards::{Forward, ForwardId, ForwardOwner, ForwardState, Forwards, KubeTarget};
 
 /// How long one call of `kubectl` may take before it is stopped.
 pub const LIMIT: Duration = Duration::from_secs(30);
@@ -269,9 +272,69 @@ impl Kubectl {
         })
     }
 
-    /// Runs `kubectl` once with `args`, after the kubeconfig named: its standard output, or why
-    /// it failed.
-    async fn run(&self, args: Vec<String>) -> Result<Vec<u8>, KubeError> {
+    /// `kubectl port-forward` on `127.0.0.1:port` (0: a free port) to `to_port` of `target` in
+    /// `namespace`, in `context` (CONT-9, SSH-103): listed in `forwards` with the others,
+    /// `Opening`, then `Listening` once `kubectl` says so. When `kubectl` exits the forward is
+    /// `Failed` with its message, and nothing starts it again. Stopping it kills `kubectl`.
+    /// Names are refused before anything runs.
+    pub fn port_forward(
+        &self,
+        forwards: &Forwards,
+        context: &str,
+        namespace: &str,
+        target: KubeTarget,
+        port: u16,
+        to_port: u16,
+    ) -> Result<ForwardId, KubeError> {
+        let mut args = vec!["port-forward".into(), context_arg(context)?];
+        args.push(namespace_arg(namespace)?);
+        args.push("--address=127.0.0.1".into());
+        let (kind, name) = match &target {
+            KubeTarget::Pod(name) => ("pod", name),
+            KubeTarget::Service(name) => ("service", name),
+        };
+        if !dns_subdomain(name) {
+            return Err(KubeError::BadName {
+                what: kind,
+                name: name.clone(),
+            });
+        }
+        if to_port == 0 {
+            return Err(KubeError::BadName {
+                what: "port",
+                name: to_port.to_string(),
+            });
+        }
+        args.push(format!("{kind}/{name}"));
+        args.push(if port == 0 {
+            format!(":{to_port}")
+        } else {
+            format!("{port}:{to_port}")
+        });
+        let id = forwards.opening(
+            ForwardOwner::Cluster {
+                context: context.to_owned(),
+            },
+            Forward::Kubernetes {
+                port,
+                context: context.to_owned(),
+                namespace: namespace.to_owned(),
+                target,
+                to_port,
+            },
+        );
+        let mut command = self.command(&args);
+        let (task_forwards, program) = (forwards.clone(), self.program.clone());
+        let task = tokio::spawn(async move {
+            let message = forward_until_it_ends(&task_forwards, id, &mut command, &program).await;
+            task_forwards.set(id, ForwardState::Failed { message });
+        });
+        forwards.attach(id, task.abort_handle());
+        Ok(id)
+    }
+
+    /// `kubectl` with `args`, after the kubeconfig named.
+    fn command(&self, args: &[String]) -> tokio::process::Command {
         let mut command = tokio::process::Command::new(&self.program);
         if let Some(kubeconfig) = &self.kubeconfig {
             // Both, so neither the app's KUBECONFIG nor kubectl's default is read instead.
@@ -279,13 +342,20 @@ impl Kubectl {
             command.env("KUBECONFIG", kubeconfig);
         }
         command
-            .args(&args)
+            .args(args)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
         #[cfg(windows)]
         command.creation_flags(0x0800_0000);
+        command
+    }
+
+    /// Runs `kubectl` once with `args`, after the kubeconfig named: its standard output, or why
+    /// it failed.
+    async fn run(&self, args: Vec<String>) -> Result<Vec<u8>, KubeError> {
+        let mut command = self.command(&args);
         let output = match tokio::time::timeout(LIMIT, command.output()).await {
             Err(_) => return Err(KubeError::TimedOut),
             Ok(Err(error)) => {
@@ -300,6 +370,55 @@ impl Kubectl {
         }
         Err(classify(&String::from_utf8_lossy(&output.stderr)))
     }
+}
+
+/// Runs `kubectl port-forward` until it exits, telling `forwards` when it listens. Returns why
+/// it ended, in `kubectl`'s words when it said any.
+async fn forward_until_it_ends(
+    forwards: &Forwards,
+    id: ForwardId,
+    command: &mut tokio::process::Command,
+    program: &Path,
+) -> String {
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => return format!("{} could not start: {error}", program.display()),
+    };
+    let mut stderr = child.stderr.take();
+    let said = tokio::spawn(async move {
+        let mut text = String::new();
+        if let Some(stderr) = &mut stderr {
+            let mut bytes = Vec::new();
+            let _ = stderr.take(64 * 1024).read_to_end(&mut bytes).await;
+            text = String::from_utf8_lossy(&bytes).into_owned();
+        }
+        text
+    });
+    if let Some(stdout) = child.stdout.take() {
+        let mut lines = tokio::io::BufReader::new(stdout).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            if let Some(port) = listening_port(&line) {
+                forwards.set(id, ForwardState::Listening { port });
+            }
+        }
+    }
+    let status = child.wait().await;
+    let said = said.await.unwrap_or_default();
+    let said = kept(&said);
+    if !said.is_empty() {
+        return said;
+    }
+    match status.ok().and_then(|status| status.code()) {
+        Some(code) => format!("kubectl port-forward ended with exit status {code}"),
+        None => "kubectl port-forward ended".into(),
+    }
+}
+
+/// The local port of `kubectl port-forward`'s "Forwarding from 127.0.0.1:<port> -> …" line.
+fn listening_port(line: &str) -> Option<u32> {
+    let rest = line.trim().strip_prefix("Forwarding from 127.0.0.1:")?;
+    let (port, _) = rest.split_once(" ->")?;
+    port.trim().parse().ok()
 }
 
 /// What `kubectl`'s message on its standard error says went wrong.
@@ -674,6 +793,46 @@ mod tests {
             }
         );
         assert_eq!(pod.containers[2].state, ContainerState::Unknown);
+    }
+
+    #[test]
+    fn kubectls_listening_line_gives_the_local_port() {
+        assert_eq!(
+            listening_port("Forwarding from 127.0.0.1:41817 -> 8080"),
+            Some(41817)
+        );
+        assert_eq!(listening_port("Forwarding from [::1]:41817 -> 8080"), None);
+        assert_eq!(listening_port("Handling connection for 41817"), None);
+    }
+
+    #[tokio::test]
+    async fn a_forwards_names_are_refused_before_anything_runs() {
+        let forwards = Forwards::new();
+        let Ok(kubectl) = Kubectl::new(
+            &std::env::current_exe().unwrap().display().to_string(),
+            None,
+        ) else {
+            return;
+        };
+        for (namespace, target, to_port) in [
+            ("--all-namespaces", KubeTarget::Service("web".into()), 80),
+            (
+                "apps",
+                KubeTarget::Service("web --address=0.0.0.0".into()),
+                80,
+            ),
+            ("apps", KubeTarget::Pod("-p".into()), 80),
+            ("apps", KubeTarget::Pod("web".into()), 0),
+        ] {
+            assert!(matches!(
+                kubectl.port_forward(&forwards, "admin", namespace, target, 0, to_port),
+                Err(KubeError::BadName { .. })
+            ));
+        }
+        assert!(
+            forwards.list().is_empty(),
+            "nothing was listed, nothing ran"
+        );
     }
 
     #[test]

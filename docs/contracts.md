@@ -583,8 +583,9 @@ impl Kubectl {
 ## Forwards
 
 In code: `spelaionssh_core::forwards::{Forwards, Forward, ForwardState, ForwardId, ForwardEvent,
-ForwardSummary}`, `Core::open_forward(key, forward, interaction)` and `Core::forwards()` (FWD-1
-to FWD-3, SSH-67); in the transport `Connection::forward_remote` and `RemoteForward`.
+ForwardSummary, ForwardOwner, KubeTarget}`, `Core::open_forward(key, forward, interaction)` and
+`Core::forwards()` (FWD-1 to FWD-3, SSH-67); `kube::Kubectl::port_forward` (CONT-9, SSH-103); in
+the transport `Connection::forward_remote` and `RemoteForward`.
 
 - **A forward is a job of the core** with one lifecycle: `Opening`, `Listening { port }`,
   `Failed { message }`, `Stopped`. `Forwards` lists them, says each change (`subscribe`), stops
@@ -597,6 +598,13 @@ to FWD-3, SSH-67); in the transport `Connection::forward_remote` and `RemoteForw
   server to listen on its own `localhost` and connects what arrives to its target from this
   machine.
 - **Nothing reopens on its own**: a forward whose connection ends is `Failed`, with why.
+- **Whose it is:** `ForwardSummary::owner` is `ForwardOwner::Connection(key)` for a server's, or
+  `ForwardOwner::Cluster { context }` for a Kubernetes one.
+- **A Kubernetes forward** (`Forward::Kubernetes`) is `kubectl port-forward --address=127.0.0.1`
+  to a pod or a service, with the context, namespace and target checked first as every
+  Kubernetes name is. It is `Listening` once `kubectl` says where. When `kubectl` exits (its pod
+  went, the cluster closed it) it is `Failed` with `kubectl`'s message, and is not started
+  again; stopping it kills `kubectl`.
 
 ## External tools
 
