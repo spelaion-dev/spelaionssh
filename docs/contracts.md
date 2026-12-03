@@ -285,7 +285,8 @@ Rules:
   an answer means for input groups is not settled (SSH-145).
 - **Telnet** (ADR-012): the core negotiates over the stream `open_stream` gives (ECHO and
   SGA from the device; SGA, NAWS and TTYPE from this side; anything else refused, a
-  subnegotiation kept to 64 bytes) and translates `terminal.encoding` both ways; what the
+  subnegotiation kept to 64 bytes) and translates `terminal.encoding` both ways (as it does
+  for SSH: what reaches the screen copy and the views is UTF-8); what the
   person types is escaped (`IAC` doubled, a bare CR sent as CR NUL). It types nothing for the
   person and stores no Telnet password. An encoding it does not know fails the session,
   naming it; a device the stream cannot reach is `FailureKind::Unreachable`. The device

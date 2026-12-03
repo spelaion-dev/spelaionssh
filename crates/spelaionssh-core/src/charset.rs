@@ -1,6 +1,6 @@
-//! A Telnet device's character encoding (ADR-012, `terminal.encoding`): what it sends becomes
-//! UTF-8 for the terminal, and what the person types becomes the device's encoding. UTF-8, the
-//! default, passes through untouched. The names are the WHATWG's labels (`iso-8859-1`,
+//! A server's character encoding (`terminal.encoding`, ADR-012 for Telnet, SSH too): what it
+//! sends becomes UTF-8 for the terminal, and what the person types becomes the server's
+//! encoding. UTF-8, the default, passes through untouched. The names are the WHATWG's labels (`iso-8859-1`,
 //! `windows-1252`, `shift_jis`, `ibm866`…), as `encoding_rs` reads them.
 
 use encoding_rs::{CoderResult, Decoder, Encoder, EncoderResult, Encoding, UTF_8};
