@@ -244,7 +244,7 @@ in. A new action is added to this table in the same change.
 | Activity bar | the side panel's views; Settings at the bottom, which opens its dialog | Connections, Settings |
 | The side panel, over the tree | quick connect (SSH-38) | the field: Enter opens a tab, Escape clears it |
 | A quick connection's tab | that connection | Save connection… (the connection editor, filled with what was typed) |
-| Side panel header | the view itself | New connection…, Network profiles…, Hide side panel |
+| Side panel header | the view itself | New connection…, Network profiles…, Open team folder…, Import from OpenSSH… (SSH-167: a preview and the report before anything is written), Hide side panel |
 | A server's editor | the server, and what it goes through | Test connection (saves first), Network profiles… in its Route section |
 | A network profile's editor | that profile | Test connection (saves first), Delete… |
 | A connection's menu (right click, the menu key, Shift+F10, or its row's "…") | what acts on that connection | Open, Edit…, Duplicate, Move to…, Delete… |
@@ -287,7 +287,7 @@ in. A new action is added to this table in the same change.
 |---|---|
 | Anywhere, a terminal focused or not (the person can change them) | Ctrl+Shift+P the command palette; F11 full screen; Ctrl+, open Settings |
 | Anywhere but a focused terminal (the person can change them) | Ctrl+B hide the side panel, or bring it back; Ctrl+W close the tab in front (asking first when its session is live); Ctrl+PageDown and Ctrl+PageUp the next and previous tab |
-| Commands with no keys by default, in the palette | New connection, Quick connect, Open a team folder, Network profiles, Rename, Duplicate and Reconnect the tab, Tile the panes, Keys and agents, Known hosts (each can be given keys) |
+| Commands with no keys by default, in the palette | New connection, Quick connect, Open a team folder, Network profiles, Import from OpenSSH, Rename, Duplicate and Reconnect the tab, Tile the panes, Keys and agents, Known hosts (each can be given keys) |
 | The command palette | type to filter by words; ↑ ↓ select; Enter runs; Escape closes |
 | Settings' Shortcuts | Change… then the new keys (Escape cancels); No shortcut; Default |
 | The Settings dialog | Escape, or the keys of "Close the tab", close it; the app's other shortcuts do nothing while it is open |

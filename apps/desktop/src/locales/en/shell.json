@@ -807,7 +807,8 @@
       "zoom_pane": "Make the pane fill the tab, or put it back",
       "tile_panes": "Tile the panes",
       "keys_page": "Keys and agents",
-      "known_hosts": "Known hosts"
+      "known_hosts": "Known hosts",
+      "import_openssh": "Import from OpenSSH…"
     }
   },
   "shortcuts": {
@@ -822,5 +823,34 @@
     "outsideTerminal": "Acts outside a terminal",
     "saved": "{{command}}: {{keys}}",
     "savedNone": "{{command}} has no shortcut now."
+  },
+  "import": {
+    "menu": "Import from OpenSSH…",
+    "title": "Import from OpenSSH",
+    "file": "OpenSSH configuration",
+    "fileHelp": "Empty, your ~/.ssh/config is read. Nothing is written until you choose Import.",
+    "read": "Read",
+    "reading": "Reading the file…",
+    "couldNotRead": "Could not read the file: {{detail}}",
+    "couldNotWrite": "Could not import: {{detail}}",
+    "found": "{{file}} gives {{servers}} servers and {{profiles}} network profiles.",
+    "nothing": "{{file}} names no server to import.",
+    "servers": "Servers",
+    "profiles": "Network profiles",
+    "report": "Not imported",
+    "reportNone": "Everything the file says is imported.",
+    "server": "{{id}} (line {{line}}): {{target}}",
+    "serverVia": "{{id}} (line {{line}}): {{target}} through {{profile}}",
+    "profileHops": "{{name}}: {{hops}}",
+    "noteLineHost": "Line {{line}} ({{host}}): {{message}}",
+    "noteLine": "Line {{line}}: {{message}}",
+    "noteHost": "{{host}}: {{message}}",
+    "note": "{{message}}",
+    "confirm": "Import {{count}} servers",
+    "written": "{{count}} files written under openssh/.",
+    "kept": "Kept, it was already there: {{path}}",
+    "failed": "Not written: {{path}}: {{message}}",
+    "close": "Close",
+    "filePlaceholder": "~/.ssh/config"
   }
 }

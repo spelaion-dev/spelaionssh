@@ -163,6 +163,12 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
   (`setKeysInForce`, `isAppKeyInTerminal`, `shownKeys`). App runs every command in one
   `runCommand`; `components/CommandPalette.tsx` lists them and `components/ShortcutsPage.tsx`
   changes their keys. `toggle_full_screen` (in `sessions.rs`) is the window's full screen.
+- `src-tauri/src/openssh.rs` (SSH-167, CONN-7): "Import from OpenSSH…", a button of the
+  connections' header. `openssh_import_preview` reads a file (`~/.ssh/config` when none is
+  typed) through the configuration's `import_openssh` and writes nothing; `openssh_import_write`
+  reads it again and writes through `save_openssh_import` under `openssh/`, keeping what is
+  there. `components/ImportOpenSsh.tsx` shows the servers, profiles and the report line by line;
+  `src/importOpenssh.ts` is its logic (`scripts/importOpenssh.test.mjs`).
 - `src-tauri/src/profiles.rs` (SSH-36): the network profiles' commands and the connection
   test's (`ProfileFields`, `CheckStepItem`). A test runs as the window's one test, abortable
   (`futures_util::future::abortable`): cancelling drops it, which closes what it opened. Its

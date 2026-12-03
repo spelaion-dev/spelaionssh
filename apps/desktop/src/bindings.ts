@@ -187,6 +187,16 @@ export const commands = {
 	 *  of the window only, never offered to an agent. Returns whether a line was added.
 	 */
 	installKeyOnServer: (path: string, server: ConnectionKeyItem_Deserialize) => typedError<boolean, CommandError>(__TAURI_INVOKE("install_key_on_server", { path, server })),
+	/**
+	 *  What importing `path` (`~/.ssh/config` when empty) would write, and the report of what it
+	 *  would not import. Nothing is written.
+	 */
+	opensshImportPreview: (path: string) => typedError<ImportPreviewItem_Serialize, CommandError>(__TAURI_INVOKE("openssh_import_preview", { path })),
+	/**
+	 *  Imports `path` (read again, as it is now) into the personal folder: the servers under
+	 *  `servers/openssh/`, the profiles under `tunnels/openssh/`. A file already there is kept.
+	 */
+	opensshImportWrite: (path: string) => typedError<ImportWrittenItem, CommandError>(__TAURI_INVOKE("openssh_import_write", { path })),
 	/**  Adds a key file to the page's list (`ssh/keys.toml`), as typed (`~/` is the home folder). */
 	addKey: (path: string) => typedError<null, CommandError>(__TAURI_INVOKE("add_key", { path })),
 	/**  Removes a key file the person added from the page's list; the file itself is not touched. */
@@ -826,7 +836,98 @@ export type HostsFileItem_Serialize = {
 	problem: string | null,
 };
 
+export type ImportFailedItem = {
+	path: string,
+	message: string,
+};
+
+/**  Something not imported, with its line when it has one. */
+export type ImportNoteItem = ImportNoteItem_Serialize | ImportNoteItem_Deserialize;
+
+/**  Something not imported, with its line when it has one. */
+export type ImportNoteItem_Deserialize = {
+	line?: number | null,
+	host?: string | null,
+	message: string,
+};
+
+/**  Something not imported, with its line when it has one. */
+export type ImportNoteItem_Serialize = {
+	line: number | null,
+	host: string | null,
+	message: string,
+};
+
 export type ImportOutcomeItem = { kind: "imported" } | { kind: "replaced" } | { kind: "skipped" } | { kind: "refused"; reason: string } | { kind: "failed"; reason: string };
+
+/**  What an import would write, before anything is. */
+export type ImportPreviewItem = ImportPreviewItem_Serialize | ImportPreviewItem_Deserialize;
+
+/**  What an import would write, before anything is. */
+export type ImportPreviewItem_Deserialize = {
+	/**  The file read, as a path of this computer. */
+	file: string,
+	servers: ImportServerItem_Deserialize[],
+	profiles: ImportProfileItem[],
+	notes: ImportNoteItem_Deserialize[],
+};
+
+/**  What an import would write, before anything is. */
+export type ImportPreviewItem_Serialize = {
+	/**  The file read, as a path of this computer. */
+	file: string,
+	servers: ImportServerItem_Serialize[],
+	profiles: ImportProfileItem[],
+	notes: ImportNoteItem_Serialize[],
+};
+
+/**  A network profile the file's `ProxyJump`s give. */
+export type ImportProfileItem = {
+	name: string,
+	/**  Its hops' hosts, in order. */
+	hops: string[],
+};
+
+/**  A server the file gives. */
+export type ImportServerItem = ImportServerItem_Serialize | ImportServerItem_Deserialize;
+
+/**  A server the file gives. */
+export type ImportServerItem_Deserialize = {
+	/**  Its id: the file it is written to, under `servers/`. */
+	id: string,
+	/**  Its `Host` name in the file. */
+	alias: string,
+	/**  The file's line of its `Host`. */
+	line: number,
+	host: string,
+	user?: string | null,
+	port?: number | null,
+	/**  The network profile it goes through; `null` for none. */
+	profile?: string | null,
+};
+
+/**  A server the file gives. */
+export type ImportServerItem_Serialize = {
+	/**  Its id: the file it is written to, under `servers/`. */
+	id: string,
+	/**  Its `Host` name in the file. */
+	alias: string,
+	/**  The file's line of its `Host`. */
+	line: number,
+	host: string,
+	user: string | null,
+	port: number | null,
+	/**  The network profile it goes through; `null` for none. */
+	profile: string | null,
+};
+
+/**  What an import wrote. */
+export type ImportWrittenItem = {
+	written: string[],
+	/**  Already there: kept, never replaced. */
+	kept: string[],
+	failed: ImportFailedItem[],
+};
 
 export type ImportedItemView = {
 	item: ItemRef,
