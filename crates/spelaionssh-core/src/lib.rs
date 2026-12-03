@@ -26,6 +26,7 @@ mod charset;
 pub mod check;
 mod core;
 pub mod event;
+pub mod keys;
 mod output;
 pub mod prompt;
 pub mod route;
@@ -54,7 +55,8 @@ pub use view::{
 
 /// What an adapter needs of the crates below, so it depends on the core alone for them.
 pub use spelaion_transport::{
-    AnotherConnection, HostInfo, Interaction, KeyPassphraseAnswer, KnownHosts, NonInteractive,
-    Secret, SecretRequest,
+    AgentError, AgentKey, AgentKind, AgentState, AnotherConnection, HostInfo, Interaction, KeyFile,
+    KeyPassphraseAnswer, KnownHosts, NonInteractive, Secret, SecretRequest, add_key_file,
+    agent_state,
 };
 pub use spelaionssh_config::{Config, ConnectionKey, FieldChange, ResolveError};

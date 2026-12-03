@@ -110,7 +110,7 @@ impl Said<'_> {
 /// the key itself when it is not encrypted, or from a PuTTY key's own public lines, which are
 /// never encrypted (Pageant holds `.ppk` keys). Nothing is asked: an encrypted PEM or PKCS#8
 /// key with no `.pub` beside it has no public key to read.
-fn public_key_of(identity: &Path) -> Option<PublicKey> {
+pub(crate) fn public_key_of(identity: &Path) -> Option<PublicKey> {
     let mut pub_path = identity.as_os_str().to_owned();
     pub_path.push(".pub");
     russh::keys::load_public_key(PathBuf::from(pub_path))
@@ -376,6 +376,12 @@ fn key_candidates(spec: &HopSpec) -> Vec<PathBuf> {
     if let Some(path) = &spec.identity_file {
         return vec![path.clone()];
     }
+    default_keys()
+}
+
+/// The key files tried when a hop names none: `~/.ssh/id_ed25519`, `id_ecdsa` and `id_rsa`,
+/// those that exist.
+pub(crate) fn default_keys() -> Vec<PathBuf> {
     let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     let Some(home) = std::env::var_os(var) else {
         return Vec::new();
@@ -398,21 +404,27 @@ async fn load_key(
     spec: &HopSpec,
     ui: &Arc<dyn Interaction>,
 ) -> Result<PrivateKey, TransportError> {
-    let reading = |e: &dyn std::fmt::Display| {
-        hop_error(hop, spec, format!("reading {}: {e}", path.display()))
-    };
+    load_key_with(path, hop, ui, &|message| hop_error(hop, spec, message)).await
+}
+
+/// [`load_key`], with `fail` making the error of what went wrong: a hop's, or (for the keys
+/// page, SSH-135) the key file's alone. A cancelled question is always
+/// [`TransportError::Cancelled`].
+pub(crate) async fn load_key_with(
+    path: &Path,
+    hop: usize,
+    ui: &Arc<dyn Interaction>,
+    fail: &(dyn Fn(String) -> TransportError + Sync),
+) -> Result<PrivateKey, TransportError> {
+    let reading = |e: &dyn std::fmt::Display| fail(format!("reading {}: {e}", path.display()));
     let text = std::fs::read_to_string(path).map_err(|e| reading(&e))?;
     if let Some(cipher) = unsupported_pem_cipher(&text) {
-        return Err(hop_error(
-            hop,
-            spec,
-            format!(
-                "{} is encrypted with {cipher}, which cannot be read; `ssh-keygen -p -f {}` \
-                 rewrites it in OpenSSH's format",
-                path.display(),
-                path.display()
-            ),
-        ));
+        return Err(fail(format!(
+            "{} is encrypted with {cipher}, which cannot be read; `ssh-keygen -p -f {}` \
+             rewrites it in OpenSSH's format",
+            path.display(),
+            path.display()
+        )));
     }
     if !is_encrypted_ppk(&text) && !is_encrypted_pkcs8(&text) {
         match russh::keys::decode_secret_key(&text, None) {
@@ -453,11 +465,10 @@ async fn load_key(
             return Ok(key);
         }
     }
-    Err(hop_error(
-        hop,
-        spec,
-        format!("wrong passphrase for {} (asked 3 times)", path.display()),
-    ))
+    Err(fail(format!(
+        "wrong passphrase for {} (asked 3 times)",
+        path.display()
+    )))
 }
 
 /// Tries each key file in turn; `tried` gets one entry per file (`key <path>`), or says that

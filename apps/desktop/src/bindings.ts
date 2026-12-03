@@ -97,6 +97,19 @@ export const commands = {
 	lockKeys: () => typedError<number, CommandError>(__TAURI_INVOKE("lock_keys")),
 	/**  How many keys are unlocked until the app closes now. */
 	unlockedKeys: () => typedError<number, CommandError>(__TAURI_INVOKE("unlocked_keys")),
+	/**  The page's keys, with the files as they are now, and every agent of this system. */
+	keysPage: () => typedError<KeysPage, CommandError>(__TAURI_INVOKE("keys_page")),
+	/**
+	 *  Locks one key unlocked until the app closes: the next connection that names it asks for its
+	 *  passphrase again. Returns whether it was unlocked.
+	 */
+	lockKey: (path: string) => typedError<boolean, CommandError>(__TAURI_INVOKE("lock_key", { path })),
+	/**
+	 *  Loads one of the page's keys into `agent`, asking in this window for its passphrase if it
+	 *  has one. The page asked the person first, naming the agent. Only a key the page lists can be
+	 *  loaded.
+	 */
+	loadKeyIntoAgent: (path: string, agent: AgentKindItem) => typedError<null, CommandError>(__TAURI_INVOKE("load_key_into_agent", { path, agent })),
 	/**
 	 *  The window's title, built by the page from the tab in front and the settings' pattern
 	 *  (SSH-23): from the server's own configuration only, never from what a server sent.
@@ -125,6 +138,29 @@ export const events = {
 };
 
 /* Types */
+export type AgentItem = {
+	kind: AgentKindItem,
+	state: AgentStateItem,
+};
+
+/**  A key an agent holds. */
+export type AgentKeyItem = {
+	algorithm: string,
+	fingerprint: string,
+	comment: string,
+	certificate: boolean,
+};
+
+/**  An agent the app looks for. */
+export type AgentKindItem = 
+/**  The agent of `$SSH_AUTH_SOCK` (Linux, macOS). */
+"sshAgent" | 
+/**  Windows' OpenSSH agent (the `ssh-agent` service). */
+"openSsh" | "pageant";
+
+/**  What an agent said. */
+export type AgentStateItem = { state: "answering"; keys: AgentKeyItem[] } | { state: "notRunning"; why: string } | { state: "failed"; message: string };
+
 /**
  *  The person's answer. Which answer fits which question is the core's to check: one that does
  *  not fit cancels the question.
@@ -205,6 +241,8 @@ command: string } |
 { kind: "notTested"; detail: string } | 
 /**  The question is no longer waiting: answered already, or its session was closed. */
 { kind: "promptGone" } | 
+/**  The key was not loaded into the agent: why, in the person's terms (never a passphrase). */
+{ kind: "keyNotLoaded"; detail: string } | 
 /**  The answer did not fit the question, which the core cancelled. */
 { kind: "promptCancelled" };
 
@@ -469,6 +507,29 @@ export type InheritedItem = {
 	value: string,
 	/**  The folder file it comes from, under the personal folder, with `/`. */
 	from: string,
+};
+
+/**  A key file's public part, or why the page cannot show it. */
+export type KeyFileItem = { kind: "read"; algorithm: string; fingerprint: string } | { kind: "missing" } | { kind: "unreadable" };
+
+/**  A key file, as the page lists it. */
+export type KeyItem = {
+	path: string,
+	file: KeyFileItem,
+	/**  The servers that name it, by name. */
+	servers: string[],
+	/**  Tried when a server names no key. */
+	default: boolean,
+	/**  Unlocked until the app closes now. */
+	unlocked: boolean,
+	/**  The agents that hold it now, by its fingerprint. */
+	inAgents: AgentKindItem[],
+};
+
+/**  The whole page. */
+export type KeysPage = {
+	keys: KeyItem[],
+	agents: AgentItem[],
 };
 
 /**  One port of a server's knock sequence (ROUTE-7). */

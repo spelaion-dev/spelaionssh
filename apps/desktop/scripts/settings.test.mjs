@@ -40,5 +40,5 @@ test("the theme follows the system unless one is chosen", () => {
 
 
 test("the Settings dialog lists its categories in order, appearance first", () => {
-  assert.deepEqual([...SETTINGS_CATEGORIES], ["appearance", "terminal", "scrolling", "mouse", "tabs", "connections"]);
+  assert.deepEqual([...SETTINGS_CATEGORIES], ["appearance", "terminal", "scrolling", "mouse", "tabs", "connections", "keys"]);
 });

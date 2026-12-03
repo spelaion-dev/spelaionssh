@@ -32,6 +32,7 @@
 //! - A [`ConnectionState`] only moves forward. Nothing is ever reopened or re-run on its own.
 //! - A [`Secret`] is never printed, and no message of [`TransportError`] holds one.
 
+mod agents;
 mod auth;
 mod connection;
 mod hostkeys;
@@ -47,6 +48,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
+pub use agents::{
+    AgentError, AgentKey, AgentKind, AgentState, KeyFile, add_key_file, agent_state,
+    default_key_files, key_file,
+};
 pub use connection::{ChannelEvent, Connection, SessionChannel, connect, connect_logged};
 pub use hostkeys::{KnownHosts, TeamFile};
 pub use knock::{Knock, KnockProtocol, KnockSequence, knock};

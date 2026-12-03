@@ -342,6 +342,17 @@ impl Core {
         Ok(())
     }
 
+    /// The keys page's keys (SSH-135): every key file a server names, with the files as last
+    /// loaded, and the default ones; whether each is unlocked is `unlocked`'s.
+    pub fn keys(&self, unlocked: &crate::UnlockedKeys) -> Vec<crate::keys::KeyEntry> {
+        let config = self
+            .shared
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        crate::keys::keys(&config, unlocked)
+    }
+
     /// Ends the session, whatever its state, and removes it. Its views are detached.
     pub fn close(&self, session: SessionId) {
         self.shared.send(session, Command::Close);

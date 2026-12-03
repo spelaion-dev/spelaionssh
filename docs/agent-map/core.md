@@ -147,6 +147,13 @@ the key (`remember_passphrase`), finds it for the next connection that names tha
 `UnlockedKeys::lock_all`; `set_idle_limit` forgets keys unused for a time (the setting that
 drives it is still to come). This process's memory alone: `spelaionssh mcp` never sees it.
 
+`src/keys.rs` (SSH-135, AUTH-9): the keys page's list, `Core::keys`. Every key file a server
+names (each server resolved, so a variable is replaced and a team folder not trusted or changed
+names nothing) and the default ones, each with its public part (the transport's `key_file`,
+which reads no private key and asks nothing), the servers that name it and whether it is
+unlocked (`UnlockedKeys::is_unlocked`, which is not a use). Loading a key into an agent is the
+transport's `add_key_file`, asked through the window's interaction like any key passphrase.
+
 `tests/secrets.rs` tries every way out: `Debug`, serde, error messages, a keychain that fails,
 forgets or garbles, and every `log` record of a real login (russh logs through `log`).
 `the_system_keychain_keeps_reads_and_forgets_an_entry` uses this machine's keychain and skips,

@@ -17,7 +17,9 @@ use russh::keys::agent::client::{AgentClient, AgentStream};
 use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::keys::{PrivateKey, PublicKey};
 use spelaion_transport::{
-    AuthMethod, Connection, HopSpec, KnownHosts, NonInteractive, RouteSpec, TransportError, connect,
+    AgentError, AgentKind, AgentState, AuthMethod, Connection, HopSpec, HostInfo, Interaction,
+    KeyFile, KnownHosts, NonInteractive, RouteSpec, Secret, SecretRequest, TransportError,
+    add_key_file, agent_state, connect, key_file,
 };
 use spelaionssh_testing as env;
 
@@ -77,7 +79,10 @@ impl Target {
         let keys = env::keys()?;
         let (host, port) = addr.rsplit_once(':').expect("host:port");
         let port: u16 = port.parse().expect("port");
-        let dir = std::env::temp_dir().join(format!("spelaion-agent-{}", std::process::id()));
+        // One folder per test: the tests run at once, and each removes its own.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("spelaion-agent-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let host_key =
@@ -241,6 +246,121 @@ async fn the_named_key_is_the_only_one_the_agent_offers() {
     }
     if !had_it {
         let _ = agent.remove_identity(id_agent.public_key()).await;
+    }
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+/// The agent kind the transport's keys page names for `SPELAION_TEST_SSH_AGENT`.
+fn kind(which: &str) -> AgentKind {
+    if cfg!(windows) {
+        match which {
+            "openssh" => AgentKind::OpenSsh,
+            "pageant" => AgentKind::Pageant,
+            other => panic!("SPELAION_TEST_SSH_AGENT must be openssh or pageant, not {other:?}"),
+        }
+    } else {
+        AgentKind::SshAgent
+    }
+}
+
+/// Answers a key's passphrase with `answer` (`None`: cancels), counting the questions.
+struct Passphrase {
+    answer: Option<&'static str>,
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl Interaction for Passphrase {
+    async fn confirm_unknown_host(&self, _host: &HostInfo) -> bool {
+        false
+    }
+
+    async fn ask_secret(&self, request: &SecretRequest) -> Option<Secret> {
+        assert!(
+            matches!(request, SecretRequest::KeyPassphrase { .. }),
+            "{request:?}"
+        );
+        self.asked
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.answer.map(Secret::new)
+    }
+}
+
+fn passphrase(answer: Option<&'static str>) -> Arc<Passphrase> {
+    Arc::new(Passphrase {
+        answer,
+        asked: std::sync::atomic::AtomicUsize::new(0),
+    })
+}
+
+/// The keys page (SSH-135): a key file with a passphrase is loaded into the running agent,
+/// asking for its passphrase; the agent then lists it by the same fingerprint the page shows
+/// for the file, and a connection that names it logs in through the agent. A wrong or
+/// cancelled passphrase loads nothing, and no error holds the passphrase.
+#[tokio::test]
+async fn a_key_file_loaded_into_the_agent_is_listed_and_logs_in() {
+    let Some(target) = Target::new() else {
+        return;
+    };
+    let Ok(which) = std::env::var("SPELAION_TEST_SSH_AGENT") else {
+        eprintln!("SPELAION_TEST_SSH_AGENT not set: test skipped");
+        return;
+    };
+    let kind = kind(&which);
+    let mut agent = agent(&which).await;
+    let path = target.keys.join("id_ed25519_pass");
+    let KeyFile::Read { fingerprint, .. } = key_file(&path) else {
+        panic!("the page reads the public part of {}", path.display());
+    };
+    let public = russh::keys::load_public_key(target.keys.join("id_ed25519_pass.pub"))
+        .expect("id_ed25519_pass.pub");
+    let had_it = holds(&mut agent, &public).await;
+    if had_it {
+        agent.remove_identity(&public).await.expect("removed first");
+    }
+
+    let result = async {
+        let listed = |state: &AgentState| match state {
+            AgentState::Answering { keys } => keys.iter().any(|k| k.fingerprint == fingerprint),
+            other => panic!("the agent answers: {other:?}"),
+        };
+
+        // A wrong passphrase, asked three times, and a cancelled one: nothing is loaded.
+        let wrong = passphrase(Some("not-the-passphrase"));
+        let ui: Arc<dyn Interaction> = wrong.clone();
+        let error = add_key_file(kind, &path, &ui).await.expect_err("wrong");
+        assert!(matches!(error, AgentError::Key(_)), "{error:?}");
+        assert!(!error.to_string().contains("not-the-passphrase"), "{error}");
+        assert_eq!(wrong.asked.load(std::sync::atomic::Ordering::Relaxed), 3);
+        let ui: Arc<dyn Interaction> = passphrase(None);
+        assert_eq!(
+            add_key_file(kind, &path, &ui).await,
+            Err(AgentError::Cancelled)
+        );
+        assert!(!listed(&agent_state(kind).await), "nothing was loaded");
+
+        // The right one: loaded, listed by the page's fingerprint, and it logs in.
+        let right = passphrase(Some(env::KEY_PASSPHRASE));
+        let ui: Arc<dyn Interaction> = right.clone();
+        add_key_file(kind, &path, &ui).await.expect("loaded");
+        assert_eq!(right.asked.load(std::sync::atomic::Ordering::Relaxed), 1);
+        let state = agent_state(kind).await;
+        assert!(listed(&state), "{state:?}");
+        assert!(!format!("{state:?}").contains("PRIVATE"), "{state:?}");
+        target
+            .open(&target.route(Some(path.clone())))
+            .await
+            .expect("the loaded key logs in through the agent")
+            .close()
+            .await;
+    };
+    let outcome = AssertUnwindSafe(result).catch_unwind().await;
+    let _ = agent.remove_identity(&public).await;
+    if had_it {
+        let id = russh::keys::load_secret_key(&path, Some(env::KEY_PASSPHRASE)).expect("key");
+        let _ = agent.add_identity(&id, &[]).await;
     }
     if let Err(panic) = outcome {
         std::panic::resume_unwind(panic);

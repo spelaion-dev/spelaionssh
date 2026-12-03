@@ -59,6 +59,16 @@ impl UnlockedKeys {
         Some(unlocked.passphrase.clone())
     }
 
+    /// Whether `key` is unlocked now (within the limit), for the keys page: asking is not a
+    /// use, and nothing of the passphrase leaves.
+    pub fn is_unlocked(&self, key: &Path) -> bool {
+        let keys = self.lock();
+        let limit = keys.idle_limit;
+        keys.by_file
+            .get(key)
+            .is_some_and(|unlocked| limit.is_none_or(|limit| unlocked.last_used.elapsed() <= limit))
+    }
+
     /// Keeps `passphrase` for `key`, once it unlocked the key.
     pub fn keep(&self, key: &Path, passphrase: &Secret) {
         self.lock().by_file.insert(

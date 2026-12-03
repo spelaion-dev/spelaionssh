@@ -78,6 +78,11 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
   saves; `src/connections.ts` the server editor's (`fieldsOf`, `sectionsSaid`, `checkStepText`).
   `components/Fields.tsx` holds the editors' fields, sections and ordered list of methods;
   `components/CheckResults.tsx` a test's state and its result.
+- `src-tauri/src/keys.rs` and `src/components/KeysPage.tsx` (SSH-135): the keys and agents
+  page, a category of Settings. `keys_page` gives paths, public fingerprints and the agents'
+  keys (a test serializes it and finds no private key material); `lock_key` locks one key;
+  `load_key_into_agent` loads one of the listed keys, after the page asked, naming the agent.
+  `src/keysPage.ts` is its logic that needs no window (`scripts/keys.test.mjs`).
 - `src-tauri/src/settings.rs`: the settings' commands (`get_settings`, `save_settings`,
   `settings_limits`, `system_fonts`, the last listing the system's fixed-width fonts with
   `fontdb`) and the `SettingsChanged` event; `src/settings.ts`, `src/theme.ts` and

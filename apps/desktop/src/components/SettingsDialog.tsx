@@ -7,6 +7,7 @@ import { fieldOf, numberRange, SETTINGS_CATEGORIES, type Settings, type Settings
 import { matches, SHORTCUTS } from "../shortcuts";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
+import { KeysPage } from "./KeysPage";
 
 /** Settings, a floating dialog as in SpelaionDB (SSH-154): the categories on the left, the
  *  chosen one on the right. Every change is saved at once by the configuration in
@@ -69,6 +70,8 @@ export function SettingsDialog({
         return t("settings.tabs");
       case "connections":
         return t("settings.connections");
+      case "keys":
+        return t("settings.keys");
       default: {
         const unknown: never = which;
         return unknown;
@@ -312,7 +315,6 @@ export function SettingsDialog({
       case "connections":
         return (
           <>
-            <UnlockedKeys />
             <p className="settings-note">{t("settings.laterNote")}</p>
             <TypedNumber
               id={`${id}-keepalive`}
@@ -323,6 +325,13 @@ export function SettingsDialog({
               error={errorFor("keepaliveInterval")}
               onCommit={(value) => change("keepaliveInterval", value)}
             />
+          </>
+        );
+      case "keys":
+        return (
+          <>
+            <UnlockedKeys />
+            <KeysPage />
           </>
         );
       default: {

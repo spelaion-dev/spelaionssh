@@ -52,6 +52,14 @@ impl Sessions {
         Ok(self.core.clone())
     }
 
+    /// The keys page's keys (SSH-135), with the files read again first, as opening a session
+    /// does.
+    pub(crate) fn keys_now(&self) -> CmdResult<Vec<spelaionssh_core::keys::KeyEntry>> {
+        let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
+        self.core.reload(load_config(&personal));
+        Ok(self.core.keys(self.prompts.unlocked_keys()))
+    }
+
     /// Tells every window of every change the core announces, in order.
     pub fn announce_to(&self, app: tauri::AppHandle) {
         let mut events = self.core.subscribe();
