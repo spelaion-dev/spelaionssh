@@ -8,6 +8,9 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# A local program's pseudo-terminal (SSH-92): ConPTY on Windows, a pty on Unix. The crate SSH-91
+# chose (ADR-015); the workspace forbids `unsafe`, and it wraps the system's API.
+portable-pty = "0.9"
 # `Interaction` is an async trait: the adapter of `prompt` implements it, and secrets.rs's
 # wrapper that remembers a password.
 async-trait.workspace = true

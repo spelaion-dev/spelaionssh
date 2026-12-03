@@ -34,6 +34,9 @@ pub struct TerminalSize {
 pub enum SessionKind {
     Ssh,
     Telnet,
+    /// A program on the person's machine behind a pseudo-terminal (SSH-92): a local shell,
+    /// `kubectl`, Docker on this machine.
+    Local,
 }
 
 /// The part of connecting a session is on, shown to the person as text.

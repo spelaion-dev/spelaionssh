@@ -41,6 +41,13 @@ connection is a `Route::stream` to the server's port. The forward goes in `Forwa
 `attach`, so stopping it stops the listener. The program starts from `tool_arguments`, and the
 forward closes when it ends (`tests/tools.rs`, whose stand-in program is the test binary run
 with an exact filter).
+Local sessions (SSH-92, `src/local.rs`): `LocalPty` wraps
+`portable-pty`. A reader thread feeds a bounded channel, so the slowest view holds the program
+back, and keeps reading after the session is gone. A waiter thread reports the child's exit,
+and `close` drops it all on a thread of its own. `actor::run_local` and `live_local` mirror
+the shell's loop, with `Command::Restart` for "reconnect"; `local_output` answers `ESC[6n`
+while `Views::is_empty`. `tests/local.rs` runs on every system with no testing/docker (the
+stand-in is the test binary; `stty size` or `mode con` for the size).
 
 Not there yet, and refused or skipped rather than half done: a password read from the
 keychain, 1Password or a command (the session fails saying so; the configuration does not

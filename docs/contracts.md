@@ -318,6 +318,18 @@ Rules:
   announces `CoreEvent::LegacyAlgorithms` with their names once, as soon as the connection is
   up and before its terminal opens, and `SessionSummary::legacy_algorithms` keeps them for an
   adapter that comes later. A session that uses none announces nothing.
+- **A local program is a session too** (SSH-92, ADR-015): `Core::open_local(LocalProgram {
+  name, program, args }, size)` gives a `SessionKind::Local` session, with the same lifecycle,
+  views, copy of the screen and backpressure as a server's. It has no connection; reconnecting
+  starts the program again.
+  - The program is found first (`tools::find_program`; on Windows only with a `PATHEXT`
+    extension, never an extensionless file), and refused with why. It runs from its list of
+    arguments in `portable-pty` (ConPTY, `openpty`), never a shell line.
+  - Its end is the child's exit status, since ConPTY keeps its output open.
+  - While no view is attached, the session answers ConPTY's `ESC[6n` with its copy of the
+    screen's cursor; a view's terminal answers it otherwise.
+  - Closing ends the program and what it started; the pseudo-terminal is closed on a thread
+    of its own, since ConPTY's close can block.
 - **Never silent about a session's options either** (SSH-71, TERM-7): before its terminal
   opens, a session asks for its `[session] env` variables and, when its file turns it on,
   agent forwarding; neither refusal fails it. It announces `CoreEvent::SessionNotices` once

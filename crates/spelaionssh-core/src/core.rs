@@ -371,6 +371,64 @@ impl Core {
         Ok(self.start(connection, Some(key.clone()), None, size, interaction))
     }
 
+    /// Opens a session of a program on this machine, behind a pseudo-terminal (SSH-92, ADR-015):
+    /// the same lifecycle, views, copy of the screen and backpressure as a server's. The
+    /// program is found here first (on Windows by its full `.exe`, with `PATHEXT`), and refused
+    /// with why when it is not on this machine; it runs from its list of arguments, never a
+    /// shell line. Reconnecting starts it again. Only the person opens one.
+    pub fn open_local(
+        &self,
+        program: crate::local::LocalProgram,
+        size: TerminalSize,
+    ) -> Result<SessionId, String> {
+        let path = crate::tools::find_program(&program.program)?;
+        let session = SessionId(self.shared.next_session.fetch_add(1, Ordering::Relaxed));
+        let (commands, receiver) = mpsc::unbounded_channel();
+        let state = crate::session::SessionState::Connecting {
+            stage: crate::session::ConnectStage::Opening,
+        };
+        let summary = SessionSummary {
+            session,
+            kind: SessionKind::Local,
+            connection: None,
+            name: program.name.clone(),
+            state: state.clone(),
+            connection_number: None,
+            legacy_algorithms: Vec::new(),
+            notices: Vec::new(),
+        };
+        {
+            let mut directory = self.shared.directory();
+            directory.announce(CoreEvent::SessionOpened {
+                session,
+                kind: SessionKind::Local,
+                connection: None,
+                name: summary.name.clone(),
+                state,
+            });
+            directory.sessions.insert(
+                session,
+                Entry {
+                    summary,
+                    commands,
+                    quick: None,
+                },
+            );
+        }
+        tokio::spawn(actor::run_local(actor::StartLocal {
+            session,
+            program: path,
+            args: program.args,
+            routes: self.shared.routes.clone(),
+            size,
+            recent_output_bytes: RECENT_OUTPUT_DEFAULT_BYTES,
+            commands: receiver,
+            core: Arc::downgrade(&self.shared),
+            typing: self.shared.typing.clone(),
+        }));
+        Ok(session)
+    }
+
     /// Opens a quick connection (CONN-5): `target` with every default, no file saved. It is
     /// reconnected from the same target; no key of it names a saved connection.
     pub fn open_quick(
@@ -566,8 +624,21 @@ impl Core {
         session: SessionId,
         interaction: Arc<dyn Interaction>,
     ) -> Result<(), ResolveError> {
-        let (key, quick) = match self.shared.directory().sessions.get(&session) {
-            Some(entry) => (entry.summary.connection.clone(), entry.quick.clone()),
+        let found = self.shared.directory().sessions.get(&session).map(|entry| {
+            (
+                entry.summary.kind,
+                entry.summary.connection.clone(),
+                entry.quick.clone(),
+            )
+        });
+        // The directory's lock is let go before anything is sent: sending takes it again.
+        let (key, quick) = match found {
+            // A local session starts its program again (SSH-92).
+            Some((SessionKind::Local, _, _)) => {
+                self.shared.send(session, Command::Restart);
+                return Ok(());
+            }
+            Some((SessionKind::Ssh | SessionKind::Telnet, key, quick)) => (key, quick),
             None => return Ok(()),
         };
         let config = self
