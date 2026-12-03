@@ -44,6 +44,16 @@ Work is tracked in the team's Plane project (`SSH`); GitHub issues are for repor
 outside the team. The rules for whoever writes code here, agents and people, are in
 [`AGENTS.md`](AGENTS.md); how to contribute is in [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
+## Install
+
+From v0.2 on, each [release](https://github.com/spelaion-dev/spelaionssh/releases) carries
+installers: for Windows 10 and 11 (`-setup.exe`, installed per user, no administrator needed),
+macOS 12 or later (a universal `.dmg`) and Linux (`.AppImage`, `.deb`, `.rpm`). They are not
+signed by Windows or Apple yet: Windows' SmartScreen asks to confirm (**More info** → **Run
+anyway**), and macOS asks once to allow the app in **System Settings → Privacy & Security**
+(**Open Anyway**), or with right-click → **Open** before macOS 15.
+[`docs/releasing.md`](docs/releasing.md) says more, and how a release is made.
+
 ## Build and test
 
 With a stable [Rust](https://www.rust-lang.org/tools/install) toolchain (edition 2024, so 1.85

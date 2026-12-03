@@ -299,3 +299,21 @@ that the secret is in no field and nowhere in the page. Screenshots and a log go
   against the runner's own OpenSSH server with a local user made for the run (Windows runners
   do not run Linux containers), whose shell is `cmd.exe` (`SMOKE_COMMAND`). Its key with a
   passphrase is unknown to that server, so the passphrase is asked and then the password.
+
+### The installers (SSH-75)
+`.github/workflows/release.yml` builds them for a tag on `main` and attaches them to its
+release; a pull request that changes the workflow, `tauri.conf.json` or the release scripts
+rehearses it without publishing. `docs/releasing.md` says how a release is made, what each
+installer is and what people see while they are not signed by the operating system.
+- `tauri.conf.json`'s `bundle` is what the installers are: NSIS per user in English and Spanish
+  (`languages`), macOS 12 as the minimum (PLAT-1), the deb's and rpm's dependency on D-Bus for
+  the keychain. The workflow chooses the formats (`--bundles`), not the file: a local
+  `npm run tauri build` makes every format the system can.
+- `scripts/release.mjs` (tested by `scripts/release.test.mjs`): the versions agree with the tag,
+  the notes of a new release, each installer against PERF-2 (the AppImage reported, not held
+  to it: it carries WebKitGTK).
+- `scripts/start-in-container.sh`: installs one Linux installer in a fresh container and
+  starts the app under a virtual display. WebKitGTK's sandbox is off there only.
+- Found on the way: the NSIS installer is 4.9 MB, and installs into
+  `%LOCALAPPDATA%\SpelaionSSH\spelaionssh-desktop.exe`, with `uninstall.exe` beside it. The
+  release build's window is titled "SpelaionSSH", which the Windows check reads.
