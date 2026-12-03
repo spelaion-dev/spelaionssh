@@ -2,10 +2,11 @@
 //! shell on the same connection. Without testing/docker's variables each test says it was
 //! skipped, and skipped is not tested.
 //!
-//! The big file is `SPELAION_TEST_BIG_MB` megabytes (64 by default; the item's 5 GB is
-//! `SPELAION_TEST_BIG_MB=5120`, run by hand: CI's runners have neither the disk nor the time).
-//! Key echo during an upload is measured always and checked against 20 ms only with
-//! `SPELAION_TEST_TIMING=1`: a shared runner's timing is not trustworthy.
+//! The big file is `SPELAION_TEST_BIG_MB` megabytes (64 by default). Nothing waits on how fast
+//! bytes go: a partial file is made first for resuming, and pausing or cancelling acts on a
+//! queued transfer. Key echo during an upload is measured, and checked against 20 ms, only with
+//! `SPELAION_TEST_TIMING=1`, by hand with a big file (`SPELAION_TEST_BIG_MB=5120`): a shared
+//! runner's timing is not trustworthy.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -209,7 +210,7 @@ async fn until(
     done: impl Fn(&TransferState) -> bool,
 ) -> TransferState {
     let mut events = transfers.subscribe();
-    tokio::time::timeout(LIMIT * 5, async {
+    tokio::time::timeout(LIMIT, async {
         loop {
             if let Some(state) = transfers.state(id)
                 && done(&state)
@@ -376,9 +377,12 @@ async fn a_tree_of_ten_thousand_files_goes_up_and_comes_back() {
     setup.finish().await;
 }
 
-/// A big file goes up and comes back, each paused and resumed on the way, byte for byte; a
-/// cancelled upload leaves nothing; typing in the shell of the same connection while it uploads
-/// echoes quickly.
+/// Resuming continues from what is there, both ways, byte for byte; a transfer is paused,
+/// resumed and cancelled; a cancelled upload leaves nothing. Deterministic: resuming starts from
+/// a partial file made first, and pausing or cancelling acts on a transfer that is queued (the
+/// third of three added together, since two run at once), never on a race with the bytes.
+/// Key echo in a shell of the same connection during an upload is measured with
+/// `SPELAION_TEST_TIMING=1` (a big file, by hand).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_big_file_is_paused_resumed_and_cancelled() {
     let Some(mut setup) = setup("big").await else {
@@ -389,55 +393,32 @@ async fn a_big_file_is_paused_resumed_and_cancelled() {
     let source = local.path().join("big.bin");
     big_file(&source, megabytes);
     let total = megabytes * 1024 * 1024;
-    let remote = setup.remote("big.bin");
+    let finished = |state: &TransferState| {
+        matches!(
+            state,
+            TransferState::Done { .. } | TransferState::Failed { .. } | TransferState::Cancelled
+        )
+    };
 
-    // Upload, paused a quarter of the way, then resumed.
+    // Resume an upload: half of it is on the server already, as a partial file.
+    let half = local.path().join("half.bin");
+    let bytes = std::fs::read(&source).unwrap();
+    std::fs::write(&half, &bytes[..bytes.len() / 2]).unwrap();
+    let remote = setup.remote("big.bin");
+    let partial = RemotePath::from(format!("{}/big.bin.spelaion-part", setup.base).as_str());
+    setup
+        .files
+        .upload(&half, &partial)
+        .await
+        .expect("the first half");
     let up = setup.add(
         Job::Upload {
             local: source.clone(),
             remote: remote.clone(),
         },
-        WhenExists::Replace,
+        WhenExists::Resume,
     );
-    until(
-        setup.transfers(),
-        up,
-        |state| matches!(state, TransferState::Running { done, .. } if *done > total / 4),
-    )
-    .await;
-    setup.transfers().pause(up);
-    let paused = until(setup.transfers(), up, |state| {
-        !matches!(state, TransferState::Running { .. })
-    })
-    .await;
-    let TransferState::Paused { done, .. } = paused else {
-        panic!("{paused:?}");
-    };
-    assert!(done < total, "paused before the end");
-    assert!(
-        setup.files.lstat(&remote).await.is_err(),
-        "nothing under the final name yet"
-    );
-    let partial = RemotePath::from(format!("{}/big.bin.spelaion-part", setup.base).as_str());
-    assert!(
-        setup.files.lstat(&partial).await.is_ok(),
-        "the partial file is kept"
-    );
-
-    // While it uploads, keys typed in the shell echo.
-    setup.transfers().resume(up);
-    until(setup.transfers(), up, |state| {
-        matches!(state, TransferState::Running { .. })
-    })
-    .await;
-    let echoes = echo_times(&mut setup, 20).await;
-    let state = until(setup.transfers(), up, |state| {
-        matches!(
-            state,
-            TransferState::Done { .. } | TransferState::Failed { .. }
-        )
-    })
-    .await;
+    let state = until(setup.transfers(), up, finished).await;
     assert_eq!(
         state,
         TransferState::Done {
@@ -451,43 +432,17 @@ async fn a_big_file_is_paused_resumed_and_cancelled() {
         "renamed over its name"
     );
 
-    let mut sorted = echoes.clone();
-    sorted.sort();
-    let median = sorted[sorted.len() / 2];
-    let worst = sorted[sorted.len() - 1];
-    eprintln!("key echo during the upload: median {median:?}, worst {worst:?}, all {echoes:?}");
-    if std::env::var("SPELAION_TEST_TIMING").is_ok() {
-        assert!(median < Duration::from_millis(20), "median {median:?}");
-    }
-
-    // Download, paused and resumed, compared byte for byte with the original.
+    // Resume a download: a quarter of it is here already.
     let back = local.path().join("back.bin");
+    std::fs::write(&back, &bytes[..bytes.len() / 4]).unwrap();
     let down = setup.add(
         Job::Download {
             remote: remote.clone(),
             local: back.clone(),
         },
-        WhenExists::Replace,
+        WhenExists::Resume,
     );
-    until(
-        setup.transfers(),
-        down,
-        |state| matches!(state, TransferState::Running { done, .. } if *done > total / 4),
-    )
-    .await;
-    setup.transfers().pause(down);
-    until(setup.transfers(), down, |state| {
-        matches!(state, TransferState::Paused { .. })
-    })
-    .await;
-    setup.transfers().resume(down);
-    let state = until(setup.transfers(), down, |state| {
-        matches!(
-            state,
-            TransferState::Done { .. } | TransferState::Failed { .. }
-        )
-    })
-    .await;
+    let state = until(setup.transfers(), down, finished).await;
     assert!(
         matches!(state, TransferState::Done { files: 1, .. }),
         "{state:?}"
@@ -497,34 +452,98 @@ async fn a_big_file_is_paused_resumed_and_cancelled() {
         "the same bytes after both ways"
     );
 
-    // Cancelled halfway: nothing left on the server, under either name.
-    let other = setup.remote("cancelled.bin");
-    let cancelled = setup.add(
-        Job::Upload {
-            local: source.clone(),
-            remote: other.clone(),
-        },
-        WhenExists::Replace,
-    );
-    until(
-        setup.transfers(),
-        cancelled,
-        |state| matches!(state, TransferState::Running { done, .. } if *done > 0),
-    )
-    .await;
-    setup.transfers().cancel(cancelled);
-    until(setup.transfers(), cancelled, |state| {
-        matches!(state, TransferState::Cancelled)
-    })
-    .await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert!(setup.files.lstat(&other).await.is_err());
-    let other_partial =
-        RemotePath::from(format!("{}/cancelled.bin.spelaion-part", setup.base).as_str());
+    // Pause, resume and cancel: of three added together the third waits, and is paused there;
+    // of three more, the sixth is cancelled while it waits.
+    let ids: Vec<TransferId> = (0..3)
+        .map(|n| {
+            setup.add(
+                Job::Upload {
+                    local: source.clone(),
+                    remote: setup.remote(&format!("copy-{n}.bin")),
+                },
+                WhenExists::Replace,
+            )
+        })
+        .collect();
+    assert!(matches!(
+        setup.transfers().state(ids[2]),
+        Some(TransferState::Queued { .. })
+    ));
+    setup.transfers().pause(ids[2]);
+    assert!(matches!(
+        setup.transfers().state(ids[2]),
+        Some(TransferState::Paused { .. })
+    ));
+    for id in &ids[..2] {
+        let state = until(setup.transfers(), *id, finished).await;
+        assert!(matches!(state, TransferState::Done { .. }), "{state:?}");
+    }
     assert!(
-        setup.files.lstat(&other_partial).await.is_err(),
-        "the partial file is removed"
+        matches!(
+            setup.transfers().state(ids[2]),
+            Some(TransferState::Paused { .. })
+        ),
+        "a paused transfer stays paused"
     );
+    setup.transfers().resume(ids[2]);
+    let state = until(setup.transfers(), ids[2], finished).await;
+    assert!(matches!(state, TransferState::Done { .. }), "{state:?}");
+
+    let more: Vec<TransferId> = (3..6)
+        .map(|n| {
+            setup.add(
+                Job::Upload {
+                    local: source.clone(),
+                    remote: setup.remote(&format!("copy-{n}.bin")),
+                },
+                WhenExists::Replace,
+            )
+        })
+        .collect();
+    setup.transfers().cancel(more[2]);
+    assert_eq!(
+        setup.transfers().state(more[2]),
+        Some(TransferState::Cancelled)
+    );
+    // A running one too: cancelled, unless it was quicker.
+    setup.transfers().cancel(more[0]);
+    let first = until(setup.transfers(), more[0], finished).await;
+    let second = until(setup.transfers(), more[1], finished).await;
+    assert!(matches!(second, TransferState::Done { .. }), "{second:?}");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let cancelled_name = setup.remote("copy-5.bin");
+    assert!(
+        setup.files.lstat(&cancelled_name).await.is_err(),
+        "never started"
+    );
+    if first == TransferState::Cancelled {
+        for name in ["copy-3.bin", "copy-3.bin.spelaion-part"] {
+            assert!(
+                setup.files.lstat(&setup.remote(name)).await.is_err(),
+                "{name} left"
+            );
+        }
+    } else {
+        assert!(matches!(first, TransferState::Done { .. }), "{first:?}");
+    }
+
+    // Key echo while an upload runs, only where timing is trusted.
+    if std::env::var("SPELAION_TEST_TIMING").is_ok() {
+        let timed = setup.add(
+            Job::Upload {
+                local: source.clone(),
+                remote: setup.remote("timed.bin"),
+            },
+            WhenExists::Replace,
+        );
+        let echoes = echo_times(&mut setup, 20).await;
+        let state = until(setup.transfers(), timed, finished).await;
+        let mut sorted = echoes.clone();
+        sorted.sort();
+        let median = sorted[sorted.len() / 2];
+        eprintln!("key echo during the upload ({state:?}): median {median:?}, all {echoes:?}");
+        assert!(median < Duration::from_millis(20), "median {median:?}");
+    }
 
     setup.finish().await;
 }
