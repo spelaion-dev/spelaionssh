@@ -15,6 +15,7 @@ import {
   Ellipsis,
   FileWarning,
   Folder,
+  FolderGit2,
   FolderOpen,
   type LucideIcon,
   PanelLeftClose,
@@ -54,6 +55,7 @@ const ICONS = {
   search: Search,
   session: SquareTerminal,
   settings: Settings,
+  teamFolder: FolderGit2,
   unencrypted: TriangleAlert,
 } as const satisfies Record<string, LucideIcon>;
 

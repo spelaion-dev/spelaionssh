@@ -39,6 +39,11 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             profiles::test_connection,
             profiles::test_profile,
             profiles::cancel_test,
+            connections::open_team_folder,
+            connections::close_team_folder,
+            connections::trust_team_folder,
+            connections::team_folder_review,
+            connections::accept_team_changes,
             sessions::list_sessions,
             sessions::open_session,
             sessions::close_session,
@@ -62,6 +67,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         ])
         .events(tauri_specta::collect_events![
             settings::SettingsChanged,
+            connections::ConnectionsChanged,
             sessions::SessionEvent,
             prompts::PromptEvent
         ])
@@ -133,6 +139,7 @@ pub fn run() {
         .setup(move |app| {
             builder.mount_events(app);
             sessions::setup(app);
+            connections::watch(app.handle().clone());
             let window = open_main_window(app)?;
             // The window opens at the interface size of the settings.
             let size = settings::current().appearance.interface_size;

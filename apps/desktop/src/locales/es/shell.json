@@ -58,7 +58,8 @@
     "confirm": "Eliminar la conexión"
   },
   "dialog": {
-    "cancel": "Cancelar"
+    "cancel": "Cancelar",
+    "close": "Cerrar"
   },
   "errors": {
     "couldNot": "No se pudo {{action}}: {{detail}}",
@@ -76,7 +77,12 @@
       "test": "probar la conexión",
       "readProfiles": "leer los perfiles de red",
       "saveProfile": "guardar el perfil de red",
-      "deleteProfile": "eliminar el perfil de red"
+      "deleteProfile": "eliminar el perfil de red",
+      "openFolder": "abrir la carpeta de equipo",
+      "closeFolder": "cerrar la carpeta de equipo",
+      "trust": "confiar en la carpeta de equipo",
+      "review": "leer los cambios",
+      "accept": "aceptar los cambios"
     },
     "internal": "un error interno en {{command}}. Vuelve a intentarlo; si se repite, avísanos.",
     "noPersonalFolder": "no se encontró la carpeta personal. Indica en SPELAION_USER_DIR qué carpeta usar.",
@@ -85,7 +91,10 @@
     "unreadable": "su fichero no se carga: {{detail}}",
     "asGiven": "{{detail}}",
     "promptGone": "la pregunta ya no espera respuesta: su sesión se cerró o se respondió en otro sitio.",
-    "promptCancelled": "la respuesta no correspondía a la pregunta, así que se canceló."
+    "promptCancelled": "la respuesta no correspondía a la pregunta, así que se canceló.",
+    "teamFolderUntrusted": "su carpeta de equipo aún no es de confianza, así que no se usa nada de ella. Confía antes en {{folder}} desde el panel lateral.",
+    "teamFolderChanged": "ha cambiado en su carpeta de equipo desde que confiaste en ella, así que no se usa hasta que revises el cambio. Revisa los cambios de {{folder}} en el panel lateral.",
+    "changedSinceShown": "{{item}} volvió a cambiar mientras se mostraba, así que no se aceptó nada. Vuelve a leer los cambios."
   },
   "sessions": {
     "label": "Sesiones",
@@ -462,5 +471,36 @@
       "openSsh": "el agente de OpenSSH",
       "pageant": "Pageant"
     }
+  },
+  "teams": {
+    "openAction": "Abrir carpeta de equipo…",
+    "openTitle": "Abrir carpeta de equipo",
+    "folder": "Carpeta",
+    "folderHelp": "La carpeta del repositorio del equipo: la que contiene .spelaion. Sus conexiones se listan, y no se usa nada de ella hasta que confíes en ella.",
+    "open": "Abrir carpeta",
+    "trust": "Confiar",
+    "review": "Revisar cambios…",
+    "close": "Cerrar carpeta",
+    "notTrusted": "Sin confianza",
+    "toReview": "Cambios por revisar: {{count}}",
+    "untrusted": "{{name}} no es de confianza: ninguna de sus conexiones se abre hasta que confíes en ella. Confía solo si confías en quien puede cambiar su repositorio.",
+    "changed": "Elementos de {{name}} que han cambiado desde que confiaste en ella: {{count}}. No se abren hasta que revises qué cambió.",
+    "listProblem": "La lista de carpetas de equipo abiertas no carga, así que no hay ninguna abierta: {{detail}}"
+  },
+  "review": {
+    "title": "Cambios en {{name}}",
+    "intro": "Cada elemento de abajo no está como estaba cuando confiaste en esta carpeta. No se usa nada de un elemento, ni se envía ninguno de tus secretos para él, hasta que lo aceptes.",
+    "loading": "Leyendo los cambios…",
+    "nothing": "No ha cambiado nada desde que confiaste en esta carpeta.",
+    "accept": "Aceptar",
+    "acceptAll": "Aceptar todo ({{count}})",
+    "field": "Campo",
+    "before": "Antes",
+    "after": "Después",
+    "wholeFile": "(el archivo entero)",
+    "absent": "(no está)",
+    "new": "Nuevo",
+    "gone": "Eliminado",
+    "changed": "Cambiado"
   }
 }

@@ -118,6 +118,9 @@ pub enum TrustError {
     NotOpen(FolderRoot),
     #[error("the folder {0} is not trusted yet: trust it first")]
     NotTrusted(FolderRoot),
+    /// An item accepted is no longer as the person was shown it: nothing was recorded.
+    #[error("{item} is not as it was shown any more: review it again")]
+    ChangedSinceShown { item: String },
     #[error("{}: {source}", file.display())]
     Io { file: PathBuf, source: io::Error },
 }

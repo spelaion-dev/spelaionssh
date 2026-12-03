@@ -18,7 +18,12 @@ export type Action =
   | "saveProfile"
   | "deleteProfile"
   | "readSettings"
-  | "saveSettings";
+  | "saveSettings"
+  | "openFolder"
+  | "closeFolder"
+  | "trust"
+  | "review"
+  | "accept";
 
 function actionText(t: TFunction<"shell">, action: Action): string {
   switch (action) {
@@ -50,6 +55,16 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.readSettings");
     case "saveSettings":
       return t("shell:errors.actions.saveSettings");
+    case "openFolder":
+      return t("shell:errors.actions.openFolder");
+    case "closeFolder":
+      return t("shell:errors.actions.closeFolder");
+    case "trust":
+      return t("shell:errors.actions.trust");
+    case "review":
+      return t("shell:errors.actions.review");
+    case "accept":
+      return t("shell:errors.actions.accept");
     default: {
       const unknown: never = action;
       return unknown;

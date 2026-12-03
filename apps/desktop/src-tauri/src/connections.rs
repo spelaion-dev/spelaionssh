@@ -3,18 +3,21 @@
 //! commands only translate between its types and the page's, generated to TypeScript: no file
 //! is read or written here, and nothing is decided.
 //!
-//! Only the personal folder is loaded: team folders are opened with SSH-39, and their
-//! connections are never changed from here ([`CommandError::NotPersonal`]).
+//! The open team folders are loaded beside the personal one (SSH-84): each listed as a group
+//! with where its trust stands, its connections never changed from here
+//! ([`CommandError::NotPersonal`]). Opening, trusting and reviewing one are the configuration's:
+//! these commands pass on what the person chose and what they were shown.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_config::{
     AuthMethod, Config, ConnectionId, ConnectionKey, DeleteError, EnvironmentBadge, Field,
-    FolderListing, FolderRoot, KnockProtocol, KnockStep, Listing, MoveError, PasswordRef, Protocol,
-    ServerFile, SessionSection, TerminalSection, Tone, delete_personal_server,
-    move_personal_server, personal_folder, save_personal_server,
+    FieldChange, FolderListing, FolderRoot, FolderTrust, ItemReview, KnockProtocol, KnockStep,
+    Listing, MoveError, OpenFolderError, PasswordRef, Protocol, ReviewItem, ServerFile,
+    SessionSection, TerminalSection, Tone, TrustError, delete_personal_server,
+    move_personal_server, open_team_folders, personal_folder, save_personal_server,
 };
 use spelaionssh_desktop_macros::command;
 
@@ -108,17 +111,45 @@ impl From<AuthMethodItem> for AuthMethod {
     }
 }
 
-/// Everything the connection tree shows: the servers, and the folders that have a
-/// `_folder.toml` (the others are only the directories the servers' ids name).
+/// Everything the connection tree shows: the servers, the folders that have a `_folder.toml`
+/// (the others are only the directories the servers' ids name), and the open team folders.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct ConnectionTree {
     pub connections: Vec<ConnectionItem>,
     pub folders: Vec<FolderItem>,
+    /// In the order they were opened.
+    pub teams: Vec<TeamFolderItem>,
+    /// The list of open team folders does not load: none is open until it does. Why, with
+    /// its file and line.
+    pub teams_problem: Option<String>,
+}
+
+/// An open team folder: a group of the tree.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct TeamFolderItem {
+    /// Its root, as connections' keys name it.
+    pub root: String,
+    /// Its directory's name.
+    pub name: String,
+    pub trust: TeamTrustItem,
+}
+
+/// Where a team folder's trust stands (ADR-014): the configuration's, read as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum TeamTrustItem {
+    /// Nothing of it is used until the person trusts it.
+    Untrusted,
+    /// Trusted; `changes` items are not as they were and wait for review (0: none).
+    Trusted { changes: u32 },
 }
 
 /// A directory of `servers/` with a `_folder.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct FolderItem {
+    /// Its team folder's root; `null` for a personal folder.
+    pub team: Option<String>,
     /// Its directory under `servers/`, with `/` between folders.
     pub path: String,
     /// Its `name`, else its directory's.
@@ -458,9 +489,22 @@ fn said(text: Option<String>) -> Option<String> {
         .filter(|text| !text.is_empty())
 }
 
+/// The team folders open now: none while their list does not load (its problem).
+pub(crate) fn open_folders(personal: &Path) -> (Vec<FolderRoot>, Option<String>) {
+    match open_team_folders(personal) {
+        Ok(folders) => (folders, None),
+        Err(problem) => (Vec::new(), Some(problem.to_string())),
+    }
+}
+
+/// The personal folder and the open team folders, loaded.
+pub(crate) fn load_all(personal: &Path) -> Config {
+    Config::load(personal, &open_folders(personal).0)
+}
+
 fn load() -> CmdResult<Config> {
     let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
-    Ok(Config::load(&personal, &[]))
+    Ok(load_all(&personal))
 }
 
 /// The server's own file, read: the key must be a personal connection that loads.
@@ -495,10 +539,29 @@ fn save_new(config: &Config, name: &str, server: &ServerFile) -> CmdResult<Conne
     Ok(ConnectionKeyItem::from(&ConnectionKey::personal(id)))
 }
 
-/// Every connection and named folder, personal ones only for now, sorted by id.
+/// Every connection and named folder, personal and of every open team folder, sorted by key;
+/// and the open team folders with where each one's trust stands.
 #[command]
 pub async fn list_connections() -> CmdResult<ConnectionTree> {
-    let config = load()?;
+    let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
+    let (roots, teams_problem) = open_folders(&personal);
+    let config = Config::load(&personal, &roots);
+    let teams = roots
+        .iter()
+        .map(|root| TeamFolderItem {
+            root: root_text(root),
+            name: root.as_path().file_name().map_or_else(
+                || root_text(root),
+                |name| name.to_string_lossy().into_owned(),
+            ),
+            trust: match config.folder_trust(root) {
+                FolderTrust::Trusted { review } => TeamTrustItem::Trusted {
+                    changes: u32::try_from(review.len()).unwrap_or(u32::MAX),
+                },
+                FolderTrust::Untrusted | FolderTrust::NotOpen => TeamTrustItem::Untrusted,
+            },
+        })
+        .collect();
     let connections = config
         .list()
         .iter()
@@ -530,15 +593,17 @@ pub async fn list_connections() -> CmdResult<ConnectionTree> {
     let folders = config
         .folders()
         .into_iter()
-        .filter(|folder| folder.layer.is_none() && !folder.path.is_empty())
+        .filter(|folder| !folder.path.is_empty())
         .map(|folder| match folder.listing {
             FolderListing::Folder { name, description } => FolderItem {
+                team: folder.layer.as_ref().map(root_text),
                 path: folder.path,
                 name,
                 description,
                 problem: None,
             },
             FolderListing::Broken(problem) => FolderItem {
+                team: folder.layer.as_ref().map(root_text),
                 name: folder
                     .path
                     .rsplit('/')
@@ -554,6 +619,8 @@ pub async fn list_connections() -> CmdResult<ConnectionTree> {
     Ok(ConnectionTree {
         connections,
         folders,
+        teams,
+        teams_problem,
     })
 }
 
@@ -684,3 +751,193 @@ pub async fn delete_connection(key: ConnectionKeyItem) -> CmdResult<()> {
         }
     }
 }
+
+fn root_text(root: &FolderRoot) -> String {
+    root.as_path().to_string_lossy().into_owned()
+}
+
+/// One field of a review, as written before and after (`null`: not there).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct FieldChangeItem {
+    pub field: String,
+    pub before: Option<String>,
+    pub after: Option<String>,
+}
+
+/// What of a team folder an item of the review is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ReviewItemKind {
+    Server { id: String },
+    FolderFile { path: String },
+    Profile { name: String },
+    ConnectionTypes,
+    KnownHosts,
+}
+
+/// An item of a team folder that is not as it was when trusted, field by field. The page
+/// sends back the items the person accepted as it was shown them; the configuration accepts
+/// them only if they are still exactly so.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct ReviewItemView {
+    pub item: ReviewItemKind,
+    /// Its file under `.spelaion/`.
+    pub file: String,
+    pub changes: Vec<FieldChangeItem>,
+}
+
+impl From<ItemReview> for ReviewItemView {
+    fn from(review: ItemReview) -> Self {
+        Self {
+            file: review.item.label(),
+            item: match review.item {
+                ReviewItem::Server(id) => ReviewItemKind::Server { id: id.to_string() },
+                ReviewItem::FolderFile(path) => ReviewItemKind::FolderFile { path },
+                ReviewItem::Profile(name) => ReviewItemKind::Profile { name },
+                ReviewItem::ConnectionTypes => ReviewItemKind::ConnectionTypes,
+                ReviewItem::KnownHosts => ReviewItemKind::KnownHosts,
+            },
+            changes: review
+                .changes
+                .into_iter()
+                .map(|change| FieldChangeItem {
+                    field: change.field,
+                    before: change.before,
+                    after: change.after,
+                })
+                .collect(),
+        }
+    }
+}
+
+impl From<ReviewItemView> for ItemReview {
+    fn from(view: ReviewItemView) -> Self {
+        Self {
+            item: match view.item {
+                ReviewItemKind::Server { id } => ReviewItem::Server(ConnectionId::new(id)),
+                ReviewItemKind::FolderFile { path } => ReviewItem::FolderFile(path),
+                ReviewItemKind::Profile { name } => ReviewItem::Profile(name),
+                ReviewItemKind::ConnectionTypes => ReviewItem::ConnectionTypes,
+                ReviewItemKind::KnownHosts => ReviewItem::KnownHosts,
+            },
+            changes: view
+                .changes
+                .into_iter()
+                .map(|change| FieldChange {
+                    field: change.field,
+                    before: change.before,
+                    after: change.after,
+                })
+                .collect(),
+        }
+    }
+}
+
+fn folder_error(error: OpenFolderError) -> CommandError {
+    match error {
+        OpenFolderError::NotTeamFolder { .. }
+        | OpenFolderError::Unreachable { .. }
+        | OpenFolderError::Refused(_)
+        | OpenFolderError::Io { .. } => CommandError::FolderNotOpened {
+            detail: error.to_string(),
+        },
+    }
+}
+
+fn trust_error(error: TrustError) -> CommandError {
+    match error {
+        TrustError::ChangedSinceShown { item } => CommandError::ChangedSinceShown { item },
+        TrustError::Refused(_)
+        | TrustError::NotOpen(_)
+        | TrustError::NotTrusted(_)
+        | TrustError::Io { .. } => CommandError::TrustNotRecorded {
+            detail: error.to_string(),
+        },
+    }
+}
+
+/// Opens the team folder at `path` (its root, or its `.spelaion` directory), remembered for the
+/// next start: its connections are listed, and nothing of it is used until it is trusted.
+/// Returns its root.
+#[command]
+pub async fn open_team_folder(path: String) -> CmdResult<String> {
+    let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
+    let root = spelaionssh_config::open_team_folder(&personal, Path::new(path.trim()))
+        .map_err(folder_error)?;
+    Ok(root_text(&root))
+}
+
+/// Closes an open team folder: it is listed no more, and its trust is kept.
+#[command]
+pub async fn close_team_folder(root: String) -> CmdResult<()> {
+    let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
+    spelaionssh_config::close_team_folder(&personal, &FolderRoot::new(root)).map_err(folder_error)
+}
+
+/// Trusts an open team folder as it is now (ADR-014): its items' snapshots are recorded in the
+/// personal folder.
+#[command]
+pub async fn trust_team_folder(root: String) -> CmdResult<()> {
+    load()?
+        .trust_folder(&FolderRoot::new(root))
+        .map(|_| ())
+        .map_err(trust_error)
+}
+
+/// Every item of a trusted team folder that is not as it was then, field by field.
+#[command]
+pub async fn team_folder_review(root: String) -> CmdResult<Vec<ReviewItemView>> {
+    let root = FolderRoot::new(root);
+    match load()?.folder_trust(&root) {
+        FolderTrust::Trusted { review } => Ok(review.into_iter().map(Into::into).collect()),
+        FolderTrust::Untrusted | FolderTrust::NotOpen => Err(CommandError::TrustNotRecorded {
+            detail: TrustError::NotTrusted(root).to_string(),
+        }),
+    }
+}
+
+/// Accepts the items the person was shown, each exactly as shown: if one is no longer so,
+/// nothing is accepted ([`CommandError::ChangedSinceShown`]) and the review is shown again.
+#[command]
+pub async fn accept_team_changes(root: String, items: Vec<ReviewItemView>) -> CmdResult<()> {
+    let shown: Vec<ItemReview> = items.into_iter().map(Into::into).collect();
+    load()?
+        .accept_items(&FolderRoot::new(root), &shown)
+        .map(|_| ())
+        .map_err(trust_error)
+}
+
+/// Every few seconds, tells every window when a file of the connections changed on disk (a
+/// pull, a share, another program), so the tree and its team folders' state are read again
+/// without a restart. Only names, sizes and times are compared.
+pub fn watch(app: tauri::AppHandle) {
+    use tauri_specta::Event as _;
+    let Some(personal) = personal_folder() else {
+        return;
+    };
+    let spawned = std::thread::Builder::new()
+        .name("connections-watch".into())
+        .spawn(move || {
+            let fingerprint =
+                || spelaionssh_config::files_fingerprint(&personal, &open_folders(&personal).0);
+            let mut last = fingerprint();
+            loop {
+                std::thread::sleep(WATCH_INTERVAL);
+                let now = fingerprint();
+                if now != last {
+                    last = now;
+                    let _ = ConnectionsChanged.emit(&app);
+                }
+            }
+        });
+    if let Err(error) = spawned {
+        eprintln!("could not watch the connections' files: {error}");
+    }
+}
+
+/// How often the files are compared.
+const WATCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// A file of the connections changed on disk: every window reads the tree again.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+pub struct ConnectionsChanged;

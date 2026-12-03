@@ -219,6 +219,7 @@ spelaion/
 ├── known_hosts                 keys you accepted in the app (shared)
 ├── connection-types.toml       your own environment types (shared)
 └── ssh/                        SpelaionSSH's own
+    ├── team-folders.toml       the team folders you have open
     ├── trusted-folders.toml    the team folders you trust, and what they looked like
     ├── agents.toml             which servers agents may use
     ├── settings.toml           your preferences
@@ -311,6 +312,21 @@ read_files = true
 write_files = true
 ```
 
+### `ssh/team-folders.toml`
+
+Written by the app: the team folders you have open, each by its root (the directory that holds
+`.spelaion/`), in the order you opened them. Opening a folder lists its connections and
+trusts nothing; closing it keeps its trust, so opening it again asks nothing you accepted. A
+file of this name inside a repository is never read. If it does not load, no team folder is
+open and the app says why; it is never written over.
+
+```toml
+schema_version = 1
+
+[[folder]]
+root = 'C:\repos\infra'
+```
+
 ### `ssh/trusted-folders.toml`
 
 Written by the app. For each team folder you trust, a snapshot of every server and folder
@@ -324,6 +340,14 @@ entry gone or new), and accepting it records the new snapshots of that server's 
 (and of the folder's `known_hosts`). A new server, folder file or profile is a change too. A repository cannot write
 this file, and a folder trusted in SpelaionDB is asked about again here. A file of the folder
 that does not load is not recorded: once it loads, it is new.
+
+The app also reviews a whole folder at once (SSH-84): every server, folder file and profile
+that changed, is new or is gone, the environment types' safeguards and `known_hosts`, each an
+item you accept on its own or all together. Accepting an item records that item's snapshot
+and nothing else, and only as you were shown it: if its file changed again while you read
+it, nothing is accepted and you read it again. A file that does not load is not an item: it
+is shown with its problem, and reviewed once it loads. The app notices a change on disk
+while it is open (a pull, a shared folder), within a few seconds, without a restart.
 
 ## Port knocking
 

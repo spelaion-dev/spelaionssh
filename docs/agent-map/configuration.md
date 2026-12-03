@@ -98,6 +98,18 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   every open trusted folder's. The core passes them to the transport as they are.
   A team folder's file never chooses a program: `cmd:`, `op://` and a hop's `command` are
   refused from one even trusted (AGENTS.md).
+  The whole folder (SSH-84): `Config::folder_trust` is `NotOpen`, `Untrusted` or `Trusted`
+  with every `ItemReview` (a server, a folder file, a profile, the types, `known_hosts`) as
+  `folder_review` finds it, the same comparisons a server's review makes. `accept_items`
+  takes the items as they were shown, compares them with the review against the trust file
+  on disk, and refuses them all (`TrustError::ChangedSinceShown`) when one differs: a file
+  changed again, an item accepted elsewhere, a forged list. A broken file is not an item.
+- `open_folders.rs` (SSH-84): `ssh/team-folders.toml`, the open team folders by canonical
+  root (`team_folder_root`: a directory with a `.spelaion` directory, Windows' `\\?\` drive
+  prefix dropped). Opening trusts nothing, closing keeps the trust, a broken file opens none
+  and is not written over. `files_fingerprint` hashes names, sizes and times of every file
+  the configuration reads (the personal ones and each open folder's `.spelaion/`), never their
+  text: the app compares it every two seconds to notice a pull or a share's change.
 
 - `check.rs`: `check_team_folder(root)` for `spelaionssh check` (SSH-87). It walks the team
   folder with the same readers as `Config` (`find_servers`, `find_profiles`, `load_types`,

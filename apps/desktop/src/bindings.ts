@@ -7,7 +7,10 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
-	/**  Every connection and named folder, personal ones only for now, sorted by id. */
+	/**
+	 *  Every connection and named folder, personal and of every open team folder, sorted by key;
+	 *  and the open team folders with where each one's trust stands.
+	 */
 	listConnections: () => typedError<ConnectionTree_Serialize, CommandError>(__TAURI_INVOKE("list_connections")),
 	/**  The values the dialog edits, from the connection's own file. */
 	connectionFields: (key: ConnectionKeyItem_Deserialize) => typedError<ConnectionFields_Serialize, CommandError>(__TAURI_INVOKE("connection_fields", { key })),
@@ -58,6 +61,26 @@ export const commands = {
 	testProfile: (name: string) => typedError<CheckStepItem[] | null, CommandError>(__TAURI_INVOKE("test_profile", { name })),
 	/**  Cancels this window's test, if one is running. */
 	cancelTest: () => __TAURI_INVOKE<void>("cancel_test"),
+	/**
+	 *  Opens the team folder at `path` (its root, or its `.spelaion` directory), remembered for the
+	 *  next start: its connections are listed, and nothing of it is used until it is trusted.
+	 *  Returns its root.
+	 */
+	openTeamFolder: (path: string) => typedError<string, CommandError>(__TAURI_INVOKE("open_team_folder", { path })),
+	/**  Closes an open team folder: it is listed no more, and its trust is kept. */
+	closeTeamFolder: (root: string) => typedError<null, CommandError>(__TAURI_INVOKE("close_team_folder", { root })),
+	/**
+	 *  Trusts an open team folder as it is now (ADR-014): its items' snapshots are recorded in the
+	 *  personal folder.
+	 */
+	trustTeamFolder: (root: string) => typedError<null, CommandError>(__TAURI_INVOKE("trust_team_folder", { root })),
+	/**  Every item of a trusted team folder that is not as it was then, field by field. */
+	teamFolderReview: (root: string) => typedError<ReviewItemView_Serialize[], CommandError>(__TAURI_INVOKE("team_folder_review", { root })),
+	/**
+	 *  Accepts the items the person was shown, each exactly as shown: if one is no longer so,
+	 *  nothing is accepted ([`CommandError::ChangedSinceShown`]) and the review is shown again.
+	 */
+	acceptTeamChanges: (root: string, items: ReviewItemView_Deserialize[]) => typedError<null, CommandError>(__TAURI_INVOKE("accept_team_changes", { root, items })),
 	/**  Every session that exists, in the order they were opened. */
 	listSessions: () => typedError<SessionItem_Serialize[], CommandError>(__TAURI_INVOKE("list_sessions")),
 	/**
@@ -132,6 +155,7 @@ export const commands = {
 
 /** Events */
 export const events = {
+	connectionsChanged: makeEvent<ConnectionsChanged, ConnectionsChanged>("connections-changed"),
 	promptEvent: makeEvent<PromptEvent, PromptEvent>("prompt-event"),
 	sessionEvent: makeEvent<SessionEvent_Serialize, SessionEvent_Deserialize>("session-event"),
 	settingsChanged: makeEvent<SettingsChanged_Serialize, SettingsChanged_Deserialize>("settings-changed"),
@@ -239,6 +263,25 @@ command: string } |
  *  password reference could not be read): what to do first.
  */
 { kind: "notTested"; detail: string } | 
+/**
+ *  The connection is in a team folder the person has not trusted: nothing of it is used
+ *  until they do (ADR-014). The folder's root.
+ */
+{ kind: "teamFolderUntrusted"; folder: string } | 
+/**
+ *  The connection, or something it uses, changed in its team folder since it was trusted:
+ *  it is not used until the change is reviewed (ADR-014). The folder's root.
+ */
+{ kind: "teamFolderChanged"; folder: string } | 
+/**  The team folder was not opened or closed: why (not a team folder, out of reach). */
+{ kind: "folderNotOpened"; detail: string } | 
+/**  Trust was not recorded: why. The trust file is as it was. */
+{ kind: "trustNotRecorded"; detail: string } | 
+/**
+ *  An item accepted is no longer as the person was shown it: nothing was accepted, and the
+ *  review is to be read again. Its file under `.spelaion/`.
+ */
+{ kind: "changedSinceShown"; item: string } | 
 /**  The question is no longer waiting: answered already, or its session was closed. */
 { kind: "promptGone" } | 
 /**  The key was not loaded into the agent: why, in the person's terms (never a passphrase). */
@@ -390,28 +433,45 @@ user: string | null; environment: EnvironmentItem | null } |
 { kind: "broken"; problem: string };
 
 /**
- *  Everything the connection tree shows: the servers, and the folders that have a
- *  `_folder.toml` (the others are only the directories the servers' ids name).
+ *  Everything the connection tree shows: the servers, the folders that have a `_folder.toml`
+ *  (the others are only the directories the servers' ids name), and the open team folders.
  */
 export type ConnectionTree = ConnectionTree_Serialize | ConnectionTree_Deserialize;
 
 /**
- *  Everything the connection tree shows: the servers, and the folders that have a
- *  `_folder.toml` (the others are only the directories the servers' ids name).
+ *  Everything the connection tree shows: the servers, the folders that have a `_folder.toml`
+ *  (the others are only the directories the servers' ids name), and the open team folders.
  */
 export type ConnectionTree_Deserialize = {
 	connections: ConnectionItem_Deserialize[],
 	folders: FolderItem_Deserialize[],
+	/**  In the order they were opened. */
+	teams: TeamFolderItem[],
+	/**
+	 *  The list of open team folders does not load: none is open until it does. Why, with
+	 *  its file and line.
+	 */
+	teamsProblem?: string | null,
 };
 
 /**
- *  Everything the connection tree shows: the servers, and the folders that have a
- *  `_folder.toml` (the others are only the directories the servers' ids name).
+ *  Everything the connection tree shows: the servers, the folders that have a `_folder.toml`
+ *  (the others are only the directories the servers' ids name), and the open team folders.
  */
 export type ConnectionTree_Serialize = {
 	connections: ConnectionItem_Serialize[],
 	folders: FolderItem_Serialize[],
+	/**  In the order they were opened. */
+	teams: TeamFolderItem[],
+	/**
+	 *  The list of open team folders does not load: none is open until it does. Why, with
+	 *  its file and line.
+	 */
+	teamsProblem: string | null,
 };
+
+/**  A file of the connections changed on disk: every window reads the tree again. */
+export type ConnectionsChanged = null;
 
 export type CursorShapeItem = "block" | "underline" | "bar";
 
@@ -447,11 +507,30 @@ export type FailureKindItem =
 /**  Never offered for acceptance: no dialog has a button that accepts it. */
 { kind: "hostKeyChanged"; stored: StoredKeyItem } | { kind: "hostKeyRevoked"; stored: StoredKeyItem } | { kind: "hostKeyRejected" } | { kind: "authentication" } | { kind: "unreachable" } | { kind: "timeout" } | { kind: "proxy" } | { kind: "sessionRefused" } | { kind: "cancelled" } | { kind: "other" };
 
+/**  One field of a review, as written before and after (`null`: not there). */
+export type FieldChangeItem = FieldChangeItem_Serialize | FieldChangeItem_Deserialize;
+
+/**  One field of a review, as written before and after (`null`: not there). */
+export type FieldChangeItem_Deserialize = {
+	field: string,
+	before?: string | null,
+	after?: string | null,
+};
+
+/**  One field of a review, as written before and after (`null`: not there). */
+export type FieldChangeItem_Serialize = {
+	field: string,
+	before: string | null,
+	after: string | null,
+};
+
 /**  A directory of `servers/` with a `_folder.toml`. */
 export type FolderItem = FolderItem_Serialize | FolderItem_Deserialize;
 
 /**  A directory of `servers/` with a `_folder.toml`. */
 export type FolderItem_Deserialize = {
+	/**  Its team folder's root; `null` for a personal folder. */
+	team?: string | null,
 	/**  Its directory under `servers/`, with `/` between folders. */
 	path: string,
 	/**  Its `name`, else its directory's. */
@@ -463,6 +542,8 @@ export type FolderItem_Deserialize = {
 
 /**  A directory of `servers/` with a `_folder.toml`. */
 export type FolderItem_Serialize = {
+	/**  Its team folder's root; `null` for a personal folder. */
+	team: string | null,
 	/**  Its directory under `servers/`, with `/` between folders. */
 	path: string,
 	/**  Its `name`, else its directory's. */
@@ -679,6 +760,40 @@ canRemember: boolean } | { kind: "proxyPassword"; user: string; host: string } |
 
 export type RendererItem = "webgl" | "dom";
 
+/**  What of a team folder an item of the review is. */
+export type ReviewItemKind = { kind: "server"; id: string } | { kind: "folderFile"; path: string } | { kind: "profile"; name: string } | { kind: "connectionTypes" } | { kind: "knownHosts" };
+
+/**
+ *  An item of a team folder that is not as it was when trusted, field by field. The page
+ *  sends back the items the person accepted as it was shown them; the configuration accepts
+ *  them only if they are still exactly so.
+ */
+export type ReviewItemView = ReviewItemView_Serialize | ReviewItemView_Deserialize;
+
+/**
+ *  An item of a team folder that is not as it was when trusted, field by field. The page
+ *  sends back the items the person accepted as it was shown them; the configuration accepts
+ *  them only if they are still exactly so.
+ */
+export type ReviewItemView_Deserialize = {
+	item: ReviewItemKind,
+	/**  Its file under `.spelaion/`. */
+	file: string,
+	changes: FieldChangeItem_Deserialize[],
+};
+
+/**
+ *  An item of a team folder that is not as it was when trusted, field by field. The page
+ *  sends back the items the person accepted as it was shown them; the configuration accepts
+ *  them only if they are still exactly so.
+ */
+export type ReviewItemView_Serialize = {
+	item: ReviewItemKind,
+	/**  Its file under `.spelaion/`. */
+	file: string,
+	changes: FieldChangeItem_Serialize[],
+};
+
 export type RightButtonItem = "menu" | "paste";
 
 /**
@@ -885,6 +1000,22 @@ export type StoredKeyItem = {
 	file: string,
 	line: number,
 };
+
+/**  An open team folder: a group of the tree. */
+export type TeamFolderItem = {
+	/**  Its root, as connections' keys name it. */
+	root: string,
+	/**  Its directory's name. */
+	name: string,
+	trust: TeamTrustItem,
+};
+
+/**  Where a team folder's trust stands (ADR-014): the configuration's, read as it is. */
+export type TeamTrustItem = 
+/**  Nothing of it is used until the person trusts it. */
+{ kind: "untrusted" } | 
+/**  Trusted; `changes` items are not as they were and wait for review (0: none). */
+{ kind: "trusted"; changes: number };
 
 /**  A terminal's size in cells. The core takes at least 1×1. */
 export type TerminalSizeItem = {

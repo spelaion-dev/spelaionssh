@@ -15,8 +15,8 @@ use specta::Type;
 use spelaionssh_config::personal_folder;
 use spelaionssh_core::{
     ConnectStage, Core, CoreEvent, DisconnectReason, Failure, FailureKind, InputOrigin, KnownHosts,
-    OutputBatch, Prompts, SessionId, SessionKind, SessionState, SessionSummary, StoredKey,
-    TerminalSize, ViewGone, ViewId, ViewSink,
+    OutputBatch, Prompts, ResolveError, SessionId, SessionKind, SessionState, SessionSummary,
+    StoredKey, TerminalSize, ViewGone, ViewId, ViewSink,
 };
 use spelaionssh_desktop_macros::command;
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody};
@@ -437,15 +437,14 @@ pub async fn open_session(
     let session = core
         .open(&key, size.into(), interaction)
         .await
-        .map_err(|error| CommandError::NotOpened {
-            detail: error.to_string(),
-        })?;
+        .map_err(not_opened)?;
     Ok(SessionIdItem(session.0))
 }
 
-/// The personal folder's files, with the settings' keepalive for servers that set none.
+/// The personal folder's files and the open team folders', with the settings' keepalive for
+/// servers that set none.
 fn load_config(personal: &std::path::Path) -> spelaionssh_config::Config {
-    spelaionssh_config::Config::load(personal, &[])
+    crate::connections::load_all(personal)
         .with_keepalive_interval(crate::settings::current().connection.keepalive_interval)
 }
 
@@ -473,10 +472,28 @@ pub async fn reconnect_session(
         .map(|summary| summary.name)
         .ok_or(CommandError::NotFound)?;
     let interaction = crate::prompts::interaction(&prompts, &window, name);
-    core.reconnect(id, interaction)
-        .map_err(|error| CommandError::NotOpened {
+    core.reconnect(id, interaction).map_err(not_opened)
+}
+
+/// Why the core did not resolve a connection, as the page tells it: a team folder to trust or
+/// to review is a variant of its own, so the page can say where to do it.
+fn not_opened(error: ResolveError) -> CommandError {
+    match error {
+        ResolveError::Untrusted { folder } => CommandError::TeamFolderUntrusted {
+            folder: folder.as_path().to_string_lossy().into_owned(),
+        },
+        ResolveError::NeedsReview { key, .. } => CommandError::TeamFolderChanged {
+            folder: key
+                .folder
+                .map(|folder| folder.as_path().to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        },
+        ResolveError::NotFound { .. }
+        | ResolveError::MissingVariables { .. }
+        | ResolveError::Invalid { .. } => CommandError::NotOpened {
             detail: error.to_string(),
-        })
+        },
+    }
 }
 
 /// Ends the session, whatever its state.

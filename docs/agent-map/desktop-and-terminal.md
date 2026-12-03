@@ -68,8 +68,23 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
 - `src-tauri/src/connections.rs`: the connections' commands and the types the page reads
   (`ConnectionItem`, `ConnectionFields`, `ConnectionKeyItem`), each a translation of the
   configuration's own; the configuration reads and writes every file and chooses a new
-  server's id (`Config::new_personal_id`). Only the personal folder is loaded until team folders
-  open (SSH-39).
+  server's id (`Config::new_personal_id`). The open team folders are loaded beside the
+  personal one (SSH-84, `load_all`, which `sessions.rs` uses too): `list_connections` gives
+  each as a `TeamFolderItem` with its `TeamTrustItem` (untrusted, or trusted with how many
+  items wait for review); `open_team_folder`, `close_team_folder`, `trust_team_folder`,
+  `team_folder_review` and `accept_team_changes` pass the person's choice and the items they
+  were shown to the configuration, which decides. `watch` compares the configuration's
+  `files_fingerprint` every two seconds on a thread of its own and emits
+  `ConnectionsChanged` to every window when it differs. A team folder's connection opens only
+  (no edit, move, duplicate or delete: `NotPersonal`); `open_session` and
+  `reconnect_session` turn the core's `Untrusted` and `NeedsReview` into
+  `CommandError::TeamFolderUntrusted` and `TeamFolderChanged`, so the tab says where to act.
+- `src/teams.ts`, `components/OpenTeamFolder.tsx`, `components/ReviewChanges.tsx`
+  (`scripts/teams.test.mjs`): a group's need (trust, review or nothing), the folder typed by
+  its path (no file dialog yet: SSH-88), and the review, field by field, accepted per item or
+  whole; a refusal because the files changed again reads the review again. In `src/tree.ts`
+  each open team folder is a `Team` whose root folder is its group row, after the personal
+  rows; folders are told apart across layers by `folderKey`.
 - `src-tauri/src/profiles.rs` (SSH-36): the network profiles' commands and the connection
   test's (`ProfileFields`, `CheckStepItem`). A test runs as the window's one test, abortable
   (`futures_util::future::abortable`): cancelling drops it, which closes what it opened. Its
@@ -244,8 +259,11 @@ built app with a personal folder and a WebView2 profile of its own, adds a conne
 the dialog, cancels and then accepts the unknown host key, cancels and then answers the
 password, types a command and reads its output on a row of its own, closes the tab, cancels a
 key's passphrase, gives a wrong one and then the right one, and sees a changed key refused with
-its file and line and nothing to accept it. After each answer it checks that the secret is in
-no field and nowhere in the page. Screenshots and a log go to `smoke/out` (CI keeps them).
+its file and line and nothing to accept it. Then (SSH-84) it opens a team folder by its path,
+sees it untrusted and its connection refused, trusts it, changes the connection's host in the
+file while the app runs, waits for the group to say it has a change to review, sees the
+connection refused, reviews and accepts the change, and connects. After each answer it checks
+that the secret is in no field and nowhere in the page. Screenshots and a log go to `smoke/out` (CI keeps them).
 - `smoke/build.mjs`: the debug build with the page inside; on Windows its window's
   `additionalBrowserArgs` opens WebView2's debugging port. GitHub's Windows runners ignore
   `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` and WebView2's per-app policy (seen in CI: neither

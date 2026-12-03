@@ -46,6 +46,7 @@ mod folder;
 mod inherit;
 mod model;
 mod naming;
+mod open_folders;
 mod problem;
 mod profiles;
 mod references;
@@ -59,8 +60,8 @@ mod vars;
 
 pub use check::{CheckError, CheckReport, Finding, Severity, check_team_folder};
 pub use config::{
-    Config, ConnectionSummary, FolderListing, FolderSummary, Listing, ProfileResolveError,
-    ProfileSummary, ServerOverview,
+    Config, ConnectionSummary, FolderListing, FolderSummary, FolderTrust, ItemReview, Listing,
+    ProfileResolveError, ProfileSummary, ReviewItem, ServerOverview,
 };
 pub use folder::{
     SERVERS_DIR, TEAM_DIR, USER_DIR_VARIABLE, default_personal_folder, invalid_id_reason,
@@ -70,6 +71,10 @@ pub use inherit::{Field, InheritedServer};
 pub use model::{
     FOLDER_FILE, FOLDER_SCHEMA_URL, FolderFile, KnockStep, PasswordRef, Protocol, SCHEMA_VERSION,
     SERVER_SCHEMA_URL, ServerFile, SessionSection, TerminalSection, parse_folder, parse_server,
+};
+pub use open_folders::{
+    OPEN_FOLDERS_FILE, OpenFolderError, close_team_folder, files_fingerprint, open_team_folder,
+    open_team_folders, team_folder_root,
 };
 pub use problem::{FileProblem, ProblemKind};
 pub use profiles::{

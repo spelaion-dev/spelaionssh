@@ -259,6 +259,11 @@ test("every error's text exists in English and Spanish, with its placeholders", 
     { kind: "notTested", detail: "d" },
     { kind: "invalidSetting", field: "f", detail: "d" },
     { kind: "keyNotLoaded", detail: "d" },
+    { kind: "teamFolderUntrusted", folder: "f" },
+    { kind: "teamFolderChanged", folder: "f" },
+    { kind: "folderNotOpened", detail: "d" },
+    { kind: "trustNotRecorded", detail: "d" },
+    { kind: "changedSinceShown", item: "i" },
   ];
   for (const locale of LOCALES) {
     const path = resolve(import.meta.dirname, `../src/locales/${locale}/shell.json`);
