@@ -35,8 +35,8 @@ The fallback keeps the shell and moves the terminal's state into Rust, drawing t
 
 ## Phase 0 evidence
 Experiment 1 (SSH-1), measured on 2026-12-02; the figures, how they were taken and what was
-left unmeasured are in ADR-005. Experiment 3 has not run. What experiment 1 says about the
-shell:
+left unmeasured are in ADR-005. Experiment 3 (SSH-3) is recorded in ADR-004. What
+experiment 1 says about the shell:
 
 - **WebView2 (Windows 11): measured.** Tauri 2.13 with a Content Security Policy that only
   adds Tauri's IPC origin and inline styles for xterm.js. Raw bytes cross in both
@@ -50,8 +50,12 @@ shell:
   drawing, WebGL is the faster renderer, and a real key press reaches Rust in 1.5 ms
   (median; 1.9 ms at p95) when nothing else runs, 5.9 ms at p95 while another session
   floods. Not measured: an NVIDIA card, an X11 session, native Wayland key presses.
-- **WKWebView (macOS): not measured.** The workflow that runs the measurements on a GitHub
-  runner is ready and has not been run.
+- **WKWebView (macOS): measured only on a GitHub runner** (2026-12-03, a virtual Apple M1
+  with 3 threads, macOS 26.7). It works: WebGL 2 is there, raw bytes cross in both
+  directions, every flood arrived complete and in order with no more than 1.25 MiB sent and
+  not drawn, and injected key presses reached Rust. 100 MB took 4.9 s with WebGL. The runner
+  has no real GPU or display, no person's keyboard and no timing one can trust, so this says
+  that WKWebView works, not how fast a Mac is.
 - **One window, one transport.** Every session of a window shares the page's thread and
   Tauri's IPC. While one session floods, a key typed into another takes 6 to 14 ms at p95
   instead of under 5 ms, on every webview measured, and the delay comes from the IPC, not

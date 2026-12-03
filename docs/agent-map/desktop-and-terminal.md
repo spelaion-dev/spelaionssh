@@ -165,9 +165,11 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
   window shares, not from the emulator, and it is not solved (SSH-112).
 - **Memory grows with scrollback lines times columns**: xterm.js keeps every row at full
   width.
-- Measured on Windows, in WSL and on one real Linux laptop (Wayland, integrated GPU).
-  macOS, NVIDIA on Linux, an X11 session and native Wayland key presses are not measured
-  (SSH-113).
+- Measured on Windows, in WSL and on one real Linux laptop (Wayland, integrated GPU), and
+  on a macOS GitHub runner (`spikes/terminal/results/macos-runner.*`): WKWebView works as
+  decided, but a runner has no real GPU, display or keyboard and no trustworthy timing, so
+  its figures are not a Mac's. NVIDIA on Linux, an X11 session and native Wayland key
+  presses are not measured.
 
 ## What the app measured (SSH-152)
 - On Windows (the phase 0 machine), release build: PERF-5 met (3.01 / 4.45 / 17.72 ms), a
@@ -184,8 +186,10 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
   27 MB of private working set (23 to 31) and 55 MB of commit, and was usable 210 ms after
   it was asked for; the first window, 85 MB with no session. Closing four extra windows gave
   back all but about 13 MB. In WSL, drawing in software, a window cost 165 MB and the first
-  406 MB (proportional set size): one `WebKitWebProcess` per window. A real Linux machine and
-  macOS are not measured yet (SSH-141).
+  406 MB (proportional set size): one `WebKitWebProcess` per window. On a macOS runner a
+  window added 85 MB of resident memory (an upper bound), one `com.apple.WebKit.WebContent`
+  each (`spikes/windows/results/macos-runner.*`). A real Linux machine is not measured yet
+  (SSH-141).
 - **Every input from a terminal goes to the core, marked with its view.** xterm.js sends
   the answers to a program's queries (`ESC[6n` cursor reports, device attributes, OSC 10/11
   colors, DECRQM) and focus reports through `onData`, like keys. The page forwards them
