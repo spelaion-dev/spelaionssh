@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { AgentKindItem, KeyItem, KeysPage as Page } from "../bindings";
+import type { AgentKindItem, CommandError, KeyItem, KeysPage as Page } from "../bindings";
 import { commands } from "../bindings";
 import { errorDetail } from "../connections";
 import { agentName, agentStatus, keyFileText, keyUseText, loadableInto, noAgentHelp, type Text } from "../keysPage";
@@ -19,6 +19,7 @@ export function KeysPage() {
   const [failure, setFailure] = useState<string | null>(null);
   const [loading, setLoading] = useState<{ key: KeyItem; agent: AgentKindItem } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const addId = useId();
 
   const refresh = useCallback(async () => {
     const result = await commands.keysPage();
@@ -39,6 +40,36 @@ export function KeysPage() {
     await commands.lockKey(key.path);
     setNotice(t("keys.locked", { file: key.path }));
     await refresh();
+  };
+
+  const forget = async (key: KeyItem) => {
+    const result = await commands.forgetKeyPassphrase(key.path);
+    setNotice(result.status === "ok" ? t("keys.forgotten", { file: key.path }) : t("keys.notChanged", { detail: commandDetail(result.error) }));
+    await refresh();
+  };
+
+  const remove = async (key: KeyItem) => {
+    const result = await commands.removeKey(key.path);
+    setNotice(result.status === "ok" ? t("keys.removed", { file: key.path }) : t("keys.notChanged", { detail: commandDetail(result.error) }));
+    await refresh();
+  };
+
+  const [adding, setAdding] = useState("");
+  const add = async (event: FormEvent) => {
+    event.preventDefault();
+    const path = adding.trim();
+    if (path === "") return;
+    const result = await commands.addKey(path);
+    if (result.status === "ok") {
+      setAdding("");
+      setNotice(t("keys.added", { file: path }));
+    } else setNotice(t("keys.notChanged", { detail: commandDetail(result.error) }));
+    await refresh();
+  };
+
+  const commandDetail = (error: CommandError) => {
+    const detail = errorDetail(error);
+    return t(detail.key, { ...detail.values });
   };
 
   if (failure !== null) {
@@ -71,6 +102,19 @@ export function KeysPage() {
                   </span>
                 ))}
                 <div className="key-actions">
+                  {key.inKeychain && (
+                    <>
+                      <span className="badge tone-blue">{t("keys.inKeychain")}</span>
+                      <button type="button" className="button" onClick={() => void forget(key)}>
+                        {t("keys.forget")}
+                      </button>
+                    </>
+                  )}
+                  {key.added && (
+                    <button type="button" className="button" onClick={() => void remove(key)}>
+                      {t("keys.remove")}
+                    </button>
+                  )}
                   {key.unlocked && (
                     <>
                       <span className="badge tone-amber">{t("keys.unlocked")}</span>
@@ -97,6 +141,24 @@ export function KeysPage() {
             ))}
           </ul>
         )}
+        <form className="field-row" onSubmit={(event) => void add(event)}>
+          <div className="field field-grow">
+            <label htmlFor={addId}>{t("keys.addLabel")}</label>
+            <input
+              id={addId}
+              className="input input-code"
+              value={adding}
+              onChange={(event) => setAdding(event.target.value)}
+              placeholder={t("keys.addPlaceholder")}
+              spellCheck={false}
+            />
+          </div>
+          <div className="key-add">
+            <button type="submit" className="button" disabled={adding.trim() === ""}>
+              {t("keys.add")}
+            </button>
+          </div>
+        </form>
       </div>
       <div className="field">
         <span className="field-label">{t("keys.agentsTitle")}</span>

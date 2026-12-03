@@ -148,6 +148,15 @@ the key (`remember_passphrase`), finds it for the next connection that names tha
 drives it is `[connection] lock_unused_keys_after` in `ssh/settings.toml`, SSH-160, applied by
 the app at start and whenever the settings are saved). This process's memory alone: `spelaionssh mcp` never sees it.
 
+Key passphrases in the keychain (SSH-163, SpelaionDB's ADR-090): `Prompts::with_keychain` (the
+desktop app's; `Prompts::new` has none, for the MCP server and the command line) offers
+"remember in the keychain" (`Question::KeyPassphrase::can_remember`, answered with
+`Answer::SecretToRemember`). `Asking` reads the entry `key:<canonical path>`
+(`spelaionssh_config::key_passphrase_entry`) after the unlocked keys and before asking, writes
+it only once the passphrase unlocked the key (`secrets::remember`, written and read back), and
+deletes it when it no longer does, remembering for each key where its passphrase came from.
+`Prompts::passphrase_in_keychain` and `forget_passphrase_in_keychain` are the keys page's.
+
 `src/keys.rs` (SSH-135, AUTH-9): the keys page's list, `Core::keys`. Every key file a server
 names (each server resolved, so a variable is replaced and a team folder not trusted or changed
 names nothing) and the default ones, each with its public part (the transport's `key_file`,

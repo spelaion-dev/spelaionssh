@@ -9,8 +9,8 @@ import { NO_PROMPTS, promptTexts, withEvent, withoutPrompt, withPending } from "
 
 const QUESTIONS = [
   { kind: "unknownHost", hop: 1, host: "web-1", port: 2222, algorithm: "ssh-ed25519", fingerprint: "SHA256:abc" },
-  { kind: "keyPassphrase", hop: 0, keyFile: "C:\\Users\\ops\\.ssh\\id_ed25519", retry: false, canKeep: true },
-  { kind: "keyPassphrase", hop: 0, keyFile: "/home/ops/.ssh/id_ed25519", retry: true, canKeep: false },
+  { kind: "keyPassphrase", hop: 0, keyFile: "C:\\Users\\ops\\.ssh\\id_ed25519", retry: false, canKeep: true, canRemember: true },
+  { kind: "keyPassphrase", hop: 0, keyFile: "/home/ops/.ssh/id_ed25519", retry: true, canKeep: false, canRemember: false },
   { kind: "password", hop: 2, user: "ops", host: "db-1" },
   { kind: "proxyPassword", user: "proxyuser", host: "proxy.example" },
   { kind: "challenge", hop: 0, host: "web-1", instructions: "Two-factor", prompt: "Code: ", echo: true },
@@ -46,7 +46,7 @@ test("every question has its texts in English and Spanish, naming the connection
     const texts = flatten(JSON.parse(readFileSync(resolve(import.meta.dirname, `../src/locales/${locale}/shell.json`), "utf8")));
     for (const question of QUESTIONS) {
       const shown = promptTexts("Web 1", question);
-      for (const part of [shown.title, shown.body, shown.detail, shown.field, shown.retry, shown.action]) {
+      for (const part of [shown.title, shown.body, shown.detail, shown.field, shown.retry, shown.action, shown.keep, shown.remember]) {
         if (part === null) continue;
         assert.ok(texts[part.key], `${locale}: ${part.key}`);
         for (const name of Object.keys(part.values)) {
@@ -88,4 +88,11 @@ test("a key's passphrase may keep the key unlocked until the app closes, where o
   const offered = QUESTIONS.map((question) => promptTexts("c", question).keep?.key ?? null);
   // Only the first passphrase question offers it (`canKeep`); no other question has the choice.
   assert.deepEqual(offered, [null, "prompts.keyPassphrase.keep", null, null, null, null, null, null]);
+});
+
+test("a key's passphrase may also be remembered in the keychain, only where offered with keeping", () => {
+  const offered = QUESTIONS.map((question) => promptTexts("c", question).remember?.key ?? null);
+  assert.deepEqual(offered, [null, "prompts.keyPassphrase.remember", null, null, null, null, null, null]);
+  const noKeychain = { ...QUESTIONS[1], canRemember: false };
+  assert.equal(promptTexts("c", noKeychain).remember, null);
 });

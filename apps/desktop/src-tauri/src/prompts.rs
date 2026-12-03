@@ -58,6 +58,9 @@ pub enum QuestionItem {
         /// The window offers to keep the key unlocked until the app closes (checked by
         /// default); the answer is then `secretUntilClosed`.
         can_keep: bool,
+        /// The window offers to remember it in the system keychain too (unticked); the answer
+        /// is then `secretToRemember`.
+        can_remember: bool,
     },
     Password {
         hop: u32,
@@ -108,11 +111,13 @@ impl From<&Question> for QuestionItem {
                 key_file,
                 retry,
                 can_keep,
+                can_remember,
             } => Self::KeyPassphrase {
                 hop: small(*hop),
                 key_file: key_file.display().to_string(),
                 retry: *retry,
                 can_keep: *can_keep,
+                can_remember: *can_remember,
             },
             Question::Password {
                 hop,

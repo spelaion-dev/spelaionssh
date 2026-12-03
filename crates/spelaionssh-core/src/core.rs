@@ -342,15 +342,16 @@ impl Core {
         Ok(())
     }
 
-    /// The keys page's keys (SSH-135): every key file a server names, with the files as last
-    /// loaded, and the default ones; whether each is unlocked is `unlocked`'s.
-    pub fn keys(&self, unlocked: &crate::UnlockedKeys) -> Vec<crate::keys::KeyEntry> {
+    /// The keys page's keys (SSH-135, SSH-163): every key file a server names, with the files
+    /// as last loaded, the ones the person added and the default ones; whether each is unlocked
+    /// or in the keychain is `prompts`'.
+    pub fn keys(&self, prompts: &crate::Prompts) -> Vec<crate::keys::KeyEntry> {
         let config = self
             .shared
             .config
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        crate::keys::keys(&config, unlocked)
+        crate::keys::keys(&config, prompts)
     }
 
     /// Ends the session, whatever its state, and removes it. Its views are detached.

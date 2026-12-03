@@ -1562,3 +1562,7 @@ button {
   padding: var(--space-lg) var(--space-2xl);
   border-top: var(--hairline) solid var(--line);
 }
+.key-add {
+  display: flex;
+  align-items: flex-end;
+}

@@ -222,6 +222,7 @@ spelaion/
     ├── team-folders.toml       the team folders you have open
     ├── trusted-folders.toml    the team folders you trust, and what they looked like
     ├── agents.toml             which servers agents may use
+    ├── keys.toml               key files you added to the keys page
     ├── settings.toml           your preferences
     └── state.db                the audit, the windows to restore, recent servers
 ```
@@ -326,6 +327,27 @@ schema_version = 1
 [[folder]]
 root = 'C:\repos\infra'
 ```
+
+### `ssh/keys.toml`
+
+Written by the app's keys page (Settings → Keys and agents): key files you added though no
+server names them, so the page lists them and can load them into an agent. Paths as you typed
+them; `~/` is your home folder. It holds no secret; removing a key from the list does not touch
+the file.
+
+```toml
+schema_version = 1
+
+[[key]]
+path = "~/.ssh/id_deploy"
+```
+
+A key's passphrase may be remembered in the system keychain, when you tick it in the
+passphrase question (unticked each time): the entry `key:<the key file's canonical path>` in
+the keychain service `Spelaion`, the one SpelaionDB reads too (its ADR-090). It is read before
+asking, written only once it unlocked the key, and deleted when it no longer does; the keys
+page says which keys have one and forgets it. Only the desktop app reads it: `spelaionssh mcp`
+and the command line never do.
 
 ### `ssh/trusted-folders.toml`
 

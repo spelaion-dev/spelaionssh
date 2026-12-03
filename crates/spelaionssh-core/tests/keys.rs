@@ -6,7 +6,7 @@ use std::path::Path;
 
 use spelaionssh_config::FolderRoot;
 use spelaionssh_core::keys::{KeyEntry, canonical, keys};
-use spelaionssh_core::{Config, KeyFile, Secret, UnlockedKeys};
+use spelaionssh_core::{Config, KeyFile, Prompts, Secret};
 
 fn write(root: &Path, relative: &str, text: &str) {
     let path = root.join(relative);
@@ -63,10 +63,11 @@ fn every_key_a_server_names_is_listed_with_its_servers() {
         &server("Team", &id_team.display().to_string()),
     );
     let config = Config::load(personal.path(), &[FolderRoot::new(team.path())]);
-    let unlocked = UnlockedKeys::new();
+    let prompts = Prompts::new();
+    let unlocked = prompts.unlocked_keys();
     unlocked.keep(&canonical(&id_a), &Secret::new("passphrase"));
 
-    let listed = keys(&config, &unlocked);
+    let listed = keys(&config, &prompts);
     let find = |path: &Path| -> &KeyEntry {
         listed
             .iter()
@@ -94,8 +95,34 @@ fn every_key_a_server_names_is_listed_with_its_servers() {
     // Locked: no longer unlocked.
     unlocked.forget(&canonical(&id_a));
     assert!(
-        !keys(&config, &unlocked)
+        !keys(&config, &prompts)
             .iter()
             .any(|entry| entry.unlocked && entry.path == id_a)
+    );
+}
+
+/// SSH-163: a key file the person added to the page is listed, with no server, after a
+/// restart; removed, it is not.
+#[test]
+fn a_key_the_person_added_is_listed_until_removed() {
+    let personal = tempfile::tempdir().unwrap();
+    let keys_dir = tempfile::tempdir().unwrap();
+    let deploy = keys_dir.path().join("id_deploy");
+    std::fs::write(&deploy, "not a key").unwrap();
+    spelaionssh_config::add_key_file(personal.path(), &deploy.display().to_string()).unwrap();
+    let prompts = Prompts::new();
+    let listed = keys(&Config::load(personal.path(), &[]), &prompts);
+    let entry = listed
+        .iter()
+        .find(|entry| entry.path == deploy)
+        .expect("listed");
+    assert!(entry.added);
+    assert!(entry.servers.is_empty());
+    assert!(!entry.in_keychain);
+    spelaionssh_config::remove_key_file(personal.path(), &deploy).unwrap();
+    assert!(
+        keys(&Config::load(personal.path(), &[]), &prompts)
+            .iter()
+            .all(|entry| entry.path != deploy)
     );
 }
