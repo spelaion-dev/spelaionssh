@@ -8,8 +8,9 @@
 #   sh start-in-container.sh appimage /dist/SpelaionSSH_0.2.0_amd64.AppImage
 #
 # Run as root in a container that has nothing installed: the package manager brings what the
-# installer says it depends on, and nothing else but the virtual display. An AppImage gets no
-# WebKitGTK at all: it must carry its own.
+# installer says it depends on, and nothing else but the virtual display. An AppImage gets only
+# what every desktop has (X11, Wayland, OpenGL, fonts) and no GTK or WebKitGTK: it must carry
+# its own.
 set -eu
 
 kind=$1
@@ -29,7 +30,11 @@ case "$kind" in
   appimage)
     export DEBIAN_FRONTEND=noninteractive
     apt-get -o Acquire::Retries=5 update -qq
-    apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends xvfb x11-utils > /dev/null
+    # The libraries an AppImage takes from the system because every desktop has them (X11,
+    # Wayland, OpenGL, fonts: AppImage's exclude list), and nothing more: no GTK, no WebKitGTK.
+    apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends xvfb x11-utils \
+      libx11-6 libx11-xcb1 libxcb1 libwayland-client0 libgl1 libegl1 libgles2 libgbm1 libdrm2 \
+      libfontconfig1 libfreetype6 libharfbuzz0b libfribidi0 libexpat1 > /dev/null
     cp "$file" /tmp/app.AppImage
     chmod +x /tmp/app.AppImage
     # A container has no FUSE to mount the image: it is unpacked and run instead.

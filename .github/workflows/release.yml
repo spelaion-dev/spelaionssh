@@ -278,7 +278,10 @@ jobs:
           set -euo pipefail
           dmg=$(ls dist/*.dmg)
           mount="$RUNNER_TEMP/dmg"
-          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg"
+          # The dmg shows the license (`licenseFile`) and asks to agree before it mounts, as it
+          # does for a person: the answer is yes.
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg" < <(yes) > /dev/null
+          test -d "$mount/SpelaionSSH.app" || { echo "::error::The dmg did not mount, or holds no SpelaionSSH.app."; exit 1; }
           apps="$RUNNER_TEMP/Applications"
           mkdir -p "$apps"
           cp -R "$mount/SpelaionSSH.app" "$apps/"
