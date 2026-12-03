@@ -338,6 +338,36 @@ pub(crate) fn resolve_type(
     }))
 }
 
+/// The safeguards of a types file, for the trust of a team folder: everything but a type's
+/// looks (its name, tone and description), each as `types.<id>.<field> = value`. `None` when
+/// there is no file; a file that does not load has no snapshot (a server with a type is refused
+/// while it does not load).
+pub(crate) fn safeguards_snapshot(layer: &TypesLayer) -> Option<BTreeMap<String, String>> {
+    let TypesLayer::Loaded(file) = layer else {
+        return None;
+    };
+    let mut snapshot = BTreeMap::new();
+    for (id, config) in &file.types {
+        let mut put = |field: &str, value: String| {
+            snapshot.insert(format!("types.{id}.{field}"), value);
+        };
+        put("confirm_execution", config.confirm_execution.to_string());
+        put(
+            "confirm_data_changes",
+            config.confirm_data_changes.to_string(),
+        );
+        put("manual_commit", config.manual_commit.to_string());
+        put("smart_commit", config.smart_commit.to_string());
+        put("close_idle_after", format!("{:?}", config.close_idle_after));
+        put(
+            "close_idle_transaction_after",
+            format!("{:?}", config.close_idle_transaction_after),
+        );
+        put("mask_columns", format!("{:?}", config.mask_columns));
+    }
+    Some(snapshot)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -81,8 +81,19 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   from a team folder, `op://` and `cmd:` until trust (SSH-39). No message repeats the text.
   The core reads them (`spelaionssh_core::secrets`, `Programs` for `op` and `cmd:`).
 
-Still to come: SSH-39 (team folders and trust), SSH-60 (`ssh/agents.toml`) and SSH-87
-(`check`).
+- `trust.rs` (SSH-39): `ssh/trusted-folders.toml` (`TrustFile`: per folder root, snapshots of
+  servers, folder files and profiles as flattened `field = TOML value` pairs, the types'
+  safeguards, `known_hosts` entries). `Config::resolve_with` gates a team server: not in the
+  file is `Untrusted`; `Config::review` compares the server, every `_folder.toml` above it,
+  its profile in the folder and the types, and any difference is `NeedsReview` before
+  anything else is read. `trust_folder` and `accept_review` read the file again from disk,
+  refuse one that does not load, and write it atomically. A team profile is used by a
+  personal server only while trusted and unchanged. `trusted_known_hosts` gives the folder's
+  `known_hosts` only while it is as trusted; the core does not pass it to the transport yet.
+  A team folder's file never chooses a program: `cmd:`, `op://` and a hop's `command` are
+  refused from one even trusted (AGENTS.md).
+
+Still to come: SSH-60 (`ssh/agents.toml`) and SSH-87 (`check`).
 
 ## Contract
 `docs/contracts.md`, "Configuration → core": `load`, `list`, `resolve`. `resolve` refuses in a

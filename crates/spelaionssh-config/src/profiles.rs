@@ -428,6 +428,11 @@ pub(crate) fn route_of(
                 .map_err(|message| problem(format!("hop {number}'s `password`: {message}")))
                 .ok()
         });
+        if hop.command.is_some() && layer.is_some() {
+            problem(format!(
+                "hop {number}: a team folder's file never chooses a program to run (`command`)"
+            ));
+        }
         if hop.command.is_some() && index > 0 {
             problem(format!(
                 "hop {number}: only the first hop can be reached by a command"

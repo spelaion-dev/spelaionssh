@@ -364,8 +364,9 @@ Rules:
   transport calls `Interaction::remember_password` only once the server accepted the password;
   the core writes it and reads it back. A write not kept is `CoreEvent::SecretNotSaved`.
 - `SecretRef::Prompt` is asked through the session's `Interaction` every time.
-- `SecretRef::Command` and `OnePassword` run a program: only for the personal layer or a
-  trusted folder, which the configuration has already checked before giving the reference.
+- `SecretRef::Command` and `OnePassword` run a program: only from the personal layer, which
+  the configuration has already checked before giving the reference; a team folder's file
+  never chooses a program to run, trusted or not.
 - A `Secret` is not serializable and prints as `***`. No error message, log line, audit
   entry, event or MCP result holds one; a test in each of those places says so.
 

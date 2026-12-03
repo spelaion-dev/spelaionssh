@@ -87,15 +87,15 @@ fn scope(layer: Option<&FolderRoot>) -> String {
 const RESERVED: [&str; 5] = ["~/", "repo:", "key:", "ssh~/", "ssh-repo:"];
 
 /// The secret reference `text` names for `owner`, or why it cannot be one. A program
-/// (`op://`, `cmd:`) is only named by the personal layer: a team folder's file may run one only
-/// once the folder is trusted (SSH-39), and none is yet.
+/// (`op://`, `cmd:`) is only named by the personal layer: a team folder's file never chooses a
+/// program to run, trusted or not (AGENTS.md).
 pub fn secret_reference(text: &str, owner: &SecretOwner) -> Result<SecretRef, &'static str> {
     let text = text.trim();
     let runs_a_program = || {
         if owner.layer().is_some() {
             Err(
-                "this reference runs a program, which a team folder's file may do only once \
-                 the folder is trusted",
+                "this reference runs a program, and a team folder's file never chooses a \
+                 program to run",
             )
         } else {
             Ok(())

@@ -49,6 +49,7 @@ mod save;
 mod schema;
 mod settings;
 mod tree;
+mod trust;
 mod types;
 mod vars;
 
@@ -81,6 +82,7 @@ pub use settings::{
     parse_settings, save_settings, settings_path, settings_schema,
 };
 pub use tree::{EnvironmentBadge, MoveError, move_personal_server};
+pub use trust::{TRUST_FILE, TrustError};
 pub use types::CONNECTION_TYPES_FILE;
 pub use vars::{USER_FILE, UserFileError, set_user_variables, valid_variable_name};
 
