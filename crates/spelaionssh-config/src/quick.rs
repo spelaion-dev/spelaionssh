@@ -17,6 +17,10 @@ pub struct QuickTarget {
     pub host: String,
     /// The protocol's own when absent.
     pub port: Option<u16>,
+    /// The legacy key exchanges and ciphers are offered too, after the modern ones (ADR-019),
+    /// for this session alone: never from what was typed, only when the person ticks it. SSH
+    /// only.
+    pub legacy_algorithms: bool,
 }
 
 /// Why what was typed is not a quick connection.
@@ -84,6 +88,7 @@ impl QuickTarget {
                 user: user.map(str::to_owned),
                 host: host.to_owned(),
                 port,
+                legacy_algorithms: false,
             }),
         }
     }
@@ -115,7 +120,13 @@ impl QuickTarget {
     /// quick connections to different servers never share a connection, and one to the same
     /// server as another quick one does, as saved servers do.
     pub fn key(&self) -> ConnectionKey {
-        ConnectionKey::personal(ConnectionId::new(format!("quick:{}", self.text())))
+        // One with legacy algorithms never shares a connection with one without.
+        let legacy = if self.legacy_algorithms {
+            "legacy:"
+        } else {
+            ""
+        };
+        ConnectionKey::personal(ConnectionId::new(format!("quick:{legacy}{}", self.text())))
     }
 }
 
@@ -190,7 +201,8 @@ impl Config {
             before_connect: None,
             network: self.network_defaults(),
             knock: None,
-            legacy_algorithms: false,
+            // The person's switch, for the server alone: a Telnet device has no algorithms.
+            legacy_algorithms: target.protocol == Protocol::Ssh && target.legacy_algorithms,
             agent_access: AgentAccess::default(),
             team_known_hosts: self.every_trusted_known_hosts(),
             // No file to say otherwise: the settings decide.
@@ -209,6 +221,7 @@ mod tests {
             user: Some(user.into()),
             host: host.into(),
             port,
+            legacy_algorithms: false,
         }
     }
 
@@ -329,6 +342,30 @@ mod tests {
                 host: "sw".into(),
                 port: 23
             }
+        );
+    }
+}
+
+#[cfg(test)]
+mod legacy_tests {
+    use super::*;
+
+    #[test]
+    fn the_legacy_switch_is_the_persons_for_one_ssh_session_and_never_shares_a_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::load(dir.path(), &[]);
+        let mut target = QuickTarget::parse("ana@old-switch").unwrap();
+        assert!(!target.legacy_algorithms, "never from what was typed");
+        assert!(!config.resolve_quick(&target).legacy_algorithms);
+        let modern = target.key();
+        target.legacy_algorithms = true;
+        assert!(config.resolve_quick(&target).legacy_algorithms);
+        assert_ne!(target.key(), modern, "never on the modern one's connection");
+        let mut telnet = QuickTarget::parse("telnet://sw").unwrap();
+        telnet.legacy_algorithms = true;
+        assert!(
+            !config.resolve_quick(&telnet).legacy_algorithms,
+            "Telnet has no algorithms"
         );
     }
 }
