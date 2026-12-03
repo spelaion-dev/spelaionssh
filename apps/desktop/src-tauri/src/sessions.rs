@@ -653,6 +653,19 @@ pub async fn set_window_title(title: String, window: tauri::WebviewWindow) -> Cm
     Ok(())
 }
 
+/// "Full screen" (SSH-47): the window fills the screen, or goes back. Returns whether it is in
+/// full screen now.
+#[command]
+pub async fn toggle_full_screen(window: tauri::WebviewWindow) -> CmdResult<bool> {
+    let now = !window.is_fullscreen().unwrap_or(false);
+    window
+        .set_fullscreen(now)
+        .map_err(|error| CommandError::Internal {
+            command: format!("toggle_full_screen: {error}"),
+        })?;
+    Ok(now)
+}
+
 /// The view is this size now.
 #[command]
 pub async fn resize_view(

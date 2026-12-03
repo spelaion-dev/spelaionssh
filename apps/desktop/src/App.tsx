@@ -1,5 +1,5 @@
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   commands,
@@ -59,9 +59,12 @@ import {
   withRemoteTitle,
 } from "./tabs";
 import type { Settings, SettingsCategory } from "./settings";
-import { matches, PANE_KEYS, paneKey, SHORTCUTS } from "./shortcuts";
+import { PANE_KEYS, paneKey } from "./shortcuts";
 import { type Direction, focusedOf, neighbour, panesOf, resized, swapped, tiled, withSizes } from "./panes";
 import { CONNECTIONS, HIDDEN, type SidePanel, toggled } from "./sidePanel";
+import { bindings, type CommandId, commandFor, isShellKey, keysOf, needsTab, setKeysInForce } from "./keymap";
+import { CommandPalette } from "./components/CommandPalette";
+import type { SidebarRequest } from "./components/Sidebar";
 import { chooseTheme } from "./theme";
 import { checksOnStart, type Offer, offered, type UpdateState } from "./updates";
 import { asksValues } from "./values";
@@ -126,6 +129,14 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const [confirmClose, setConfirmClose] = useState<{ readonly ids: readonly number[]; readonly live: number; readonly name: string } | null>(null);
   /** The tab being renamed. */
   const [renaming, setRenaming] = useState<number | null>(null);
+  /** The command palette (SSH-47). */
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  /** A dialog of the connections' panel a command asked for; `n` makes each ask a new one. */
+  const [sidebarRequest, setSidebarRequest] = useState<SidebarRequest | null>(null);
+  const askSidebar = (kind: SidebarRequest["kind"]) => {
+    setPanel(CONNECTIONS);
+    setSidebarRequest((current) => ({ kind, n: (current?.n ?? 0) + 1 }));
+  };
   // A connection that needs values the person has not given, asked before it opens (SSH-85).
   const [asking, setAsking] = useState<{ readonly connection: Connection; readonly missing: MissingValuesItem } | null>(null);
   // Updates (SSH-76): what the last check found, whether its notice was put off, and the
@@ -150,23 +161,13 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     const onKey = (event: KeyboardEvent) => {
       // While Settings is open, the app's shortcuts do not act behind it.
       if (event.defaultPrevented || settingsOpenRef.current !== null) return;
-      // A focused terminal keeps every key it can send (docs/ui-guidelines.md).
+      // A focused terminal keeps the keys a shell reads (docs/ui-guidelines.md, SSH-47).
       const inTerminal = event.target instanceof Element && event.target.closest(".xterm") !== null;
-      if (matches(event, SHORTCUTS.toggleSidePanel) && !inTerminal) {
+      const keys = keysOf(event);
+      const command = commandFor(keys, keysRef.current);
+      if (command !== null && keys !== null && !(inTerminal && isShellKey(keys))) {
         event.preventDefault();
-        setPanel(toggled);
-      } else if (matches(event, SHORTCUTS.openSettings)) {
-        event.preventDefault();
-        openSettings();
-      } else if (matches(event, SHORTCUTS.closeTab) && !inTerminal) {
-        const active = tabsRef.current.active;
-        if (active !== null) {
-          event.preventDefault();
-          requestClose([active]);
-        }
-      } else if ((matches(event, SHORTCUTS.nextTab) || matches(event, SHORTCUTS.previousTab)) && !inTerminal) {
-        event.preventDefault();
-        setTabs((current) => cycled(current, matches(event, SHORTCUTS.nextTab) ? 1 : -1));
+        runRef.current(command);
       } else {
         // The panes' keys act in a focused terminal too: it lets them through (SSH-40).
         const action = paneKey(event);
@@ -440,6 +441,87 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     if (session !== null) void commands.reconnectSession(session);
   };
 
+  /** Runs a command of the palette or of its keys (SSH-47). One that needs a tab does nothing
+   *  while there is none. */
+  const runCommand = (id: CommandId) => {
+    const active = tabsRef.current.active;
+    if (needsTab(id) && active === null) return;
+    switch (id) {
+      case "command_palette":
+        setPaletteOpen(true);
+        return;
+      case "toggle_side_panel":
+        setPanel(toggled);
+        return;
+      case "full_screen":
+        void commands.toggleFullScreen();
+        return;
+      case "open_settings":
+        openSettings();
+        return;
+      case "new_connection":
+        askSidebar("add");
+        return;
+      case "quick_connect":
+        askSidebar("quick");
+        return;
+      case "open_team_folder":
+        askSidebar("openFolder");
+        return;
+      case "network_profiles":
+        askSidebar("profiles");
+        return;
+      case "keys_page":
+        openSettings("keys");
+        return;
+      case "known_hosts":
+        openSettings("knownHosts");
+        return;
+      case "close_tab":
+        if (active !== null) requestClose([active]);
+        return;
+      case "next_tab":
+      case "previous_tab":
+        setTabs((current) => cycled(current, id === "next_tab" ? 1 : -1));
+        return;
+      case "rename_tab":
+        if (active !== null) setRenaming(active);
+        return;
+      case "duplicate_tab":
+        if (active !== null) duplicateTab(active);
+        return;
+      case "reconnect_tab":
+        if (active !== null) reconnectTab(active);
+        return;
+      case "split_right":
+        paneAction({ kind: "split", direction: "row" });
+        return;
+      case "split_down":
+        paneAction({ kind: "split", direction: "column" });
+        return;
+      case "close_pane":
+        paneAction({ kind: "close" });
+        return;
+      case "zoom_pane":
+        paneAction({ kind: "zoom" });
+        return;
+      case "tile_panes":
+        if (active !== null) tilePanes(active);
+        return;
+      default: {
+        const unknown: never = id;
+        return unknown;
+      }
+    }
+  };
+  const runRef = useRef(runCommand);
+  runRef.current = runCommand;
+  // The keys in force: the settings' own over each command's default.
+  const currentKeys = useMemo(() => bindings(settings?.shortcuts ?? {}), [settings]);
+  const keysRef = useRef(currentKeys);
+  keysRef.current = currentKeys;
+  useEffect(() => setKeysInForce(currentKeys), [currentKeys]);
+
   /** Closing tabs ends their sessions, asking first as the settings say (WORK-1). */
   const requestClose = (ids: readonly number[], whole = true) => {
     // A strip's tab is every pane of it; a pane alone when `whole` is false (SSH-40).
@@ -489,6 +571,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           followActiveTab={settings?.followActiveTab ?? false}
           onQuick={openQuick}
           reloadTo={treeReload}
+          request={sidebarRequest}
         />
       )}
       <main className="main" aria-label={t("sessions.label")}>
@@ -581,6 +664,17 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         </div>
       </main>
       <Prompts />
+      {paletteOpen && (
+        <CommandPalette
+          hasTab={tabs.active !== null}
+          onCancel={() => setPaletteOpen(false)}
+          onRun={(id) => {
+            setPaletteOpen(false);
+            // After the palette has closed, so what the command opens takes the focus.
+            requestAnimationFrame(() => runRef.current(id));
+          }}
+        />
+      )}
       {asking && (
         <MissingValues
           connectionKey={asking.connection.key}

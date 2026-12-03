@@ -15,7 +15,8 @@ import {
   sectionsSaid,
 } from "../connections";
 import { errorText } from "../errorText";
-import { LIST_KEYS, SHORTCUTS, shortcutText } from "../shortcuts";
+import { shownKeys } from "../keymap";
+import { LIST_KEYS } from "../shortcuts";
 import { canWrite, savePlaces, teamNeed } from "../teams";
 import {
   buildTree,
@@ -63,6 +64,10 @@ type DialogState =
 
 type MenuState = { readonly row: Row; readonly x: number; readonly y: number };
 
+/** A dialog of this panel a command of the palette asked for (SSH-47); `n` makes each ask a new
+ *  one. */
+export type SidebarRequest = { readonly kind: "add" | "openFolder" | "profiles" | "quick"; readonly n: number };
+
 /** A server being dragged: where it was taken from and, once it moved far enough, the folder
  *  under the pointer (`""` for the top). */
 type Drag = {
@@ -93,6 +98,7 @@ export function Sidebar({
   followActiveTab,
   onQuick,
   reloadTo,
+  request,
 }: {
   onHide: () => void;
   onOpen: (connection: Connection) => void;
@@ -103,6 +109,9 @@ export function Sidebar({
   onQuick: (text: string) => Promise<string | null>;
   /** A connection saved elsewhere (a quick connection's tab): the tree reloads and selects it. */
   reloadTo: { readonly key: ConnectionKey; readonly n: number } | null;
+  /** A dialog a command asked for: New connection, Open a team folder, Network profiles, or the
+   *  quick connect field. */
+  request?: SidebarRequest | null;
 }) {
   const { t, i18n } = useTranslation("shell");
   const [state, setState] = useState<TreeState>({ kind: "loading" });
@@ -111,6 +120,28 @@ export function Sidebar({
   const [selection, setSelection] = useState<Selection | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [dialog, setDialog] = useState<DialogState>({ kind: "none" });
+  // A command of the palette opens one of this panel's dialogs, or the quick connect field.
+  useEffect(() => {
+    if (!request) return;
+    switch (request.kind) {
+      case "add":
+        setDialog({ kind: "add" });
+        return;
+      case "openFolder":
+        setDialog({ kind: "openFolder" });
+        return;
+      case "profiles":
+        setDialog({ kind: "profiles" });
+        return;
+      case "quick":
+        document.querySelector<HTMLInputElement>(".quick-connect input")?.focus();
+        return;
+      default: {
+        const unknown: never = request.kind;
+        return unknown;
+      }
+    }
+  }, [request]);
   const [notice, setNotice] = useState<string | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const treeRef = useRef<HTMLUListElement>(null);
@@ -448,7 +479,7 @@ export function Sidebar({
           type="button"
           className="icon-button"
           aria-label={hide}
-          title={t("withShortcut", { label: hide, shortcut: shortcutText(SHORTCUTS.toggleSidePanel) })}
+          title={shownKeys("toggle_side_panel") === "" ? hide : t("withShortcut", { label: hide, shortcut: shownKeys("toggle_side_panel") })}
           onClick={onHide}
         >
           <Icon name="hideSidePanel" />

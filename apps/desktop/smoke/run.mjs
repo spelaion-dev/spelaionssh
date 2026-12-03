@@ -451,6 +451,23 @@ async function scenario(page) {
     await page.clickButton("Close settings", { label: true });
   }
 
+  step = "the command palette lists every command and runs one (SSH-47)";
+  // Ctrl+Shift+P, as the window hears it; its own field gets the focus.
+  await driver.evaluate(
+    `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'P', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`,
+  );
+  await page.waitForDialog("Show all commands");
+  await page.shot("16-command-palette");
+  // "Open the settings" from the palette, then Settings is closed again.
+  const settingsItem = await page.mark(
+    "the palette's Open the settings",
+    `[...document.querySelectorAll('dialog[open] .palette-item')].find((item) => item.textContent.startsWith('Open the settings'))`,
+  );
+  await driver.evaluate(`document.querySelector(${JSON.stringify(settingsItem)}).click()`);
+  await page.waitForDialog("Shortcuts");
+  await page.clickButton("Close settings", { label: true });
+  await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
+
   step = "a personal connection moved into the team folder is one new file there";
   const menuOn = async (name) => {
     const row = await page.mark(

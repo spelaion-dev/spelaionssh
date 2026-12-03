@@ -167,6 +167,11 @@ export const commands = {
 	 *  (SSH-23): from the server's own configuration only, never from what a server sent.
 	 */
 	setWindowTitle: (title: string) => typedError<null, CommandError>(__TAURI_INVOKE("set_window_title", { title })),
+	/**
+	 *  "Full screen" (SSH-47): the window fills the screen, or goes back. Returns whether it is in
+	 *  full screen now.
+	 */
+	toggleFullScreen: () => typedError<boolean, CommandError>(__TAURI_INVOKE("toggle_full_screen")),
 	/**  What the connection needs that the person has not given, with the files as they are now. */
 	missingValues: (key: ConnectionKeyItem_Deserialize) => typedError<MissingValuesItem, CommandError>(__TAURI_INVOKE("missing_values", { key })),
 	/**
@@ -1285,6 +1290,11 @@ export type SettingsItem_Deserialize = {
 	/**  The file's name, from `SettingsLimits::log_file_placeholders`. */
 	logFileName: string,
 	logFormat: LogFormatItem,
+	/**
+	 *  The person's own keys for the app's commands, by command id (SSH-47); `""` takes a
+	 *  command's key away.
+	 */
+	shortcuts: { [key in string]: string },
 };
 
 /**  Every setting, as the settings page shows and saves it. */
@@ -1331,6 +1341,11 @@ export type SettingsItem_Serialize = {
 	/**  The file's name, from `SettingsLimits::log_file_placeholders`. */
 	logFileName: string,
 	logFormat: LogFormatItem,
+	/**
+	 *  The person's own keys for the app's commands, by command id (SSH-47); `""` takes a
+	 *  command's key away.
+	 */
+	shortcuts: { [key in string]: string },
 };
 
 /**  What the settings may be, as the configuration checks them. */

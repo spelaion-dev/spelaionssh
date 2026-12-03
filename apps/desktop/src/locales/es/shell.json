@@ -236,7 +236,8 @@
     "checkOnStart": "Buscar actualizaciones al abrir la aplicación",
     "checkOnStartHelp": "Consulta las versiones publicadas del proyecto en GitHub. Una actualización solo se instala cuando tú lo eliges.",
     "prereleases": "Ofrecer versiones preliminares",
-    "prereleasesHelp": "Versiones que aún se están probando, como 0.3.0-rc.1. Desactivado: solo versiones publicadas."
+    "prereleasesHelp": "Versiones que aún se están probando, como 0.3.0-rc.1. Desactivado: solo versiones publicadas.",
+    "shortcuts": "Atajos"
   },
   "tree": {
     "filter": "Filtrar las conexiones",
@@ -720,5 +721,50 @@
     "upToDate": "Tienes SpelaionSSH {{current}}, la versión más reciente.",
     "available": "Está disponible SpelaionSSH {{version}}. Tienes la {{current}}.",
     "checkNow": "Buscar ahora"
+  },
+  "palette": {
+    "title": "Comandos",
+    "search": "Escribe un comando",
+    "none": "Ningún comando tiene esas palabras.",
+    "shortcut": "Atajo",
+    "noShortcut": "Sin atajo",
+    "fixed": "{{keys}} (de los paneles)",
+    "unavailable": "Ahora no: no hay ninguna pestaña",
+    "commands": {
+      "command_palette": "Mostrar todos los comandos",
+      "toggle_side_panel": "Ocultar o mostrar el panel lateral",
+      "full_screen": "Pantalla completa",
+      "open_settings": "Abrir los ajustes",
+      "new_connection": "Nueva conexión…",
+      "quick_connect": "Conexión rápida",
+      "open_team_folder": "Abrir una carpeta de equipo…",
+      "network_profiles": "Perfiles de red…",
+      "close_tab": "Cerrar la pestaña",
+      "next_tab": "Pestaña siguiente",
+      "previous_tab": "Pestaña anterior",
+      "rename_tab": "Renombrar la pestaña…",
+      "duplicate_tab": "Duplicar la pestaña",
+      "reconnect_tab": "Reconectar la pestaña",
+      "split_right": "Dividir a la derecha",
+      "split_down": "Dividir hacia abajo",
+      "close_pane": "Cerrar el panel",
+      "zoom_pane": "Hacer que el panel llene la pestaña, o devolverlo",
+      "tile_panes": "Organizar los paneles en mosaico",
+      "keys_page": "Claves y agentes",
+      "known_hosts": "Hosts conocidos"
+    }
+  },
+  "shortcuts": {
+    "intro": "Las teclas de cada comando. Ctrl equivale a Cmd en macOS. En un terminal con el foco, Ctrl y una letra, y Alt y una tecla, van al programa que corre en él: un comando con esas teclas actúa fuera del terminal.",
+    "change": "Cambiar…",
+    "reset": "Por defecto",
+    "remove": "Sin atajo",
+    "press": "Pulsa las teclas para {{command}}. Escape cancela.",
+    "conflict": "{{keys}} ya es el atajo de {{command}}.",
+    "reserved": "{{keys}} está reservado para los paneles y las ventanas.",
+    "notShortcut": "{{keys}} necesita Ctrl o Alt, o una tecla de función.",
+    "outsideTerminal": "Actúa fuera de un terminal",
+    "saved": "{{command}}: {{keys}}",
+    "savedNone": "{{command}} ya no tiene atajo."
   }
 }

@@ -315,7 +315,16 @@ every_session = false           # a server or folder can still turn its own on o
 directory = ""                  # a full path; empty is ssh/logs in this folder
 file_name = "{name}_{date}_{time}.log"  # {name}, {host}, {date}, {time}; no folders
 format = "text"                 # text (as shown) or raw (the bytes the server sent)
+[shortcuts]                     # your own keys for the app's commands; the rest keep theirs
+toggle_side_panel = "Ctrl+Shift+B"
+full_screen = ""                # "" takes a command's keys away
 ```
+
+`[shortcuts]` names a command by its id, as Settings' Shortcuts and the command palette list
+them (`command_palette`, `toggle_side_panel`, `full_screen`, `close_tab`…). Keys are `Ctrl`,
+`Shift` and `Alt`, each once, then one key (`Ctrl+Shift+P`, `Ctrl+,`, `F11`); Ctrl stands for
+Cmd on macOS. A shortcut needs Ctrl or Alt unless it is a function key, and anything else is
+refused when the file is read.
 
 ### `ssh/agents.toml`
 
