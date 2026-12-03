@@ -7,6 +7,7 @@
 //! default. A file that does not load is a problem to show, and the defaults apply until it is
 //! fixed: it is never rewritten, so nothing in it is lost.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -92,6 +93,11 @@ pub struct Settings {
     /// Writing sessions' output to files (TERM-8, SSH-50).
     #[serde(default)]
     pub session_log: SessionLogSettings,
+    /// `[shortcuts]`: the person's own keys for the app's commands (SSH-47, WORK-7), by the
+    /// command's id: `command_palette = "Ctrl+Shift+P"`. `""` takes a command's key away; a
+    /// command not named keeps its own. Ctrl stands for Cmd on macOS.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub shortcuts: BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -108,6 +114,7 @@ impl Default for Settings {
             tree: TreeSettings::default(),
             updates: UpdateSettings::default(),
             session_log: SessionLogSettings::default(),
+            shortcuts: BTreeMap::new(),
         }
     }
 }
@@ -429,6 +436,84 @@ impl ConnectionDefaults {
     }
 }
 
+/// The keys a shortcut can end in besides one character: the names a browser gives them.
+const NAMED_KEYS: &[&str] = &[
+    "Enter",
+    "Escape",
+    "Tab",
+    "Backspace",
+    "Delete",
+    "Insert",
+    "Home",
+    "End",
+    "PageUp",
+    "PageDown",
+    "ArrowUp",
+    "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight",
+    "Space",
+    "F1",
+    "F2",
+    "F3",
+    "F4",
+    "F5",
+    "F6",
+    "F7",
+    "F8",
+    "F9",
+    "F10",
+    "F11",
+    "F12",
+];
+
+fn is_command_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id.starts_with(|c: char| c.is_ascii_lowercase())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// Why `keys` cannot be a shortcut, if it cannot: `""` (none), or `Ctrl`, `Shift` and `Alt`,
+/// each at most once, then one key. Without Ctrl or Alt only a function key can be one: a
+/// plain letter or Shift and a letter is what a person types.
+fn shortcut_problem(keys: &str) -> Result<(), String> {
+    if keys.is_empty() {
+        return Ok(());
+    }
+    let parts: Vec<&str> = keys.split('+').collect();
+    // `Ctrl++` is Ctrl and the key `+`.
+    let (modifiers, key) = match parts.as_slice() {
+        [rest @ .., "", ""] => (rest, "+"),
+        [rest @ .., key] => (rest, *key),
+        [] => return Err("it names no key".into()),
+    };
+    let mut seen = Vec::new();
+    for modifier in modifiers {
+        if !matches!(*modifier, "Ctrl" | "Shift" | "Alt") || seen.contains(modifier) {
+            return Err(format!(
+                "\"{keys}\" is written Ctrl, Shift and Alt, each once, then a key"
+            ));
+        }
+        seen.push(*modifier);
+    }
+    let one_character = key.chars().count() == 1 && !key.chars().all(char::is_whitespace);
+    if !one_character && !NAMED_KEYS.contains(&key) {
+        return Err(format!(
+            "{key} is not a key: one character, or a name like F5 or PageDown"
+        ));
+    }
+    let function = key.len() >= 2 && key.starts_with('F') && key[1..].parse::<u8>().is_ok();
+    if !seen.contains(&"Ctrl") && !seen.contains(&"Alt") && !function {
+        return Err(format!(
+            "\"{keys}\" needs Ctrl or Alt: without them it is what a person types"
+        ));
+    }
+    Ok(())
+}
+
 /// A value the settings cannot have: which one, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvalidSetting {
@@ -531,6 +616,16 @@ impl Settings {
         }
         if let Some(problem) = self.session_log.file_name_problem() {
             push("session_log.file_name", problem);
+        }
+        for (command, keys) in &self.shortcuts {
+            if !is_command_id(command) {
+                push(
+                    "shortcuts",
+                    format!("{command} is not a command's id: lowercase letters, digits and _"),
+                );
+            } else if let Err(why) = shortcut_problem(keys) {
+                push("shortcuts", format!("{command}: {why}"));
+            }
         }
         invalid
     }
@@ -705,6 +800,59 @@ mod tests {
     use std::fs;
 
     use super::*;
+
+    #[test]
+    fn a_shortcut_is_modifiers_then_one_key_and_never_what_a_person_types() {
+        for good in [
+            "",
+            "Ctrl+Shift+P",
+            "Ctrl+,",
+            "Alt+F4",
+            "F11",
+            "Ctrl++",
+            "Ctrl+PageDown",
+            "Shift+F10",
+        ] {
+            assert_eq!(shortcut_problem(good), Ok(()), "{good}");
+        }
+        for bad in [
+            "P",
+            "Shift+P",
+            "Ctrl+Ctrl+P",
+            "Cmd+P",
+            "Ctrl+",
+            "Ctrl+Foo",
+            "Ctrl+ ",
+            "Super+P",
+        ] {
+            assert!(shortcut_problem(bad).is_err(), "{bad}");
+        }
+        let mut settings = Settings::default();
+        settings
+            .shortcuts
+            .insert("command_palette".into(), "Ctrl+Shift+P".into());
+        assert!(settings.invalid().is_empty());
+        settings.shortcuts.insert("Bad Id".into(), "Ctrl+K".into());
+        settings
+            .shortcuts
+            .insert("toggle_side_panel".into(), "B".into());
+        let invalid = settings.invalid();
+        assert_eq!(invalid.len(), 2, "{invalid:?}");
+        assert!(invalid.iter().all(|problem| problem.field == "shortcuts"));
+    }
+
+    #[test]
+    fn a_changed_shortcut_is_saved_and_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = Settings::default();
+        settings
+            .shortcuts
+            .insert("full_screen".into(), "Ctrl+Shift+F11".into());
+        save_settings(dir.path(), &settings).unwrap();
+        let text = fs::read_to_string(settings_path(dir.path())).unwrap();
+        assert!(text.contains("[shortcuts]"), "{text}");
+        assert_eq!(load_settings(dir.path()).unwrap(), settings);
+    }
 
     #[test]
     fn no_file_is_every_default_and_an_empty_one_too() {

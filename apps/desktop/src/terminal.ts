@@ -10,6 +10,7 @@
 //   with its view, and so does the focus: the core decides what reaches the program.
 import type { ToneItem } from "./bindings";
 import { tinted } from "./environment";
+import { isAppKeyInTerminal } from "./keymap";
 import { paneKey } from "./shortcuts";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
@@ -208,8 +209,10 @@ export class TerminalController {
         void this.copy();
         return false;
       }
-      // The split panes' keys are the window's, not the program's (SSH-40): not sent.
+      // The split panes' keys are the window's, not the program's (SSH-40): not sent; nor a
+      // command's keys that are not the shell's (SSH-47).
       if (paneKey(event) !== null) return false;
+      if (event.type === "keydown" && isAppKeyInTerminal(event)) return false;
       return true;
     });
     // The system's paste (Ctrl+V, Ctrl+Shift+V, ⌘V, the middle button on Linux) arrives as a

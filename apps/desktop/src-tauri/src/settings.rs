@@ -121,6 +121,9 @@ pub struct SettingsItem {
     /// The file's name, from `SettingsLimits::log_file_placeholders`.
     pub log_file_name: String,
     pub log_format: LogFormatItem,
+    /// The person's own keys for the app's commands, by command id (SSH-47); `""` takes a
+    /// command's key away.
+    pub shortcuts: std::collections::BTreeMap<String, String>,
 }
 
 impl From<&config::Settings> for SettingsItem {
@@ -159,6 +162,7 @@ impl From<&config::Settings> for SettingsItem {
             log_directory: s.session_log.directory.clone(),
             log_file_name: s.session_log.file_name.clone(),
             log_format: s.session_log.format.into(),
+            shortcuts: s.shortcuts.clone(),
         }
     }
 }
@@ -224,6 +228,7 @@ impl From<SettingsItem> for config::Settings {
                 file_name: s.log_file_name.trim().to_owned(),
                 format: s.log_format.into(),
             },
+            shortcuts: s.shortcuts,
         }
     }
 }

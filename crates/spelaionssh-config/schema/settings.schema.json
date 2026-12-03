@@ -60,6 +60,13 @@
         "format": "text"
       }
     },
+    "shortcuts": {
+      "description": "`[shortcuts]`: the person's own keys for the app's commands (SSH-47, WORK-7), by the\ncommand's id: `command_palette = \"Ctrl+Shift+P\"`. `\"\"` takes a command's key away; a\ncommand not named keeps its own. Ctrl stands for Cmd on macOS.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
     "tabs": {
       "description": "What tabs do, and the window's title (SSH-23).",
       "$ref": "#/$defs/TabSettings",

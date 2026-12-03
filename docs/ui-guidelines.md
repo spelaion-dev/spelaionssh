@@ -264,20 +264,34 @@ in. A new action is added to this table in the same change.
 
 - A shortcut goes to a frequent action, following VS Code for the shell and the tabs. A
   destructive shortcut opens the same confirmation as its menu item.
-- The keys live in `src/shortcuts.ts`, never in a translation: a text that mentions a key
-  interpolates it (`{{shortcut}}`), written for the reader's system (`Ctrl+B`, `⌘B` on macOS).
+- **Every command is in the command palette** (Ctrl+Shift+P, SSH-47), with its keys. The
+  commands and their default keys live in `src/keymap.ts`; the person changes them in Settings'
+  Shortcuts, saved in `[shortcuts]` of `ssh/settings.toml`, so they survive a restart. Two
+  commands never share keys, and the keys below that are not a command's (the panes', the
+  windows', a list's) cannot be given to one.
+- Keys are never in a translation: a text that mentions a key interpolates it (`{{shortcut}}`),
+  written for the reader's system (`Ctrl+B`, `⌘B` on macOS), and a tooltip names the keys in
+  force, not the defaults.
 - Handlers accept Ctrl or Cmd (`ctrlKey || metaKey`). Ctrl+Alt is AltGr on Windows: match
   `e.key`, so a key that AltGr turns into a character never fires the shortcut.
 - Written with modifiers in the order Ctrl, Shift, Alt and keys as printed on the keyboard.
   Buttons show it in the tooltip, `Label (Shortcut)`.
-- A focused terminal keeps its keys (see "What a terminal adds").
+- **A focused terminal keeps the keys a shell reads**: Ctrl and a letter, a digit or a sign a
+  shell reads, Ctrl with Home, End, PageUp, PageDown or an arrow, and Alt with a key. A command
+  with such keys acts only outside a terminal, as Settings' Shortcuts says; Ctrl+Shift keys,
+  function keys and Ctrl+, act in a terminal too (`isShellKey`). A shortcut always has Ctrl or
+  Alt, or is a function key: never what a person types.
 - A new shortcut is added to this map in the same change.
 
 | Where | Keys |
 |---|---|
-| Anywhere (except a focused terminal) | Ctrl+B hide the side panel, or bring it back; Ctrl+, open Settings |
-| The Settings dialog | Escape or Ctrl+W close it; the app's other shortcuts do nothing while it is open |
-| Anywhere but a focused terminal | Ctrl+W close the tab in front (asking first when its session is live); Ctrl+PageDown and Ctrl+PageUp the next and previous tab |
+| Anywhere, a terminal focused or not (the person can change them) | Ctrl+Shift+P the command palette; F11 full screen; Ctrl+, open Settings |
+| Anywhere but a focused terminal (the person can change them) | Ctrl+B hide the side panel, or bring it back; Ctrl+W close the tab in front (asking first when its session is live); Ctrl+PageDown and Ctrl+PageUp the next and previous tab |
+| Commands with no keys by default, in the palette | New connection, Quick connect, Open a team folder, Network profiles, Rename, Duplicate and Reconnect the tab, Tile the panes, Keys and agents, Known hosts (each can be given keys) |
+| The command palette | type to filter by words; ↑ ↓ select; Enter runs; Escape closes |
+| Settings' Shortcuts | Change… then the new keys (Escape cancels); No shortcut; Default |
+| The Settings dialog | Escape, or the keys of "Close the tab", close it; the app's other shortcuts do nothing while it is open |
+| Windows (SSH-41, not changeable) | Ctrl+Shift+N a new window; Ctrl+Shift+M move the tab to a new window |
 | A split tab, a terminal focused or not (Windows Terminal's keys) | Alt+Shift+Plus split to the right, Alt+Shift+Minus split down; Alt+arrows move the focus; Alt+Shift+arrows resize; Ctrl+Alt+arrows swap with the pane on that side; Ctrl+Shift+Enter the focused pane fills the tab, or goes back; Ctrl+Shift+W closes the focused pane (asking first when its session is live) |
 | A focused terminal | every key is the terminal's, except the split panes' keys above, Ctrl+Shift+C copy (Windows: also Ctrl+C while text is selected; macOS: ⌘C) and the system's paste, which asks first for several lines |
 | The tab strip, focused | ← → the next and previous tab; Shift+← → move the tab; Home End the first and last |

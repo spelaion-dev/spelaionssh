@@ -141,6 +141,13 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
   accepting. In `src/tree.ts`
   each open team folder is a `Team` whose root folder is its group row, after the personal
   rows; folders are told apart across layers by `folderKey`.
+- `src/keymap.ts` (SSH-47, WORK-7, `scripts/keymap.test.mjs`): every command (`COMMANDS`, the
+  palette's), its default keys, the person's own from the settings' `shortcuts` (`bindings`,
+  checked as the configuration checks them), collisions (`conflictOf`, `RESERVED`), the keys a
+  terminal keeps (`isShellKey`) and the keys in force for the terminal and the tooltips
+  (`setKeysInForce`, `isAppKeyInTerminal`, `shownKeys`). App runs every command in one
+  `runCommand`; `components/CommandPalette.tsx` lists them and `components/ShortcutsPage.tsx`
+  changes their keys. `toggle_full_screen` (in `sessions.rs`) is the window's full screen.
 - `src-tauri/src/profiles.rs` (SSH-36): the network profiles' commands and the connection
   test's (`ProfileFields`, `CheckStepItem`). A test runs as the window's one test, abortable
   (`futures_util::future::abortable`): cancelling drops it, which closes what it opened. Its

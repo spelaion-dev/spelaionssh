@@ -4,7 +4,8 @@ import type { SettingsLimits } from "../bindings";
 import { commands } from "../bindings";
 import { errorText } from "../errorText";
 import { fieldOf, numberRange, SETTINGS_CATEGORIES, type Settings, type SettingsCategory, wholeNumber, withField } from "../settings";
-import { matches, SHORTCUTS } from "../shortcuts";
+import { keysNow, keysOf } from "../keymap";
+import { ShortcutsPage } from "./ShortcutsPage";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
 import { MoveConnections } from "./MoveConnections";
@@ -91,6 +92,8 @@ export function SettingsDialog({
         return t("settings.values");
       case "knownHosts":
         return t("settings.knownHosts");
+      case "shortcuts":
+        return t("settings.shortcuts");
       case "updates":
         return t("settings.updates");
       default: {
@@ -432,6 +435,8 @@ export function SettingsDialog({
       case "knownHosts":
         // Not a setting of `ssh/settings.toml`: the page is drawn on its own below.
         return null;
+      case "shortcuts":
+        return <ShortcutsPage settings={settings} onSave={(next) => void save(next)} />;
       case "updates":
         return (
           <>
@@ -466,7 +471,9 @@ export function SettingsDialog({
       closeLabel={t("settings.close")}
       onCancel={onClose}
       onKeyDown={(event) => {
-        if (matches(event.nativeEvent, SHORTCUTS.closeTab)) {
+        // The keys that close a tab close Settings, whatever they are now.
+        const keys = keysOf(event.nativeEvent);
+        if (keys !== null && keys === keysNow("close_tab")) {
           event.preventDefault();
           onClose();
         }

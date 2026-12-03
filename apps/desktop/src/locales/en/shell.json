@@ -238,7 +238,8 @@
     "checkOnStart": "Look for updates when the app starts",
     "checkOnStartHelp": "Asks the project's GitHub releases. An update is installed only when you choose to.",
     "prereleases": "Offer pre-releases",
-    "prereleasesHelp": "Versions still being tried, such as 0.3.0-rc.1. Off: releases only."
+    "prereleasesHelp": "Versions still being tried, such as 0.3.0-rc.1. Off: releases only.",
+    "shortcuts": "Shortcuts"
   },
   "tree": {
     "filter": "Filter the connections",
@@ -726,5 +727,50 @@
     "upToDate": "You have SpelaionSSH {{current}}, the newest version.",
     "available": "SpelaionSSH {{version}} is available. You have {{current}}.",
     "checkNow": "Check now"
+  },
+  "palette": {
+    "title": "Commands",
+    "search": "Type a command",
+    "none": "No command has those words.",
+    "shortcut": "Shortcut",
+    "noShortcut": "No shortcut",
+    "fixed": "{{keys}} (the panes' own)",
+    "unavailable": "Not now: there is no tab",
+    "commands": {
+      "command_palette": "Show all commands",
+      "toggle_side_panel": "Hide or show the side panel",
+      "full_screen": "Full screen",
+      "open_settings": "Open the settings",
+      "new_connection": "New connection…",
+      "quick_connect": "Quick connect",
+      "open_team_folder": "Open a team folder…",
+      "network_profiles": "Network profiles…",
+      "close_tab": "Close the tab",
+      "next_tab": "Next tab",
+      "previous_tab": "Previous tab",
+      "rename_tab": "Rename the tab…",
+      "duplicate_tab": "Duplicate the tab",
+      "reconnect_tab": "Reconnect the tab",
+      "split_right": "Split to the right",
+      "split_down": "Split down",
+      "close_pane": "Close the pane",
+      "zoom_pane": "Make the pane fill the tab, or put it back",
+      "tile_panes": "Tile the panes",
+      "keys_page": "Keys and agents",
+      "known_hosts": "Known hosts"
+    }
+  },
+  "shortcuts": {
+    "intro": "The keys of each command. Ctrl stands for Cmd on macOS. In a focused terminal, Ctrl and a letter, and Alt and a key, go to the program in it: a command with such keys acts outside the terminal.",
+    "change": "Change…",
+    "reset": "Default",
+    "remove": "No shortcut",
+    "press": "Press the keys for {{command}}. Escape cancels.",
+    "conflict": "{{keys}} is already {{command}}'s.",
+    "reserved": "{{keys}} is kept for the panes and the windows.",
+    "notShortcut": "{{keys}} needs Ctrl or Alt, or a function key.",
+    "outsideTerminal": "Acts outside a terminal",
+    "saved": "{{command}}: {{keys}}",
+    "savedNone": "{{command}} has no shortcut now."
   }
 }

@@ -72,6 +72,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             keys::remove_key,
             keys::forget_key_passphrase,
             sessions::set_window_title,
+            sessions::toggle_full_screen,
             onboarding::missing_values,
             onboarding::give_values,
             onboarding::user_values,

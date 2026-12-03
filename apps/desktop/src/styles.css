@@ -124,6 +124,8 @@
   --activity-button-h: 44px;
   --sidebar-w: 280px;
   --tab-label-max: 200px;
+  /* The command palette (SSH-47): how tall its list grows before it scrolls. */
+  --palette-list-max-h: 360px;
   --empty-max-w: 360px;
   /* Dialogs (docs/ui-guidelines.md: 400, 560 or 760px wide), menus and a few fields. */
   --dialog-sm: 400px;
@@ -1915,4 +1917,69 @@ button {
 }
 .transfer-warning {
   color: var(--warning-fg);
+}
+
+/* The command palette (SSH-47): a field, and the commands with their keys. */
+.palette-search {
+  width: 100%;
+}
+.palette-list {
+  max-height: var(--palette-list-max-h);
+  margin: var(--space-md) 0 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+.palette-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  min-height: var(--row-h);
+  padding: var(--space-xs) var(--space-md);
+  border-radius: var(--radius-sm);
+  cursor: default;
+}
+.palette-item-selected {
+  background: var(--accent-soft);
+}
+.palette-item[aria-disabled="true"] {
+  color: var(--faint);
+}
+.palette-title {
+  flex: 1;
+  min-width: 0;
+}
+.palette-keys,
+.shortcut-keys kbd {
+  color: var(--muted);
+  font-family: var(--font-code);
+  font-size: var(--text-sm);
+}
+
+/* Settings' Shortcuts (SSH-47). */
+.shortcut-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.shortcut-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-md);
+  padding: var(--space-sm) 0;
+  border-bottom: var(--hairline) solid var(--line);
+}
+.shortcut-keys {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.shortcut-note {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.shortcut-actions {
+  display: flex;
+  gap: var(--space-xs);
 }
