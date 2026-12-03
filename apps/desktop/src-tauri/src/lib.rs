@@ -8,6 +8,7 @@
 
 mod agents;
 mod connections;
+mod edits;
 mod error;
 mod files;
 mod keys;
@@ -79,6 +80,9 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             files::files_rename,
             files::files_delete,
             files::files_set_permissions,
+            edits::edit_open,
+            edits::edit_resolve,
+            edits::edit_close,
             transfers::transfers_list,
             transfers::transfer_cancel,
             transfers::transfer_pause,
@@ -162,7 +166,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             windows::WindowsChanged,
             windows::WindowCloseRequested,
             transfers::TransferChanged,
-            transfers::TransfersCleared
+            transfers::TransfersCleared,
+            edits::EditChanged
         ])
         .typ::<CommandError>()
 }
@@ -243,6 +248,14 @@ pub fn run() {
                     workspace.flush();
                 }
                 x_server::at_exit(handle);
+                // The edits' local copies go with the app (SSH-56).
+                use tauri::Manager as _;
+                if let Some(Some(core)) = handle
+                    .try_state::<Option<sessions::Sessions>>()
+                    .map(|state| state.inner().as_ref().map(sessions::Sessions::core))
+                {
+                    core.edits().close_all();
+                }
             }
         }),
         Err(e) => {

@@ -116,7 +116,8 @@
       "listFiles": "leer la carpeta",
       "changeFiles": "cambiar los archivos",
       "changeTransfer": "cambiar la transferencia",
-      "download": "descargar"
+      "download": "descargar",
+      "edit": "abrir el archivo para editarlo"
     },
     "internal": "un error interno en {{command}}. Vuelve a intentarlo; si se repite, avísanos.",
     "noPersonalFolder": "no se encontró la carpeta personal. Indica en SPELAION_USER_DIR qué carpeta usar.",
@@ -1143,7 +1144,28 @@
     "existsBody": "{{local}} ya existe. ¿Lo reemplazas por {{name}} del servidor, lo continúas desde lo que hay o conservas lo que existe y lo saltas?",
     "existsSkip": "Saltar lo que existe",
     "existsResume": "Continuarlo",
-    "existsReplace": "Reemplazar"
+    "existsReplace": "Reemplazar",
+    "edit": "Editar",
+    "edits": "Archivos en edición",
+    "editOpening": "Abriendo {{name}} en tu editor…",
+    "editOpened": "{{name}} está abierto en tu editor: cada vez que guardes se subirá.",
+    "editUploaded": "Se subió {{name}} (guardado {{count}}).",
+    "editResolve": "Resolver…",
+    "editStop": "Dejar de editar",
+    "editState": {
+      "downloading": "{{name}}: descargando…",
+      "watching": "Editando {{name}}: cada guardado se sube",
+      "uploaded": "Editando {{name}}: {{count}} guardados subidos",
+      "uploading": "{{name}}: subiendo…",
+      "conflict": "{{name}} cambió en el servidor: tu guardado no se subió",
+      "failed": "{{name}}: {{message}}",
+      "closed": "{{name}}: cerrado"
+    },
+    "conflictTitle": "Cambió en el servidor",
+    "conflictBody": "{{name}} cambió en el servidor desde que lo abriste, así que tu guardado no se subió. ¿Subes el tuyo encima, tomas la copia del servidor (pierdes tus cambios) o lo decides luego?",
+    "conflictLater": "Decidir luego",
+    "conflictTake": "Tomar la copia del servidor",
+    "conflictOverwrite": "Subir el mío encima"
   },
   "transfers": {
     "clearFinished": "Quitar las terminadas",

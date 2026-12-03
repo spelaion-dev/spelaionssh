@@ -1,0 +1,548 @@
+//! Editing a server's file in the person's own editor (FILE-5, SSH-56): it is downloaded to a
+//! private folder of this computer, watched, and uploaded on each save, with every upload
+//! announced. A save is never uploaded over a copy the server changed meanwhile: the edit stops
+//! in [`EditState::Conflict`] and the window asks what to do. The local copy is deleted when the
+//! edit is closed, or when what opened it goes (its explorer, its connection).
+//!
+//! - **Private folder.** Each edit has a folder of its own under the app's, made owner-only on
+//!   Unix; the file keeps its name there, so an editor shows it.
+//! - **Watching** is by polling the local file's size and time of change twice a second: no
+//!   dependency and the same on every system. A save is uploaded once it has stopped changing
+//!   for one look.
+//! - **The server's copy** is known by its size and time of change (whole seconds, as SFTP 3 has
+//!   them), read when downloaded and after each upload. Before an upload they are read again;
+//!   any difference is a conflict. Its permission bits are put back after each upload, which
+//!   replaces the file (`Files::upload` renames a complete copy over it).
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
+
+use tokio::sync::mpsc;
+
+use crate::files::{EntryKind, Files, FilesError, RemotePath};
+use spelaionssh_config::ConnectionKey;
+
+/// How often the local copy is looked at.
+const LOOK_EVERY: Duration = Duration::from_millis(500);
+
+/// An edit, as the core names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct EditId(pub u64);
+
+/// An edit's lifecycle: one enum, its transitions in [`Edits`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EditState {
+    /// The server's copy is being downloaded.
+    Downloading,
+    /// The local copy is watched; `uploads` saves have been uploaded so far.
+    Watching { uploads: u32 },
+    /// A save is being uploaded.
+    Uploading { uploads: u32 },
+    /// The server's copy changed since it was downloaded or last uploaded: the save was not
+    /// uploaded. [`Edits::resolve`] decides.
+    Conflict { uploads: u32 },
+    /// Downloading or an upload failed: why. An upload that failed is tried again on the next
+    /// save.
+    Failed { uploads: u32, message: String },
+    /// Closed: the local copy is gone.
+    Closed,
+}
+
+/// What the window chose for a conflict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resolution {
+    /// Upload the local copy over the server's.
+    Overwrite,
+    /// Download the server's copy over the local one (the local changes are lost).
+    TakeServers,
+}
+
+/// An edit, as a window lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditSummary {
+    pub id: EditId,
+    pub connection: ConnectionKey,
+    pub remote: RemotePath,
+    pub local: PathBuf,
+    pub state: EditState,
+}
+
+/// An edit's state changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditEvent {
+    pub id: EditId,
+    pub state: EditState,
+}
+
+/// The server's copy as last known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Seen {
+    size: Option<u64>,
+    modified: Option<u32>,
+    permissions: Option<u32>,
+}
+
+/// The local copy as last looked at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Local {
+    size: u64,
+    modified: Option<SystemTime>,
+}
+
+struct Entry {
+    owner: u64,
+    connection: ConnectionKey,
+    files: Arc<Files>,
+    remote: RemotePath,
+    local: PathBuf,
+    state: EditState,
+    seen: Option<Seen>,
+    /// The local copy as last downloaded or uploaded: a change from it is a save.
+    local_seen: Option<Local>,
+    /// Asks the watching task to stop.
+    stop: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+struct Inner {
+    next: u64,
+    entries: HashMap<EditId, Entry>,
+    listeners: Vec<mpsc::UnboundedSender<EditEvent>>,
+}
+
+/// The core's edits, for every window. Cloning it shares them.
+#[derive(Clone)]
+pub struct Edits {
+    inner: Arc<Mutex<Inner>>,
+    /// The app's folder for local copies: one folder per edit inside it.
+    root: PathBuf,
+}
+
+impl Default for Edits {
+    fn default() -> Self {
+        Self::new(std::env::temp_dir().join(format!("spelaionssh-edits-{}", std::process::id())))
+    }
+}
+
+fn local_error(path: &Path, error: &std::io::Error) -> FilesError {
+    FilesError::Local {
+        path: path.display().to_string(),
+        message: error.to_string(),
+    }
+}
+
+/// Makes `folder`, readable by its owner alone on Unix.
+fn private_folder(folder: &Path) -> Result<(), FilesError> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+        .create(folder)
+        .map_err(|error| local_error(folder, &error))
+}
+
+/// The last part of `remote`, if it can be a file's name on this computer.
+fn file_name(remote: &RemotePath) -> Option<String> {
+    let bytes = remote.as_bytes();
+    let end = bytes.iter().rposition(|byte| *byte != b'/')?;
+    let trimmed = &bytes[..=end];
+    let start = trimmed
+        .iter()
+        .rposition(|byte| *byte == b'/')
+        .map_or(0, |at| at + 1);
+    let name = std::str::from_utf8(&trimmed[start..]).ok()?;
+    let forbidden = |c: char| {
+        c.is_control() || matches!(c, '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*')
+    };
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.chars().any(forbidden)
+        || name.ends_with(['.', ' '])
+    {
+        return None;
+    }
+    Some(name.to_owned())
+}
+
+fn look(path: &Path) -> Option<Local> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some(Local {
+        size: meta.len(),
+        modified: meta.modified().ok(),
+    })
+}
+
+impl Edits {
+    /// Edits whose local copies go in folders under `root`.
+    pub fn new(root: PathBuf) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(Inner::default())),
+            root,
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Every change of every edit, from now on.
+    pub fn subscribe(&self) -> mpsc::UnboundedReceiver<EditEvent> {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        self.lock().listeners.push(sender);
+        receiver
+    }
+
+    /// Every open edit, oldest first.
+    pub fn list(&self) -> Vec<EditSummary> {
+        let inner = self.lock();
+        let mut list: Vec<EditSummary> = inner
+            .entries
+            .iter()
+            .map(|(id, entry)| EditSummary {
+                id: *id,
+                connection: entry.connection.clone(),
+                remote: entry.remote.clone(),
+                local: entry.local.clone(),
+                state: entry.state.clone(),
+            })
+            .collect();
+        list.sort_by_key(|summary| summary.id);
+        list
+    }
+
+    pub fn state(&self, id: EditId) -> Option<EditState> {
+        self.lock()
+            .entries
+            .get(&id)
+            .map(|entry| entry.state.clone())
+    }
+
+    fn set(&self, id: EditId, state: EditState) {
+        let mut inner = self.lock();
+        let Some(entry) = inner.entries.get_mut(&id) else {
+            return;
+        };
+        entry.state = state.clone();
+        inner.listeners.retain(|listener| {
+            listener
+                .send(EditEvent {
+                    id,
+                    state: state.clone(),
+                })
+                .is_ok()
+        });
+    }
+
+    /// Opens `remote`, a regular file of `files`' server, for editing: downloads it to a private
+    /// folder and watches it. `owner` is what opened it (an explorer): [`Edits::close_owner`]
+    /// closes its edits. Returns the edit and the local copy's path, once downloaded.
+    pub async fn open(
+        &self,
+        owner: u64,
+        connection: ConnectionKey,
+        files: Arc<Files>,
+        remote: RemotePath,
+    ) -> Result<(EditId, PathBuf), FilesError> {
+        let name = file_name(&remote).ok_or_else(|| FilesError::Failed {
+            path: remote.display(),
+            message: "its name cannot be a file's name on this computer".into(),
+        })?;
+        let meta = files.stat(&remote).await?;
+        if meta.kind != EntryKind::File {
+            return Err(FilesError::Failed {
+                path: remote.display(),
+                message: "only a regular file can be edited".into(),
+            });
+        }
+        let (id, local, stop) = {
+            let mut inner = self.lock();
+            inner.next += 1;
+            let id = EditId(inner.next);
+            let folder = self.root.join(id.0.to_string());
+            let local = folder.join(&name);
+            let stop = Arc::new(AtomicBool::new(false));
+            inner.entries.insert(
+                id,
+                Entry {
+                    owner,
+                    connection,
+                    files: files.clone(),
+                    remote: remote.clone(),
+                    local: local.clone(),
+                    state: EditState::Downloading,
+                    seen: None,
+                    local_seen: None,
+                    stop: stop.clone(),
+                },
+            );
+            (id, local, stop)
+        };
+        self.set(id, EditState::Downloading);
+        let downloaded = async {
+            private_folder(local.parent().unwrap_or(&self.root))?;
+            files.download(&remote, &local).await?;
+            files.stat(&remote).await
+        }
+        .await;
+        match downloaded {
+            Ok(meta) => {
+                self.downloaded(id, &meta, &local);
+                self.set(id, EditState::Watching { uploads: 0 });
+                let edits = self.clone();
+                let watched = local.clone();
+                tokio::spawn(async move { edits.watch(id, watched, stop).await });
+                Ok((id, local))
+            }
+            Err(error) => {
+                self.close(id);
+                Err(error)
+            }
+        }
+    }
+
+    /// The server's copy and the local one as they are once downloaded.
+    fn downloaded(&self, id: EditId, meta: &crate::files::Metadata, local: &Path) {
+        if let Some(entry) = self.lock().entries.get_mut(&id) {
+            entry.seen = Some(Seen {
+                size: meta.size,
+                modified: meta.modified,
+                permissions: meta.permissions,
+            });
+            entry.local_seen = look(local);
+        }
+    }
+
+    /// Looks at the local copy until the edit is closed, and uploads each save once it stopped
+    /// changing.
+    async fn watch(&self, id: EditId, local: PathBuf, stop: Arc<AtomicBool>) {
+        let mut pending: Option<Local> = None;
+        while !stop.load(Ordering::SeqCst) {
+            tokio::time::sleep(LOOK_EVERY).await;
+            if stop.load(Ordering::SeqCst) {
+                break;
+            }
+            let last = self
+                .lock()
+                .entries
+                .get(&id)
+                .and_then(|entry| entry.local_seen);
+            let now = look(&local);
+            match (pending, now) {
+                // It stopped changing: the save is complete.
+                (Some(waiting), Some(seen)) if waiting == seen => {
+                    pending = None;
+                    if let Some(entry) = self.lock().entries.get_mut(&id) {
+                        entry.local_seen = Some(seen);
+                    }
+                    self.upload(id, false).await;
+                }
+                (_, Some(seen)) if Some(seen) != last => pending = Some(seen),
+                _ => pending = None,
+            }
+        }
+    }
+
+    fn uploads(&self, id: EditId) -> u32 {
+        match self.state(id) {
+            Some(
+                EditState::Watching { uploads }
+                | EditState::Uploading { uploads }
+                | EditState::Conflict { uploads }
+                | EditState::Failed { uploads, .. },
+            ) => uploads,
+            Some(EditState::Downloading | EditState::Closed) | None => 0,
+        }
+    }
+
+    /// Uploads the local copy, unless the server's changed since it was last seen (and
+    /// `overwrite` is not set).
+    async fn upload(&self, id: EditId, overwrite: bool) {
+        let Some((files, remote, local, seen)) = self.lock().entries.get(&id).map(|entry| {
+            (
+                entry.files.clone(),
+                entry.remote.clone(),
+                entry.local.clone(),
+                entry.seen,
+            )
+        }) else {
+            return;
+        };
+        let uploads = self.uploads(id);
+        if matches!(self.state(id), Some(EditState::Conflict { .. })) && !overwrite {
+            // Waiting for the window's answer: later saves wait with it.
+            return;
+        }
+        if !overwrite {
+            let now = files.stat(&remote).await.ok().map(|meta| Seen {
+                size: meta.size,
+                modified: meta.modified,
+                permissions: seen.and_then(|seen| seen.permissions),
+            });
+            if now != seen {
+                self.set(id, EditState::Conflict { uploads });
+                return;
+            }
+        }
+        self.set(id, EditState::Uploading { uploads });
+        let uploaded = async {
+            files.upload(&local, &remote).await?;
+            if let Some(mode) = seen.and_then(|seen| seen.permissions) {
+                files.set_permissions(&remote, mode).await?;
+            }
+            files.stat(&remote).await
+        }
+        .await;
+        match uploaded {
+            Ok(meta) => {
+                if let Some(entry) = self.lock().entries.get_mut(&id) {
+                    entry.seen = Some(Seen {
+                        size: meta.size,
+                        modified: meta.modified,
+                        permissions: meta.permissions,
+                    });
+                }
+                self.set(
+                    id,
+                    EditState::Watching {
+                        uploads: uploads + 1,
+                    },
+                );
+            }
+            Err(error) => self.set(
+                id,
+                EditState::Failed {
+                    uploads,
+                    message: error.to_string(),
+                },
+            ),
+        }
+    }
+
+    /// The window's answer to a conflict: upload over the server's copy, or take the server's.
+    pub async fn resolve(&self, id: EditId, resolution: Resolution) {
+        if !matches!(self.state(id), Some(EditState::Conflict { .. })) {
+            return;
+        }
+        match resolution {
+            Resolution::Overwrite => self.upload(id, true).await,
+            Resolution::TakeServers => {
+                let Some((files, remote, local)) = self.lock().entries.get(&id).map(|entry| {
+                    (
+                        entry.files.clone(),
+                        entry.remote.clone(),
+                        entry.local.clone(),
+                    )
+                }) else {
+                    return;
+                };
+                let uploads = self.uploads(id);
+                self.set(id, EditState::Downloading);
+                let downloaded = async {
+                    files.download(&remote, &local).await?;
+                    files.stat(&remote).await
+                }
+                .await;
+                match downloaded {
+                    Ok(meta) => {
+                        self.downloaded(id, &meta, &local);
+                        self.set(id, EditState::Watching { uploads });
+                    }
+                    Err(error) => self.set(
+                        id,
+                        EditState::Failed {
+                            uploads,
+                            message: error.to_string(),
+                        },
+                    ),
+                }
+            }
+        }
+    }
+
+    /// Closes an edit: it stops being watched, and its local copy and folder are deleted.
+    pub fn close(&self, id: EditId) {
+        let removed = {
+            let mut inner = self.lock();
+            let removed = inner.entries.remove(&id);
+            inner.listeners.retain(|listener| {
+                listener
+                    .send(EditEvent {
+                        id,
+                        state: EditState::Closed,
+                    })
+                    .is_ok()
+            });
+            removed
+        };
+        if let Some(entry) = removed {
+            entry.stop.store(true, Ordering::SeqCst);
+            if let Some(folder) = entry.local.parent()
+                && folder.starts_with(&self.root)
+            {
+                let _ = std::fs::remove_dir_all(folder);
+            }
+        }
+    }
+
+    /// Closes every edit `owner` opened: what opened them is gone.
+    pub fn close_owner(&self, owner: u64) {
+        let ids: Vec<EditId> = self
+            .lock()
+            .entries
+            .iter()
+            .filter(|(_, entry)| entry.owner == owner)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            self.close(id);
+        }
+    }
+
+    /// Closes every edit, and deletes the app's folder of local copies: the app is closing.
+    pub fn close_all(&self) {
+        let ids: Vec<EditId> = self.lock().entries.keys().copied().collect();
+        for id in ids {
+            self.close(id);
+        }
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_local_copy_takes_the_remote_name_only_when_it_is_a_plain_name_here() {
+        let name = |path: &[u8]| file_name(&RemotePath::new(path.to_vec()));
+        assert_eq!(
+            name(b"/etc/nginx/nginx.conf").as_deref(),
+            Some("nginx.conf")
+        );
+        for hostile in [
+            &b"/"[..],
+            b"/etc/..",
+            b"/tmp/a\\..\\b",
+            b"/tmp/C:x",
+            b"/tmp/na\xffme",
+            b"/tmp/x.",
+        ] {
+            assert_eq!(
+                name(hostile),
+                None,
+                "{:?}",
+                String::from_utf8_lossy(hostile)
+            );
+        }
+    }
+}

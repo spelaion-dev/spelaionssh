@@ -137,6 +137,16 @@ export const commands = {
 	filesDelete: (handle: number, path: string, folder: boolean) => typedError<null, CommandError>(__TAURI_INVOKE("files_delete", { handle, path, folder })),
 	/**  Sets `path`'s permission bits (`0o7777`). */
 	filesSetPermissions: (handle: number, path: string, mode: number) => typedError<null, CommandError>(__TAURI_INVOKE("files_set_permissions", { handle, path, mode })),
+	/**
+	 *  "Edit": downloads `remote`, a regular file of explorer `handle`'s server, to a private
+	 *  folder, watches it, and opens it with the system's editor for its kind of file. Closing the
+	 *  explorer closes the edit and deletes the copy.
+	 */
+	editOpen: (handle: number, remote: string) => typedError<EditItem, CommandError>(__TAURI_INVOKE("edit_open", { handle, remote })),
+	/**  The answer to a conflict: upload the local copy over the server's, or take the server's. */
+	editResolve: (id: EditIdItem, resolution: ResolutionItem) => typedError<null, CommandError>(__TAURI_INVOKE("edit_resolve", { id, resolution })),
+	/**  "Stop editing": stops watching, and deletes the local copy. */
+	editClose: (id: EditIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("edit_close", { id })),
 	/**  Every transfer, oldest first. */
 	transfersList: () => typedError<TransferItem_Serialize[], CommandError>(__TAURI_INVOKE("transfers_list")),
 	transferCancel: (id: TransferIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("transfer_cancel", { id })),
@@ -383,6 +393,7 @@ export const commands = {
 /** Events */
 export const events = {
 	connectionsChanged: makeEvent<ConnectionsChanged, ConnectionsChanged>("connections-changed"),
+	editChanged: makeEvent<EditChanged, EditChanged>("edit-changed"),
 	promptEvent: makeEvent<PromptEvent, PromptEvent>("prompt-event"),
 	sessionEvent: makeEvent<SessionEvent_Serialize, SessionEvent_Deserialize>("session-event"),
 	settingsChanged: makeEvent<SettingsChanged_Serialize, SettingsChanged_Deserialize>("settings-changed"),
@@ -934,6 +945,24 @@ export type DownloadPlaceItem = {
 	local: string,
 	exists: boolean,
 };
+
+/**  An edit changed, told to every window. */
+export type EditChanged = {
+	id: EditIdItem,
+	state: EditStateItem,
+};
+
+/**  An edit's id on the page. */
+export type EditIdItem = number;
+
+/**  An edit opened: its id, and its local copy. */
+export type EditItem = {
+	id: EditIdItem,
+	local: string,
+};
+
+/**  An edit's lifecycle, as the core has it (`EditState`). */
+export type EditStateItem = { kind: "downloading" } | { kind: "watching"; uploads: number } | { kind: "uploading"; uploads: number } | { kind: "conflict"; uploads: number } | { kind: "failed"; uploads: number; message: string } | { kind: "closed" };
 
 /**  One entry of a folder, as the explorer lists it. */
 export type EntryItem = EntryItem_Serialize | EntryItem_Deserialize;
@@ -1790,6 +1819,9 @@ export type QuickOpened_Serialize = {
 };
 
 export type RendererItem = "webgl" | "dom";
+
+/**  The window's answer to a conflict. */
+export type ResolutionItem = "overwrite" | "takeServers";
 
 /**  What a window's page finds at start: its tabs, and whether they connect by themselves. */
 export type RestoredWindowItem = RestoredWindowItem_Serialize | RestoredWindowItem_Deserialize;

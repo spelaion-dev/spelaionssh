@@ -1,7 +1,7 @@
 import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { CommandError, WhenExistsItem } from "../bindings";
-import { commands } from "../bindings";
+import type { CommandError, EditStateItem, WhenExistsItem } from "../bindings";
+import { commands, events } from "../bindings";
 import type { ConnectionKey } from "../connections";
 import { errorText } from "../errorText";
 import {
@@ -61,6 +61,34 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
   const setProblem = (text: string | null, reconnect = false) => setProblemState(text === null ? null : { text, reconnect });
   /** What was just queued, said in the status line until the next listing. */
   const [queued, setQueued] = useState<string | null>(null);
+  /** The files this explorer opened in the person's editor (SSH-56), by edit. */
+  const [edits, setEdits] = useState<ReadonlyMap<number, { readonly name: string; readonly state: EditStateItem }>>(new Map());
+  /** The edit whose conflict is being asked about. */
+  const [conflict, setConflict] = useState<number | null>(null);
+  useEffect(() => {
+    const listening = events.editChanged.listen(({ payload }) => {
+      setEdits((current) => {
+        const edit = current.get(payload.id);
+        if (!edit) return current;
+        const next = new Map(current);
+        if (payload.state.kind === "closed") next.delete(payload.id);
+        else next.set(payload.id, { ...edit, state: payload.state });
+        return next;
+      });
+      if (payload.state.kind === "conflict") setConflict((now) => now ?? payload.id);
+    });
+    return () => void listening.then((unlisten) => unlisten());
+  }, []);
+  // Every upload is said, in the status line.
+  const announced = useRef(new Map<number, number>());
+  useEffect(() => {
+    for (const [id, edit] of edits) {
+      if (edit.state.kind !== "watching") continue;
+      const before = announced.current.get(id) ?? 0;
+      if (edit.state.uploads > before) setQueued(t("files.editUploaded", { name: edit.name, count: String(edit.state.uploads) }));
+      announced.current.set(id, edit.state.uploads);
+    }
+  }, [edits, t]);
   const [showHidden, setShowHidden] = useState(false);
   const [sort, setSort] = useState<Sort>({ column: "name", descending: false });
   const [selected, setSelected] = useState(0);
@@ -163,6 +191,23 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
   };
   /** Downloads an entry to the Downloads folder, through the core's queue (SSH-55): asked
    *  first when something is there already. */
+  /** "Edit": the file in the person's own editor, uploaded on each save (SSH-56). */
+  const edit = async (entry: Entry) => {
+    if (handle === null || !entry.readable || entry.kind !== "file") return;
+    setQueued(t("files.editOpening", { name: entry.name }));
+    const result = await commands.editOpen(handle, joined(path, entry.name));
+    if (result.status === "error") {
+      setQueued(null);
+      setProblem(errorText(t, "edit", result.error));
+      return;
+    }
+    const id = result.data.id;
+    setEdits((current) => {
+      if (current.has(id)) return current;
+      return new Map(current).set(id, { name: entry.name, state: { kind: "watching", uploads: 0 } });
+    });
+    setQueued(t("files.editOpened", { name: entry.name }));
+  };
   const download = async (entry: Entry) => {
     if (handle === null || !canDownload(entry)) return;
     const remote = joined(path, entry.name);
@@ -216,6 +261,9 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
     } else if (event.key === "Delete" && current?.readable) {
       event.preventDefault();
       setAsk({ kind: "delete", entry: current });
+    } else if (event.key === "F4" && current?.kind === "file") {
+      event.preventDefault();
+      void edit(current);
     } else if (event.key === "F5") {
       event.preventDefault();
       void reload(path);
@@ -236,6 +284,7 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
     ...(entry
       ? [
           { id: "open", label: t("files.open"), disabled: !entry.readable || entry.kind === "file" || entry.kind === "other", onSelect: () => void open(entry) },
+          { id: "edit", label: t("files.edit"), disabled: !entry.readable || entry.kind !== "file", onSelect: () => void edit(entry) },
           { id: "download", label: t("files.download"), disabled: !canDownload(entry), onSelect: () => void download(entry) },
           { id: "rename", label: t("files.rename"), disabled: !entry.readable, onSelect: () => setAsk({ kind: "rename", entry }) },
           { id: "permissions", label: t("files.permissions"), disabled: !entry.readable, onSelect: () => setAsk({ kind: "permissions", entry }) },
@@ -296,6 +345,24 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
             </button>
           )}
         </div>
+      )}
+      {edits.size > 0 && (
+        <ul className="files-edits" aria-label={t("files.edits")}>
+          {[...edits].map(([id, item]) => (
+            <li key={id} className={item.state.kind === "conflict" || item.state.kind === "failed" ? "files-edit files-edit-trouble" : "files-edit"}>
+              <Icon name={item.state.kind === "conflict" || item.state.kind === "failed" ? "error" : "file"} />
+              <span>{t(editText(item.state).key, { name: item.name, ...editText(item.state).values })}</span>
+              {item.state.kind === "conflict" && (
+                <button type="button" className="button" onClick={() => setConflict(id)}>
+                  {t("files.editResolve")}
+                </button>
+              )}
+              <button type="button" className="button" onClick={() => void commands.editClose(id)}>
+                {t("files.editStop")}
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
       <div className="files-header" role="presentation">
         {header("name", t("files.name"))}
@@ -384,12 +451,68 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
           onClose={() => setMenu(null)}
         />
       )}
+      {conflict !== null && edits.get(conflict)?.state.kind === "conflict" && (
+        <Dialog title={t("files.conflictTitle")} size="md" onCancel={() => setConflict(null)}>
+          <p className="dialog-text">{t("files.conflictBody", { name: edits.get(conflict)?.name ?? "" })}</p>
+          <div className="dialog-actions">
+            <button type="button" className="button" data-autofocus onClick={() => setConflict(null)}>
+              {t("files.conflictLater")}
+            </button>
+            <button
+              type="button"
+              className="button"
+              onClick={() => {
+                const id = conflict;
+                setConflict(null);
+                void commands.editResolve(id, "takeServers");
+              }}
+            >
+              {t("files.conflictTake")}
+            </button>
+            <button
+              type="button"
+              className="button button-danger"
+              onClick={() => {
+                const id = conflict;
+                setConflict(null);
+                void commands.editResolve(id, "overwrite");
+              }}
+            >
+              {t("files.conflictOverwrite")}
+            </button>
+          </div>
+        </Dialog>
+      )}
       {ask && handle !== null && ask.kind === "exists" && (
         <ExistsDialog name={ask.entry.name} local={ask.local} onCancel={() => setAsk(null)} onChoose={(exists) => void queue(ask.entry, exists, ask.local)} />
       )}
       {ask && handle !== null && ask.kind !== "exists" && <AskDialog ask={ask} path={path} handle={handle} onCancel={() => setAsk(null)} onDone={act} />}
     </section>
   );
+}
+
+/** An edit's state as a sentence (SSH-56), with the file's name added by the caller. */
+function editText(state: EditStateItem): { readonly key: string; readonly values: Readonly<Record<string, string>> } {
+  switch (state.kind) {
+    case "downloading":
+      return { key: "files.editState.downloading", values: {} };
+    case "watching":
+      return state.uploads === 0
+        ? { key: "files.editState.watching", values: {} }
+        : { key: "files.editState.uploaded", values: { count: String(state.uploads) } };
+    case "uploading":
+      return { key: "files.editState.uploading", values: {} };
+    case "conflict":
+      return { key: "files.editState.conflict", values: {} };
+    case "failed":
+      return { key: "files.editState.failed", values: { message: state.message } };
+    case "closed":
+      return { key: "files.editState.closed", values: {} };
+    default: {
+      const unknown: never = state;
+      return unknown;
+    }
+  }
 }
 
 /** Whether an entry can be downloaded: a file or a folder whose name the server's bytes spell
