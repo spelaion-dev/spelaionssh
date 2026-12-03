@@ -134,6 +134,10 @@ pub struct SettingsItem {
     pub x_server_args: Vec<String>,
     /// When the app starts it.
     pub x_server_start: XServerStartItem,
+    /// The person's `kubectl` (SSH-99): a path or a name on the `PATH`; empty for `kubectl`.
+    pub kubectl: String,
+    /// The kubeconfig it reads; empty for kubectl's own default.
+    pub kubeconfig: String,
     /// The person's own keys for the app's commands, by command id (SSH-47); `""` takes a
     /// command's key away.
     pub shortcuts: std::collections::BTreeMap<String, String>,
@@ -178,6 +182,8 @@ impl From<&config::Settings> for SettingsItem {
             x_server_program: s.x_server.program.clone(),
             x_server_args: s.x_server.args.clone(),
             x_server_start: s.x_server.start.into(),
+            kubectl: s.kubernetes.kubectl.clone(),
+            kubeconfig: s.kubernetes.kubeconfig.clone(),
             shortcuts: s.shortcuts.clone(),
         }
     }
@@ -248,6 +254,10 @@ impl From<SettingsItem> for config::Settings {
                 program: s.x_server_program.trim().to_owned(),
                 args: s.x_server_args,
                 start: s.x_server_start.into(),
+            },
+            kubernetes: config::KubernetesSettings {
+                kubectl: s.kubectl.trim().to_owned(),
+                kubeconfig: s.kubeconfig.trim().to_owned(),
             },
             shortcuts: s.shortcuts,
         }

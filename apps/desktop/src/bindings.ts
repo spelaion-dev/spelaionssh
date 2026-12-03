@@ -1619,6 +1619,10 @@ export type SettingsItem_Deserialize = {
 	xServerArgs: string[],
 	/**  When the app starts it. */
 	xServerStart: XServerStartItem,
+	/**  The person's `kubectl` (SSH-99): a path or a name on the `PATH`; empty for `kubectl`. */
+	kubectl: string,
+	/**  The kubeconfig it reads; empty for kubectl's own default. */
+	kubeconfig: string,
 	/**
 	 *  The person's own keys for the app's commands, by command id (SSH-47); `""` takes a
 	 *  command's key away.
@@ -1678,6 +1682,10 @@ export type SettingsItem_Serialize = {
 	xServerArgs: string[],
 	/**  When the app starts it. */
 	xServerStart: XServerStartItem,
+	/**  The person's `kubectl` (SSH-99): a path or a name on the `PATH`; empty for `kubectl`. */
+	kubectl: string,
+	/**  The kubeconfig it reads; empty for kubectl's own default. */
+	kubeconfig: string,
 	/**
 	 *  The person's own keys for the app's commands, by command id (SSH-47); `""` takes a
 	 *  command's key away.
