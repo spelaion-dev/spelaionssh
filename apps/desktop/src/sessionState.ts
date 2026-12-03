@@ -130,6 +130,10 @@ export function stateText(state: SessionStateItem): StateText {
             : { key: "session.endedWithStatus", values: { status: String(reason.exit_status) } };
         case "lost":
           return { key: "session.lost", values: { detail: reason.message } };
+        case "containerEnded":
+          return reason.exit_status === null
+            ? { key: "session.containerEnded", values: {} }
+            : { key: "session.containerEndedWithStatus", values: { status: String(reason.exit_status) } };
         default: {
           const unknown: never = reason;
           return unknown;
