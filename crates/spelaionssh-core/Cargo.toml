@@ -18,6 +18,13 @@ spelaionssh-config.workspace = true
 # The audit of agents' calls (agents.rs, ADR-011, ADR-013).
 spelaionssh-store.workspace = true
 serde.workspace = true
+# The encrypted export of personal servers (transfer/, ADR-023): SpelaionDB's ADR-088 choices,
+# at the versions russh already brings, so each stays one copy.
+aes-gcm = "0.11"
+argon2 = "0.6"
+getrandom = "0.4"
+serde_json = "1"
+zeroize = "1"
 thiserror.workspace = true
 tokio = { workspace = true, features = ["sync", "rt", "macros", "time", "io-util", "fs"] }
 vt100.workspace = true

@@ -1716,3 +1716,46 @@ button {
 }
 
 
+/* ---------------------------------------------------------------- transfer */
+/* Importing connections (SSH-74): one line per item of the file, what it is and how it goes. */
+.transfer-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  max-height: 50vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.transfer-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm) var(--space-md);
+  padding: var(--space-sm) 0;
+  border-bottom: var(--hairline) solid var(--line);
+}
+.transfer-name {
+  flex: 1 1 auto;
+  font-family: var(--font-code);
+  overflow-wrap: anywhere;
+}
+.transfer-state {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+/* Where a server of the file would connect, and what it would be given there: on lines of
+   their own under its name. */
+.transfer-host,
+.transfer-warning {
+  flex: 1 0 100%;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.transfer-host {
+  color: var(--muted);
+}
+.transfer-warning {
+  color: var(--warning-fg);
+}

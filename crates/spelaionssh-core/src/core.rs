@@ -202,6 +202,47 @@ impl Core {
         self.with_config(Config::agent_connections)
     }
 
+    /// Exports the personal servers `ids` (every one when empty), with their folder files,
+    /// profiles and keychain values, sealed with `passphrase` (ADR-023).
+    pub fn export_personal(
+        &self,
+        ids: &[spelaionssh_config::ConnectionId],
+        passphrase: &spelaion_transport::Secret,
+        confirm: &spelaion_transport::Secret,
+    ) -> Result<(Vec<u8>, crate::transfer::ExportSummary), crate::transfer::TransferError> {
+        let config = self.shared.config();
+        crate::transfer::export(
+            &config,
+            &*self.shared.keychain,
+            ids,
+            passphrase,
+            confirm,
+            crate::transfer::Cost::EXPORT,
+        )
+    }
+
+    /// What importing `file` would do, without writing anything.
+    pub fn preview_import(
+        &self,
+        file: &[u8],
+        passphrase: &spelaion_transport::Secret,
+    ) -> Result<Vec<crate::transfer::PreviewItem>, crate::transfer::TransferError> {
+        let personal = self.shared.config().personal_folder().to_path_buf();
+        crate::transfer::preview(file, passphrase, &personal, &*self.shared.keychain)
+    }
+
+    /// Imports `file` into the personal folder and the keychain; reload the configuration
+    /// afterwards.
+    pub fn import_personal(
+        &self,
+        file: &[u8],
+        passphrase: &spelaion_transport::Secret,
+        replace: &[(spelaionssh_config::ItemKind, String)],
+    ) -> Result<Vec<crate::transfer::ImportedItem>, crate::transfer::TransferError> {
+        let personal = self.shared.config().personal_folder().to_path_buf();
+        crate::transfer::import(file, passphrase, &personal, &*self.shared.keychain, replace)
+    }
+
     /// What `key` needs that this person has not given (TEAM-8): its `${user.*}` variables
     /// with no value and its named secrets not in the keychain, to ask together, once. A team
     /// folder's connection that is not trusted, or changed, is refused first.

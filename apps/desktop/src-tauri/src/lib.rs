@@ -18,6 +18,7 @@ mod profiles;
 mod prompts;
 mod sessions;
 mod settings;
+mod transfer;
 
 pub use error::{CmdResult, CommandError};
 
@@ -77,6 +78,9 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             onboarding::forget_variable,
             onboarding::set_named_secret,
             onboarding::forget_named_secret,
+            transfer::export_connections,
+            transfer::preview_import,
+            transfer::import_connections,
             settings::get_settings,
             settings::settings_limits,
             settings::save_settings,

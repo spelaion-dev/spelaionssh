@@ -489,6 +489,10 @@ impl Files {
 - `SecretRef::Command` and `OnePassword` run a program: only from the personal layer, which
   the configuration has already checked before giving the reference; a team folder's file
   never chooses a program to run, trusted or not.
+- `spelaionssh_core::transfer` (ADR-023) is the only code that puts a secret's value in a file,
+  and only encrypted with the person's passphrase, for an import that puts it back into a
+  keychain. The configuration gives it texts (`personal_items`, `check_item`, `write_item`),
+  never a value.
 - A `Secret` is not serializable and prints as `***`. No error message, log line, audit
   entry, event or MCP result holds one; a test in each of those places says so.
 

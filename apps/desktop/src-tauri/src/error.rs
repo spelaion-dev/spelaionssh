@@ -78,6 +78,10 @@ pub enum CommandError {
     /// review is to be read again. Its file under `.spelaion/`.
     #[error("{item} changed again since it was shown: nothing was accepted")]
     ChangedSinceShown { item: String },
+    /// An export or an import did not happen: why (a wrong passphrase or a changed file, a
+    /// file that is not ours, a passphrase too short). Nothing was written.
+    #[error("not done: {detail}")]
+    TransferNotDone { detail: String },
     /// The question is no longer waiting: answered already, or its session was closed.
     #[error("the question is no longer waiting")]
     PromptGone,

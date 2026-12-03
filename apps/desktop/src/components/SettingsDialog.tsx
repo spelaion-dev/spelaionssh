@@ -7,6 +7,7 @@ import { fieldOf, numberRange, SETTINGS_CATEGORIES, type Settings, type Settings
 import { matches, SHORTCUTS } from "../shortcuts";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
+import { MoveConnections } from "./MoveConnections";
 import { KeysPage } from "./KeysPage";
 import { UserValues } from "./UserValues";
 import { KnownHostsPage } from "./KnownHostsPage";
@@ -324,6 +325,7 @@ export function SettingsDialog({
       case "connections":
         return (
           <>
+            <MoveConnections />
             <p className="settings-note">{t("settings.laterNote")}</p>
             <TypedNumber
               id={`${id}-keepalive`}

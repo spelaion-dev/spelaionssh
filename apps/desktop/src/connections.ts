@@ -677,6 +677,7 @@ export function errorDetail(
     case "notDeleted":
     case "notMoved":
     case "notOpened":
+    case "transferNotDone":
     case "folderNotOpened":
     case "trustNotRecorded":
     case "invalidSetting":

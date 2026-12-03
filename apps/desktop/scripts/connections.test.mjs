@@ -268,6 +268,7 @@ test("every error's text exists in English and Spanish, with its placeholders", 
     { kind: "trustNotRecorded", detail: "d" },
     { kind: "changedSinceShown", item: "i" },
     { kind: "teamFolderReadOnly", folder: "f" },
+    { kind: "transferNotDone", detail: "d" },
     { kind: "teamFolderUnreachable", folder: "f" },
   ];
   for (const locale of LOCALES) {
