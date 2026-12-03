@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ConnectionKeyItem_Serialize, EnvironmentItem } from "../bindings";
-import { commands } from "../bindings";
+import { commands, events } from "../bindings";
 import {
   type Connection,
   type ConnectionKey,
@@ -16,18 +16,22 @@ import {
 } from "../connections";
 import { errorText } from "../errorText";
 import { LIST_KEYS, SHORTCUTS, shortcutText } from "../shortcuts";
+import { teamNeed } from "../teams";
 import {
   buildTree,
+  folderKey,
   folderOf,
-  foldersAbove,
   isSelected,
+  keysToReveal,
   moveTargets,
   parentIndex,
   parseFilter,
   type Row,
+  rowFolder,
   type Selection,
   selectionOf,
   serverCount,
+  type Team,
   type Tree,
   visibleRows,
 } from "../tree";
@@ -38,6 +42,8 @@ import { Icon } from "./Icons";
 import { Menu, type MenuItem } from "./Menu";
 import { MoveConnection } from "./MoveConnection";
 import { ProfilesDialog } from "./ProfilesDialog";
+import { OpenTeamFolder } from "./OpenTeamFolder";
+import { ReviewChanges } from "./ReviewChanges";
 
 type TreeState =
   | { readonly kind: "loading" }
@@ -50,7 +56,9 @@ type DialogState =
   | { readonly kind: "edit"; readonly key: ConnectionKey; readonly form: Form; readonly said: ReadonlySet<Section> }
   | { readonly kind: "profiles" }
   | { readonly kind: "delete"; readonly connection: Connection }
-  | { readonly kind: "move"; readonly connection: Connection };
+  | { readonly kind: "move"; readonly connection: Connection }
+  | { readonly kind: "openFolder" }
+  | { readonly kind: "review"; readonly team: Team };
 
 type MenuState = { readonly row: Row; readonly x: number; readonly y: number };
 
@@ -73,7 +81,10 @@ const DRAG_DISTANCE = 4;
 /** The side panel's connections as a tree (SSH-35, CONN-2, CONN-3, CONN-4, CONN-6): the
  *  directories of `servers/` as folders that open and close, a filter, each server's
  *  environment type as a badge, a context menu, and moving a server by dragging it onto a
- *  folder or with "Move to…". The configuration reads, writes and moves every file. */
+ *  folder or with "Move to…". The configuration reads, writes and moves every file.
+ *  Each open team folder is a group below the personal connections (SSH-84, TEAM-1, TEAM-6):
+ *  it says when it is not trusted or has changes to review, with the action that does it, and
+ *  the tree is read again whenever a file changes on disk. */
 export function Sidebar({
   onHide,
   onOpen,
@@ -98,9 +109,10 @@ export function Sidebar({
   const treeRef = useRef<HTMLUListElement>(null);
   const hide = t("sidePanel.hide");
   const add = t("connections.new");
+  const openFolder = t("teams.openAction");
 
   const reveal = useCallback((key: ConnectionKey) => {
-    setExpanded((current) => new Set([...current, ...foldersAbove(key.id)]));
+    setExpanded((current) => new Set([...current, ...keysToReveal(key)]));
     setSelection({ kind: "server", key });
   }, []);
 
@@ -120,6 +132,15 @@ export function Sidebar({
     void reload();
   }, [reload]);
 
+  // A file changed on disk (a pull, a share, another window): the tree and its team folders'
+  // state are read again, without a restart.
+  useEffect(() => {
+    const listening = events.connectionsChanged.listen(() => void reload());
+    return () => {
+      void listening.then((unlisten) => unlisten());
+    };
+  }, [reload]);
+
   // The tree follows the tab in front, when the settings say so.
   useEffect(() => {
     if (followActiveTab && activeKey) reveal(activeKey);
@@ -137,13 +158,35 @@ export function Sidebar({
     if (currentId) document.getElementById(currentId)?.scrollIntoView({ block: "nearest" });
   }, [currentId]);
 
-  const toggle = (path: string, open?: boolean) =>
+  /** Opens or closes a folder or a team's group, by its `folderKey`. */
+  const toggle = (key: string, open?: boolean) =>
     setExpanded((now) => {
       const next = new Set(now);
-      if (open ?? !next.has(path)) next.add(path);
-      else next.delete(path);
+      if (open ?? !next.has(key)) next.add(key);
+      else next.delete(key);
       return next;
     });
+  const toggleRow = (row: Row, open?: boolean) => {
+    const folder = rowFolder(row);
+    if (folder) toggle(folderKey(folder.team, folder.path), open);
+  };
+
+  const trust = async (team: Team) => {
+    setNotice(null);
+    const result = await commands.trustTeamFolder(team.item.root);
+    if (result.status === "ok") await reload();
+    else setNotice(errorText(t, "trust", result.error));
+  };
+  const closeFolder = async (team: Team) => {
+    setNotice(null);
+    const result = await commands.closeTeamFolder(team.item.root);
+    if (result.status === "ok") {
+      setSelection(null);
+      await reload();
+    } else {
+      setNotice(errorText(t, "closeFolder", result.error));
+    }
+  };
 
   const open = (connection: Connection) => {
     if (connection.listing.kind === "server") onOpen(connection);
@@ -183,15 +226,28 @@ export function Sidebar({
   const afterChanged = (key: ConnectionKeyItem_Serialize) => void reload(key);
 
   const menuItems = (row: Row): MenuItem[] => {
-    if (row.kind === "folder") {
-      return [
+    if (row.kind === "folder" || row.kind === "team") {
+      const items: MenuItem[] = [
         row.expanded
-          ? { id: "collapse", label: t("tree.collapse"), onSelect: () => toggle(row.folder.path, false) }
-          : { id: "expand", label: t("tree.expand"), onSelect: () => toggle(row.folder.path, true) },
+          ? { id: "collapse", label: t("tree.collapse"), onSelect: () => toggleRow(row, false) }
+          : { id: "expand", label: t("tree.expand"), onSelect: () => toggleRow(row, true) },
       ];
+      if (row.kind === "team") {
+        const need = teamNeed(row.team.item);
+        if (need.kind === "trust") items.push({ id: "trust", label: t("teams.trust"), onSelect: () => void trust(row.team) });
+        if (need.kind === "review") {
+          items.push({ id: "review", label: t("teams.review"), onSelect: () => setDialog({ kind: "review", team: row.team }) });
+        }
+        items.push({ id: "close", label: t("teams.close"), onSelect: () => void closeFolder(row.team) });
+      }
+      return items;
     }
     const connection = row.connection;
     const loads = connection.listing.kind === "server";
+    // A team folder's connections are the repository's: opened from here, changed there.
+    if (connection.key.folder !== null) {
+      return [{ id: "open", label: t("connections.open"), disabled: !loads, onSelect: () => open(connection) }];
+    }
     return [
       { id: "open", label: t("connections.open"), disabled: !loads, onSelect: () => open(connection) },
       { id: "edit", label: t("connections.edit"), disabled: !loads, onSelect: () => void edit(connection) },
@@ -215,26 +271,31 @@ export function Sidebar({
     }
     if (!current) return;
     const next = rows[index + 1];
-    if (event.key === "ArrowRight" && current.kind === "folder") {
+    if (event.key === "ArrowRight" && current.kind !== "server") {
       event.preventDefault();
-      if (!current.expanded) toggle(current.folder.path, true);
+      if (!current.expanded) toggleRow(current, true);
       else if (next && next.depth > current.depth) setSelection(selectionOf(next));
     } else if (event.key === "ArrowLeft") {
       event.preventDefault();
-      if (current.kind === "folder" && current.expanded && terms.length === 0) {
-        toggle(current.folder.path, false);
+      if (current.kind !== "server" && current.expanded && terms.length === 0) {
+        toggleRow(current, false);
       } else {
         const parent = rows[parentIndex(rows, index)];
         if (parent) setSelection(selectionOf(parent));
       }
     } else if (event.key === LIST_KEYS.open) {
       event.preventDefault();
-      if (current.kind === "folder") toggle(current.folder.path);
-      else open(current.connection);
-    } else if (event.key === LIST_KEYS.edit && current.kind === "server" && current.connection.listing.kind === "server") {
+      if (current.kind === "server") open(current.connection);
+      else toggleRow(current);
+    } else if (
+      event.key === LIST_KEYS.edit &&
+      current.kind === "server" &&
+      current.connection.key.folder === null &&
+      current.connection.listing.kind === "server"
+    ) {
       event.preventDefault();
       void edit(current.connection);
-    } else if (event.key === LIST_KEYS.delete && current.kind === "server") {
+    } else if (event.key === LIST_KEYS.delete && current.kind === "server" && current.connection.key.folder === null) {
       event.preventDefault();
       setDialog({ kind: "delete", connection: current.connection });
     } else if (event.key === LIST_KEYS.menu || (event.shiftKey && event.key === LIST_KEYS.menuWithShift)) {
@@ -289,7 +350,9 @@ export function Sidebar({
   });
 
   const loaded = state.kind === "loaded";
-  const empty = loaded && state.count === 0;
+  const empty = loaded && state.count === 0 && (tree?.teams.length ?? 0) === 0;
+  // The team folders that wait for the person: each says so, with what does it.
+  const waiting = (tree?.teams ?? []).filter((team) => teamNeed(team.item).kind !== "none");
   const matching = serverCount(rows);
   return (
     <aside id="connections-panel" className="sidebar" aria-labelledby="connections-title">
@@ -308,6 +371,15 @@ export function Sidebar({
           onClick={() => setDialog({ kind: "profiles" })}
         >
           <Icon name="profiles" />
+        </button>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label={openFolder}
+          title={openFolder}
+          onClick={() => setDialog({ kind: "openFolder" })}
+        >
+          <Icon name="teamFolder" />
         </button>
         <button
           type="button"
@@ -372,14 +444,12 @@ export function Sidebar({
         >
           {rows.map((row) => (
             <TreeRow
-              key={row.kind === "folder" ? `folder:${row.folder.path}` : keyText(row.connection.key)}
+              key={rowId(row)}
               row={row}
               selected={isSelected(row, selection)}
-              dropTarget={row.kind === "folder" && drag?.target === row.folder.path}
+              dropTarget={row.kind === "folder" && row.folder.team === null && drag?.target === row.folder.path}
               onSelect={() => setSelection(selectionOf(row))}
-              onToggle={() => {
-                if (row.kind === "folder") toggle(row.folder.path);
-              }}
+              onToggle={() => toggleRow(row)}
               onOpen={() => {
                 if (row.kind === "server") open(row.connection);
               }}
@@ -388,12 +458,28 @@ export function Sidebar({
                 setMenu({ row, x, y });
               }}
               onDragStart={(x, y) => {
-                if (row.kind === "server") setDrag({ connection: row.connection, x, y, moving: false, target: null });
+                if (row.kind === "server" && row.connection.key.folder === null) {
+                  setDrag({ connection: row.connection, x, y, moving: false, target: null });
+                }
               }}
             />
           ))}
         </ul>
       )}
+      {loaded && tree?.teamsProblem != null && (
+        <p className="sidebar-banner" role="alert">
+          <Icon name="broken" />
+          <span>{t("teams.listProblem", { detail: tree.teamsProblem })}</span>
+        </p>
+      )}
+      {waiting.map((team) => (
+        <TeamBanner
+          key={team.item.root}
+          team={team}
+          onTrust={() => void trust(team)}
+          onReview={() => setDialog({ kind: "review", team })}
+        />
+      ))}
       {selectedServer?.listing.kind === "broken" && (
         <p className="sidebar-banner" role="status">
           <Icon name="broken" />
@@ -417,7 +503,7 @@ export function Sidebar({
           x={menu.x}
           y={menu.y}
           label={t("connections.actions", {
-            name: menu.row.kind === "folder" ? menu.row.folder.name : displayName(menu.row.connection),
+            name: menu.row.kind === "server" ? displayName(menu.row.connection) : (rowFolder(menu.row)?.name ?? ""),
           })}
           items={menuItems(menu.row)}
           onClose={() => setMenu(null)}
@@ -447,6 +533,27 @@ export function Sidebar({
       {dialog.kind === "move" && tree && (
         <MoveConnection connection={dialog.connection} targets={moveTargets(tree)} onCancel={closeDialog} onMoved={afterSaved} />
       )}
+      {dialog.kind === "openFolder" && (
+        <OpenTeamFolder
+          onCancel={closeDialog}
+          onOpened={(root) => {
+            closeDialog();
+            setExpanded((now) => new Set([...now, folderKey(root, "")]));
+            setSelection({ kind: "folder", team: root, path: "" });
+            void reload();
+          }}
+        />
+      )}
+      {dialog.kind === "review" && (
+        <ReviewChanges
+          root={dialog.team.item.root}
+          name={dialog.team.item.name}
+          onClose={(accepted) => {
+            closeDialog();
+            if (accepted) void reload();
+          }}
+        />
+      )}
       {dialog.kind === "delete" && (
         <DeleteConnection
           connection={dialog.connection}
@@ -463,8 +570,49 @@ export function Sidebar({
 }
 
 function rowId(row: Row): string {
-  const text = row.kind === "folder" ? `folder:${row.folder.path}` : `server:${keyText(row.connection.key)}`;
+  const folder = rowFolder(row);
+  const text =
+    folder !== null
+      ? `folder:${folderKey(folder.team, folder.path)}`
+      : row.kind === "server"
+        ? `server:${keyText(row.connection.key)}`
+        : "";
   return `tree-${encodeURIComponent(text)}`;
+}
+
+/** What a team folder that waits for the person says, and the action that does it: trusting
+ *  it (nothing of it is used before), or reviewing what changed since. */
+function TeamBanner({ team, onTrust, onReview }: { team: Team; onTrust: () => void; onReview: () => void }) {
+  const { t } = useTranslation("shell");
+  const need = teamNeed(team.item);
+  switch (need.kind) {
+    case "none":
+      return null;
+    case "trust":
+      return (
+        <div className="team-banner" role="status">
+          <Icon name="teamFolder" />
+          <span className="team-banner-text">{t("teams.untrusted", { name: team.item.name })}</span>
+          <button type="button" className="button" onClick={onTrust}>
+            {t("teams.trust")}
+          </button>
+        </div>
+      );
+    case "review":
+      return (
+        <div className="team-banner" role="status">
+          <Icon name="teamFolder" />
+          <span className="team-banner-text">{t("teams.changed", { name: team.item.name, count: need.changes })}</span>
+          <button type="button" className="button" onClick={onReview}>
+            {t("teams.review")}
+          </button>
+        </div>
+      );
+    default: {
+      const unknown: never = need;
+      return unknown;
+    }
+  }
 }
 
 function TreeRow({
@@ -493,6 +641,35 @@ function TreeRow({
     event.preventDefault();
     onMenu(event.clientX, event.clientY);
   };
+  if (row.kind === "team") {
+    const team = row.team;
+    const need = teamNeed(team.item);
+    return (
+      <li
+        id={rowId(row)}
+        ref={indent}
+        role="treeitem"
+        aria-level={row.depth + 1}
+        aria-selected={selected}
+        aria-expanded={row.expanded}
+        className="tree-row tree-folder tree-team"
+        title={team.item.root}
+        onContextMenu={onContextMenu}
+        onClick={() => {
+          onSelect();
+          onToggle();
+        }}
+      >
+        <Icon name={row.expanded ? "chevronOpen" : "chevronClosed"} />
+        <Icon name="teamFolder" />
+        <span className="connection-text">
+          <span className="connection-name">{team.item.name}</span>
+          {need.kind === "trust" && <span className="connection-broken">{t("teams.notTrusted")}</span>}
+          {need.kind === "review" && <span className="connection-broken">{t("teams.toReview", { count: need.changes })}</span>}
+        </span>
+      </li>
+    );
+  }
   if (row.kind === "folder") {
     const folder = row.folder;
     return (
@@ -504,7 +681,7 @@ function TreeRow({
         aria-selected={selected}
         aria-expanded={row.expanded}
         className="tree-row tree-folder"
-        data-drop-folder={folder.path}
+        data-drop-folder={folder.team === null ? folder.path : undefined}
         data-drop-target={dropTarget || undefined}
         title={folder.description ?? undefined}
         onContextMenu={onContextMenu}

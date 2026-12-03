@@ -532,12 +532,20 @@ export function errorDetail(
       return { key: "errors.promptGone", values: {} };
     case "promptCancelled":
       return { key: "errors.promptCancelled", values: {} };
+    case "teamFolderUntrusted":
+      return { key: "errors.teamFolderUntrusted", values: { folder: error.folder } };
+    case "teamFolderChanged":
+      return { key: "errors.teamFolderChanged", values: { folder: error.folder } };
+    case "changedSinceShown":
+      return { key: "errors.changedSinceShown", values: { item: error.item } };
     case "keyNotLoaded":
     case "notSaved":
     case "notTested":
     case "notDeleted":
     case "notMoved":
     case "notOpened":
+    case "folderNotOpened":
+    case "trustNotRecorded":
     case "invalidSetting":
       return { key: "errors.asGiven", values: { detail: error.detail } };
     default: {

@@ -2,6 +2,9 @@
 // a host key, types a command, reads its output and closes, and on the way answers and
 // cancels each question a session asks (SSH-22): an unknown server's key, a password, a key's
 // passphrase; and checks that a changed key is a blocking error with no way to accept it.
+// Then a team folder (SSH-84): opened, refused until trusted, trusted; its connection's host
+// changed in the files while the app is open, the folder says so without a restart, the
+// connection is refused, the change is reviewed and accepted, and it connects.
 //
 //   node smoke/run.mjs
 //
@@ -84,9 +87,16 @@ function hostName(host, port) {
   return port === 22 ? host : `[${host}]:${port}`;
 }
 
+/** The team folder's server, before a pull changes its host. */
+const TEAM_HOST_BEFORE = "smoke-before.invalid";
+
+function teamServer(host) {
+  return `schema_version = 1\nname = "Team web"\nhost = "${host}"\nport = ${config.port}\nuser = "${config.user}"\nauth = ["password"]\n`;
+}
+
 /** The folders the app runs with: its personal folder and WebView2's profile, empty but
  *  for the settings, two servers written as files, and a `known_hosts` that holds a stranger's
- *  key for the alias. */
+ *  key for the alias; and a team folder, not open yet, with one server. */
 function folders() {
   const top = mkdtempSync(join(tmpdir(), "spelaion-smoke-"));
   const personal = join(top, "personal");
@@ -107,7 +117,11 @@ function folders() {
     `schema_version = 1\nname = "Smoke changed"\nhost = "${config.alias}"\nport = ${config.port}\nuser = "${config.user}"\nauth = ["password"]\n`,
   );
   writeFileSync(join(personal, "known_hosts"), `${hostName(config.alias, config.port)} ${strangerKey()}\n`);
-  return { top, personal, data };
+  const team = join(top, "smoke-team");
+  mkdirSync(join(team, ".spelaion", "servers"), { recursive: true });
+  const teamFile = join(team, ".spelaion", "servers", "web.toml");
+  writeFileSync(teamFile, teamServer(TEAM_HOST_BEFORE));
+  return { top, personal, data, team, teamFile };
 }
 
 const dirs = folders();
@@ -255,6 +269,55 @@ async function scenario(page) {
   if (offers !== 0) throw new Error("a changed key offered a dialog or a button");
   await page.shot("07-key-changed");
   await page.closeTab("Smoke changed");
+
+  step = "open a team folder";
+  const groupSays = (text) =>
+    `[...document.querySelectorAll('[role=treeitem]')].some((e) => e.textContent.startsWith('smoke-team') && e.textContent.includes(${JSON.stringify(text)}))`;
+  await page.clickButton("Open team folder…", { label: true });
+  await page.waitForDialog("Open team folder");
+  await page.fill("Folder", dirs.team);
+  await page.clickButton("Open folder");
+  await page.waitFor("the team folder's group, not trusted", groupSays("Not trusted"));
+  await page.shot("08-team-untrusted");
+
+  step = "an untrusted folder's connection does not open";
+  await page.open("Team web");
+  await page.waitForStatus("is not trusted yet");
+  await page.closeTab("Team web");
+
+  step = "trust the team folder";
+  await page.clickButton("Trust");
+  await page.waitFor("the team folder trusted", `!(${groupSays("Not trusted")}) && ${groupSays("")}`);
+
+  step = "a pull changes the host while the app is open";
+  writeFileSync(dirs.teamFile, teamServer(config.host));
+  await page.waitFor("the folder saying it has a change to review", groupSays("Changes to review: 1"));
+  await page.shot("09-team-changed");
+  await page.open("Team web");
+  await page.waitForStatus("changed in its team folder");
+  await page.closeTab("Team web");
+
+  step = "review and accept the change";
+  await page.clickButton("Review changes…");
+  // The dialog reads the review after it opens: wait for its items.
+  const review = await page.waitForDialog(TEAM_HOST_BEFORE);
+  if (!review.startsWith("Changes in smoke-team") || !review.includes(config.host)) {
+    throw new Error(`the review does not show the host before and after: ${review}`);
+  }
+  await page.shot("10-team-review");
+  await page.clickButton("Accept all (1)");
+  await page.waitForDialog("Nothing changed since you trusted this folder.");
+  await page.clickButton("Close");
+  await page.waitFor("nothing left to review", `!document.querySelector('dialog[open]') && !(${groupSays("Changes to review")})`);
+
+  step = "the reviewed connection opens";
+  await page.open("Team web");
+  await page.waitForDialog("Password");
+  await page.answerSecret(config.password, "Log in");
+  await page.waitForStatus("Connected");
+  await page.noSecretInPage(config.password);
+  await page.shot("11-team-connected");
+  await page.closeTab("Team web", { asks: true });
 
   step = "the app is still running";
   if (!driver.alive()) throw new Error("the app ended on its own");

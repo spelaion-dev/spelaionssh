@@ -164,6 +164,56 @@ pub struct ServerOverview {
     pub env: Option<String>,
 }
 
+/// Where an open team folder stands (ADR-014, TEAM-6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FolderTrust {
+    /// It is not among the folders the configuration was loaded with.
+    NotOpen,
+    /// Listed, and nothing of it is used until the person trusts it.
+    Untrusted,
+    /// Trusted; `review` holds every item that is not as it was then, each to be accepted
+    /// before it is used (empty when nothing changed).
+    Trusted { review: Vec<ItemReview> },
+}
+
+/// One item of a team folder that is not as it was when trusted, field by field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemReview {
+    pub item: ReviewItem,
+    /// Each named `<file>: <field>`, before and after as written. A new item has no before, a
+    /// gone one no after.
+    pub changes: Vec<FieldChange>,
+}
+
+/// What of a team folder is reviewed, each accepted on its own.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ReviewItem {
+    /// A server, by id.
+    Server(ConnectionId),
+    /// A `_folder.toml`, by its directory under `servers/` (`""` for `servers/` itself).
+    FolderFile(String),
+    /// A network profile of `tunnels/`, by name.
+    Profile(String),
+    /// The safeguards of `connection-types.toml`.
+    ConnectionTypes,
+    /// The reviewed `known_hosts`.
+    KnownHosts,
+}
+
+impl ReviewItem {
+    /// Its file, relative to `.spelaion/`, as a change names it.
+    pub fn label(&self) -> String {
+        match self {
+            ReviewItem::Server(id) => format!("servers/{id}.toml"),
+            ReviewItem::FolderFile(path) if path.is_empty() => "servers/_folder.toml".to_owned(),
+            ReviewItem::FolderFile(path) => format!("servers/{path}/_folder.toml"),
+            ReviewItem::Profile(name) => format!("tunnels/{name}.toml"),
+            ReviewItem::ConnectionTypes => "connection-types.toml".to_owned(),
+            ReviewItem::KnownHosts => "known_hosts".to_owned(),
+        }
+    }
+}
+
 impl Config {
     /// Loads the personal folder (`personal`, usually [`folder::personal_folder`]) and the
     /// open team folders (each a repository's root, the directory that holds `.spelaion/`).
@@ -829,6 +879,190 @@ impl Config {
         save_trust(&self.personal, &trust)
     }
 
+    /// Where the open team folder `root` stands (TEAM-6): not open, not trusted, or trusted
+    /// with every item that is not as it was then. Nothing is resolved to find it out.
+    pub fn folder_trust(&self, root: &FolderRoot) -> FolderTrust {
+        if !self.team_types.iter().any(|(open, _)| open == root) {
+            return FolderTrust::NotOpen;
+        }
+        match self.trust.folder(root) {
+            None => FolderTrust::Untrusted,
+            Some(trusted) => FolderTrust::Trusted {
+                review: self.folder_review(root, trusted),
+            },
+        }
+    }
+
+    /// Every item of the folder that differs from its snapshot, as a server's own review would
+    /// show it: a server that loads, a `_folder.toml` (one that does not load is gone), a
+    /// network profile (likewise), the environment types' safeguards and `known_hosts`.
+    fn folder_review(&self, root: &FolderRoot, trusted: &TrustedFolder) -> Vec<ItemReview> {
+        let mut review = Vec::new();
+        let mut ids: Vec<String> = trusted.servers.keys().cloned().collect();
+        let mut loaded = BTreeMap::new();
+        for entry in self
+            .servers
+            .iter()
+            .filter(|e| e.key.folder.as_ref() == Some(root))
+        {
+            if let EntryState::Loaded(server) = &entry.state {
+                ids.push(entry.key.id.to_string());
+                loaded.insert(entry.key.id.to_string(), snapshot_of_server(server));
+            } else {
+                // A file that does not load is shown with its problem, not reviewed: nothing
+                // of it is used until it loads, and then it is compared.
+                ids.retain(|id| *id != entry.key.id.as_str());
+            }
+        }
+        ids.sort();
+        ids.dedup();
+        for id in ids {
+            let item = ReviewItem::Server(ConnectionId::new(id.clone()));
+            let found = changes(&item.label(), trusted.servers.get(&id), loaded.get(&id));
+            push_review(&mut review, item, found);
+        }
+        let mut paths: Vec<String> = trusted.folder_files.keys().cloned().collect();
+        let mut folder_now = BTreeMap::new();
+        for entry in self
+            .folders
+            .iter()
+            .filter(|e| e.layer.as_ref() == Some(root))
+        {
+            paths.push(entry.path.clone());
+            if let FolderState::Loaded(file) = &entry.state {
+                folder_now.insert(entry.path.clone(), snapshot_of_folder(file));
+            }
+        }
+        paths.sort();
+        paths.dedup();
+        for path in paths {
+            let item = ReviewItem::FolderFile(path.clone());
+            let found = changes(
+                &item.label(),
+                trusted.folder_files.get(&path),
+                folder_now.get(&path),
+            );
+            push_review(&mut review, item, found);
+        }
+        let mut names: Vec<String> = trusted.profiles.keys().cloned().collect();
+        let mut profile_now = BTreeMap::new();
+        for entry in self
+            .profiles
+            .iter()
+            .filter(|e| e.layer.as_ref() == Some(root))
+        {
+            names.push(entry.name.clone());
+            if let Ok(profile) = &entry.state {
+                profile_now.insert(entry.name.clone(), snapshot_of_profile(profile));
+            }
+        }
+        names.sort();
+        names.dedup();
+        for name in names {
+            let item = ReviewItem::Profile(name.clone());
+            let found = changes(
+                &item.label(),
+                trusted.profiles.get(&name),
+                profile_now.get(&name),
+            );
+            push_review(&mut review, item, found);
+        }
+        let types_now = self.team_types(root).and_then(safeguards_snapshot);
+        let item = ReviewItem::ConnectionTypes;
+        let found = changes(
+            &item.label(),
+            trusted.connection_types.as_ref(),
+            types_now.as_ref(),
+        );
+        push_review(&mut review, item, found);
+        let item = ReviewItem::KnownHosts;
+        let found = changes(
+            &item.label(),
+            trusted
+                .known_hosts
+                .as_deref()
+                .map(entries_snapshot)
+                .as_ref(),
+            team_known_hosts_entries(root)
+                .as_deref()
+                .map(entries_snapshot)
+                .as_ref(),
+        );
+        push_review(&mut review, item, found);
+        review
+    }
+
+    /// Accepts the items the person was shown, each exactly as shown: records each one's new
+    /// snapshot, and nothing else. If an item is no longer as it was shown (it changed again,
+    /// or its change was accepted already), nothing at all is recorded: the person reviews it
+    /// again. Load the configuration again to use what was accepted.
+    pub fn accept_items(
+        &self,
+        root: &FolderRoot,
+        shown: &[ItemReview],
+    ) -> Result<PathBuf, TrustError> {
+        if !self.team_types.iter().any(|(open, _)| open == root) {
+            return Err(TrustError::NotOpen(root.clone()));
+        }
+        let mut trust = self.trust_on_disk()?;
+        let Some(folder) = trust
+            .folders
+            .iter_mut()
+            .find(|trusted| trusted.root == root.as_path().display().to_string())
+        else {
+            return Err(TrustError::NotTrusted(root.clone()));
+        };
+        // Compared with the trust file on disk, not the one loaded: what another window
+        // accepted meanwhile is not accepted twice.
+        let current = self.folder_review(root, folder);
+        for item in shown {
+            if !current.contains(item) {
+                return Err(TrustError::ChangedSinceShown {
+                    item: item.item.label(),
+                });
+            }
+        }
+        for item in shown {
+            match &item.item {
+                ReviewItem::Server(id) => {
+                    let now = self
+                        .entry(&ConnectionKey {
+                            folder: Some(root.clone()),
+                            id: id.clone(),
+                        })
+                        .and_then(|entry| match &entry.state {
+                            EntryState::Loaded(server) => Some(snapshot_of_server(server)),
+                            EntryState::Broken(_) => None,
+                        });
+                    set_snapshot(&mut folder.servers, id.to_string(), now);
+                }
+                ReviewItem::FolderFile(path) => {
+                    let now = self
+                        .folder(Some(root), path)
+                        .and_then(|found| match &found.state {
+                            FolderState::Loaded(file) => Some(snapshot_of_folder(file)),
+                            FolderState::Broken(_) => None,
+                        });
+                    set_snapshot(&mut folder.folder_files, path.clone(), now);
+                }
+                ReviewItem::Profile(name) => {
+                    let now = self
+                        .profiles
+                        .iter()
+                        .find(|p| p.layer.as_ref() == Some(root) && p.name == *name)
+                        .and_then(|p| p.state.as_ref().ok())
+                        .map(snapshot_of_profile);
+                    set_snapshot(&mut folder.profiles, name.clone(), now);
+                }
+                ReviewItem::ConnectionTypes => {
+                    folder.connection_types = self.team_types(root).and_then(safeguards_snapshot);
+                }
+                ReviewItem::KnownHosts => folder.known_hosts = team_known_hosts_entries(root),
+            }
+        }
+        save_trust(&self.personal, &trust)
+    }
+
     /// The team folder's reviewed `known_hosts`, for the transport to check before the
     /// person's own (ADR-014): only from a trusted folder, and only the entries the person
     /// trusted; one that is new or changed since waits for review. `None` when the folder is
@@ -998,6 +1232,31 @@ fn snapshot_of_folder(folder: &FolderFile) -> Snapshot {
 /// A network profile's snapshot: every field.
 fn snapshot_of_profile(profile: &ProfileFile) -> Snapshot {
     snapshot_of(profile, &["schema_version"])
+}
+
+/// `known_hosts`' entries as a snapshot: each entry a field, so a change names the line.
+fn entries_snapshot(entries: &[String]) -> Snapshot {
+    entries
+        .iter()
+        .map(|entry| (entry.clone(), "listed".to_owned()))
+        .collect()
+}
+
+fn push_review(review: &mut Vec<ItemReview>, item: ReviewItem, changes: Vec<FieldChange>) {
+    if !changes.is_empty() {
+        review.push(ItemReview { item, changes });
+    }
+}
+
+fn set_snapshot(into: &mut BTreeMap<String, Snapshot>, key: String, now: Option<Snapshot>) {
+    match now {
+        Some(snapshot) => {
+            into.insert(key, snapshot);
+        }
+        None => {
+            into.remove(&key);
+        }
+    }
 }
 
 /// The directories of `servers/` whose `_folder.toml` applies to server `id`, from `servers/`

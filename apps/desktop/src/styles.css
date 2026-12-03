@@ -1481,3 +1481,84 @@ button {
 .key-actions:empty {
   display: none;
 }
+
+/* ---------------------------------------------------------------- team folders */
+/* A team folder that waits for the person (SSH-84): what it needs, and the action, in amber. */
+.team-banner {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  margin: var(--space-md);
+  padding: var(--space-md);
+  border-radius: var(--radius-md);
+  color: var(--warning-fg);
+  background: var(--warning-soft);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  overflow-wrap: anywhere;
+}
+/* The sentence on its own line, the action under it. */
+.team-banner-text {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+/* The review of a team folder's changes: a panel, its items one under another. */
+.review-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-lg);
+  min-height: 0;
+  padding: var(--space-xl) var(--space-2xl);
+  overflow-y: auto;
+}
+.review-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding: var(--space-md) var(--space-lg);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+}
+.review-item-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+}
+.review-file {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-family: var(--font-code);
+  font-size: var(--text-md);
+  font-weight: normal;
+  overflow-wrap: anywhere;
+}
+.review-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+.review-table th {
+  color: var(--muted);
+  font-weight: normal;
+  text-align: start;
+}
+.review-table th,
+.review-table td {
+  padding: var(--space-xs) var(--space-sm);
+  border-bottom: var(--hairline) solid var(--line);
+  vertical-align: top;
+}
+.review-table td {
+  font-family: var(--font-code);
+  overflow-wrap: anywhere;
+}
+.review-actions {
+  flex: none;
+  margin: 0;
+  padding: var(--space-lg) var(--space-2xl);
+  border-top: var(--hairline) solid var(--line);
+}

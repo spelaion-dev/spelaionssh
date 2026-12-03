@@ -58,7 +58,8 @@
     "confirm": "Delete connection"
   },
   "dialog": {
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "close": "Close"
   },
   "errors": {
     "couldNot": "Could not {{action}}: {{detail}}",
@@ -76,7 +77,12 @@
       "test": "test the connection",
       "readProfiles": "read the network profiles",
       "saveProfile": "save the network profile",
-      "deleteProfile": "delete the network profile"
+      "deleteProfile": "delete the network profile",
+      "openFolder": "open the team folder",
+      "closeFolder": "close the team folder",
+      "trust": "trust the team folder",
+      "review": "read the changes",
+      "accept": "accept the changes"
     },
     "internal": "an internal error in {{command}}. Try again; if it happens again, please report it.",
     "noPersonalFolder": "the personal folder was not found. Set SPELAION_USER_DIR to the folder to use.",
@@ -85,7 +91,10 @@
     "unreadable": "its file does not load: {{detail}}",
     "asGiven": "{{detail}}",
     "promptGone": "the question is no longer waiting: its session was closed or answered elsewhere.",
-    "promptCancelled": "the answer did not fit the question, so it was cancelled."
+    "promptCancelled": "the answer did not fit the question, so it was cancelled.",
+    "teamFolderUntrusted": "its team folder is not trusted yet, so nothing of it is used. Trust {{folder}} in the side panel first.",
+    "teamFolderChanged": "it changed in its team folder since you trusted it, so it is not used until you review the change. Review the changes of {{folder}} in the side panel.",
+    "changedSinceShown": "{{item}} changed again while it was shown, so nothing was accepted. Read the changes again."
   },
   "sessions": {
     "label": "Sessions",
@@ -460,5 +469,36 @@
       "openSsh": "OpenSSH agent",
       "pageant": "Pageant"
     }
+  },
+  "teams": {
+    "openAction": "Open team folder…",
+    "openTitle": "Open team folder",
+    "folder": "Folder",
+    "folderHelp": "The folder of the team's repository: the one that holds .spelaion. Its connections are listed, and nothing of it is used until you trust it.",
+    "open": "Open folder",
+    "trust": "Trust",
+    "review": "Review changes…",
+    "close": "Close folder",
+    "notTrusted": "Not trusted",
+    "toReview": "Changes to review: {{count}}",
+    "untrusted": "{{name}} is not trusted: none of its connections opens until you trust it. Trust it only if you trust who can change its repository.",
+    "changed": "Items changed in {{name}} since you trusted it: {{count}}. They do not open until you review what changed.",
+    "listProblem": "The list of open team folders does not load, so none is open: {{detail}}"
+  },
+  "review": {
+    "title": "Changes in {{name}}",
+    "intro": "Each item below is not as it was when you trusted this folder. Nothing of an item is used, and none of your secrets is sent for it, until you accept it.",
+    "loading": "Reading the changes…",
+    "nothing": "Nothing changed since you trusted this folder.",
+    "accept": "Accept",
+    "acceptAll": "Accept all ({{count}})",
+    "field": "Field",
+    "before": "Before",
+    "after": "After",
+    "wholeFile": "(the whole file)",
+    "absent": "(not there)",
+    "new": "New",
+    "gone": "Removed",
+    "changed": "Changed"
   }
 }

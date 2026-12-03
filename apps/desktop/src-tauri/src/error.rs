@@ -53,6 +53,24 @@ pub enum CommandError {
     /// password reference could not be read): what to do first.
     #[error("not tested: {detail}")]
     NotTested { detail: String },
+    /// The connection is in a team folder the person has not trusted: nothing of it is used
+    /// until they do (ADR-014). The folder's root.
+    #[error("its team folder {folder} is not trusted yet")]
+    TeamFolderUntrusted { folder: String },
+    /// The connection, or something it uses, changed in its team folder since it was trusted:
+    /// it is not used until the change is reviewed (ADR-014). The folder's root.
+    #[error("it changed in its team folder {folder}: review the change first")]
+    TeamFolderChanged { folder: String },
+    /// The team folder was not opened or closed: why (not a team folder, out of reach).
+    #[error("the folder was not opened: {detail}")]
+    FolderNotOpened { detail: String },
+    /// Trust was not recorded: why. The trust file is as it was.
+    #[error("nothing was trusted: {detail}")]
+    TrustNotRecorded { detail: String },
+    /// An item accepted is no longer as the person was shown it: nothing was accepted, and the
+    /// review is to be read again. Its file under `.spelaion/`.
+    #[error("{item} changed again since it was shown: nothing was accepted")]
+    ChangedSinceShown { item: String },
     /// The question is no longer waiting: answered already, or its session was closed.
     #[error("the question is no longer waiting")]
     PromptGone,
