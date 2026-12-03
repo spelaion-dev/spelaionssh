@@ -87,8 +87,8 @@ branch, so it waits for `dev` to reach `main`. What a runner cannot show is what
 only resident memory (WKWebView's processes are matched by name, not as children of the
 app). GitHub's macOS runners have no Docker, so there the session runs on the runner's own
 `sshd`, started on 127.0.0.1:2223 with a key made for the run (`--ssh-user`, `--ssh-key`),
-with macOS's own vim and htop from Homebrew. The workflow has never run: GitHub offers it
-only once it is on `main`. The follow-up item is SSH-141.
+with macOS's own vim and htop from Homebrew. It ran on 2026-12-03 on `macos-latest`:
+`results/macos-runner.*`.
 
 ### By hand
 

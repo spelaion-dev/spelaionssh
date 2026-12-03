@@ -57,8 +57,19 @@ is taken and how to repeat it; `spikes/terminal/results/` holds every run.
   (`GDK_BACKEND=x11`), the only way the script can inject them. Results in
   `results/linux.*` (every scenario) and `results/linux-keys.*` (the typing scenarios
   again, with real key presses).
-- macOS, WKWebView: **not measured**. A manually started workflow runs the script on a
-  GitHub runner; it has not been run, and the README lists what a runner cannot show.
+- macOS 26.7 (Tahoe), WKWebView (WebKit 21624.5.1.11.3): measured on 2026-12-03 **only on
+  a GitHub runner** (`macos-latest`: a virtual Apple M1 with 3 threads and 7 GB; run
+  47037773665 of `.github/workflows/spike-terminal.yml`, `results/macos-runner.*`). No SSH
+  shell there.
+
+A GitHub runner cannot show three things, so none of its figures says how a Mac performs:
+there is no real GPU or display (a paravirtual GPU, a virtual display at a device pixel ratio
+of 1), no person's keyboard (key presses are injected into a virtual machine), and no timing
+one can trust (a few shared virtual cores, other jobs' load). Memory there is only the
+resident memory of every process added up, which counts shared pages once per process: an
+upper bound, not comparable with the private figures of the other systems. The README expected injected key presses not to reach the app on a runner;
+on this one they did, so the row has figures, with the same caveat as every other timing
+there.
 
 **Figures.** A flood is 100 MB of generated log lines shown in a 1200x800 window (169x52
 cells) while a second session of the same window is typed into; three runs, median, with the
@@ -66,24 +77,24 @@ range in brackets. Memory is the app plus every process of the webview: the priv
 set on Windows, the proportional set size on Linux. Latencies are p50 / p95 / p99 of 200
 key presses, one run per row.
 
-| | Windows, WebView2 | Linux in WSL, WebKitGTK, software GL | Linux laptop, WebKitGTK, integrated GPU |
-|---|---|---|---|
-| WebGL 2 | Available, on the GPU | Available, drawn in software; the webview does not say which | Available; the webview names the renderer "Apple GPU", whatever it is |
-| 100 MB shown, WebGL, plain lines | 3.6 s (3.0 to 4.7) | 4.8 s (4.4 to 4.8) | 4.8 s (4.5 to 4.9) |
-| Same, lines with colors and text outside ASCII | 5.0 s (4.5 to 5.7) | 16.2 s (15.9 to 16.7) | 6.7 s (6.5 to 6.8) |
-| Same, DOM renderer: plain / colors | 4.3 s / 7.2 s | 7.4 s / 5.0 s | 9.6 s / 17.1 s |
-| Same bytes over the channel, no terminal | 1.6 s | 1.1 s | 0.7 s |
-| `cat` of 100 MB in a real SSH shell (russh, a PTY) | 3.5 s | Not measured | 4.7 s (4.6 to 4.9) |
-| Output complete, in order | Every run | Every run | Every run |
-| Sent and not yet drawn, at most | 1.25 MiB | 1.25 MiB | 1.25 MiB |
-| Memory, idle to peak during a flood, WebGL | 96 to 193 MB | 433 to 492 MB | 344 to 403 MB |
-| Gap between frames, WebGL: median / longest | 6 ms / 12 ms (79 ms with colors) | 17 ms / 48 ms (452 ms with colors, 10 to 12 gaps over 100 ms per run) | 17 ms / 27 ms (82 ms with colors; no gap over 100 ms in any run) |
-| Native event loop, slowest answer during a flood | 10 ms | 12 ms | 3 ms |
-| Key press to its byte in Rust, nothing else running | 3.2 / 4.7 / 14.8 ms | 1.3 / 1.5 / 1.7 ms | 1.5 / 1.9 / 3.1 ms |
-| Same, another session of the window flooding | 3.5 / 10.8 / 13.2 ms | 6.9 / 13.6 / 19.7 ms | 1.4 / 5.9 / 9.9 ms |
-| Same, the flood crossing the channel with no terminal | 5.3 / 12.7 / 16.8 ms | 4.4 / 9.4 / 13.3 ms | 1.1 / 4.7 / 7.7 ms |
-| Memory per extra session, 120x40, full scrollback of 1,000 / 2,000 / 5,000 / 10,000 lines | 5.3 / not run / 18.7 / 31.1 MB | 2.5 / not run / 10.4 / 20.5 MB | 3.1 / 4.1 / 10.2 / 21.5 MB |
-| Terminals that keep WebGL when 20 draw at once | 16 | 16 | 16 |
+| | Windows, WebView2 | Linux in WSL, WebKitGTK, software GL | Linux laptop, WebKitGTK, integrated GPU | macOS runner, WKWebView (see above) |
+|---|---|---|---|---|
+| WebGL 2 | Available, on the GPU | Available, drawn in software; the webview does not say which | Available; the webview names the renderer "Apple GPU", whatever it is | Available, named "Apple GPU": a virtual machine's paravirtual GPU |
+| 100 MB shown, WebGL, plain lines | 3.6 s (3.0 to 4.7) | 4.8 s (4.4 to 4.8) | 4.8 s (4.5 to 4.9) | 4.9 s (4.9 to 5.4) |
+| Same, lines with colors and text outside ASCII | 5.0 s (4.5 to 5.7) | 16.2 s (15.9 to 16.7) | 6.7 s (6.5 to 6.8) | 8.8 s (8.3 to 11.4) |
+| Same, DOM renderer: plain / colors | 4.3 s / 7.2 s | 7.4 s / 5.0 s | 9.6 s / 17.1 s | 16.9 s / 13.3 s |
+| Same bytes over the channel, no terminal | 1.6 s | 1.1 s | 0.7 s | 0.5 s |
+| `cat` of 100 MB in a real SSH shell (russh, a PTY) | 3.5 s | Not measured | 4.7 s (4.6 to 4.9) | Not measured |
+| Output complete, in order | Every run | Every run | Every run | Every run |
+| Sent and not yet drawn, at most | 1.25 MiB | 1.25 MiB | 1.25 MiB | 1.25 MiB |
+| Memory, idle to peak during a flood, WebGL | 96 to 193 MB | 433 to 492 MB | 344 to 403 MB | 244 to 335 MB resident (an upper bound) |
+| Gap between frames, WebGL: median / longest | 6 ms / 12 ms (79 ms with colors) | 17 ms / 48 ms (452 ms with colors, 10 to 12 gaps over 100 ms per run) | 17 ms / 27 ms (82 ms with colors; no gap over 100 ms in any run) | 17 ms / 87 ms (264 ms with colors, one gap over 100 ms in three runs) |
+| Native event loop, slowest answer during a flood | 10 ms | 12 ms | 3 ms | 9 ms (20 ms with colors) |
+| Key press to its byte in Rust, nothing else running | 3.2 / 4.7 / 14.8 ms | 1.3 / 1.5 / 1.7 ms | 1.5 / 1.9 / 3.1 ms | 4.1 / 17.5 / 28.7 ms, injected into a virtual machine |
+| Same, another session of the window flooding | 3.5 / 10.8 / 13.2 ms | 6.9 / 13.6 / 19.7 ms | 1.4 / 5.9 / 9.9 ms | 11.9 / 20.9 / 23.9 ms, same |
+| Same, the flood crossing the channel with no terminal | 5.3 / 12.7 / 16.8 ms | 4.4 / 9.4 / 13.3 ms | 1.1 / 4.7 / 7.7 ms | 3.8 / 11.0 / 17.4 ms, same |
+| Memory per extra session, 120x40, full scrollback of 1,000 / 2,000 / 5,000 / 10,000 lines | 5.3 / not run / 18.7 / 31.1 MB | 2.5 / not run / 10.4 / 20.5 MB | 3.1 / 4.1 / 10.2 / 21.5 MB | 5.3 / 6.8 / 12.1 / 28.1 MB resident |
+| Terminals that keep WebGL when 20 draw at once | 16 | 16 | 16 | 16 |
 
 The key press is a real one, injected into the system's input queue and timed in Rust up to
 the command that would hand the byte to the session: it includes the system and the webview
@@ -141,7 +152,9 @@ delivering the key, and it stops before encryption and the socket.
   scaling, another compositor, another distribution's WebKitGTK. A key press on native
   Wayland. WebKitGTK's page clock counts whole milliseconds, so its page-side latencies are
   rounded, and its key events are not stamped on that clock.
-- macOS, in full.
+- A Mac: only a GitHub runner ran it (see "Where it ran"). Its figures say WKWebView works
+  as decided (raw bytes, backpressure, 16 WebGL contexts, complete output); they do not say
+  whether PERF-4, PERF-5 or PERF-6 are met on a Mac, and they are not used for that.
 - What follows the Rust command on the way to the network (the session's actor, encryption,
   the socket). Through SSH only the echo of a key was timed, on Windows, against a container
   on the same machine: 2.8 / 3.4 / 3.8 ms from the page to the echo drawn.

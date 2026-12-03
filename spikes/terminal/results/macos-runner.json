@@ -1,0 +1,8047 @@
+[
+ {
+  "name": "flood-webgl-plain",
+  "run": 1,
+  "wallSeconds": 18.75,
+  "exit": 0,
+  "args": {
+   "bytes": "104857600",
+   "pattern": "plain",
+   "renderer": "webgl",
+   "scenario": "flood",
+   "timeout": "900"
+  },
+  "host": {
+   "arch": "aarch64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": "true",
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "25.6.0",
+   "os": "macos",
+   "osVersion": "macOS 26.7.2 Tahoe",
+   "rawInputs": 148,
+   "tauri": "2.13.0",
+   "webview": "21624.5.1.11.3"
+  },
+  "result": {
+   "bytes": 104857600,
+   "complete": true,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 4,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 642,
+     "width": 1024
+    }
+   },
+   "firstByteMs": 19,
+   "flow": {
+    "batchMax": 262144,
+    "flushWhenFull": true,
+    "frameMs": 16,
+    "highWater": 1048576,
+    "lowWater": 262144
+   },
+   "flowStats": {
+    "acked": 104857600,
+    "maxOutstanding": 1310720,
+    "messages": 400,
+    "pausedMs": 4765.057,
+    "pauses": 99,
+    "pumpMs": 4778.56,
+    "sent": 104857600
+   },
+   "frames": {
+    "fps": 59.3,
+    "frames": 289,
+    "gapMs": {
+     "max": 87,
+     "mean": 16.858,
+     "min": 5,
+     "n": 289,
+     "p50": 17,
+     "p95": 19,
+     "p99": 31
+    },
+    "gapsOver100ms": 0,
+    "gapsOver250ms": 0,
+    "gapsOver50ms": 1
+   },
+   "lastLine": "END-OF-FLOOD 104857600",
+   "megabytes": 100,
+   "megabytesPerSecond": 20.5,
+   "memory": {
+    "afterMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 167.5
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 97.4
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 50
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 25.6
+      }
+     ],
+     "rssMb": 340.6
+    },
+    "beforeMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 95.9
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.8
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 40.8
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 25.6
+      }
+     ],
+     "rssMb": 257.1
+    },
+    "peakPrivateMb": 0,
+    "peakRssMb": 334.8,
+    "timelineMb": [
+     [
+      10608,
+      276.2,
+      0
+     ],
+     [
+      10828,
+      303.2,
+      0
+     ],
+     [
+      11069,
+      310.9,
+      0
+     ],
+     [
+      11297,
+      317.4,
+      0
+     ],
+     [
+      11580,
+      323.2,
+      0
+     ],
+     [
+      11843,
+      326.5,
+      0
+     ],
+     [
+      12110,
+      331.6,
+      0
+     ],
+     [
+      12392,
+      332.1,
+      0
+     ],
+     [
+      12672,
+      333,
+      0
+     ],
+     [
+      12955,
+      332.9,
+      0
+     ],
+     [
+      13175,
+      332.8,
+      0
+     ],
+     [
+      13446,
+      333.4,
+      0
+     ],
+     [
+      13724,
+      333.8,
+      0
+     ],
+     [
+      14002,
+      334.4,
+      0
+     ],
+     [
+      14218,
+      334.2,
+      0
+     ],
+     [
+      14471,
+      334.6,
+      0
+     ],
+     [
+      14741,
+      334.1,
+      0
+     ],
+     [
+      14996,
+      334.5,
+      0
+     ],
+     [
+      15240,
+      334.8,
+      0
+     ]
+    ]
+   },
+   "nativeLoopMs": {
+    "max": 6.27,
+    "mean": 0.43,
+    "min": 0.012,
+    "n": 75,
+    "p50": 0.1,
+    "p95": 2.328,
+    "p99": 6.27
+   },
+   "otherSession": {
+    "duringFlood": {
+     "echoMs": {
+      "max": 63,
+      "mean": 4.022,
+      "min": 1,
+      "n": 90,
+      "p50": 3,
+      "p95": 8,
+      "p99": 63
+     },
+     "invokeMs": {
+      "max": 56,
+      "mean": 3.067,
+      "min": 1,
+      "n": 90,
+      "p50": 2,
+      "p95": 6,
+      "p99": 56
+     },
+     "timeouts": 0
+    },
+    "idle": {
+     "echoMs": {
+      "max": 10,
+      "mean": 2.448,
+      "min": 1,
+      "n": 58,
+      "p50": 2,
+      "p95": 4,
+      "p99": 10
+     },
+     "invokeMs": {
+      "max": 7,
+      "mean": 1.741,
+      "min": 1,
+      "n": 58,
+      "p50": 2,
+      "p95": 3,
+      "p99": 7
+     },
+     "timeouts": 0
+    }
+   },
+   "pattern": "plain",
+   "processedSeconds": 4.849,
+   "scenario": "flood",
+   "seconds": 4.87,
+   "session": {
+    "drawn": 104857600,
+    "largestMessage": 262144,
+    "messages": 400,
+    "nonBinaryMessages": 0,
+    "received": 104857600
+   },
+   "sink": "xterm",
+   "sliceBytes": 32768,
+   "source": "synthetic",
+   "timers": {
+    "lateMs": {
+     "max": 22,
+     "mean": 2.29,
+     "min": 0,
+     "n": 397,
+     "p50": 2,
+     "p95": 5,
+     "p99": 7
+    },
+    "over100ms": 0,
+    "over50ms": 0
+   },
+   "views": {
+    "main": {
+     "bufferLines": 1041,
+     "cols": 144,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 41,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    },
+    "side": {
+     "bufferLines": 10,
+     "cols": 144,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 10,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    }
+   }
+  }
+ },
+ {
+  "name": "flood-webgl-plain",
+  "run": 2,
+  "wallSeconds": 15.712,
+  "exit": 0,
+  "args": {
+   "bytes": "104857600",
+   "pattern": "plain",
+   "renderer": "webgl",
+   "scenario": "flood",
+   "timeout": "900"
+  },
+  "host": {
+   "arch": "aarch64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": "true",
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "25.6.0",
+   "os": "macos",
+   "osVersion": "macOS 26.7.2 Tahoe",
+   "rawInputs": 155,
+   "tauri": "2.13.0",
+   "webview": "21624.5.1.11.3"
+  },
+  "result": {
+   "bytes": 104857600,
+   "complete": true,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 4,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 642,
+     "width": 1024
+    }
+   },
+   "firstByteMs": 41,
+   "flow": {
+    "batchMax": 262144,
+    "flushWhenFull": true,
+    "frameMs": 16,
+    "highWater": 1048576,
+    "lowWater": 262144
+   },
+   "flowStats": {
+    "acked": 104857600,
+    "maxOutstanding": 1310720,
+    "messages": 401,
+    "pausedMs": 5287.509,
+    "pauses": 99,
+    "pumpMs": 5322.032,
+    "sent": 104857600
+   },
+   "frames": {
+    "fps": 58.6,
+    "frames": 317,
+    "gapMs": {
+     "max": 86,
+     "mean": 17.054,
+     "min": 4,
+     "n": 317,
+     "p50": 17,
+     "p95": 21,
+     "p99": 34
+    },
+    "gapsOver100ms": 0,
+    "gapsOver250ms": 0,
+    "gapsOver50ms": 2
+   },
+   "lastLine": "END-OF-FLOOD 104857600",
+   "megabytes": 100,
+   "megabytesPerSecond": 18.5,
+   "memory": {
+    "afterMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 173.7
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 97.1
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 40.5
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 22
+      }
+     ],
+     "rssMb": 333.4
+    },
+    "beforeMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.8
+      },
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 91.6
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 36.5
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 22
+      }
+     ],
+     "rssMb": 244.9
+    },
+    "peakPrivateMb": 0,
+    "peakRssMb": 333.3,
+    "timelineMb": [
+     [
+      7045,
+      244.7,
+      0
+     ],
+     [
+      7299,
+      269.4,
+      0
+     ],
+     [
+      7552,
+      289.6,
+      0
+     ],
+     [
+      7820,
+      297.9,
+      0
+     ],
+     [
+      8143,
+      311.8,
+      0
+     ],
+     [
+      8499,
+      318.8,
+      0
+     ],
+     [
+      8844,
+      325.8,
+      0
+     ],
+     [
+      9174,
+      330,
+      0
+     ],
+     [
+      9516,
+      330.9,
+      0
+     ],
+     [
+      9745,
+      331.7,
+      0
+     ],
+     [
+      10104,
+      331.6,
+      0
+     ],
+     [
+      10338,
+      331.8,
+      0
+     ],
+     [
+      10698,
+      332.5,
+      0
+     ],
+     [
+      11055,
+      332.5,
+      0
+     ],
+     [
+      11414,
+      332.6,
+      0
+     ],
+     [
+      11696,
+      333.3,
+      0
+     ],
+     [
+      11964,
+      332.5,
+      0
+     ],
+     [
+      12318,
+      332.8,
+      0
+     ]
+    ]
+   },
+   "nativeLoopMs": {
+    "max": 9.01,
+    "mean": 0.73,
+    "min": 0.014,
+    "n": 42,
+    "p50": 0.194,
+    "p95": 2.385,
+    "p99": 9.01
+   },
+   "otherSession": {
+    "duringFlood": {
+     "echoMs": {
+      "max": 95,
+      "mean": 4.859,
+      "min": 1,
+      "n": 99,
+      "p50": 3,
+      "p95": 13,
+      "p99": 95
+     },
+     "invokeMs": {
+      "max": 24,
+      "mean": 3.222,
+      "min": 1,
+      "n": 99,
+      "p50": 2,
+      "p95": 10,
+      "p99": 24
+     },
+     "timeouts": 0
+    },
+    "idle": {
+     "echoMs": {
+      "max": 58,
+      "mean": 3.857,
+      "min": 1,
+      "n": 56,
+      "p50": 2,
+      "p95": 8,
+      "p99": 58
+     },
+     "invokeMs": {
+      "max": 49,
+      "mean": 2.946,
+      "min": 1,
+      "n": 56,
+      "p50": 2,
+      "p95": 7,
+      "p99": 49
+     },
+     "timeouts": 0
+    }
+   },
+   "pattern": "plain",
+   "processedSeconds": 5.375,
+   "scenario": "flood",
+   "seconds": 5.403,
+   "session": {
+    "drawn": 104857600,
+    "largestMessage": 262144,
+    "messages": 401,
+    "nonBinaryMessages": 0,
+    "received": 104857600
+   },
+   "sink": "xterm",
+   "sliceBytes": 32768,
+   "source": "synthetic",
+   "timers": {
+    "lateMs": {
+     "max": 63,
+     "mean": 2.713,
+     "min": 0,
+     "n": 425,
+     "p50": 2,
+     "p95": 6,
+     "p99": 9
+    },
+    "over100ms": 0,
+    "over50ms": 1
+   },
+   "views": {
+    "main": {
+     "bufferLines": 1041,
+     "cols": 144,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 41,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    },
+    "side": {
+     "bufferLines": 10,
+     "cols": 144,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 10,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    }
+   }
+  }
+ },
+ {
+  "name": "flood-webgl-plain",
+  "run": 3,
+  "wallSeconds": 14.887,
+  "exit": 0,
+  "args": {
+   "bytes": "104857600",
+   "pattern": "plain",
+   "renderer": "webgl",
+   "scenario": "flood",
+   "timeout": "900"
+  },
+  "host": {
+   "arch": "aarch64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": "true",
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "25.6.0",
+   "os": "macos",
+   "osVersion": "macOS 26.7.2 Tahoe",
+   "rawInputs": 146,
+   "tauri": "2.13.0",
+   "webview": "21624.5.1.11.3"
+  },
+  "result": {
+   "bytes": 104857600,
+   "complete": true,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 4,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 642,
+     "width": 1024
+    }
+   },
+   "firstByteMs": 30,
+   "flow": {
+    "batchMax": 262144,
+    "flushWhenFull": true,
+    "frameMs": 16,
+    "highWater": 1048576,
+    "lowWater": 262144
+   },
+   "flowStats": {
+    "acked": 104857600,
+    "maxOutstanding": 1310720,
+    "messages": 400,
+    "pausedMs": 4805.164,
+    "pauses": 99,
+    "pumpMs": 4818.629,
+    "sent": 104857600
+   },
+   "frames": {
+    "fps": 59.6,
+    "frames": 292,
+    "gapMs": {
+     "max": 43,
+     "mean": 16.771,
+     "min": 3,
+     "n": 292,
+     "p50": 17,
+     "p95": 20,
+     "p99": 33
+    },
+    "gapsOver100ms": 0,
+    "gapsOver250ms": 0,
+    "gapsOver50ms": 0
+   },
+   "lastLine": "END-OF-FLOOD 104857600",
+   "megabytes": 100,
+   "megabytesPerSecond": 20.4,
+   "memory": {
+    "afterMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 166.3
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 96.9
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 40
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.8
+      }
+     ],
+     "rssMb": 325
+    },
+    "beforeMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.6
+      },
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 91.8
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 36.2
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.7
+      }
+     ],
+     "rssMb": 244.4
+    },
+    "peakPrivateMb": 0,
+    "peakRssMb": 325,
+    "timelineMb": [
+     [
+      7000,
+      285,
+      0
+     ],
+     [
+      7354,
+      295.3,
+      0
+     ],
+     [
+      7614,
+      304.1,
+      0
+     ],
+     [
+      7980,
+      312.4,
+      0
+     ],
+     [
+      8279,
+      319,
+      0
+     ],
+     [
+      8575,
+      322.8,
+      0
+     ],
+     [
+      8876,
+      322.5,
+      0
+     ],
+     [
+      9221,
+      323.6,
+      0
+     ],
+     [
+      9553,
+      323.3,
+      0
+     ],
+     [
+      9889,
+      323.5,
+      0
+     ],
+     [
+      10178,
+      324,
+      0
+     ],
+     [
+      10536,
+      324.3,
+      0
+     ],
+     [
+      10824,
+      324.9,
+      0
+     ],
+     [
+      11156,
+      325,
+      0
+     ],
+     [
+      11446,
+      324.6,
+      0
+     ]
+    ]
+   },
+   "nativeLoopMs": {
+    "max": 1.975,
+    "mean": 0.358,
+    "min": 0.016,
+    "n": 37,
+    "p50": 0.134,
+    "p95": 1.785,
+    "p99": 1.975
+   },
+   "otherSession": {
+    "duringFlood": {
+     "echoMs": {
+      "max": 16,
+      "mean": 3.239,
+      "min": 1,
+      "n": 92,
+      "p50": 3,
+      "p95": 11,
+      "p99": 16
+     },
+     "invokeMs": {
+      "max": 16,
+      "mean": 2.457,
+      "min": 0,
+      "n": 92,
+      "p50": 2,
+      "p95": 6,
+      "p99": 16
+     },
+     "timeouts": 0
+    },
+    "idle": {
+     "echoMs": {
+      "max": 17,
+      "mean": 2.315,
+      "min": 1,
+      "n": 54,
+      "p50": 2,
+      "p95": 7,
+      "p99": 17
+     },
+     "invokeMs": {
+      "max": 16,
+      "mean": 1.648,
+      "min": 0,
+      "n": 54,
+      "p50": 1,
+      "p95": 3,
+      "p99": 16
+     },
+     "timeouts": 0
+    }
+   },
+   "pattern": "plain",
+   "processedSeconds": 4.873,
+   "scenario": "flood",
+   "seconds": 4.896,
+   "session": {
+    "drawn": 104857600,
+    "largestMessage": 262144,
+    "messages": 400,
+    "nonBinaryMessages": 0,
+    "received": 104857600
+   },
+   "sink": "xterm",
+   "sliceBytes": 32768,
+   "source": "synthetic",
+   "timers": {
+    "lateMs": {
+     "max": 27,
+     "mean": 2.446,
+     "min": 0,
+     "n": 395,
+     "p50": 2,
+     "p95": 5,
+     "p99": 10
+    },
+    "over100ms": 0,
+    "over50ms": 0
+   },
+   "views": {
+    "main": {
+     "bufferLines": 1041,
+     "cols": 144,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 41,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    },
+    "side": {
+     "bufferLines": 10,
+     "cols": 144,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 10,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    }
+   }
+  }
+ },
+ {
+  "name": "flood-webgl-color",
+  "run": 1,
+  "wallSeconds": 21.875,
+  "exit": 0,
+  "args": {
+   "bytes": "104857600",
+   "pattern": "color",
+   "renderer": "webgl",
+   "scenario": "flood",
+   "timeout": "900"
+  },
+  "host": {
+   "arch": "aarch64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": "true",
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "25.6.0",
+   "os": "macos",
+   "osVersion": "macOS 26.7.2 Tahoe",
+   "rawInputs": 236,
+   "tauri": "2.13.0",
+   "webview": "21624.5.1.11.3"
+  },
+  "result": {
+   "bytes": 104857600,
+   "complete": true,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 4,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 642,
+     "width": 1024
+    }
+   },
+   "firstByteMs": 45,
+   "flow": {
+    "batchMax": 262144,
+    "flushWhenFull": true,
+    "frameMs": 16,
+    "highWater": 1048576,
+    "lowWater": 262144
+   },
+   "flowStats": {
+    "acked": 104857600,
+    "maxOutstanding": 1310720,
+    "messages": 400,
+    "pausedMs": 11272.031,
+    "pauses": 99,
+    "pumpMs": 11289.455,
+    "sent": 104857600
+   },
+   "frames": {
+    "fps": 55.3,
+    "frames": 629,
+    "gapMs": {
+     "max": 264,
+     "mean": 18.094,
+     "min": 2,
+     "n": 629,
+     "p50": 17,
+     "p95": 28,
+     "p99": 52
+    },
+    "gapsOver100ms": 1,
+    "gapsOver250ms": 1,
+    "gapsOver50ms": 8
+   },
+   "lastLine": "END-OF-FLOOD 104857600",
+   "megabytes": 100,
+   "megabytesPerSecond": 8.8,
+   "memory": {
+    "afterMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 178.8
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 96.9
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 45.1
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.5
+      }
+     ],
+     "rssMb": 342.3
+    },
+    "beforeMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.5
+      },
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 90.4
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 36.6
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.5
+      }
+     ],
+     "rssMb": 242.9
+    },
+    "peakPrivateMb": 0,
+    "peakRssMb": 342.8,
+    "timelineMb": [
+     [
+      7385,
+      258.7,
+      0
+     ],
+     [
+      7692,
+      281.7,
+      0
+     ],
+     [
+      7995,
+      294.3,
+      0
+     ],
+     [
+      8378,
+      305.5,
+      0
+     ],
+     [
+      8741,
+      321.6,
+      0
+     ],
+     [
+      9093,
+      329.1,
+      0
+     ],
+     [
+      9443,
+      329.7,
+      0
+     ],
+     [
+      9796,
+      330.2,
+      0
+     ],
+     [
+      10082,
+      330.4,
+      0
+     ],
+     [
+      10431,
+      332.3,
+      0
+     ],
+     [
+      10728,
+      331.5,
+      0
+     ],
+     [
+      11042,
+      332.9,
+      0
+     ],
+     [
+      11390,
+      337.1,
+      0
+     ],
+     [
+      11683,
+      338.6,
+      0
+     ],
+     [
+      12035,
+      340.9,
+      0
+     ],
+     [
+      12370,
+      340.9,
+      0
+     ],
+     [
+      12716,
+      341,
+      0
+     ],
+     [
+      13039,
+      341.9,
+      0
+     ],
+     [
+      13381,
+      342,
+      0
+     ],
+     [
+      13737,
+      341.9,
+      0
+     ],
+     [
+      14046,
+      342.6,
+      0
+     ],
+     [
+      14403,
+      342.8,
+      0
+     ],
+     [
+      14714,
+      342.5,
+      0
+     ],
+     [
+      15060,
+      342.6,
+      0
+     ],
+     [
+      15409,
+      342.7,
+      0
+     ],
+     [
+      15764,
+      342.7,
+      0
+     ],
+     [
+      15993,
+      342.8,
+      0
+     ],
+     [
+      16340,
+      340.8,
+      0
+     ],
+     [
+      16681,
+      341.4,
+      0
+     ],
+     [
+      16987,
+      341,
+      0
+     ],
+     [
+      17200,
+      341.7,
+      0
+     ],
+     [
+      17510,
+      341.3,
+      0
+     ],
+     [
+      17742,
+      341.6,
+      0
+     ],
+     [
+      18059,
+      341.5,
+      0
+     ],
+     [
+      18391,
+      342.2,
+      0
+     ],
+     [
+      18627,
+      342.1,
+      0
+     ]
+    ]
+   },
+   "nativeLoopMs": {
+    "max": 8.109,
+    "mean": 0.402,
+    "min": 0.02,
+    "n": 94,
+    "p50": 0.087,
+    "p95": 1.406,
+    "p99": 8.109
+   },
+   "otherSession": {
+    "duringFlood": {
+     "echoMs": {
+      "max": 77,
+      "mean": 7.168,
+      "min": 1,
+      "n": 179,
+      "p50": 3,
+      "p95": 27,
+      "p99": 47
+     },
+     "invokeMs": {
+      "max": 77,
+      "mean": 5.939,
+      "min": 1,
+      "n": 179,
+      "p50": 3,
+      "p95": 24,
+      "p99": 36
+     },
+     "timeouts": 0
+    },
+    "idle": {
+     "echoMs": {
+      "max": 11,
+      "mean": 2.754,
+      "min": 1,
+      "n": 57,
+      "p50": 2,
+      "p95": 5,
+      "p99": 11
+     },
+     "invokeMs": {
+      "max": 5,
+      "mean": 1.895,
+      "min": 1,
+      "n": 57,
+      "p50": 2,
+      "p95": 4,
+      "p99": 5
+     },
+     "timeouts": 0
+    }
+   },
+   "pattern": "color",
+   "processedSeconds": 11.35,
+   "scenario": "flood",
+   "seconds": 11.379,
+   "session": {
+    "drawn": 104857600,
+    "largestMessage": 262144,
+    "messages": 400,
+    "nonBinaryMessages": 0,
+    "received": 104857600
+   },
+   "sink": "xterm",
+   "sliceBytes": 32768,
+   "source": "synthetic",
+   "timers": {
+    "lateMs": {
+     "max": 247,
+     "mean": 6.975,
+     "min": 0,
+     "n": 672,
+     "p50": 4,
+     "p95": 21,
+     "p99": 44
+    },
+    "over100ms": 1,
+    "over50ms": 6
+   },
+   "views": {
+    "main": {
+     "bufferLines": 1041,
+     "cols": 144,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 41,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    },
+    "side": {
+     "bufferLines": 10,
+     "cols": 144,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 10,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    }
+   }
+  }
+ },
+ {
+  "name": "flood-webgl-color",
+  "run": 2,
+  "wallSeconds": 19.169,
+  "exit": 0,
+  "args": {
+   "bytes": "104857600",
+   "pattern": "color",
+   "renderer": "webgl",
+   "scenario": "flood",
+   "timeout": "900"
+  },
+  "host": {
+   "arch": "aarch64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": "true",
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "25.6.0",
+   "os": "macos",
+   "osVersion": "macOS 26.7.2 Tahoe",
+   "rawInputs": 210,
+   "tauri": "2.13.0",
+   "webview": "21624.5.1.11.3"
+  },
+  "result": {
+   "bytes": 104857600,
+   "complete": true,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 4,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 642,
+     "width": 1024
+    }
+   },
+   "firstByteMs": 29,
+   "flow": {
+    "batchMax": 262144,
+    "flushWhenFull": true,
+    "frameMs": 16,
+    "highWater": 1048576,
+    "lowWater": 262144
+   },
+   "flowStats": {
+    "acked": 104857600,
+    "maxOutstanding": 1310720,
+    "messages": 402,
+    "pausedMs": 8710.339,
+    "pauses": 99,
+    "pumpMs": 8726.071,
+    "sent": 104857600
+   },
+   "frames": {
+    "fps": 56.8,
+    "frames": 501,
+    "gapMs": {
+     "max": 142,
+     "mean": 17.605,
+     "min": 2,
+     "n": 501,
+     "p50": 17,
+     "p95": 25,
+     "p99": 45
+    },
+    "gapsOver100ms": 1,
+    "gapsOver250ms": 0,
+    "gapsOver50ms": 5
+   },
+   "lastLine": "END-OF-FLOOD 104857600",
+   "megabytes": 100,
+   "megabytesPerSecond": 11.4,
+   "memory": {
+    "afterMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 175.7
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 97
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 44.2
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.7
+      }
+     ],
+     "rssMb": 338.5
+    },
+    "beforeMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.6
+      },
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 91.2
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 36.4
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.7
+      }
+     ],
+     "rssMb": 243.9
+    },
+    "peakPrivateMb": 0,
+    "peakRssMb": 340.1,
+    "timelineMb": [
+     [
+      7121,
+      243.7,
+      0
+     ],
+     [
+      7448,
+      279.7,
+      0
+     ],
+     [
+      7760,
+      294.2,
+      0
+     ],
+     [
+      7972,
+      301.5,
+      0
+     ],
+     [
+      8270,
+      312.5,
+      0
+     ],
+     [
+      8594,
+      319.6,
+      0
+     ],
+     [
+      8954,
+      320.9,
+      0
+     ],
+     [
+      9312,
+      326,
+      0
+     ],
+     [
+      9665,
+      330.5,
+      0
+     ],
+     [
+      10003,
+      331.7,
+      0
+     ],
+     [
+      10300,
+      332.4,
+      0
+     ],
+     [
+      10556,
+      331.6,
+      0
+     ],
+     [
+      10806,
+      333.1,
+      0
+     ],
+     [
+      11152,
+      335,
+      0
+     ],
+     [
+      11462,
+      336.8,
+      0
+     ],
+     [
+      11799,
+      338.1,
+      0
+     ],
+     [
+      12114,
+      337.7,
+      0
+     ],
+     [
+      12453,
+      338.7,
+      0
+     ],
+     [
+      12768,
+      338.5,
+      0
+     ],
+     [
+      13103,
+      339,
+      0
+     ],
+     [
+      13437,
+      337.7,
+      0
+     ],
+     [
+      13786,
+      339,
+      0
+     ],
+     [
+      14111,
+      340,
+      0
+     ],
+     [
+      14454,
+      340.1,
+      0
+     ],
+     [
+      14683,
+      338.2,
+      0
+     ],
+     [
+      14937,
+      338.5,
+      0
+     ],
+     [
+      15244,
+      338.3,
+      0
+     ],
+     [
+      15565,
+      338.1,
+      0
+     ],
+     [
+      15776,
+      338.1,
+      0
+     ]
+    ]
+   },
+   "nativeLoopMs": {
+    "max": 10.806,
+    "mean": 0.46,
+    "min": 0.017,
+    "n": 73,
+    "p50": 0.075,
+    "p95": 2.212,
+    "p99": 10.806
+   },
+   "otherSession": {
+    "duringFlood": {
+     "echoMs": {
+      "max": 72,
+      "mean": 5.787,
+      "min": 1,
+      "n": 155,
+      "p50": 3,
+      "p95": 28,
+      "p99": 40
+     },
+     "invokeMs": {
+      "max": 72,
+      "mean": 4.948,
+      "min": 1,
+      "n": 155,
+      "p50": 2,
+      "p95": 25,
+      "p99": 40
+     },
+     "timeouts": 0
+    },
+    "idle": {
+     "echoMs": {
+      "max": 19,
+      "mean": 3.255,
+      "min": 1,
+      "n": 55,
+      "p50": 2,
+      "p95": 8,
+      "p99": 19
+     },
+     "invokeMs": {
+      "max": 16,
+      "mean": 2.327,
+      "min": 0,
+      "n": 55,
+      "p50": 2,
+      "p95": 6,
+      "p99": 16
+     },
+     "timeouts": 0
+    }
+   },
+   "pattern": "color",
+   "processedSeconds": 8.766,
+   "scenario": "flood",
+   "seconds": 8.785,
+   "session": {
+    "drawn": 104857600,
+    "largestMessage": 262144,
+    "messages": 402,
+    "nonBinaryMessages": 0,
+    "received": 104857600
+   },
+   "sink": "xterm",
+   "sliceBytes": 32768,
+   "source": "synthetic",
+   "timers": {
+    "lateMs": {
+     "max": 119,
+     "mean": 5.518,
+     "min": 0,
+     "n": 570,
+     "p50": 3,
+     "p95": 16,
+     "p99": 31
+    },
+    "over100ms": 1,
+    "over50ms": 1
+   },
+   "views": {
+    "main": {
+     "bufferLines": 1041,
+     "cols": 144,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 41,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    },
+    "side": {
+     "bufferLines": 10,
+     "cols": 144,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 10,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    }
+   }
+  }
+ },
+ {
+  "name": "flood-webgl-color",
+  "run": 3,
+  "wallSeconds": 18.527,
+  "exit": 0,
+  "args": {
+   "bytes": "104857600",
+   "pattern": "color",
+   "renderer": "webgl",
+   "scenario": "flood",
+   "timeout": "900"
+  },
+  "host": {
+   "arch": "aarch64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": "true",
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "25.6.0",
+   "os": "macos",
+   "osVersion": "macOS 26.7.2 Tahoe",
+   "rawInputs": 199,
+   "tauri": "2.13.0",
+   "webview": "21624.5.1.11.3"
+  },
+  "result": {
+   "bytes": 104857600,
+   "complete": true,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 4,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 642,
+     "width": 1024
+    }
+   },
+   "firstByteMs": 34,
+   "flow": {
+    "batchMax": 262144,
+    "flushWhenFull": true,
+    "frameMs": 16,
+    "highWater": 1048576,
+    "lowWater": 262144
+   },
+   "flowStats": {
+    "acked": 104857600,
+    "maxOutstanding": 1310720,
+    "messages": 400,
+    "pausedMs": 8101.3,
+    "pauses": 99,
+    "pumpMs": 8114.468,
+    "sent": 104857600
+   },
+   "frames": {
+    "fps": 55.5,
+    "frames": 458,
+    "gapMs": {
+     "max": 228,
+     "mean": 18.033,
+     "min": 2,
+     "n": 458,
+     "p50": 17,
+     "p95": 28,
+     "p99": 39
+    },
+    "gapsOver100ms": 1,
+    "gapsOver250ms": 0,
+    "gapsOver50ms": 3
+   },
+   "lastLine": "END-OF-FLOOD 104857600",
+   "megabytes": 100,
+   "megabytesPerSecond": 12.1,
+   "memory": {
+    "afterMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 180.3
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 96.9
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 47.6
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.7
+      }
+     ],
+     "rssMb": 346.6
+    },
+    "beforeMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.5
+      },
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 91.5
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 36.3
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.8
+      }
+     ],
+     "rssMb": 244.1
+    },
+    "peakPrivateMb": 0,
+    "peakRssMb": 346.7,
+    "timelineMb": [
+     [
+      7218,
+      253,
+      0
+     ],
+     [
+      7582,
+      286,
+      0
+     ],
+     [
+      7928,
+      297.6,
+      0
+     ],
+     [
+      8270,
+      303.6,
+      0
+     ],
+     [
+      8630,
+      307.5,
+      0
+     ],
+     [
+      8978,
+      317.8,
+      0
+     ],
+     [
+      9336,
+      326.6,
+      0
+     ],
+     [
+      9688,
+      330.6,
+      0
+     ],
+     [
+      10046,
+      334.8,
+      0
+     ],
+     [
+      10348,
+      336.4,
+      0
+     ],
+     [
+      10628,
+      335.5,
+      0
+     ],
+     [
+      10990,
+      336.5,
+      0
+     ],
+     [
+      11344,
+      336.9,
+      0
+     ],
+     [
+      11717,
+      339,
+      0
+     ],
+     [
+      12069,
+      341.1,
+      0
+     ],
+     [
+      12411,
+      341,
+      0
+     ],
+     [
+      12746,
+      341,
+      0
+     ],
+     [
+      13101,
+      341.3,
+      0
+     ],
+     [
+      13454,
+      341.4,
+      0
+     ],
+     [
+      13774,
+      342.3,
+      0
+     ],
+     [
+      14131,
+      342.5,
+      0
+     ],
+     [
+      14455,
+      342.5,
+      0
+     ],
+     [
+      14712,
+      342.7,
+      0
+     ],
+     [
+      15049,
+      345.7,
+      0
+     ],
+     [
+      15384,
+      346.7,
+      0
+     ]
+    ]
+   },
+   "nativeLoopMs": {
+    "max": 19.861,
+    "mean": 0.7,
+    "min": 0.016,
+    "n": 61,
+    "p50": 0.086,
+    "p95": 1.63,
+    "p99": 19.861
+   },
+   "otherSession": {
+    "duringFlood": {
+     "echoMs": {
+      "max": 103,
+      "mean": 6.669,
+      "min": 1,
+      "n": 139,
+      "p50": 3,
+      "p95": 29,
+      "p99": 55
+     },
+     "invokeMs": {
+      "max": 101,
+      "mean": 5.705,
+      "min": 1,
+      "n": 139,
+      "p50": 2,
+      "p95": 26,
+      "p99": 55
+     },
+     "timeouts": 0
+    },
+    "idle": {
+     "echoMs": {
+      "max": 4,
+      "mean": 2.3,
+      "min": 1,
+      "n": 60,
+      "p50": 2,
+      "p95": 4,
+      "p99": 4
+     },
+     "invokeMs": {
+      "max": 4,
+      "mean": 1.583,
+      "min": 1,
+      "n": 60,
+      "p50": 2,
+      "p95": 2,
+      "p99": 4
+     },
+     "timeouts": 0
+    }
+   },
+   "pattern": "color",
+   "processedSeconds": 8.231,
+   "scenario": "flood",
+   "seconds": 8.257,
+   "session": {
+    "drawn": 104857600,
+    "largestMessage": 262144,
+    "messages": 400,
+    "nonBinaryMessages": 0,
+    "received": 104857600
+   },
+   "sink": "xterm",
+   "sliceBytes": 32768,
+   "source": "synthetic",
+   "timers": {
+    "lateMs": {
+     "max": 182,
+     "mean": 6.23,
+     "min": 0,
+     "n": 509,
+     "p50": 4,
+     "p95": 20,
+     "p99": 29
+    },
+    "over100ms": 1,
+    "over50ms": 2
+   },
+   "views": {
+    "main": {
+     "bufferLines": 1041,
+     "cols": 144,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 41,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    },
+    "side": {
+     "bufferLines": 10,
+     "cols": 144,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 10,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    }
+   }
+  }
+ },
+ {
+  "name": "flood-dom-plain",
+  "run": 1,
+  "wallSeconds": 29.39,
+  "exit": 0,
+  "args": {
+   "bytes": "104857600",
+   "pattern": "plain",
+   "renderer": "dom",
+   "scenario": "flood",
+   "timeout": "900"
+  },
+  "host": {
+   "arch": "aarch64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": "true",
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "25.6.0",
+   "os": "macos",
+   "osVersion": "macOS 26.7.2 Tahoe",
+   "rawInputs": 344,
+   "tauri": "2.13.0",
+   "webview": "21624.5.1.11.3"
+  },
+  "result": {
+   "bytes": 104857600,
+   "complete": true,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 4,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 642,
+     "width": 1024
+    }
+   },
+   "firstByteMs": 22,
+   "flow": {
+    "batchMax": 262144,
+    "flushWhenFull": true,
+    "frameMs": 16,
+    "highWater": 1048576,
+    "lowWater": 262144
+   },
+   "flowStats": {
+    "acked": 104857600,
+    "maxOutstanding": 1310720,
+    "messages": 401,
+    "pausedMs": 18879.26,
+    "pauses": 98,
+    "pumpMs": 18900.492,
+    "sent": 104857600
+   },
+   "frames": {
+    "fps": 56.2,
+    "frames": 1072,
+    "gapMs": {
+     "max": 99,
+     "mean": 17.788,
+     "min": 4,
+     "n": 1072,
+     "p50": 17,
+     "p95": 29,
+     "p99": 45
+    },
+    "gapsOver100ms": 0,
+    "gapsOver250ms": 0,
+    "gapsOver50ms": 7
+   },
+   "lastLine": "END-OF-FLOOD 104857600",
+   "megabytes": 100,
+   "megabytesPerSecond": 5.3,
+   "memory": {
+    "afterMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 192.3
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 96.9
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 24.1
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.6
+      }
+     ],
+     "rssMb": 335
+    },
+    "beforeMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.6
+      },
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 71.2
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 24.1
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.6
+      }
+     ],
+     "rssMb": 211.5
+    },
+    "peakPrivateMb": 0,
+    "peakRssMb": 333.9,
+    "timelineMb": [
+     [
+      7097,
+      256.7,
+      0
+     ],
+     [
+      7389,
+      269.4,
+      0
+     ],
+     [
+      7704,
+      278.8,
+      0
+     ],
+     [
+      8035,
+      282.5,
+      0
+     ],
+     [
+      8393,
+      286.3,
+      0
+     ],
+     [
+      8695,
+      288.8,
+      0
+     ],
+     [
+      8999,
+      294.3,
+      0
+     ],
+     [
+      9273,
+      296.1,
+      0
+     ],
+     [
+      9627,
+      297.7,
+      0
+     ],
+     [
+      9961,
+      300.2,
+      0
+     ],
+     [
+      10258,
+      301.8,
+      0
+     ],
+     [
+      10579,
+      304,
+      0
+     ],
+     [
+      10939,
+      306.8,
+      0
+     ],
+     [
+      11227,
+      309.1,
+      0
+     ],
+     [
+      11564,
+      310.1,
+      0
+     ],
+     [
+      11841,
+      312.3,
+      0
+     ],
+     [
+      12084,
+      314.4,
+      0
+     ],
+     [
+      12456,
+      317.4,
+      0
+     ],
+     [
+      12764,
+      318.9,
+      0
+     ],
+     [
+      13029,
+      319.9,
+      0
+     ],
+     [
+      13241,
+      321.9,
+      0
+     ],
+     [
+      13570,
+      322.5,
+      0
+     ],
+     [
+      13931,
+      324,
+      0
+     ],
+     [
+      14289,
+      326.8,
+      0
+     ],
+     [
+      14653,
+      328.4,
+      0
+     ],
+     [
+      15015,
+      329.9,
+      0
+     ],
+     [
+      15362,
+      330,
+      0
+     ],
+     [
+      15702,
+      330,
+      0
+     ],
+     [
+      16068,
+      330,
+      0
+     ],
+     [
+      16287,
+      330,
+      0
+     ],
+     [
+      16628,
+      330.9,
+      0
+     ],
+     [
+      17003,
+      331.7,
+      0
+     ],
+     [
+      17334,
+      332.6,
+      0
+     ],
+     [
+      17700,
+      333,
+      0
+     ],
+     [
+      18005,
+      333.5,
+      0
+     ],
+     [
+      18332,
+      333.5,
+      0
+     ],
+     [
+      18701,
+      333.5,
+      0
+     ],
+     [
+      19047,
+      333.6,
+      0
+     ],
+     [
+      19405,
+      333.6,
+      0
+     ],
+     [
+      19747,
+      333.6,
+      0
+     ],
+     [
+      20015,
+      333.6,
+      0
+     ],
+     [
+      20362,
+      333.6,
+      0
+     ],
+     [
+      20687,
+      333.7,
+      0
+     ],
+     [
+      21047,
+      333.6,
+      0
+     ],
+     [
+      21311,
+      333.7,
+      0
+     ],
+     [
+      21614,
+      333.7,
+      0
+     ],
+     [
+      21959,
+      333.7,
+      0
+     ],
+     [
+      22326,
+      333.8,
+      0
+     ],
+     [
+      22694,
+      333.8,
+      0
+     ],
+     [
+      23055,
+      333.8,
+      0
+     ],
+     [
+      23275,
+      333.8,
+      0
+     ],
+     [
+      23636,
+      333.8,
+      0
+     ],
+     [
+      23953,
+      333.8,
+      0
+     ],
+     [
+      24291,
+      333.8,
+      0
+     ],
+     [
+      24670,
+      333.8,
+      0
+     ],
+     [
+      25032,
+      333.9,
+      0
+     ],
+     [
+      25400,
+      333.9,
+      0
+     ],
+     [
+      25680,
+      333.9,
+      0
+     ]
+    ]
+   },
+   "nativeLoopMs": {
+    "max": 35.811,
+    "mean": 0.951,
+    "min": 0.018,
+    "n": 141,
+    "p50": 0.107,
+    "p95": 3.171,
+    "p99": 16.811
+   },
+   "otherSession": {
+    "duringFlood": {
+     "echoMs": {
+      "max": 98,
+      "mean": 11.416,
+      "min": 1,
+      "n": 286,
+      "p50": 8,
+      "p95": 32,
+      "p99": 55
+     },
+     "invokeMs": {
+      "max": 97,
+      "mean": 8.437,
+      "min": 0,
+      "n": 286,
+      "p50": 4,
+      "p95": 25,
+      "p99": 47
+     },
+     "timeouts": 0
+    },
+    "idle": {
+     "echoMs": {
+      "max": 7,
+      "mean": 2.414,
+      "min": 1,
+      "n": 58,
+      "p50": 2,
+      "p95": 7,
+      "p99": 7
+     },
+     "invokeMs": {
+      "max": 7,
+      "mean": 1.776,
+      "min": 0,
+      "n": 58,
+      "p50": 2,
+      "p95": 5,
+      "p99": 7
+     },
+     "timeouts": 0
+    }
+   },
+   "pattern": "plain",
+   "processedSeconds": 19.011,
+   "scenario": "flood",
+   "seconds": 19.031,
+   "session": {
+    "drawn": 104857600,
+    "largestMessage": 262144,
+    "messages": 401,
+    "nonBinaryMessages": 0,
+    "received": 104857600
+   },
+   "sink": "xterm",
+   "sliceBytes": 32768,
+   "source": "synthetic",
+   "timers": {
+    "lateMs": {
+     "max": 87,
+     "mean": 7.177,
+     "min": 0,
+     "n": 1116,
+     "p50": 6,
+     "p95": 17,
+     "p99": 33
+    },
+    "over100ms": 0,
+    "over50ms": 2
+   },
+   "views": {
+    "main": {
+     "bufferLines": 1041,
+     "cols": 129,
+     "contextLosses": 0,
+     "renderer": "dom",
+     "rows": 41,
+     "scrollback": 1000,
+     "wanted": "dom",
+     "webglError": null
+    },
+    "side": {
+     "bufferLines": 10,
+     "cols": 129,
+     "contextLosses": 0,
+     "renderer": "dom",
+     "rows": 10,
+     "scrollback": 1000,
+     "wanted": "dom",
+     "webglError": null
+    }
+   }
+  }
+ },
+ {
+  "name": "flood-dom-plain",
+  "run": 2,
+  "wallSeconds": 28.295,
+  "exit": 0,
+  "args": {
+   "bytes": "104857600",
+   "pattern": "plain",
+   "renderer": "dom",
+   "scenario": "flood",
+   "timeout": "900"
+  },
+  "host": {
+   "arch": "aarch64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": "true",
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "25.6.0",
+   "os": "macos",
+   "osVersion": "macOS 26.7.2 Tahoe",
+   "rawInputs": 304,
+   "tauri": "2.13.0",
+   "webview": "21624.5.1.11.3"
+  },
+  "result": {
+   "bytes": 104857600,
+   "complete": true,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 4,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 642,
+     "width": 1024
+    }
+   },
+   "firstByteMs": 29,
+   "flow": {
+    "batchMax": 262144,
+    "flushWhenFull": true,
+    "frameMs": 16,
+    "highWater": 1048576,
+    "lowWater": 262144
+   },
+   "flowStats": {
+    "acked": 104857600,
+    "maxOutstanding": 1310720,
+    "messages": 411,
+    "pausedMs": 16776.204,
+    "pauses": 99,
+    "pumpMs": 16793.872,
+    "sent": 104857600
+   },
+   "frames": {
+    "fps": 54.7,
+    "frames": 923,
+    "gapMs": {
+     "max": 88,
+     "mean": 18.272,
+     "min": 4,
+     "n": 923,
+     "p50": 17,
+     "p95": 32,
+     "p99": 49
+    },
+    "gapsOver100ms": 0,
+    "gapsOver250ms": 0,
+    "gapsOver50ms": 9
+   },
+   "lastLine": "END-OF-FLOOD 104857600",
+   "megabytes": 100,
+   "megabytesPerSecond": 5.9,
+   "memory": {
+    "afterMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 180.8
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 96.9
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 23.9
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.5
+      }
+     ],
+     "rssMb": 323.2
+    },
+    "beforeMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.4
+      },
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 69.3
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 23.9
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.5
+      }
+     ],
+     "rssMb": 209
+    },
+    "peakPrivateMb": 0,
+    "peakRssMb": 322.9,
+    "timelineMb": [
+     [
+      8418,
+      248.1,
+      0
+     ],
+     [
+      8689,
+      264.5,
+      0
+     ],
+     [
+      9055,
+      270.7,
+      0
+     ],
+     [
+      9423,
+      275.7,
+      0
+     ],
+     [
+      9794,
+      279.3,
+      0
+     ],
+     [
+      10154,
+      281.5,
+      0
+     ],
+     [
+      10522,
+      284.3,
+      0
+     ],
+     [
+      10839,
+      286.1,
+      0
+     ],
+     [
+      11203,
+      288,
+      0
+     ],
+     [
+      11456,
+      289.1,
+      0
+     ],
+     [
+      11730,
+      290.3,
+      0
+     ],
+     [
+      12015,
+      291.3,
+      0
+     ],
+     [
+      12320,
+      292.4,
+      0
+     ],
+     [
+      12650,
+      294.4,
+      0
+     ],
+     [
+      13011,
+      295.4,
+      0
+     ],
+     [
+      13297,
+      296.5,
+      0
+     ],
+     [
+      13650,
+      296.5,
+      0
+     ],
+     [
+      13976,
+      297.3,
+      0
+     ],
+     [
+      14236,
+      297.4,
+      0
+     ],
+     [
+      14569,
+      298.3,
+      0
+     ],
+     [
+      14929,
+      300,
+      0
+     ],
+     [
+      15279,
+      301.2,
+      0
+     ],
+     [
+      15664,
+      302.7,
+      0
+     ],
+     [
+      15979,
+      304.2,
+      0
+     ],
+     [
+      16342,
+      306.2,
+      0
+     ],
+     [
+      16622,
+      314.8,
+      0
+     ],
+     [
+      16971,
+      315.9,
+      0
+     ],
+     [
+      17286,
+      317.2,
+      0
+     ],
+     [
+      17643,
+      318.4,
+      0
+     ],
+     [
+      17944,
+      318.5,
+      0
+     ],
+     [
+      18287,
+      318.5,
+      0
+     ],
+     [
+      18610,
+      318.5,
+      0
+     ],
+     [
+      18944,
+      319.2,
+      0
+     ],
+     [
+      19186,
+      321.2,
+      0
+     ],
+     [
+      19564,
+      321.4,
+      0
+     ],
+     [
+      19864,
+      321.5,
+      0
+     ],
+     [
+      20277,
+      321.4,
+      0
+     ],
+     [
+      20612,
+      321.5,
+      0
+     ],
+     [
+      20936,
+      321.5,
+      0
+     ],
+     [
+      21286,
+      322.6,
+      0
+     ],
+     [
+      21640,
+      322.7,
+      0
+     ],
+     [
+      21988,
+      322.8,
+      0
+     ],
+     [
+      22335,
+      322.7,
+      0
+     ],
+     [
+      22583,
+      322.7,
+      0
+     ],
+     [
+      22941,
+      322.7,
+      0
+     ],
+     [
+      23275,
+      322.8,
+      0
+     ],
+     [
+      23615,
+      322.8,
+      0
+     ],
+     [
+      23960,
+      322.9,
+      0
+     ],
+     [
+      24223,
+      322.9,
+      0
+     ],
+     [
+      24475,
+      322.9,
+      0
+     ],
+     [
+      24818,
+      322.9,
+      0
+     ]
+    ]
+   },
+   "nativeLoopMs": {
+    "max": 20.796,
+    "mean": 1.311,
+    "min": 0.018,
+    "n": 127,
+    "p50": 0.178,
+    "p95": 7.432,
+    "p99": 16.673
+   },
+   "otherSession": {
+    "duringFlood": {
+     "echoMs": {
+      "max": 68,
+      "mean": 13.085,
+      "min": 1,
+      "n": 248,
+      "p50": 11,
+      "p95": 34,
+      "p99": 46
+     },
+     "invokeMs": {
+      "max": 67,
+      "mean": 10.52,
+      "min": 1,
+      "n": 248,
+      "p50": 8,
+      "p95": 28,
+      "p99": 45
+     },
+     "timeouts": 0
+    },
+    "idle": {
+     "echoMs": {
+      "max": 7,
+      "mean": 2.875,
+      "min": 2,
+      "n": 56,
+      "p50": 3,
+      "p95": 5,
+      "p99": 7
+     },
+     "invokeMs": {
+      "max": 6,
+      "mean": 1.857,
+      "min": 1,
+      "n": 56,
+      "p50": 2,
+      "p95": 2,
+      "p99": 6
+     },
+     "timeouts": 0
+    }
+   },
+   "pattern": "plain",
+   "processedSeconds": 16.841,
+   "scenario": "flood",
+   "seconds": 16.868,
+   "session": {
+    "drawn": 104857600,
+    "largestMessage": 262144,
+    "messages": 411,
+    "nonBinaryMessages": 0,
+    "received": 104857600
+   },
+   "sink": "xterm",
+   "sliceBytes": 32768,
+   "source": "synthetic",
+   "timers": {
+    "lateMs": {
+     "max": 69,
+     "mean": 7.204,
+     "min": 0,
+     "n": 984,
+     "p50": 5,
+     "p95": 19,
+     "p99": 35
+    },
+    "over100ms": 0,
+    "over50ms": 3
+   },
+   "views": {
+    "main": {
+     "bufferLines": 1041,
+     "cols": 129,
+     "contextLosses": 0,
+     "renderer": "dom",
+     "rows": 41,
+     "scrollback": 1000,
+     "wanted": "dom",
+     "webglError": null
+    },
+    "side": {
+     "bufferLines": 10,
+     "cols": 129,
+     "contextLosses": 0,
+     "renderer": "dom",
+     "rows": 10,
+     "scrollback": 1000,
+     "wanted": "dom",
+     "webglError": null
+    }
+   }
+  }
+ },
+ {
+  "name": "flood-dom-plain",
+  "run": 3,
+  "wallSeconds": 17.895,
+  "exit": 0,
+  "args": {
+   "bytes": "104857600",
+   "pattern": "plain",
+   "renderer": "dom",
+   "scenario": "flood",
+   "timeout": "900"
+  },
+  "host": {
+   "arch": "aarch64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": "true",
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "25.6.0",
+   "os": "macos",
+   "osVersion": "macOS 26.7.2 Tahoe",
+   "rawInputs": 192,
+   "tauri": "2.13.0",
+   "webview": "21624.5.1.11.3"
+  },
+  "result": {
+   "bytes": 104857600,
+   "complete": true,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 4,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 642,
+     "width": 1024
+    }
+   },
+   "firstByteMs": 31,
+   "flow": {
+    "batchMax": 262144,
+    "flushWhenFull": true,
+    "frameMs": 16,
+    "highWater": 1048576,
+    "lowWater": 262144
+   },
+   "flowStats": {
+    "acked": 104857600,
+    "maxOutstanding": 1310720,
+    "messages": 400,
+    "pausedMs": 7686.333,
+    "pauses": 99,
+    "pumpMs": 7703.651,
+    "sent": 104857600
+   },
+   "frames": {
+    "fps": 59.6,
+    "frames": 468,
+    "gapMs": {
+     "max": 38,
+     "mean": 16.771,
+     "min": 8,
+     "n": 468,
+     "p50": 17,
+     "p95": 20,
+     "p99": 23
+    },
+    "gapsOver100ms": 0,
+    "gapsOver250ms": 0,
+    "gapsOver50ms": 0
+   },
+   "lastLine": "END-OF-FLOOD 104857600",
+   "megabytes": 100,
+   "megabytesPerSecond": 12.8,
+   "memory": {
+    "afterMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 181.4
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 97
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 23.9
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.7
+      }
+     ],
+     "rssMb": 324
+    },
+    "beforeMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.6
+      },
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 69.8
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 23.9
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.6
+      }
+     ],
+     "rssMb": 210
+    },
+    "peakPrivateMb": 0,
+    "peakRssMb": 324,
+    "timelineMb": [
+     [
+      6916,
+      213.2,
+      0
+     ],
+     [
+      7220,
+      264.3,
+      0
+     ],
+     [
+      7462,
+      270.5,
+      0
+     ],
+     [
+      7829,
+      281,
+      0
+     ],
+     [
+      8096,
+      283.7,
+      0
+     ],
+     [
+      8458,
+      288,
+      0
+     ],
+     [
+      8764,
+      292.1,
+      0
+     ],
+     [
+      9047,
+      294.2,
+      0
+     ],
+     [
+      9311,
+      296.1,
+      0
+     ],
+     [
+      9661,
+      304.1,
+      0
+     ],
+     [
+      9997,
+      309,
+      0
+     ],
+     [
+      10234,
+      313.1,
+      0
+     ],
+     [
+      10506,
+      316.7,
+      0
+     ],
+     [
+      10812,
+      323.6,
+      0
+     ],
+     [
+      11037,
+      323.6,
+      0
+     ],
+     [
+      11280,
+      323.6,
+      0
+     ],
+     [
+      11614,
+      323.6,
+      0
+     ],
+     [
+      11915,
+      323.7,
+      0
+     ],
+     [
+      12254,
+      323.7,
+      0
+     ],
+     [
+      12607,
+      323.8,
+      0
+     ],
+     [
+      12978,
+      323.8,
+      0
+     ],
+     [
+      13275,
+      323.7,
+      0
+     ],
+     [
+      13634,
+      323.9,
+      0
+     ],
+     [
+      13967,
+      323.9,
+      0
+     ],
+     [
+      14337,
+      324,
+      0
+     ],
+     [
+      14698,
+      324,
+      0
+     ]
+    ]
+   },
+   "nativeLoopMs": {
+    "max": 1.811,
+    "mean": 0.33,
+    "min": 0.016,
+    "n": 59,
+    "p50": 0.17,
+    "p95": 1.12,
+    "p99": 1.811
+   },
+   "otherSession": {
+    "duringFlood": {
+     "echoMs": {
+      "max": 27,
+      "mean": 4.866,
+      "min": 1,
+      "n": 134,
+      "p50": 3,
+      "p95": 15,
+      "p99": 26
+     },
+     "invokeMs": {
+      "max": 25,
+      "mean": 3.612,
+      "min": 1,
+      "n": 134,
+      "p50": 2,
+      "p95": 12,
+      "p99": 19
+     },
+     "timeouts": 0
+    },
+    "idle": {
+     "echoMs": {
+      "max": 4,
+      "mean": 2.017,
+      "min": 1,
+      "n": 58,
+      "p50": 2,
+      "p95": 3,
+      "p99": 4
+     },
+     "invokeMs": {
+      "max": 3,
+      "mean": 1.379,
+      "min": 1,
+      "n": 58,
+      "p50": 1,
+      "p95": 2,
+      "p99": 3
+     },
+     "timeouts": 0
+    }
+   },
+   "pattern": "plain",
+   "processedSeconds": 7.755,
+   "scenario": "flood",
+   "seconds": 7.785,
+   "session": {
+    "drawn": 104857600,
+    "largestMessage": 262144,
+    "messages": 400,
+    "nonBinaryMessages": 0,
+    "received": 104857600
+   },
+   "sink": "xterm",
+   "sliceBytes": 32768,
+   "source": "synthetic",
+   "timers": {
+    "lateMs": {
+     "max": 16,
+     "mean": 4.63,
+     "min": 0,
+     "n": 538,
+     "p50": 4,
+     "p95": 11,
+     "p99": 14
+    },
+    "over100ms": 0,
+    "over50ms": 0
+   },
+   "views": {
+    "main": {
+     "bufferLines": 1041,
+     "cols": 129,
+     "contextLosses": 0,
+     "renderer": "dom",
+     "rows": 41,
+     "scrollback": 1000,
+     "wanted": "dom",
+     "webglError": null
+    },
+    "side": {
+     "bufferLines": 10,
+     "cols": 129,
+     "contextLosses": 0,
+     "renderer": "dom",
+     "rows": 10,
+     "scrollback": 1000,
+     "wanted": "dom",
+     "webglError": null
+    }
+   }
+  }
+ },
+ {
+  "name": "flood-dom-color",
+  "run": 1,
+  "wallSeconds": 31.916,
+  "exit": 0,
+  "args": {
+   "bytes": "104857600",
+   "pattern": "color",
+   "renderer": "dom",
+   "scenario": "flood",
+   "timeout": "900"
+  },
+  "host": {
+   "arch": "aarch64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": "true",
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "25.6.0",
+   "os": "macos",
+   "osVersion": "macOS 26.7.2 Tahoe",
+   "rawInputs": 370,
+   "tauri": "2.13.0",
+   "webview": "21624.5.1.11.3"
+  },
+  "result": {
+   "bytes": 104857600,
+   "complete": true,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 4,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 642,
+     "width": 1024
+    }
+   },
+   "firstByteMs": 55,
+   "flow": {
+    "batchMax": 262144,
+    "flushWhenFull": true,
+    "frameMs": 16,
+    "highWater": 1048576,
+    "lowWater": 262144
+   },
+   "flowStats": {
+    "acked": 104857600,
+    "maxOutstanding": 1310720,
+    "messages": 400,
+    "pausedMs": 21471.418,
+    "pauses": 99,
+    "pumpMs": 21491.852,
+    "sent": 104857600
+   },
+   "frames": {
+    "fps": 53.2,
+    "frames": 1154,
+    "gapMs": {
+     "max": 143,
+     "mean": 18.802,
+     "min": 5,
+     "n": 1154,
+     "p50": 17,
+     "p95": 32,
+     "p99": 55
+    },
+    "gapsOver100ms": 1,
+    "gapsOver250ms": 0,
+    "gapsOver50ms": 13
+   },
+   "lastLine": "END-OF-FLOOD 104857600",
+   "megabytes": 100,
+   "megabytesPerSecond": 4.6,
+   "memory": {
+    "afterMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 222.8
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 96.8
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 24
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.6
+      }
+     ],
+     "rssMb": 365.2
+    },
+    "beforeMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.5
+      },
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 70.4
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 23.9
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.6
+      }
+     ],
+     "rssMb": 210.4
+    },
+    "peakPrivateMb": 0,
+    "peakRssMb": 365.1,
+    "timelineMb": [
+     [
+      7144,
+      225.4,
+      0
+     ],
+     [
+      7509,
+      275.3,
+      0
+     ],
+     [
+      7868,
+      282.4,
+      0
+     ],
+     [
+      8185,
+      284.8,
+      0
+     ],
+     [
+      8498,
+      288.6,
+      0
+     ],
+     [
+      8839,
+      295.1,
+      0
+     ],
+     [
+      9166,
+      299.3,
+      0
+     ],
+     [
+      9535,
+      303.4,
+      0
+     ],
+     [
+      9872,
+      307.2,
+      0
+     ],
+     [
+      10086,
+      308.3,
+      0
+     ],
+     [
+      10406,
+      310.5,
+      0
+     ],
+     [
+      10765,
+      313.9,
+      0
+     ],
+     [
+      11120,
+      314.4,
+      0
+     ],
+     [
+      11460,
+      317.1,
+      0
+     ],
+     [
+      11711,
+      318.6,
+      0
+     ],
+     [
+      12067,
+      320,
+      0
+     ],
+     [
+      12337,
+      322,
+      0
+     ],
+     [
+      12696,
+      322,
+      0
+     ],
+     [
+      13046,
+      323.3,
+      0
+     ],
+     [
+      13305,
+      323.3,
+      0
+     ],
+     [
+      13531,
+      324.3,
+      0
+     ],
+     [
+      13860,
+      325.8,
+      0
+     ],
+     [
+      14224,
+      328.8,
+      0
+     ],
+     [
+      14591,
+      330.4,
+      0
+     ],
+     [
+      14946,
+      331.5,
+      0
+     ],
+     [
+      15301,
+      334.6,
+      0
+     ],
+     [
+      15662,
+      338.4,
+      0
+     ],
+     [
+      16042,
+      339.2,
+      0
+     ],
+     [
+      16372,
+      339.7,
+      0
+     ],
+     [
+      16614,
+      340.5,
+      0
+     ],
+     [
+      16980,
+      341.5,
+      0
+     ],
+     [
+      17342,
+      343.7,
+      0
+     ],
+     [
+      17706,
+      344.8,
+      0
+     ],
+     [
+      18071,
+      345.8,
+      0
+     ],
+     [
+      18413,
+      346.5,
+      0
+     ],
+     [
+      18628,
+      348.4,
+      0
+     ],
+     [
+      18947,
+      349.4,
+      0
+     ],
+     [
+      19254,
+      351.5,
+      0
+     ],
+     [
+      19618,
+      351.5,
+      0
+     ],
+     [
+      19916,
+      352.9,
+      0
+     ],
+     [
+      20268,
+      355.1,
+      0
+     ],
+     [
+      20554,
+      358.6,
+      0
+     ],
+     [
+      20914,
+      362.4,
+      0
+     ],
+     [
+      21153,
+      364.2,
+      0
+     ],
+     [
+      21407,
+      364.8,
+      0
+     ],
+     [
+      21686,
+      364.9,
+      0
+     ],
+     [
+      22053,
+      364.9,
+      0
+     ],
+     [
+      22414,
+      364.9,
+      0
+     ],
+     [
+      22770,
+      364.9,
+      0
+     ],
+     [
+      23073,
+      365,
+      0
+     ],
+     [
+      23439,
+      365,
+      0
+     ],
+     [
+      23794,
+      365,
+      0
+     ],
+     [
+      24142,
+      365.1,
+      0
+     ],
+     [
+      24511,
+      365,
+      0
+     ],
+     [
+      24757,
+      365,
+      0
+     ],
+     [
+      25059,
+      365.1,
+      0
+     ],
+     [
+      25361,
+      365,
+      0
+     ],
+     [
+      25625,
+      365,
+      0
+     ],
+     [
+      25883,
+      365,
+      0
+     ],
+     [
+      26245,
+      365,
+      0
+     ],
+     [
+      26575,
+      365,
+      0
+     ],
+     [
+      26930,
+      365,
+      0
+     ],
+     [
+      27298,
+      365,
+      0
+     ],
+     [
+      27662,
+      365,
+      0
+     ],
+     [
+      28015,
+      365.1,
+      0
+     ],
+     [
+      28374,
+      365.1,
+      0
+     ],
+     [
+      28671,
+      365.1,
+      0
+     ]
+    ]
+   },
+   "nativeLoopMs": {
+    "max": 12.111,
+    "mean": 0.7,
+    "min": 0.018,
+    "n": 170,
+    "p50": 0.117,
+    "p95": 2.688,
+    "p99": 9.92
+   },
+   "otherSession": {
+    "duringFlood": {
+     "echoMs": {
+      "max": 84,
+      "mean": 13.303,
+      "min": 1,
+      "n": 314,
+      "p50": 12,
+      "p95": 34,
+      "p99": 59
+     },
+     "invokeMs": {
+      "max": 84,
+      "mean": 10.475,
+      "min": 1,
+      "n": 314,
+      "p50": 5,
+      "p95": 33,
+      "p99": 51
+     },
+     "timeouts": 0
+    },
+    "idle": {
+     "echoMs": {
+      "max": 6,
+      "mean": 2.518,
+      "min": 1,
+      "n": 56,
+      "p50": 2,
+      "p95": 5,
+      "p99": 6
+     },
+     "invokeMs": {
+      "max": 4,
+      "mean": 1.804,
+      "min": 1,
+      "n": 56,
+      "p50": 2,
+      "p95": 3,
+      "p99": 4
+     },
+     "timeouts": 0
+    }
+   },
+   "pattern": "color",
+   "processedSeconds": 21.64,
+   "scenario": "flood",
+   "seconds": 21.662,
+   "session": {
+    "drawn": 104857600,
+    "largestMessage": 262144,
+    "messages": 400,
+    "nonBinaryMessages": 0,
+    "received": 104857600
+   },
+   "sink": "xterm",
+   "sliceBytes": 32768,
+   "source": "synthetic",
+   "timers": {
+    "lateMs": {
+     "max": 128,
+     "mean": 8.689,
+     "min": 0,
+     "n": 1166,
+     "p50": 7,
+     "p95": 23,
+     "p99": 43
+    },
+    "over100ms": 1,
+    "over50ms": 7
+   },
+   "views": {
+    "main": {
+     "bufferLines": 1041,
+     "cols": 129,
+     "contextLosses": 0,
+     "renderer": "dom",
+     "rows": 41,
+     "scrollback": 1000,
+     "wanted": "dom",
+     "webglError": null
+    },
+    "side": {
+     "bufferLines": 10,
+     "cols": 129,
+     "contextLosses": 0,
+     "renderer": "dom",
+     "rows": 10,
+     "scrollback": 1000,
+     "wanted": "dom",
+     "webglError": null
+    }
+   }
+  }
+ },
+ {
+  "name": "flood-dom-color",
+  "run": 2,
+  "wallSeconds": 21.6,
+  "exit": 0,
+  "args": {
+   "bytes": "104857600",
+   "pattern": "color",
+   "renderer": "dom",
+   "scenario": "flood",
+   "timeout": "900"
+  },
+  "host": {
+   "arch": "aarch64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": "true",
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "25.6.0",
+   "os": "macos",
+   "osVersion": "macOS 26.7.2 Tahoe",
+   "rawInputs": 250,
+   "tauri": "2.13.0",
+   "webview": "21624.5.1.11.3"
+  },
+  "result": {
+   "bytes": 104857600,
+   "complete": true,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 4,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 642,
+     "width": 1024
+    }
+   },
+   "firstByteMs": 37,
+   "flow": {
+    "batchMax": 262144,
+    "flushWhenFull": true,
+    "frameMs": 16,
+    "highWater": 1048576,
+    "lowWater": 262144
+   },
+   "flowStats": {
+    "acked": 104857600,
+    "maxOutstanding": 1310720,
+    "messages": 400,
+    "pausedMs": 11224.135,
+    "pauses": 99,
+    "pumpMs": 11239.521,
+    "sent": 104857600
+   },
+   "frames": {
+    "fps": 59,
+    "frames": 675,
+    "gapMs": {
+     "max": 88,
+     "mean": 16.939,
+     "min": 8,
+     "n": 675,
+     "p50": 17,
+     "p95": 21,
+     "p99": 28
+    },
+    "gapsOver100ms": 0,
+    "gapsOver250ms": 0,
+    "gapsOver50ms": 1
+   },
+   "lastLine": "END-OF-FLOOD 104857600",
+   "megabytes": 100,
+   "megabytesPerSecond": 8.8,
+   "memory": {
+    "afterMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 212
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 97
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 23.9
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.5
+      }
+     ],
+     "rssMb": 354.5
+    },
+    "beforeMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.6
+      },
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 70.5
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 23.9
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.5
+      }
+     ],
+     "rssMb": 210.5
+    },
+    "peakPrivateMb": 0,
+    "peakRssMb": 354.4,
+    "timelineMb": [
+     [
+      7004,
+      210.5,
+      0
+     ],
+     [
+      7363,
+      273.8,
+      0
+     ],
+     [
+      7706,
+      281,
+      0
+     ],
+     [
+      8058,
+      284.7,
+      0
+     ],
+     [
+      8380,
+      290.7,
+      0
+     ],
+     [
+      8629,
+      294.7,
+      0
+     ],
+     [
+      8880,
+      301.2,
+      0
+     ],
+     [
+      9222,
+      303.5,
+      0
+     ],
+     [
+      9557,
+      308.3,
+      0
+     ],
+     [
+      9782,
+      311.4,
+      0
+     ],
+     [
+      10113,
+      314,
+      0
+     ],
+     [
+      10445,
+      316.9,
+      0
+     ],
+     [
+      10756,
+      321.5,
+      0
+     ],
+     [
+      11103,
+      322.8,
+      0
+     ],
+     [
+      11443,
+      327.2,
+      0
+     ],
+     [
+      11722,
+      330.5,
+      0
+     ],
+     [
+      12078,
+      334.2,
+      0
+     ],
+     [
+      12352,
+      336.5,
+      0
+     ],
+     [
+      12708,
+      338.6,
+      0
+     ],
+     [
+      12934,
+      342,
+      0
+     ],
+     [
+      13230,
+      345.8,
+      0
+     ],
+     [
+      13582,
+      346.8,
+      0
+     ],
+     [
+      13916,
+      349.1,
+      0
+     ],
+     [
+      14218,
+      350.8,
+      0
+     ],
+     [
+      14572,
+      353.2,
+      0
+     ],
+     [
+      14884,
+      353.2,
+      0
+     ],
+     [
+      15238,
+      353.2,
+      0
+     ],
+     [
+      15575,
+      354.2,
+      0
+     ],
+     [
+      15867,
+      354.2,
+      0
+     ],
+     [
+      16161,
+      354.3,
+      0
+     ],
+     [
+      16421,
+      354.3,
+      0
+     ],
+     [
+      16782,
+      354.3,
+      0
+     ],
+     [
+      17075,
+      354.4,
+      0
+     ],
+     [
+      17429,
+      354.3,
+      0
+     ],
+     [
+      17645,
+      354.3,
+      0
+     ],
+     [
+      18002,
+      354.4,
+      0
+     ],
+     [
+      18348,
+      354.4,
+      0
+     ]
+    ]
+   },
+   "nativeLoopMs": {
+    "max": 2.706,
+    "mean": 0.314,
+    "min": 0.012,
+    "n": 91,
+    "p50": 0.076,
+    "p95": 2.169,
+    "p99": 2.706
+   },
+   "otherSession": {
+    "duringFlood": {
+     "echoMs": {
+      "max": 30,
+      "mean": 6.695,
+      "min": 1,
+      "n": 190,
+      "p50": 4,
+      "p95": 18,
+      "p99": 25
+     },
+     "invokeMs": {
+      "max": 29,
+      "mean": 4.884,
+      "min": 1,
+      "n": 190,
+      "p50": 3,
+      "p95": 16,
+      "p99": 24
+     },
+     "timeouts": 0
+    },
+    "idle": {
+     "echoMs": {
+      "max": 6,
+      "mean": 1.883,
+      "min": 1,
+      "n": 60,
+      "p50": 2,
+      "p95": 4,
+      "p99": 6
+     },
+     "invokeMs": {
+      "max": 3,
+      "mean": 1.35,
+      "min": 0,
+      "n": 60,
+      "p50": 1,
+      "p95": 2,
+      "p99": 3
+     },
+     "timeouts": 0
+    }
+   },
+   "pattern": "color",
+   "processedSeconds": 11.399,
+   "scenario": "flood",
+   "seconds": 11.417,
+   "session": {
+    "drawn": 104857600,
+    "largestMessage": 262144,
+    "messages": 400,
+    "nonBinaryMessages": 0,
+    "received": 104857600
+   },
+   "sink": "xterm",
+   "sliceBytes": 32768,
+   "source": "synthetic",
+   "timers": {
+    "lateMs": {
+     "max": 74,
+     "mean": 6.159,
+     "min": 0,
+     "n": 709,
+     "p50": 6,
+     "p95": 13,
+     "p99": 17
+    },
+    "over100ms": 0,
+    "over50ms": 1
+   },
+   "views": {
+    "main": {
+     "bufferLines": 1041,
+     "cols": 129,
+     "contextLosses": 0,
+     "renderer": "dom",
+     "rows": 41,
+     "scrollback": 1000,
+     "wanted": "dom",
+     "webglError": null
+    },
+    "side": {
+     "bufferLines": 10,
+     "cols": 129,
+     "contextLosses": 0,
+     "renderer": "dom",
+     "rows": 10,
+     "scrollback": 1000,
+     "wanted": "dom",
+     "webglError": null
+    }
+   }
+  }
+ },
+ {
+  "name": "flood-dom-color",
+  "run": 3,
+  "wallSeconds": 23.386,
+  "exit": 0,
+  "args": {
+   "bytes": "104857600",
+   "pattern": "color",
+   "renderer": "dom",
+   "scenario": "flood",
+   "timeout": "900"
+  },
+  "host": {
+   "arch": "aarch64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": "true",
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "25.6.0",
+   "os": "macos",
+   "osVersion": "macOS 26.7.2 Tahoe",
+   "rawInputs": 276,
+   "tauri": "2.13.0",
+   "webview": "21624.5.1.11.3"
+  },
+  "result": {
+   "bytes": 104857600,
+   "complete": true,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 4,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 642,
+     "width": 1024
+    }
+   },
+   "firstByteMs": 28,
+   "flow": {
+    "batchMax": 262144,
+    "flushWhenFull": true,
+    "frameMs": 16,
+    "highWater": 1048576,
+    "lowWater": 262144
+   },
+   "flowStats": {
+    "acked": 104857600,
+    "maxOutstanding": 1310720,
+    "messages": 400,
+    "pausedMs": 13050.914,
+    "pauses": 99,
+    "pumpMs": 13068.187,
+    "sent": 104857600
+   },
+   "frames": {
+    "fps": 59.2,
+    "frames": 791,
+    "gapMs": {
+     "max": 86,
+     "mean": 16.898,
+     "min": 6,
+     "n": 791,
+     "p50": 17,
+     "p95": 21,
+     "p99": 29
+    },
+    "gapsOver100ms": 0,
+    "gapsOver250ms": 0,
+    "gapsOver50ms": 1
+   },
+   "lastLine": "END-OF-FLOOD 104857600",
+   "megabytes": 100,
+   "megabytesPerSecond": 7.5,
+   "memory": {
+    "afterMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 191.3
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 96.4
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 23.9
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.6
+      }
+     ],
+     "rssMb": 333.1
+    },
+    "beforeMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.1
+      },
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 69.2
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 23.9
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.6
+      }
+     ],
+     "rssMb": 208.7
+    },
+    "peakPrivateMb": 0,
+    "peakRssMb": 333,
+    "timelineMb": [
+     [
+      7084,
+      245.4,
+      0
+     ],
+     [
+      7343,
+      272.2,
+      0
+     ],
+     [
+      7578,
+      274.8,
+      0
+     ],
+     [
+      7941,
+      277,
+      0
+     ],
+     [
+      8211,
+      283.9,
+      0
+     ],
+     [
+      8560,
+      287.7,
+      0
+     ],
+     [
+      8915,
+      293.3,
+      0
+     ],
+     [
+      9215,
+      297.9,
+      0
+     ],
+     [
+      9537,
+      302.5,
+      0
+     ],
+     [
+      9837,
+      306.4,
+      0
+     ],
+     [
+      10189,
+      306.7,
+      0
+     ],
+     [
+      10550,
+      309.9,
+      0
+     ],
+     [
+      10848,
+      311.5,
+      0
+     ],
+     [
+      11099,
+      312.5,
+      0
+     ],
+     [
+      11451,
+      318.7,
+      0
+     ],
+     [
+      11812,
+      322.8,
+      0
+     ],
+     [
+      12159,
+      328.2,
+      0
+     ],
+     [
+      12509,
+      328.8,
+      0
+     ],
+     [
+      12834,
+      328.8,
+      0
+     ],
+     [
+      13109,
+      328.8,
+      0
+     ],
+     [
+      13451,
+      328.8,
+      0
+     ],
+     [
+      13806,
+      328.8,
+      0
+     ],
+     [
+      14116,
+      328.8,
+      0
+     ],
+     [
+      14377,
+      328.9,
+      0
+     ],
+     [
+      14724,
+      328.9,
+      0
+     ],
+     [
+      15081,
+      331.2,
+      0
+     ],
+     [
+      15311,
+      331.2,
+      0
+     ],
+     [
+      15560,
+      331.2,
+      0
+     ],
+     [
+      15911,
+      331.3,
+      0
+     ],
+     [
+      16242,
+      331.3,
+      0
+     ],
+     [
+      16596,
+      331.3,
+      0
+     ],
+     [
+      16930,
+      332.2,
+      0
+     ],
+     [
+      17290,
+      332.5,
+      0
+     ],
+     [
+      17643,
+      332.4,
+      0
+     ],
+     [
+      17996,
+      332.7,
+      0
+     ],
+     [
+      18340,
+      332.8,
+      0
+     ],
+     [
+      18700,
+      332.8,
+      0
+     ],
+     [
+      19047,
+      332.9,
+      0
+     ],
+     [
+      19340,
+      332.9,
+      0
+     ],
+     [
+      19650,
+      332.9,
+      0
+     ],
+     [
+      19988,
+      333,
+      0
+     ],
+     [
+      20244,
+      333,
+      0
+     ]
+    ]
+   },
+   "nativeLoopMs": {
+    "max": 26.22,
+    "mean": 0.669,
+    "min": 0.023,
+    "n": 108,
+    "p50": 0.188,
+    "p95": 1.719,
+    "p99": 3.059
+   },
+   "otherSession": {
+    "duringFlood": {
+     "echoMs": {
+      "max": 37,
+      "mean": 7.255,
+      "min": 1,
+      "n": 220,
+      "p50": 4,
+      "p95": 18,
+      "p99": 23
+     },
+     "invokeMs": {
+      "max": 36,
+      "mean": 5.377,
+      "min": 0,
+      "n": 220,
+      "p50": 3,
+      "p95": 15,
+      "p99": 20
+     },
+     "timeouts": 0
+    },
+    "idle": {
+     "echoMs": {
+      "max": 5,
+      "mean": 2.464,
+      "min": 1,
+      "n": 56,
+      "p50": 2,
+      "p95": 4,
+      "p99": 5
+     },
+     "invokeMs": {
+      "max": 4,
+      "mean": 1.714,
+      "min": 1,
+      "n": 56,
+      "p50": 2,
+      "p95": 3,
+      "p99": 4
+     },
+     "timeouts": 0
+    }
+   },
+   "pattern": "color",
+   "processedSeconds": 13.297,
+   "scenario": "flood",
+   "seconds": 13.314,
+   "session": {
+    "drawn": 104857600,
+    "largestMessage": 262144,
+    "messages": 400,
+    "nonBinaryMessages": 0,
+    "received": 104857600
+   },
+   "sink": "xterm",
+   "sliceBytes": 32768,
+   "source": "synthetic",
+   "timers": {
+    "lateMs": {
+     "max": 72,
+     "mean": 6.186,
+     "min": 0,
+     "n": 828,
+     "p50": 6,
+     "p95": 13,
+     "p99": 18
+    },
+    "over100ms": 0,
+    "over50ms": 1
+   },
+   "views": {
+    "main": {
+     "bufferLines": 1041,
+     "cols": 129,
+     "contextLosses": 0,
+     "renderer": "dom",
+     "rows": 41,
+     "scrollback": 1000,
+     "wanted": "dom",
+     "webglError": null
+    },
+    "side": {
+     "bufferLines": 10,
+     "cols": 129,
+     "contextLosses": 0,
+     "renderer": "dom",
+     "rows": 10,
+     "scrollback": 1000,
+     "wanted": "dom",
+     "webglError": null
+    }
+   }
+  }
+ },
+ {
+  "name": "flood-channel-only",
+  "run": 1,
+  "wallSeconds": 10.297,
+  "exit": 0,
+  "args": {
+   "bytes": "104857600",
+   "pattern": "plain",
+   "scenario": "flood",
+   "sink": "null",
+   "timeout": "900"
+  },
+  "host": {
+   "arch": "aarch64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": "true",
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "25.6.0",
+   "os": "macos",
+   "osVersion": "macOS 26.7.2 Tahoe",
+   "rawInputs": 57,
+   "tauri": "2.13.0",
+   "webview": "21624.5.1.11.3"
+  },
+  "result": {
+   "bytes": 104857600,
+   "complete": true,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 4,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 642,
+     "width": 1024
+    }
+   },
+   "firstByteMs": 10,
+   "flow": {
+    "batchMax": 262144,
+    "flushWhenFull": true,
+    "frameMs": 16,
+    "highWater": 1048576,
+    "lowWater": 262144
+   },
+   "flowStats": {
+    "acked": 104857600,
+    "maxOutstanding": 1310720,
+    "messages": 400,
+    "pausedMs": 352.23,
+    "pauses": 80,
+    "pumpMs": 369.918,
+    "sent": 104857600
+   },
+   "frames": {
+    "fps": 59.9,
+    "frames": 27,
+    "gapMs": {
+     "max": 20,
+     "mean": 16.704,
+     "min": 13,
+     "n": 27,
+     "p50": 17,
+     "p95": 20,
+     "p99": 20
+    },
+    "gapsOver100ms": 0,
+    "gapsOver250ms": 0,
+    "gapsOver50ms": 0
+   },
+   "lastLine": null,
+   "megabytes": 100,
+   "megabytesPerSecond": 252.5,
+   "memory": {
+    "afterMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 136.7
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 96.9
+      },
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 47.3
+      },
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 46.2
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 36.3
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 23.2
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.5
+      }
+     ],
+     "rssMb": 408
+    },
+    "beforeMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.6
+      },
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 91.4
+      },
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 47.3
+      },
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 46.2
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 36.1
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 23.2
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.5
+      }
+     ],
+     "rssMb": 360.3
+    },
+    "peakPrivateMb": 0,
+    "peakRssMb": 407.5,
+    "timelineMb": [
+     [
+      7011,
+      407.5,
+      0
+     ]
+    ]
+   },
+   "nativeLoopMs": {
+    "max": 0.51,
+    "mean": 0.247,
+    "min": 0.049,
+    "n": 5,
+    "p50": 0.096,
+    "p95": 0.51,
+    "p99": 0.51
+   },
+   "otherSession": {
+    "duringFlood": {
+     "echoMs": {
+      "max": 5,
+      "mean": 3.111,
+      "min": 2,
+      "n": 9,
+      "p50": 3,
+      "p95": 5,
+      "p99": 5
+     },
+     "invokeMs": {
+      "max": 3,
+      "mean": 1.778,
+      "min": 1,
+      "n": 9,
+      "p50": 2,
+      "p95": 3,
+      "p99": 3
+     },
+     "timeouts": 0
+    },
+    "idle": {
+     "echoMs": {
+      "max": 158,
+      "mean": 9.854,
+      "min": 1,
+      "n": 48,
+      "p50": 3,
+      "p95": 20,
+      "p99": 158
+     },
+     "invokeMs": {
+      "max": 142,
+      "mean": 5.875,
+      "min": 1,
+      "n": 48,
+      "p50": 2,
+      "p95": 15,
+      "p99": 142
+     },
+     "timeouts": 0
+    }
+   },
+   "pattern": "plain",
+   "processedSeconds": 0.378,
+   "scenario": "flood",
+   "seconds": 0.396,
+   "session": {
+    "drawn": 104857600,
+    "largestMessage": 262144,
+    "messages": 400,
+    "nonBinaryMessages": 0,
+    "received": 104857600
+   },
+   "sink": "null",
+   "sliceBytes": 32768,
+   "source": "synthetic",
+   "timers": {
+    "lateMs": {
+     "max": 6,
+     "mean": 2.528,
+     "min": 1,
+     "n": 36,
+     "p50": 2,
+     "p95": 5,
+     "p99": 6
+    },
+    "over100ms": 0,
+    "over50ms": 0
+   },
+   "views": {
+    "main": {
+     "bufferLines": 41,
+     "cols": 144,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 41,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    },
+    "side": {
+     "bufferLines": 10,
+     "cols": 144,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 10,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    }
+   }
+  }
+ },
+ {
+  "name": "flood-channel-only",
+  "run": 2,
+  "wallSeconds": 10.152,
+  "exit": 0,
+  "args": {
+   "bytes": "104857600",
+   "pattern": "plain",
+   "scenario": "flood",
+   "sink": "null",
+   "timeout": "900"
+  },
+  "host": {
+   "arch": "aarch64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": "true",
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "25.6.0",
+   "os": "macos",
+   "osVersion": "macOS 26.7.2 Tahoe",
+   "rawInputs": 68,
+   "tauri": "2.13.0",
+   "webview": "21624.5.1.11.3"
+  },
+  "result": {
+   "bytes": 104857600,
+   "complete": true,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 4,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 642,
+     "width": 1024
+    }
+   },
+   "firstByteMs": 19,
+   "flow": {
+    "batchMax": 262144,
+    "flushWhenFull": true,
+    "frameMs": 16,
+    "highWater": 1048576,
+    "lowWater": 262144
+   },
+   "flowStats": {
+    "acked": 104857600,
+    "maxOutstanding": 1310720,
+    "messages": 400,
+    "pausedMs": 482.657,
+    "pauses": 80,
+    "pumpMs": 508.232,
+    "sent": 104857600
+   },
+   "frames": {
+    "fps": 60.9,
+    "frames": 36,
+    "gapMs": {
+     "max": 29,
+     "mean": 16.417,
+     "min": 6,
+     "n": 36,
+     "p50": 16,
+     "p95": 25,
+     "p99": 29
+    },
+    "gapsOver100ms": 0,
+    "gapsOver250ms": 0,
+    "gapsOver50ms": 0
+   },
+   "lastLine": null,
+   "megabytes": 100,
+   "megabytesPerSecond": 184.5,
+   "memory": {
+    "afterMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 146.6
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 97.1
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 36.8
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 25
+      }
+     ],
+     "rssMb": 305.5
+    },
+    "beforeMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 95.3
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 95
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 36.6
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 25
+      }
+     ],
+     "rssMb": 251.9
+    },
+    "peakPrivateMb": 0,
+    "peakRssMb": 304.5,
+    "timelineMb": [
+     [
+      6443,
+      282.3,
+      0
+     ],
+     [
+      6761,
+      304.5,
+      0
+     ]
+    ]
+   },
+   "nativeLoopMs": {
+    "max": 2.827,
+    "mean": 0.798,
+    "min": 0.134,
+    "n": 5,
+    "p50": 0.288,
+    "p95": 2.827,
+    "p99": 2.827
+   },
+   "otherSession": {
+    "duringFlood": {
+     "echoMs": {
+      "max": 19,
+      "mean": 4.333,
+      "min": 2,
+      "n": 12,
+      "p50": 3,
+      "p95": 19,
+      "p99": 19
+     },
+     "invokeMs": {
+      "max": 18,
+      "mean": 3.5,
+      "min": 1,
+      "n": 12,
+      "p50": 2,
+      "p95": 18,
+      "p99": 18
+     },
+     "timeouts": 0
+    },
+    "idle": {
+     "echoMs": {
+      "max": 5,
+      "mean": 3.143,
+      "min": 1,
+      "n": 56,
+      "p50": 3,
+      "p95": 5,
+      "p99": 5
+     },
+     "invokeMs": {
+      "max": 5,
+      "mean": 2.214,
+      "min": 1,
+      "n": 56,
+      "p50": 2,
+      "p95": 3,
+      "p99": 5
+     },
+     "timeouts": 0
+    }
+   },
+   "pattern": "plain",
+   "processedSeconds": 0.516,
+   "scenario": "flood",
+   "seconds": 0.542,
+   "session": {
+    "drawn": 104857600,
+    "largestMessage": 262144,
+    "messages": 400,
+    "nonBinaryMessages": 0,
+    "received": 104857600
+   },
+   "sink": "null",
+   "sliceBytes": 32768,
+   "source": "synthetic",
+   "timers": {
+    "lateMs": {
+     "max": 7,
+     "mean": 2.604,
+     "min": 0,
+     "n": 48,
+     "p50": 2,
+     "p95": 5,
+     "p99": 7
+    },
+    "over100ms": 0,
+    "over50ms": 0
+   },
+   "views": {
+    "main": {
+     "bufferLines": 41,
+     "cols": 144,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 41,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    },
+    "side": {
+     "bufferLines": 10,
+     "cols": 144,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 10,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    }
+   }
+  }
+ },
+ {
+  "name": "flood-channel-only",
+  "run": 3,
+  "wallSeconds": 10.09,
+  "exit": 0,
+  "args": {
+   "bytes": "104857600",
+   "pattern": "plain",
+   "scenario": "flood",
+   "sink": "null",
+   "timeout": "900"
+  },
+  "host": {
+   "arch": "aarch64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": "true",
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "25.6.0",
+   "os": "macos",
+   "osVersion": "macOS 26.7.2 Tahoe",
+   "rawInputs": 62,
+   "tauri": "2.13.0",
+   "webview": "21624.5.1.11.3"
+  },
+  "result": {
+   "bytes": 104857600,
+   "complete": true,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 4,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 642,
+     "width": 1024
+    }
+   },
+   "firstByteMs": 16,
+   "flow": {
+    "batchMax": 262144,
+    "flushWhenFull": true,
+    "frameMs": 16,
+    "highWater": 1048576,
+    "lowWater": 262144
+   },
+   "flowStats": {
+    "acked": 104857600,
+    "maxOutstanding": 1310720,
+    "messages": 401,
+    "pausedMs": 590.081,
+    "pauses": 80,
+    "pumpMs": 609.239,
+    "sent": 104857600
+   },
+   "frames": {
+    "fps": 60.4,
+    "frames": 41,
+    "gapMs": {
+     "max": 24,
+     "mean": 16.561,
+     "min": 8,
+     "n": 41,
+     "p50": 16,
+     "p95": 23,
+     "p99": 24
+    },
+    "gapsOver100ms": 0,
+    "gapsOver250ms": 0,
+    "gapsOver50ms": 0
+   },
+   "lastLine": null,
+   "megabytes": 100,
+   "megabytesPerSecond": 152.7,
+   "memory": {
+    "afterMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 142
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 97.1
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 36.5
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 22
+      }
+     ],
+     "rssMb": 297.6
+    },
+    "beforeMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.9
+      },
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 91
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 36.3
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 22
+      }
+     ],
+     "rssMb": 244.2
+    },
+    "peakPrivateMb": 0,
+    "peakRssMb": 297.6,
+    "timelineMb": [
+     [
+      6361,
+      274.2,
+      0
+     ],
+     [
+      6607,
+      296.9,
+      0
+     ],
+     [
+      6824,
+      297.6,
+      0
+     ]
+    ]
+   },
+   "nativeLoopMs": {
+    "max": 2.633,
+    "mean": 1.077,
+    "min": 0.172,
+    "n": 6,
+    "p50": 0.981,
+    "p95": 2.633,
+    "p99": 2.633
+   },
+   "otherSession": {
+    "duringFlood": {
+     "echoMs": {
+      "max": 10,
+      "mean": 5.727,
+      "min": 2,
+      "n": 11,
+      "p50": 6,
+      "p95": 10,
+      "p99": 10
+     },
+     "invokeMs": {
+      "max": 7,
+      "mean": 3.182,
+      "min": 1,
+      "n": 11,
+      "p50": 3,
+      "p95": 7,
+      "p99": 7
+     },
+     "timeouts": 0
+    },
+    "idle": {
+     "echoMs": {
+      "max": 6,
+      "mean": 3.529,
+      "min": 2,
+      "n": 51,
+      "p50": 3,
+      "p95": 5,
+      "p99": 6
+     },
+     "invokeMs": {
+      "max": 4,
+      "mean": 2.373,
+      "min": 1,
+      "n": 51,
+      "p50": 2,
+      "p95": 3,
+      "p99": 4
+     },
+     "timeouts": 0
+    }
+   },
+   "pattern": "plain",
+   "processedSeconds": 0.62,
+   "scenario": "flood",
+   "seconds": 0.655,
+   "session": {
+    "drawn": 104857600,
+    "largestMessage": 262144,
+    "messages": 401,
+    "nonBinaryMessages": 0,
+    "received": 104857600
+   },
+   "sink": "null",
+   "sliceBytes": 32768,
+   "source": "synthetic",
+   "timers": {
+    "lateMs": {
+     "max": 6,
+     "mean": 2.255,
+     "min": 0,
+     "n": 55,
+     "p50": 2,
+     "p95": 5,
+     "p99": 6
+    },
+    "over100ms": 0,
+    "over50ms": 0
+   },
+   "views": {
+    "main": {
+     "bufferLines": 41,
+     "cols": 144,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 41,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    },
+    "side": {
+     "bufferLines": 10,
+     "cols": 144,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 10,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    }
+   }
+  }
+ },
+ {
+  "name": "flood-webgl-plain-whole-batches",
+  "run": 1,
+  "wallSeconds": 13.143,
+  "exit": 0,
+  "args": {
+   "bytes": "104857600",
+   "pattern": "plain",
+   "renderer": "webgl",
+   "scenario": "flood",
+   "slice-bytes": "0",
+   "timeout": "900"
+  },
+  "host": {
+   "arch": "aarch64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": "true",
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "25.6.0",
+   "os": "macos",
+   "osVersion": "macOS 26.7.2 Tahoe",
+   "rawInputs": 93,
+   "tauri": "2.13.0",
+   "webview": "21624.5.1.11.3"
+  },
+  "result": {
+   "bytes": 104857600,
+   "complete": true,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 4,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 642,
+     "width": 1024
+    }
+   },
+   "firstByteMs": 40,
+   "flow": {
+    "batchMax": 262144,
+    "flushWhenFull": true,
+    "frameMs": 16,
+    "highWater": 1048576,
+    "lowWater": 262144
+   },
+   "flowStats": {
+    "acked": 104857600,
+    "maxOutstanding": 1310720,
+    "messages": 465,
+    "pausedMs": 2394.246,
+    "pauses": 98,
+    "pumpMs": 2414.524,
+    "sent": 104857600
+   },
+   "frames": {
+    "fps": 58,
+    "frames": 145,
+    "gapMs": {
+     "max": 62,
+     "mean": 17.234,
+     "min": 2,
+     "n": 145,
+     "p50": 17,
+     "p95": 27,
+     "p99": 47
+    },
+    "gapsOver100ms": 0,
+    "gapsOver250ms": 0,
+    "gapsOver50ms": 1
+   },
+   "lastLine": "END-OF-FLOOD 104857600",
+   "megabytes": 100,
+   "megabytesPerSecond": 40.8,
+   "memory": {
+    "afterMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 170.5
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 96.9
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 41
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.5
+      }
+     ],
+     "rssMb": 329.9
+    },
+    "beforeMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.4
+      },
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 90.8
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 38.1
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.6
+      }
+     ],
+     "rssMb": 244.9
+    },
+    "peakPrivateMb": 0,
+    "peakRssMb": 329.8,
+    "timelineMb": [
+     [
+      7555,
+      279.9,
+      0
+     ],
+     [
+      7894,
+      309.5,
+      0
+     ],
+     [
+      8239,
+      319.3,
+      0
+     ],
+     [
+      8456,
+      325.6,
+      0
+     ],
+     [
+      8706,
+      328.8,
+      0
+     ],
+     [
+      9042,
+      328.2,
+      0
+     ],
+     [
+      9359,
+      329.4,
+      0
+     ],
+     [
+      9568,
+      328.7,
+      0
+     ],
+     [
+      9858,
+      329.8,
+      0
+     ]
+    ]
+   },
+   "nativeLoopMs": {
+    "max": 1.386,
+    "mean": 0.285,
+    "min": 0.025,
+    "n": 23,
+    "p50": 0.113,
+    "p95": 0.974,
+    "p99": 1.386
+   },
+   "otherSession": {
+    "duringFlood": {
+     "echoMs": {
+      "max": 55,
+      "mean": 10.3,
+      "min": 2,
+      "n": 40,
+      "p50": 7,
+      "p95": 24,
+      "p99": 55
+     },
+     "invokeMs": {
+      "max": 39,
+      "mean": 6.65,
+      "min": 1,
+      "n": 40,
+      "p50": 4,
+      "p95": 19,
+      "p99": 39
+     },
+     "timeouts": 0
+    },
+    "idle": {
+     "echoMs": {
+      "max": 6,
+      "mean": 3.321,
+      "min": 2,
+      "n": 53,
+      "p50": 3,
+      "p95": 4,
+      "p99": 6
+     },
+     "invokeMs": {
+      "max": 4,
+      "mean": 2.094,
+      "min": 1,
+      "n": 53,
+      "p50": 2,
+      "p95": 3,
+      "p99": 4
+     },
+     "timeouts": 0
+    }
+   },
+   "pattern": "plain",
+   "processedSeconds": 2.446,
+   "scenario": "flood",
+   "seconds": 2.45,
+   "session": {
+    "drawn": 104857600,
+    "largestMessage": 262144,
+    "messages": 465,
+    "nonBinaryMessages": 0,
+    "received": 104857600
+   },
+   "sink": "xterm",
+   "sliceBytes": 0,
+   "source": "synthetic",
+   "timers": {
+    "lateMs": {
+     "max": 44,
+     "mean": 8.386,
+     "min": 0,
+     "n": 140,
+     "p50": 8,
+     "p95": 18,
+     "p99": 23
+    },
+    "over100ms": 0,
+    "over50ms": 0
+   },
+   "views": {
+    "main": {
+     "bufferLines": 1041,
+     "cols": 144,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 41,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    },
+    "side": {
+     "bufferLines": 10,
+     "cols": 144,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 10,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    }
+   }
+  }
+ },
+ {
+  "name": "flood-webgl-plain-one-batch-per-frame",
+  "run": 1,
+  "wallSeconds": 14.433,
+  "exit": 0,
+  "args": {
+   "batch-max": "1048576",
+   "bytes": "104857600",
+   "flush-when-full": "0",
+   "high-water": "2097152",
+   "low-water": "524288",
+   "pattern": "plain",
+   "renderer": "webgl",
+   "scenario": "flood",
+   "timeout": "900"
+  },
+  "host": {
+   "arch": "aarch64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": "true",
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "25.6.0",
+   "os": "macos",
+   "osVersion": "macOS 26.7.2 Tahoe",
+   "rawInputs": 139,
+   "tauri": "2.13.0",
+   "webview": "21624.5.1.11.3"
+  },
+  "result": {
+   "bytes": 104857600,
+   "complete": true,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 4,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 642,
+     "width": 1024
+    }
+   },
+   "firstByteMs": 18,
+   "flow": {
+    "batchMax": 1048576,
+    "flushWhenFull": false,
+    "frameMs": 16,
+    "highWater": 2097152,
+    "lowWater": 524288
+   },
+   "flowStats": {
+    "acked": 104857600,
+    "maxOutstanding": 3047424,
+    "messages": 131,
+    "pausedMs": 2372.721,
+    "pauses": 31,
+    "pumpMs": 4201.426,
+    "sent": 104857600
+   },
+   "frames": {
+    "fps": 59.9,
+    "frames": 261,
+    "gapMs": {
+     "max": 38,
+     "mean": 16.693,
+     "min": 6,
+     "n": 261,
+     "p50": 17,
+     "p95": 19,
+     "p99": 22
+    },
+    "gapsOver100ms": 0,
+    "gapsOver250ms": 0,
+    "gapsOver50ms": 0
+   },
+   "lastLine": "END-OF-FLOOD 104857600",
+   "megabytes": 100,
+   "megabytesPerSecond": 23,
+   "memory": {
+    "afterMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 163.6
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 97.3
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 39.8
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.8
+      }
+     ],
+     "rssMb": 322.5
+    },
+    "beforeMb": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.4
+      },
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 90.8
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 36.3
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.8
+      }
+     ],
+     "rssMb": 243.2
+    },
+    "peakPrivateMb": 0,
+    "peakRssMb": 322.4,
+    "timelineMb": [
+     [
+      7011,
+      279.6,
+      0
+     ],
+     [
+      7302,
+      293.6,
+      0
+     ],
+     [
+      7658,
+      301.3,
+      0
+     ],
+     [
+      7960,
+      307.2,
+      0
+     ],
+     [
+      8263,
+      319.9,
+      0
+     ],
+     [
+      8527,
+      319.1,
+      0
+     ],
+     [
+      8846,
+      319.9,
+      0
+     ],
+     [
+      9151,
+      319.5,
+      0
+     ],
+     [
+      9435,
+      320.3,
+      0
+     ],
+     [
+      9779,
+      321.3,
+      0
+     ],
+     [
+      10083,
+      321.7,
+      0
+     ],
+     [
+      10292,
+      321.7,
+      0
+     ],
+     [
+      10611,
+      322.4,
+      0
+     ],
+     [
+      10973,
+      322.4,
+      0
+     ]
+    ]
+   },
+   "nativeLoopMs": {
+    "max": 2.48,
+    "mean": 0.445,
+    "min": 0.019,
+    "n": 35,
+    "p50": 0.242,
+    "p95": 1.717,
+    "p99": 2.48
+   },
+   "otherSession": {
+    "duringFlood": {
+     "echoMs": {
+      "max": 17,
+      "mean": 3.06,
+      "min": 1,
+      "n": 83,
+      "p50": 2,
+      "p95": 8,
+      "p99": 17
+     },
+     "invokeMs": {
+      "max": 15,
+      "mean": 2.398,
+      "min": 0,
+      "n": 83,
+      "p50": 2,
+      "p95": 6,
+      "p99": 15
+     },
+     "timeouts": 0
+    },
+    "idle": {
+     "echoMs": {
+      "max": 4,
+      "mean": 1.982,
+      "min": 1,
+      "n": 56,
+      "p50": 2,
+      "p95": 4,
+      "p99": 4
+     },
+     "invokeMs": {
+      "max": 3,
+      "mean": 1.357,
+      "min": 1,
+      "n": 56,
+      "p50": 1,
+      "p95": 3,
+      "p99": 3
+     },
+     "timeouts": 0
+    }
+   },
+   "pattern": "plain",
+   "processedSeconds": 4.336,
+   "scenario": "flood",
+   "seconds": 4.356,
+   "session": {
+    "drawn": 104857600,
+    "largestMessage": 1048576,
+    "messages": 131,
+    "nonBinaryMessages": 0,
+    "received": 104857600
+   },
+   "sink": "xterm",
+   "sliceBytes": 32768,
+   "source": "synthetic",
+   "timers": {
+    "lateMs": {
+     "max": 34,
+     "mean": 2.27,
+     "min": 0,
+     "n": 355,
+     "p50": 2,
+     "p95": 4,
+     "p99": 6
+    },
+    "over100ms": 0,
+    "over50ms": 0
+   },
+   "views": {
+    "main": {
+     "bufferLines": 1041,
+     "cols": 144,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 41,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    },
+    "side": {
+     "bufferLines": 10,
+     "cols": 144,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 10,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    }
+   }
+  }
+ },
+ {
+  "name": "latency-idle",
+  "run": 1,
+  "wallSeconds": 51.094,
+  "exit": 0,
+  "args": {
+   "os-keys": "1",
+   "scenario": "latency",
+   "timeout": "240"
+  },
+  "host": {
+   "arch": "aarch64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": "true",
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "25.6.0",
+   "os": "macos",
+   "osVersion": "macOS 26.7.2 Tahoe",
+   "rawInputs": 465,
+   "tauri": "2.13.0",
+   "webview": "21624.5.1.11.3"
+  },
+  "result": {
+   "backgroundFlood": null,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 4,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 642,
+     "width": 1024
+    }
+   },
+   "fromPage": {
+    "echoMs": {
+     "max": 47,
+     "mean": 3.513,
+     "min": 1,
+     "n": 265,
+     "p50": 3,
+     "p95": 5,
+     "p99": 12
+    },
+    "invokeMs": {
+     "max": 45,
+     "mean": 2.483,
+     "min": 0,
+     "n": 265,
+     "p50": 2,
+     "p95": 4,
+     "p99": 8
+    },
+    "timeouts": 0
+   },
+   "osKeys": {
+    "keyEventToOnDataMs": {
+     "max": 184,
+     "mean": 5.885,
+     "min": 2,
+     "n": 200,
+     "p50": 3,
+     "p95": 16,
+     "p99": 25
+    },
+    "lost": 0,
+    "pageHadFocus": true,
+    "pressToInputMs": {
+     "max": 186.227,
+     "mean": 6.787,
+     "min": 2.034,
+     "n": 200,
+     "p50": 4.05,
+     "p95": 17.5,
+     "p99": 28.705
+    },
+    "stopped": null
+   },
+   "scenario": "latency",
+   "source": "echo",
+   "view": {
+    "bufferLines": 41,
+    "cols": 144,
+    "contextLosses": 0,
+    "renderer": "webgl",
+    "rows": 41,
+    "scrollback": 1000,
+    "wanted": "webgl",
+    "webglError": null
+   }
+  }
+ },
+ {
+  "name": "latency-during-flood",
+  "run": 1,
+  "wallSeconds": 52.297,
+  "exit": 0,
+  "args": {
+   "background-flood": "1",
+   "os-keys": "1",
+   "scenario": "latency",
+   "timeout": "240"
+  },
+  "host": {
+   "arch": "aarch64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": "true",
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "25.6.0",
+   "os": "macos",
+   "osVersion": "macOS 26.7.2 Tahoe",
+   "rawInputs": 482,
+   "tauri": "2.13.0",
+   "webview": "21624.5.1.11.3"
+  },
+  "result": {
+   "backgroundFlood": {
+    "megabytes": 1109.4,
+    "megabytesPerSecond": 23.3,
+    "sink": "xterm",
+    "sliceBytes": 32768,
+    "view": {
+     "bufferLines": 1041,
+     "cols": 144,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 41,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    }
+   },
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 4,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 642,
+     "width": 1024
+    }
+   },
+   "fromPage": {
+    "echoMs": {
+     "max": 20,
+     "mean": 2.865,
+     "min": 1,
+     "n": 282,
+     "p50": 2,
+     "p95": 5,
+     "p99": 9
+    },
+    "invokeMs": {
+     "max": 7,
+     "mean": 1.961,
+     "min": 0,
+     "n": 282,
+     "p50": 2,
+     "p95": 4,
+     "p99": 6
+    },
+    "timeouts": 0
+   },
+   "osKeys": {
+    "keyEventToOnDataMs": {
+     "max": 72,
+     "mean": 12.44,
+     "min": 3,
+     "n": 200,
+     "p50": 11,
+     "p95": 20,
+     "p99": 23
+    },
+    "lost": 0,
+    "pageHadFocus": true,
+    "pressToInputMs": {
+     "max": 77.22,
+     "mean": 13.315,
+     "min": 3.868,
+     "n": 200,
+     "p50": 11.847,
+     "p95": 20.9,
+     "p99": 23.934
+    },
+    "stopped": null
+   },
+   "scenario": "latency",
+   "source": "echo",
+   "view": {
+    "bufferLines": 10,
+    "cols": 144,
+    "contextLosses": 0,
+    "renderer": "webgl",
+    "rows": 10,
+    "scrollback": 1000,
+    "wanted": "webgl",
+    "webglError": null
+   }
+  }
+ },
+ {
+  "name": "latency-during-flood-whole-batches",
+  "run": 1,
+  "wallSeconds": 52.465,
+  "exit": 0,
+  "args": {
+   "background-flood": "1",
+   "os-keys": "1",
+   "scenario": "latency",
+   "slice-bytes": "0",
+   "timeout": "240"
+  },
+  "host": {
+   "arch": "aarch64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": "true",
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "25.6.0",
+   "os": "macos",
+   "osVersion": "macOS 26.7.2 Tahoe",
+   "rawInputs": 439,
+   "tauri": "2.13.0",
+   "webview": "21624.5.1.11.3"
+  },
+  "result": {
+   "backgroundFlood": {
+    "megabytes": 2382.8,
+    "megabytesPerSecond": 49.6,
+    "sink": "xterm",
+    "sliceBytes": 0,
+    "view": {
+     "bufferLines": 1041,
+     "cols": 144,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 41,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    }
+   },
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 4,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 642,
+     "width": 1024
+    }
+   },
+   "fromPage": {
+    "echoMs": {
+     "max": 26,
+     "mean": 7.423,
+     "min": 2,
+     "n": 239,
+     "p50": 5,
+     "p95": 16,
+     "p99": 20
+    },
+    "invokeMs": {
+     "max": 22,
+     "mean": 5.188,
+     "min": 1,
+     "n": 239,
+     "p50": 3,
+     "p95": 14,
+     "p99": 16
+    },
+    "timeouts": 0
+   },
+   "osKeys": {
+    "keyEventToOnDataMs": {
+     "max": 39,
+     "mean": 15.465,
+     "min": 3,
+     "n": 200,
+     "p50": 15,
+     "p95": 27,
+     "p99": 36
+    },
+    "lost": 0,
+    "pageHadFocus": true,
+    "pressToInputMs": {
+     "max": 40.018,
+     "mean": 16.281,
+     "min": 3.983,
+     "n": 200,
+     "p50": 15.668,
+     "p95": 28.214,
+     "p99": 38.919
+    },
+    "stopped": null
+   },
+   "scenario": "latency",
+   "source": "echo",
+   "view": {
+    "bufferLines": 10,
+    "cols": 144,
+    "contextLosses": 0,
+    "renderer": "webgl",
+    "rows": 10,
+    "scrollback": 1000,
+    "wanted": "webgl",
+    "webglError": null
+   }
+  }
+ },
+ {
+  "name": "latency-during-channel-only-flood",
+  "run": 1,
+  "wallSeconds": 51.706,
+  "exit": 0,
+  "args": {
+   "background-flood": "1",
+   "os-keys": "1",
+   "scenario": "latency",
+   "sink": "null",
+   "timeout": "240"
+  },
+  "host": {
+   "arch": "aarch64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": "true",
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "25.6.0",
+   "os": "macos",
+   "osVersion": "macOS 26.7.2 Tahoe",
+   "rawInputs": 485,
+   "tauri": "2.13.0",
+   "webview": "21624.5.1.11.3"
+  },
+  "result": {
+   "backgroundFlood": {
+    "megabytes": 15635.5,
+    "megabytesPerSecond": 333.1,
+    "sink": "null",
+    "sliceBytes": 32768,
+    "view": {
+     "bufferLines": 41,
+     "cols": 144,
+     "contextLosses": 0,
+     "renderer": "webgl",
+     "rows": 41,
+     "scrollback": 1000,
+     "wanted": "webgl",
+     "webglError": null
+    }
+   },
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 4,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 642,
+     "width": 1024
+    }
+   },
+   "fromPage": {
+    "echoMs": {
+     "max": 11,
+     "mean": 2.596,
+     "min": 1,
+     "n": 285,
+     "p50": 2,
+     "p95": 5,
+     "p99": 8
+    },
+    "invokeMs": {
+     "max": 7,
+     "mean": 1.705,
+     "min": 0,
+     "n": 285,
+     "p50": 1,
+     "p95": 3,
+     "p99": 6
+    },
+    "timeouts": 0
+   },
+   "osKeys": {
+    "keyEventToOnDataMs": {
+     "max": 43,
+     "mean": 4.17,
+     "min": 2,
+     "n": 200,
+     "p50": 3,
+     "p95": 10,
+     "p99": 17
+    },
+    "lost": 0,
+    "pageHadFocus": true,
+    "pressToInputMs": {
+     "max": 43.618,
+     "mean": 4.889,
+     "min": 2.218,
+     "n": 200,
+     "p50": 3.832,
+     "p95": 11.022,
+     "p99": 17.428
+    },
+    "stopped": null
+   },
+   "scenario": "latency",
+   "source": "echo",
+   "view": {
+    "bufferLines": 10,
+    "cols": 144,
+    "contextLosses": 0,
+    "renderer": "webgl",
+    "rows": 10,
+    "scrollback": 1000,
+    "wanted": "webgl",
+    "webglError": null
+   }
+  }
+ },
+ {
+  "name": "sessions-scrollback-1000",
+  "run": 1,
+  "wallSeconds": 28.869,
+  "exit": 0,
+  "args": {
+   "scenario": "sessions",
+   "scrollback": "1000",
+   "sessions": "20",
+   "timeout": "600"
+  },
+  "host": {
+   "arch": "aarch64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": "true",
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "25.6.0",
+   "os": "macos",
+   "osVersion": "macOS 26.7.2 Tahoe",
+   "rawInputs": 0,
+   "tauri": "2.13.0",
+   "webview": "21624.5.1.11.3"
+  },
+  "result": {
+   "allBuffersFull": true,
+   "bufferLines": [
+    1040,
+    1040,
+    1040,
+    1040,
+    1040,
+    1040,
+    1040,
+    1040,
+    1040,
+    1040,
+    1040,
+    1040,
+    1040,
+    1040,
+    1040,
+    1040,
+    1040,
+    1040,
+    1040,
+    1040
+   ],
+   "cols": 120,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 4,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 642,
+     "width": 1024
+    }
+   },
+   "firstSessionMb": {
+    "privateMb": 0,
+    "rssMb": 63
+   },
+   "firstView": {
+    "bufferLines": 1040,
+    "cols": 120,
+    "contextLosses": 0,
+    "renderer": "webgl",
+    "rows": 40,
+    "scrollback": 1000,
+    "wanted": "webgl",
+    "webglError": null
+   },
+   "jsHeapAfter": null,
+   "linesFed": 1240,
+   "memory": {
+    "allSessions": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 206.9
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.4
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 34.4
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.4
+      }
+     ],
+     "rssMb": 357.1
+    },
+    "allSessionsLater": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 206.5
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.4
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 34.3
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.4
+      }
+     ],
+     "rssMb": 356.6
+    },
+    "emptyWindow": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.2
+      },
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 54
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 23.8
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.5
+      }
+     ],
+     "rssMb": 193.5
+    },
+    "oneSession": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 106.3
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.3
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 34.4
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.4
+      }
+     ],
+     "rssMb": 256.4
+    }
+   },
+   "perExtraSessionLaterMb": {
+    "privateMb": 0,
+    "rssMb": 5.3
+   },
+   "perExtraSessionMb": {
+    "privateMb": 0,
+    "rssMb": 5.3
+   },
+   "rows": 40,
+   "scenario": "sessions",
+   "scrollback": 1000,
+   "sessions": 20
+  }
+ },
+ {
+  "name": "sessions-scrollback-2000",
+  "run": 1,
+  "wallSeconds": 29.273,
+  "exit": 0,
+  "args": {
+   "scenario": "sessions",
+   "scrollback": "2000",
+   "sessions": "20",
+   "timeout": "600"
+  },
+  "host": {
+   "arch": "aarch64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": "true",
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "25.6.0",
+   "os": "macos",
+   "osVersion": "macOS 26.7.2 Tahoe",
+   "rawInputs": 0,
+   "tauri": "2.13.0",
+   "webview": "21624.5.1.11.3"
+  },
+  "result": {
+   "allBuffersFull": true,
+   "bufferLines": [
+    2040,
+    2040,
+    2040,
+    2040,
+    2040,
+    2040,
+    2040,
+    2040,
+    2040,
+    2040,
+    2040,
+    2040,
+    2040,
+    2040,
+    2040,
+    2040,
+    2040,
+    2040,
+    2040,
+    2040
+   ],
+   "cols": 120,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 4,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 642,
+     "width": 1024
+    }
+   },
+   "firstSessionMb": {
+    "privateMb": 0,
+    "rssMb": 71.4
+   },
+   "firstView": {
+    "bufferLines": 2040,
+    "cols": 120,
+    "contextLosses": 0,
+    "renderer": "webgl",
+    "rows": 40,
+    "scrollback": 2000,
+    "wanted": "webgl",
+    "webglError": null
+   },
+   "jsHeapAfter": null,
+   "linesFed": 2240,
+   "memory": {
+    "allSessions": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 245.1
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.5
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 34.4
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.4
+      }
+     ],
+     "rssMb": 395.5
+    },
+    "allSessionsLater": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 244.6
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.5
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 34.3
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.4
+      }
+     ],
+     "rssMb": 394.8
+    },
+    "emptyWindow": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.1
+      },
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 54.3
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 24
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.5
+      }
+     ],
+     "rssMb": 193.9
+    },
+    "oneSession": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 115
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.4
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 34.4
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.4
+      }
+     ],
+     "rssMb": 265.3
+    }
+   },
+   "perExtraSessionLaterMb": {
+    "privateMb": 0,
+    "rssMb": 6.8
+   },
+   "perExtraSessionMb": {
+    "privateMb": 0,
+    "rssMb": 6.9
+   },
+   "rows": 40,
+   "scenario": "sessions",
+   "scrollback": 2000,
+   "sessions": 20
+  }
+ },
+ {
+  "name": "sessions-scrollback-5000",
+  "run": 1,
+  "wallSeconds": 29.639,
+  "exit": 0,
+  "args": {
+   "scenario": "sessions",
+   "scrollback": "5000",
+   "sessions": "20",
+   "timeout": "600"
+  },
+  "host": {
+   "arch": "aarch64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": "true",
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "25.6.0",
+   "os": "macos",
+   "osVersion": "macOS 26.7.2 Tahoe",
+   "rawInputs": 0,
+   "tauri": "2.13.0",
+   "webview": "21624.5.1.11.3"
+  },
+  "result": {
+   "allBuffersFull": true,
+   "bufferLines": [
+    5040,
+    5040,
+    5040,
+    5040,
+    5040,
+    5040,
+    5040,
+    5040,
+    5040,
+    5040,
+    5040,
+    5040,
+    5040,
+    5040,
+    5040,
+    5040,
+    5040,
+    5040,
+    5040,
+    5040
+   ],
+   "cols": 120,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 4,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 642,
+     "width": 1024
+    }
+   },
+   "firstSessionMb": {
+    "privateMb": 0,
+    "rssMb": 90.7
+   },
+   "firstView": {
+    "bufferLines": 5040,
+    "cols": 120,
+    "contextLosses": 0,
+    "renderer": "webgl",
+    "rows": 40,
+    "scrollback": 5000,
+    "wanted": "webgl",
+    "webglError": null
+   },
+   "jsHeapAfter": null,
+   "linesFed": 5240,
+   "memory": {
+    "allSessions": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 365.3
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.8
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 33.2
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.6
+      }
+     ],
+     "rssMb": 514.9
+    },
+    "allSessionsLater": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 364.9
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.8
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 33.1
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.6
+      }
+     ],
+     "rssMb": 514.4
+    },
+    "emptyWindow": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.1
+      },
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 54.1
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 23.9
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.7
+      }
+     ],
+     "rssMb": 193.8
+    },
+    "oneSession": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 134.9
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.7
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 33.2
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.7
+      }
+     ],
+     "rssMb": 284.5
+    }
+   },
+   "perExtraSessionLaterMb": {
+    "privateMb": 0,
+    "rssMb": 12.1
+   },
+   "perExtraSessionMb": {
+    "privateMb": 0,
+    "rssMb": 12.1
+   },
+   "rows": 40,
+   "scenario": "sessions",
+   "scrollback": 5000,
+   "sessions": 20
+  }
+ },
+ {
+  "name": "sessions-scrollback-10000",
+  "run": 1,
+  "wallSeconds": 34.682,
+  "exit": 0,
+  "args": {
+   "scenario": "sessions",
+   "scrollback": "10000",
+   "sessions": "20",
+   "timeout": "600"
+  },
+  "host": {
+   "arch": "aarch64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": "true",
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "25.6.0",
+   "os": "macos",
+   "osVersion": "macOS 26.7.2 Tahoe",
+   "rawInputs": 0,
+   "tauri": "2.13.0",
+   "webview": "21624.5.1.11.3"
+  },
+  "result": {
+   "allBuffersFull": true,
+   "bufferLines": [
+    10040,
+    10040,
+    10040,
+    10040,
+    10040,
+    10040,
+    10040,
+    10040,
+    10040,
+    10040,
+    10040,
+    10040,
+    10040,
+    10040,
+    10040,
+    10040,
+    10040,
+    10040,
+    10040,
+    10040
+   ],
+   "cols": 120,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 4,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 642,
+     "width": 1024
+    }
+   },
+   "firstSessionMb": {
+    "privateMb": 0,
+    "rssMb": 101.2
+   },
+   "firstView": {
+    "bufferLines": 10040,
+    "cols": 120,
+    "contextLosses": 0,
+    "renderer": "webgl",
+    "rows": 40,
+    "scrollback": 10000,
+    "wanted": "webgl",
+    "webglError": null
+   },
+   "jsHeapAfter": null,
+   "linesFed": 10240,
+   "memory": {
+    "allSessions": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 677.8
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 96.1
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 33.6
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.5
+      }
+     ],
+     "rssMb": 829
+    },
+    "allSessionsLater": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 677.3
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 96
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 33.6
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.5
+      }
+     ],
+     "rssMb": 828.4
+    },
+    "emptyWindow": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 94.1
+      },
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 54.4
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 23.9
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.5
+      }
+     ],
+     "rssMb": 194
+    },
+    "oneSession": {
+     "privateMb": 0,
+     "processes": [
+      {
+       "name": "com.apple.WebKit.WebContent",
+       "privateMb": 0,
+       "rssMb": 144.2
+      },
+      {
+       "name": "spike-terminal",
+       "privateMb": 0,
+       "rssMb": 95.8
+      },
+      {
+       "name": "com.apple.WebKit.GPU",
+       "privateMb": 0,
+       "rssMb": 33.7
+      },
+      {
+       "name": "com.apple.WebKit.Networking",
+       "privateMb": 0,
+       "rssMb": 21.5
+      }
+     ],
+     "rssMb": 295.2
+    }
+   },
+   "perExtraSessionLaterMb": {
+    "privateMb": 0,
+    "rssMb": 28.1
+   },
+   "perExtraSessionMb": {
+    "privateMb": 0,
+    "rssMb": 28.1
+   },
+   "rows": 40,
+   "scenario": "sessions",
+   "scrollback": 10000,
+   "sessions": 20
+  }
+ },
+ {
+  "name": "webgl-max",
+  "run": 1,
+  "wallSeconds": 8.457,
+  "exit": 0,
+  "args": {
+   "scenario": "webgl-max",
+   "terminals": "20",
+   "timeout": "120"
+  },
+  "host": {
+   "arch": "aarch64",
+   "debugBuild": false,
+   "env": {
+    "DISPLAY": null,
+    "GDK_BACKEND": null,
+    "GITHUB_ACTIONS": "true",
+    "LIBGL_ALWAYS_SOFTWARE": null,
+    "WAYLAND_DISPLAY": null,
+    "WEBKIT_DISABLE_COMPOSITING_MODE": null,
+    "WEBKIT_DISABLE_DMABUF_RENDERER": null,
+    "WSL_DISTRO_NAME": null,
+    "XDG_SESSION_TYPE": null
+   },
+   "jsonInputs": 0,
+   "kernel": "25.6.0",
+   "os": "macos",
+   "osVersion": "macOS 26.7.2 Tahoe",
+   "rawInputs": 0,
+   "tauri": "2.13.0",
+   "webview": "21624.5.1.11.3"
+  },
+  "result": {
+   "contextLosses": 4,
+   "env": {
+    "devicePixelRatio": 1,
+    "focused": true,
+    "hardwareConcurrency": 4,
+    "jsHeap": null,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    "visibility": "visible",
+    "webgl": {
+     "maxTextureSize": 16384,
+     "renderer": "Apple GPU",
+     "vendor": "Apple Inc.",
+     "version": "WebGL 2.0",
+     "webgl1": true,
+     "webgl2": true
+    },
+    "window": {
+     "height": 642,
+     "width": 1024
+    }
+   },
+   "errors": [],
+   "scenario": "webgl-max",
+   "startedWithWebgl": 20,
+   "stillWebgl": 16,
+   "terminals": 20
+  }
+ }
+]
