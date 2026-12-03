@@ -20,7 +20,9 @@ export type TypedField =
   | "lockUnusedKeysAfter"
   | "logDirectory"
   | "logFileName"
-  | "x11Display";
+  | "x11Display"
+  | "xServerProgram"
+  | "xServerArgs";
 
 /** The control of a setting the configuration refused, by its place in the file. */
 export function fieldOf(place: string): keyof Settings | null {
@@ -51,6 +53,10 @@ export function fieldOf(place: string): keyof Settings | null {
       return "logFileName"
     case "connection.x11_display":
       return "x11Display";
+    case "x_server.program":
+      return "xServerProgram";
+    case "x_server.args":
+      return "xServerArgs";
     default:
       return null;
   }
@@ -91,4 +97,44 @@ export function numberRange(
 /** `settings` with one field changed. */
 export function withField<K extends keyof Settings>(settings: Settings, field: K, value: Settings[K]): Settings {
   return { ...settings, [field]: value };
+}
+
+/** An X server's arguments as one line: each separated by a space, one with a space or a quote
+ *  written in double quotes (SSH-133). */
+export function argumentsText(args: readonly string[]): string {
+  return args.map((arg) => (arg === "" || /[\s"]/.test(arg) ? `"${arg.replaceAll('"', '\\"')}"` : arg)).join(" ");
+}
+
+/** The arguments of a line written as `argumentsText` writes it: split at spaces, except inside
+ *  double quotes, where `\"` is a quote. No shell ever reads them. */
+export function argumentsOf(text: string): string[] {
+  const args: string[] = [];
+  let current = "";
+  let quoted = false;
+  let started = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charAt(i);
+    if (quoted) {
+      if (c === "\\" && text[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else if (c === '"') {
+        quoted = false;
+      } else {
+        current += c;
+      }
+    } else if (c === '"') {
+      quoted = true;
+      started = true;
+    } else if (/\s/.test(c)) {
+      if (started) args.push(current);
+      current = "";
+      started = false;
+    } else {
+      current += c;
+      started = true;
+    }
+  }
+  if (started) args.push(current);
+  return args;
 }

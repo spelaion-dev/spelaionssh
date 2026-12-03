@@ -34,7 +34,8 @@ export type Action =
   | "export"
   | "import"
   | "checkUpdate"
-  | "installUpdate";
+  | "installUpdate"
+  | "startXServer";
 
 function actionText(t: TFunction<"shell">, action: Action): string {
   switch (action) {
@@ -98,6 +99,8 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.checkUpdate");
     case "installUpdate":
       return t("shell:errors.actions.installUpdate");
+    case "startXServer":
+      return t("shell:errors.actions.startXServer");
     default: {
       const unknown: never = action;
       return unknown;

@@ -1,9 +1,19 @@
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { SettingsLimits } from "../bindings";
+import type { SettingsLimits, XServerStatusItem } from "../bindings";
 import { commands } from "../bindings";
 import { errorText } from "../errorText";
-import { fieldOf, numberRange, SETTINGS_CATEGORIES, type Settings, type SettingsCategory, wholeNumber, withField } from "../settings";
+import {
+  argumentsOf,
+  argumentsText,
+  fieldOf,
+  numberRange,
+  SETTINGS_CATEGORIES,
+  type Settings,
+  type SettingsCategory,
+  wholeNumber,
+  withField,
+} from "../settings";
 import { keysNow, keysOf } from "../keymap";
 import { ShortcutsPage } from "./ShortcutsPage";
 import { Dialog } from "./Dialog";
@@ -412,6 +422,39 @@ export function SettingsDialog({
               error={errorFor("x11Display")}
               onCommit={(text) => change("x11Display", text.trim())}
             />
+            <h3 className="settings-subheading">{t("settings.xServer")}</h3>
+            <TypedText
+              id={`${id}-x-server-program`}
+              label={t("settings.xServerProgram")}
+              help={t("settings.xServerProgramHelp")}
+              value={settings.xServerProgram}
+              list={[]}
+              code
+              error={errorFor("xServerProgram")}
+              onCommit={(text) => change("xServerProgram", text.trim())}
+            />
+            <TypedText
+              id={`${id}-x-server-args`}
+              label={t("settings.xServerArgs")}
+              help={t("settings.xServerArgsHelp")}
+              value={argumentsText(settings.xServerArgs)}
+              list={[]}
+              code
+              error={errorFor("xServerArgs")}
+              onCommit={(text) => change("xServerArgs", argumentsOf(text))}
+            />
+            <Choice
+              id={`${id}-x-server-start`}
+              label={t("settings.xServerStart")}
+              value={settings.xServerStart}
+              options={[
+                ["firstSession", t("settings.xServerStartFirstSession")],
+                ["withApp", t("settings.xServerStartWithApp")],
+                ["never", t("settings.xServerStartNever")],
+              ]}
+              onChange={(value) => change("xServerStart", value)}
+            />
+            <XServerControl settings={settings} />
           </>
         );
       case "keys":
@@ -738,6 +781,84 @@ function TypedNumber({
 
 /** Keys unlocked until the app closes (SSH-134): how many, and "Lock keys", which forgets them
  *  all at once. The core holds them; nothing of a key reaches the page but this count. */
+/** The X server's state, and its Start and Stop (SSH-133). The core decides what each does:
+ *  Stop stops only what the app started. */
+function XServerControl({ settings }: { settings: Settings }) {
+  const { t } = useTranslation("shell");
+  const [status, setStatus] = useState<XServerStatusItem | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const id = useId();
+
+  useEffect(() => {
+    void commands.xServerStatus().then((result) => {
+      if (result.status === "ok") setStatus(result.data);
+    });
+  }, [settings.xServerProgram, settings.x11Display]);
+
+  const start = async () => {
+    setBusy(true);
+    setFailure(null);
+    const result = await commands.startXServer();
+    setBusy(false);
+    if (result.status === "ok") setStatus(result.data);
+    else setFailure(errorText(t, "startXServer", result.error));
+  };
+  const stop = async () => {
+    setBusy(true);
+    setFailure(null);
+    const result = await commands.stopXServer();
+    setBusy(false);
+    if (result.status === "ok") setStatus(result.data);
+  };
+
+  const stateText = (): string => {
+    if (status === null) return "";
+    const display = status.display ?? "";
+    switch (status.state) {
+      case "notSet":
+        return t("settings.xServerNotSet");
+      case "off":
+        return t("settings.xServerOff", { display });
+      case "started":
+        return t("settings.xServerStarted", { display });
+      case "alreadyRunning":
+        return t("settings.xServerAlreadyRunning", { display });
+      default: {
+        const unknown: never = status.state;
+        return unknown;
+      }
+    }
+  };
+
+  return (
+    <div className="field">
+      <p id={id} className="field-help" role="status">
+        {busy ? t("settings.xServerStarting") : stateText()}
+      </p>
+      <div>
+        <button
+          type="button"
+          className="button"
+          aria-describedby={id}
+          disabled={busy || settings.xServerProgram === "" || status?.state === "started" || status?.state === "alreadyRunning"}
+          onClick={() => void start()}
+        >
+          {t("settings.xServerStartButton")}
+        </button>{" "}
+        <button type="button" className="button" aria-describedby={id} disabled={busy || status?.state !== "started"} onClick={() => void stop()}>
+          {t("settings.xServerStopButton")}
+        </button>
+      </div>
+      {failure !== null && (
+        <p className="field-error" role="alert">
+          {failure}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function UnlockedKeys() {
   const { t } = useTranslation("shell");
   const [count, setCount] = useState<number | null>(null);

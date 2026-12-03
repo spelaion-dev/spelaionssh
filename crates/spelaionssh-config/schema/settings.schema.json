@@ -106,6 +106,15 @@
         "check_on_start": true,
         "prereleases": false
       }
+    },
+    "x_server": {
+      "description": "The person's own X server, which the app may start and stop (SSH-133, ADR-018).",
+      "$ref": "#/$defs/XServerSettings",
+      "default": {
+        "args": [],
+        "program": "",
+        "start": "first_session"
+      }
     }
   },
   "additionalProperties": false,
@@ -495,6 +504,51 @@
         }
       },
       "additionalProperties": false
+    },
+    "XServerSettings": {
+      "description": "`[x_server]`: the person's own X server (SSH-133), one more of their tools (ADR-018). Only\nthese settings name it, never a team folder. It runs from its list of arguments, never a\nshell line, and the app downloads and installs nothing.",
+      "type": "object",
+      "properties": {
+        "args": {
+          "description": "Each one argument, as in `[\":0\", \"-multiwindow\", \"-clipboard\"]`.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "program": {
+          "description": "A path, or a name found on the `PATH` (on Windows, with an extension of `PATHEXT`), such\nas `C:/Program Files/VcXsrv/vcxsrv.exe`; empty for none: the app starts nothing.",
+          "type": "string",
+          "default": ""
+        },
+        "start": {
+          "description": "When the app starts it: never, with the app, or when the first session with X11\nforwarding opens.",
+          "$ref": "#/$defs/XServerStart",
+          "default": "first_session"
+        }
+      },
+      "additionalProperties": false
+    },
+    "XServerStart": {
+      "description": "`x_server.start`.",
+      "oneOf": [
+        {
+          "description": "Only the settings page's Start starts it.",
+          "type": "string",
+          "const": "never"
+        },
+        {
+          "description": "When the app starts.",
+          "type": "string",
+          "const": "with_app"
+        },
+        {
+          "description": "When the first session with X11 forwarding opens and no X server answers.",
+          "type": "string",
+          "const": "first_session"
+        }
+      ]
     }
   }
 }

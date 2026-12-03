@@ -42,7 +42,7 @@ configuration in `ssh/settings.toml`; saving broadcasts `SettingsChanged` to eve
 applies the theme and the side panel's side, and sets every window's zoom to the interface
 size. The terminal's, mouse's, tabs' and connections' settings are stored for SSH-20, SSH-23,
 SSH-24 and SSH-37 to read; applying them to open sessions and other windows is SSH-149's (a
-terminal already takes a new font, size, cursor, scrollback and renderer at once). The tabs
+terminal already takes a new font, size, cursor, scrollback and renderer at once). The X server (SSH-133, `x_server.rs`): saving the settings hands the core its `[x_server]` and display; `at_start` starts it when they say "with the app"; the app runs with `build` + `run` so that `RunEvent::Exit` calls `at_exit`, which stops what the app started. Settings' Connections shows its state with Start and Stop (`XServerControl`), and the arguments are one line split by `settings::argumentsOf`, never a shell. The tabs
 (SSH-23): reordered by dragging or Shift+arrows, renamed, duplicated, closed with the question
 the settings choose; the session's state written in the tab and in the status line under the
 terminal; the two options (a clean exit closes the tab; a server's title names it, made a short

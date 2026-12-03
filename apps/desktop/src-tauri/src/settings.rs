@@ -72,6 +72,13 @@ mirror_enum!(
     }
 );
 mirror_enum!(LogFormatItem = LogFormat { Text, Raw });
+mirror_enum!(
+    XServerStartItem = XServerStart {
+        Never,
+        WithApp,
+        FirstSession
+    }
+);
 
 /// Every setting, as the settings page shows and saves it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -121,6 +128,12 @@ pub struct SettingsItem {
     /// The file's name, from `SettingsLimits::log_file_placeholders`.
     pub log_file_name: String,
     pub log_format: LogFormatItem,
+    /// The person's X server (SSH-133): a path or a name on the `PATH`; empty for none.
+    pub x_server_program: String,
+    /// Its arguments, each one.
+    pub x_server_args: Vec<String>,
+    /// When the app starts it.
+    pub x_server_start: XServerStartItem,
     /// The person's own keys for the app's commands, by command id (SSH-47); `""` takes a
     /// command's key away.
     pub shortcuts: std::collections::BTreeMap<String, String>,
@@ -162,6 +175,9 @@ impl From<&config::Settings> for SettingsItem {
             log_directory: s.session_log.directory.clone(),
             log_file_name: s.session_log.file_name.clone(),
             log_format: s.session_log.format.into(),
+            x_server_program: s.x_server.program.clone(),
+            x_server_args: s.x_server.args.clone(),
+            x_server_start: s.x_server.start.into(),
             shortcuts: s.shortcuts.clone(),
         }
     }
@@ -227,6 +243,11 @@ impl From<SettingsItem> for config::Settings {
                 directory: s.log_directory.trim().to_owned(),
                 file_name: s.log_file_name.trim().to_owned(),
                 format: s.log_format.into(),
+            },
+            x_server: config::XServerSettings {
+                program: s.x_server_program.trim().to_owned(),
+                args: s.x_server_args,
+                start: s.x_server_start.into(),
             },
             shortcuts: s.shortcuts,
         }
@@ -351,6 +372,8 @@ pub async fn save_settings(
             .prompts
             .unlocked_keys()
             .set_idle_limit(settings.connection.unused_key_limit());
+        // The X server's program and display, for the next start (SSH-133).
+        crate::x_server::apply(sessions, &settings).await;
     }
     let saved = SettingsItem::from(&settings);
     for window in app.webview_windows().values() {

@@ -93,6 +93,9 @@ pub struct Settings {
     /// Writing sessions' output to files (TERM-8, SSH-50).
     #[serde(default)]
     pub session_log: SessionLogSettings,
+    /// The person's own X server, which the app may start and stop (SSH-133, ADR-018).
+    #[serde(default)]
+    pub x_server: XServerSettings,
     /// `[shortcuts]`: the person's own keys for the app's commands (SSH-47, WORK-7), by the
     /// command's id: `command_palette = "Ctrl+Shift+P"`. `""` takes a command's key away; a
     /// command not named keeps its own. Ctrl stands for Cmd on macOS.
@@ -114,9 +117,39 @@ impl Default for Settings {
             tree: TreeSettings::default(),
             updates: UpdateSettings::default(),
             session_log: SessionLogSettings::default(),
+            x_server: XServerSettings::default(),
             shortcuts: BTreeMap::new(),
         }
     }
+}
+
+/// `[x_server]`: the person's own X server (SSH-133), one more of their tools (ADR-018). Only
+/// these settings name it, never a team folder. It runs from its list of arguments, never a
+/// shell line, and the app downloads and installs nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct XServerSettings {
+    /// A path, or a name found on the `PATH` (on Windows, with an extension of `PATHEXT`), such
+    /// as `C:/Program Files/VcXsrv/vcxsrv.exe`; empty for none: the app starts nothing.
+    pub program: String,
+    /// Each one argument, as in `[":0", "-multiwindow", "-clipboard"]`.
+    pub args: Vec<String>,
+    /// When the app starts it: never, with the app, or when the first session with X11
+    /// forwarding opens.
+    pub start: XServerStart,
+}
+
+/// `x_server.start`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum XServerStart {
+    /// Only the settings page's Start starts it.
+    Never,
+    /// When the app starts.
+    WithApp,
+    /// When the first session with X11 forwarding opens and no X server answers.
+    #[default]
+    FirstSession,
 }
 
 /// `[appearance]`.
@@ -611,6 +644,24 @@ impl Settings {
                 ),
             );
         }
+        if has_control(&self.x_server.program) {
+            push(
+                "x_server.program",
+                "the X server's program has a control character".into(),
+            );
+        }
+        if self.x_server.args.iter().any(|arg| has_control(arg)) {
+            push(
+                "x_server.args",
+                "an argument of the X server has a control character".into(),
+            );
+        }
+        if self.x_server.program.trim().is_empty() && !self.x_server.args.is_empty() {
+            push(
+                "x_server.program",
+                "the X server has arguments and no program".into(),
+            );
+        }
         if let Some(problem) = self.session_log.directory_problem() {
             push("session_log.directory", problem);
         }
@@ -942,6 +993,22 @@ mod tests {
             ("connection.x11_display", {
                 let mut s = Settings::default();
                 s.connection.x11_display = "localhost".into();
+                s
+            }),
+            ("x_server.program", {
+                let mut s = Settings::default();
+                s.x_server.program = "vcxsrv.exe\r\ncalc.exe".into();
+                s
+            }),
+            ("x_server.args", {
+                let mut s = Settings::default();
+                s.x_server.program = "vcxsrv.exe".into();
+                s.x_server.args = vec![":0".into(), "-a\u{1b}".into()];
+                s
+            }),
+            ("x_server.program", {
+                let mut s = Settings::default();
+                s.x_server.args = vec![":0".into()];
                 s
             }),
         ];

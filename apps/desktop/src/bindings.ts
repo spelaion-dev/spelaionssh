@@ -250,6 +250,15 @@ export const commands = {
 	 *  cannot have, and then nothing changes. Returns what was saved.
 	 */
 	saveSettings: (settings: SettingsItem_Deserialize) => typedError<SettingsItem_Serialize, CommandError>(__TAURI_INVOKE("save_settings", { settings })),
+	/**  Whether an X server answers at the display, and whether the app started it. */
+	xServerStatus: () => typedError<XServerStatusItem_Serialize, CommandError>(__TAURI_INVOKE("x_server_status")),
+	/**
+	 *  Starts the settings' X server unless one answers, and waits until it does, for a limited
+	 *  time. Refused with why: no program, a program not on this machine, no answer in time.
+	 */
+	startXServer: () => typedError<XServerStatusItem_Serialize, CommandError>(__TAURI_INVOKE("start_x_server")),
+	/**  Stops the X server the app started; one it did not start is left alone. */
+	stopXServer: () => typedError<XServerStatusItem_Serialize, CommandError>(__TAURI_INVOKE("stop_x_server")),
 	/**
 	 *  The families of the system's fixed-width fonts, sorted: the settings page offers them, and
 	 *  a name can still be typed.
@@ -453,7 +462,9 @@ command: string } |
  */
 { kind: "updateRefused"; version: string; detail: string } | 
 /**  The update could not be downloaded or installed: why. The running version stays. */
-{ kind: "updateFailed"; detail: string };
+{ kind: "updateFailed"; detail: string } | 
+/**  The person's X server did not start, or does not answer (SSH-133): why, and what to do. */
+{ kind: "xServerNotStarted"; detail: string };
 
 /**  The part of connecting a session is on. */
 export type ConnectStageItem = { kind: "proxy" } | 
@@ -1591,6 +1602,12 @@ export type SettingsItem_Deserialize = {
 	/**  The file's name, from `SettingsLimits::log_file_placeholders`. */
 	logFileName: string,
 	logFormat: LogFormatItem,
+	/**  The person's X server (SSH-133): a path or a name on the `PATH`; empty for none. */
+	xServerProgram: string,
+	/**  Its arguments, each one. */
+	xServerArgs: string[],
+	/**  When the app starts it. */
+	xServerStart: XServerStartItem,
 	/**
 	 *  The person's own keys for the app's commands, by command id (SSH-47); `""` takes a
 	 *  command's key away.
@@ -1644,6 +1661,12 @@ export type SettingsItem_Serialize = {
 	/**  The file's name, from `SettingsLimits::log_file_placeholders`. */
 	logFileName: string,
 	logFormat: LogFormatItem,
+	/**  The person's X server (SSH-133): a path or a name on the `PATH`; empty for none. */
+	xServerProgram: string,
+	/**  Its arguments, each one. */
+	xServerArgs: string[],
+	/**  When the app starts it. */
+	xServerStart: XServerStartItem,
 	/**
 	 *  The person's own keys for the app's commands, by command id (SSH-47); `""` takes a
 	 *  command's key away.
@@ -1842,6 +1865,34 @@ export type WindowItem = {
 
 /**  A window opened, closed or changed its title: the list a tab's menu offers changed. */
 export type WindowsChanged = null;
+
+export type XServerStartItem = "never" | "withApp" | "firstSession";
+
+/**  What the person's X server is doing now. */
+export type XServerStateItem = 
+/**  No program is set, and nothing answers at the display. */
+"notSet" | 
+/**  Nothing answers at the display. */
+"off" | 
+/**  The X server the app started answers. */
+"started" | 
+/**  An X server the app did not start answers: the app leaves it alone. */
+"alreadyRunning";
+
+/**  The X server's state, at which display (`null`: none to try). */
+export type XServerStatusItem = XServerStatusItem_Serialize | XServerStatusItem_Deserialize;
+
+/**  The X server's state, at which display (`null`: none to try). */
+export type XServerStatusItem_Deserialize = {
+	display?: string | null,
+	state: XServerStateItem,
+};
+
+/**  The X server's state, at which display (`null`: none to try). */
+export type XServerStatusItem_Serialize = {
+	display: string | null,
+	state: XServerStateItem,
+};
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

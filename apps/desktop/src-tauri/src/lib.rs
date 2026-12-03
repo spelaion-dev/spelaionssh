@@ -22,6 +22,7 @@ mod settings;
 mod transfer;
 mod update;
 mod windows;
+mod x_server;
 
 pub use error::{CmdResult, CommandError};
 
@@ -96,6 +97,9 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             settings::get_settings,
             settings::settings_limits,
             settings::save_settings,
+            x_server::x_server_status,
+            x_server::start_x_server,
+            x_server::stop_x_server,
             settings::system_fonts,
             update::check_for_update,
             update::live_session_count,
@@ -175,6 +179,7 @@ pub fn run() {
         .setup(move |app| {
             builder.mount_events(app);
             sessions::setup(app);
+            x_server::at_start(app);
             connections::watch(app.handle().clone());
             #[cfg(feature = "update-test")]
             update::run_test(app.handle().clone());
@@ -182,9 +187,17 @@ pub fn run() {
             windows::build_window(app.handle(), "main")?;
             Ok(())
         })
-        .run(context);
-    if let Err(e) = result {
-        eprintln!("could not start SpelaionSSH: {e}");
-        std::process::exit(1);
+        .build(context);
+    match result {
+        Ok(app) => app.run(|handle, event| {
+            // The X server the app started stops with it (SSH-133).
+            if let tauri::RunEvent::Exit = event {
+                x_server::at_exit(handle);
+            }
+        }),
+        Err(e) => {
+            eprintln!("could not start SpelaionSSH: {e}");
+            std::process::exit(1);
+        }
     }
 }

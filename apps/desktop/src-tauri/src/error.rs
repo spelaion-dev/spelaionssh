@@ -110,4 +110,7 @@ pub enum CommandError {
     /// The update could not be downloaded or installed: why. The running version stays.
     #[error("the update was not installed: {detail}")]
     UpdateFailed { detail: String },
+    /// The person's X server did not start, or does not answer (SSH-133): why, and what to do.
+    #[error("{detail}")]
+    XServerNotStarted { detail: String },
 }

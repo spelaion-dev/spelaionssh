@@ -345,6 +345,14 @@ Rules:
   is accepted only from the last hop once asked, and joined to the display only when its first
   packet carries that cookie; the display gets its own cookie from `.Xauthority`, or none. A
   server's file only turns forwarding on: the display is never a file's.
+- **The person's X server (SSH-133)** is `Core::x_server()` (`x_server::XServer`): `set(settings,
+  display)`, `status()`, `start()`, `start_with_app()` and `stop()`, with one state,
+  `XServerState::{NotSet, Off, Started, AlreadyRunning}`. Its program and arguments come only
+  from the settings' `[x_server]`, run from a list. A session with X11 asks it first
+  (`for_session`) unless `start = "never"`. A start that does not answer within
+  `x_server::START_LIMIT` (10 s) is stopped and is the session's `X11Unavailable`. `stop` stops
+  only what it started, and so does dropping the core; the desktop calls it when the app
+  exits.
 - **Failing to connect is a state, not an error.** `open` fails only with a `ResolveError`.
   A host key, a password, a hop that does not answer: the session exists and goes to
   `Failed`, where the person can read why and try again.

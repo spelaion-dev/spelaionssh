@@ -152,6 +152,8 @@ pub(crate) struct Shared {
     forwards: crate::forwards::Forwards,
     /// External tools started, for every window (SSH-127).
     tools: crate::tools::Tools,
+    /// The person's own X server, which the app may start and stop (SSH-133).
+    x_server: crate::x_server::XServer,
     next_session: AtomicU64,
     next_view: AtomicU64,
     /// The last key the person typed, which sets the other sessions' pace (SSH-112).
@@ -218,6 +220,7 @@ impl Core {
                 transfers: crate::transfers::Transfers::new(),
                 forwards: crate::forwards::Forwards::new(),
                 tools: crate::tools::Tools::new(),
+                x_server: crate::x_server::XServer::default(),
                 next_session: AtomicU64::new(1),
                 next_view: AtomicU64::new(1),
                 typing: Arc::new(crate::pacing::Typing::new()),
@@ -1167,6 +1170,12 @@ impl Core {
         &self.shared.transfers
     }
 
+    /// The person's own X server (SSH-133): its settings, its state, and its start and stop.
+    /// An adapter stops it when the app closes.
+    pub fn x_server(&self) -> &crate::x_server::XServer {
+        &self.shared.x_server
+    }
+
     /// Ends the session, whatever its state, and removes it. Its views are detached.
     pub fn close(&self, session: SessionId) {
         self.shared.send(session, Command::Close);
@@ -1217,6 +1226,11 @@ impl Core {
 }
 
 impl Shared {
+    /// The person's X server, for a session with X11 forwarding.
+    pub(crate) fn x_server(&self) -> crate::x_server::XServer {
+        self.x_server.clone()
+    }
+
     /// The files as last loaded. Held only while reading them, never across an `.await`.
     fn config(&self) -> RwLockReadGuard<'_, Config> {
         self.config
