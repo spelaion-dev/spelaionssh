@@ -69,6 +69,14 @@ so `moved`, `cycled` and `closed` work on the strip; closing a leader passes the
 next pane. `components/Panes.tsx` draws the layout with draggable dividers; a terminal refits
 on its own (`ResizeObserver`). The panes' keys (`PANE_KEYS` in `shortcuts.ts`) are let through
 by a focused terminal's key handler instead of being sent, and the window acts on them.
+A host's containers (SSH-95, CONT-1 to CONT-4): `components/ContainersPanel.tsx` beside a
+pane's session (`.pane-content`, the tab's menu or Ctrl+Shift+K), over `src-tauri/src/
+containers.rs`, whose commands only carry the person's choice to the core, which checks every
+name and builds every command (ADR-022). A container's session is a `Tab` whose `container`
+says which one, so a split or a duplicate opens the same container again on the host's
+connection; a change asks first, twice on a guarded environment (`src/containers.ts`,
+`scripts/containers.test.mjs`). What is typed before a container's shell prints its prompt is
+lost, so the smoke step waits for the prompt before typing.
 Copy and paste (SSH-24): each system's keys, the terminal's menu, the mouse's buttons and
 select-to-copy as the settings say, and a paste of several lines that waits for the person,
 saying so on a guarded environment. A session on legacy algorithms names them in an amber

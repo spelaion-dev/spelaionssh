@@ -29,7 +29,7 @@ use crate::error::{CmdResult, CommandError};
 /// The app's core, made once at start over the personal folder, and the questions its sessions
 /// wait on.
 pub struct Sessions {
-    core: Core,
+    pub(crate) core: Core,
     pub(crate) prompts: Prompts,
 }
 

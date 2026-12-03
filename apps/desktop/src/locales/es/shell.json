@@ -722,5 +722,44 @@
     "upToDate": "Tienes SpelaionSSH {{current}}, la versión más reciente.",
     "available": "Está disponible SpelaionSSH {{version}}. Tienes la {{current}}.",
     "checkNow": "Buscar ahora"
+  },
+  "containers": {
+    "menu": "Contenedores",
+    "heading": "Contenedores",
+    "title": "Contenedores de {{name}}",
+    "list": "Contenedores",
+    "loading": "Preguntando al servidor por sus contenedores…",
+    "noEngine": "Este servidor no tiene docker ni podman para esta cuenta.",
+    "notAllowed": "{{engine}} rechazó esta cuenta: {{message}}",
+    "none": "Este servidor no tiene contenedores.",
+    "noMatch": "Ningún contenedor coincide.",
+    "filter": "Filtrar contenedores",
+    "refresh": "Preguntar de nuevo",
+    "close": "Cerrar los contenedores",
+    "shell": "Shell",
+    "logs": "Registros",
+    "start": "Iniciar",
+    "stop": "Detener",
+    "restart": "Reiniciar",
+    "openIn": "Abrir en",
+    "inPane": "un panel al lado",
+    "inTab": "una pestaña",
+    "state": {
+      "created": "Creado",
+      "running": "En marcha",
+      "paused": "En pausa",
+      "restarting": "Reiniciando",
+      "removing": "Eliminándose",
+      "exited": "Detenido",
+      "dead": "Muerto",
+      "other": "{{state}}"
+    },
+    "ask": {
+      "start": "¿Iniciar {{name}}?",
+      "stop": "¿Detener {{name}}?",
+      "restart": "¿Reiniciar {{name}}?",
+      "body": "El contenedor {{name}} de {{host}} cambia para todos los que lo usan.",
+      "guarded": "{{name}} funciona en un servidor de {{type}}. ¿Hacerlo de todos modos?"
+    }
   }
 }

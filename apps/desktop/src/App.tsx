@@ -20,10 +20,13 @@ import { Prompts } from "./components/PromptDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
 import { TabStrip } from "./components/TabStrip";
+import { ContainersPanel, type OpenIn } from "./components/ContainersPanel";
 import { TerminalView } from "./components/TerminalView";
+import { type ContainerTab, containerTab } from "./containers";
 import { UpdateDialog, UpdateNotice } from "./components/Updates";
 import {
   type Connection,
+  addedTab,
   closed,
   displayName,
   NO_TABS,
@@ -346,10 +349,27 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     });
   };
 
+  /** The pane whose host's containers are shown beside it (SSH-95), if any. */
+  const [containersFor, setContainersFor] = useState<number | null>(null);
+
+  /** Opens a container's session of `host`'s server, in a pane beside it or in a tab of its own
+   *  (SSH-95): its shell or its logs, on the host's connection. */
+  const openContainer = async (host: Tab, container: ContainerTab, where: OpenIn) => {
+    const result = await commands.openContainerSession(host.key, container.engine, container.name, container.session, OPENING_SIZE);
+    if (result.status === "error") return;
+    const id = newTabId();
+    const tab = containerTab(host, container, result.data, id);
+    setTabs((now) => (where === "pane" ? splitTab(now, host.id, "row", tab) : addedTab(now, tab)));
+  };
+
   const duplicateTab = (id: number) => {
     const focused = focusedOf(tabsRef.current.groups, id);
     const tab = tabsRef.current.tabs.find((candidate) => candidate.id === focused);
     if (!tab) return;
+    if (tab.container) {
+      void openContainer(tab, tab.container, "tab");
+      return;
+    }
     if (tab.quick) {
       // A quick connection is opened again from what was typed.
       void openQuick(tab.quick.text);
@@ -367,6 +387,16 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     const focused = focusedOf(current.groups, leader);
     const of = current.tabs.find((candidate) => candidate.id === focused);
     if (!of) return;
+    if (of.container) {
+      // A container's pane opens the same container again.
+      const container = of.container;
+      void commands.openContainerSession(of.key, container.engine, container.name, container.session, OPENING_SIZE).then((result) => {
+        if (result.status !== "ok") return;
+        const id = newTabId();
+        setTabs((now) => splitTab(now, focused, direction, containerTab(of, container, result.data, id)));
+      });
+      return;
+    }
     const id = newTabId();
     const pane: Tab = { ...of, id, session: { kind: "opening" }, customName: null, remoteTitle: null };
     setTabs((now) => splitTab(now, focused, direction, pane));
@@ -401,6 +431,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         return;
       case "close":
         requestClose([focused], false);
+        return;
+      case "containers":
+        setContainersFor((open) => (open === focused ? null : focused));
         return;
       case "zoom":
         setTabs((now) => withGroup(now, leader, (group) => ({ ...group, zoomed: !group.zoomed })));
@@ -510,6 +543,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           onReconnect={reconnectTab}
           onSplit={splitPane}
           onTile={tilePanes}
+          onContainers={(id) => setContainersFor(focusedOf(tabsRef.current.groups, id))}
           splitTabs={new Set(tabs.groups.keys())}
           onMove={(id, to) => setTabs((current) => moved(current, id, to))}
         />
@@ -533,22 +567,35 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                       <span className={`badge tone-${pane.environment.tone}`}>{pane.environment.name}</span>
                     </div>
                   )}
-                  <TabContent
-                    tab={pane}
-                    visible={id === tabs.active && shown}
-                    focused={paneId === focused}
-                    states={states}
-                    legacy={legacy}
-                    notices={notices}
-                    notSaved={notSaved}
-                    onDismissNotSaved={dismissNotSaved}
-                    logFailed={logFailed}
-                    onDismissLogFailed={dismissLogFailed}
-                    settings={settings}
-                    onTitle={(session, text) => setTabs((current) => withRemoteTitle(current, session, text))}
-                    onSaveQuick={(target) => setSavingQuick({ tab: paneId, target })}
-                    onKnownHosts={openKnownHosts}
-                  />
+                  <div className="pane-content">
+                    <div className="pane-session">
+                      <TabContent
+                        tab={pane}
+                        visible={id === tabs.active && shown}
+                        focused={paneId === focused}
+                        states={states}
+                        legacy={legacy}
+                        notices={notices}
+                        notSaved={notSaved}
+                        onDismissNotSaved={dismissNotSaved}
+                        logFailed={logFailed}
+                        onDismissLogFailed={dismissLogFailed}
+                        settings={settings}
+                        onTitle={(session, text) => setTabs((current) => withRemoteTitle(current, session, text))}
+                        onSaveQuick={(target) => setSavingQuick({ tab: paneId, target })}
+                        onKnownHosts={openKnownHosts}
+                      />
+                    </div>
+                    {containersFor === paneId && !pane.container && (
+                      <ContainersPanel
+                        host={pane}
+                        onOpen={(container, where) => {
+                          void openContainer(pane, container, where);
+                        }}
+                        onClose={() => setContainersFor(null)}
+                      />
+                    )}
+                  </div>
                 </div>
               ) : null;
             };
