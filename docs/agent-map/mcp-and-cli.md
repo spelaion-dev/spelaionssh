@@ -32,7 +32,8 @@ goes to the route actor as that one, so an agent's file call is refused at a ful
 pass `Core::agent_asker()`, never `Asker::Person`. `FileLimits`: 1 MiB to read or write, 1,000
 entries listed; a larger file is refused with its size. Text is UTF-8; other bytes go as
 base64 both ways (`encoding`). A transfer goes through a scratch file in the system's temporary
-folder, removed when it ends. The threat model comes with SSH-65.
+folder, removed when it ends. The threat model is `docs/mcp-security.md` (SSH-65): every claim names its test, so a
+change that breaks one breaks its test; a new tool or rule adds its claim and its test there.
 
 The app's agents page (SSH-64) is a category of Settings (`AgentsPage.tsx`, logic in
 `src/agents.ts`, commands in `src-tauri/src/agents.rs`): a box per capability per server,

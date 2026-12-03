@@ -4883,8 +4883,12 @@ dependencies = [
 name = "spelaionssh-cli"
 version = "0.2.0"
 dependencies = [
+ "rmcp",
+ "serde_json",
  "spelaionssh-config",
  "spelaionssh-mcp",
+ "spelaionssh-store",
+ "spelaionssh-testing",
  "tempfile",
  "tokio",
 ]

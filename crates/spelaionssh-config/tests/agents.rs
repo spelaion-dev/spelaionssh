@@ -102,6 +102,53 @@ fn each_capability_is_turned_on_alone_for_the_server_named() {
     assert_eq!(resolved.agent_access, only(false, true, false));
 }
 
+/// An agent names a server by text (MCP-2): no other spelling of an allowed server's id reaches
+/// it, nor anything beside it. Letter case, a path around it, its file's name, spaces, another
+/// folder of the same id: each is another server, and none exists, so each gets nothing.
+#[test]
+fn an_allowed_server_is_reached_by_its_exact_id_and_no_other_spelling() {
+    let fx = Fixture::new();
+    fx.agents(
+        "schema_version = 1\n\n[[access]]\nserver = \"lab/sandbox\"\nrun_commands = true\nread_files = true\nwrite_files = true\n",
+    );
+    let config = fx.config();
+    assert_eq!(
+        config.agent_access(&personal("lab/sandbox")),
+        only(true, true, true)
+    );
+    for other in [
+        "Lab/Sandbox",
+        "LAB/SANDBOX",
+        "lab/sandbox/",
+        "/lab/sandbox",
+        "./lab/sandbox",
+        "lab/./sandbox",
+        "prod/../lab/sandbox",
+        "lab//sandbox",
+        "lab\\sandbox",
+        "lab/sandbox.toml",
+        " lab/sandbox",
+        "lab/sandbox ",
+        "lab",
+        "lab/*",
+        "*",
+        "",
+    ] {
+        assert_eq!(
+            config.agent_access(&personal(other)),
+            AgentAccess::default(),
+            "{other:?}"
+        );
+    }
+    // The same id in a team folder is another server.
+    let in_team = ConnectionKey::in_folder(fx.root(), ConnectionId::new("lab/sandbox"));
+    assert_eq!(config.agent_access(&in_team), AgentAccess::default());
+    assert_eq!(
+        config.agent_connections(),
+        [(personal("lab/sandbox"), only(true, true, true))]
+    );
+}
+
 #[test]
 fn a_team_server_is_named_by_its_folder_and_only_that_folder() {
     let fx = Fixture::new();
