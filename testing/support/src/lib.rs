@@ -42,6 +42,8 @@ pub const SSH_DOCKER: &str = "SPELAION_TEST_SSH_DOCKER";
 /// SOCKS5, with [`PROXY_USER`] and [`PROXY_PASSWORD`].
 /// A one-node Kubernetes cluster's API (k3s, `--profile kube`), as `127.0.0.1:port`.
 pub const KUBE: &str = "SPELAION_TEST_KUBE";
+/// A host that has `kubectl` and reaches the cluster (`--profile kube`), as `127.0.0.1:port`.
+pub const SSH_KUBE: &str = "SPELAION_TEST_SSH_KUBE";
 /// The `kubectl` the Kubernetes tests run; unset, the one on the `PATH`. Not a server: absent
 /// is not a skip.
 pub const KUBECTL: &str = "SPELAION_TEST_KUBECTL";
@@ -89,6 +91,8 @@ pub mod inside {
     pub const TARGET: &str = "target:22";
     pub const TARGET_NOSFTP: &str = "target-nosftp:22";
     pub const TELNET: &str = "telnet:23";
+    /// The host that has `kubectl`, behind bastion2.
+    pub const KUBEHOST: &str = "kubehost:22";
     /// An echo service on the targets' own loopback: what a forward from a target reaches.
     pub const ECHO: &str = "127.0.0.1:7777";
 }

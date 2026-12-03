@@ -90,6 +90,7 @@ host_key bastion2 ed25519 bastion2 "[bastion2]:2200" "[bastion2]:2201" \
 host_key target ed25519 target "[127.0.0.1]:24222"
 host_key target-nosftp ed25519 target-nosftp "[127.0.0.1]:24223"
 host_key dockerhost ed25519 dockerhost "[127.0.0.1]:24250"
+host_key kubehost ed25519 kubehost "[127.0.0.1]:24261"
 mv known_hosts.new known_hosts
 
 # A user certificate authority, which the targets trust (TrustedUserCAKeys), and a client key

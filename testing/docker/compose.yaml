@@ -15,6 +15,8 @@
 #   host ──24284──► SOCKS4/SOCKS4a (OpenSSH's dynamic forward, through target)
 #   host ──24250──► dockerhost       (a host of containers: Docker in Docker, Podman real and stand-in)
 #   host ──24260──► k3s              (a one-node Kubernetes cluster; only with --profile kube)
+#   host ──24261──► kubehost         (a host with kubectl that reaches k3s; also behind bastion2,
+#                                     as "kubehost"; only with --profile kube)
 #
 # Each hop only sees the next one: "bastion2" does not resolve from the host, and "target"
 # does not resolve from bastion1. The bastions give no shell, only `direct-tcpip`.
@@ -215,6 +217,22 @@ services:
           kubectl -n spelaion-forward rollout status deploy/echo --timeout=1s >/dev/null 2>&1
       interval: 3s
       retries: 100
+
+  # A host that has kubectl and reaches the cluster (SSH-104): each account has its own
+  # kubeconfig (kubehost/entrypoint.sh). Also behind bastion2, as "kubehost".
+  kubehost:
+    profiles: [kube]
+    build: ./kubehost
+    depends_on:
+      keys:
+        condition: service_completed_successfully
+      k3s:
+        condition: service_healthy
+    volumes:
+      - ./keys:/keys:ro
+    ports: ["127.0.0.1:24261:22"]
+    networks: [inner, public]
+    healthcheck: *ssh-healthcheck
 
 networks:
   public: {}
