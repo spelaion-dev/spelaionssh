@@ -1,6 +1,10 @@
 # ADR-002: Desktop shell: Tauri 2 + React
 
-- **Status:** Accepted, conditional on phase 0 (experiments 1 and 3)
+- **Status:** Accepted, conditional on phase 0 (experiment 3)
+- **Phase 0 evidence:** experiment 1 met its condition (ADR-005, confirmed on 2026-12-03,
+  SSH-8): a webview meets PERF-5 and PERF-6 on Windows and on a real Linux laptop.
+  Experiment 3's windows wait for a real Linux machine (SSH-141, as ADR-004), and with it
+  PERF-3 on Linux, which an empty window missed there (about 305 MB against 150 MB, SSH-113).
 - **Date:** 2026-12-01
 - **Accepted by the owner:** 2026-12-01
 

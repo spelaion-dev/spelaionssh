@@ -161,3 +161,9 @@ depend on them; the rest of v0.1 waits for the experiment it depends on (ADR-016
    session reconnecting; memory per extra window; launch time (ADR-004).
 4. **Headless agent.** `spelaionssh mcp` runs a command through two hops with an agent key and
    refuses an unknown host key without prompting (ADR-011).
+
+Where it stands (2026-12-03, SSH-8): experiments 1, 2 and 4 met their conditions, and ADR-003,
+ADR-005, ADR-010 and ADR-011 are confirmed. Experiment 3 ran on Windows, in WSL and on a macOS
+runner; its real Linux machine is still owed (SSH-141), so ADR-002 and ADR-004 stay
+conditional, and with it whether PERF-3 changes for Linux. `spikes/` stays until then: that run
+uses `spikes/windows`, and SSH-112's run on the same machine uses `spikes/terminal`.

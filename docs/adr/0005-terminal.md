@@ -1,6 +1,9 @@
 # ADR-005: Terminal: xterm.js fed raw bytes with backpressure
 
-- **Status:** Accepted, conditional on phase 0 (experiment 1)
+- **Status:** Accepted (phase 0's experiment 1 met its condition: see "Phase 0 evidence")
+- **Confirmed:** 2026-12-03 (SSH-8). PERF-5 and PERF-6 were met on Windows and on a real
+  Linux laptop (SSH-113); macOS ran only on a GitHub runner, the most there will be without a
+  Mac (PLAT-4), and its figures neither confirm nor correct the budgets. Owner approval: blanket approval given in chat to the coordinator on 2026-12-02.
 - **Date:** 2026-12-01
 - **Accepted by the owner:** 2026-12-01
 - **Superseded in part by ADR-020** (2026-12-02): the core keeps a copy of each session's
