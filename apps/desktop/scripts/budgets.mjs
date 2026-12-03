@@ -275,23 +275,68 @@ export const BY_HAND = {
 const megabytes = (bytes) => `${(bytes / 1e6).toFixed(1)} MB`;
 const seconds = (ms) => `${(ms / 1000).toFixed(2)} s`;
 
+/** Where the misses the owner already knows about are listed (see `knownMisses`). */
+export const KNOWN_MISSES_FILE = join(import.meta.dirname, "budgets-known-misses.json");
+
 /**
- * Every budget, with its figure and whether it is met. `held` budgets make the release fail when
- * missed; the others are reported. PERF-3 on Linux is reported only: it is missed on a real
- * laptop too, and whether it changes there is the owner's to decide (SSH-141).
+ * The checked-in list of misses the owner knows about and is deciding: each names the budget,
+ * where it is missed (a system, or an installer's kind for PERF-2), the work item where the
+ * owner decides, and why. Such a miss is shown as missed and does not fail the release; any
+ * other miss does. Anything else in the file is refused, so a typo cannot hide a miss.
  */
-export function budgetRows({ launches = [], tree = null, installers = [] }) {
+export function knownMisses(text) {
+  const list = JSON.parse(text);
+  if (!Array.isArray(list)) throw new Error("The known misses are not a list");
+  return list.map((entry, index) => {
+    const at = `known miss ${index + 1}`;
+    if (typeof entry !== "object" || entry === null) throw new Error(`${at} is not an object`);
+    const extra = Object.keys(entry).filter((key) => !["budget", "where", "item", "why"].includes(key));
+    if (extra.length) throw new Error(`${at} has fields it should not: ${extra.join(", ")}`);
+    if (!/^PERF-[1-8]$/.test(entry.budget ?? "")) throw new Error(`${at}: "${entry.budget}" is not a budget (PERF-1 to PERF-8)`);
+    if (typeof entry.where !== "string" || !entry.where) throw new Error(`${at} does not say where it is missed`);
+    if (!/^SSH-\d+$/.test(entry.item ?? "")) throw new Error(`${at} does not name the item where the owner decides (SSH-n)`);
+    if (typeof entry.why !== "string" || !entry.why.trim()) throw new Error(`${at} does not say why`);
+    return { budget: entry.budget, where: entry.where, item: entry.item, why: entry.why };
+  });
+}
+
+/**
+ * A measured budget's verdict from where it is missed. A miss in the known list is shown and
+ * does not fail; any other miss fails (`failing`). A known miss that is measured and met again
+ * says so, so its line can go.
+ */
+function judge(id, missed, measured, known) {
+  const mine = known.filter((entry) => entry.budget === id);
+  const knownHere = missed.map((where) => mine.find((entry) => entry.where === where)).filter(Boolean);
+  const failing = missed.filter((where) => !mine.some((entry) => entry.where === where));
+  const items = [...new Set(knownHere.map((entry) => entry.item))].join(", ");
+  if (missed.length === 0) {
+    const stale = mine.filter((entry) => measured.includes(entry.where)).map((entry) => `${entry.where} (${entry.item})`);
+    return { verdict: stale.length ? `met; its known miss can go: ${stale.join(", ")}` : "met", missed, failing };
+  }
+  if (failing.length) return { verdict: "missed", missed, failing };
+  return { verdict: `missed: known, owner deciding (${items})`, missed, failing };
+}
+
+const notMeasured = (missed = []) => ({ verdict: "not measured", missed, failing: [] });
+
+/**
+ * Every budget, with its figure and its verdict. A budget that is missed fails the release,
+ * unless the miss is one the owner knows about (`known`, from budgets-known-misses.json).
+ */
+export function budgetRows({ launches = [], tree = null, installers = [], known = [] }) {
   const rows = [];
   const bySystem = (pick, format) => launches.map((l) => `${l.system} ${format(pick(l))}`).join(" · ");
+  const systems = launches.map((l) => l.system);
 
-  const launchMissed = launches.filter((l) => l.usableMs.median >= LAUNCH_BUDGET_MS).map((l) => l.system);
   rows.push({
     id: "PERF-1",
     what: "Launch to a usable window",
     budget: "under 1.5 s",
     figure: launches.length ? bySystem((l) => l.usableMs.median, seconds) : null,
-    verdict: !launches.length ? "not measured" : launchMissed.length ? "missed" : "met",
-    missed: launchMissed,
+    ...(launches.length
+      ? judge("PERF-1", launches.filter((l) => l.usableMs.median >= LAUNCH_BUDGET_MS).map((l) => l.system), systems, known)
+      : notMeasured()),
   });
 
   const sizes = installers.length ? checkSizes(installers) : null;
@@ -302,20 +347,17 @@ export function budgetRows({ launches = [], tree = null, installers = [] }) {
     figure: installers.length
       ? installers.map(({ name, bytes }) => `${installerKind(name)} ${megabytes(bytes)}${name.endsWith(".AppImage") ? " (carries WebKitGTK: not held)" : ""}`).join(" · ")
       : null,
-    verdict: !sizes ? "not measured" : sizes.over.length ? "missed" : "met",
-    missed: sizes ? sizes.over : [],
+    ...(sizes ? judge("PERF-2", sizes.over.map(installerKind), installers.map(({ name }) => installerKind(name)), known) : notMeasured()),
   });
 
-  const memoryHeld = launches.filter((l) => l.system !== "Linux");
-  const memoryMissed = memoryHeld.filter((l) => l.memoryBytes.median >= MEMORY_BUDGET_BYTES).map((l) => l.system);
-  const linuxOver = launches.some((l) => l.system === "Linux" && l.memoryBytes.median >= MEMORY_BUDGET_BYTES);
   rows.push({
     id: "PERF-3",
     what: "Memory, one window and no sessions",
     budget: "under 150 MB, webview included",
     figure: launches.length ? bySystem((l) => l.memoryBytes.median, megabytes) : null,
-    verdict: !launches.length ? "not measured" : memoryMissed.length ? "missed" : linuxOver ? "met where held; over on Linux, reported (SSH-141)" : "met",
-    missed: memoryMissed,
+    ...(launches.length
+      ? judge("PERF-3", launches.filter((l) => l.memoryBytes.median >= MEMORY_BUDGET_BYTES).map((l) => l.system), systems, known)
+      : notMeasured()),
   });
 
   for (const [id, what, budget] of [
@@ -323,7 +365,7 @@ export function budgetRows({ launches = [], tree = null, installers = [] }) {
     ["PERF-5", "Key press to its byte handed to the session", "median and 95th under 5 ms, 99th under 20 ms"],
     ["PERF-6", "While a session shows 100 MB of output", "no 100 ms without drawing; another session's typing 95th under 20 ms"],
   ]) {
-    rows.push({ id, what, budget, figure: `by hand: ${BY_HAND[id]}`, verdict: "not measured by the release yet", missed: [] });
+    rows.push({ id, what, budget, figure: `by hand: ${BY_HAND[id]}`, verdict: "not measured by the release yet", missed: [], failing: [] });
   }
 
   rows.push({
@@ -331,17 +373,17 @@ export function budgetRows({ launches = [], tree = null, installers = [] }) {
     what: "A tree of 2,000 connections",
     budget: "filtering answers within one frame (16 ms)",
     figure: tree ? `median ${tree.filterMs.median.toFixed(2)} ms, longest ${tree.filterMs.max.toFixed(2)} ms (${tree.system})` : null,
-    verdict: !tree ? "not measured" : tree.filterMs.median >= FRAME_MS ? "missed" : "met",
-    missed: tree && tree.filterMs.median >= FRAME_MS ? [tree.system] : [],
+    ...(tree ? judge("PERF-7", tree.filterMs.median >= FRAME_MS ? [tree.system] : [], [tree.system], known) : notMeasured()),
   });
 
   rows.push({
     id: "PERF-8",
     what: "Multi-input to 50 sessions",
     budget: "each within 10 ms of the first",
-    figure: "nothing to measure: sending to several sessions at once is not built yet",
+    figure: "nothing to measure: sending to several sessions at once is not built yet (SSH-182)",
     verdict: "not built",
     missed: [],
+    failing: [],
   });
   return rows;
 }
@@ -358,6 +400,7 @@ function installerKind(name) {
 /** The section of the release notes. */
 export function formatBudgets(rows) {
   const cell = (text) => String(text ?? "—").replaceAll("|", "\\|");
+  const verdict = (row) => (row.verdict.startsWith("missed") ? `**missed**${cell(row.verdict.slice("missed".length))}` : cell(row.verdict));
   return [
     "## Performance budgets",
     "",
@@ -365,7 +408,7 @@ export function formatBudgets(rows) {
     "",
     "| Budget | Target | Measured | |",
     "|---|---|---|---|",
-    ...rows.map((row) => `| **${row.id}** ${cell(row.what)} | ${cell(row.budget)} | ${cell(row.figure ?? "not measured")} | ${row.verdict === "missed" ? "**missed**" : cell(row.verdict)} |`),
+    ...rows.map((row) => `| **${row.id}** ${cell(row.what)} | ${cell(row.budget)} | ${cell(row.figure ?? "not measured")} | ${verdict(row)} |`),
     "",
   ].join("\n");
 }
@@ -381,11 +424,12 @@ function report(dist, files) {
   const installers = readdirSync(dist)
     .filter((name) => !name.endsWith(".sig") && !name.endsWith(".tar.gz") && !name.endsWith(".json"))
     .map((name) => ({ name, bytes: statSync(join(dist, name)).size }));
-  const rows = budgetRows({ ...measured, installers });
+  const known = knownMisses(readFileSync(KNOWN_MISSES_FILE, "utf8"));
+  const rows = budgetRows({ ...measured, installers, known });
   process.stdout.write(formatBudgets(rows));
-  const missed = rows.filter((row) => row.verdict === "missed");
-  if (missed.length) {
-    throw new Error(`Budgets missed: ${missed.map((row) => `${row.id} (${row.missed.join(", ")})`).join("; ")}`);
+  const failing = rows.filter((row) => row.failing.length);
+  if (failing.length) {
+    throw new Error(`Budgets missed: ${failing.map((row) => `${row.id} (${row.failing.join(", ")})`).join("; ")}. A miss the owner knows about and is deciding goes in apps/desktop/scripts/budgets-known-misses.json, with its item.`);
   }
 }
 

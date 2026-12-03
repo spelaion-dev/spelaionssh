@@ -1,7 +1,8 @@
 // The performance budgets' table and its readings (scripts/budgets.mjs, SSH-77).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { budgetRows, descendants, formatBudgets, parentFromStat, pssBytes, summarize } from "./budgets.mjs";
+import { readFileSync } from "node:fs";
+import { budgetRows, descendants, formatBudgets, KNOWN_MISSES_FILE, knownMisses, parentFromStat, pssBytes, summarize } from "./budgets.mjs";
 
 const launch = (system, ms, mb) => ({
   system,
@@ -16,6 +17,7 @@ const installers = [
   { name: "SpelaionSSH_0.1.0_amd64.AppImage", bytes: 86_000_000 },
 ];
 const row = (rows, id) => rows.find((r) => r.id === id);
+const linuxMemory = { budget: "PERF-3", where: "Linux", item: "SSH-141", why: "missed on a real laptop too" };
 
 test("a summary is the middle value and the range", () => {
   assert.deepEqual(summarize([5, 1, 3]), { n: 3, median: 3, min: 1, max: 5 });
@@ -53,27 +55,62 @@ test("every budget has a row, and what is not measured here says why", () => {
     assert.equal(row(rows, id).verdict, "not measured by the release yet");
   }
   assert.equal(row(rows, "PERF-8").verdict, "not built");
-  assert.ok(rows.every((r) => r.verdict !== "missed"));
+  assert.match(row(rows, "PERF-8").figure, /SSH-182/);
+  assert.ok(rows.every((r) => r.failing.length === 0));
 });
 
-test("a budget missed is said, and names where", () => {
+test("a budget missed is said, names where, and fails", () => {
   const rows = budgetRows({
     launches: [launch("Linux", 1600, 120), launch("Windows", 800, 151)],
     tree: tree(17),
     installers: [{ name: "SpelaionSSH_0.1.0_x64-setup.exe", bytes: 21_000_000 }],
   });
-  assert.deepEqual(row(rows, "PERF-1").missed, ["Linux"]);
-  assert.deepEqual(row(rows, "PERF-2").missed, ["SpelaionSSH_0.1.0_x64-setup.exe"]);
-  assert.deepEqual(row(rows, "PERF-3").missed, ["Windows"]);
-  assert.deepEqual(row(rows, "PERF-7").missed, ["Linux"]);
+  assert.deepEqual(row(rows, "PERF-1").failing, ["Linux"]);
+  assert.deepEqual(row(rows, "PERF-2").failing, ["NSIS"], "an installer by its kind, whatever its version");
+  assert.deepEqual(row(rows, "PERF-3").failing, ["Windows"]);
+  assert.deepEqual(row(rows, "PERF-7").failing, ["Linux"]);
   for (const id of ["PERF-1", "PERF-2", "PERF-3", "PERF-7"]) assert.equal(row(rows, id).verdict, "missed");
   assert.match(formatBudgets(rows), /\| \*\*missed\*\* \|/);
 });
 
-test("PERF-3 on Linux is reported, not held, until the owner decides it (SSH-141)", () => {
-  const rows = budgetRows({ launches: [launch("Linux", 900, 305), launch("Windows", 800, 90)], tree: tree(2), installers });
-  assert.equal(row(rows, "PERF-3").verdict, "met where held; over on Linux, reported (SSH-141)");
-  assert.deepEqual(row(rows, "PERF-3").missed, []);
+test("a miss the owner knows about is shown as missed and does not fail", () => {
+  const rows = budgetRows({ launches: [launch("Linux", 900, 305), launch("Windows", 800, 90)], tree: tree(2), installers, known: [linuxMemory] });
+  const perf3 = row(rows, "PERF-3");
+  assert.equal(perf3.verdict, "missed: known, owner deciding (SSH-141)");
+  assert.deepEqual(perf3.missed, ["Linux"]);
+  assert.deepEqual(perf3.failing, []);
+  assert.match(formatBudgets(rows), /\| \*\*missed\*\*: known, owner deciding \(SSH-141\) \|/);
+});
+
+test("a known miss covers only its budget and its place", () => {
+  const rows = budgetRows({ launches: [launch("Linux", 1600, 305), launch("Windows", 800, 160)], tree: tree(2), installers, known: [linuxMemory] });
+  assert.deepEqual(row(rows, "PERF-3").failing, ["Windows"], "Windows over is a new miss");
+  assert.equal(row(rows, "PERF-3").verdict, "missed");
+  assert.deepEqual(row(rows, "PERF-1").failing, ["Linux"], "PERF-3's known miss does not cover PERF-1");
+});
+
+test("a known miss met again says its line can go", () => {
+  const rows = budgetRows({ launches: [launch("Linux", 900, 140)], tree: tree(2), installers, known: [linuxMemory] });
+  assert.equal(row(rows, "PERF-3").verdict, "met; its known miss can go: Linux (SSH-141)");
+  assert.deepEqual(row(rows, "PERF-3").failing, []);
+  const windowsOnly = budgetRows({ launches: [launch("Windows", 800, 90)], tree: tree(2), installers, known: [linuxMemory] });
+  assert.equal(row(windowsOnly, "PERF-3").verdict, "met", "Linux not measured says nothing about its miss");
+});
+
+test("the list of known misses is checked, so a typo cannot hide a miss", () => {
+  assert.deepEqual(knownMisses(JSON.stringify([linuxMemory])), [linuxMemory]);
+  assert.throws(() => knownMisses("{}"), /not a list/);
+  assert.throws(() => knownMisses(JSON.stringify([{ ...linuxMemory, budget: "PERF-9" }])), /not a budget/);
+  assert.throws(() => knownMisses(JSON.stringify([{ ...linuxMemory, budget: "perf-3" }])), /not a budget/);
+  assert.throws(() => knownMisses(JSON.stringify([{ ...linuxMemory, where: "" }])), /where/);
+  assert.throws(() => knownMisses(JSON.stringify([{ ...linuxMemory, item: "141" }])), /SSH-n/);
+  assert.throws(() => knownMisses(JSON.stringify([{ ...linuxMemory, why: " " }])), /why/);
+  assert.throws(() => knownMisses(JSON.stringify([{ ...linuxMemory, held: false }])), /held/);
+});
+
+test("the checked-in known misses are valid, and PERF-3 on Linux waits on SSH-141", () => {
+  const known = knownMisses(readFileSync(KNOWN_MISSES_FILE, "utf8"));
+  assert.ok(known.some((entry) => entry.budget === "PERF-3" && entry.where === "Linux" && entry.item === "SSH-141"));
 });
 
 test("a budget with nothing measured is not met", () => {
