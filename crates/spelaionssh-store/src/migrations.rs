@@ -27,6 +27,25 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (folder, id)
     ) STRICT, WITHOUT ROWID;
     CREATE INDEX recent_connection_by_time ON recent_connection (last_opened_ms DESC);",
+    // 2: the audit (SSH-60). One row per call of an agent, appended and never changed: the
+    // triggers refuse an update or a delete from any process. No column for a secret or for
+    // what a server printed.
+    "CREATE TABLE audit_entry (
+        sequence  INTEGER PRIMARY KEY,
+        at_ms     INTEGER NOT NULL,
+        client    TEXT    NOT NULL,
+        folder    TEXT,
+        id        TEXT,
+        action    TEXT    NOT NULL,
+        request   TEXT    NOT NULL,
+        outcome   TEXT    NOT NULL CHECK (outcome IN ('done', 'failed', 'refused')),
+        message   TEXT    NOT NULL,
+        CHECK ((folder IS NULL) = (id IS NULL))
+    ) STRICT;
+    CREATE TRIGGER audit_entry_never_changed BEFORE UPDATE ON audit_entry
+    BEGIN SELECT RAISE(ABORT, 'audit entries are never changed'); END;
+    CREATE TRIGGER audit_entry_never_deleted BEFORE DELETE ON audit_entry
+    BEGIN SELECT RAISE(ABORT, 'audit entries are never deleted'); END;",
 ];
 
 /// The schema version this build writes, and the newest it reads.
@@ -91,6 +110,14 @@ mod tests {
     /// Writes into a file at `version` the data a user of that version would have, using
     /// only that version's schema. A new migration adds an arm here.
     fn seed(conn: &Connection, version: u32) {
+        if version >= 2 {
+            conn.execute(
+                "INSERT INTO audit_entry (at_ms, client, folder, id, action, request, outcome, message)
+                 VALUES (3000, 'codex', '', 'web-1', 'run_command', 'uptime', 'done', 'exit 0')",
+                [],
+            )
+            .unwrap();
+        }
         match version {
             0 => {}
             _ => {
@@ -106,6 +133,8 @@ mod tests {
 
     /// What `seed` wrote must still be readable at the latest version.
     fn check_seed(db: &mut Database, version: u32) {
+        let audit = db.audit(10).unwrap();
+        assert_eq!(audit.len(), usize::from(version >= 2), "{audit:?}");
         let recents = db.recent(10).unwrap();
         match version {
             0 => assert!(recents.is_empty()),

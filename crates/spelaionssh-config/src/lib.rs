@@ -40,6 +40,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 mod added_keys;
+mod agents;
 mod atomic;
 mod check;
 mod config;
@@ -60,6 +61,7 @@ mod types;
 mod vars;
 
 pub use added_keys::{AddedKeysError, KEYS_FILE, add_key_file, added_keys, remove_key_file};
+pub use agents::AGENTS_FILE;
 pub use check::{CheckError, CheckReport, Finding, Severity, check_team_folder};
 pub use config::{
     Config, ConnectionSummary, FolderListing, FolderSummary, FolderTrust, ItemReview, LayerError,

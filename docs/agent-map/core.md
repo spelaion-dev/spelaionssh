@@ -133,6 +133,14 @@ Service over libdbus) in the brand's service `Spelaion`; tests use one in memory
 `Core::with_keychain` takes it. No keychain at all is `KeychainError::Unavailable`, whose
 message names a key, an agent and `prompt`.
 
+`src/agents.rs` (SSH-60, ADR-011): agent access and the audit. `agent_check` reads the
+access from the configuration (`Config::agent_access`, the person's `ssh/agents.toml` only):
+none is `AgentError::NotVisible`, worded the same as a connection that does not exist; the
+call's `Capability` off is `NotGranted`; then `Config::resolve` (trust, review, variables) and
+the resolved `agent_access` checked again. `agent_call` appends the entry to the `AuditLog`
+after the call and before returning it, refusals included; a log that fails drops the result.
+The config lock is held only inside `agent_check`, never across the call.
+
 `src/onboarding.rs` (SSH-85, TEAM-8): `Core::missing_values` is `Config::needs` (the
 `${user.*}` variables with no value and every `keychain:<name>` the server and its route name,
 behind the same trust gate as `resolve`) less the named secrets the keychain holds; none with

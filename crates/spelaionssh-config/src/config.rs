@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use crate::agents::{AgentsState, load_agents};
 use crate::atomic;
 use crate::folder::{self, SERVERS_DIR, TEAM_DIR, invalid_id_reason};
 use crate::inherit::{Field, InheritedServer, inherit};
@@ -52,6 +53,8 @@ pub struct Config {
     /// Open team folders whose `.spelaion/` cannot be reached (a share that is down): their
     /// servers are listed from the last snapshot and used for nothing.
     unreachable: Vec<FolderRoot>,
+    /// `ssh/agents.toml`: what agents may do on which server (SSH-60).
+    agents: AgentsState,
 }
 
 /// A network profile of `tunnels/`, read or not.
@@ -269,6 +272,7 @@ impl Config {
             team_types: Vec::new(),
             trust: load_trust(personal),
             unreachable: Vec::new(),
+            agents: load_agents(personal),
         };
         config.load_layer(None, &personal.join(SERVERS_DIR));
         config.load_profiles(None, &personal.join(TUNNELS_DIR));
@@ -466,11 +470,16 @@ impl Config {
             TrustState::Broken(problem) => Some(problem.clone()),
             TrustState::Loaded(_) => None,
         };
+        let agents = match &self.agents {
+            AgentsState::Broken(problem) => Some(problem.clone()),
+            AgentsState::Loaded(_) => None,
+        };
         servers
             .chain(folders)
             .chain(profiles)
             .chain(team_types)
             .chain(trust)
+            .chain(agents)
             .chain(user)
             .chain(types)
             .chain(self.problems.iter().cloned())
@@ -680,6 +689,7 @@ impl Config {
                 .filter_map(|(root, _)| self.trusted_known_hosts(root))
                 .collect(),
         };
+        resolved.agent_access = self.agents.access(key);
         Ok(resolved)
     }
 
@@ -1256,6 +1266,26 @@ impl Config {
         found.sort_by(|a, b| a.entry.cmp(&b.entry));
         found.dedup_by(|a, b| a.entry == b.entry);
         found
+    }
+
+    /// What agents may do on `key` (ADR-011): from the person's `ssh/agents.toml` only, off for
+    /// a server that is not there and for every server while that file does not load. Nothing
+    /// is resolved to answer.
+    pub fn agent_access(&self, key: &ConnectionKey) -> AgentAccess {
+        if self.entry(key).is_none() {
+            return AgentAccess::default();
+        }
+        self.agents.access(key)
+    }
+
+    /// The connections agents can see: every server there is that the person's file turns at
+    /// least one capability on for, sorted by key. The rest are invisible to agents.
+    pub fn agent_connections(&self) -> Vec<(ConnectionKey, AgentAccess)> {
+        self.servers
+            .iter()
+            .map(|entry| (entry.key.clone(), self.agents.access(&entry.key)))
+            .filter(|(_, access)| access.any())
+            .collect()
     }
 
     /// The team folder's reviewed `known_hosts`, for the transport to check before the

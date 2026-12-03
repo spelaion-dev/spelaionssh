@@ -1,0 +1,99 @@
+//! The audit (ADR-011, ADR-013, MCP-5): one entry per call of an agent, allowed or refused,
+//! appended before its result is returned. Entries are never changed or deleted: the table
+//! refuses it itself, whoever asks. Never a secret, never a session's output: what an entry
+//! holds is what the agent asked and how it ended, as the core describes it.
+
+use std::time::SystemTime;
+
+use crate::recent::ConnectionRef;
+
+/// What an agent asked to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AuditAction {
+    ListConnections,
+    RunCommand,
+    ListDirectory,
+    ReadFile,
+    WriteFile,
+}
+
+impl AuditAction {
+    pub(crate) fn as_text(self) -> &'static str {
+        match self {
+            AuditAction::ListConnections => "list_connections",
+            AuditAction::RunCommand => "run_command",
+            AuditAction::ListDirectory => "list_directory",
+            AuditAction::ReadFile => "read_file",
+            AuditAction::WriteFile => "write_file",
+        }
+    }
+
+    pub(crate) fn from_text(text: &str) -> Option<Self> {
+        [
+            AuditAction::ListConnections,
+            AuditAction::RunCommand,
+            AuditAction::ListDirectory,
+            AuditAction::ReadFile,
+            AuditAction::WriteFile,
+        ]
+        .into_iter()
+        .find(|action| action.as_text() == text)
+    }
+}
+
+/// How a call ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AuditOutcome {
+    /// It ran, and gave its result.
+    Done,
+    /// It was allowed, and failed (the server could not be reached, a file was not there).
+    Failed,
+    /// It was refused before anything ran: not visible to agents, a capability not turned
+    /// on, a folder not trusted.
+    Refused,
+}
+
+impl AuditOutcome {
+    pub(crate) fn as_text(self) -> &'static str {
+        match self {
+            AuditOutcome::Done => "done",
+            AuditOutcome::Failed => "failed",
+            AuditOutcome::Refused => "refused",
+        }
+    }
+
+    pub(crate) fn from_text(text: &str) -> Option<Self> {
+        [
+            AuditOutcome::Done,
+            AuditOutcome::Failed,
+            AuditOutcome::Refused,
+        ]
+        .into_iter()
+        .find(|outcome| outcome.as_text() == text)
+    }
+}
+
+/// One call of an agent, as it is appended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditEntry {
+    pub at: SystemTime,
+    /// The agent's client, as it named itself (`codex-cli 0.146`).
+    pub client: String,
+    /// The connection it was about; none for a call about none (listing connections).
+    pub connection: Option<ConnectionRef>,
+    pub action: AuditAction,
+    /// What it asked: the command line, the path. As the agent sent it.
+    pub request: String,
+    pub outcome: AuditOutcome,
+    /// Why it was refused or failed, or what it gave (an exit status, a size): the core's own
+    /// words, never a secret and never what a server printed.
+    pub message: String,
+}
+
+/// An entry as read back, with its place in the order they were appended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditRecord {
+    /// Counted from 1, in the order entries were appended by every process.
+    pub sequence: u64,
+    pub entry: AuditEntry,
+}

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use rusqlite::{Connection, ErrorCode, TransactionBehavior, params};
 
+use crate::audit::{AuditAction, AuditEntry, AuditOutcome, AuditRecord};
 use crate::error::{DatabaseError, StoreError};
 use crate::migrations;
 use crate::recent::{ConnectionRef, RecentConnection};
@@ -155,6 +156,83 @@ impl Database {
                             },
                             last_opened: from_millis(at),
                             times_opened: u64::try_from(times).unwrap_or(0),
+                        })
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            });
+        rows.map_err(|source| self.database_error(source))
+    }
+
+    /// Appends `entry` to the audit, in its own committed transaction; its sequence number.
+    pub(crate) fn append_audit(&mut self, entry: &AuditEntry) -> Result<u64, StoreError> {
+        let (folder, id) = match &entry.connection {
+            Some(connection) => (
+                Some(folder_text(connection)?.to_owned()),
+                Some(connection.id.clone()),
+            ),
+            None => (None, None),
+        };
+        let at = to_millis(entry.at);
+        self.write(|tx| {
+            tx.execute(
+                "INSERT INTO audit_entry (at_ms, client, folder, id, action, request, outcome, message)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    at,
+                    entry.client,
+                    folder,
+                    id,
+                    entry.action.as_text(),
+                    entry.request,
+                    entry.outcome.as_text(),
+                    entry.message
+                ],
+            )?;
+            Ok(u64::try_from(tx.last_insert_rowid()).unwrap_or(0))
+        })
+    }
+
+    /// The `limit` latest audit entries, the latest first.
+    pub(crate) fn audit(&mut self, limit: usize) -> Result<Vec<AuditRecord>, StoreError> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let rows = self
+            .conn
+            .prepare(
+                "SELECT sequence, at_ms, client, folder, id, action, request, outcome, message
+                 FROM audit_entry ORDER BY sequence DESC LIMIT ?1",
+            )
+            .and_then(|mut statement| {
+                statement
+                    .query_map([limit], |row| {
+                        let folder: Option<String> = row.get(3)?;
+                        let id: Option<String> = row.get(4)?;
+                        let action: String = row.get(5)?;
+                        let outcome: String = row.get(7)?;
+                        let unknown = |column: usize, text: String| {
+                            rusqlite::Error::FromSqlConversionFailure(
+                                column,
+                                rusqlite::types::Type::Text,
+                                format!("unknown value `{text}`").into(),
+                            )
+                        };
+                        Ok(AuditRecord {
+                            sequence: u64::try_from(row.get::<_, i64>(0)?).unwrap_or(0),
+                            entry: AuditEntry {
+                                at: from_millis(row.get(1)?),
+                                client: row.get(2)?,
+                                connection: id.map(|id| ConnectionRef {
+                                    folder: folder
+                                        .filter(|folder| !folder.is_empty())
+                                        .map(PathBuf::from),
+                                    id,
+                                }),
+                                action: AuditAction::from_text(&action)
+                                    .ok_or_else(|| unknown(5, action.clone()))?,
+                                request: row.get(6)?,
+                                outcome: AuditOutcome::from_text(&outcome)
+                                    .ok_or_else(|| unknown(7, outcome.clone()))?,
+                                message: row.get(8)?,
+                            },
                         })
                     })?
                     .collect::<rusqlite::Result<Vec<_>>>()
