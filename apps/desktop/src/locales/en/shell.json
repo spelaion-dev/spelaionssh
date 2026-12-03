@@ -174,7 +174,11 @@
     "languageEs": "Español",
     "close": "Close settings",
     "categories": "Categories",
-    "terminalNote": "The terminal's font, size, cursor, scrollback and renderer apply at once; the bell, the scrollbar and the terminal type take effect as the features that use them arrive."
+    "terminalNote": "The terminal's font, size, cursor, scrollback and renderer apply at once; the bell, the scrollbar and the terminal type take effect as the features that use them arrive.",
+    "unlockedKeys": "Unlocked keys",
+    "unlockedKeysHelp": "Keys unlocked until SpelaionSSH closes: {{count}}. A connection that uses one does not ask for its passphrase.",
+    "lockKeys": "Lock keys",
+    "keysLocked": "Keys locked: {{count}}. The next connection that uses one asks for its passphrase."
   },
   "tree": {
     "filter": "Filter the connections",
@@ -242,7 +246,8 @@
       "file": "{{file}}",
       "field": "Passphrase",
       "retry": "That passphrase did not unlock the key. Try again.",
-      "unlock": "Unlock key"
+      "unlock": "Unlock key",
+      "keep": "Keep this key unlocked until SpelaionSSH closes"
     },
     "password": {
       "title": "Password",

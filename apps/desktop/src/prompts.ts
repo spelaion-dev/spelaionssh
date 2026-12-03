@@ -52,6 +52,9 @@ export type PromptTexts = {
   readonly retry: Text | null;
   readonly action: Text;
   readonly takes: Takes;
+  /** A key's passphrase may keep the key unlocked until the app closes (checked by default):
+   *  the label of that choice, or `null` where it is not offered. */
+  readonly keep: Text | null;
 };
 
 function text(key: string, values: Record<string, string> = {}): Text {
@@ -83,6 +86,7 @@ export function promptTexts(connection: string, question: QuestionItem): PromptT
         retry: null,
         action: text("unknownHost.accept"),
         takes: { kind: "accept" },
+        keep: null,
       };
     case "keyPassphrase":
       return {
@@ -94,6 +98,7 @@ export function promptTexts(connection: string, question: QuestionItem): PromptT
         retry: question.retry ? text("keyPassphrase.retry") : null,
         action: text("keyPassphrase.unlock"),
         takes: { kind: "secret", shown: false },
+        keep: question.canKeep ? text("keyPassphrase.keep") : null,
       };
     case "password":
       return {
@@ -105,6 +110,7 @@ export function promptTexts(connection: string, question: QuestionItem): PromptT
         retry: null,
         action: text("password.logIn"),
         takes: { kind: "secret", shown: false },
+        keep: null,
       };
     case "proxyPassword":
       return {
@@ -116,6 +122,7 @@ export function promptTexts(connection: string, question: QuestionItem): PromptT
         retry: null,
         action: text("proxyPassword.connect"),
         takes: { kind: "secret", shown: false },
+        keep: null,
       };
     case "challenge": {
       const written = [question.instructions, question.prompt].filter((part) => part.trim() !== "").join("\n");
@@ -128,6 +135,7 @@ export function promptTexts(connection: string, question: QuestionItem): PromptT
         retry: null,
         action: text("challenge.answer"),
         takes: { kind: "secret", shown: question.echo },
+        keep: null,
       };
     }
     case "anotherConnection":
@@ -146,6 +154,7 @@ export function promptTexts(connection: string, question: QuestionItem): PromptT
         retry: null,
         action: text("anotherConnection.open"),
         takes: { kind: "accept" },
+        keep: null,
       };
     default: {
       const unknown: never = question;

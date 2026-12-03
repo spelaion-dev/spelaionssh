@@ -46,6 +46,9 @@ function PromptDialog({ prompt, onDone }: { prompt: PromptItem; onDone: () => vo
   const fieldId = useId();
   const [failure, setFailure] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  // Until the app closes is the default (SSH-134): the person types a key's passphrase once.
+  const [keep, setKeep] = useState(true);
+  const keepId = useId();
 
   const send = async (answer: AnswerItem) => {
     setSending(true);
@@ -69,7 +72,7 @@ function PromptDialog({ prompt, onDone }: { prompt: PromptItem; onDone: () => vo
         if (!input) return;
         const secret = input.value;
         input.value = "";
-        void send({ kind: "secret", secret });
+        void send(texts.keep !== null && keep ? { kind: "secretUntilClosed", secret } : { kind: "secret", secret });
         break;
       }
       default: {
@@ -105,6 +108,20 @@ function PromptDialog({ prompt, onDone }: { prompt: PromptItem; onDone: () => vo
               spellCheck={false}
               data-autofocus
             />
+          </div>
+        )}
+        {texts.keep && (
+          <div className="check-field">
+            <input
+              id={keepId}
+              type="checkbox"
+              className="checkbox"
+              checked={keep}
+              onChange={(event) => setKeep(event.target.checked)}
+            />
+            <div className="check-text">
+              <label htmlFor={keepId}>{t(texts.keep.key, { ...texts.keep.values })}</label>
+            </div>
           </div>
         )}
         {failure !== null && (

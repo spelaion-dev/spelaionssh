@@ -33,6 +33,7 @@ mod screen;
 pub mod secrets;
 pub mod session;
 mod telnet;
+pub mod unlocked;
 pub mod view;
 mod views;
 
@@ -43,6 +44,7 @@ pub use session::{
     ConnectStage, DisconnectReason, Failure, FailureKind, GroupId, SessionId, SessionKind,
     SessionState, SessionSummary, StoredKey, TerminalSize, ViewId,
 };
+pub use unlocked::UnlockedKeys;
 pub use view::{
     BATCH_MAX_BYTES, HIGH_WATER_BYTES, InputOrigin, OutputBatch, RECENT_OUTPUT_DEFAULT_BYTES,
     ViewGone, ViewSink, over_high_water,

@@ -63,6 +63,13 @@ export const commands = {
 	 */
 	pendingPrompts: () => typedError<PromptItem[], CommandError>(__TAURI_INVOKE("pending_prompts")),
 	/**
+	 *  "Lock keys" (SSH-134): forgets every key unlocked until the app closes, at once. The next
+	 *  connection that names one asks for its passphrase again. Returns how many were unlocked.
+	 */
+	lockKeys: () => typedError<number, CommandError>(__TAURI_INVOKE("lock_keys")),
+	/**  How many keys are unlocked until the app closes now. */
+	unlockedKeys: () => typedError<number, CommandError>(__TAURI_INVOKE("unlocked_keys")),
+	/**
 	 *  The window's title, built by the page from the tab in front and the settings' pattern
 	 *  (SSH-23): from the server's own configuration only, never from what a server sent.
 	 */
@@ -101,7 +108,12 @@ export type AnswerItem = { kind: "cancel" } |
  *  A password to remember in the system keychain once the server accepts it: only for a
  *  question that offers it (`canRemember`).
  */
-{ kind: "secretToRemember"; secret: SecretText };
+{ kind: "secretToRemember"; secret: SecretText } | 
+/**
+ *  A key's passphrase, the key kept unlocked until the app closes once it unlocked it:
+ *  only for a question that offers it (`canKeep`).
+ */
+{ kind: "secretUntilClosed"; secret: SecretText };
 
 /**  A way to authenticate, as a server's file writes it. */
 export type AuthMethodItem = "agent" | "key" | "password" | "keyboardInteractive";
@@ -361,7 +373,12 @@ export type QuestionItem =
  *  A server whose key no `known_hosts` holds: accepting it stores the key in the app's own
  *  file.
  */
-{ kind: "unknownHost"; hop: number; host: string; port: number; algorithm: string; fingerprint: string } | { kind: "keyPassphrase"; hop: number; keyFile: string; retry: boolean } | { kind: "password"; hop: number; user: string; host: string; 
+{ kind: "unknownHost"; hop: number; host: string; port: number; algorithm: string; fingerprint: string } | { kind: "keyPassphrase"; hop: number; keyFile: string; retry: boolean; 
+/**
+ *  The window offers to keep the key unlocked until the app closes (checked by
+ *  default); the answer is then `secretUntilClosed`.
+ */
+canKeep: boolean } | { kind: "password"; hop: number; user: string; host: string; 
 /**
  *  The window may offer to remember it in the system keychain; the answer is then
  *  `secretToRemember`.
