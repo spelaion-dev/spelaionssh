@@ -394,6 +394,11 @@ Rules:
   later: it is a terminal's answer to a query, or a focus report, meant for another view.
   The page sends every input of a terminal, marked with its view, and filters nothing. What
   an answer means for input groups is not settled (SSH-145).
+- **After a cursor answer, a moment** (SSH-184). The first input of a session after a view's
+  cursor position answer (`ESC [ row ; col R`, whole) goes once 100 ms have passed since the
+  answer, over SSH, Telnet and a local pseudo-terminal alike: BusyBox's shell asks where the
+  cursor is at every prompt and drops the keys that reach it right after the answer. Nothing
+  is dropped, reordered or added; input not right after an answer never waits.
 - **Telnet** (ADR-012): the core negotiates over the stream `open_stream` gives (ECHO and
   SGA from the device; SGA, NAWS and TTYPE from this side; anything else refused, a
   subnegotiation kept to 64 bytes) and translates `terminal.encoding` both ways (as it does

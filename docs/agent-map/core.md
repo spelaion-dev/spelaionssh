@@ -389,6 +389,15 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   is SSH-177's.
 
 ## How the actor works
+- Typing at a BusyBox prompt (SSH-184, `src/settle.rs`): BusyBox's `ash` asks the terminal
+  where the cursor is at every prompt (`ESC[6n`) and drops the keys that reach it in the
+  first moments after the answer. Measured with OpenSSH's own client against testing/docker's
+  BusyBox 1.37: keys sent up to 10 ms after the answer were lost, 50 ms after it never. So the
+  actor's write paths (SSH, Telnet, local) pass a view's input through `settle`: right after a
+  cursor position answer, the next input waits until 100 ms have passed since it. It is not
+  Docker's: `docker exec` only showed it because its containers run BusyBox.
+  `tests/busybox_prompt.rs` types into three prompts the moment each shows, with a view that
+  answers as xterm.js does; without the wait it loses each line's start.
 - One task per session; `Core` methods only send it a command on an unbounded channel, so
   none of them waits. Commands go first (`biased`): a flood does not delay input, a resize
   or an acknowledgement.

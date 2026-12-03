@@ -166,6 +166,7 @@ pub(crate) async fn run(start: Start) {
         log: None,
         typing,
         last_sent: None,
+        after_answer: crate::settle::AfterAnswer::default(),
     };
     let mut connection = connection;
     let mut interaction = interaction;
@@ -233,6 +234,7 @@ pub(crate) async fn run_local(start: StartLocal) {
         log: None,
         typing,
         last_sent: None,
+        after_answer: crate::settle::AfterAnswer::default(),
     };
     while let Some(stopped) = actor.live_local(&program, &args).await {
         actor.set_state(stopped);
@@ -269,6 +271,9 @@ struct Actor {
     typing: Arc<Typing>,
     /// When this session last sent the views a batch.
     last_sent: Option<Instant>,
+    /// The last cursor position answer a view sent: the input right after it waits a moment,
+    /// so a shell that drops keys right after it (BusyBox's) gets them (SSH-184).
+    after_answer: crate::settle::AfterAnswer,
 }
 
 impl Actor {
@@ -662,6 +667,7 @@ impl Actor {
                 {
                     self.take_telnet_size(size, link).await;
                 }
+                self.settle(&bytes, origin).await;
                 let encoded = self.charset.encode(&bytes);
                 let escaped = link.negotiation.send(&encoded);
                 let _ = link.writer.write_all(&escaped).await;
@@ -723,7 +729,7 @@ impl Actor {
                         pty.close();
                         return None;
                     }
-                    Some(command) => self.with_local(command, &mut pty),
+                    Some(command) => self.with_local(command, &mut pty).await,
                 },
                 read = pty.output.recv(), if !held_back => match read {
                     Some(bytes) => self.local_output(&bytes, &mut pty),
@@ -759,7 +765,7 @@ impl Actor {
     }
 
     /// A command while the local program runs: as a shell's.
-    fn with_local(&mut self, command: Command, pty: &mut crate::local::LocalPty) {
+    async fn with_local(&mut self, command: Command, pty: &mut crate::local::LocalPty) {
         match command {
             Command::Write { bytes, origin } => {
                 if !self.views.may_speak(origin) {
@@ -773,6 +779,7 @@ impl Actor {
                     self.set_size(size);
                     pty.resize(size);
                 }
+                self.settle(&bytes, origin).await;
                 pty.write(&bytes);
             }
             Command::Resize { view, size } => {
@@ -876,6 +883,7 @@ impl Actor {
                 {
                     self.take_size(size, channel).await;
                 }
+                self.settle(&bytes, origin).await;
                 // A failed write is the connection ending, which the channel reports next.
                 let encoded = self.charset.encode(&bytes);
                 let _ = channel.write(&encoded).await;
@@ -945,6 +953,20 @@ impl Actor {
 
     /// The person typed into this session from a view: the other sessions slow down for a
     /// moment (SSH-112). An agent's input or the command bar's does not count.
+    /// A view's input right after its terminal answered where the cursor is waits out the
+    /// moment in which BusyBox's shell drops keys (SSH-184); any other goes at once.
+    async fn settle(&mut self, bytes: &[u8], origin: InputOrigin) {
+        match origin {
+            InputOrigin::View(_) => {
+                let wait = self.after_answer.wait_for(bytes, Instant::now());
+                if !wait.is_zero() {
+                    tokio::time::sleep(wait).await;
+                }
+            }
+            InputOrigin::CommandBar | InputOrigin::Agent => {}
+        }
+    }
+
     fn typed(&self, origin: InputOrigin) {
         match origin {
             InputOrigin::View(_) => self.typing.typed(self.session, Instant::now()),
