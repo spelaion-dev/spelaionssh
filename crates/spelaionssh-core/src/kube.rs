@@ -9,7 +9,8 @@
 //!   `KUBECONFIG`, so a `KUBECONFIG` of the app's own environment is never read in its place;
 //!   with none named, `kubectl` reads its own default, as in the person's terminal.
 //! - **Every call names its context** (`--context=`), and nothing ever changes the current
-//!   context or writes a kubeconfig: only `get` and `config get-contexts` run.
+//!   context or writes a kubeconfig: listings are `get` and `config get-contexts`, and
+//!   besides them only `port-forward`, and on a host `exec` and `logs`, run.
 //! - **Names are checked, then passed as `--flag=value` arguments.** A context, a namespace or a
 //!   label that could be read as something else is refused before anything runs.
 //! - **Listings are asked for, never polled:** each call runs `kubectl` once, within
@@ -21,7 +22,8 @@
 //!   connection, through its whole route, as Docker on a host does, and the host's kubeconfig
 //!   and account decide what is allowed. The command is ADR-022's: the fixed program
 //!   `kubectl`, fixed options, and checked names written bare; an argument with anything a
-//!   shell could read is refused before the host is asked.
+//!   shell could read is refused before the host is asked. A pod's shell or logs open there as
+//!   a session ([`PodTarget`], [`crate::Core::open_pod_on_host`]), as a container's do.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -520,6 +522,82 @@ fn bare(arg: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "_./:@=,-".contains(c))
 }
 
+/// A pod's container to open a session in, on a host that has `kubectl` (CONT-10, SSH-104):
+/// its shell or its followed logs, run by [`crate::Core::open_pod_on_host`]. The host's
+/// kubeconfig names the context.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PodTarget {
+    pub context: String,
+    pub namespace: String,
+    pub pod: String,
+    /// Which of its containers; `None`: the pod's default one.
+    pub container: Option<String>,
+    pub session: crate::containers::ContainerSession,
+}
+
+/// What [`PodTarget::running_command`] prints while the pod runs and is not being deleted.
+pub(crate) const POD_RUNS: &str = "Running";
+
+impl PodTarget {
+    /// The context, the namespace, the pod and its container, checked as every Kubernetes name
+    /// is and then as everything written bare to a host is (ADR-022).
+    fn args(&self) -> Result<Vec<String>, KubeError> {
+        let mut args = vec![context_arg(&self.context)?, namespace_arg(&self.namespace)?];
+        if !dns_subdomain(&self.pod) {
+            return Err(KubeError::BadName {
+                what: "pod",
+                name: self.pod.clone(),
+            });
+        }
+        args.push(self.pod.clone());
+        if let Some(container) = &self.container {
+            if !dns_label(container) {
+                return Err(KubeError::BadName {
+                    what: "container",
+                    name: container.clone(),
+                });
+            }
+            args.push(format!("--container={container}"));
+        }
+        if let Some(unsafe_arg) = args.iter().find(|arg| !bare(arg)) {
+            return Err(KubeError::BadName {
+                what: "name to send to a host",
+                name: unsafe_arg.clone(),
+            });
+        }
+        Ok(args)
+    }
+
+    /// The command its session runs on an exec channel with a PTY of the host's connection: the
+    /// fixed program and options, the checked names written bare, and for a shell the fixed
+    /// script containers use.
+    pub(crate) fn host_command(&self) -> Result<String, KubeError> {
+        let args = self.args()?.join(" ");
+        Ok(match self.session {
+            crate::containers::ContainerSession::Shell => format!(
+                "{HOST_KUBECTL} exec -it {args} -- {}",
+                crate::containers::SHELL_SCRIPT
+            ),
+            crate::containers::ContainerSession::Logs => format!(
+                "{HOST_KUBECTL} logs --follow --tail={} {args}",
+                crate::containers::LOG_TAIL_LINES
+            ),
+        })
+    }
+
+    /// The command that prints [`POD_RUNS`] while the pod runs and is not being deleted: its
+    /// phase, then its deletion time if it has one. A pod that is gone fails it.
+    pub(crate) fn running_command(&self) -> Result<String, KubeError> {
+        let mut args = self.args()?;
+        // The pod's own state, whichever container the session is in.
+        args.retain(|arg| !arg.starts_with("--container="));
+        Ok(format!(
+            "{HOST_KUBECTL} get pod {} '--output=jsonpath={{.status.phase}}{{.metadata.deletionTimestamp}}'",
+            args.join(" ")
+        ))
+    }
+}
+
 /// Runs `kubectl port-forward` until it exits, telling `forwards` when it listens. Returns why
 /// it ended, in `kubectl`'s words when it said any.
 async fn forward_until_it_ends(
@@ -981,6 +1059,63 @@ mod tests {
             forwards.list().is_empty(),
             "nothing was listed, nothing ran"
         );
+    }
+
+    #[test]
+    fn a_pod_session_s_command_is_fixed_parts_and_the_checked_names() {
+        use crate::containers::ContainerSession;
+        let target =
+            |context: &str, namespace: &str, pod: &str, container: Option<&str>, session| {
+                PodTarget {
+                    context: context.into(),
+                    namespace: namespace.into(),
+                    pod: pod.into(),
+                    container: container.map(Into::into),
+                    session,
+                }
+            };
+        let shell = target(
+            "test",
+            "apps",
+            "web-1",
+            Some("main"),
+            ContainerSession::Shell,
+        );
+        assert_eq!(
+            shell.host_command().unwrap(),
+            "kubectl exec -it --context=test --namespace=apps web-1 --container=main -- \
+             sh -c 'if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi'"
+        );
+        assert_eq!(
+            target("test", "apps", "once-x", None, ContainerSession::Logs)
+                .host_command()
+                .unwrap(),
+            "kubectl logs --follow --tail=500 --context=test --namespace=apps once-x"
+        );
+        assert_eq!(
+            shell.running_command().unwrap(),
+            "kubectl get pod --context=test --namespace=apps web-1 \
+             '--output=jsonpath={.status.phase}{.metadata.deletionTimestamp}'"
+        );
+        for (context, namespace, pod, container) in [
+            ("a b", "apps", "web", None),
+            ("$(id)", "apps", "web", None),
+            ("-o=yaml", "apps", "web", None),
+            ("test", "--all-namespaces", "web", None),
+            ("test", "apps", "web; id", None),
+            ("test", "apps", "-it", None),
+            ("test", "apps", "web", Some("main --privileged")),
+            ("test", "apps", "web", Some("`id`")),
+        ] {
+            for session in [ContainerSession::Shell, ContainerSession::Logs] {
+                let target = target(context, namespace, pod, container, session);
+                assert!(
+                    matches!(target.host_command(), Err(KubeError::BadName { .. })),
+                    "{target:?}"
+                );
+                assert!(target.running_command().is_err(), "{target:?}");
+            }
+        }
     }
 
     #[test]

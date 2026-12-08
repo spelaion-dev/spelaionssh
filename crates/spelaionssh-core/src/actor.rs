@@ -109,8 +109,9 @@ pub(crate) struct Start {
     pub(crate) log: Lines,
     pub(crate) core: CoreRef,
     pub(crate) typing: Arc<Typing>,
-    /// A container session's container (SSH-94): asked about when its program ends.
-    pub(crate) container: Option<crate::containers::ContainerTarget>,
+    /// A container or pod session's container (SSH-94, SSH-104): asked about when its program
+    /// ends.
+    pub(crate) container: Option<crate::containers::InContainer>,
 }
 
 /// The state a session opens in: running the person's tool before connecting, when its server
@@ -308,8 +309,9 @@ struct Actor {
     /// The last cursor position answer a view sent: the input right after it waits a moment,
     /// so a shell that drops keys right after it (BusyBox's) gets them (SSH-184).
     after_answer: crate::settle::AfterAnswer,
-    /// A container session's container (SSH-94): asked about when its program ends.
-    container: Option<crate::containers::ContainerTarget>,
+    /// A container or pod session's container (SSH-94, SSH-104): asked about when its program
+    /// ends.
+    container: Option<crate::containers::InContainer>,
 }
 
 impl Actor {
@@ -1542,26 +1544,27 @@ enum ContainerAnswer {
     Unknown,
 }
 
-/// Why a container session's program ended (SSH-94): its container stopped, if its engine says
+/// Why a container or pod session's program ended (SSH-94, SSH-104): its container stopped, if
+/// its engine (or the host's `kubectl`, for a pod) says
 /// it no longer runs (or no longer has it) within [`LOGS_SETTLE`] or [`SHELL_SETTLE`]; else the
 /// program itself ended. Asked on a channel of the same connection, with the checked name.
 async fn container_reason(
     connection: &Connection,
-    target: &crate::containers::ContainerTarget,
+    target: &crate::containers::InContainer,
     exit_status: Option<u32>,
 ) -> DisconnectReason {
     let ended = DisconnectReason::Ended { exit_status };
-    let Ok(command) = target.running_command() else {
+    let Some((command, runs)) = target.running_command() else {
         return ended;
     };
-    let settle = match target.session {
+    let settle = match target.session() {
         crate::containers::ContainerSession::Logs => LOGS_SETTLE,
         crate::containers::ContainerSession::Shell => SHELL_SETTLE,
     };
     let deadline = Instant::now() + settle;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
-        match ask_container(connection, &command, left).await {
+        match ask_container(connection, &command, runs, left).await {
             ContainerAnswer::Stopped => return DisconnectReason::ContainerEnded { exit_status },
             ContainerAnswer::Running | ContainerAnswer::Unknown if Instant::now() < deadline => {
                 tokio::time::sleep(CONTAINER_ASK_AGAIN).await;
@@ -1571,9 +1574,15 @@ async fn container_reason(
     }
 }
 
-/// Asks the engine, with `command` (its fixed `inspect`), whether the container runs, waiting at
-/// most `limit` (at least a second) for the answer.
-async fn ask_container(connection: &Connection, command: &str, limit: Duration) -> ContainerAnswer {
+/// Asks the engine, with `command` (its fixed `inspect`, or `kubectl get pod`), whether the
+/// container runs, which it does when the command prints `runs`, waiting at most `limit` (at
+/// least a second) for the answer.
+async fn ask_container(
+    connection: &Connection,
+    command: &str,
+    runs: &str,
+    limit: Duration,
+) -> ContainerAnswer {
     let Ok(mut channel) = connection.open_session().await else {
         return ContainerAnswer::Unknown;
     };
@@ -1595,7 +1604,7 @@ async fn ask_container(connection: &Connection, command: &str, limit: Duration) 
     })
     .await;
     channel.close().await;
-    let running = String::from_utf8_lossy(&out).trim() == "true";
+    let running = String::from_utf8_lossy(&out).trim() == runs;
     match (asked, status) {
         (Ok(()), Some(0)) if running => ContainerAnswer::Running,
         (Ok(()), Some(0)) => ContainerAnswer::Stopped,

@@ -37,9 +37,10 @@ pub enum SessionKind {
     /// A program on the person's machine behind a pseudo-terminal (SSH-92): a local shell,
     /// `kubectl`, Docker on this machine.
     Local,
-    /// A shell in a container of an SSH server's host (SSH-94, ADR-015).
+    /// A shell in a container of an SSH server's host (SSH-94, ADR-015), or in a pod's
+    /// container through the host's `kubectl` (SSH-104).
     ContainerShell,
-    /// A container's logs, followed.
+    /// A container's logs, or a pod's, followed.
     ContainerLogs,
 }
 
@@ -66,8 +67,9 @@ pub enum DisconnectReason {
     Ended { exit_status: Option<u32> },
     /// It was lost: the network, an unanswered keep-alive, a hop that went down.
     Lost { message: String },
-    /// The container of a container session is no longer running (SSH-94): its engine says
-    /// so once the session's program ended. `exit_status` is that program's.
+    /// The container of a container session is no longer running (SSH-94), or the pod of a
+    /// pod session (SSH-104): its engine, or the host's `kubectl`, says so once the session's
+    /// program ended. `exit_status` is that program's.
     ContainerEnded { exit_status: Option<u32> },
 }
 

@@ -593,7 +593,8 @@ impl Core {
 ### Kubernetes
 
 In code: `spelaionssh_core::kube::{Kubectl, KubeError, Namespace, NamespacePhase, Workload,
-WorkloadKind, Pod, PodPhase, Container, ContainerState}` and the settings'
+WorkloadKind, Pod, PodPhase, Container, ContainerState, PodTarget}`, `Core::open_pod_on_host`
+and the settings'
 `spelaionssh_config::KubernetesSettings` (CONT-7, SSH-99, ADR-015).
 
 ```rust
@@ -609,14 +610,22 @@ impl Kubectl {
     pub async fn pods_of(&self, context: &str, namespace: &str, workload: &Workload)
         -> Result<Vec<Pod>, KubeError>;
 }
+
+impl Core {
+    /// A session in a pod's container through the host's kubectl: its shell or its followed
+    /// logs (CONT-10, SSH-104).
+    pub fn open_pod_on_host(&self, key: &ConnectionKey, target: PodTarget,
+        size: TerminalSize, interaction: Arc<dyn Interaction>) -> Result<SessionId, KubeError>;
+}
 ```
 
 - **The program and the kubeconfig come only from the settings' `[kubernetes]`.** The program
   is found with `tools::find_program` (`PATHEXT` on Windows). A kubeconfig named is passed as
   `--kubeconfig=` and as `KUBECONFIG`; with none, `kubectl` reads its own default.
-- **Only `config get-contexts` and `get` run**, each with `--context=` (contexts excepted),
-  `--output=json` and a request timeout, within `kube::LIMIT`. Nothing changes the current
-  context or writes a kubeconfig.
+- **Listings are only `config get-contexts` and `get`**, each with `--context=` (contexts
+  excepted), `--output=json` and a request timeout, within `kube::LIMIT`. Besides them only
+  `port-forward` (see Forwards) and, on a host, a pod session's `exec` and `logs` run. Nothing
+  changes the current context or writes a kubeconfig.
 - **Names are checked before anything runs** (`BadName`): a context that starts with `-` or
   holds a control character, a namespace that is not a DNS label, a selector's key or value
   that is not a label's. Each goes as one `--flag=value` argument.
@@ -626,6 +635,15 @@ impl Kubectl {
   checked names written bare; any argument holding something other than letters, digits and
   `_ . / : @ = , -` is `BadName` before the host is asked. Exit status 127 is `NotInstalled`;
   a host not reached is `HostUnavailable`.
+- **A pod session on a host** (`open_pod_on_host`, `PodTarget { context, namespace, pod,
+  container, session }`) is a container session (above) whose program is the host's
+  `kubectl exec -it --context=… --namespace=… <pod> [--container=…] -- sh -c '…'` (the same
+  script) or `kubectl logs --follow --tail=500 …`, every name checked as above before anything
+  is sent (`BadName`). Its kind is `ContainerShell` or `ContainerLogs`, its name `<pod>` or
+  `<pod>/<container>`. What the host's account may not do is `kubectl`'s message in the
+  session, which then ends. When its program ends the core asks `kubectl get pod … --output=
+  jsonpath={.status.phase}{.metadata.deletionTimestamp}`: anything but `Running` (a pod gone,
+  finished or being deleted) is `ContainerEnded`. Reconnecting opens the same pod again.
 - **States, with `kubectl`'s own words:** `NotInstalled`, `Unauthorized`, `Forbidden`,
   `Unreachable`, `TimedOut`, `HostUnavailable`, `Failed`, `Unreadable`. A listing is run when asked for, never
   polled.

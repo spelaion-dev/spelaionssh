@@ -453,8 +453,15 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   argument, before the command is joined. Tested against testing/docker's `kubehost` behind
   both bastions (`tests/kube_host.rs`): its three accounts (administrator, reader, no
   `kubectl`) and ADR-022's hostile names, with SFTP showing that nothing they say ran.
-- Not here yet: a session in a pod (`kubectl exec`, locally or on a host), and a team folder's
-  cluster entries (CONT-11).
+- A pod's session on a host (SSH-104): `Core::open_pod_on_host` is `open_container`'s path with
+  `InContainer::Pod` in place of `InContainer::Engine` (`containers.rs`): the same
+  `in_container`, `Entry` and actor field, so reconnecting and `container_reason` work alike;
+  a pod's "still runs" is `PodTarget::running_command` printing `kube::POD_RUNS`. Both use
+  `containers::SHELL_SCRIPT`. Tested through both bastions: a shell in a `web` pod's sidecar
+  (the typed line, `exit 3` while the pod runs is `Ended`), the finished job's logs
+  (`ContainerEnded`), the reader's exec refused by the cluster, hostile names opening nothing.
+- Not here yet: a pod's session on this machine and a whole workload in panes (SSH-100), and a
+  team folder's cluster entries (CONT-11).
 
 ## How the actor works
 - Typing at a BusyBox prompt (SSH-184, `src/settle.rs`): BusyBox's `ash` asks the terminal

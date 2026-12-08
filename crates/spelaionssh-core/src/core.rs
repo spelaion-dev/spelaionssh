@@ -25,6 +25,7 @@ use tokio::sync::mpsc;
 
 use crate::actor::{self, Again, Command, Start};
 use crate::connection_log::{Lines, LogLine};
+use crate::containers::InContainer;
 use crate::event::CoreEvent;
 use crate::routes::Routes;
 use crate::session::{SessionId, SessionKind, SessionSummary, TerminalSize, ViewId};
@@ -179,9 +180,9 @@ struct Entry {
     quick: Option<QuickTarget>,
     /// Its connection log, for as long as the session exists.
     log: Lines,
-    /// A container session's container (SSH-94): applied again to its host's connection to
-    /// reconnect.
-    container: Option<crate::containers::ContainerTarget>,
+    /// A container or pod session's container (SSH-94, SSH-104): applied again to its host's
+    /// connection to reconnect.
+    container: Option<InContainer>,
 }
 
 /// The command "Install on a server" runs (SSH-136): fixed, the key read from its standard
@@ -399,7 +400,47 @@ impl Core {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .resolve(key)
             .map_err(|error| ContainerError::Unavailable(error.to_string()))?;
-        let connection = in_container(connection, &target)?;
+        // The name, checked before anything else.
+        target.command()?;
+        let target = InContainer::Engine(target);
+        let connection = in_container(connection, &target).map_err(ContainerError::Unavailable)?;
+        Ok(self.start(
+            connection,
+            Some(key.clone()),
+            None,
+            Some(target),
+            size,
+            interaction,
+        ))
+    }
+
+    /// Opens a session in a pod's container through the `kubectl` of `key`'s host (SSH-104,
+    /// CONT-10): its shell or its followed logs, on an exec channel with a PTY of the host's
+    /// connection, as a container's are, through the host's whole route. The host's kubeconfig
+    /// and account decide what is allowed: a refusal is `kubectl`'s message in the session,
+    /// which then ends. Every name is checked before anything is sent (ADR-022). Its state says
+    /// when the pod no longer runs.
+    pub fn open_pod_on_host(
+        &self,
+        key: &ConnectionKey,
+        target: crate::kube::PodTarget,
+        size: TerminalSize,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<SessionId, crate::kube::KubeError> {
+        use crate::kube::KubeError;
+        target.host_command()?;
+        let connection = self
+            .shared
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .resolve(key)
+            .map_err(|error| KubeError::HostUnavailable {
+                message: error.to_string(),
+            })?;
+        let target = InContainer::Pod(target);
+        let connection = in_container(connection, &target)
+            .map_err(|message| KubeError::HostUnavailable { message })?;
         Ok(self.start(
             connection,
             Some(key.clone()),
@@ -502,12 +543,15 @@ impl Core {
         connection: ResolvedConnection,
         key: Option<ConnectionKey>,
         quick: Option<QuickTarget>,
-        container: Option<crate::containers::ContainerTarget>,
+        container: Option<InContainer>,
         size: TerminalSize,
         interaction: Arc<dyn Interaction>,
     ) -> SessionId {
         use crate::containers::ContainerSession;
-        let kind = match (&connection.endpoint, container.as_ref().map(|c| c.session)) {
+        let kind = match (
+            &connection.endpoint,
+            container.as_ref().map(InContainer::session),
+        ) {
             (_, Some(ContainerSession::Shell)) => SessionKind::ContainerShell,
             (_, Some(ContainerSession::Logs)) => SessionKind::ContainerLogs,
             (ResolvedEndpoint::Ssh { .. }, None) => SessionKind::Ssh,
@@ -1438,23 +1482,20 @@ impl Directory {
 /// What an actor holds of the core: nothing that keeps it alive.
 pub(crate) type CoreRef = Weak<Shared>;
 
-/// `connection`, its host's, made a container session's (SSH-94): its program is the engine's
-/// command for `target`, with nothing of the host's own session options (no environment
-/// variables, no agent or X11 forwarding: they are for the host's shell).
+/// `connection`, its host's, made a container or pod session's (SSH-94, SSH-104): its program
+/// is the command for `target`, with nothing of the host's own session options (no environment
+/// variables, no agent or X11 forwarding: they are for the host's shell). Or why it cannot be.
 fn in_container(
     mut connection: ResolvedConnection,
-    target: &crate::containers::ContainerTarget,
-) -> Result<ResolvedConnection, crate::containers::ContainerError> {
-    use crate::containers::ContainerError;
+    target: &InContainer,
+) -> Result<ResolvedConnection, String> {
     if !matches!(connection.endpoint, ResolvedEndpoint::Ssh { .. }) {
-        return Err(ContainerError::Unavailable(
-            "containers are reached over SSH only".into(),
-        ));
+        return Err("containers and pods are reached over SSH only".into());
     }
     connection.session = spelaionssh_config::SessionOptions {
         command: Some(target.command()?),
         ..spelaionssh_config::SessionOptions::default()
     };
-    connection.name = target.name.clone();
+    connection.name = target.name();
     Ok(connection)
 }

@@ -146,6 +146,60 @@ pub struct ContainerTarget {
 /// How many lines of a container's logs a logs session starts with.
 pub const LOG_TAIL_LINES: u32 = 500;
 
+/// What a shell session runs in its container or pod: the first of `bash` and `sh` the image
+/// has, a fixed script in single quotes with no backslash and no `!`, which every shell reads
+/// alike (ADR-022).
+pub(crate) const SHELL_SCRIPT: &str =
+    "sh -c 'if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi'";
+
+/// What a session on an exec channel of a host's connection runs in (SSH-94, SSH-104): a
+/// container of the host's engine, or a pod's container through the host's `kubectl`. Kept with
+/// the session to open it again, and to ask, when its program ends, whether it still runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum InContainer {
+    Engine(ContainerTarget),
+    Pod(crate::kube::PodTarget),
+}
+
+impl InContainer {
+    pub(crate) fn session(&self) -> ContainerSession {
+        match self {
+            InContainer::Engine(target) => target.session,
+            InContainer::Pod(target) => target.session,
+        }
+    }
+
+    /// The session's name: the container's, or the pod's.
+    pub(crate) fn name(&self) -> String {
+        match self {
+            InContainer::Engine(target) => target.name.clone(),
+            InContainer::Pod(target) => match &target.container {
+                Some(container) => format!("{}/{container}", target.pod),
+                None => target.pod.clone(),
+            },
+        }
+    }
+
+    /// The command the session runs, or why there is none.
+    pub(crate) fn command(&self) -> Result<String, String> {
+        match self {
+            InContainer::Engine(target) => target.command().map_err(|error| error.to_string()),
+            InContainer::Pod(target) => target.host_command().map_err(|error| error.to_string()),
+        }
+    }
+
+    /// The command that says whether it still runs, and what it prints when it does.
+    pub(crate) fn running_command(&self) -> Option<(String, &'static str)> {
+        match self {
+            InContainer::Engine(target) => target.running_command().ok().map(|c| (c, "true")),
+            InContainer::Pod(target) => target
+                .running_command()
+                .ok()
+                .map(|c| (c, crate::kube::POD_RUNS)),
+        }
+    }
+}
+
 impl ContainerTarget {
     /// The command its session runs on an exec channel with a PTY, built as ADR-022 says: the
     /// engine and fixed options, the checked name written bare, and for a shell a fixed script
@@ -154,9 +208,7 @@ impl ContainerTarget {
         let name = container_name(&self.name)?;
         let program = self.engine.program();
         Ok(match self.session {
-            ContainerSession::Shell => format!(
-                "{program} exec -it {name} sh -c 'if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi'"
-            ),
+            ContainerSession::Shell => format!("{program} exec -it {name} {SHELL_SCRIPT}"),
             ContainerSession::Logs => {
                 format!("{program} logs --follow --tail {LOG_TAIL_LINES} {name}")
             }
