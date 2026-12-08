@@ -118,6 +118,11 @@ into several of them, and move files between their machines and the servers.
 - **AUTH-9** A page lists the person's keys and what the running agent holds. From it a key is
   loaded into the agent, made, given a new passphrase, and its public half installed on a
   server.
+- **AUTH-10** A session says which key exchange each hop of its route agreed, and whether it
+  is post-quantum. Where one is not, a notice says so without blocking; the person can silence
+  it for that server, or for every server. The app offers every post-quantum key exchange it
+  can speak before the classical ones. It never calls a connection safe against quantum
+  computers: host keys and user keys are still classical.
 
 ### Terminal (TERM)
 - **TERM-1** A full terminal: 256 and true colour, mouse reporting, alternate screen, Unicode
