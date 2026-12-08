@@ -53,7 +53,7 @@ Several agents build these crates at the same time; this is what lets their work
 In code: `spelaionssh_config::{ConnectionKey, ConnectionId, FolderRoot, ResolvedConnection,
 ResolvedEndpoint, ResolvedRoute, ResolvedHop, ResolvedProxy, SecretRef, Environment, Tone,
 TerminalOptions, SessionOptions, NetworkOptions, PortKnock, Knock, KnockProtocol, AgentAccess,
-ResolveError, FieldChange}`.
+ResolveError, FieldChange, ClusterKey, ResolvedCluster, ClusterPods, ClusterError}`.
 The files they are resolved from are in `configuration.md` (ADR-017).
 
 To arrive, with the first items of the configuration (SSH-13, SSH-39, SSH-82):
@@ -113,6 +113,16 @@ Rules:
 - `ResolveError` is never a failure of the program. Each variant is something the person
   does first; the window turns `NeedsReview` and `MissingVariables` into their dialogs
   (ADR-014) and then asks again.
+- **Clusters** (SSH-102, CONT-11, ADR-015): `Config::clusters()` lists every cluster entry
+  (`ClusterSummary`, keyed by `ClusterKey { folder, id }`) as written, trusted or not;
+  `Config::resolve_cluster(key)` gives a `ResolvedCluster { key, name, context, namespace,
+  pods: All | Selector(labels) | Workload { kind, name }, environment, server }` or a
+  `ClusterError`, refusing in `resolve`'s order (it exists; its folder is reachable and
+  trusted; it and the environment types are as trusted; every variable has a value; it is
+  valid). Every name is checked after its variables are replaced. A cluster file has no field
+  for a program, a kubeconfig or a credential, so none can come from one; `server` is a
+  `ConnectionKey` of the entry's own folder, resolved by `resolve` when it is used. A team
+  folder's review has a `ReviewItem::Cluster(id)` per entry that changed, is new or is gone.
 
 ## Transport → core
 
@@ -705,6 +715,12 @@ impl Core {
   session, which then ends. When its program ends the core asks `kubectl get pod … --output=
   jsonpath={.status.phase}{.metadata.deletionTimestamp}`: anything but `Running` (a pod gone,
   finished or being deleted) is `ContainerEnded`. Reconnecting opens the same pod again.
+- **A cluster entry** (SSH-102, CONT-11): `Core::resolve_cluster(key)` gives the configuration's
+  `ResolvedCluster` (below); `Kubectl::for_cluster(core, cluster, settings, interaction)` is
+  the `kubectl` of the server it names (`on_host`), else the person's (`from_settings`), never
+  anything of the entry's file; `Kubectl::cluster_pods(cluster)` lists the pods it means, in
+  its context and namespace: all, those of its selector, or its workload's (`NoWorkload` when
+  the namespace has none of that kind and name).
 - **States, with `kubectl`'s own words:** `NotInstalled`, `Unauthorized`, `Forbidden`,
   `Unreachable`, `TimedOut`, `HostUnavailable`, `Failed`, `Unreadable`. A listing is run when asked for, never
   polled.
@@ -868,7 +884,7 @@ ended; after a crash every restored tab waits for the person.
 
 | What | Where it is decided |
 |---|---|
-| The schema of forwards, of a saved container and of clusters | SSH-67, SSH-96, SSH-102 |
+| The schema of forwards and of a saved container | SSH-67, SSH-96 |
 | The 45 ms a channel's first output takes through a hop | SSH-110 |
 | Typing latency of other sessions while one floods | SSH-112 |
 | Containers and pods | a section here with the area's first item (SSH-93) |

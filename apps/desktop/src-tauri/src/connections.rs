@@ -959,6 +959,7 @@ pub enum ReviewItemKind {
     Server { id: String },
     FolderFile { path: String },
     Profile { name: String },
+    Cluster { id: String },
     ConnectionTypes,
     KnownHosts,
 }
@@ -982,6 +983,7 @@ impl From<ItemReview> for ReviewItemView {
                 ReviewItem::Server(id) => ReviewItemKind::Server { id: id.to_string() },
                 ReviewItem::FolderFile(path) => ReviewItemKind::FolderFile { path },
                 ReviewItem::Profile(name) => ReviewItemKind::Profile { name },
+                ReviewItem::Cluster(id) => ReviewItemKind::Cluster { id },
                 ReviewItem::ConnectionTypes => ReviewItemKind::ConnectionTypes,
                 ReviewItem::KnownHosts => ReviewItemKind::KnownHosts,
             },
@@ -1006,6 +1008,7 @@ impl From<ReviewItemView> for ItemReview {
                 ReviewItemKind::Server { id } => ReviewItem::Server(ConnectionId::new(id)),
                 ReviewItemKind::FolderFile { path } => ReviewItem::FolderFile(path),
                 ReviewItemKind::Profile { name } => ReviewItem::Profile(name),
+                ReviewItemKind::Cluster { id } => ReviewItem::Cluster(id),
                 ReviewItemKind::ConnectionTypes => ReviewItem::ConnectionTypes,
                 ReviewItemKind::KnownHosts => ReviewItem::KnownHosts,
             },

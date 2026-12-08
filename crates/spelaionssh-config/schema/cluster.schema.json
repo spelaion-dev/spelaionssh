@@ -1,0 +1,109 @@
+{
+  "$id": "https://spelaion.dev/schema/ssh/cluster.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SpelaionSSH cluster",
+  "description": "A cluster entry: one file under `clusters/`, its id its path there.\n\nIt has no field for a program, a kubeconfig, a credential or agent access: those are the\nperson's alone.",
+  "type": "object",
+  "properties": {
+    "context": {
+      "description": "The context of the person's kubeconfig, usually `${user.kube_context}`: each person names\ntheir own. Every call names it; the kubeconfig's current context is never used or\nchanged.",
+      "type": "string"
+    },
+    "description": {
+      "description": "For people.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "env": {
+      "description": "An environment type of `connection-types.toml`: `dev`, `test`, `prod` or the team's own.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "name": {
+      "description": "The name shown to people. The file's name when absent.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "namespace": {
+      "description": "The namespace.",
+      "type": "string"
+    },
+    "schema_version": {
+      "description": "The version of this file's format. A file of a newer version is refused, never\nrewritten.",
+      "type": "integer",
+      "format": "uint32",
+      "maximum": 1,
+      "minimum": 1
+    },
+    "selector": {
+      "description": "The pods that carry every one of these labels. At most one of `selector` and\n`workload`; with neither, every pod of the namespace.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "server": {
+      "description": "A server of this same folder whose `kubectl` reaches the cluster, by id (CONT-10). When\nabsent, the person's own `kubectl`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "workload": {
+      "description": "The pods of one workload. At most one of `selector` and `workload`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WorkloadSection"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "context",
+    "namespace"
+  ],
+  "$defs": {
+    "WorkloadKindName": {
+      "description": "A kind of workload a cluster entry may name.",
+      "type": "string",
+      "enum": [
+        "deployment",
+        "statefulset",
+        "daemonset",
+        "job"
+      ]
+    },
+    "WorkloadSection": {
+      "description": "`[workload]`: a workload of the namespace, by kind and name.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/WorkloadKindName"
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "name"
+      ]
+    }
+  }
+}

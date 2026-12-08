@@ -33,7 +33,9 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use spelaion_transport::Interaction;
-use spelaionssh_config::{ConnectionKey, KubernetesSettings};
+use spelaionssh_config::{
+    ClusterPods, ConnectionKey, KubernetesSettings, ResolvedCluster, WorkloadKindName,
+};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt};
 
 use crate::forwards::{Forward, ForwardId, ForwardOwner, ForwardState, Forwards, KubeTarget};
@@ -72,6 +74,13 @@ pub enum KubeError {
     /// `kubectl` answered something that is not the JSON it gives.
     #[error("kubectl's answer could not be read: {why}")]
     Unreadable { why: String },
+    /// The workload a cluster entry names is not in its namespace (SSH-102).
+    #[error("there is no {kind} `{name}` in the namespace `{namespace}`")]
+    NoWorkload {
+        kind: WorkloadKindName,
+        name: String,
+        namespace: String,
+    },
 }
 
 /// A namespace and whether it is in use.
@@ -232,6 +241,47 @@ impl Kubectl {
                 key,
                 interaction,
             },
+        }
+    }
+
+    /// The `kubectl` a cluster entry uses (SSH-102, CONT-11): the one of the server it names, on
+    /// that server's connection (which resolves it under its own trust), else the person's own,
+    /// from their settings. Never a program or a kubeconfig of the entry's file: it has none.
+    pub fn for_cluster(
+        core: &crate::Core,
+        cluster: &ResolvedCluster,
+        settings: &KubernetesSettings,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<Self, KubeError> {
+        match &cluster.server {
+            Some(server) => Ok(Self::on_host(core, server.clone(), interaction)),
+            None => Self::from_settings(settings),
+        }
+    }
+
+    /// The pods a cluster entry means, in its context and namespace: every pod of the
+    /// namespace, those its selector selects, or its workload's. A workload that is not there
+    /// is [`KubeError::NoWorkload`].
+    pub async fn cluster_pods(&self, cluster: &ResolvedCluster) -> Result<Vec<Pod>, KubeError> {
+        let (context, namespace) = (cluster.context.as_str(), cluster.namespace.as_str());
+        match &cluster.pods {
+            ClusterPods::All => self.pods(context, namespace, None).await,
+            ClusterPods::Selector(selector) => self.pods(context, namespace, Some(selector)).await,
+            ClusterPods::Workload { kind, name } => {
+                let wanted = workload_kind(*kind);
+                let workloads = self.workloads(context, namespace).await?;
+                match workloads
+                    .iter()
+                    .find(|workload| workload.kind == wanted && workload.name == *name)
+                {
+                    Some(workload) => self.pods_of(context, namespace, workload).await,
+                    None => Err(KubeError::NoWorkload {
+                        kind: *kind,
+                        name: name.clone(),
+                        namespace: namespace.to_owned(),
+                    }),
+                }
+            }
         }
     }
 
@@ -683,6 +733,16 @@ fn kept(stderr: &str) -> String {
         end -= 1;
     }
     format!("{}…", &text[..end])
+}
+
+/// The kind a cluster file names, as the listings give it.
+fn workload_kind(kind: WorkloadKindName) -> WorkloadKind {
+    match kind {
+        WorkloadKindName::Deployment => WorkloadKind::Deployment,
+        WorkloadKindName::StatefulSet => WorkloadKind::StatefulSet,
+        WorkloadKindName::DaemonSet => WorkloadKind::DaemonSet,
+        WorkloadKindName::Job => WorkloadKind::Job,
+    }
 }
 
 fn context_arg(context: &str) -> Result<String, KubeError> {

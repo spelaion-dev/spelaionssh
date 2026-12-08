@@ -2,8 +2,9 @@
 //! `ssh/trusted-folders.toml` in the personal folder, where a repository cannot write.
 //!
 //! Trusting a folder records a snapshot of every server and every `_folder.toml` (every field
-//! but the display name and the description), every network profile, `known_hosts` entry by
-//! entry, and the environment types' safeguards (not their looks). Before a team server is
+//! but the display name and the description), every network profile, every cluster entry
+//! (SSH-102), `known_hosts` entry by entry, and the environment types' safeguards (not their
+//! looks). Before a team server is
 //! resolved, it, every `_folder.toml` above it, its network profile and the environment types
 //! are compared with their snapshots: a change, or an item that is new, is returned field by
 //! field and nothing of the server is resolved. Accepting records the new snapshots of what that
@@ -53,6 +54,9 @@ pub(crate) struct TrustedFolder {
     /// By name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub profiles: BTreeMap<String, Snapshot>,
+    /// By id under `clusters/` (SSH-102).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub clusters: BTreeMap<String, Snapshot>,
     /// The safeguards of `connection-types.toml`; absent when it has no file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection_types: Option<Snapshot>,

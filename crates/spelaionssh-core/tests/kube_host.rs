@@ -149,6 +149,54 @@ async fn the_hosts_kubectl_browses_the_cluster_through_both_bastions() {
     ));
 }
 
+/// A cluster entry that names a server (SSH-102): its pods through that server's `kubectl`,
+/// in the person's own context for it, never the person's own `kubectl`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cluster_entry_that_names_a_server_uses_that_servers_kubectl() {
+    let Some(bastion) = env::address(env::SSH_BASTION) else {
+        return;
+    };
+    let Some(_) = env::address(env::SSH_KUBE) else {
+        return;
+    };
+    let Some(keys) = env::keys() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "user.toml",
+        "[vars]
+kube_context = \"test\"
+",
+    );
+    write(
+        dir.path(),
+        "clusters/apps.toml",
+        "schema_version = 1
+context = \"${user.kube_context}\"
+namespace = \"spelaion-apps\"
+         server = \"admin\"
+[selector]
+app = \"web\"
+",
+    );
+    let core = core(dir.path(), &keys, &bastion);
+    let cluster = core
+        .resolve_cluster(&spelaionssh_config::ClusterKey::personal("apps"))
+        .unwrap();
+    // A program this machine does not have: the entry never runs it.
+    let settings = spelaionssh_config::KubernetesSettings {
+        kubectl: "no-such-kubectl-here".into(),
+        kubeconfig: String::new(),
+    };
+    let kubectl = Kubectl::for_cluster(&core, &cluster, &settings, Arc::new(NonInteractive))
+        .expect("the server's kubectl");
+    let pods = kubectl.cluster_pods(&cluster).await.unwrap();
+    assert_eq!(pods.len(), 2, "{pods:?}");
+    assert!(pods.iter().all(|pod| pod.name.starts_with("web-")));
+}
+
 /// ADR-022's hostile names, as contexts, namespaces and selector values: refused before the
 /// host is asked, and nothing they say ran there.
 #[tokio::test(flavor = "multi_thread")]

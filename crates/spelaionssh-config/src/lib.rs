@@ -44,6 +44,7 @@ mod agents;
 mod atomic;
 mod before_connect;
 mod check;
+mod clusters;
 mod config;
 mod folder;
 mod import_openssh;
@@ -75,6 +76,11 @@ pub use before_connect::{
     BEFORE_CONNECT_FILE, BeforeConnectError, allow_before_connect, before_connect_allowed,
 };
 pub use check::{CheckError, CheckReport, Finding, Severity, check_team_folder};
+pub use clusters::{
+    CLUSTER_SCHEMA_URL, CLUSTERS_DIR, ClusterError, ClusterFile, ClusterKey, ClusterListing,
+    ClusterOverview, ClusterPods, ClusterSummary, ResolvedCluster, WorkloadKindName,
+    WorkloadSection, cluster_schema, parse_cluster,
+};
 pub use config::{
     Config, ConnectionSummary, FolderListing, FolderSummary, FolderTrust, ItemReview, LayerError,
     Listing, NamedSecret, Needs, ProfileResolveError, ProfileSummary, ReviewItem, ServerOverview,

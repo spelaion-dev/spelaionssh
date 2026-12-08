@@ -107,7 +107,7 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   does not load. `key_passphrase_entry` names a key passphrase's keychain entry,
   `key:<canonical path>`, as SpelaionDB's ADR-090 does.
 - `trust.rs` (SSH-39): `ssh/trusted-folders.toml` (`TrustFile`: per folder root, snapshots of
-  servers, folder files and profiles as flattened `field = TOML value` pairs, the types'
+  servers, folder files, profiles and clusters as flattened `field = TOML value` pairs, the types'
   safeguards, `known_hosts` entries). `Config::resolve_with` gates a team server: not in the
   file is `Untrusted`; `Config::review` compares the server, every `_folder.toml` above it,
   its profile in the folder, the types and the folder's `known_hosts` (entry by entry), and
@@ -208,6 +208,18 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   writes profiles first, then servers, keeping any file already there, and skips a server
   whose profile failed. Every text written to a field with variables goes through `literal`
   (`$` → `$$`). Tested over `tests/fixtures/openssh/config`.
+
+- `clusters.rs` (SSH-102, CONT-11): `clusters/<id>.toml` in every layer (`ClusterFile`,
+  `deny_unknown_fields`; `parse_cluster` refuses a `kubectl` or a `kubeconfig` saying why),
+  walked with `find_servers` (a `_folder.toml` there is a problem). `Config::clusters`,
+  `cluster`, `resolve_cluster(_with)`: the trust gate (`cluster_review`: the entry's snapshot
+  and the types' safeguards), then the variables of `texts_mut` (context, namespace, label
+  values, workload name; never `server`, `env` or a label key) through the same `Replacer`,
+  then `check_cluster`, which mirrors the core's name checks (`kube.rs`) and keeps each reason's
+  field for `check`. `server` is a server of the entry's own layer. Snapshots are in
+  `TrustedFolder::clusters`; `ReviewItem::Cluster` in the folder review and `accept_items`;
+  `check_team_folder` checks each entry with a stand-in per variable (`CheckReport::clusters`).
+  Nothing saves a cluster yet: the app's editor for them comes with the window's entries.
 
 Still to come: SSH-60 (`ssh/agents.toml`).
 

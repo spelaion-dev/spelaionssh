@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 
+use crate::clusters::{self, CLUSTERS_DIR, ClusterFile, ClusterState, check_cluster};
 use crate::config::{check_server, texts_mut};
 use crate::folder::{self, SERVERS_DIR, TEAM_DIR};
 use crate::inherit::{Field, InheritedServer, inherit};
@@ -122,6 +123,8 @@ pub struct CheckReport {
     pub servers: usize,
     /// Network profiles found, loaded or not.
     pub profiles: usize,
+    /// Cluster files found, loaded or not.
+    pub clusters: usize,
     /// Sorted by file, line and column.
     pub findings: Vec<Finding>,
 }
@@ -225,6 +228,7 @@ pub fn check_team_folder(root: &Path) -> Result<CheckReport, CheckError> {
     }
 
     let server_count = found.servers.len();
+    let server_ids: Vec<String> = found.servers.iter().map(|s| s.id.to_string()).collect();
     for server in found.servers {
         let loaded = server.text.and_then(|text| {
             let parsed = parse_server(&server.file, &text);
@@ -257,6 +261,20 @@ pub fn check_team_folder(root: &Path) -> Result<CheckReport, CheckError> {
         check.server(&key, &inherited, &profiles, &types);
     }
 
+    let (found_clusters, problems) =
+        clusters::find_clusters(Some(&check.layer), &team.join(CLUSTERS_DIR));
+    check.problems(Severity::Error, &problems);
+    let cluster_count = found_clusters.len();
+    for entry in found_clusters {
+        match entry.state {
+            ClusterState::Loaded(cluster) => {
+                check.cluster(&entry.key, &entry.file, &cluster, &types, &server_ids);
+            }
+            ClusterState::Broken(problem) => check.problems(Severity::Error, &[problem]),
+            ClusterState::Unreachable => {}
+        }
+    }
+
     check.known_hosts();
     check.walk_folder();
 
@@ -270,6 +288,7 @@ pub fn check_team_folder(root: &Path) -> Result<CheckReport, CheckError> {
         folder: team,
         servers: server_count,
         profiles: profile_count,
+        clusters: cluster_count,
         findings,
     })
 }
@@ -383,6 +402,51 @@ impl Check {
         self.guarded_forwarding(inherited, &stand_in, types);
         self.weakened(inherited, &stand_in);
         self.identity_in_repository(inherited, &stand_in);
+    }
+
+    /// A cluster entry (SSH-102): its variables well formed, then, with a stand-in for each,
+    /// every name it gives `kubectl`, its type and the server it names in this folder.
+    fn cluster(
+        &mut self,
+        key: &crate::ClusterKey,
+        file: &Path,
+        cluster: &ClusterFile,
+        types: &TypesLayer,
+        servers: &[String],
+    ) {
+        let text = fs::read_to_string(file).ok();
+        let mut found = Vec::new();
+        let mut stand_in = cluster.clone();
+        let mut malformed = false;
+        for (field, value) in clusters::texts_mut(&mut stand_in) {
+            match vars::parse(value) {
+                Ok(pieces) => *value = with_stand_ins(&pieces),
+                Err(error) => {
+                    malformed = true;
+                    found.push((Some(field.clone()), format!("`{field}`: {error}")));
+                }
+            }
+        }
+        if !malformed {
+            let has_server = |id: &str| servers.iter().any(|server| server == id);
+            if let Err(problems) =
+                check_cluster(key, &stand_in, &[types], &TypesLayer::Absent, &has_server)
+            {
+                found.extend(problems);
+            }
+        }
+        for (field, message) in found {
+            let span = field
+                .as_deref()
+                .and_then(|field| text.as_deref().and_then(|text| cluster_span(text, field)));
+            self.findings.push(Finding::at(
+                Severity::Error,
+                file,
+                text.as_deref(),
+                span,
+                message,
+            ));
+        }
     }
 
     /// A warning for each field turned on that weakens the connection
@@ -658,6 +722,24 @@ fn field_span(text: &str, field: &Field) -> Option<Range<usize>> {
     let path: Vec<String> = match field {
         Field::SessionEnv(name) => vec!["session".into(), "env".into(), name.clone()],
         other => other.to_string().split('.').map(str::to_owned).collect(),
+    };
+    let mut table = document.as_table() as &dyn toml_edit::TableLike;
+    let (last, parents) = path.split_last()?;
+    for name in parents {
+        table = table.get(name)?.as_table_like()?;
+    }
+    let (key, _) = table.get_key_value(last)?;
+    key.span()
+}
+
+/// Where a cluster file says `field` (`context`, `workload.name`, `selector.<label>`, whose
+/// label may hold dots).
+fn cluster_span(text: &str, field: &str) -> Option<Range<usize>> {
+    let document = toml_edit::Document::parse(text).ok()?;
+    let path: Vec<&str> = match field.split_once('.') {
+        Some(("selector", label)) => vec!["selector", label],
+        Some((table, name)) => vec![table, name],
+        None => vec![field],
     };
     let mut table = document.as_table() as &dyn toml_edit::TableLike;
     let (last, parents) = path.split_last()?;
