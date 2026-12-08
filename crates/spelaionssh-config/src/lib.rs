@@ -102,7 +102,7 @@ pub use model::{
     ContainerEngineName, ContainerSection, ContainerSessionKind, FOLDER_FILE, FOLDER_SCHEMA_URL,
     FilesProtocol, FilesSection, FolderFile, ForwardEntry, ForwardKind, KnockStep, PasswordRef,
     Protocol, SCHEMA_VERSION, SERVER_SCHEMA_URL, ServerFile, SessionSection, TerminalSection,
-    ToolUse, parse_folder, parse_server,
+    ToolScheme, ToolUse, parse_folder, parse_server,
 };
 pub use open_folders::{
     OPEN_FOLDERS_FILE, OpenFolderError, OpenTeamFolder, close_team_folder, files_fingerprint,
@@ -134,8 +134,9 @@ pub use settings::{
     settings_schema,
 };
 pub use tools::{
-    DEFAULT_TIME_LIMIT, MAX_TIME_LIMIT, PLACEHOLDERS, TOOLS_FILE, ToolDefinition, argument_problem,
-    built_in as built_in_tools, valid_tool_name,
+    DEFAULT_TIME_LIMIT, MAX_TIME_LIMIT, OwnTool, PLACEHOLDERS, TOOLS_FILE, ToolDefinition,
+    ToolsWriteError, argument_problem, built_in as built_in_tools, read_own_tools, save_own_tools,
+    valid_tool_name, web_path_problem,
 };
 pub use transfer::{
     CheckedItem, ItemKind, ItemText, PersonalItems, TransferFileError, UsedItem, check_item,
@@ -375,6 +376,10 @@ pub struct ResolvedTool {
     pub port: Option<u16>,
     /// It opens when the server is opened, instead of a terminal.
     pub opens: bool,
+    /// The `{scheme}` its arguments take: `http` unless the server says `https`.
+    pub scheme: crate::model::ToolScheme,
+    /// The `{path}` its arguments take: checked, `/` unless the server says one.
+    pub path: String,
     /// Its definition; `None` when the person's machine has no tool of that name: a state to
     /// show ("not set up"), never an error that hides the server.
     pub definition: Option<ToolDefinition>,

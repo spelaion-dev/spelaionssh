@@ -430,6 +430,33 @@ pub struct ToolUse {
     /// and such a server needs no SSH on its target.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open: Option<bool>,
+    /// `http` or `https`, for a tool whose arguments say `{scheme}` (the browser): `http` when
+    /// absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheme: Option<ToolScheme>,
+    /// The page's path, for a tool whose arguments say `{path}` (the browser): it starts with
+    /// `/` and holds only what a web address may, with no space or quote. `/` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 2048))]
+    pub path: Option<String>,
+}
+
+/// `tools.scheme`: how a browser reaches the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ToolScheme {
+    #[default]
+    Http,
+    Https,
+}
+
+impl ToolScheme {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ToolScheme::Http => "http",
+            ToolScheme::Https => "https",
+        }
+    }
 }
 
 /// `files.protocol`.

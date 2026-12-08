@@ -120,6 +120,15 @@ export type KnockRow = { readonly port: string; readonly udp: boolean };
 /** One of a server's forwards, as typed (SSH-68). */
 export type ForwardRow = { readonly kind: "local" | "remote" | "dynamic"; readonly port: string; readonly toHost: string; readonly toPort: string };
 export type EnvRow = { readonly name: string; readonly value: string };
+/** One of a server's tools, as chosen (ADR-018, SSH-128): a tool by its name, never a program.
+ *  `scheme` is `""` for the default (`http`); `path` empty for `/`. */
+export type ToolRow = {
+  readonly name: string;
+  readonly port: string;
+  readonly open: boolean;
+  readonly scheme: "" | "http" | "https";
+  readonly path: string;
+};
 
 /** What the editor's fields hold, as typed. */
 export type Form = {
@@ -147,6 +156,9 @@ export type Form = {
   readonly forwards: readonly ForwardRow[];
   /** The file says `forwards = []`: none whatever a folder says. Kept while none is added. */
   readonly forwardsNone: boolean;
+  readonly tools: readonly ToolRow[];
+  /** The file says `tools = []`: none whatever a folder says. Kept while none is added. */
+  readonly toolsNone: boolean;
   readonly connectTimeout: string;
   readonly keepaliveInterval: string;
   readonly keepaliveCount: string;
@@ -190,6 +202,8 @@ export const EMPTY_FORM: Form = {
   knockPause: "",
   forwards: [],
   forwardsNone: false,
+  tools: [],
+  toolsNone: false,
   connectTimeout: "",
   keepaliveInterval: "",
   keepaliveCount: "",
@@ -263,6 +277,14 @@ export function formOf(fields: ConnectionFields_Serialize): Form {
       toPort: forward.toPort === null ? "" : String(forward.toPort),
     })),
     forwardsNone: fields.forwards !== undefined && fields.forwards !== null && fields.forwards.length === 0,
+    tools: (fields.tools ?? []).map((tool) => ({
+      name: tool.name,
+      port: number(tool.port),
+      open: tool.open,
+      scheme: tool.scheme ?? "",
+      path: text(tool.path),
+    })),
+    toolsNone: fields.tools !== undefined && fields.tools !== null && fields.tools.length === 0,
     connectTimeout: number(fields.connectTimeout),
     keepaliveInterval: number(fields.keepaliveInterval),
     keepaliveCount: number(fields.keepaliveCount),
@@ -288,6 +310,7 @@ export type FormProblem =
     }
   | { readonly field: "knock"; readonly row: number }
   | { readonly field: "forward"; readonly row: number }
+  | { readonly field: "tool"; readonly row: number }
   | { readonly field: "sessionEnv"; readonly row: number };
 
 /** The text's whole number from `min` to `max`, `null` when empty, `NaN` when not one. */
@@ -298,6 +321,12 @@ function wholeNumber(value: string, min: number, max: number): number | null {
   const parsed = Number(trimmed);
   return parsed >= min && parsed <= max ? parsed : Number.NaN;
 }
+
+/** A tool's name, as the configuration takes it. */
+const TOOL_NAME = /^[a-z0-9_-]{1,64}$/;
+
+/** A page's path: what a web address holds, starting with `/` (the configuration's rule). */
+const WEB_PATH = /^\/[A-Za-z0-9\-._~!$&'()*+,;=:@/?#%]{0,2047}$/;
 
 /** An environment variable's name, as a shell takes it. */
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -340,6 +369,17 @@ export function fieldsOf(form: Form): { readonly ok: ConnectionFields_Deserializ
     if (forward.toHost.trim() === "" || toPort === null || Number.isNaN(toPort)) return { problem: { field: "forward", row } };
     forwards.push({ kind: forward.kind, port: listen, toHost: forward.toHost.trim(), toPort });
   }
+  // A tool's name and port; its path a web address's, starting with `/`. The configuration
+  // checks them again, and the core decides what each tool starts.
+  const tools: { name: string; port: number | null; open: boolean; scheme: "http" | "https" | null; path: string | null }[] = [];
+  for (const [row, tool] of form.tools.entries()) {
+    const toolPort = wholeNumber(tool.port, 1, 65535);
+    const path = tool.path.trim();
+    if (!TOOL_NAME.test(tool.name.trim()) || Number.isNaN(toolPort) || (path !== "" && !WEB_PATH.test(path))) {
+      return { problem: { field: "tool", row } };
+    }
+    tools.push({ name: tool.name.trim(), port: toolPort, open: tool.open, scheme: tool.scheme === "" ? null : tool.scheme, path: path === "" ? null : path });
+  }
   const env: EnvRow[] = [];
   for (const [row, variable] of form.sessionEnv.entries()) {
     if (variable.name.trim() === "" && variable.value.trim() === "") continue;
@@ -370,6 +410,7 @@ export function fieldsOf(form: Form): { readonly ok: ConnectionFields_Deserializ
       knockPauseMs: numbers.knockPause ?? null,
       // SSH only: a Telnet device has no forwards.
       forwards: ssh && forwards.length > 0 ? forwards : ssh && form.forwardsNone ? [] : null,
+      tools: tools.length > 0 ? tools : form.toolsNone ? [] : null,
       connectTimeout: numbers.connectTimeout ?? null,
       keepaliveInterval: numbers.keepaliveInterval ?? null,
       keepaliveCount: numbers.keepaliveCount ?? null,
@@ -445,9 +486,9 @@ function authOf(choice: AuthChoice, steps: readonly AuthStep[]): AuthMethodItem[
 }
 
 /** The editor's sections, in order. */
-export type Section = "general" | "authentication" | "route" | "terminal" | "session" | "files" | "forwards";
+export type Section = "general" | "authentication" | "route" | "terminal" | "session" | "files" | "forwards" | "tools";
 
-export const SECTIONS: readonly Section[] = ["general", "authentication", "route", "terminal", "session", "files", "forwards"];
+export const SECTIONS: readonly Section[] = ["general", "authentication", "route", "terminal", "session", "files", "forwards", "tools"];
 
 /** Which sections a server's own file says something in: the editor opens those and closes
  *  the rest, whose fields all keep a folder's value or the default. */
@@ -481,6 +522,7 @@ export function sectionsSaid(fields: ConnectionFields_Serialize): Set<Section> {
   }
   if (fields.filesProtocol !== null || fields.filesPort !== null || fields.filesNameEncoding !== null) said.add("files");
   if ((fields.forwards ?? null) !== null) said.add("forwards");
+  if ((fields.tools ?? null) !== null) said.add("tools");
   return said;
 }
 

@@ -64,6 +64,10 @@ pub struct ToolValues {
     pub port: Option<u16>,
     pub user: String,
     pub tags: Vec<String>,
+    /// `{scheme}`: `http` or `https`.
+    pub scheme: spelaionssh_config::ToolScheme,
+    /// `{path}`: a page's path the configuration checked (`web_path_problem`).
+    pub path: String,
 }
 
 /// A tool's arguments with its placeholders filled in (ADR-018). Each argument stays one: a
@@ -80,6 +84,8 @@ pub fn tool_arguments(template: &[String], values: &ToolValues) -> Result<Vec<St
             "port" => &port,
             "user" => &values.user,
             "tags" => &tags,
+            "scheme" => values.scheme.as_str(),
+            "path" => &values.path,
             _ => return None,
         })
     };
@@ -189,6 +195,32 @@ fn executable(_path: &Path) -> bool {
     true
 }
 
+/// Whether this machine can start a tool a server names (ADR-018): what the window shows
+/// beside it, never hiding it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolAvailability {
+    /// Its program is on this machine.
+    Ready,
+    /// Neither the person's `ssh/tools.toml` nor the app defines a tool of that name.
+    NotSetUp,
+    /// It is defined, but its program is not on this machine.
+    ProgramMissing { program: String },
+}
+
+/// Whether `definition` (`None`: no tool of that name) can start here: the same lookup
+/// [`crate::Core::start_tool`] makes before anything starts.
+pub fn tool_availability(definition: Option<&ToolDefinition>) -> ToolAvailability {
+    match definition {
+        None => ToolAvailability::NotSetUp,
+        Some(definition) => match find_program(&definition.program) {
+            Ok(_) => ToolAvailability::Ready,
+            Err(_) => ToolAvailability::ProgramMissing {
+                program: definition.program.clone(),
+            },
+        },
+    }
+}
+
 /// The core's started tools, for every window. Cloning it shares them.
 #[derive(Clone, Default)]
 pub struct Tools {
@@ -249,6 +281,19 @@ impl Tools {
             .entries
             .get(&id)
             .map(|entry| entry.state.clone())
+    }
+
+    /// Forgets the tools that ended or failed; how many.
+    pub fn clear_finished(&self) -> usize {
+        let mut state = self.lock();
+        let before = state.entries.len();
+        state.entries.retain(|_, entry| {
+            !matches!(
+                entry.state,
+                ToolState::Ended { .. } | ToolState::Failed { .. }
+            )
+        });
+        before - state.entries.len()
     }
 
     /// Stops a started tool: its program is killed and its forward closed.
@@ -382,6 +427,8 @@ async fn run(tools: &Tools, forwards: &Forwards, id: ToolId, launch: Launch) -> 
         port: tool.port,
         user,
         tags: Vec::new(),
+        scheme: tool.scheme,
+        path: tool.path.clone(),
     };
     // The forward, when the tool goes through the route: listening before the program starts.
     let mut forward: Option<(ForwardId, tokio::task::JoinHandle<()>)> = None;
@@ -491,6 +538,8 @@ mod tests {
             port: Some(3389),
             user: "ana".into(),
             tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+            scheme: spelaionssh_config::ToolScheme::Https,
+            path: "/admin?tab=1".into(),
         }
     }
 
@@ -535,6 +584,47 @@ mod tests {
         // A control character (a new line) is never handed over.
         assert!(tool_arguments(&bare, &values("h\nx", "n", &[])).is_err());
         assert!(tool_arguments(&template(&["{password}"]), &values("h", "n", &[])).is_err());
+    }
+
+    /// A web page's scheme and path fill their placeholders inside one argument; a path the
+    /// configuration checked can never make an option, and one with a control character that
+    /// slipped past it is still refused here.
+    #[test]
+    fn a_web_page_s_scheme_and_path_stay_inside_their_argument() {
+        let web = template(&["{scheme}://{host}:{port}{path}"]);
+        assert_eq!(
+            tool_arguments(&web, &values("web-1", "n", &[])).unwrap(),
+            ["https://web-1:3389/admin?tab=1"]
+        );
+        let bare = template(&["{path}"]);
+        let mut odd = values("h", "n", &[]);
+        odd.path = "/a\nb".into();
+        assert!(tool_arguments(&bare, &odd).is_err());
+    }
+
+    #[test]
+    fn availability_says_what_is_missing_and_never_hides_a_tool() {
+        assert_eq!(tool_availability(None), ToolAvailability::NotSetUp);
+        let mut definition = ToolDefinition {
+            name: "x".into(),
+            program: "spelaion-no-such-program".into(),
+            args: Vec::new(),
+            port: None,
+            built_in: false,
+            detaches: false,
+            time_limit: 60,
+        };
+        assert_eq!(
+            tool_availability(Some(&definition)),
+            ToolAvailability::ProgramMissing {
+                program: "spelaion-no-such-program".into()
+            }
+        );
+        definition.program = if cfg!(windows) { "cmd" } else { "sh" }.into();
+        assert_eq!(
+            tool_availability(Some(&definition)),
+            ToolAvailability::Ready
+        );
     }
 
     #[test]

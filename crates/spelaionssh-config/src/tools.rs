@@ -6,7 +6,8 @@
 //! `tools.toml` inside a repository is never read (`spelaionssh check` refuses it).
 //!
 //! A tool's arguments are a list, each of which may hold placeholders for the server's values:
-//! `{name}`, `{host}`, `{port}`, `{user}` and `{tags}`. There is none for a secret.
+//! `{name}`, `{host}`, `{port}`, `{user}`, `{tags}`, and for a web page `{scheme}` and `{path}`.
+//! There is none for a secret.
 
 use std::io;
 use std::path::Path;
@@ -26,7 +27,10 @@ pub const DEFAULT_TIME_LIMIT: u32 = 60;
 pub const MAX_TIME_LIMIT: u32 = 3600;
 
 /// The placeholders a tool's argument may hold.
-pub const PLACEHOLDERS: [&str; 5] = ["name", "host", "port", "user", "tags"];
+pub const PLACEHOLDERS: [&str; 7] = ["name", "host", "port", "user", "tags", "scheme", "path"];
+
+/// The longest page path a server may name.
+pub const MAX_WEB_PATH: usize = 2048;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -141,8 +145,8 @@ pub fn argument_problem(argument: &str) -> Option<String> {
                 format!("`{{{name}}}`: no secret is ever handed to a tool")
             } else {
                 format!(
-                    "`{{{name}}}` is not a placeholder: {{name}}, {{host}}, {{port}}, {{user}} or \
-                     {{tags}}"
+                    "`{{{name}}}` is not a placeholder: {{name}}, {{host}}, {{port}}, {{user}}, \
+                     {{tags}}, {{scheme}} or {{path}}"
                 )
             });
         }
@@ -174,44 +178,228 @@ pub(crate) fn load_tools(personal: &Path) -> ToolsState {
         Err(error) => return ToolsState::Broken(FileProblem::from_toml(&file, &text, &error)),
     };
     debug_assert_eq!(parsed.schema_version, SCHEMA_VERSION);
-    let mut tools = Vec::new();
-    for entry in parsed.tool {
-        let name = entry.name.trim().to_owned();
-        let invalid = |message: String| {
-            ToolsState::Broken(FileProblem::new(&file, ProblemKind::Invalid, message))
-        };
-        if !valid_tool_name(&name) {
-            return invalid(format!(
+    let own: Vec<OwnTool> = parsed.tool.into_iter().map(OwnTool::from).collect();
+    if let Some(message) = own_tools_problem(&own) {
+        return ToolsState::Broken(FileProblem::new(&file, ProblemKind::Invalid, message));
+    }
+    ToolsState::Loaded(
+        own.into_iter()
+            .map(|tool| ToolDefinition {
+                name: tool.name.trim().to_owned(),
+                program: tool.program.trim().to_owned(),
+                args: tool.args,
+                port: tool.port.filter(|port| *port > 0),
+                built_in: false,
+                detaches: false,
+                time_limit: tool.time_limit.unwrap_or(DEFAULT_TIME_LIMIT),
+            })
+            .collect(),
+    )
+}
+
+/// One of the person's own tools, as their `ssh/tools.toml` writes it: what Settings' Tools
+/// shows and saves (SSH-128).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OwnTool {
+    pub name: String,
+    /// A program's path, or its name to find on the `PATH`.
+    pub program: String,
+    /// Each one argument, placeholders included.
+    pub args: Vec<String>,
+    /// The server's port it reaches when the server's file names none.
+    pub port: Option<u16>,
+    /// Seconds it may run when it runs before a session connects; the default when `None`.
+    pub time_limit: Option<u32>,
+}
+
+impl From<ToolEntry> for OwnTool {
+    fn from(entry: ToolEntry) -> Self {
+        Self {
+            name: entry.name,
+            program: entry.program,
+            args: entry.args,
+            port: entry.port,
+            time_limit: entry.time_limit,
+        }
+    }
+}
+
+/// What is wrong with a list of the person's tools, the first thing found: a name a tool cannot
+/// have or one given twice, no program, a placeholder that is not one (or a secret), or a time
+/// limit out of range.
+fn own_tools_problem(tools: &[OwnTool]) -> Option<String> {
+    let mut names: Vec<&str> = Vec::new();
+    for tool in tools {
+        let name = tool.name.trim();
+        if !valid_tool_name(name) {
+            return Some(format!(
                 "`{name}` cannot name a tool: lower-case letters, digits, `-` and `_`"
             ));
         }
-        if entry.program.trim().is_empty() {
-            return invalid(format!("the tool `{name}` names no program"));
+        if tool.program.trim().is_empty() {
+            return Some(format!("the tool `{name}` names no program"));
         }
-        if let Some(problem) = entry.args.iter().find_map(|arg| argument_problem(arg)) {
-            return invalid(format!("the tool `{name}`: {problem}"));
+        if tool.program.chars().any(char::is_control) {
+            return Some(format!(
+                "the tool `{name}`: its program has a control character"
+            ));
         }
-        if tools.iter().any(|tool: &ToolDefinition| tool.name == name) {
-            return invalid(format!("the tool `{name}` is defined twice"));
+        if let Some(problem) = tool.args.iter().find_map(|arg| argument_problem(arg)) {
+            return Some(format!("the tool `{name}`: {problem}"));
         }
-        let time_limit = entry.time_limit.unwrap_or(DEFAULT_TIME_LIMIT);
+        if names.contains(&name) {
+            return Some(format!("the tool `{name}` is defined twice"));
+        }
+        let time_limit = tool.time_limit.unwrap_or(DEFAULT_TIME_LIMIT);
         if !(1..=MAX_TIME_LIMIT).contains(&time_limit) {
-            return invalid(format!(
+            return Some(format!(
                 "the tool `{name}`: `time_limit` is seconds, from 1 to {MAX_TIME_LIMIT}"
             ));
         }
-        tools.push(ToolDefinition {
-            name,
-            program: entry.program.trim().to_owned(),
-            args: entry.args,
-            port: entry.port.filter(|port| *port > 0),
-            built_in: false,
-            detaches: false,
-            time_limit,
-        });
+        names.push(name);
     }
-    ToolsState::Loaded(tools)
+    None
 }
+
+/// The person's own tools, as their `ssh/tools.toml` writes them: none when there is no file.
+pub fn read_own_tools(personal: &Path) -> Result<Vec<OwnTool>, FileProblem> {
+    let file = personal.join(TOOLS_FILE);
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => {
+            return Err(FileProblem::new(
+                &file,
+                ProblemKind::Unreadable,
+                format!("it could not be read: {error}"),
+            ));
+        }
+    };
+    crate::model::check_version(&file, &text)?;
+    let parsed: ToolsFile =
+        toml::from_str(&text).map_err(|error| FileProblem::from_toml(&file, &text, &error))?;
+    Ok(parsed.tool.into_iter().map(OwnTool::from).collect())
+}
+
+/// Why the person's tools were not saved.
+#[derive(Debug, thiserror::Error)]
+pub enum ToolsWriteError {
+    /// What was given is not a list of tools the file can hold.
+    #[error("{0}")]
+    Invalid(String),
+    /// The file there does not load: it is never overwritten.
+    #[error("{0}")]
+    Broken(FileProblem),
+    #[error("{file} could not be written: {source}")]
+    Io {
+        file: std::path::PathBuf,
+        source: io::Error,
+    },
+}
+
+/// Saves the person's own tools in their `ssh/tools.toml`, created if missing: its `[[tool]]`
+/// list becomes `tools`, checked as loading checks it, and every comment outside that list is
+/// kept. A file that does not load is refused, never overwritten. Only the person's folder is
+/// written: a team folder never defines a tool (ADR-018).
+pub fn save_own_tools(personal: &Path, tools: &[OwnTool]) -> Result<(), ToolsWriteError> {
+    if let Some(message) = own_tools_problem(tools) {
+        return Err(ToolsWriteError::Invalid(message));
+    }
+    let file = personal.join(TOOLS_FILE);
+    let io_error = |source| ToolsWriteError::Io {
+        file: file.clone(),
+        source,
+    };
+    if let ToolsState::Broken(problem) = load_tools(personal) {
+        return Err(ToolsWriteError::Broken(problem));
+    }
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(io_error(error)),
+    };
+    let mut document: toml_edit::DocumentMut =
+        text.parse().map_err(|error: toml_edit::TomlError| {
+            ToolsWriteError::Broken(FileProblem::new(
+                &file,
+                ProblemKind::Invalid,
+                error.message().to_owned(),
+            ))
+        })?;
+    if !document.contains_key("schema_version") {
+        document["schema_version"] = toml_edit::value(i64::from(SCHEMA_VERSION));
+    }
+    document.remove("tool");
+    if !tools.is_empty() {
+        let mut entries = toml_edit::ArrayOfTables::new();
+        for tool in tools {
+            let mut table = toml_edit::Table::new();
+            table["name"] = toml_edit::value(tool.name.trim());
+            table["program"] = toml_edit::value(tool.program.trim());
+            let mut args = toml_edit::Array::new();
+            for arg in &tool.args {
+                args.push(arg.as_str());
+            }
+            table["args"] = toml_edit::value(args);
+            if let Some(port) = tool.port.filter(|port| *port > 0) {
+                table["port"] = toml_edit::value(i64::from(port));
+            }
+            if let Some(time_limit) = tool.time_limit {
+                table["time_limit"] = toml_edit::value(i64::from(time_limit));
+            }
+            entries.push(table);
+        }
+        document["tool"] = toml_edit::Item::ArrayOfTables(entries);
+    }
+    let written = document.to_string();
+    // What is written must load back as what was given, or nothing is written.
+    let back: ToolsFile = toml::from_str(&written).map_err(|error| {
+        ToolsWriteError::Invalid(format!("it would not read back: {}", error.message()))
+    })?;
+    debug_assert_eq!(back.tool.len(), tools.len());
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent).map_err(io_error)?;
+    }
+    crate::atomic::replace(&file, written.as_bytes()).map_err(io_error)
+}
+
+/// What is wrong with a page's path a server names for its tool (`{path}`): it starts with
+/// `/`, is at most [`MAX_WEB_PATH`] long, and holds only what a web address may (letters,
+/// digits and `-._~!$&'()*+,;=:@/?#%`), so no space, quote, backslash or control character
+/// ever reaches a program's argument.
+pub fn web_path_problem(path: &str) -> Option<String> {
+    if !path.starts_with('/') {
+        return Some(format!("the path `{path}` must start with `/`"));
+    }
+    if path.len() > MAX_WEB_PATH {
+        return Some(format!("the path is longer than {MAX_WEB_PATH} characters"));
+    }
+    let allowed = |c: char| c.is_ascii_alphanumeric() || "-._~!$&'()*+,;=:@/?#%".contains(c);
+    path.chars().find(|c| !allowed(*c)).map(|c| {
+        format!(
+            "the path `{}` has `{}`, which a web address does not hold: write it encoded \
+             (`%20` for a space)",
+            path.escape_debug(),
+            c.escape_debug()
+        )
+    })
+}
+
+/// The server's port a tool reaches when the server's file names none: the tool's own, and for
+/// a web page (the tool's own port is 80) over `https`, 443.
+pub(crate) fn default_port(
+    definition: Option<&ToolDefinition>,
+    scheme: crate::model::ToolScheme,
+) -> Option<u16> {
+    let port = definition.and_then(|definition| definition.port);
+    match (scheme, port) {
+        (crate::model::ToolScheme::Https, Some(80)) => Some(443),
+        (crate::model::ToolScheme::Https | crate::model::ToolScheme::Http, port) => port,
+    }
+}
+
+/// The web page the app's browser opens.
+const WEB_ADDRESS: &str = "{scheme}://{host}:{port}{path}";
 
 /// The tools the app brings, as this system starts them.
 pub fn built_in() -> Vec<ToolDefinition> {
@@ -233,7 +421,7 @@ pub fn built_in() -> Vec<ToolDefinition> {
             tool(
                 "browser",
                 "rundll32.exe",
-                &["url.dll,FileProtocolHandler", "http://{host}:{port}/"],
+                &["url.dll,FileProtocolHandler", WEB_ADDRESS],
                 80,
                 true,
             ),
@@ -248,13 +436,13 @@ pub fn built_in() -> Vec<ToolDefinition> {
                 true,
             ),
             tool("vnc", "open", &["vnc://{host}:{port}"], 5900, true),
-            tool("browser", "open", &["http://{host}:{port}/"], 80, true),
+            tool("browser", "open", &[WEB_ADDRESS], 80, true),
         ]
     } else {
         vec![
             tool("rdp", "xfreerdp", &["/v:{host}:{port}"], 3389, false),
             tool("vnc", "vncviewer", &["{host}::{port}"], 5900, false),
-            tool("browser", "xdg-open", &["http://{host}:{port}/"], 80, true),
+            tool("browser", "xdg-open", &[WEB_ADDRESS], 80, true),
         ]
     }
 }

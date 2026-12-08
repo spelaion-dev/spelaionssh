@@ -639,6 +639,82 @@ async function localContainers(page) {
   await page.waitFor("the connections", `!!document.querySelector('#connections-panel')`);
 }
 
+/** SSH-128: a tool of the person's, written in Settings' Tools, opens a server whose file says it
+ *  opens in it, with Enter in the tree, instead of a terminal. The stand-in is this Node, running
+ *  a script that writes the arguments it was given: the server's values arrive each as one
+ *  argument, from a list, never through a shell. The palette offers the same server's tool. */
+async function externalTool(page) {
+  const script = join(dirs.top, "stand-in.mjs");
+  const out = join(dirs.top, "stand-in-args.json");
+  writeFileSync(
+    script,
+    'import { writeFileSync } from "node:fs";\nwriteFileSync(process.argv[2], JSON.stringify(process.argv.slice(3)));\n',
+  );
+  const setValue = async (label, value) => {
+    const field = await page.field(label);
+    await driver.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(field)});
+      const proto = e instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, 'value').set.call(e, ${JSON.stringify(value)});
+      e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  };
+  await page.clickButton("Settings", { label: true });
+  await page.clickButton("Tools");
+  await page.waitForDialog("Only you choose a program");
+  await page.clickButton("Add a tool");
+  await setValue("Name", "stand-in");
+  await setValue("Program", process.execPath);
+  await setValue("Port", "4242");
+  await setValue("Arguments", [script, out, "{host}", "{port}", "{name}"].join("\n"));
+  await page.clickButton("Save tools");
+  await page.waitForDialog("stand-in, yours");
+  const toolsFile = join(dirs.personal, "ssh", "tools.toml");
+  if (!existsSync(toolsFile) || !readFileSync(toolsFile, "utf8").includes('name = "stand-in"')) {
+    throw new Error("Settings' Tools did not write the person's ssh/tools.toml");
+  }
+  await page.shot("19-tools-settings");
+  await page.clickButton("Close settings", { label: true });
+  await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
+
+  // A server that opens in the tool: no user, no SSH on its target.
+  writeFileSync(
+    join(dirs.personal, "servers", "tooled.toml"),
+    'schema_version = 1\nname = "Smoke tool"\nhost = "tool.example"\n\n[[tools]]\nname = "stand-in"\nopen = true\n',
+  );
+  const row = await page.mark(
+    "the server that opens in a tool, saying which",
+    `[...document.querySelectorAll('[role=treeitem]')].find((e) => e.textContent.startsWith('Smoke tool') && e.querySelector('.badge')?.textContent === 'stand-in')`,
+  );
+  await driver.evaluate(`document.querySelector(${JSON.stringify(row)}).click()`);
+  await driver.pressEnter(await page.mark("the tree", `document.querySelector('[role=tree]')`));
+  for (let waited = 0; !existsSync(out) && waited < 15000; waited += 100) await new Promise((done) => setTimeout(done, 100));
+  if (!existsSync(out)) throw new Error("Enter on the server did not start its tool");
+  const given = JSON.parse(readFileSync(out, "utf8"));
+  if (JSON.stringify(given) !== JSON.stringify(["tool.example", "4242", "Smoke tool"])) {
+    throw new Error(`the tool was given ${JSON.stringify(given)}`);
+  }
+  // Instead of a terminal: no tab for it.
+  const tabs = await driver.evaluate(`[...document.querySelectorAll('[role=tab]')].filter((e) => e.textContent.includes('Smoke tool')).length`);
+  if (tabs !== 0) throw new Error("a server that opens in a tool opened a terminal too");
+  log("Enter opened the server in the person's stand-in tool, each value one argument");
+
+  // Its run is listed among the forwards, ended.
+  await page.clickButton("Forwards", { label: true });
+  await page.waitFor("the tool's run, ended", `[...document.querySelectorAll('#forwards-panel .transfer')].some((e) => e.textContent.includes('tooled in stand-in') && e.textContent.includes('Ended'))`);
+  await page.shot("20-tool-ran");
+  await page.clickButton("Connections", { label: true });
+
+  // The palette offers the server's tool once something is typed.
+  await driver.evaluate(
+    `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'P', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`,
+  );
+  await page.waitForDialog("Show all commands");
+  await driver.typeInto(await page.mark("the palette's field", `document.querySelector('dialog[open] .palette-search')`), "smoke tool");
+  await page.waitFor("the palette's entry for the tool", `[...document.querySelectorAll('dialog[open] .palette-item')].some((item) => item.textContent.startsWith('Open Smoke tool in stand-in'))`);
+  // Escape, as the dialog hears it.
+  await driver.evaluate(`document.querySelector('dialog[open]').dispatchEvent(new Event('cancel', { cancelable: true }))`);
+  await page.waitFor("the palette closed", `!document.querySelector('dialog[open]')`);
+}
+
 async function scenario(page) {
   step = "start";
   await page.waitFor("the connections", `document.querySelectorAll('[role=treeitem]').length === 2`);
@@ -1062,6 +1138,9 @@ async function scenario(page) {
   await page.shot("17-agents");
   await page.clickButton("Close settings", { label: true });
   await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
+
+  step = "a server opens in a tool of the person's, with Enter, and the palette offers it (SSH-128)";
+  await externalTool(page);
 
   step = "a container's shell from the panel, in a pane beside its host's";
   await containersPanel(page);

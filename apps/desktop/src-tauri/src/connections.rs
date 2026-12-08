@@ -312,6 +312,9 @@ pub enum ConnectionListing {
         /// As written: it may name a variable. `null` when neither it nor a folder says one.
         user: Option<String>,
         environment: Option<EnvironmentItem>,
+        /// The tools it opens in (ADR-018), as its files and folders name them; one may open
+        /// instead of a terminal.
+        tools: Vec<crate::tools::ServerToolItem>,
     },
     /// Its file does not load: why, with its file and line.
     Broken {
@@ -380,6 +383,70 @@ impl From<&spelaionssh_config::ForwardEntry> for ForwardItem {
     }
 }
 
+/// `tools.scheme`: how a browser reaches the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum ToolSchemeItem {
+    Http,
+    Https,
+}
+
+impl From<spelaionssh_config::ToolScheme> for ToolSchemeItem {
+    fn from(scheme: spelaionssh_config::ToolScheme) -> Self {
+        match scheme {
+            spelaionssh_config::ToolScheme::Http => Self::Http,
+            spelaionssh_config::ToolScheme::Https => Self::Https,
+        }
+    }
+}
+
+impl From<ToolSchemeItem> for spelaionssh_config::ToolScheme {
+    fn from(scheme: ToolSchemeItem) -> Self {
+        match scheme {
+            ToolSchemeItem::Http => Self::Http,
+            ToolSchemeItem::Https => Self::Https,
+        }
+    }
+}
+
+/// One of a server's `[[tools]]` (ADR-018, SSH-128): a tool by its name, never a program.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct ToolUseItem {
+    pub name: String,
+    /// The server's port it reaches; `null` for the tool's own.
+    pub port: Option<u16>,
+    /// It opens when the server is opened, instead of a terminal.
+    pub open: bool,
+    /// For a tool whose arguments say `{scheme}`; `null` is `http`.
+    pub scheme: Option<ToolSchemeItem>,
+    /// For a tool whose arguments say `{path}`; `null` is `/`.
+    pub path: Option<String>,
+}
+
+impl From<&spelaionssh_config::ToolUse> for ToolUseItem {
+    fn from(tool: &spelaionssh_config::ToolUse) -> Self {
+        Self {
+            name: tool.name.clone(),
+            port: tool.port,
+            open: tool.open.unwrap_or(false),
+            scheme: tool.scheme.map(Into::into),
+            path: tool.path.clone(),
+        }
+    }
+}
+
+impl From<ToolUseItem> for spelaionssh_config::ToolUse {
+    fn from(tool: ToolUseItem) -> Self {
+        Self {
+            name: tool.name.trim().to_owned(),
+            port: tool.port,
+            open: tool.open.then_some(true),
+            scheme: tool.scheme.map(Into::into),
+            path: said(tool.path),
+        }
+    }
+}
+
 /// One environment variable of `[session] env`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct EnvVarItem {
@@ -416,6 +483,9 @@ pub struct ConnectionFields {
     /// The server's own `[[forwards]]` (SSH-68); `[]` is none whatever a folder says.
     #[serde(default)]
     pub forwards: Option<Vec<ForwardItem>>,
+    /// The server's own `[[tools]]` (ADR-018, SSH-128); `[]` is none whatever a folder says.
+    #[serde(default)]
+    pub tools: Option<Vec<ToolUseItem>>,
     pub connect_timeout: Option<u32>,
     pub keepalive_interval: Option<u32>,
     pub keepalive_count: Option<u32>,
@@ -478,6 +548,10 @@ impl ConnectionFields {
                 .forwards
                 .as_ref()
                 .map(|forwards| forwards.iter().map(ForwardItem::from).collect()),
+            tools: server
+                .tools
+                .as_ref()
+                .map(|tools| tools.iter().map(ToolUseItem::from).collect()),
             connect_timeout: server.connect_timeout,
             keepalive_interval: server.keepalive_interval,
             keepalive_count: server.keepalive_count,
@@ -550,6 +624,9 @@ impl ConnectionFields {
                 })
                 .collect()
         });
+        server.tools = self
+            .tools
+            .map(|tools| tools.into_iter().map(Into::into).collect());
         server.connect_timeout = self.connect_timeout;
         server.keepalive_interval = self.keepalive_interval;
         server.keepalive_count = self.keepalive_count;
@@ -673,9 +750,18 @@ fn shown(server: &ServerFile, field: &Field) -> Option<String> {
         Field::Tools => server.tools.as_ref().map(|tools| {
             tools
                 .iter()
-                .map(|tool| match tool.port {
-                    Some(port) => format!("{}:{port}", tool.name),
-                    None => tool.name.clone(),
+                .map(|tool| {
+                    let mut text = match tool.port {
+                        Some(port) => format!("{}:{port}", tool.name),
+                        None => tool.name.clone(),
+                    };
+                    if let Some(path) = &tool.path {
+                        text.push_str(path);
+                    }
+                    if tool.open == Some(true) {
+                        text.push_str(" (opens)");
+                    }
+                    text
                 })
                 .collect::<Vec<_>>()
                 .join(", ")
@@ -825,28 +911,35 @@ pub async fn list_connections() -> CmdResult<ConnectionTree> {
             },
         })
         .collect();
+    let lookup = crate::tools::ToolLookup::of(&config);
     let connections = config
         .list()
         .iter()
         .map(|summary| ConnectionItem {
             key: ConnectionKeyItem::from(&summary.key),
             listing: match &summary.listing {
-                Listing::Server(server) => ConnectionListing::Server {
-                    name: server.name.clone(),
-                    description: server.description.clone(),
-                    tags: server.tags.clone(),
-                    protocol: server.protocol.into(),
-                    host: server.host.clone(),
-                    user: config
-                        .inherited(&summary.key)
-                        .ok()
-                        .and_then(|inherited| inherited.server().user.clone()),
-                    environment: server.env.as_deref().and_then(|label| {
-                        config
-                            .environment_badge(label)
-                            .map(|badge| EnvironmentItem::of(label, badge))
-                    }),
-                },
+                Listing::Server(server) => {
+                    let inherited = config.inherited(&summary.key).ok();
+                    let merged = inherited.as_ref().map(|inherited| inherited.server());
+                    ConnectionListing::Server {
+                        name: server.name.clone(),
+                        description: server.description.clone(),
+                        tags: server.tags.clone(),
+                        protocol: server.protocol.into(),
+                        host: server.host.clone(),
+                        user: merged.and_then(|server| server.user.clone()),
+                        tools: lookup.server_tools(
+                            merged
+                                .and_then(|server| server.tools.as_deref())
+                                .unwrap_or_default(),
+                        ),
+                        environment: server.env.as_deref().and_then(|label| {
+                            config
+                                .environment_badge(label)
+                                .map(|badge| EnvironmentItem::of(label, badge))
+                        }),
+                    }
+                }
                 Listing::Broken(problem) => ConnectionListing::Broken {
                     problem: problem.into(),
                 },

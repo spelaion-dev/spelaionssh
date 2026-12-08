@@ -774,6 +774,20 @@ button {
 .menu-item-danger {
   color: var(--danger-fg);
 }
+/* An item with a second line (a tool that cannot start here, and why: SSH-128). */
+.menu-item-detailed {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  height: auto;
+  min-height: var(--row-h);
+  padding-block: var(--space-xs);
+}
+.menu-item-detail {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
 
 /* ---------------------------------------------------------------- connections */
 .connection-list {
@@ -2031,6 +2045,31 @@ button {
   justify-content: flex-end;
   gap: var(--space-md);
 }
+/* ------------------------------------------------------------------ tools */
+/* Settings' Tools (SSH-128): the person's own tools, each a group of fields, then every tool. */
+.tool-own {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: var(--space-md) 0;
+  border: 0;
+  border-bottom: var(--hairline) solid var(--line);
+}
+.tool-args {
+  height: auto;
+  min-height: calc(3 * var(--control-md));
+  padding: var(--space-sm) var(--space-md);
+  resize: vertical;
+}
+.tool-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-md);
+}
+.tool-title {
+  font-weight: 600;
+}
 /* ------------------------------------------------------------------ agents */
 /* The agents page (SSH-64): servers with a box per capability, a client's snippet, the audit. */
 .agents {
@@ -2547,6 +2586,20 @@ button {
   padding: 0;
   overflow: auto;
   list-style: none;
+}
+/* The started tools (SSH-128) over the forwards: as long as they are, the forwards below. */
+.tools-section {
+  margin: 0;
+  padding: var(--space-md) var(--space-lg) var(--space-xs);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: var(--leading-xs);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+.tools-list {
+  flex: none;
 }
 .transfer {
   display: flex;

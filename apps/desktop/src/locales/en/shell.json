@@ -121,7 +121,11 @@
       "download": "download",
       "edit": "open the file for editing",
       "changeForward": "change the forward",
-      "startForwards": "start the forwards"
+      "startForwards": "start the forwards",
+      "startTool": "open the server in the tool",
+      "changeTool": "change the tool",
+      "readTools": "read your tools",
+      "saveTools": "save your tools"
     },
     "internal": "an internal error in {{command}}. Try again; if it happens again, please report it.",
     "noPersonalFolder": "the personal folder was not found. Set SPELAION_USER_DIR to the folder to use.",
@@ -313,7 +317,8 @@
     "reopenSessions": "Connect the tabs restored at start",
     "reopenSessionsHelp": "Windows, tabs and panes always come back. With this on, their sessions connect too, but only if the app was closed normally: after a crash every tab waits for you.",
     "agents": "Agents",
-    "schemes": "Color schemes"
+    "schemes": "Color schemes",
+    "tools": "Tools"
   },
   "tree": {
     "filter": "Filter the connections",
@@ -1296,5 +1301,70 @@
       "failed": "Failed: {{message}}",
       "stopped": "Stopped"
     }
+  },
+  "tools": {
+    "title": "Tools",
+    "help": "Open this server in another program: Remote Desktop, a VNC viewer, the browser or a tool of yours. Behind a network profile, the app opens a forward to it first.",
+    "inherited": "As its folders say: {{value}} (from {{file}}). Adding one replaces the folder's whole list.",
+    "tool": "Tool",
+    "port": "Port",
+    "scheme": "Scheme",
+    "path": "Path",
+    "invalid": "A port from 1 to 65535, and a path that starts with /",
+    "add": "Add tool",
+    "remove": "Remove tool {{number}}",
+    "opens": "When the server is opened",
+    "opensTerminal": "A terminal",
+    "opensHelp": "A server that opens in a tool needs no SSH on its target.",
+    "withProblem": "{{tool}} ({{problem}})",
+    "own": "{{name}}",
+    "builtIn": {
+      "rdp": "Remote Desktop",
+      "vnc": "VNC",
+      "browser": "Browser"
+    },
+    "setup": {
+      "notSetUp": "not set up: define it in Settings, Tools",
+      "programMissing": "{{program}} is not on this computer"
+    },
+    "state": {
+      "starting": "Starting…",
+      "running": "Running",
+      "runningThrough": "Running, through 127.0.0.1:{{port}}",
+      "ended": "Ended",
+      "endedWith": "Ended with code {{code}}",
+      "failed": "Failed: {{message}}"
+    },
+    "openIn": "Open in {{tool}}",
+    "opensIn": "Opens in {{tool}} instead of a terminal",
+    "paletteEntry": "Open {{server}} in {{tool}}",
+    "started": "Tools",
+    "runLabel": "{{server}} in {{tool}}",
+    "stop": "Stop {{name}}",
+    "forwardFor": "For {{tool}}",
+    "loading": "Reading your tools…",
+    "intro": "Your own tools: a program and its arguments. A server names a tool, with its port, and opens in it from its menu, the palette, or when it is opened.",
+    "boundary": "Only you choose a program: a server's file, a team folder's included, names tools and never defines one. No password is ever handed to a tool: the program asks for it, or uses its own store.",
+    "fileProblem": "Your tools file does not load, so only the app's tools are there: {{detail}}",
+    "ownTitle": "Your tools",
+    "ownNumber": "Your tool {{number}}",
+    "noneOwn": "You have no tools of your own yet.",
+    "name": "Name",
+    "nameInvalid": "Lower-case letters, digits, - and _",
+    "duplicate": "Another tool has this name",
+    "program": "Program",
+    "programHelp": "A path, or a name found on the PATH.",
+    "programRequired": "Say which program it starts",
+    "timeLimit": "Time limit (s)",
+    "timeLimitInvalid": "Seconds, from 1 to 3600",
+    "args": "Arguments",
+    "argsHelp": "One per line, each passed to the program as it is, never through a shell. Placeholders: {name}, {host}, {port}, {user}, {tags}, {scheme}, {path}.",
+    "addOwn": "Add a tool",
+    "removeOwn": "Remove your tool {{number}}",
+    "save": "Save tools",
+    "all": "Every tool",
+    "whoseApp": "{{tool}}, the app's",
+    "whoseOwn": "{{tool}}, yours",
+    "ready": "On this computer"
   }
 }

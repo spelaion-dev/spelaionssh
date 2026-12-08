@@ -6,6 +6,8 @@ export type MenuItem = {
   readonly label: string;
   readonly danger?: boolean;
   readonly disabled?: boolean;
+  /** A second line, quieter: why it is disabled, for one. */
+  readonly detail?: string;
   readonly onSelect: () => void;
 };
 
@@ -84,7 +86,7 @@ export function Menu({
           key={item.id}
           type="button"
           role="menuitem"
-          className={item.danger ? "menu-item menu-item-danger" : "menu-item"}
+          className={[item.danger ? "menu-item menu-item-danger" : "menu-item", item.detail === undefined ? "" : "menu-item-detailed"].join(" ").trim()}
           aria-disabled={item.disabled === true}
           tabIndex={-1}
           onClick={() => {
@@ -93,7 +95,14 @@ export function Menu({
             item.onSelect();
           }}
         >
-          {item.label}
+          {item.detail === undefined ? (
+            item.label
+          ) : (
+            <>
+              <span>{item.label}</span>
+              <span className="menu-item-detail">{item.detail}</span>
+            </>
+          )}
         </button>
       ))}
     </div>

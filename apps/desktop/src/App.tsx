@@ -41,7 +41,7 @@ import { TerminalView } from "./components/TerminalView";
 import { type ContainersOf, type ContainerTab, containerTab, localContainerTab } from "./containers";
 import { UpdateDialog, UpdateNotice } from "./components/Updates";
 import { TransfersPanel, useTransfers } from "./components/TransfersPanel";
-import { ForwardsPanel, useForwards } from "./components/ForwardsPanel";
+import { ForwardsPanel, useForwards, useTools } from "./components/ForwardsPanel";
 import { runningCount } from "./forwards";
 import {
   type Connection,
@@ -116,6 +116,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const [panel, setPanel] = useState<SidePanel>(CONNECTIONS);
   const transfers = useTransfers();
   const forwards = useForwards();
+  const tools = useTools();
   const [tabs, setTabs] = useState<Tabs>(NO_TABS);
   const [settings, setSettings] = useState<Settings | null>(initial?.settings ?? null);
   const [settingsProblem, setSettingsProblem] = useState<FileProblemItem | null>(initial?.problem ?? null);
@@ -204,7 +205,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const [paletteOpen, setPaletteOpen] = useState(false);
   /** A dialog of the connections' panel a command asked for; `n` makes each ask a new one. */
   const [sidebarRequest, setSidebarRequest] = useState<SidebarRequest | null>(null);
-  const askSidebar = (kind: SidebarRequest["kind"]) => {
+  const askSidebar = (kind: Exclude<SidebarRequest["kind"], "tool">) => {
     setPanel(CONNECTIONS);
     setSidebarRequest((current) => ({ kind, n: (current?.n ?? 0) + 1 }));
   };
@@ -937,7 +938,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         />
       )}
       {panel.kind === "transfers" && <TransfersPanel transfers={transfers} onHide={() => setPanel(HIDDEN)} />}
-      {panel.kind === "forwards" && <ForwardsPanel forwards={forwards} onHide={() => setPanel(HIDDEN)} />}
+      {panel.kind === "forwards" && <ForwardsPanel forwards={forwards} tools={tools} onHide={() => setPanel(HIDDEN)} />}
       {panel.kind === "containers" && localEngine && (
         <ContainersPanel of={THIS_MACHINE_PANEL} onOpen={(container) => openLocalContainer(container)} onClose={() => setPanel(HIDDEN)} />
       )}
@@ -1069,6 +1070,12 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             setPaletteOpen(false);
             // After the palette has closed, so what the command opens takes the focus.
             requestAnimationFrame(() => runRef.current(id));
+          }}
+          onTool={(key, tool) => {
+            setPaletteOpen(false);
+            // In the connections' panel, which says why when the core refuses it.
+            setPanel(CONNECTIONS);
+            setSidebarRequest((current) => ({ kind: "tool", key, tool, n: (current?.n ?? 0) + 1 }));
           }}
         />
       )}
