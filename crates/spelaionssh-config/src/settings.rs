@@ -1,7 +1,7 @@
 //! The person's preferences: `ssh/settings.toml` of the personal folder (SSH-48, ADR-017).
 //! SpelaionSSH's own file, never shared with SpelaionDB, written only by the app. It holds no
-//! secret, and nothing in it chooses a program or turns agent access on: those live elsewhere
-//! (`agents.toml`, a server's own file).
+//! secret and never turns agent access on (`agents.toml` does). The programs it names (the X
+//! server, `kubectl`, the editor) are the person's own: no team folder has a file like it.
 //!
 //! Every field may be left out, and then has its default; a file that does not exist is every
 //! default. A file that does not load is a problem to show, and the defaults apply until it is
@@ -99,6 +99,9 @@ pub struct Settings {
     /// The person's `kubectl` and kubeconfig (SSH-99, ADR-015): only these settings name them.
     #[serde(default)]
     pub kubernetes: KubernetesSettings,
+    /// The file explorer's: the editor a server's file is edited in (SSH-170, FILE-5).
+    #[serde(default)]
+    pub files: FileSettings,
     /// `[shortcuts]`: the person's own keys for the app's commands (SSH-47, WORK-7), by the
     /// command's id: `command_palette = "Ctrl+Shift+P"`. `""` takes a command's key away; a
     /// command not named keeps its own. Ctrl stands for Cmd on macOS.
@@ -122,6 +125,7 @@ impl Default for Settings {
             session_log: SessionLogSettings::default(),
             x_server: XServerSettings::default(),
             kubernetes: KubernetesSettings::default(),
+            files: FileSettings::default(),
             shortcuts: BTreeMap::new(),
         }
     }
@@ -187,6 +191,28 @@ impl KubernetesSettings {
         match text.strip_prefix("~/") {
             Some(rest) => crate::folder::home_dir().map(|home| home.join(rest)),
             None => Some(std::path::PathBuf::from(text)),
+        }
+    }
+}
+
+/// `[files]`: what the file explorer does on this computer (SSH-170, FILE-5). Only the person's
+/// settings name the editor, never a team folder: a server's own `[files]` (FILE-9) has no such
+/// field and refuses it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct FileSettings {
+    /// The program a server's file is edited in: a path, or a name found on the `PATH` (on
+    /// Windows, with an extension of `PATHEXT`), run with the local copy's path as its one
+    /// argument, never through a shell. Empty: the system's editor for the file's kind.
+    pub editor: String,
+}
+
+impl FileSettings {
+    /// The program the settings name; `None`: the system's editor for the file's kind.
+    pub fn editor_program(&self) -> Option<&str> {
+        match self.editor.trim() {
+            "" => None,
+            program => Some(program),
         }
     }
 }
@@ -728,6 +754,12 @@ impl Settings {
                 "the kubectl program has a control character".into(),
             );
         }
+        if has_control(&self.files.editor) {
+            push(
+                "files.editor",
+                "the editor's program has a control character".into(),
+            );
+        }
         let kubeconfig = self.kubernetes.kubeconfig.trim();
         if has_control(kubeconfig) {
             push(
@@ -1025,6 +1057,30 @@ mod tests {
     }
 
     #[test]
+    fn the_editor_is_the_systems_until_a_program_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(Settings::default().files.editor_program(), None);
+        let mut settings = Settings::default();
+        settings.files.editor = "C:/Program Files/Notepad++/notepad++.exe".into();
+        save_settings(dir.path(), &settings).unwrap();
+        let text = fs::read_to_string(settings_path(dir.path())).unwrap();
+        assert!(
+            text.contains("[files]\neditor = \"C:/Program Files/Notepad++/notepad++.exe\""),
+            "{text}"
+        );
+        let loaded = load_settings(dir.path()).unwrap();
+        assert_eq!(
+            loaded.files.editor_program(),
+            Some("C:/Program Files/Notepad++/notepad++.exe")
+        );
+        settings.files.editor = "   ".into();
+        assert_eq!(settings.files.editor_program(), None);
+        // The editor is one program: arguments are not a field of it.
+        let text = "schema_version = 1\n[files]\nargs = [\"-n\"]\n";
+        assert!(parse_settings(Path::new("settings.toml"), text).is_err());
+    }
+
+    #[test]
     fn a_value_it_cannot_have_is_refused_and_nothing_is_written() {
         let dir = tempfile::tempdir().unwrap();
         let bad = [
@@ -1102,6 +1158,11 @@ mod tests {
             ("kubernetes.kubectl", {
                 let mut s = Settings::default();
                 s.kubernetes.kubectl = "kubectl\n--kubeconfig=x".into();
+                s
+            }),
+            ("files.editor", {
+                let mut s = Settings::default();
+                s.files.editor = "code\r\ncalc.exe".into();
                 s
             }),
         ];

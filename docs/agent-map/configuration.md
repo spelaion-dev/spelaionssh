@@ -33,7 +33,8 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   `delete_personal_server` removes a server's file, loaded or not (SSH-21); nothing refers to
   a server by id yet, so nothing is refused (CONN-6's refusal arrives with what does).
 - `settings.rs` (SSH-48): `ssh/settings.toml`, the person's preferences: `Settings`, every
-  field defaulted, checked by `Settings::invalid` (ranges, the window title's placeholders),
+  field defaulted, checked by `Settings::invalid` (ranges, the window title's placeholders, a
+  control character in a program: `x_server.program`, `kubernetes.kubectl`, `files.editor`),
   `load_settings` and `save_settings` (atomic, keeping comments, refusing to rewrite a file
   that does not load), and `settings_schema`.
 - `tree.rs` (SSH-35): `Config::environment_badge`, a server's `env` named as the tree shows it

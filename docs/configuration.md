@@ -352,6 +352,10 @@ start = "first_session"         # first_session, with_app or never
 [kubernetes]                    # your kubectl and the kubeconfig it reads (SSH-99)
 kubectl = ""                    # a path or a name on the PATH; empty for kubectl
 kubeconfig = ""                 # a full path (or from ~/); empty: kubectl's own default
+
+[files]                         # the file explorer, on this computer (SSH-170)
+editor = ""                     # what "Edit" opens a server's file in: a path or a name on the
+                                # PATH, given the file's path; empty: the system's editor
 [shortcuts]                     # your own keys for the app's commands; the rest keep theirs
 toggle_side_panel = "Ctrl+Shift+B"
 full_screen = ""                # "" takes a command's keys away
@@ -374,6 +378,11 @@ installs nothing.
 kubeconfig named is the one read, passed both as `--kubeconfig` and as `KUBECONFIG`, and the app
 never changes its current context: every call names its context. Without `kubectl`, the app
 says so and the rest works.
+
+`[files]` is only ever yours too (FILE-5): `editor` is the program "Edit" opens a server's file
+in, run with the local copy's path as its one argument, never a shell line; with none, the
+system's editor for the file's kind. A server's own `[files]` (below) has no such field, and a
+team folder cannot choose one.
 
 `[shortcuts]` names a command by its id, as Settings' Shortcuts and the command palette list
 them (`command_palette`, `toggle_side_panel`, `full_screen`, `close_tab`…). Keys are `Ctrl`,

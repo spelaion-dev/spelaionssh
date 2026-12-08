@@ -6,7 +6,7 @@ import type { FileProblemItem, SettingsItem_Serialize, SettingsLimits } from "./
 export type Settings = SettingsItem_Serialize;
 
 /** The categories of the Settings dialog, in its list's order. */
-export const SETTINGS_CATEGORIES = ["appearance", "terminal", "scrolling", "mouse", "tabs", "connections", "keys", "values", "knownHosts", "schemes", "shortcuts", "updates", "agents"] as const;
+export const SETTINGS_CATEGORIES = ["appearance", "terminal", "scrolling", "mouse", "tabs", "connections", "files", "keys", "values", "knownHosts", "schemes", "shortcuts", "updates", "agents"] as const;
 export type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number];
 
 /** The settings' fields a person types (the rest are chosen from a list or ticked). */
@@ -22,7 +22,8 @@ export type TypedField =
   | "logFileName"
   | "x11Display"
   | "xServerProgram"
-  | "xServerArgs";
+  | "xServerArgs"
+  | "editor";
 
 /** The control of a setting the configuration refused, by its place in the file. */
 export function fieldOf(place: string): keyof Settings | null {
@@ -59,6 +60,8 @@ export function fieldOf(place: string): keyof Settings | null {
       return "xServerProgram";
     case "x_server.args":
       return "xServerArgs";
+    case "files.editor":
+      return "editor";
     default:
       return null;
   }

@@ -290,7 +290,10 @@ mode put back. The server's copy is known by size and time of change: one that d
 an upload is `EditState::Conflict`, and nothing is uploaded until `resolve` (overwrite, or take
 the server's copy, which is not uploaded back). `close`, `close_owner` (an explorer that goes)
 and `close_all` (the app that exits) delete the local copies. `tests/edits.rs` saves twice and
-sees the conflict against the containers.
+sees the conflict against the containers. `edits::open_in_program` (SSH-170) opens a local copy
+in the editor of the person's settings (`[files] editor`): found as `tools::find_program` finds
+a program, the path as its one argument, no shell; its unit tests run a stand-in script that
+writes the arguments it got (a `.cmd` on Windows, `sh` elsewhere).
 `Core::install_public_key` (SSH-136): "Install on a server", through a channel of the server's
 connection. The command is the fixed `INSTALL_PUBLIC_KEY` and the key line goes on its standard
 input (ADR-022); it makes `~/.ssh` and `authorized_keys` owner-only when missing, ends a last

@@ -518,9 +518,101 @@ impl Edits {
     }
 }
 
+/// Opens `file`, an edit's local copy, in `program`: the editor the person's own settings name
+/// (`[files] editor`, SSH-170), never a team folder. The program is found as
+/// [`crate::tools::find_program`] finds one (a path, or a name on the `PATH`; on Windows only
+/// with an extension of `PATHEXT`) and runs with the file's path as its one argument, never
+/// through a shell. It runs on its own: the edit watches the file, not the program.
+pub fn open_in_program(program: &str, file: &Path) -> Result<(), String> {
+    let found = crate::tools::find_program(program)
+        .map_err(|why| format!("the editor {program} cannot be started: {why}"))?;
+    let mut child = std::process::Command::new(&found)
+        .arg(file)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|error| format!("the editor {} did not start: {error}", found.display()))?;
+    // Waited for on a thread of its own, so an editor that ends is not left behind as a zombie.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A stand-in editor that writes the arguments it was given, one per line, to `marker`.
+    fn stand_in_editor(dir: &Path, marker: &Path) -> PathBuf {
+        if cfg!(windows) {
+            let script = dir.join("editor.cmd");
+            std::fs::write(
+                &script,
+                format!(
+                    "@echo off\r\n>\"{}\" echo %~1\r\n>>\"{}\" echo [%2]\r\n",
+                    marker.display(),
+                    marker.display()
+                ),
+            )
+            .unwrap();
+            script
+        } else {
+            let script = dir.join("editor");
+            std::fs::write(
+                &script,
+                format!(
+                    "#!/bin/sh\nprintf '%s\\n' \"$1\" \"[$2]\" > '{}'\n",
+                    marker.display()
+                ),
+            )
+            .unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            script
+        }
+    }
+
+    #[test]
+    fn the_chosen_editor_gets_the_files_path_as_its_one_argument() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("marker.txt");
+        let editor = stand_in_editor(dir.path(), &marker);
+        let file = dir.path().join("my nginx.conf");
+        std::fs::write(&file, "server {}\n").unwrap();
+
+        open_in_program(&editor.display().to_string(), &file).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let said = loop {
+            match std::fs::read_to_string(&marker) {
+                Ok(text) if text.lines().count() >= 2 => break text,
+                _ if std::time::Instant::now() > deadline => panic!("the editor never ran"),
+                _ => std::thread::sleep(Duration::from_millis(50)),
+            }
+        };
+        let lines: Vec<&str> = said.lines().map(str::trim_end).collect();
+        assert_eq!(lines[0], file.display().to_string());
+        assert_eq!(lines[1], "[]", "a second argument: {said}");
+    }
+
+    #[test]
+    fn an_editor_that_is_not_there_is_refused_naming_it_and_no_shell_reads_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.txt");
+        std::fs::write(&file, "").unwrap();
+        let why = open_in_program("spelaion-no-such-editor", &file).unwrap_err();
+        assert!(why.contains("spelaion-no-such-editor"), "{why}");
+        // A shell line is a name that no file has: nothing runs.
+        let marker = dir.path().join("ran");
+        let line = format!("echo x > {}", marker.display());
+        assert!(open_in_program(&line, &file).is_err());
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!marker.exists());
+    }
 
     #[test]
     fn a_local_copy_takes_the_remote_name_only_when_it_is_a_plain_name_here() {

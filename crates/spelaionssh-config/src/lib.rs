@@ -125,12 +125,13 @@ pub use schemes::{
 };
 pub use settings::{
     Appearance, Bell, CloseQuestion, Closing, ConnectionDefaults, CursorShape, FONT_SIZES,
-    INTERFACE_SIZES, InvalidSetting, KubernetesSettings, LanguageChoice, MAX_KEEPALIVE_INTERVAL,
-    MAX_LOCK_UNUSED_KEYS_AFTER, MAX_SCROLLBACK, MAX_WINDOW_TITLE, MiddleButton, Mouse, OnOutput,
-    Renderer, RightButton, SETTINGS_FILE, SETTINGS_SCHEMA_URL, SETTINGS_SCHEMA_VERSION, Scrolling,
-    Settings, SettingsError, SidebarSide, TabSettings, TerminalSettings, Theme, TreeSettings,
-    UpdateSettings, WINDOW_TITLE_PLACEHOLDERS, XServerSettings, XServerStart, load_settings,
-    parse_settings, save_settings, settings_path, settings_schema,
+    FileSettings, INTERFACE_SIZES, InvalidSetting, KubernetesSettings, LanguageChoice,
+    MAX_KEEPALIVE_INTERVAL, MAX_LOCK_UNUSED_KEYS_AFTER, MAX_SCROLLBACK, MAX_WINDOW_TITLE,
+    MiddleButton, Mouse, OnOutput, Renderer, RightButton, SETTINGS_FILE, SETTINGS_SCHEMA_URL,
+    SETTINGS_SCHEMA_VERSION, Scrolling, Settings, SettingsError, SidebarSide, TabSettings,
+    TerminalSettings, Theme, TreeSettings, UpdateSettings, WINDOW_TITLE_PLACEHOLDERS,
+    XServerSettings, XServerStart, load_settings, parse_settings, save_settings, settings_path,
+    settings_schema,
 };
 pub use tools::{
     DEFAULT_TIME_LIMIT, MAX_TIME_LIMIT, PLACEHOLDERS, TOOLS_FILE, ToolDefinition, argument_problem,

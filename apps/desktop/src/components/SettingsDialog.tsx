@@ -105,6 +105,8 @@ export function SettingsDialog({
         return t("settings.tabs");
       case "connections":
         return t("settings.connections");
+      case "files":
+        return t("settings.files");
       case "keys":
         return t("settings.keys");
       case "values":
@@ -491,6 +493,8 @@ export function SettingsDialog({
             <XServerControl settings={settings} />
           </>
         );
+      case "files":
+        return <EditorSetting id={`${id}-editor`} settings={settings} error={errorFor("editor")} onChange={(text) => change("editor", text)} />;
       case "keys":
         return (
           <>
@@ -665,6 +669,58 @@ function Choice<V extends string>({
 }
 
 /** A setting turned on or off. */
+/** Settings → Files, "Editor" (SSH-170, FILE-5): the system's editor for a file's kind, or a
+ *  program of the person's, run with the file's path as its one argument. Choosing "A program"
+ *  shows its field before anything is saved: an empty program is the system's editor. */
+function EditorSetting({
+  id,
+  settings,
+  error,
+  onChange,
+}: {
+  id: string;
+  settings: Settings;
+  error: string | null;
+  onChange: (editor: string) => void;
+}) {
+  const { t } = useTranslation("shell");
+  type Picked = "system" | "program";
+  const [picked, setPicked] = useState<Picked>(settings.editor === "" ? "system" : "program");
+  useEffect(() => {
+    if (settings.editor !== "") setPicked("program");
+  }, [settings.editor]);
+  return (
+    <>
+      <Choice<Picked>
+        id={`${id}-choice`}
+        label={t("settings.editor")}
+        help={t("settings.editorHelp")}
+        value={picked}
+        options={[
+          ["system", t("settings.editorSystem")],
+          ["program", t("settings.editorProgram")],
+        ]}
+        onChange={(value) => {
+          setPicked(value);
+          if (value === "system" && settings.editor !== "") onChange("");
+        }}
+      />
+      {picked === "program" && (
+        <TypedText
+          id={`${id}-program`}
+          label={t("settings.editorProgramPath")}
+          help={t("settings.editorProgramPathHelp")}
+          value={settings.editor}
+          list={[]}
+          code
+          error={error}
+          onCommit={(text) => onChange(text.trim())}
+        />
+      )}
+    </>
+  );
+}
+
 function Check({
   id,
   label,
