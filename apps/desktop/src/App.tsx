@@ -787,6 +787,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           setSearchAsked((now) => ({ pane, times: now.times + 1 }));
         }
         return;
+      case "containers":
+        paneAction({ kind: "containers" });
+        return;
       default: {
         const unknown: never = id;
         return unknown;

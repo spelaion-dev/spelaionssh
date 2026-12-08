@@ -131,6 +131,9 @@ says which one, so a split or a duplicate opens the same container again on the 
 connection; a change asks first, twice on a guarded environment (`src/containers.ts`,
 `scripts/containers.test.mjs`). What is typed before a container's shell prints its prompt is
 lost, so the smoke step waits for the prompt before typing.
+A container's tab moves to another window with its container (`MovedTab.container`), and is
+left out of the saved workspace like a quick connection: restored, it would be the host's.
+The panel is also the palette's "containers" command, with Ctrl+Shift+K as its fixed keys.
 Copy and paste (SSH-24): each system's keys, the terminal's menu, the mouse's buttons and
 select-to-copy as the settings say, and a paste of several lines that waits for the person,
 saying so on a guarded environment. A session on legacy algorithms names them in an amber

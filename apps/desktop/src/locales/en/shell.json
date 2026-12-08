@@ -980,6 +980,7 @@
       "tile_panes": "Tile the panes",
       "search_scrollback": "Search the scrollback",
       "toggle_files": "Show or hide the server's files",
+      "containers": "Show or hide the server's containers",
       "keys_page": "Keys and agents",
       "known_hosts": "Known hosts",
       "import_openssh": "Import from OpenSSH…"

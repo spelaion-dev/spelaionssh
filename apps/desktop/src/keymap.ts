@@ -28,6 +28,7 @@ export type CommandId =
   | "tile_panes"
   | "search_scrollback"
   | "toggle_files"
+  | "containers"
   | "keys_page"
   | "known_hosts";
 
@@ -59,6 +60,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: "tile_panes", keys: "" },
   { id: "search_scrollback", keys: "" },
   { id: "toggle_files", keys: "" },
+  { id: "containers", keys: "" },
   { id: "keys_page", keys: "" },
   { id: "known_hosts", keys: "" },
 ];
@@ -72,6 +74,7 @@ export const FIXED_KEYS: Readonly<Partial<Record<CommandId, string>>> = {
   zoom_pane: "Ctrl+Shift+Enter",
   // The terminal's own search (SSH-49): Ctrl+Shift+F, ⌘F on macOS (`searchesOnKey`).
   search_scrollback: "Ctrl+Shift+F",
+  containers: "Ctrl+Shift+K",
 };
 
 /** A command's fixed keys as the reader's system has them: the search is ⌘F on macOS. */
@@ -81,7 +84,8 @@ export function fixedKeys(id: CommandId, mac: boolean): string {
 }
 
 /** Keys taken by other parts of the app, which no command may have: the panes' (split, close,
- *  zoom, and the arrows that focus, resize and swap) and the windows' (SSH-41). */
+ *  zoom, the containers beside one, and the arrows that focus, resize and swap) and the
+ *  windows' (SSH-41). */
 export const RESERVED: readonly string[] = [
   "Shift+Alt++",
   "Shift+Alt+=",
@@ -89,6 +93,7 @@ export const RESERVED: readonly string[] = [
   "Shift+Alt+-",
   "Ctrl+Shift+W",
   "Ctrl+Shift+Enter",
+  "Ctrl+Shift+K",
   "Alt+ArrowLeft",
   "Alt+ArrowRight",
   "Alt+ArrowUp",
@@ -255,6 +260,7 @@ export function needsTab(id: CommandId): boolean {
     case "tile_panes":
     case "search_scrollback":
     case "toggle_files":
+    case "containers":
       return true;
     case "command_palette":
     case "toggle_side_panel":
