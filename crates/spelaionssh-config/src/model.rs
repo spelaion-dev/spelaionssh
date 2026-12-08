@@ -32,6 +32,11 @@ pub const FOLDER_FILE: &str = "_folder.toml";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(title = "SpelaionSSH server")]
+// `host` is required, but for a local shell (SSH-108), which has no server.
+#[schemars(extend(
+    "if" = {"properties": {"protocol": {"const": "local"}}, "required": ["protocol"]},
+    "else" = {"required": ["host"]}
+))]
 pub struct ServerFile {
     /// The version of this file's format. A file of a newer version is refused, never
     /// rewritten.
@@ -52,7 +57,8 @@ pub struct ServerFile {
     /// An environment type of `connection-types.toml`: `dev`, `test`, `prod` or the team's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<String>,
-    /// The server's name or address.
+    /// The server's name or address. Not for a local shell, which has no server.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub host: String,
     /// 22 for SSH and 23 for Telnet when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -136,6 +142,15 @@ pub struct ServerFile {
     /// `[]` for none, whatever a folder says. SSH only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forwards: Option<Vec<ForwardEntry>>,
+    /// A local shell's program (WORK-8, ADR-015): a path, or a name found on this computer's
+    /// `PATH`. Only a local shell of the personal folder may name one: a team folder never
+    /// names a program to run. A folder cannot say it. When absent, the shell of the person's
+    /// settings (`[local_shell]`), else this computer's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
+    /// The program's arguments, each one: no shell reads them. Only with `program`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args: Option<Vec<String>>,
 }
 
 /// `[container]`: which container of the host to open, and what of it. Never a program: the
@@ -207,6 +222,8 @@ impl ServerFile {
             before_connect: None,
             container: None,
             forwards: None,
+            program: None,
+            args: None,
         }
     }
 }
@@ -312,6 +329,9 @@ pub enum Protocol {
     #[default]
     Ssh,
     Telnet,
+    /// A shell of this computer (WORK-8): no server, no route. Only the personal folder's: a
+    /// team folder cannot hold one.
+    Local,
 }
 
 /// What a forward does (FWD-1).
@@ -501,7 +521,23 @@ impl TryFrom<toml::Value> for PasswordRef {
 /// else the file holds, since a newer format may have fields this version does not know.
 pub fn parse_server(file: &Path, text: &str) -> Result<ServerFile, FileProblem> {
     check_version(file, text)?;
-    toml::from_str(text).map_err(|error| FileProblem::from_toml(file, text, &error))
+    let server: ServerFile =
+        toml::from_str(text).map_err(|error| FileProblem::from_toml(file, text, &error))?;
+    // Only a local shell has no server to name (SSH-108); every other file says its host.
+    if !text_has_key(text, "host") && server.protocol != Some(Protocol::Local) {
+        return Err(FileProblem::new(
+            file,
+            ProblemKind::Invalid,
+            "missing field `host`: write the server's name or address (only a local shell, \
+             `protocol = \"local\"`, has none)",
+        ));
+    }
+    Ok(server)
+}
+
+/// Whether `text`'s top level has `key`, whatever its value.
+fn text_has_key(text: &str, key: &str) -> bool {
+    toml::from_str::<toml::Table>(text).is_ok_and(|table| table.contains_key(key))
 }
 
 /// Reads a folder file's text (`_folder.toml`), as [`parse_server`] reads a server's. A `host`

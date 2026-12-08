@@ -69,6 +69,13 @@ and `close` drops it all on a thread of its own. `actor::run_local` and `live_lo
 the shell's loop, with `Command::Restart` for "reconnect"; `local_output` answers `ESC[6n`
 while `Views::is_empty`. `tests/local.rs` runs on every system with no testing/docker (the
 stand-in is the test binary; `stty size` or `mode con` for the size).
+Local shells (SSH-108): `Core::open` takes `ResolveError::LocalShell` to
+`Config::resolve_local` and `start_shell`; `open_local_shell` starts the settings' shell. Both
+end in `spawn_local(LocalStart)`, which sets the summary's `connection` and the entry's
+`guarded`. `local::default_shell` and `found_shells` pick and list the shells; a shell starts in
+`local::home()` with `shell_environment` (TERM and COLORTERM on Unix, nothing on Windows).
+`tests/local_shell.rs` types into the real default shell (every 2 s until it answers: ConPTY can
+lose what arrives before the prompt) and refuses a team folder's shell and a missing program.
 Before connecting (SSH-129, `src/before_connect.rs`): `Actor::
 before_connect` runs first in `live`, while the state is `ConnectStage::BeforeConnect`. A team
 server's tool asks `Interaction::confirm_tool_before_connecting` unless

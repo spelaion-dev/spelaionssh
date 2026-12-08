@@ -146,6 +146,11 @@ pub struct SettingsItem {
     /// The program a server's file is edited in (SSH-170): a path or a name on the `PATH`;
     /// empty for the system's editor for the file's kind.
     pub editor: String,
+    /// The local shell tab's program (SSH-108): a path or a name on the `PATH`; empty for this
+    /// computer's own shell.
+    pub local_shell_program: String,
+    /// Its arguments, each one.
+    pub local_shell_args: Vec<String>,
     /// The person's own keys for the app's commands, by command id (SSH-47); `""` takes a
     /// command's key away.
     pub shortcuts: std::collections::BTreeMap<String, String>,
@@ -195,6 +200,8 @@ impl From<&config::Settings> for SettingsItem {
             kubectl: s.kubernetes.kubectl.clone(),
             kubeconfig: s.kubernetes.kubeconfig.clone(),
             editor: s.files.editor.clone(),
+            local_shell_program: s.local_shell.program.clone(),
+            local_shell_args: s.local_shell.args.clone(),
             shortcuts: s.shortcuts.clone(),
         }
     }
@@ -274,6 +281,10 @@ impl From<SettingsItem> for config::Settings {
             },
             files: config::FileSettings {
                 editor: s.editor.trim().to_owned(),
+            },
+            local_shell: config::LocalShellSettings {
+                program: s.local_shell_program.trim().to_owned(),
+                args: s.local_shell_args,
             },
             shortcuts: s.shortcuts,
         }

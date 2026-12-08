@@ -66,6 +66,8 @@ import {
   splitTab,
   stripTabs,
   withGroup,
+  isLocalShellTab,
+  localShellTab,
 } from "./connections";
 import { environmentName } from "./environment";
 import { errorText } from "./errorText";
@@ -551,10 +553,36 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     return null;
   };
 
+  /** Opens a shell of this computer (SSH-108), the one the settings name or the system's own:
+   *  in a tab of its own (`null`), or in a pane beside the focused pane of tab `beside.leader`.
+   *  A shell that cannot start says why in its tab. */
+  const openLocalShell = (beside: { readonly leader: number; readonly direction: Direction } | null) => {
+    void commands.openLocalShell(OPENING_SIZE).then((result) => {
+      const id = newTabId();
+      const tab =
+        result.status === "ok"
+          ? localShellTab(result.data.name, { kind: "open", session: result.data.session }, id)
+          : localShellTab(t("localShell.name"), { kind: "refused", message: errorText(t, "open", result.error) }, id);
+      setTabs((now) => {
+        if (beside === null) return addedTab(now, tab);
+        const focused = focusedOf(now.groups, beside.leader);
+        // The tab it was asked beside may have closed while the shell started.
+        return now.tabs.some((candidate) => candidate.id === focused)
+          ? splitTab(now, focused, beside.direction, tab)
+          : addedTab(now, tab);
+      });
+    });
+  };
+
   const duplicateTab = (id: number) => {
     const focused = focusedOf(tabsRef.current.groups, id);
     const tab = tabsRef.current.tabs.find((candidate) => candidate.id === focused);
     if (!tab) return;
+    if (isLocalShellTab(tab)) {
+      // No file holds the settings' shell: a new one is started.
+      openLocalShell(null);
+      return;
+    }
     if (tab.container) {
       void openContainer(tab, tab.container, "tab");
       return;
@@ -577,6 +605,10 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     const focused = focusedOf(current.groups, leader);
     const of = current.tabs.find((candidate) => candidate.id === focused);
     if (!of) return;
+    if (isLocalShellTab(of)) {
+      openLocalShell({ leader, direction });
+      return;
+    }
     if (of.container) {
       // A container's pane opens the same container again.
       const container = of.container;
@@ -866,6 +898,12 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         // The focused pane (the tab, when it is not split), its session kept (SSH-41).
         if (active !== null) void moveToWindow([focusedOf(tabsRef.current.groups, active)], null);
         return;
+      case "new_local_shell":
+        openLocalShell(null);
+        return;
+      case "local_shell_beside":
+        if (active !== null) openLocalShell({ leader: active, direction: "row" });
+        return;
       default: {
         const unknown: never = id;
         return unknown;
@@ -965,6 +1003,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             if (session !== null) toggleLog(session);
           }}
           onSplit={splitPane}
+          onLocalShellBeside={(leader) => openLocalShell({ leader, direction: "row" })}
           onTile={tilePanes}
           onContainers={(id) => setContainersFor(focusedOf(tabsRef.current.groups, id))}
           splitTabs={new Set(tabs.groups.keys())}

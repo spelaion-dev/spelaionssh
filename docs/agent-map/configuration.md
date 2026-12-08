@@ -228,6 +228,17 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   `check_team_folder` checks each entry with a stand-in per variable (`CheckReport::clusters`).
   Nothing saves a cluster yet: the app's editor for them comes with the window's entries.
 
+- **Local shells** (SSH-108, WORK-8): `Protocol::Local`, a server file with no `host` and its
+  own `program` and `args` (a folder cannot give them). `parse_server` requires `host` unless the
+  file itself says `protocol = "local"`; the schema says the same with an `if`/`else`.
+  `Config::resolve_with` returns `ResolveError::LocalShell` as soon as the inherited protocol is
+  local, so every gate built on `resolve` (sessions, files, forwards, agents) refuses it;
+  `agent_servers`/`agent_connections` filter it out. `resolve_local` refuses a team key first
+  (`LOCAL_IN_TEAM_FOLDER`, also `check_server`'s answer for a team file), then
+  `local_shell_problems` refuses every server-only field. `Settings::local_shell` is
+  `[local_shell]`; `QuickTarget::protocol` is a `RemoteProtocol`, so the quick connection never
+  names a local shell. `tests/local_shell.rs`.
+
 Still to come: SSH-60 (`ssh/agents.toml`).
 
 ## Contract

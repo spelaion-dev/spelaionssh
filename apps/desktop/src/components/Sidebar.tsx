@@ -942,7 +942,7 @@ function TreeRow({
         <span className="connection-name">{name}</span>
         {listing.kind === "server" && listing.environment && <EnvironmentBadge environment={listing.environment} />}
         {listing.kind === "server" ? (
-          <span className="connection-host">{listing.host}</span>
+          <span className="connection-host">{listing.protocol === "local" ? t("protocols.local") : listing.host}</span>
         ) : (
           <span className="connection-broken">{t("connections.broken")}</span>
         )}

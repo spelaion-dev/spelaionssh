@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { KeptPasswordsItem, LockedItem, SchemeColors, SchemeItem, SettingsLimits, XServerStatusItem } from "../bindings";
+import type { KeptPasswordsItem, LocalShells, LockedItem, SchemeColors, SchemeItem, SettingsLimits, XServerStatusItem } from "../bindings";
 import { commands } from "../bindings";
 import { errorText } from "../errorText";
 import {
@@ -66,6 +66,7 @@ export function SettingsDialog({
   const { t } = useTranslation("shell");
   const [limits, setLimits] = useState<SettingsLimits | null>(null);
   const [fonts, setFonts] = useState<readonly string[]>([]);
+  const [shells, setShells] = useState<LocalShells | null>(null);
   const [failure, setFailure] = useState<{ field: keyof Settings | null; text: string } | null>(null);
   const id = useId();
 
@@ -75,6 +76,9 @@ export function SettingsDialog({
     });
     void commands.systemFonts().then((result) => {
       if (result.status === "ok") setFonts(result.data);
+    });
+    void commands.localShells().then((result) => {
+      if (result.status === "ok") setShells(result.data);
     });
   }, []);
 
@@ -302,6 +306,27 @@ export function SettingsDialog({
               code
               error={errorFor("termType")}
               onCommit={(text) => change("termType", text.trim())}
+            />
+            <h3 className="settings-subheading">{t("localShell.title")}</h3>
+            <TypedText
+              id={`${id}-local-shell-program`}
+              label={t("localShell.program")}
+              help={t("localShell.settingsProgramHelp", { program: shells?.defaultProgram ?? "" })}
+              value={settings.localShellProgram}
+              list={(shells?.found ?? []).map((shell) => shell.path)}
+              code
+              error={errorFor("localShellProgram")}
+              onCommit={(text) => change("localShellProgram", text.trim())}
+            />
+            <TypedText
+              id={`${id}-local-shell-args`}
+              label={t("localShell.args")}
+              help={t("localShell.argsHelp")}
+              value={argumentsText(settings.localShellArgs)}
+              list={[]}
+              code
+              error={errorFor("localShellArgs")}
+              onCommit={(text) => change("localShellArgs", argumentsOf(text))}
             />
           </>
         );

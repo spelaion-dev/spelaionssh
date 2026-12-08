@@ -23,7 +23,9 @@ export type TypedField =
   | "x11Display"
   | "xServerProgram"
   | "xServerArgs"
-  | "editor";
+  | "editor"
+  | "localShellProgram"
+  | "localShellArgs";
 
 /** The control of a setting the configuration refused, by its place in the file. */
 export function fieldOf(place: string): keyof Settings | null {
@@ -62,6 +64,10 @@ export function fieldOf(place: string): keyof Settings | null {
       return "xServerArgs";
     case "files.editor":
       return "editor";
+    case "local_shell.program":
+      return "localShellProgram";
+    case "local_shell.args":
+      return "localShellArgs";
     default:
       return null;
   }

@@ -380,10 +380,19 @@
       ]
     },
     "Protocol": {
-      "type": "string",
-      "enum": [
-        "ssh",
-        "telnet"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "ssh",
+            "telnet"
+          ]
+        },
+        {
+          "description": "A shell of this computer (WORK-8): no server, no route. Only the personal folder's: a\nteam folder cannot hold one.",
+          "type": "string",
+          "const": "local"
+        }
       ]
     },
     "SessionSection": {

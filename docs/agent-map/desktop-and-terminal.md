@@ -168,6 +168,14 @@ each hop's exchange too. `src/keyExchange.ts` (`scripts/keyExchange.test.mjs`) p
 tone and the words. No text may call a connection safe against quantum computers: host keys
 and user keys are classical, and the indicator's detail says so.
 
+Local shells (SSH-108): `open_local_shell` (the settings' shell, reloading the configuration
+first) and `local_shells` (the shells found, for Settings' list). A tab of the settings' shell
+has the key `LOCAL_SHELL_KEY` (`local:`, which no file's id can be); `isLocalShellTab` makes
+duplicate and split start a new shell instead of `open_session`, and `savedOf` leaves it out of
+the restored workspace (nothing is run again on its own). A saved local shell is a personal
+server with `protocol = "local"` and opens with `open_session`. The editor offers "Local shell"
+only for the personal folder and hides host, route, session, files and forwards for it.
+
 ## Where things are
 - `src-tauri/`: the Tauri crate (`spelaionssh-desktop`). `lib.rs` builds the app and its
   tauri-specta builder; `tauri.conf.json` holds the window and the Content Security Policy
@@ -516,7 +524,10 @@ sees it untrusted and its connection refused, trusts it, changes the connection'
 file while the app runs (turning `legacy_algorithms` on too), waits for the group to say it
 has a change to review, sees the connection refused, reviews the change (the switch marked as
 weakening the connection) and accepts it, and connects. After each answer it checks
-that the secret is in no field and nowhere in the page. Screenshots and a log go to `smoke/out` (CI keeps them).
+that the secret is in no field and nowhere in the page. With the remote session open
+(SSH-108) it runs the palette's "Local shell beside the pane" and "New local shell", types into
+the system's own shell (again every 3 s until it answers, since ConPTY may lose what arrives
+before the prompt) and reads its output, then closes each. Screenshots and a log go to `smoke/out` (CI keeps them).
 - `smoke/build.mjs`: the debug build with the page inside; on Windows its window's
   `additionalBrowserArgs` opens WebView2's debugging port. GitHub's Windows runners ignore
   `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` and WebView2's per-app policy (seen in CI: neither

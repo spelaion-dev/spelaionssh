@@ -16,7 +16,7 @@
 //! process attached to it; a pty's session gets its hang-up).
 
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use portable_pty::{ChildKiller, MasterPty, PtySize, native_pty_system};
 use tokio::sync::{mpsc, oneshot};
@@ -56,11 +56,13 @@ pub(crate) struct LocalPty {
 }
 
 impl LocalPty {
-    /// Starts `program` (a full path) with `args`, in a pseudo-terminal of `size`.
+    /// Starts `program` (a full path) with `args`, in a pseudo-terminal of `size`, in
+    /// `directory` (else this process's own).
     pub(crate) fn spawn(
         program: &Path,
         args: &[String],
         env: &[(String, String)],
+        directory: Option<&Path>,
         size: TerminalSize,
     ) -> Result<Self, String> {
         let pair = native_pty_system()
@@ -71,8 +73,13 @@ impl LocalPty {
         for (name, value) in env {
             command.env(name, value);
         }
-        if let Ok(home) = std::env::current_dir() {
-            command.cwd(home);
+        match directory {
+            Some(directory) => command.cwd(directory),
+            None => {
+                if let Ok(current) = std::env::current_dir() {
+                    command.cwd(current);
+                }
+            }
         }
         let mut child = pair
             .slave
@@ -155,6 +162,109 @@ fn pty_size(size: TerminalSize) -> PtySize {
         cols: size.cols,
         pixel_width: 0,
         pixel_height: 0,
+    }
+}
+
+/// This computer's own shell, for a local shell tab whose settings name none (WORK-8, SSH-108):
+/// on Windows PowerShell 7 (`pwsh`) when it is installed, else Windows PowerShell, else
+/// `ComSpec` (`cmd.exe`); elsewhere the account's shell (`SHELL`), else `/bin/zsh` on macOS and
+/// `/bin/sh` on Linux. On macOS it starts as a login shell (`-l`), as the system's own terminal
+/// starts it, so the profile that sets the `PATH` is read.
+pub fn default_shell() -> (String, Vec<String>) {
+    if cfg!(windows) {
+        for candidate in ["pwsh", "powershell"] {
+            if crate::tools::find_program(candidate).is_ok() {
+                return (candidate.to_owned(), Vec::new());
+            }
+        }
+        let comspec = std::env::var("ComSpec").unwrap_or_default();
+        let program = if comspec.trim().is_empty() {
+            "cmd".to_owned()
+        } else {
+            comspec
+        };
+        return (program, Vec::new());
+    }
+    let account = std::env::var("SHELL")
+        .ok()
+        .filter(|shell| Path::new(shell).is_absolute() && Path::new(shell).is_file());
+    let fallback = if cfg!(target_os = "macos") {
+        "/bin/zsh"
+    } else {
+        "/bin/sh"
+    };
+    let args = if cfg!(target_os = "macos") {
+        vec!["-l".to_owned()]
+    } else {
+        Vec::new()
+    };
+    (account.unwrap_or_else(|| fallback.to_owned()), args)
+}
+
+/// A shell found on this computer, for the settings to offer (WORK-8, SSH-108).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundShell {
+    /// What the settings' `program` says to run it: a name found on the `PATH`, or a path.
+    pub program: String,
+    /// Its full path here.
+    pub path: PathBuf,
+}
+
+/// The shells found on this computer, the default first: on Windows PowerShell 7, Windows
+/// PowerShell, `cmd`, Git's bash and `wsl` where each is; elsewhere the ones `/etc/shells`
+/// lists that exist. Nothing is run to find them.
+pub fn found_shells() -> Vec<FoundShell> {
+    let mut found: Vec<FoundShell> = Vec::new();
+    let mut add = |program: String, path: PathBuf| {
+        if !found.iter().any(|shell| shell.path == path) {
+            found.push(FoundShell { program, path });
+        }
+    };
+    if cfg!(windows) {
+        for name in ["pwsh", "powershell", "cmd", "bash", "wsl"] {
+            if let Ok(path) = crate::tools::find_program(name) {
+                add(name.to_owned(), path);
+            }
+        }
+        for git in ["ProgramFiles", "ProgramW6432"] {
+            if let Some(root) = std::env::var_os(git) {
+                let bash = PathBuf::from(root).join("Git").join("bin").join("bash.exe");
+                if bash.is_file() {
+                    add(bash.display().to_string(), bash);
+                }
+            }
+        }
+    } else {
+        let (default, _) = default_shell();
+        add(default.clone(), PathBuf::from(&default));
+        let listed = std::fs::read_to_string("/etc/shells").unwrap_or_default();
+        for line in listed.lines().map(str::trim) {
+            if line.starts_with('/') && Path::new(line).is_file() {
+                add(line.to_owned(), PathBuf::from(line));
+            }
+        }
+    }
+    found
+}
+
+/// The person's home folder, where a local shell starts.
+pub(crate) fn home() -> Option<PathBuf> {
+    let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(name)
+        .map(PathBuf::from)
+        .filter(|home| home.is_dir())
+}
+
+/// What a local shell's program gets over this process's variables: on Unix the terminal type
+/// and true colour, as a terminal sets them; on Windows nothing, as Windows' own terminals.
+pub(crate) fn shell_environment(term_type: &str) -> Vec<(String, String)> {
+    if cfg!(windows) {
+        Vec::new()
+    } else {
+        vec![
+            ("TERM".to_owned(), term_type.to_owned()),
+            ("COLORTERM".to_owned(), "truecolor".to_owned()),
+        ]
     }
 }
 

@@ -13,7 +13,19 @@
   },
   "protocols": {
     "ssh": "SSH",
-    "telnet": "Telnet"
+    "telnet": "Telnet",
+    "local": "Shell local"
+  },
+  "localShell": {
+    "title": "Shell local",
+    "name": "Shell local",
+    "beside": "Shell local al lado",
+    "program": "Programa",
+    "programHelp": "La shell o el programa que ejecuta este equipo, por su nombre o su ruta completa. Vacío: el de los ajustes, o el del sistema.",
+    "settingsProgramHelp": "La shell que ejecuta una shell local nueva, por su nombre o su ruta completa. Vacío: la del sistema ({{program}}).",
+    "args": "Argumentos",
+    "argsHelp": "Separados por espacios. Uno con un espacio va entre comillas dobles. Ninguna shell los lee.",
+    "onlyPersonal": "Solo tu carpeta personal puede tener una shell local: una carpeta de equipo no puede nombrar un programa que ejecutar."
   },
   "environmentTypes": {
     "dev": "Desarrollo",
@@ -1014,7 +1026,9 @@
       "keys_page": "Claves y agentes",
       "known_hosts": "Hosts conocidos",
       "import_openssh": "Importar de OpenSSH…",
-      "local_containers": "Mostrar u ocultar los contenedores de este equipo"
+      "local_containers": "Mostrar u ocultar los contenedores de este equipo",
+      "new_local_shell": "Nueva shell local",
+      "local_shell_beside": "Shell local junto al panel"
     }
   },
   "shortcuts": {

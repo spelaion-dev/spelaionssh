@@ -28,6 +28,7 @@ import {
   removeFromLayout,
   splitLayout,
 } from "./panes.ts";
+import { argumentsOf, argumentsText } from "./settings.ts";
 
 export type Connection = ConnectionItem_Serialize;
 export type ConnectionKey = ConnectionKeyItem_Serialize;
@@ -89,6 +90,9 @@ export function defaultPort(protocol: ProtocolItem): number {
       return 22;
     case "telnet":
       return 23;
+    case "local":
+      // A local shell has no port: its field is not shown.
+      return 0;
     default: {
       const unknown: never = protocol;
       return unknown;
@@ -167,6 +171,10 @@ export type Form = {
   readonly sessionLog: Switch;
   /** The legacy key exchanges and ciphers (ADR-019): it weakens the connection. */
   readonly legacy: Switch;
+  /** A local shell's program (SSH-108); empty for the settings' shell. */
+  readonly program: string;
+  /** Its arguments as one line, as `argumentsText` writes them. */
+  readonly args: string;
 };
 
 /** `files.protocol` in the editor. */
@@ -208,6 +216,8 @@ export const EMPTY_FORM: Form = {
   filesNameEncoding: "",
   sessionLog: "default",
   legacy: "default",
+  program: "",
+  args: "",
 };
 
 /** The ordered list for `methods`: those first, on, in their order; the rest after, off. */
@@ -282,6 +292,8 @@ export function formOf(fields: ConnectionFields_Serialize): Form {
     filesNameEncoding: text(fields.filesNameEncoding),
     sessionLog: switchOf(fields.sessionLog),
     legacy: switchOf(fields.legacyAlgorithms ?? null),
+    program: text(fields.program),
+    args: argumentsText(fields.args ?? []),
   };
 }
 
@@ -309,6 +321,7 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** What the form saves, or the first field to change. A Telnet server has no user,
  *  authentication, key or session options: the device asks, and the person answers. */
 export function fieldsOf(form: Form): { readonly ok: ConnectionFields_Deserialize } | { readonly problem: FormProblem } {
+  if (form.protocol === "local") return { ok: localFieldsOf(form) };
   if (form.host.trim() === "") return { problem: { field: "host" } };
   const port = wholeNumber(form.port, 1, 65535);
   if (Number.isNaN(port)) return { problem: { field: "port" } };
@@ -391,6 +404,52 @@ export function fieldsOf(form: Form): { readonly ok: ConnectionFields_Deserializ
       sessionLog: ssh ? flagOf(form.sessionLog) : null,
       legacyAlgorithms: ssh ? flagOf(form.legacy) : null,
     },
+  };
+}
+
+/** What a local shell's form saves (SSH-108): its name, tags, environment type, terminal and
+ *  program; nothing only a server has. */
+function localFieldsOf(form: Form): ConnectionFields_Deserialize {
+  const tags = form.tags
+    .split(",")
+    .map((tag) => tag.trim())
+    .filter((tag) => tag !== "");
+  const program = said(form.program);
+  const args = argumentsOf(form.args);
+  return {
+    name: form.name.trim(),
+    description: said(form.description),
+    tags: tags.length === 0 ? null : tags,
+    env: said(form.env),
+    protocol: "local",
+    host: "",
+    port: null,
+    user: null,
+    auth: null,
+    identityFile: null,
+    certificate: null,
+    password: null,
+    tunnel: null,
+    knock: null,
+    knockPauseMs: null,
+    forwards: null,
+    connectTimeout: null,
+    keepaliveInterval: null,
+    keepaliveCount: null,
+    terminalType: said(form.terminalType),
+    terminalEncoding: said(form.terminalEncoding),
+    terminalScheme: said(form.terminalScheme),
+    sessionCommand: null,
+    sessionEnv: null,
+    agentForwarding: null,
+    x11: null,
+    filesProtocol: null,
+    filesPort: null,
+    filesNameEncoding: null,
+    sessionLog: null,
+    legacyAlgorithms: null,
+    program,
+    args: program !== null && args.length > 0 ? args : null,
   };
 }
 
@@ -707,6 +766,36 @@ export function openedQuick(tabs: Tabs, target: QuickItem, session: number, id: 
     filesPanel: false,
   };
   return { ...tabs, tabs: [...tabs.tabs, tab], active: id };
+}
+
+/** The key of a local shell tab's own shell (SSH-108): no file holds it, and no saved id can be
+ *  it (the configuration's ids have no `:`). */
+export const LOCAL_SHELL_KEY: ConnectionKey = { folder: null, id: "local:" };
+
+/** Whether `tab` is a local shell tab's own shell (the settings'), not a saved one. */
+export function isLocalShellTab(tab: Pick<Tab, "key">): boolean {
+  return tab.key.folder === null && tab.key.id === LOCAL_SHELL_KEY.id;
+}
+
+/** A local shell tab (SSH-108), named by its program: its session open, or why it is not. */
+export function localShellTab(name: string, session: TabSession, id: number): Tab {
+  return {
+    kind: "connection",
+    id,
+    key: LOCAL_SHELL_KEY,
+    name,
+    host: "",
+    protocol: "local",
+    user: null,
+    guardedType: null,
+    environment: null,
+    session,
+    customName: null,
+    remoteTitle: null,
+    quick: null,
+    container: null,
+    filesPanel: false,
+  };
 }
 
 /** Tab `id`'s quick connection was saved as `key`, named `name`: the tab is that connection's

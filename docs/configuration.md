@@ -349,6 +349,11 @@ program = ""                    # a path or a name on the PATH, such as
 args = []                       # each one, such as [":0", "-multiwindow", "-clipboard"]
 start = "first_session"         # first_session, with_app or never
 
+[local_shell]                   # the shell a local shell tab runs (SSH-108)
+program = ""                    # a path or a name on the PATH, such as "pwsh" or "/bin/zsh";
+                                # empty: the system's own
+args = []                       # each one, such as ["-NoLogo"]; only with a program
+
 [kubernetes]                    # your kubectl and the kubeconfig it reads (SSH-99)
 kubectl = ""                    # a path or a name on the PATH; empty for kubectl
 kubeconfig = ""                 # a full path (or from ~/); empty: kubectl's own default
@@ -784,6 +789,39 @@ session = "shell"                # shell (the first of bash and sh it has) or lo
   `[session]` options (environment, agent and X11 forwarding) are not used inside the container.
 - In a team folder it is trusted and reviewed like every other field: a change to it waits
   for your review before the server opens.
+
+## A local shell
+
+A shell of this computer is a session like a server's (WORK-8): it opens in a tab or in a pane
+beside a remote one, joins input groups, and is reconnected by hand like any other. The command
+palette's "New local shell" opens the one `[local_shell]` names in `ssh/settings.toml`, or the
+system's own when it names none: PowerShell 7 (`pwsh`), else Windows PowerShell, else `cmd` on
+Windows; your `$SHELL` elsewhere (as a login shell on macOS), else `/bin/zsh` on macOS and
+`/bin/sh` on Linux. Settings lists the shells found on this computer to choose from.
+
+One can be saved in the tree, as a file of your personal folder's `servers/`:
+
+```toml
+schema_version = 1
+name = "WSL Ubuntu"
+protocol = "local"
+program = "wsl.exe"               # absent: the one [local_shell] names, else the system's own
+args = ["-d", "Ubuntu"]            # only with a program
+
+[terminal]
+scheme = "solarized-dark"
+```
+
+- **Only your personal folder can name a program to run.** A team folder's file that says
+  `protocol = "local"`, or a server of yours made local by a team's `_folder.toml`, is refused
+  when it is opened, trusted or not, and the program it names is never run.
+- **It has no server:** `host`, `port`, `user`, authentication, a route, knocks, `[session]`,
+  `[files]`, `[container]`, forwards and tools are refused in its file. Its terminal options,
+  environment type, description and tags are as a server's; a folder's server defaults are not
+  used.
+- **Agents never get one:** it is not listed to an agent and no agent call can open it, whatever
+  `ssh/agents.toml` says. Nor does it offer files or forwards.
+- It starts in your home folder, from its list of arguments: no shell line is built.
 
 ## External tools
 

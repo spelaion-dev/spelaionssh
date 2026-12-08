@@ -114,7 +114,7 @@ pub use profiles::{
     ProfileError, ProfileFile, ProfileHop, ProfileKubernetes, ProfileProxy, ProfileProxyKind,
     ProfileSsm, TUNNELS_DIR, parse_profile, save_personal_profile,
 };
-pub use quick::{QuickError, QuickTarget};
+pub use quick::{QuickError, QuickTarget, RemoteProtocol};
 pub use references::{SecretOwner, secret_reference};
 pub use save::{DeleteError, SaveError, delete_personal_server, save_personal_server};
 pub use schema::{folder_schema, server_schema};
@@ -126,10 +126,10 @@ pub use schemes::{
 pub use settings::{
     Appearance, Bell, CloseQuestion, Closing, ConnectionDefaults, CursorShape, FONT_SIZES,
     FileSettings, INTERFACE_SIZES, InvalidSetting, KubernetesSettings, LanguageChoice,
-    MAX_KEEPALIVE_INTERVAL, MAX_LOCK_UNUSED_KEYS_AFTER, MAX_SCROLLBACK, MAX_WINDOW_TITLE,
-    MiddleButton, Mouse, OnOutput, Renderer, RightButton, SETTINGS_FILE, SETTINGS_SCHEMA_URL,
-    SETTINGS_SCHEMA_VERSION, Scrolling, Settings, SettingsError, SidebarSide, TabSettings,
-    TerminalSettings, Theme, TreeSettings, UpdateSettings, WINDOW_TITLE_PLACEHOLDERS,
+    LocalShellSettings, MAX_KEEPALIVE_INTERVAL, MAX_LOCK_UNUSED_KEYS_AFTER, MAX_SCROLLBACK,
+    MAX_WINDOW_TITLE, MiddleButton, Mouse, OnOutput, Renderer, RightButton, SETTINGS_FILE,
+    SETTINGS_SCHEMA_URL, SETTINGS_SCHEMA_VERSION, Scrolling, Settings, SettingsError, SidebarSide,
+    TabSettings, TerminalSettings, Theme, TreeSettings, UpdateSettings, WINDOW_TITLE_PLACEHOLDERS,
     XServerSettings, XServerStart, load_settings, parse_settings, save_settings, settings_path,
     settings_schema,
 };
@@ -626,6 +626,25 @@ pub struct ResolvedConnection {
     pub container: Option<SavedContainer>,
 }
 
+/// A shell of this computer ready to open (WORK-8, SSH-108): one of the person's local shells
+/// in the tree, or the settings' own. It has no server, no route and no agent access, so
+/// nothing that needs a server (files, forwards, agents) can be given one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedLocal {
+    /// Its saved entry in the personal folder; `None` for the settings' shell.
+    pub key: Option<ConnectionKey>,
+    /// The name shown; empty for the settings' shell, which the program names.
+    pub name: String,
+    /// What runs: a path or a name found on the `PATH`, from the entry or the settings;
+    /// `None` for this computer's own shell.
+    pub program: Option<String>,
+    /// Each one argument: no shell reads them.
+    pub args: Vec<String>,
+    /// `None` when the files name no environment type.
+    pub environment: Option<Environment>,
+    pub terminal: TerminalOptions,
+}
+
 /// A container saved as a connection (CONT-6, SSH-96): which engine, how it is found, and what
 /// of it opens. Every text in it was checked against what a container's name and a label may
 /// hold, so none can reach a command line as anything but itself (ADR-022).
@@ -723,6 +742,11 @@ pub enum ResolveError {
     /// value that cannot be…). `message` names the file and the item.
     #[error("{key}: {message}")]
     Invalid { key: ConnectionKey, message: String },
+
+    /// It is a shell of this computer (`protocol = "local"`), not a server: it opens only as
+    /// one ([`Config::resolve_local`]), and has no files, forwards or agent access.
+    #[error("{key} is a shell of this computer, not a server")]
+    LocalShell { key: ConnectionKey },
 }
 
 #[cfg(test)]
