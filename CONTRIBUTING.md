@@ -37,8 +37,9 @@ cargo test --workspace
 cargo deny check
 ```
 
-CI runs them on Windows, Linux and macOS for every pull request, with the desktop app's
-frontend build.
+CI runs them on Windows and Linux for every pull request, with the desktop app's frontend
+build, and on macOS too for each push to `dev` and `main` and for a release's pull request into
+`main` (GitHub's macOS runners are too scarce to hold every pull request on them).
 
 - Tests that need real servers run against containers (`testing/docker`, with its README).
   Without their variables those tests are skipped, and a skipped test does not count as

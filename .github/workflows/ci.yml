@@ -71,14 +71,16 @@ jobs:
     strategy:
       # One system failing does not hide what the others say.
       fail-fast: false
-      # macOS runs on every pull request and on every push to `dev` and `main`, but not in the
-      # merge queue. GitHub's macOS runners are short (2026-12-03: jobs "not acquired by Runner
-      # of type hosted even after multiple attempts" and cancelled after 20-30 minutes), and in
-      # the queue each such cancellation drops the entry with nothing wrong in its code. The
-      # pull request's own run has already passed on macOS; what two pull requests break only on
-      # macOS together shows in the run of the push to `dev` that merges them.
+      # macOS runs on every push to `dev` and `main` and on a release's pull request into `main`,
+      # but not on a pull request into `dev` nor in the merge queue. GitHub's macOS runners are
+      # short (2026-12-03 and again 2026-12-08: jobs "not acquired by Runner of type hosted even
+      # after multiple attempts" and cancelled after 15-30 minutes, without running a step), and
+      # each such cancellation failed "CI passed" with nothing wrong in the code. The owner chose
+      # on 2026-12-08 to take the risk: what breaks only on macOS shows in the run of the push to
+      # `dev` that merges it, which the coordinator reads, and at the latest in the release's
+      # pull request and the Release workflow, where macOS is still required.
       matrix:
-        os: ${{ fromJSON(github.event_name == 'merge_group' && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest", "windows-latest", "macos-latest"]') }}
+        os: ${{ fromJSON((github.event_name == 'push' || (github.event_name == 'pull_request' && github.base_ref == 'main')) && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
