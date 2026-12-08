@@ -113,6 +113,10 @@ Only the rows in view are drawn (`rowWindow`, rows `--row-h` tall), so a folder 
 entries is as quick as one of fifty; every action has a key (arrows, Page Up/Down, Home/End,
 Enter, Backspace, F2, Delete, F5, Ctrl+Shift+N, Ctrl+., the menu key). A delete is always asked,
 naming what goes. A server without SFTP says so in the explorer's status line (SSH-57).
+It opens in the server's start directory (SSH-120: `ExplorerItem::home` is
+`Files::start_folder`), or in the home folder, saying in the status line which directory it
+could not open (`startNotOpened`) until the person goes elsewhere. A shell that did not start
+there says why as one of its session notices (`noticeText`).
 The transfers panel (SSH-55, FILE-4): a view of the side panel, "Transfers" in the activity bar
 with the count of jobs that still have work. It lists the core's queue (`transfers_list`) and
 keeps it from `TransferChanged`, which every window receives; `QueueKeeper` in

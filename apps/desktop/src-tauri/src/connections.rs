@@ -424,6 +424,8 @@ pub struct ConnectionFields {
     /// The color scheme's id (SSH-49); `null` for a folder's, else the person's default.
     pub terminal_scheme: Option<String>,
     pub session_command: Option<String>,
+    /// `[session] start_directory` (SSH-120): where the shell starts and the explorer opens.
+    pub session_start_directory: Option<String>,
     pub session_env: Option<Vec<EnvVarItem>>,
     pub agent_forwarding: Option<bool>,
     pub x11: Option<bool>,
@@ -485,6 +487,7 @@ impl ConnectionFields {
             terminal_encoding: terminal.encoding,
             terminal_scheme: terminal.scheme,
             session_command: session.command,
+            session_start_directory: session.start_directory,
             session_env: session.env.map(|env| {
                 env.into_iter()
                     .map(|(name, value)| EnvVarItem { name, value })
@@ -561,6 +564,7 @@ impl ConnectionFields {
         server.terminal = (terminal != TerminalSection::default()).then_some(terminal);
         let session = SessionSection {
             command: said(self.session_command),
+            start_directory: said(self.session_start_directory),
             env: self
                 .session_env
                 .filter(|env| env.iter().any(|var| !var.name.trim().is_empty()))
@@ -659,6 +663,7 @@ fn shown(server: &ServerFile, field: &Field) -> Option<String> {
         Field::TerminalEncoding => terminal.encoding,
         Field::TerminalScheme => terminal.scheme,
         Field::SessionCommand => session.command,
+        Field::SessionStartDirectory => session.start_directory,
         Field::SessionEnv(name) => session.env.and_then(|env| env.get(name).cloned()),
         Field::SessionAgentForwarding => flag(session.agent_forwarding),
         Field::SessionX11 => flag(session.x11),

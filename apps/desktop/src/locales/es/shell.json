@@ -436,7 +436,11 @@
     },
     "failed": "No se pudo conectar: {{detail}}",
     "waiting": "Sin conectar: esta pestaña vuelve de tu última sesión. No se ha enviado nada al servidor.",
-    "connect": "Conectar"
+    "connect": "Conectar",
+    "startDirectoryMissing": "La shell empezó en el directorio personal: no se pudo entrar en {{directory}} ({{detail}}).",
+    "startDirectoryShellNotPosix": "La shell empezó en el directorio personal: la shell de inicio de la cuenta no lee una ruta entre comillas como una shell POSIX, así que no se le envió {{directory}}.",
+    "startDirectoryNoAnswer": "La shell empezó en el directorio personal: el servidor no respondió al preguntarle por {{directory}}.",
+    "startDirectoryUnwritable": "La shell empezó en el directorio personal: {{directory}} no se puede escribir como ruta."
   },
   "prompts": {
     "unknownHost": {
@@ -584,7 +588,9 @@
     "filesNameEncoding": "Codificación de los nombres de archivo",
     "filesNameEncodingHelp": "Para servidores antiguos cuyos nombres no son UTF-8, como iso-8859-1. Solo cómo se muestran y escriben: el archivo conserva su nombre. Vacío, UTF-8.",
     "moveUp": "Subir {{item}}",
-    "moveDown": "Bajar {{item}}"
+    "moveDown": "Bajar {{item}}",
+    "startDirectory": "Directorio de inicio",
+    "startDirectoryHelp": "Donde empieza la shell y se abre el explorador de archivos: absoluto, o dentro del directorio personal (~/proyectos). Vacío, el directorio personal. Un comando se ejecuta donde lo arranca el servidor."
   },
   "check": {
     "test": "Probar conexión",
@@ -1189,7 +1195,8 @@
     "conflictBody": "{{name}} cambió en el servidor desde que lo abriste, así que tu guardado no se subió. ¿Subes el tuyo encima, tomas la copia del servidor (pierdes tus cambios) o lo decides luego?",
     "conflictLater": "Decidir luego",
     "conflictTake": "Tomar la copia del servidor",
-    "conflictOverwrite": "Subir el mío encima"
+    "conflictOverwrite": "Subir el mío encima",
+    "startNotOpened": "No se pudo abrir el directorio de inicio {{directory}}: esta es la carpeta personal."
   },
   "transfers": {
     "clearFinished": "Quitar las terminadas",

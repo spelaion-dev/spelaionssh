@@ -6,6 +6,7 @@ import type {
   LoginTriedItem,
   SavedContainerProblemItem,
   SessionNoticeItem,
+  StartDirectoryProblemItem,
   SessionStateItem,
   StoredKeyItem,
 } from "./bindings";
@@ -304,6 +305,24 @@ export function isTrouble(state: SessionStateItem): boolean {
   return state.state === "failed" || (state.state === "disconnected" && state.reason.kind === "lost");
 }
 
+/** Why a shell started in the home directory instead of its start directory (SSH-120). */
+function startDirectoryText(directory: string, problem: StartDirectoryProblemItem): StateText & { readonly warning: boolean } {
+  switch (problem.kind) {
+    case "missing":
+      return { key: "session.startDirectoryMissing", values: { directory, detail: problem.detail }, warning: false };
+    case "shellNotPosix":
+      return { key: "session.startDirectoryShellNotPosix", values: { directory }, warning: false };
+    case "noAnswer":
+      return { key: "session.startDirectoryNoAnswer", values: { directory }, warning: false };
+    case "unwritable":
+      return { key: "session.startDirectoryUnwritable", values: { directory }, warning: false };
+    default: {
+      const unknown: never = problem;
+      return unknown;
+    }
+  }
+}
+
 /** The text of what a session's options did (SSH-71), and whether it warns rather than informs:
  *  a forwarded agent is a warning while the session lasts. */
 export function noticeText(notice: SessionNoticeItem): StateText & { readonly warning: boolean } {
@@ -320,6 +339,8 @@ export function noticeText(notice: SessionNoticeItem): StateText & { readonly wa
       return { key: "session.x11Refused", values: {}, warning: false };
     case "x11Unavailable":
       return { key: "session.x11Unavailable", values: { why: notice.why }, warning: false };
+    case "startDirectoryNotUsed":
+      return startDirectoryText(notice.directory, notice.problem);
     default: {
       const unknown: never = notice;
       return unknown;

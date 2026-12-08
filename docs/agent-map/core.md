@@ -38,7 +38,18 @@ client with SSH-51 and the transfer queue with SSH-52, forwards with
 SSH-67. A session's options (SSH-71): `start_shell` asks for each `[session] env` variable and
 agent forwarding before the terminal, the terminal of `[terminal] type`, then the command or
 the shell; what was refused, and a forwarded agent, are `SessionNotice`s announced once
-(`tests/session_options.rs`). X11 (SSH-72): `actor::x11` takes the display from
+(`tests/session_options.rs`). A start directory (SSH-120, TERM-10, `src/start_directory.rs`):
+SSH has no request for one, so `start_shell` asks `shell_in` first, on unleased channels of
+the session's connection (`containers::exec_within`, as `find_saved`): ADR-022's probe, then
+`cd -- '<dir>'`, its exit status the answer. Then the session's channel `exec`s the fixed
+`cd -- '<dir>' 2>/dev/null; exec "${SHELL:-/bin/sh}" -l` instead of asking for the shell
+(the server shows no message of the day for it). Nothing is typed into the shell, so TERM-11's
+rules are never needed. A failure is `SessionNotice::StartDirectoryNotUsed` and the usual
+shell; on a server with `MaxSessions 1` the questions' channel is refused (`NoAnswer`). A
+`[session] command` is never wrapped. `Files::start_folder` resolves the directory with SFTP
+(`real_path`, then `stat`), else the home folder with `not_opened`. `tests/start_directory.rs`:
+a name with spaces, a quote and a command (`pwd` is it, the command never ran), the explorer,
+a reconnect, a missing directory, `~/`, a command, and `fish`/`tcsh` refused. X11 (SSH-72): `actor::x11` takes the display from
 `SessionOptions::x11_display` (the settings) or `DISPLAY`, checks it answers in 2 s, and only
 then asks for X11; otherwise the session opens with `X11Unavailable` (`tests/x11.rs`). The
 person's X server (SSH-133, `src/x_server.rs`): `XServer` holds the settings and the child it

@@ -2045,6 +2045,12 @@ pub(crate) fn texts_mut(server: &mut ServerFile) -> Vec<(Field, &mut String)> {
                 .as_mut()
                 .map(|text| (Field::SessionCommand, text)),
         );
+        texts.extend(
+            session
+                .start_directory
+                .as_mut()
+                .map(|text| (Field::SessionStartDirectory, text)),
+        );
         for (name, value) in session.env.iter_mut().flatten() {
             texts.push((Field::SessionEnv(name.clone()), value));
         }
@@ -2316,9 +2322,20 @@ pub(crate) fn check_server(
             }
         }
     };
+    let start_directory = server
+        .session
+        .as_ref()
+        .and_then(|session| session.start_directory.as_deref());
+    if start_directory.is_some_and(str::is_empty) {
+        problems.push(
+            Field::SessionStartDirectory,
+            "`session.start_directory` is empty: `~` is the home directory",
+        );
+    }
     let session = match &server.session {
         Some(session) => SessionOptions {
             command: session.command.clone(),
+            start_directory: start_directory.map(str::to_owned),
             env: session
                 .env
                 .iter()

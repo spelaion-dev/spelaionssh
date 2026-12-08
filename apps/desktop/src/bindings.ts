@@ -123,7 +123,7 @@ export const commands = {
 	 *  Opens the files of a connection's server, on its route's connection: a session's, or a new
 	 *  one with its questions asked in this window.
 	 */
-	filesOpen: (key: ConnectionKeyItem_Deserialize) => typedError<ExplorerItem, CommandError>(__TAURI_INVOKE("files_open", { key })),
+	filesOpen: (key: ConnectionKeyItem_Deserialize) => typedError<ExplorerItem_Serialize, CommandError>(__TAURI_INVOKE("files_open", { key })),
 	/**  Closes an explorer: its SFTP channel goes, and its connection with it if nothing else uses it. */
 	filesClose: (handle: number) => typedError<null, CommandError>(__TAURI_INVOKE("files_close", { handle })),
 	/**  Every entry of the folder `path`, its owners named where the server can say. */
@@ -802,6 +802,8 @@ export type ConnectionFields_Deserialize = {
 	/**  The color scheme's id (SSH-49); `null` for a folder's, else the person's default. */
 	terminalScheme?: string | null,
 	sessionCommand?: string | null,
+	/**  `[session] start_directory` (SSH-120): where the shell starts and the explorer opens. */
+	sessionStartDirectory?: string | null,
 	sessionEnv?: EnvVarItem[] | null,
 	agentForwarding?: boolean | null,
 	x11?: boolean | null,
@@ -855,6 +857,8 @@ export type ConnectionFields_Serialize = {
 	/**  The color scheme's id (SSH-49); `null` for a folder's, else the person's default. */
 	terminalScheme: string | null,
 	sessionCommand: string | null,
+	/**  `[session] start_directory` (SSH-120): where the shell starts and the explorer opens. */
+	sessionStartDirectory: string | null,
 	sessionEnv: EnvVarItem[] | null,
 	agentForwarding: boolean | null,
 	x11: boolean | null,
@@ -1120,9 +1124,37 @@ guarded: boolean } |
 export type EnvironmentNameItem = { kind: "builtIn"; id: BuiltInTypeItem } | { kind: "written"; text: string };
 
 /**  An explorer opened: its handle, and the folder it starts in. */
-export type ExplorerItem = {
+export type ExplorerItem = ExplorerItem_Serialize | ExplorerItem_Deserialize;
+
+/**  An explorer opened: its handle, and the folder it starts in. */
+export type ExplorerItem_Deserialize = {
 	handle: number,
+	/**  The server's start directory (SSH-120) when it could be opened, else the home folder. */
 	home: string,
+	/**
+	 *  The server's start directory, as its file writes it, when it could not be opened: the
+	 *  explorer starts in the home folder instead.
+	 */
+	startNotOpened?: string | null,
+	/**  Which connection of its server it is on (ADR-021). */
+	connection: number,
+	/**
+	 *  The server has no SFTP: its files go by commands and SCP (SSH-57), and names that are
+	 *  not UTF-8, times and owner names cannot be shown or changed.
+	 */
+	withoutSftp: boolean,
+};
+
+/**  An explorer opened: its handle, and the folder it starts in. */
+export type ExplorerItem_Serialize = {
+	handle: number,
+	/**  The server's start directory (SSH-120) when it could be opened, else the home folder. */
+	home: string,
+	/**
+	 *  The server's start directory, as its file writes it, when it could not be opened: the
+	 *  explorer starts in the home folder instead.
+	 */
+	startNotOpened: string | null,
 	/**  Which connection of its server it is on (ADR-021). */
 	connection: number,
 	/**
@@ -2329,7 +2361,12 @@ export type SessionNoticeItem_Deserialize =
 /**  The server refused X11 forwarding. */
 { notice: "x11Refused" } | 
 /**  No X server answers here (`display`, `null` when none is set): not forwarded, and why. */
-{ notice: "x11Unavailable"; display?: string | null; why: string };
+{ notice: "x11Unavailable"; display?: string | null; why: string } | 
+/**
+ *  The shell did not start in the server's start directory (SSH-120), as its file writes
+ *  it, and why: it started in the home directory.
+ */
+{ notice: "startDirectoryNotUsed"; directory: string; problem: StartDirectoryProblemItem };
 
 /**  Something a session's options did, for the window to say (SSH-71). */
 export type SessionNoticeItem_Serialize = 
@@ -2350,7 +2387,12 @@ export type SessionNoticeItem_Serialize =
 /**  The server refused X11 forwarding. */
 { notice: "x11Refused" } | 
 /**  No X server answers here (`display`, `null` when none is set): not forwarded, and why. */
-{ notice: "x11Unavailable"; display: string | null; why: string };
+{ notice: "x11Unavailable"; display: string | null; why: string } | 
+/**
+ *  The shell did not start in the server's start directory (SSH-120), as its file writes
+ *  it, and why: it started in the home directory.
+ */
+{ notice: "startDirectoryNotUsed"; directory: string; problem: StartDirectoryProblemItem };
 
 /**  The life of a session, as the core owns it. */
 export type SessionStateItem = SessionStateItem_Serialize | SessionStateItem_Deserialize;
@@ -2560,6 +2602,20 @@ export type SettingsState_Serialize = {
 };
 
 export type SidebarSideItem = "left" | "right";
+
+/**  Why a shell did not start in its start directory (SSH-120). */
+export type StartDirectoryProblemItem = 
+/**  `cd` could not enter it, with the first line of what the server said. */
+{ kind: "missing"; detail: string } | 
+/**
+ *  The account's login shell does not read a quoted path as a POSIX shell does: nothing
+ *  with the directory was sent.
+ */
+{ kind: "shellNotPosix" } | 
+/**  The server did not answer the questions asked before the shell. */
+{ kind: "noAnswer" } | 
+/**  The directory cannot be written as a command's word. */
+{ kind: "unwritable" };
 
 /**  Whether the keychain holds a named secret. */
 export type StoredItem = "kept" | "missing" | 

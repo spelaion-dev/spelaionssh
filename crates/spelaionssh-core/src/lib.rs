@@ -49,6 +49,7 @@ pub mod secrets;
 pub mod session;
 mod session_log;
 mod settle;
+pub mod start_directory;
 mod telnet;
 pub mod tools;
 pub mod transfer;
@@ -63,7 +64,7 @@ pub mod x_server;
 pub use crate::core::{CheckError, Core, PersonAction, Subscription};
 pub use check::{CheckOutcome, CheckPart, CheckStep, ConnectionCheck};
 pub use connection_log::LogLine;
-pub use event::{CoreEvent, SessionNotice};
+pub use event::{CoreEvent, SessionNotice, StartDirectoryProblem};
 pub use groups::{GroupError, InputGroup, Joining};
 pub use prompt::{Answer, AnswerError, Asker, AskerGone, Prompt, PromptId, Prompts, Question};
 pub use session::{

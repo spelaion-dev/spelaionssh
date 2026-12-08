@@ -371,6 +371,15 @@ Rules:
   (`SessionNotice::AgentForwarded`, a warning while it lasts; `AgentForwardingRefused`;
   `EnvRefused { names }`), and `SessionSummary::notices` keeps them. A session with nothing to
   say announces nothing.
+- **A start directory (SSH-120, TERM-10)**: a shell whose server's `[session]` names
+  `start_directory` (and no `command`) starts there. Before the shell, on channels of its own of
+  the session's connection, the core sends ADR-022's probe and then `cd -- '<directory>'`; the
+  session's channel then runs the fixed `cd -- '<directory>' 2>/dev/null; exec
+  "${SHELL:-/bin/sh}" -l` (`start_directory::shell_in`). Any failure starts the shell as usual
+  and announces `SessionNotice::StartDirectoryNotUsed { directory, problem }`
+  (`StartDirectoryProblem::{Missing { detail }, ShellNotPosix, NoAnswer, Unwritable}`).
+  Nothing is typed into the shell. `Files::start_folder` is where an explorer opens: the
+  directory when it is a folder, else the home folder with `not_opened`.
 - **X11 forwarding (SSH-72)** goes to the display of the person's settings, else the app's
   `DISPLAY`, only once it answers. Otherwise the session opens without it, with
   `SessionNotice::X11Unavailable { display, why }`; else `X11Forwarded { display }` (a
