@@ -1,7 +1,8 @@
 # ADR-027: A built-in environment type's name is worded in the interface's language
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-03
+- **Accepted by the owner:** 2026-12-08, in chat
 - **Amends:** ADR-017 ("Environment types": what SpelaionSSH shows of a type)
 - **Builds on:** SpelaionDB's ADR-029 (connection types and `connection-types.toml`), ADR-002
   (both languages from the first screen)
