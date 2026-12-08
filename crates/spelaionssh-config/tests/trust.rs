@@ -318,7 +318,12 @@ fn environment_types_are_pinned_by_their_safeguards_not_their_looks() {
         "schema_version = 1\n[types.critical]\nname = \"Very critical\"\ntone = \"amber\"\nconfirm_execution = true\n",
     );
     assert_eq!(
-        fx.resolve("prod/web").unwrap().environment.unwrap().name,
+        fx.resolve("prod/web")
+            .unwrap()
+            .environment
+            .unwrap()
+            .name
+            .english(),
         "Very critical"
     );
     // A safeguard taken away: reviewed before anything is used.

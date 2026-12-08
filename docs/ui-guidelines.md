@@ -204,7 +204,8 @@ the tab strip over the sessions.
   are always in the context menu.
 - **Badges.** Soft: the tone's `-soft` background and `-fg` text, `--text-xs` at 600,
   `--radius-sm`, 2px by 6px of padding, in sentence case.
-- **A session's environment type** (SSH-131, CONN-3): its name, as a badge of its tone, in its
+- **A session's environment type** (SSH-131, CONN-3): its name (a built-in type's in the
+  interface's language, a file's own as written: ADR-027), as a badge of its tone, in its
   tab and in its pane's header above the terminal, always as text: never told by color alone.
   With the settings (Terminal), a border of the tone around the pane (`--edge`, drawn over its
   edge; on by default) and a tint of it on the terminal's background (`TINT_SHARE` of the

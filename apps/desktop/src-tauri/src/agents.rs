@@ -61,7 +61,7 @@ pub struct AgentServerItem {
     /// Turning a capability on is asked twice (MCP-8).
     pub guarded: bool,
     /// Its environment type's name, when it resolves to one.
-    pub environment: Option<String>,
+    pub environment: Option<crate::connections::EnvironmentNameItem>,
 }
 
 impl From<AgentServer> for AgentServerItem {
@@ -74,7 +74,7 @@ impl From<AgentServer> for AgentServerItem {
             id: server.key.id.to_string(),
             access: server.access.into(),
             guarded: server.guarded,
-            environment: server.environment,
+            environment: server.environment.map(Into::into),
         }
     }
 }

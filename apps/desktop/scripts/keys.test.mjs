@@ -20,6 +20,7 @@ import {
   passphraseProblem,
   validVariableName,
 } from "../src/keysPage.ts";
+import { PROD_NAME, typeNameIn } from "./texts.mjs";
 
 const read = { kind: "read", algorithm: "ssh-ed25519", fingerprint: "SHA256:abc" };
 const KEYS = [
@@ -78,15 +79,16 @@ const server = (id, user, environment = null, protocol = "ssh") => ({
   key: { folder: null, id },
   listing: { kind: "server", name: id.toUpperCase(), description: null, tags: [], protocol, host: `${id}.example`, user, environment },
 });
-const PROD = { kind: "type", id: "prod", name: "Production", tone: "red", guarded: true };
-const DEV = { kind: "type", id: "dev", name: "Development", tone: "green", guarded: false };
+const PROD = { kind: "type", id: "prod", name: PROD_NAME, tone: "red", guarded: true };
+const english = typeNameIn("en");
+const DEV = { kind: "type", id: "dev", name: { kind: "builtIn", id: "dev" }, tone: "green", guarded: false };
 
 test("the texts of making, changing, converting and installing a key exist in both languages", () => {
   const shown = [
     passphraseProblem("", "", false),
     passphraseProblem("a", "b", false),
-    ...installQuestions("/k/a", server("web", "ana", PROD)),
-    ...installQuestions("/k/a", server("web", null)),
+    ...installQuestions("/k/a", server("web", "ana", PROD), english),
+    ...installQuestions("/k/a", server("web", null), english),
   ];
   const fixed = [
     "generate", "generateTitle", "generatePath", "generateComment", "generateConfirm", "generated",
@@ -108,12 +110,17 @@ test("the texts of making, changing, converting and installing a key exist in bo
 });
 
 test("installing on a guarded environment asks a second time, naming it; elsewhere once", () => {
-  const guarded = installQuestions("/k/id_ed25519", server("db", "root", PROD));
+  const guarded = installQuestions("/k/id_ed25519", server("db", "root", PROD), english);
   assert.equal(guarded.length, 2);
   assert.deepEqual(guarded[0].values, { file: "/k/id_ed25519", server: "DB", account: "root" });
   assert.deepEqual(guarded[1], { key: "keys.installAskGuarded", values: { server: "DB", environment: "Production" } });
-  assert.equal(installQuestions("/k/a", server("dev", "ana", DEV)).length, 1, "an environment that is not guarded asks once");
-  assert.equal(installQuestions("/k/a", server("web", null))[0].key, "keys.installAskNoUser");
+  assert.equal(
+    installQuestions("/k/id_ed25519", server("db", "root", PROD), typeNameIn("es"))[1].values.environment,
+    "Producción",
+    "named in the interface's language",
+  );
+  assert.equal(installQuestions("/k/a", server("dev", "ana", DEV), english).length, 1, "an environment that is not guarded asks once");
+  assert.equal(installQuestions("/k/a", server("web", null), english)[0].key, "keys.installAskNoUser");
 });
 
 test("only SSH servers that load are offered to install a key on, by name", () => {

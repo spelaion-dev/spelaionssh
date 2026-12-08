@@ -1,7 +1,7 @@
 // The keys and agents page's logic that needs no window (SSH-135, SSH-164): which texts each key
 // and agent shows, which agents a key may be loaded into, what each key offers, and the checks
 // and questions of making, changing, converting and installing a key.
-import type { AgentItem, AgentKindItem, ConnectionItem_Serialize, ConnectionTree_Serialize, KeyItem } from "./bindings";
+import type { AgentItem, AgentKindItem, ConnectionItem_Serialize, ConnectionTree_Serialize, EnvironmentNameItem, KeyItem } from "./bindings";
 
 /** A text and its values, translated by the page. */
 export type Text = { readonly key: string; readonly values: Readonly<Record<string, string>> };
@@ -130,8 +130,12 @@ function serverName(item: ConnectionItem_Serialize): string {
 
 /** The questions before installing a key on a server, in order: the first names the server and
  *  the account; a server of a guarded environment type asks a second time, naming it
- *  (ADR-017). */
-export function installQuestions(file: string, server: ConnectionItem_Serialize): Text[] {
+ *  (ADR-017) by its name as `typeName` words it. */
+export function installQuestions(
+  file: string,
+  server: ConnectionItem_Serialize,
+  typeName: (name: EnvironmentNameItem) => string,
+): Text[] {
   const listing = server.listing;
   const name = serverName(server);
   const account = listing.kind === "server" ? listing.user : null;
@@ -141,7 +145,7 @@ export function installQuestions(file: string, server: ConnectionItem_Serialize)
       : text("installAsk", { file, server: name, account });
   const environment = listing.kind === "server" ? listing.environment : null;
   if (environment?.kind === "type" && environment.guarded) {
-    return [first, text("installAskGuarded", { server: name, environment: environment.name })];
+    return [first, text("installAskGuarded", { server: name, environment: typeName(environment.name) })];
   }
   return [first];
 }

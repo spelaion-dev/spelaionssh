@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { CommandError, ConnectionItem_Serialize, ConnectionTree_Serialize, MadeKeyItem } from "../bindings";
 import { commands } from "../bindings";
 import { errorDetail } from "../connections";
+import { environmentName } from "../environment";
 import { installQuestions, installTargets, openSshPathFor, passphraseProblem, type Text, validVariableName } from "../keysPage";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
@@ -364,7 +365,7 @@ export function InstallKey({ path, onCancel, onDone }: { path: string; onCancel:
         return;
       }
       case "ask": {
-        const questions = installQuestions(path, step.server);
+        const questions = installQuestions(path, step.server, (name) => environmentName(t, name));
         if (step.question + 1 < questions.length) setStep({ ...step, question: step.question + 1 });
         else void install(step.server);
         return;
@@ -377,7 +378,7 @@ export function InstallKey({ path, onCancel, onDone }: { path: string; onCancel:
       }
     }
   };
-  const question = step.kind === "ask" ? installQuestions(path, step.server)[step.question] : null;
+  const question = step.kind === "ask" ? installQuestions(path, step.server, (name) => environmentName(t, name))[step.question] : null;
   const guarded = step.kind === "ask" && step.question > 0;
   return (
     <Dialog title={t("keys.installTitle")} size="md" onCancel={onCancel}>

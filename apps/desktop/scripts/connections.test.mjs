@@ -279,12 +279,14 @@ test("a tab shows its server's environment type by name and tone, guarded or not
     key: { folder: null, id: "web" },
     listing: { kind: "server", name: "Web", description: null, protocol: "ssh", host: "h", environment },
   });
-  const prod = opened(NO_TABS, typed({ kind: "type", id: "prod", name: "Production", tone: "red", guarded: true }), 1).tabs[0];
-  assert.deepEqual(prod.environment, { name: "Production", tone: "red" });
-  assert.equal(prod.guardedType, "Production");
+  const builtIn = { kind: "builtIn", id: "prod" };
+  const prod = opened(NO_TABS, typed({ kind: "type", id: "prod", name: builtIn, tone: "red", guarded: true }), 1).tabs[0];
+  assert.deepEqual(prod.environment, { name: builtIn, tone: "red" });
+  assert.deepEqual(prod.guardedType, builtIn);
   // An unguarded type shows the same way: only asking makes a type guarded.
-  const staging = opened(NO_TABS, typed({ kind: "type", id: "staging", name: "Staging", tone: "red", guarded: false }), 1).tabs[0];
-  assert.deepEqual(staging.environment, { name: "Staging", tone: "red" });
+  const written = { kind: "written", text: "Staging" };
+  const staging = opened(NO_TABS, typed({ kind: "type", id: "staging", name: written, tone: "red", guarded: false }), 1).tabs[0];
+  assert.deepEqual(staging.environment, { name: written, tone: "red" });
   assert.equal(staging.guardedType, null);
   for (const environment of [null, { kind: "unknown", label: "x" }, { kind: "broken", label: "x", problem: "p" }]) {
     assert.equal(opened(NO_TABS, typed(environment), 1).tabs[0].environment, null);

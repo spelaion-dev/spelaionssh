@@ -17,7 +17,9 @@ use std::future::Future;
 use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
-use spelaionssh_config::{AgentAccess, ConnectionKey, ResolveError, ResolvedConnection};
+use spelaionssh_config::{
+    AgentAccess, ConnectionKey, EnvironmentName, ResolveError, ResolvedConnection,
+};
 use spelaionssh_store::{AuditEntry, Store};
 
 use crate::Core;
@@ -636,11 +638,11 @@ pub enum AgentAccessError {
     #[error(
         "{server} is a server of a guarded environment type{}: turning agents on for it needs a \
          second, explicit confirmation",
-        environment.as_deref().map(|name| format!(" ({name})")).unwrap_or_default()
+        environment.as_ref().map(|name| format!(" ({name})")).unwrap_or_default()
     )]
     NeedsSecondConfirmation {
         server: String,
-        environment: Option<String>,
+        environment: Option<EnvironmentName>,
     },
     #[error(transparent)]
     Write(#[from] AgentsWriteError),

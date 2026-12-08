@@ -11,6 +11,11 @@
     "ssh": "SSH",
     "telnet": "Telnet"
   },
+  "environmentTypes": {
+    "dev": "Development",
+    "test": "Test",
+    "prod": "Production"
+  },
   "connections": {
     "emptyTitle": "No connections yet",
     "emptyText": "Add a server to connect to, and open it from here in a tab.",

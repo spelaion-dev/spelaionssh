@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { contrast, TINT_MIN_CONTRAST, TINT_SHARE, tinted } from "../src/environment.ts";
+import { contrast, environmentName, TINT_MIN_CONTRAST, TINT_SHARE, tinted } from "../src/environment.ts";
+import { translator } from "./texts.mjs";
 
 const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
 
@@ -38,4 +39,18 @@ test("the tint mixes the tokens, and leaves a color it cannot read as it is", ()
   assert.equal(contrast("#000000", "#ffffff"), 21);
   assert.equal(contrast("#777777", "#777777"), 1);
   assert.equal(contrast("red", "#ffffff"), null);
+});
+
+test("a built-in type's name is worded in the interface's language; a written one is as written (ADR-027)", () => {
+  const expected = {
+    en: { dev: "Development", test: "Test", prod: "Production" },
+    es: { dev: "Desarrollo", test: "Pruebas", prod: "Producción" },
+  };
+  for (const [locale, names] of Object.entries(expected)) {
+    const t = translator(locale);
+    for (const [id, name] of Object.entries(names)) assert.equal(environmentName(t, { kind: "builtIn", id }), name, `${locale}: ${id}`);
+    // A team's own word, even one that reads like a built-in name, is never translated.
+    assert.equal(environmentName(t, { kind: "written", text: "Test" }), "Test", locale);
+    assert.equal(environmentName(t, { kind: "written", text: "Prod EU" }), "Prod EU", locale);
+  }
 });

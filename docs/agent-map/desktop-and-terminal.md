@@ -173,7 +173,12 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
   pane of a split to the right and down against its half.
 - A session's environment type (SSH-131, CONN-3): `Tab::environment` (name and tone, from the
   listing's `EnvironmentItem::Type`), a badge in the tab strip and in `.pane-header` above the
-  terminal. `[terminal] environment_border` (on) puts `data-environment-border` on
+  terminal. The name is an `EnvironmentNameItem` (ADR-027, SSH-187): every place that shows
+  one (the tree's badge, the tab, the header, the paste question, the agents page, the keys
+  page's install question, and the tree's and agents page's filters) words it with
+  `environmentName` (`src/environment.ts`): a built-in type from `environmentTypes.*`, a
+  written one as written. The page never reads `env` nor compares names; the pure modules take
+  a `typeName` function, and the tree is built again when the language changes. `[terminal] environment_border` (on) puts `data-environment-border` on
   `.pane-body`, an outline of `--tone-*`; `environment_tint` (off) makes `TerminalController::
   setTint` mix the tone into the theme's background (`src/environment.ts`, `tinted`), kept on a
   theme change. Both apply to the open sessions at once. `scripts/environment.test.mjs` checks

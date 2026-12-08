@@ -52,6 +52,7 @@ import {
   stripTabs,
   withGroup,
 } from "./connections";
+import { environmentName } from "./environment";
 import { errorText } from "./errorText";
 import { savePlaces } from "./teams";
 import { chooseScheme, type SchemeChoice, SYSTEM_SCHEME, terminalColors } from "./schemes";
@@ -862,7 +863,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                   {/* The server's environment type, always written (SSH-131, CONN-3). */}
                   {pane.environment && (
                     <div className="pane-header">
-                      <span className={`badge tone-${pane.environment.tone}`}>{pane.environment.name}</span>
+                      <span className={`badge tone-${pane.environment.tone}`}>{environmentName(t, pane.environment.name)}</span>
                     </div>
                   )}
                   <TabContent

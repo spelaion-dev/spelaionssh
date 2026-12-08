@@ -228,13 +228,76 @@ pub enum Tone {
     Red,
 }
 
+/// One of the built-in environment types, which need no file (ADR-017).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BuiltInType {
+    Dev,
+    Test,
+    Prod,
+}
+
+impl BuiltInType {
+    /// Every built-in type, in the order the interface lists them.
+    pub const ALL: [BuiltInType; 3] = [BuiltInType::Dev, BuiltInType::Test, BuiltInType::Prod];
+
+    /// Its id, as a server's `env` names it.
+    pub fn id(self) -> &'static str {
+        match self {
+            BuiltInType::Dev => "dev",
+            BuiltInType::Test => "test",
+            BuiltInType::Prod => "prod",
+        }
+    }
+
+    /// Its name in English, as SpelaionDB's `types.rs` writes it: what the CLI and the MCP
+    /// server show, and the name a file may repeat without making it its own (ADR-027).
+    pub fn english_name(self) -> &'static str {
+        match self {
+            BuiltInType::Dev => "Development",
+            BuiltInType::Test => "Test",
+            BuiltInType::Prod => "Production",
+        }
+    }
+}
+
+/// An environment type's name as the core gives it (ADR-027): a built-in type's, which each
+/// interface words in its own language, or one a file writes, shown as written in every
+/// language.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EnvironmentName {
+    /// No layer names the built-in type, or a layer repeats exactly its English name.
+    BuiltIn { id: BuiltInType },
+    /// Any other name a layer gives (or, for a type no layer names, its id): the team's or the
+    /// person's own word.
+    Written { text: String },
+}
+
+impl EnvironmentName {
+    /// The name in English: a built-in type's English name, or the text as written.
+    pub fn english(&self) -> &str {
+        match self {
+            EnvironmentName::BuiltIn { id } => id.english_name(),
+            EnvironmentName::Written { text } => text,
+        }
+    }
+}
+
+/// The name in English ([`EnvironmentName::english`]), for the CLI, the MCP server and errors.
+impl fmt::Display for EnvironmentName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.english())
+    }
+}
+
 /// A connection's environment type, from the shared `connection-types.toml` (ADR-017).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Environment {
     /// The type's id in the file: `dev`, `test`, `prod` or the team's own.
     pub id: String,
-    /// The name shown to the person.
-    pub name: String,
+    /// The name shown to the person: built-in, or as a file writes it (ADR-027).
+    pub name: EnvironmentName,
     pub tone: Tone,
     /// The type asks before running or changing data. Here it asks before the session joins
     /// an input group, before a paste of several lines, and twice before agents get access.
@@ -376,7 +439,7 @@ pub struct AgentServer {
     /// cannot be told now.
     pub guarded: bool,
     /// Its environment type's name, when it resolves to one.
-    pub environment: Option<String>,
+    pub environment: Option<EnvironmentName>,
 }
 
 /// The keychain service of every entry: the brand's, shared with SpelaionDB (ADR-017).
@@ -664,7 +727,9 @@ mod tests {
     fn only_a_guarded_environment_asks_first() {
         let environment = |guarded| Environment {
             id: "prod".into(),
-            name: "Production".into(),
+            name: EnvironmentName::BuiltIn {
+                id: BuiltInType::Prod,
+            },
             tone: Tone::Red,
             guarded,
         };

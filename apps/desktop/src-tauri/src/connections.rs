@@ -13,11 +13,12 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_config::{
-    AuthMethod, Config, ConnectionId, ConnectionKey, DeleteError, EnvironmentBadge, Field,
-    FieldChange, FilesProtocol, FilesSection, FolderListing, FolderRoot, FolderTrust, ItemReview,
-    KnockProtocol, KnockStep, LayerError, Listing, MoveError, OpenFolderError, PasswordRef,
-    Protocol, ReviewItem, ServerFile, SessionSection, TerminalSection, Tone, TrustError,
-    open_team_folder_entries, open_team_folders, personal_folder,
+    AuthMethod, BuiltInType, Config, ConnectionId, ConnectionKey, DeleteError, EnvironmentBadge,
+    EnvironmentName, Field, FieldChange, FilesProtocol, FilesSection, FolderListing, FolderRoot,
+    FolderTrust, ItemReview, KnockProtocol, KnockStep, LayerError, Listing, MoveError,
+    OpenFolderError, PasswordRef, Protocol, ReviewItem, ServerFile, SessionSection,
+    TerminalSection, Tone, TrustError, open_team_folder_entries, open_team_folders,
+    personal_folder,
 };
 use spelaionssh_desktop_macros::command;
 
@@ -215,13 +216,51 @@ impl From<Tone> for ToneItem {
     }
 }
 
+/// A built-in environment type, whose name the page words in its language (ADR-027).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum BuiltInTypeItem {
+    Dev,
+    Test,
+    Prod,
+}
+
+impl From<BuiltInType> for BuiltInTypeItem {
+    fn from(kind: BuiltInType) -> Self {
+        match kind {
+            BuiltInType::Dev => Self::Dev,
+            BuiltInType::Test => Self::Test,
+            BuiltInType::Prod => Self::Prod,
+        }
+    }
+}
+
+/// An environment type's name as the core gives it (ADR-027): a built-in type's, worded from
+/// the page's texts, or one a file writes, shown as written in every language. It moves with a
+/// tab to another window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum EnvironmentNameItem {
+    BuiltIn { id: BuiltInTypeItem },
+    Written { text: String },
+}
+
+impl From<EnvironmentName> for EnvironmentNameItem {
+    fn from(name: EnvironmentName) -> Self {
+        match name {
+            EnvironmentName::BuiltIn { id } => Self::BuiltIn { id: id.into() },
+            EnvironmentName::Written { text } => Self::Written { text },
+        }
+    }
+}
+
 /// A server's environment type as its badge: always its name as text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum EnvironmentItem {
     Type {
         id: String,
-        name: String,
+        name: EnvironmentNameItem,
         tone: ToneItem,
         /// It asks first before what reaches several sessions or agents.
         guarded: bool,
@@ -240,7 +279,7 @@ impl EnvironmentItem {
         match badge {
             EnvironmentBadge::Type(environment) => Self::Type {
                 id: environment.id,
-                name: environment.name,
+                name: environment.name.into(),
                 tone: environment.tone.into(),
                 guarded: environment.guarded,
             },

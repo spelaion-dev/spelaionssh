@@ -11,6 +11,7 @@ import type {
   ConnectionItem_Serialize,
   CheckStepItem,
   ConnectionKeyItem_Serialize,
+  EnvironmentNameItem,
   FilesProtocolItem,
   ProtocolItem,
   QuickItem_Serialize,
@@ -519,7 +520,7 @@ export type Tab = {
   readonly user: string | null;
   /** The name of its environment type when that type is guarded (asks before a paste of
    *  several lines, among others), else `null`. */
-  readonly guardedType: string | null;
+  readonly guardedType: EnvironmentNameItem | null;
   /** Its environment type, as it shows in the tab and the pane's header (SSH-131); `null`
    *  when its files name none. */
   readonly environment: Environment | null;

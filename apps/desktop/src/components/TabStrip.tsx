@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { SessionStateItem, WindowItem } from "../bindings";
 import { hasFiles, sessionOf, type Tab, type Tabs } from "../connections";
+import { environmentName } from "../environment";
 import { canReconnect, isTrouble, sayText, shortState, stateText } from "../sessionState";
 import { tabLabel } from "../tabs";
 import { outsideWindow } from "../windows";
@@ -218,7 +219,7 @@ export function TabStrip({
               <Icon name={state && isTrouble(state) ? "error" : tab.session.kind === "noTerminal" ? "folder" : "session"} />
               <span className="tab-name">{name}</span>
               {/* Its environment type, always as text (SSH-131): never by color alone. */}
-              {tab.environment && <span className={`badge tone-${tab.environment.tone}`}>{tab.environment.name}</span>}
+              {tab.environment && <span className={`badge tone-${tab.environment.tone}`}>{environmentName(t, tab.environment.name)}</span>}
               {short && <span className={state && isTrouble(state) ? "tab-state tab-state-trouble" : "tab-state"}>{t(short.key)}</span>}
             </button>
             <button

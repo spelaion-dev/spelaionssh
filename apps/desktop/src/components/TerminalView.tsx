@@ -1,7 +1,8 @@
-import type { ToneItem } from "../bindings";
+import type { EnvironmentNameItem, ToneItem } from "../bindings";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TerminalColors } from "../schemes";
+import { environmentName } from "../environment";
 import { pastePreview } from "../paste";
 import type { Settings } from "../settings";
 import { TerminalController } from "../terminal";
@@ -35,7 +36,7 @@ export function TerminalView({
   /** What assistive technology calls it, and the paste question: the session's name. */
   label: string;
   /** The name of the server's environment type when it is guarded (asks first), else `null`. */
-  guardedType: string | null;
+  guardedType: EnvironmentNameItem | null;
   /** The environment type's tone its background takes, when the settings say so (SSH-131). */
   tint: ToneItem | null;
   /** Counts the times the palette asked this terminal to search (SSH-49): each opens the search
@@ -216,7 +217,7 @@ function PasteQuestion({
 }: {
   text: string;
   name: string;
-  guardedType: string | null;
+  guardedType: EnvironmentNameItem | null;
   onCancel: () => void;
   onPaste: () => void;
 }) {
@@ -228,7 +229,7 @@ function PasteQuestion({
       {guardedType !== null && (
         <p className="dialog-warning paste-warning" role="alert">
           <Icon name="error" />
-          <span>{t("pasteQuestion.guarded", { name, type: guardedType })}</span>
+          <span>{t("pasteQuestion.guarded", { name, type: environmentName(t, guardedType) })}</span>
         </p>
       )}
       <pre className="paste-preview" aria-label={t("pasteQuestion.preview")}>
