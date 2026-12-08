@@ -115,6 +115,18 @@ impl Interaction for Timed {
     async fn remember_password(&self, hop: usize, password: &Secret) {
         self.inner.remember_password(hop, password).await;
     }
+
+    async fn typed_password(&self, hop: &crate::PasswordHop) -> Option<Secret> {
+        self.inner.typed_password(hop).await
+    }
+
+    async fn typed_password_accepted(&self, hop: &crate::PasswordHop, password: &Secret) {
+        self.inner.typed_password_accepted(hop, password).await;
+    }
+
+    async fn forget_typed_password(&self, hop: &crate::PasswordHop) {
+        self.inner.forget_typed_password(hop).await;
+    }
 }
 
 /// Runs `work` with at most `limit` of the time no person is being asked anything; `None` if

@@ -141,12 +141,18 @@ export const commands = {
 	 */
 	pendingPrompts: () => typedError<PromptItem[], CommandError>(__TAURI_INVOKE("pending_prompts")),
 	/**
-	 *  "Lock keys" (SSH-134): forgets every key unlocked until the app closes, at once. The next
-	 *  connection that names one asks for its passphrase again. Returns how many were unlocked.
+	 *  "Lock keys" (SSH-134, ADR-025): forgets every key unlocked until the app closes and every
+	 *  typed password kept for a server's other connections, at once. The next connection that
+	 *  needs one asks for it again.
 	 */
-	lockKeys: () => typedError<number, CommandError>(__TAURI_INVOKE("lock_keys")),
+	lockKeys: () => typedError<LockedItem, CommandError>(__TAURI_INVOKE("lock_keys")),
 	/**  How many keys are unlocked until the app closes now. */
 	unlockedKeys: () => typedError<number, CommandError>(__TAURI_INVOKE("unlocked_keys")),
+	/**
+	 *  The typed passwords kept now, counted by server: each serves its server's other connections
+	 *  while a connection it logged in is up.
+	 */
+	typedPasswords: () => typedError<KeptPasswordsItem_Serialize[], CommandError>(__TAURI_INVOKE("typed_passwords")),
 	/**  The page's keys, with the files as they are now, and every agent of this system. */
 	keysPage: () => typedError<KeysPage, CommandError>(__TAURI_INVOKE("keys_page")),
 	/**
@@ -1057,6 +1063,23 @@ export type ItemRef = {
 	name: string,
 };
 
+/**  How many typed passwords are kept for one server (ADR-025): its name, never a password. */
+export type KeptPasswordsItem = KeptPasswordsItem_Serialize | KeptPasswordsItem_Deserialize;
+
+/**  How many typed passwords are kept for one server (ADR-025): its name, never a password. */
+export type KeptPasswordsItem_Deserialize = {
+	connection: ConnectionKeyItem_Deserialize,
+	name: string,
+	passwords: number,
+};
+
+/**  How many typed passwords are kept for one server (ADR-025): its name, never a password. */
+export type KeptPasswordsItem_Serialize = {
+	connection: ConnectionKeyItem_Serialize,
+	name: string,
+	passwords: number,
+};
+
 /**  A key file's public part, or why the page cannot show it. */
 export type KeyFileItem = { kind: "read"; algorithm: string; fingerprint: string } | { kind: "missing" } | { kind: "unreadable" };
 
@@ -1111,6 +1134,12 @@ export type KnownHostsItem_Serialize = {
 export type LanguageItem = "system" | "en" | "es";
 
 export type LineKindItem = "key" | "revoked" | "certAuthority" | "unknown";
+
+/**  What "Lock keys" forgot: how many keys were unlocked, and how many typed passwords were kept. */
+export type LockedItem = {
+	keys: number,
+	passwords: number,
+};
 
 export type LogFormatItem = "text" | "raw";
 

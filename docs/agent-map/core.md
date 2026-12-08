@@ -165,7 +165,9 @@ before joining.
 ## Secrets
 The core reads a `SecretRef` into a `Secret` when connecting and hands it to the transport in
 the route (`route::plan`). `Prompt` goes through the session's `Interaction`. Nothing else
-holds a secret, and it is dropped when the route is up. No log line, event, audit entry or
+holds a secret, and it is dropped when the route is up, but what the person typed and the core
+keeps in memory: a key's passphrase (`UnlockedKeys`) and a password for its hop's other
+connections (`TypedPasswords`), both below. No log line, event, audit entry or
 error message holds one: each of those places has a test that says so.
 
 `src/secrets.rs` (SSH-34): `read_secrets` reads the references (the keychain, `env:`) in the
@@ -226,6 +228,21 @@ the key (`remember_passphrase`), finds it for the next connection that names tha
 `UnlockedKeys::lock_all`; `set_idle_limit` forgets keys unused for a time (the setting that
 drives it is `[connection] lock_unused_keys_after` in `ssh/settings.toml`, SSH-160, applied by
 the app at start and whenever the settings are saved). This process's memory alone: `spelaionssh mcp` never sees it.
+
+`src/typed.rs` (SSH-186, ADR-025): `TypedPasswords`, one per core (`Routes` owns it,
+`Core::typed_passwords`), the passwords typed at a hop's prompt and accepted, by entry, hop,
+user and host. The route actor wraps the person's interaction in `ServingTyped` when it connects
+for `Asker::Person` on an entry that is not quick (`serves_typed`); the transport asks it before
+the person (`typed_password`), tells it what the server accepted (`typed_password_accepted`)
+and what it refused (`forget_typed_password`). Each connect takes a `Login`; once the connection
+is up a task holds it until `Connection::when_ended` (which holds nothing of the connection),
+and dropping it forgets what no other live connection logged in with. "Lock keys" is
+`forget_all` (the desktop app calls it with `UnlockedKeys::lock_all`); the keys page reads
+`by_server`, names and counts. Its tests: `typed.rs`'s own, the route actor's in `routes.rs`
+(the files' port and a second connection asking nothing; an agent, the app's work and a quick
+connection asked and keeping nothing; another entry and another hop; a refused password; a lost
+connection), and `tests/typed_password.rs` through `Core` and `Prompts` (the item's "done
+when", "Lock keys", another entry, and the password in no event, log line or count).
 
 Key passphrases in the keychain (SSH-163, SpelaionDB's ADR-090): `Prompts::with_keychain` (the
 desktop app's; `Prompts::new` has none, for the MCP server and the command line) offers
@@ -301,8 +318,9 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
 - **Done for `[files]` (SSH-123, FILE-9)**: `Core::files` moves the endpoint to `files.port`
   before planning the route, so the files get a connection of their own in the same route
   actor (`same_route` tells it apart; no "another connection?" question, since none of the
-  route's connections serves it), with the secrets read again and the unlocked keys; a typed
-  password that was not kept is asked again. `Files::open` reads `files.protocol` (`scp` goes
+  route's connections serves it), with the secrets read again, the unlocked keys, and the
+  password typed for the shell while one of its connections is up (ADR-025, SSH-186).
+  `Files::open` reads `files.protocol` (`scp` goes
   to `without_sftp` at once; `sftp` never falls back) and `files.name_encoding`
   (`name_text`/`name_bytes`, with `encoding_rs`; names stay bytes everywhere else, and a name
   typed with a character the encoding lacks is refused). `tests/files_options.rs`: SCP forced
@@ -320,7 +338,9 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   of the same connection during the upload (checked against 20 ms with
   `SPELAION_TEST_TIMING=1`; 5 GB with `SPELAION_TEST_BIG_MB=5120`, by hand).
 - **Done in `src/files.rs` (SSH-51)**: `Core::open_files` and `Files`, on the route actor's
-  connection (`Routes::session`, `Asker::Person`). The explorer's channel is a
+  connection (`Routes::session`, `Asker::Person`). Every SFTP stream holds its channel's lease
+  (`KeepLease`), the explorer's too (SSH-186): a lease dropped before the SFTP session let go of
+  its channel found the channel still counted, and the connection never closed. The explorer's channel is a
   `RawSftpSession` (listings in batches, `extended` for owner names); each download or upload
   opens its own channel with an `SftpSession` whose writes are raised to 64 in flight, packets
   left at 32 KiB: raising both (16 MB in flight) made a shell's keys on the same connection

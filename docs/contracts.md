@@ -539,7 +539,8 @@ impl Files {
   (`spelaionssh_config::FileOptions`): `protocol` forces SCP (as without SFTP, even where the
   server has it) or SFTP (never falling back); `port` puts the files on a connection of their
   own, through the same route and with the same credentials, in the same route actor (no
-  "another connection?" question; a typed password that was not kept is asked again); and
+  "another connection?" question; a password typed at the shell's prompt answers the files'
+  while a connection it logged in is up, ADR-025); and
   `name_encoding` is what `name_text` shows and `name_bytes` types. Everything else takes and
   gives names as the server's bytes. An unknown encoding is `FilesError::UnknownNameEncoding`
   when the files open; a typed character it lacks is `FilesError::NotInNameEncoding`.
@@ -679,7 +680,17 @@ prompt `Question::ToolBeforeConnecting` (SSH-129).
   An empty entry is asked through `Interaction::ask_password` with `can_remember`, and the
   transport calls `Interaction::remember_password` only once the server accepted the password;
   the core writes it and reads it back. A write not kept is `CoreEvent::SecretNotSaved`.
-- `SecretRef::Prompt` is asked through the session's `Interaction` every time.
+- `SecretRef::Prompt` is asked through the session's `Interaction`, except where ADR-025 keeps
+  what was typed: a password typed at a hop's prompt and accepted is kept in the core's memory
+  (`spelaionssh_core::TypedPasswords`, one per core) for that hop of that saved entry (its
+  `ConnectionKey`, the hop, its user and host), and answers that hop's prompt on another
+  connection of the entry that the person opens (the route actor's `ServingTyped`, for
+  `Asker::Person` on a key that is not `is_quick`). The transport asks for it with
+  `Interaction::typed_password`, tells `typed_password_accepted` and `forget_typed_password`
+  (a refusal); every other interaction answers none. It is forgotten when the last connection it
+  logged in ends, on "Lock keys" (`TypedPasswords::forget_all`), and when refused; the keys
+  page sees only `TypedPasswords::by_server` (names and counts). Never a keyboard-interactive
+  answer, a route's own password, an agent's, the app's own work or a quick connection.
 - `SecretRef::Command` and `OnePassword` run a program: only from the personal layer, which
   the configuration has already checked before giving the reference; a team folder's file
   never chooses a program to run, trusted or not.

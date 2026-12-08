@@ -1175,6 +1175,14 @@ impl Core {
         }
     }
 
+    /// The passwords typed at a hop's prompt and kept while a connection they logged in is up
+    /// (ADR-025): the keys page counts them by server, and "Lock keys" forgets them
+    /// ([`TypedPasswords::forget_all`](crate::TypedPasswords::forget_all)). Nothing reads one
+    /// out.
+    pub fn typed_passwords(&self) -> &crate::TypedPasswords {
+        self.shared.routes.typed_passwords()
+    }
+
     /// The transfer queue (SSH-52): uploads and downloads of files and folders, for every
     /// window, each on an SFTP channel of its own.
     pub fn transfers(&self) -> &crate::transfers::Transfers {

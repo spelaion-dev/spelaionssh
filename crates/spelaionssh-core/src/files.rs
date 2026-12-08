@@ -258,12 +258,14 @@ enum Started {
     Ended(String),
 }
 
-/// An SFTP channel's stream and the session it holds on the server.
+/// An SFTP channel's stream and the session it holds on the server. Declared in this order, the
+/// stream goes before the lease.
 struct Channel {
     stream: spelaion_transport::ByteStream,
     /// Which connection of the route it is on (1 for the first).
     number: u32,
-    lease: Lease,
+    /// Held, never read: dropped after the stream, it tells the route the channel is gone.
+    _lease: Lease,
 }
 
 impl Opener {
@@ -292,7 +294,7 @@ impl Opener {
         Ok(Channel {
             stream,
             number: opened.number,
-            lease: opened.lease,
+            _lease: opened.lease,
         })
     }
 
@@ -449,7 +451,7 @@ fn running(
     Ok(Channel {
         stream,
         number,
-        lease,
+        _lease: lease,
     })
 }
 
@@ -527,11 +529,12 @@ async fn start_sudo(
     }
 }
 
-/// The explorer's SFTP session and the session it holds on the server. Declared in this order,
-/// the SFTP session goes before the lease.
+/// The explorer's SFTP session. Its stream holds the channel's lease ([`KeepLease`]), so the
+/// route is told the channel is gone only once the SFTP session has let go of it, and the
+/// connection then closes if it was its last (released earlier, the connection still counted
+/// the channel and stayed open, holding what logged it in).
 struct Explorer {
     raw: Arc<RawSftpSession>,
-    _lease: Lease,
 }
 
 /// What the server's SFTP offers beyond version 3.
@@ -1271,18 +1274,12 @@ async fn start(channel: Channel) -> Result<(Explorer, russh_sftp::protocol::Vers
         request_timeout_secs: REQUEST_TIMEOUT_SECS,
         ..SftpConfig::default()
     };
-    let raw = RawSftpSession::new_with_config(channel.stream, config);
+    let raw = RawSftpSession::new_with_config(KeepLease(channel), config);
     let version = raw
         .init()
         .await
         .map_err(|error| FilesError::NoSftp(error.to_string()))?;
-    Ok((
-        Explorer {
-            raw: Arc::new(raw),
-            _lease: channel.lease,
-        },
-        version,
-    ))
+    Ok((Explorer { raw: Arc::new(raw) }, version))
 }
 
 /// A transfer channel's stream that holds its session's lease as long as the SFTP session

@@ -47,6 +47,11 @@ Not from SpelaionDB, so not in the table below: nothing to take back there.
   asked and a password given is refused). Not yet a network profile's value: SpelaionDB must
   accept it first (SDB-568). **`tests/socks4.rs`**: testing/docker's SOCKS4 proxy alone, to a
   name and to an address, and before one hop and two.
+- **A typed password for the hop's other connections** (SSH-186, ADR-025): `PasswordHop` and
+  `Interaction::typed_password`, `typed_password_accepted` and `forget_typed_password`
+  (`lib.rs`, default none and nothing kept; `route.rs`'s `Timed` forwards them), and
+  `auth.rs`'s `with_password`, which tries a kept one before asking and asks once after it is
+  refused. `Connection::when_ended` (`connection.rs`). The core keeps and serves the password.
 - **`src/knock.rs`** (SSH-121): port knocking, `RouteSpec::knock` (a field SpelaionDB's
   `TunnelSpec` does not have) and `knock`, called by `Route::connect_observed` through
   `knock_first_hop` before the first hop is connected to. **`tests/knock.rs`**: the order and

@@ -346,6 +346,22 @@ impl Interaction for KeychainInteraction {
                 .push(error);
         }
     }
+
+    async fn typed_password(&self, hop: &spelaion_transport::PasswordHop) -> Option<Secret> {
+        self.inner.typed_password(hop).await
+    }
+
+    async fn typed_password_accepted(
+        &self,
+        hop: &spelaion_transport::PasswordHop,
+        password: &Secret,
+    ) {
+        self.inner.typed_password_accepted(hop, password).await;
+    }
+
+    async fn forget_typed_password(&self, hop: &spelaion_transport::PasswordHop) {
+        self.inner.forget_typed_password(hop).await;
+    }
 }
 
 /// The programs a password may come from (`op://`, `cmd:`): the system's, or a test's. The

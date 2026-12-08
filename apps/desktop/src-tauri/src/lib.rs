@@ -74,6 +74,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             prompts::pending_prompts,
             prompts::lock_keys,
             prompts::unlocked_keys,
+            prompts::typed_passwords,
             keys::keys_page,
             keys::lock_key,
             keys::load_key_into_agent,
