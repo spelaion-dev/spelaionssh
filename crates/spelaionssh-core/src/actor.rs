@@ -527,14 +527,12 @@ impl Actor {
                 let lookup = crate::containers::find_saved(&shared, saved);
                 let target = match self.while_connecting(lookup, None, total).await {
                     Some(Ok(target)) => crate::containers::InContainer::Engine(target),
-                    Some(Err(message)) => {
+                    Some(Err(problem)) => {
                         return Some(SessionState::Failed {
                             failure: Failure {
                                 stage: ConnectStage::Opening,
-                                kind: FailureKind::Other {
-                                    detail: message.clone(),
-                                },
-                                message,
+                                message: problem.to_string(),
+                                kind: FailureKind::SavedContainer { problem },
                             },
                         });
                     }

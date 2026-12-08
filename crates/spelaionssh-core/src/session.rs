@@ -113,8 +113,87 @@ pub enum FailureKind {
         tool: String,
         problem: BeforeConnectProblem,
     },
+    /// A container saved as a connection could not be opened on its host (SSH-96).
+    SavedContainer { problem: SavedContainerProblem },
     /// Anything else: what failed, in the transport's or the system's words.
     Other { detail: String },
+}
+
+/// Why a container saved as a connection (SSH-96, CONT-6) was not opened. `engine` is the
+/// program asked, `docker` or `podman`; `containers` the names of those its host has.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SavedContainerProblem {
+    /// Its listing did not run to its end.
+    NoAnswer { engine: String },
+    /// The host has not the engine `[container]` names.
+    NoEngine { engine: String },
+    /// The host has neither docker nor podman.
+    NoEngines,
+    /// The engine failed or refused; `detail` is its own words.
+    EngineSaid { engine: String, detail: String },
+    /// No container matches.
+    NotFound {
+        engine: String,
+        by: SavedContainerBy,
+        containers: Vec<String>,
+    },
+    /// More than one container matches: `containers` are those.
+    Several {
+        by: SavedContainerBy,
+        containers: Vec<String>,
+    },
+}
+
+/// How a saved container is found: by its name, or by a label `key=value`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SavedContainerBy {
+    Name { name: String },
+    Label { label: String },
+}
+
+impl std::fmt::Display for SavedContainerProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let missing = |by: &SavedContainerBy| match by {
+            SavedContainerBy::Name { name } => format!("no container named {name}"),
+            SavedContainerBy::Label { label } => format!("no container with the label {label}"),
+        };
+        let many = |by: &SavedContainerBy| match by {
+            SavedContainerBy::Name { name } => format!("the name {name}"),
+            SavedContainerBy::Label { label } => format!("the label {label}"),
+        };
+        match self {
+            Self::NoAnswer { engine } => write!(f, "{engine} did not answer on this server's host"),
+            Self::NoEngine { engine } => write!(f, "this server's host has no {engine}"),
+            Self::NoEngines => write!(f, "this server's host has neither docker nor podman"),
+            Self::EngineSaid { engine, detail } => write!(f, "{engine} said: {detail}"),
+            Self::NotFound {
+                engine,
+                by,
+                containers,
+            } if containers.is_empty() => {
+                write!(f, "{engine} has {}: it has no containers", missing(by))
+            }
+            Self::NotFound {
+                engine,
+                by,
+                containers,
+            } => write!(
+                f,
+                "{engine} has {}; its containers: {}",
+                missing(by),
+                containers.join(", ")
+            ),
+            Self::Several { by, containers } => write!(
+                f,
+                "{} containers have {}: {}. Name the one to open in `[container] name`",
+                containers.len(),
+                many(by),
+                containers.join(", ")
+            ),
+        }
+    }
 }
 
 /// How the person's tool that runs before connecting stopped the connection (ADR-018).

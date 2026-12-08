@@ -1,7 +1,14 @@
 // A session's state as text (TERM-5, docs/ui-guidelines.md: state is written as text, never
 // shown by color alone). The state is the core's, read as its generated type.
 import type { TFunction } from "i18next";
-import type { FailureKindItem, LoginTriedItem, SessionNoticeItem, SessionStateItem, StoredKeyItem } from "./bindings";
+import type {
+  FailureKindItem,
+  LoginTriedItem,
+  SavedContainerProblemItem,
+  SessionNoticeItem,
+  SessionStateItem,
+  StoredKeyItem,
+} from "./bindings";
 
 /** A translation key and its values, in the `shell` namespace; a value that is a list of texts
  *  (`lists`) is translated item by item and joined (`sayText`). */
@@ -35,6 +42,42 @@ function triedText(tried: LoginTriedItem): StateText {
         : { key: "session.failure.tried.key", values: { path: tried.path } };
     default: {
       const unknown: never = tried;
+      return unknown;
+    }
+  }
+}
+
+/** Why a container saved as a connection was not opened (SSH-96). Container names are the
+ *  engine's, joined as a list of names. */
+function savedContainerText(problem: SavedContainerProblemItem): StateText {
+  const prefix = "session.failure.savedContainer";
+  switch (problem.kind) {
+    case "noAnswer":
+    case "noEngine":
+      return { key: `${prefix}.${problem.kind}`, values: { engine: problem.engine } };
+    case "noEngines":
+      return { key: `${prefix}.noEngines`, values: {} };
+    case "engineSaid":
+      return { key: `${prefix}.engineSaid`, values: { engine: problem.engine, detail: problem.detail } };
+    case "notFound":
+    case "several": {
+      const by = problem.by;
+      const engine = problem.kind === "notFound" ? problem.engine : "";
+      const values = { engine, containers: problem.containers.join(", "), number: String(problem.containers.length) };
+      const empty = problem.kind === "notFound" && problem.containers.length === 0 ? "Empty" : "";
+      switch (by.kind) {
+        case "name":
+          return { key: `${prefix}.${problem.kind}Name${empty}`, values: { ...values, name: by.name } };
+        case "label":
+          return { key: `${prefix}.${problem.kind}Label${empty}`, values: { ...values, label: by.label } };
+        default: {
+          const unknown: never = by;
+          return unknown;
+        }
+      }
+    }
+    default: {
+      const unknown: never = problem;
       return unknown;
     }
   }
@@ -112,6 +155,8 @@ export function failureText(kind: FailureKindItem): StateText {
         }
       }
     }
+    case "savedContainer":
+      return savedContainerText(kind.problem);
     case "other":
       return { key: "session.failure.other", values: { detail: kind.detail } };
     default: {
@@ -206,6 +251,7 @@ export function refusedKey(state: SessionStateItem): {
     case "sessionRefused":
     case "cancelled":
     case "beforeConnect":
+    case "savedContainer":
     case "other":
       return null;
     default: {

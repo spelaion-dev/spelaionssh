@@ -444,7 +444,7 @@ Rules:
   `LoginTried`, in order), `Timeout` (its seconds) and `SessionRefused` (how many sessions
   were open) name their hop as a `FailedHop`, counted from 1, with its host; `Unreachable`
   names a `FailedPlace` (a hop, or a Telnet device's host and port); `Proxy` names the proxy
-  and its `ProxyProblem`. What a server, a proxy or the system said is a `detail` kept in its
+  and its `ProxyProblem`; `SavedContainer` its `SavedContainerProblem`. What a server, a proxy or the system said is a `detail` kept in its
   own words, and `Other` carries only that. `Failure::message` stays the transport's English
   sentence, for logs and details. The transport's `TransportError::Auth` lists its attempts as
   `AuthAttempt`s, whose text is the message's.
@@ -586,7 +586,9 @@ impl Core {
   host's containers with the fixed listing (`find_saved`, on a channel of the same
   connection) and picks the one it names here, so no name or label ever reaches a command line.
   Exactly one match opens as a container session (`in_container`); none, or several, is
-  `SessionState::Failed` with a message naming the containers there are. The session keeps the
+  `SessionState::Failed` with `FailureKind::SavedContainer`, whose `SavedContainerProblem`
+  names the engine, what it looked for (`SavedContainerBy`) and the containers there are, for
+  the window to word (SSH-178). The session keeps the
   server's name and kind. Reconnecting looks it up again.
 - When its program ends, the core asks the engine whether the container still runs (`inspect
   --format '{{.State.Running}}'`, on a channel of the same connection). If not, or if the

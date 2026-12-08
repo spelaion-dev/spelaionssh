@@ -461,7 +461,8 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   `self.container`, so `container_reason` works as for SSH-94's sessions. Tested
   (`tests/saved_containers.rs`) against dockerhost: by name; by label after `app` is renamed
   from a shell on the host (and named back); several matches (`team=ops` is on `app` and
-  `talker`), none, and a name that is gone, each failing with the containers named. The
+  `talker`), none, and a name that is gone, each failing with the containers named, as
+  `FailureKind::SavedContainer` (`SavedContainerProblem`, worded by the window). The
   configuration's side is `spelaionssh-config`'s `tests/saved_container.rs`, review included.
 
 ## Kubernetes (`src/kube.rs`, SSH-99)

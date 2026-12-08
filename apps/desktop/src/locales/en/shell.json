@@ -398,6 +398,18 @@
         "notStarted": "Not connected: {{tool}}, which runs before connecting, could not start: {{detail}}",
         "answerNotKept": "Not connected: you allowed {{tool}} for this team folder, and the answer could not be kept: {{detail}}",
         "answersUnreadable": "Not connected: whether this team folder may run {{tool}} is not known, because your answers do not load: {{detail}}"
+      },
+      "savedContainer": {
+        "noAnswer": "Not connected: {{engine}} did not answer on this server's host.",
+        "noEngine": "Not connected: this server's host has no {{engine}}.",
+        "noEngines": "Not connected: this server's host has neither docker nor podman.",
+        "engineSaid": "Not connected: {{engine}} said: {{detail}}",
+        "notFoundName": "Not connected: {{engine}} has no container named {{name}}. Its containers: {{containers}}.",
+        "notFoundNameEmpty": "Not connected: {{engine}} has no container named {{name}}: it has no containers.",
+        "notFoundLabel": "Not connected: {{engine}} has no container with the label {{label}}. Its containers: {{containers}}.",
+        "notFoundLabelEmpty": "Not connected: {{engine}} has no container with the label {{label}}: it has no containers.",
+        "severalName": "Not connected: {{number}} containers have the name {{name}}: {{containers}}. Name the one to open in [container] name.",
+        "severalLabel": "Not connected: {{number}} containers have the label {{label}}: {{containers}}. Name the one to open in [container] name."
       }
     },
     "failed": "Could not connect: {{detail}}",
