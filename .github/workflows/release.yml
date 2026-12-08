@@ -53,6 +53,8 @@ on:
   pull_request:
     paths:
       - .github/workflows/release.yml
+      # The release profile: what the installers carry (PERF-2).
+      - Cargo.toml
       - apps/desktop/src-tauri/tauri.conf.json
       - apps/desktop/scripts/release.mjs
       - apps/desktop/scripts/budgets.mjs

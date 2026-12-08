@@ -101,7 +101,11 @@ with it, so the whole path is tried on every pull request that touches it.
 PERF-2 (an installer under 20 MB) is checked on every build: an installer over it fails the
 release in the `budgets` job, unless the owner already knows and is deciding (see "Performance
 budgets"). The AppImage is measured and shown, not held to it: it carries WebKitGTK and GTK, which
-every other installer takes from the system.
+every other installer takes from the system. What keeps them small is the release profile in
+the root `Cargo.toml` (SSH-185): the whole program optimized as one unit (LTO, one codegen
+unit) and no symbol table. It took the universal dmg from 19.9 to 15.2 MB, the NSIS installer
+from 7.4 to 6.4 MB and the deb and rpm from 12.3 to 9.5 MB, at the cost of release builds about
+twice as long (the longest jobs about 23 minutes).
 
 ## Performance budgets
 
