@@ -60,6 +60,8 @@ impl From<ConnectionKeyItem> for ConnectionKey {
 pub enum ProtocolItem {
     Ssh,
     Telnet,
+    /// A shell of this computer (SSH-108): only the personal folder's.
+    Local,
 }
 
 impl From<Protocol> for ProtocolItem {
@@ -67,6 +69,7 @@ impl From<Protocol> for ProtocolItem {
         match protocol {
             Protocol::Ssh => Self::Ssh,
             Protocol::Telnet => Self::Telnet,
+            Protocol::Local => Self::Local,
         }
     }
 }
@@ -76,7 +79,14 @@ impl From<ProtocolItem> for Protocol {
         match protocol {
             ProtocolItem::Ssh => Self::Ssh,
             ProtocolItem::Telnet => Self::Telnet,
+            ProtocolItem::Local => Self::Local,
         }
+    }
+}
+
+impl From<spelaionssh_config::RemoteProtocol> for ProtocolItem {
+    fn from(protocol: spelaionssh_config::RemoteProtocol) -> Self {
+        Protocol::from(protocol).into()
     }
 }
 
@@ -439,6 +449,12 @@ pub struct ConnectionFields {
     /// The legacy key exchanges and ciphers, offered after the modern ones (ADR-019). It
     /// weakens the connection.
     pub legacy_algorithms: Option<bool>,
+    /// A local shell's program (SSH-108); `null` for the settings' shell.
+    #[serde(default)]
+    pub program: Option<String>,
+    /// Its arguments, each one.
+    #[serde(default)]
+    pub args: Option<Vec<String>>,
 }
 
 impl ConnectionFields {
@@ -500,6 +516,8 @@ impl ConnectionFields {
             files_name_encoding: files.name_encoding,
             session_log: session.log,
             legacy_algorithms: server.legacy_algorithms,
+            program: server.program.clone(),
+            args: server.args.clone(),
         }
     }
 
@@ -585,7 +603,29 @@ impl ConnectionFields {
         };
         server.files = (files != FilesSection::default()).then_some(files);
         server.legacy_algorithms = self.legacy_algorithms;
-        if server.protocol == Some(Protocol::Telnet) {
+        // Only a local shell names a program (SSH-108), and it keeps nothing only a server has:
+        // written in its file, those would be an error.
+        let local = server.protocol == Some(Protocol::Local);
+        server.program = if local { said(self.program) } else { None };
+        server.args = match (local, &server.program) {
+            (true, Some(_)) => self.args.filter(|args| !args.is_empty()),
+            _ => None,
+        };
+        if local {
+            server.host = String::new();
+            server.port = None;
+            server.tunnel = None;
+            server.knock = None;
+            server.knock_pause_ms = None;
+            server.forwards = None;
+            server.connect_timeout = None;
+            server.keepalive_interval = None;
+            server.keepalive_count = None;
+            server.tools = None;
+            server.before_connect = None;
+            server.container = None;
+        }
+        if matches!(server.protocol, Some(Protocol::Telnet | Protocol::Local)) {
             server.user = None;
             server.auth = None;
             server.identity_file = None;
@@ -622,6 +662,7 @@ fn shown(server: &ServerFile, field: &Field) -> Option<String> {
         Field::Protocol => server.protocol.map(|protocol| match protocol {
             Protocol::Ssh => "ssh".to_owned(),
             Protocol::Telnet => "telnet".to_owned(),
+            Protocol::Local => "local".to_owned(),
         }),
         Field::Env => server.env.clone(),
         Field::Port => server.port.map(|port| port.to_string()),

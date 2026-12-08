@@ -34,7 +34,9 @@ export type CommandId =
   | "toggle_files"
   | "containers"
   | "keys_page"
-  | "known_hosts";
+  | "known_hosts"
+  | "new_local_shell"
+  | "local_shell_beside";
 
 /** A command: its id and its key by default (`""` for none, offered in the palette only). */
 export type CommandSpec = { readonly id: CommandId; readonly keys: string };
@@ -71,6 +73,8 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: "containers", keys: "" },
   { id: "keys_page", keys: "" },
   { id: "known_hosts", keys: "" },
+  { id: "new_local_shell", keys: "" },
+  { id: "local_shell_beside", keys: "" },
 ];
 
 /** The panes' own keys (SSH-40, as Windows Terminal has them), which work whatever the
@@ -268,6 +272,7 @@ export function needsTab(id: CommandId): boolean {
     case "toggle_files":
     case "containers":
     case "move_to_new_window":
+    case "local_shell_beside":
       return true;
     case "command_palette":
     case "toggle_side_panel":
@@ -284,6 +289,7 @@ export function needsTab(id: CommandId): boolean {
     case "import_openssh":
     case "keys_page":
     case "known_hosts":
+    case "new_local_shell":
       return false;
     default: {
       const unknown: never = id;

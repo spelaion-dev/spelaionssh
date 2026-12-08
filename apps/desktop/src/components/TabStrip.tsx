@@ -37,6 +37,7 @@ export function TabStrip({
   onToggleFiles,
   onMove,
   onSplit,
+  onLocalShellBeside,
   onTile,
   onContainers,
   splitTabs,
@@ -63,6 +64,8 @@ export function TabStrip({
   onMove: (id: number, to: number) => void;
   /** Splits the tab's focused pane beside it (`row`) or below it (`column`), SSH-40. */
   onSplit: (id: number, direction: "row" | "column") => void;
+  /** Opens a shell of this computer in a pane beside the tab's focused pane (SSH-108). */
+  onLocalShellBeside: (id: number) => void;
   /** Lays a split tab's panes out as an even grid. */
   onTile: (id: number) => void;
   /** Shows its host's containers beside the tab's focused pane (SSH-95). */
@@ -120,8 +123,9 @@ export function TabStrip({
     { id: "duplicate", label: t("tabs.duplicate"), onSelect: () => onDuplicate(tab.id) },
     { id: "splitRight", label: t("panes.splitRight"), onSelect: () => onSplit(tab.id, "row") },
     { id: "splitDown", label: t("panes.splitDown"), onSelect: () => onSplit(tab.id, "column") },
+    { id: "localShellBeside", label: t("localShell.beside"), onSelect: () => onLocalShellBeside(tab.id) },
     { id: "tile", label: t("panes.tile"), disabled: !splitTabs.has(tab.id), onSelect: () => onTile(tab.id) },
-    { id: "containers", label: t("containers.menu"), disabled: tab.quick !== null || tab.container !== null, onSelect: () => onContainers(tab.id) },
+    { id: "containers", label: t("containers.menu"), disabled: tab.quick !== null || tab.container !== null || tab.protocol !== "ssh", onSelect: () => onContainers(tab.id) },
     {
       id: "reconnect",
       label: t("tabs.reconnect"),

@@ -102,6 +102,10 @@ pub struct Settings {
     /// The file explorer's: the editor a server's file is edited in (SSH-170, FILE-5).
     #[serde(default)]
     pub files: FileSettings,
+    /// The shell a local shell tab opens (WORK-8, SSH-108): only these settings, and the
+    /// person's own local shells in the tree, name a program to run.
+    #[serde(default)]
+    pub local_shell: LocalShellSettings,
     /// `[shortcuts]`: the person's own keys for the app's commands (SSH-47, WORK-7), by the
     /// command's id: `command_palette = "Ctrl+Shift+P"`. `""` takes a command's key away; a
     /// command not named keeps its own. Ctrl stands for Cmd on macOS.
@@ -126,6 +130,7 @@ impl Default for Settings {
             x_server: XServerSettings::default(),
             kubernetes: KubernetesSettings::default(),
             files: FileSettings::default(),
+            local_shell: LocalShellSettings::default(),
             shortcuts: BTreeMap::new(),
         }
     }
@@ -215,6 +220,20 @@ impl FileSettings {
             program => Some(program),
         }
     }
+}
+
+/// `[local_shell]`: the shell of this computer a local shell tab opens (WORK-8, SSH-108),
+/// one more of the person's own programs: a team folder never names one. It runs from its
+/// list of arguments, never a shell line.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct LocalShellSettings {
+    /// A path, or a name found on the `PATH` (on Windows, with an extension of `PATHEXT`), such
+    /// as `pwsh`, `cmd` or `/bin/zsh`; empty for this computer's own: PowerShell on Windows,
+    /// the account's shell (`SHELL`) elsewhere.
+    pub program: String,
+    /// Each one argument, as in `["-NoLogo"]`. Only with `program`.
+    pub args: Vec<String>,
 }
 
 /// `[appearance]`.
@@ -748,6 +767,24 @@ impl Settings {
                 "the X server has arguments and no program".into(),
             );
         }
+        if has_control(&self.local_shell.program) {
+            push(
+                "local_shell.program",
+                "the local shell's program has a control character".into(),
+            );
+        }
+        if self.local_shell.args.iter().any(|arg| has_control(arg)) {
+            push(
+                "local_shell.args",
+                "an argument of the local shell has a control character".into(),
+            );
+        }
+        if self.local_shell.program.trim().is_empty() && !self.local_shell.args.is_empty() {
+            push(
+                "local_shell.program",
+                "the local shell has arguments and no program".into(),
+            );
+        }
         if has_control(&self.kubernetes.kubectl) {
             push(
                 "kubernetes.kubectl",
@@ -1163,6 +1200,22 @@ mod tests {
             ("files.editor", {
                 let mut s = Settings::default();
                 s.files.editor = "code\r\ncalc.exe".into();
+                s
+            }),
+            ("local_shell.program", {
+                let mut s = Settings::default();
+                s.local_shell.program = "pwsh\r\ncalc.exe".into();
+                s
+            }),
+            ("local_shell.args", {
+                let mut s = Settings::default();
+                s.local_shell.program = "pwsh".into();
+                s.local_shell.args = vec!["-NoLogo\u{7}".into()];
+                s
+            }),
+            ("local_shell.program", {
+                let mut s = Settings::default();
+                s.local_shell.args = vec!["-l".into()];
                 s
             }),
         ];

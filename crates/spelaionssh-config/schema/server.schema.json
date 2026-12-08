@@ -5,6 +5,16 @@
   "description": "A SpelaionSSH server: one file under `servers/`, its id its path there.\n\nA server's file has no field for agent access: that is only the person's\n`ssh/agents.toml`, so a team folder has nowhere to turn it on. Nor does it hold a secret: a\npassword is a reference.",
   "type": "object",
   "properties": {
+    "args": {
+      "description": "The program's arguments, each one: no shell reads them. Only with `program`.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
     "auth": {
       "description": "The ways to authenticate, tried in order. `[\"agent\"]` when absent. Not for Telnet.",
       "type": [
@@ -85,7 +95,7 @@
       }
     },
     "host": {
-      "description": "The server's name or address.",
+      "description": "The server's name or address. Not for a local shell, which has no server.",
       "type": "string"
     },
     "identity_file": {
@@ -168,6 +178,13 @@
       "maximum": 65535,
       "minimum": 0
     },
+    "program": {
+      "description": "A local shell's program (WORK-8, ADR-015): a path, or a name found on this computer's\n`PATH`. Only a local shell of the personal folder may name one: a team folder never\nnames a program to run. A folder cannot say it. When absent, the shell of the person's\nsettings (`[local_shell]`), else this computer's own.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "protocol": {
       "description": "`ssh` when absent.",
       "anyOf": [
@@ -244,9 +261,23 @@
     }
   },
   "additionalProperties": false,
+  "else": {
+    "required": [
+      "host"
+    ]
+  },
+  "if": {
+    "properties": {
+      "protocol": {
+        "const": "local"
+      }
+    },
+    "required": [
+      "protocol"
+    ]
+  },
   "required": [
-    "schema_version",
-    "host"
+    "schema_version"
   ],
   "$defs": {
     "AuthMethod": {
@@ -468,10 +499,19 @@
       ]
     },
     "Protocol": {
-      "type": "string",
-      "enum": [
-        "ssh",
-        "telnet"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "ssh",
+            "telnet"
+          ]
+        },
+        {
+          "description": "A shell of this computer (WORK-8): no server, no route. Only the personal folder's: a\nteam folder cannot hold one.",
+          "type": "string",
+          "const": "local"
+        }
       ]
     },
     "SessionSection": {

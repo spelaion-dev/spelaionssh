@@ -13,7 +13,19 @@
   },
   "protocols": {
     "ssh": "SSH",
-    "telnet": "Telnet"
+    "telnet": "Telnet",
+    "local": "Local shell"
+  },
+  "localShell": {
+    "title": "Local shell",
+    "name": "Local shell",
+    "beside": "Local shell beside",
+    "program": "Program",
+    "programHelp": "The shell or program this computer runs, by its name or full path. Empty: the one in Settings, or the system's own.",
+    "settingsProgramHelp": "The shell a new local shell runs, by its name or full path. Empty: the system's own ({{program}}).",
+    "args": "Arguments",
+    "argsHelp": "Separated by spaces. One with a space goes in double quotes. No shell reads them.",
+    "onlyPersonal": "Only your personal folder can hold a local shell: a team folder cannot name a program to run."
   },
   "environmentTypes": {
     "dev": "Development",
@@ -1014,7 +1026,9 @@
       "keys_page": "Keys and agents",
       "known_hosts": "Known hosts",
       "import_openssh": "Import from OpenSSH…",
-      "local_containers": "Show or hide this machine's containers"
+      "local_containers": "Show or hide this machine's containers",
+      "new_local_shell": "New local shell",
+      "local_shell_beside": "Local shell beside the pane"
     }
   },
   "shortcuts": {

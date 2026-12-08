@@ -982,6 +982,82 @@ pub(crate) fn load_config(personal: &std::path::Path) -> spelaionssh_config::Con
         .with_terminal_type(&settings.terminal.term_type)
         .with_session_log(settings.session_log)
         .with_x11_display(&settings.connection.x11_display)
+        .with_local_shell(settings.local_shell)
+}
+
+/// A local shell tab's session (SSH-108), and the name its program gives it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct LocalShellOpened {
+    pub session: SessionIdItem,
+    pub name: String,
+}
+
+/// Opens a shell of this computer in a new tab (WORK-8, SSH-108): the settings' `[local_shell]`,
+/// else this computer's own, read again first. No file holds it. Its program not being on this
+/// machine is the error, said in the person's terms.
+#[command]
+pub async fn open_local_shell(
+    size: TerminalSizeItem,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<LocalShellOpened> {
+    let core = core(&state)?;
+    let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
+    core.reload(load_config(&personal));
+    let session = core
+        .open_local_shell(size.into())
+        .map_err(|detail| CommandError::NotOpened { detail })?;
+    let name = core
+        .sessions()
+        .into_iter()
+        .find(|summary| summary.session == session)
+        .map(|summary| summary.name)
+        .unwrap_or_default();
+    Ok(LocalShellOpened {
+        session: SessionIdItem(session.0),
+        name,
+    })
+}
+
+/// A shell found on this computer, for the settings to offer (SSH-108).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct FoundShellItem {
+    /// What the settings' program is set to for it.
+    pub program: String,
+    /// Its full path, shown beside it.
+    pub path: String,
+}
+
+/// The shells found on this computer, this computer's own first; and that one's program.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalShells {
+    pub found: Vec<FoundShellItem>,
+    /// What runs when the settings name no program.
+    pub default_program: String,
+}
+
+#[command]
+pub async fn local_shells() -> CmdResult<LocalShells> {
+    let (found, default_program) = tauri::async_runtime::spawn_blocking(|| {
+        (
+            spelaionssh_core::local::found_shells(),
+            spelaionssh_core::local::default_shell().0,
+        )
+    })
+    .await
+    .map_err(|error| CommandError::NotOpened {
+        detail: error.to_string(),
+    })?;
+    Ok(LocalShells {
+        found: found
+            .into_iter()
+            .map(|shell| FoundShellItem {
+                program: shell.program,
+                path: shell.path.display().to_string(),
+            })
+            .collect(),
+        default_program,
+    })
 }
 
 /// Connects a disconnected or failed session again, in the same tab: the files are read again
@@ -1029,7 +1105,8 @@ pub(crate) fn not_opened(error: ResolveError) -> CommandError {
         },
         ResolveError::NotFound { .. }
         | ResolveError::MissingVariables { .. }
-        | ResolveError::Invalid { .. } => CommandError::NotOpened {
+        | ResolveError::Invalid { .. }
+        | ResolveError::LocalShell { .. } => CommandError::NotOpened {
             detail: error.to_string(),
         },
     }

@@ -98,6 +98,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             transfers::download_place,
             transfers::transfer_download,
             sessions::open_quick_session,
+            sessions::open_local_shell,
+            sessions::local_shells,
             sessions::session_log,
             sessions::save_session_log,
             schemes::color_schemes,

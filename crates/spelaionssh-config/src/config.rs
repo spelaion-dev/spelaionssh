@@ -29,9 +29,10 @@ use crate::types::{TypeRefusal, TypesLayer, load_types, resolve_type, safeguards
 use crate::vars::{self, Piece, UserVariables, load_user_variables};
 use crate::{
     AgentAccess, AgentServer, AuthMethod, ConnectionId, ConnectionKey, FieldChange, FileOptions,
-    FolderRoot, Knock, KnockProtocol, NetworkOptions, PortKnock, ResolveError, ResolvedConnection,
-    ResolvedEndpoint, ResolvedHop, ResolvedRoute, SecretOwner, SecretRef, SessionLog,
-    SessionLogSettings, SessionOptions, TeamKnownHosts, TerminalOptions, secret_reference,
+    FolderRoot, Knock, KnockProtocol, LocalShellSettings, NetworkOptions, PortKnock,
+    RemoteProtocol, ResolveError, ResolvedConnection, ResolvedEndpoint, ResolvedHop, ResolvedLocal,
+    ResolvedRoute, SecretOwner, SecretRef, SessionLog, SessionLogSettings, SessionOptions,
+    TeamKnownHosts, TerminalOptions, secret_reference,
 };
 
 /// The personal folder and the open team folders, loaded. A file that does not load is a
@@ -72,6 +73,8 @@ pub struct Config {
     tools: ToolsState,
     /// Every cluster entry of every layer, sorted by key (SSH-102).
     clusters: Vec<ClusterEntry>,
+    /// The settings' `[local_shell]` (SSH-108).
+    local_shell: LocalShellSettings,
 }
 
 /// A network profile of `tunnels/`, read or not.
@@ -298,6 +301,7 @@ impl Config {
             agents: load_agents(personal),
             tools: load_tools(personal),
             clusters: Vec::new(),
+            local_shell: LocalShellSettings::default(),
         };
         config.load_layer(None, &personal.join(SERVERS_DIR));
         config.load_profiles(None, &personal.join(TUNNELS_DIR));
@@ -697,6 +701,130 @@ impl Config {
         self
     }
 
+    /// The person's `[local_shell]` in `ssh/settings.toml` (SSH-108): what a local shell tab
+    /// opens, and a saved local shell that names no program.
+    pub fn with_local_shell(mut self, settings: LocalShellSettings) -> Config {
+        self.local_shell = settings;
+        self
+    }
+
+    /// Whether `key` is a shell of this computer (`protocol = "local"`, its own or a folder's)
+    /// rather than a server. One whose files do not load is not.
+    pub fn is_local_shell(&self, key: &ConnectionKey) -> bool {
+        self.inherited(key)
+            .is_ok_and(|inherited| inherited.server().protocol == Some(Protocol::Local))
+    }
+
+    /// The shell a local shell tab opens (WORK-8, SSH-108): the settings' `[local_shell]`, or
+    /// this computer's own when it names no program.
+    pub fn resolve_default_shell(&self) -> ResolvedLocal {
+        let program = self.local_shell.program.trim();
+        ResolvedLocal {
+            key: None,
+            name: String::new(),
+            program: (!program.is_empty()).then(|| program.to_owned()),
+            args: if program.is_empty() {
+                Vec::new()
+            } else {
+                self.local_shell.args.clone()
+            },
+            environment: None,
+            terminal: TerminalOptions {
+                term_type: self
+                    .default_terminal_type()
+                    .map_or_else(|| TerminalOptions::default().term_type, str::to_owned),
+                ..TerminalOptions::default()
+            },
+        }
+    }
+
+    /// One of the person's local shells in the tree, ready to open (WORK-8, SSH-108). Only the
+    /// personal folder's: a team folder never names a program to run, so a team folder's is
+    /// refused, whatever it says. It takes its name, environment type and `[terminal]` from
+    /// its file and folders, and its program from its own file, else from the settings; what
+    /// only a server has (a host, a route, files, forwards, a container…) its own file cannot
+    /// say, and its folders' are not used.
+    pub fn resolve_local(&self, key: &ConnectionKey) -> Result<ResolvedLocal, ResolveError> {
+        let entry = self
+            .entry(key)
+            .ok_or_else(|| ResolveError::NotFound { key: key.clone() })?;
+        let invalid = |problems: Vec<String>| ResolveError::Invalid {
+            key: key.clone(),
+            message: format!("{}: {}", entry.file.display(), problems.join("; ")),
+        };
+        // Refused before anything of a team folder's file is read further, trusted or not.
+        if key.folder.is_some() {
+            return Err(invalid(vec![LOCAL_IN_TEAM_FOLDER.to_owned()]));
+        }
+        let inherited = self.inherited(key)?;
+        let EntryState::Loaded(own) = &entry.state else {
+            return Err(ResolveError::NotFound { key: key.clone() });
+        };
+        let server = inherited.server();
+        if server.protocol != Some(Protocol::Local) {
+            return Err(invalid(vec![
+                "it is not a local shell: its file says no `protocol = \"local\"`".to_owned(),
+            ]));
+        }
+        let mut problems = Problems {
+            inherited: &inherited,
+            list: Vec::new(),
+        };
+        local_shell_problems(own, &mut problems);
+        let environment = match server.env.as_deref() {
+            None => None,
+            Some(label) => match resolve_type(label, &[], &self.types) {
+                Ok(environment) => environment,
+                Err(TypeRefusal::Unknown { id, .. }) => {
+                    problems.push(
+                        Field::Env,
+                        format!("`env = \"{id}\"` is no environment type"),
+                    );
+                    None
+                }
+                Err(TypeRefusal::Broken(problem)) => {
+                    problems.push(
+                        Field::Env,
+                        format!("`env = \"{label}\"` needs the environment types, and {problem}"),
+                    );
+                    None
+                }
+            },
+        };
+        let mut terminal = terminal_options(server, &mut problems);
+        if !problems.list.is_empty() {
+            return Err(invalid(
+                problems
+                    .list
+                    .into_iter()
+                    .map(|(_, message)| message)
+                    .collect(),
+            ));
+        }
+        let names_type = server
+            .terminal
+            .as_ref()
+            .is_some_and(|terminal| terminal.term_type.is_some());
+        if let (false, Some(term_type)) = (names_type, self.default_terminal_type()) {
+            terminal.term_type = term_type.to_owned();
+        }
+        let shell = match own.program.as_deref().map(str::trim) {
+            Some(program) => ResolvedLocal {
+                program: Some(program.to_owned()),
+                args: own.args.clone().unwrap_or_default(),
+                ..self.resolve_default_shell()
+            },
+            None => self.resolve_default_shell(),
+        };
+        Ok(ResolvedLocal {
+            key: Some(key.clone()),
+            name: display_name(&key.id, server),
+            environment,
+            terminal,
+            ..shell
+        })
+    }
+
     pub fn resolve(&self, key: &ConnectionKey) -> Result<ResolvedConnection, ResolveError> {
         self.resolve_with(key, &|name| std::env::var(name).ok())
     }
@@ -731,6 +859,11 @@ impl Config {
             }
         }
         let inherited = self.inherited(key)?;
+        // A shell of this computer is never a server: nothing that needs one (a session over
+        // SSH, files, forwards, an agent's call) is given it.
+        if inherited.server().protocol == Some(Protocol::Local) {
+            return Err(ResolveError::LocalShell { key: key.clone() });
+        }
         let invalid = |problems: Vec<String>| ResolveError::Invalid {
             key: key.clone(),
             message: format!("{}: {}", entry.file.display(), problems.join("; ")),
@@ -1383,6 +1516,8 @@ impl Config {
                 .iter()
                 .map(|name| name.strip_prefix("user.").unwrap_or(name).to_owned())
                 .collect(),
+            // A local shell needs no value nor secret: it names none.
+            Err(ResolveError::LocalShell { .. }) => return Ok(Needs::default()),
             Err(
                 error @ (ResolveError::NotFound { .. }
                 | ResolveError::Untrusted { .. }
@@ -1469,9 +1604,9 @@ impl Config {
 
     /// What agents may do on `key` (ADR-011): from the person's `ssh/agents.toml` only, off for
     /// a server that is not there and for every server while that file does not load. Nothing
-    /// is resolved to answer.
+    /// is resolved to answer. Off for a local shell, whatever the file says (SSH-108).
     pub fn agent_access(&self, key: &ConnectionKey) -> AgentAccess {
-        if self.entry(key).is_none() {
+        if self.entry(key).is_none() || self.is_local_shell(key) {
             return AgentAccess::default();
         }
         self.agents.access(key)
@@ -1482,6 +1617,8 @@ impl Config {
     pub fn agent_connections(&self) -> Vec<(ConnectionKey, AgentAccess)> {
         self.servers
             .iter()
+            // A local shell is never an agent's (SSH-108), whatever `agents.toml` says of it.
+            .filter(|entry| !self.is_local_shell(&entry.key))
             .map(|entry| (entry.key.clone(), self.agents.access(&entry.key)))
             .filter(|(_, access)| access.any())
             .collect()
@@ -1493,6 +1630,7 @@ impl Config {
     pub fn agent_servers(&self) -> Vec<AgentServer> {
         self.servers
             .iter()
+            .filter(|entry| !self.is_local_shell(&entry.key))
             .map(|entry| {
                 let (guarded, environment) = match self.resolve(&entry.key) {
                     Ok(resolved) => (
@@ -2192,7 +2330,18 @@ pub(crate) fn check_server(
         inherited,
         list: Vec::new(),
     };
-    let protocol = server.protocol.unwrap_or_default();
+    let protocol = match server.protocol.unwrap_or_default() {
+        Protocol::Ssh => RemoteProtocol::Ssh,
+        Protocol::Telnet => RemoteProtocol::Telnet,
+        // A local shell is opened by `Config::resolve_local`, never as a server: only a team
+        // folder's reaches this (`check`), and a team folder cannot hold one.
+        Protocol::Local => {
+            return Err(vec![(
+                Some(Field::Protocol),
+                LOCAL_IN_TEAM_FOLDER.to_owned(),
+            )]);
+        }
+    };
 
     let environment = match server.env.as_deref() {
         None => None,
@@ -2236,15 +2385,15 @@ pub(crate) fn check_server(
         }
         Some(port) => port,
         None => match protocol {
-            Protocol::Ssh => 22,
-            Protocol::Telnet => 23,
+            RemoteProtocol::Ssh => 22,
+            RemoteProtocol::Telnet => 23,
         },
     };
 
     let terminal = terminal_options(server, &mut problems);
     let files = match protocol {
-        Protocol::Ssh => file_options(server, &mut problems),
-        Protocol::Telnet => FileOptions::default(),
+        RemoteProtocol::Ssh => file_options(server, &mut problems),
+        RemoteProtocol::Telnet => FileOptions::default(),
     };
     // A server's own keep-alive and timeout apply when it has no network profile; with one,
     // the profile's apply to every hop (ADR-017). `tunnel = ""` is no profile, whatever a
@@ -2263,15 +2412,15 @@ pub(crate) fn check_server(
     let knock = port_knock(server, &route, &mut problems);
     let tools = tool_uses(server, &mut problems);
     let before_connect = before_connect(server, &mut problems);
-    let container = saved_container(server, protocol, &mut problems);
+    let container = saved_container(server, protocol.into(), &mut problems);
     // A server that opens in a tool needs no SSH on its target (ADR-018): no user is asked of
     // it, and its terminal is never opened.
     let opens_in_tool = tools.iter().any(|tool| tool.opens);
-    let forwards = checked_forwards(server, protocol, &mut problems);
+    let forwards = checked_forwards(server, protocol.into(), &mut problems);
 
     let endpoint = match protocol {
-        Protocol::Ssh => ssh_endpoint(key, server, host, port, opens_in_tool, &mut problems),
-        Protocol::Telnet => {
+        RemoteProtocol::Ssh => ssh_endpoint(key, server, host, port, opens_in_tool, &mut problems),
+        RemoteProtocol::Telnet => {
             // Only the server's own file can say these here: a folder's SSH-only defaults do
             // not reach a Telnet server.
             for (field, name, written) in [
@@ -2368,7 +2517,8 @@ pub(crate) fn check_server(
         forwards,
         // A folder's reaches only SSH servers (`ssh_only`), and a Telnet server's own is
         // refused above.
-        legacy_algorithms: protocol == Protocol::Ssh && server.legacy_algorithms.unwrap_or(false),
+        legacy_algorithms: protocol == RemoteProtocol::Ssh
+            && server.legacy_algorithms.unwrap_or(false),
         // Only the person's `ssh/agents.toml` turns it on (SSH-60): never a server's file,
         // nor a folder's.
         agent_access: AgentAccess::default(),
@@ -2377,6 +2527,97 @@ pub(crate) fn check_server(
         container,
         log: None,
     })
+}
+
+/// Why a team folder's local shell is refused (SSH-108, ADR-015).
+pub(crate) const LOCAL_IN_TEAM_FOLDER: &str = "`protocol = \"local\"` opens a program of this \
+     computer, and only the personal folder can name one: a team folder cannot hold a local shell";
+
+/// What a local shell's own file says that is not for one: everything only a server has.
+fn local_shell_problems(own: &ServerFile, problems: &mut Problems<'_>) {
+    let not_for_local = |name: &str| format!("`{name}` is not for a local shell: it has no server");
+    for (field, name, written) in [
+        (Field::Host, "host", !own.host.trim().is_empty()),
+        (Field::Port, "port", own.port.is_some()),
+        (Field::User, "user", own.user.is_some()),
+        (Field::Auth, "auth", own.auth.is_some()),
+        (
+            Field::IdentityFile,
+            "identity_file",
+            own.identity_file.is_some(),
+        ),
+        (Field::Certificate, "certificate", own.certificate.is_some()),
+        (Field::Password, "password", own.password.is_some()),
+        (Field::Tunnel, "tunnel", own.tunnel.is_some()),
+        (
+            Field::KeepaliveInterval,
+            "keepalive_interval",
+            own.keepalive_interval.is_some(),
+        ),
+        (
+            Field::KeepaliveCount,
+            "keepalive_count",
+            own.keepalive_count.is_some(),
+        ),
+        (
+            Field::ConnectTimeout,
+            "connect_timeout",
+            own.connect_timeout.is_some(),
+        ),
+        (Field::Knock, "knock", own.knock.is_some()),
+        (
+            Field::KnockPauseMs,
+            "knock_pause_ms",
+            own.knock_pause_ms.is_some(),
+        ),
+        (
+            Field::LegacyAlgorithms,
+            "legacy_algorithms",
+            own.legacy_algorithms.is_some(),
+        ),
+        (Field::Tools, "tools", own.tools.is_some()),
+        (
+            Field::BeforeConnect,
+            "before_connect",
+            own.before_connect.is_some(),
+        ),
+        (Field::Forwards, "forwards", own.forwards.is_some()),
+    ] {
+        if written {
+            problems.push(field, not_for_local(name));
+        }
+    }
+    for (name, written) in [
+        ("[session]", own.session.is_some()),
+        ("[files]", own.files.is_some()),
+        ("[container]", own.container.is_some()),
+    ] {
+        if written {
+            problems.list.push((None, not_for_local(name)));
+        }
+    }
+    match own.program.as_deref().map(str::trim) {
+        Some("") => problems.list.push((None, "`program` is empty".to_owned())),
+        Some(program) if program.chars().any(char::is_control) => problems
+            .list
+            .push((None, "`program` has a control character".to_owned())),
+        Some(_) => {}
+        None if own.args.is_some() => problems
+            .list
+            .push((None, "`args` needs a `program`".to_owned())),
+        None => {}
+    }
+    if own
+        .args
+        .iter()
+        .flatten()
+        .any(|arg| arg.chars().any(char::is_control))
+    {
+        problems.list.push((
+            None,
+            "an argument of `args` has a control character".to_owned(),
+        ));
+    }
 }
 
 fn ssh_endpoint(

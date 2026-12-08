@@ -53,7 +53,8 @@ Several agents build these crates at the same time; this is what lets their work
 In code: `spelaionssh_config::{ConnectionKey, ConnectionId, FolderRoot, ResolvedConnection,
 ResolvedEndpoint, ResolvedRoute, ResolvedHop, ResolvedProxy, SecretRef, Environment, Tone,
 TerminalOptions, SessionOptions, NetworkOptions, PortKnock, Knock, KnockProtocol, AgentAccess,
-ResolveError, FieldChange, ClusterKey, ResolvedCluster, ClusterPods, ClusterError}`.
+ResolveError, FieldChange, ClusterKey, ResolvedCluster, ClusterPods, ClusterError,
+ResolvedLocal, LocalShellSettings, RemoteProtocol}`.
 The files they are resolved from are in `configuration.md` (ADR-017).
 
 To arrive, with the first items of the configuration (SSH-13, SSH-39, SSH-82):
@@ -112,6 +113,15 @@ Rules:
   `OpenSshImport { servers, profiles, notes }` and writes nothing; `save_openssh_import`
   writes into the personal folder and never replaces a file already there. Every line of the
   source it does not import is an `ImportNote`.
+- **A local shell is not a server** (SSH-108, WORK-8): a file whose protocol is `local` (its
+  own, or a folder's) is refused by `resolve` with `ResolveError::LocalShell`, so nothing that
+  goes through `resolve` (a session over SSH or Telnet, files, forwards, an agent's call)
+  reaches it; `agent_servers` and `agent_connections` leave it out and `agent_access` gives it
+  nothing. `Config::resolve_local(key)` gives a `ResolvedLocal { key, name, program, args,
+  environment, terminal }` only for a personal file, refusing a team folder's, trusted or not,
+  before reading it; `Config::resolve_default_shell()` gives the one `[local_shell]` names
+  (`Config::with_local_shell`), `program: None` for the system's own. A quick connection's
+  protocol is a `RemoteProtocol` (SSH or Telnet): what is typed is never a local shell.
 - `ResolveError` is never a failure of the program. Each variant is something the person
   does first; the window turns `NeedsReview` and `MissingVariables` into their dialogs
   (ADR-014) and then asks again.
@@ -367,6 +377,13 @@ Rules:
     screen's cursor; a view's terminal answers it otherwise.
   - Closing ends the program and what it started; the pseudo-terminal is closed on a thread
     of its own, since ConPTY's close can block.
+- **A local shell is a local program** (SSH-108): `Core::open` of a saved one (its
+  `ResolveError::LocalShell` taken to `Config::resolve_local`) and `Core::open_local_shell(size)`
+  (the settings' shell) start one with `connection` set to its key, if saved, and guarded as its
+  environment type says. With no program named it is `local::default_shell()`'s: `pwsh`, Windows
+  PowerShell or `ComSpec` on Windows; `$SHELL` elsewhere (with `-l` on macOS), else `/bin/zsh`
+  or `/bin/sh`. It starts in the home folder, with `TERM` set to the term type on Unix.
+  `local::found_shells()` lists the shells of this computer for the settings to offer.
 - **Never silent about a session's options either** (SSH-71, TERM-7): before its terminal
   opens, a session asks for its `[session] env` variables and, when its file turns it on,
   agent forwarding; neither refusal fails it. It announces `CoreEvent::SessionNotices` once

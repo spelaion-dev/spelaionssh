@@ -44,6 +44,14 @@
         "kubectl": ""
       }
     },
+    "local_shell": {
+      "description": "The shell a local shell tab opens (WORK-8, SSH-108): only these settings, and the\nperson's own local shells in the tree, name a program to run.",
+      "$ref": "#/$defs/LocalShellSettings",
+      "default": {
+        "args": [],
+        "program": ""
+      }
+    },
     "mouse": {
       "description": "What the mouse buttons do in a terminal (SSH-24).",
       "$ref": "#/$defs/Mouse",
@@ -286,6 +294,26 @@
         "en",
         "es"
       ]
+    },
+    "LocalShellSettings": {
+      "description": "`[local_shell]`: the shell of this computer a local shell tab opens (WORK-8, SSH-108),\none more of the person's own programs: a team folder never names one. It runs from its\nlist of arguments, never a shell line.",
+      "type": "object",
+      "properties": {
+        "args": {
+          "description": "Each one argument, as in `[\"-NoLogo\"]`. Only with `program`.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "program": {
+          "description": "A path, or a name found on the `PATH` (on Windows, with an extension of `PATHEXT`), such\nas `pwsh`, `cmd` or `/bin/zsh`; empty for this computer's own: PowerShell on Windows,\nthe account's shell (`SHELL`) elsewhere.",
+          "type": "string",
+          "default": ""
+        }
+      },
+      "additionalProperties": false
     },
     "LogFormat": {
       "description": "What a log file holds.",

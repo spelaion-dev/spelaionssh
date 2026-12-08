@@ -15,7 +15,8 @@
 // where the person chooses (SSH-88): a personal connection moved into the team folder is one new
 // file there and needs no review; a team folder opened read-only is not offered as a place to
 // save. And agents (SSH-64): a server's capability turned on in the settings is written to
-// the person's `ssh/agents.toml`, and the audit view is shown.
+// the person's `ssh/agents.toml`, and the audit view is shown. And a local shell (SSH-108): the
+// system's own shell opens in a pane beside the remote session and in a tab, and answers.
 //
 //   node smoke/run.mjs
 //
@@ -395,6 +396,77 @@ async function panesFill(page) {
   log(`a terminal fills its tab (${Math.round(terminal.h)} of ${Math.round(panel.h)} px high), and each pane its half`);
 }
 
+/** Runs the palette's command whose name starts with `name` (SSH-47). */
+async function fromPalette(page, name) {
+  await driver.evaluate(
+    `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'P', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`,
+  );
+  await page.waitForDialog("Show all commands");
+  const item = await page.mark(
+    `the palette's ${name}`,
+    `[...document.querySelectorAll('dialog[open] .palette-item')].find((item) => item.textContent.startsWith(${JSON.stringify(name)}))`,
+  );
+  await driver.evaluate(`document.querySelector(${JSON.stringify(item)}).click()`);
+  await page.waitFor("the palette closed", `!document.querySelector('dialog[open]')`);
+}
+
+/** A command the system's own shell answers with `local-42`, which its line does not hold:
+ *  PowerShell on Windows, a POSIX shell (bash, zsh, sh) elsewhere. (A function: the scenario
+ *  runs before the module's later constants are set.) */
+function localCommand() {
+  return windows
+    ? { command: "Write-Output ('lo' + 'cal-' + (6*7))", expect: "local-42" }
+    : { command: `echo "lo""cal-$((6*7))"`, expect: "local-42" };
+}
+
+/** Types `LOCAL.command` into the terminal `host` (an expression for its `.terminal-host`) until
+ *  its output shows there: a shell that has just started may lose what arrives before its
+ *  prompt (ConPTY does), and nothing is sent again once it answered. */
+async function localAnswers(page, host) {
+  const LOCAL = localCommand();
+  const input = await page.mark("the local shell's input", `${host}?.querySelector('.xterm-helper-textarea')`);
+  const answered = `[...(${host}?.querySelectorAll('.xterm-rows > div') ?? [])].some((r) => r.textContent.trim() === ${JSON.stringify(LOCAL.expect)})`;
+  for (let attempt = 1; attempt <= 10; attempt++) {
+    await driver.typeInto(input, LOCAL.command);
+    await driver.pressEnter(input);
+    try {
+      await page.waitFor(`"${LOCAL.expect}" in the local shell`, answered, 3_000);
+      log(`the local shell answered "${LOCAL.command}" (attempt ${attempt})`);
+      return;
+    } catch {
+      // Not yet: the shell may still be starting.
+    }
+  }
+  throw new Error(`the local shell never answered "${LOCAL.command}"`);
+}
+
+/** SSH-108 (WORK-8): a shell of this computer, the system's own, opens in a pane beside the
+ *  remote session in the same tab and answers a command; then in a tab of its own. Each asks
+ *  before it closes, as a live session does. */
+async function localShell(page) {
+  const PANES = `[...document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host')]`;
+  await fromPalette(page, "Local shell beside the pane");
+  await page.waitFor("the local shell's pane beside the remote one", `${PANES}.length === 2 && !!document.querySelector('.tab-panel:not([hidden]) .pane-divider')`);
+  // The new pane is the second, to the right, and has the focus.
+  await localAnswers(page, `${PANES}.at(-1)`);
+  await page.shot("05i-local-shell-beside");
+  await pressCtrlShift("W");
+  await page.waitFor("the question before closing a live session", `document.querySelector('dialog[open]')?.innerText`);
+  const confirm = await page.mark("the confirmation's action", `document.querySelector('dialog[open] .button-danger, dialog[open] .button-primary')`);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(confirm)}).click()`);
+  await page.waitFor("the remote pane alone again", `${PANES}.length === 1`);
+
+  const before = await driver.evaluate(`document.querySelectorAll('[role=tab]').length`);
+  await fromPalette(page, "New local shell");
+  await page.waitFor("a tab of its own", `document.querySelectorAll('[role=tab]').length === ${before + 1}`);
+  await localAnswers(page, `${PANES}.at(-1)`);
+  await page.shot("05j-local-shell-tab");
+  // Named by its program (pwsh, bash, zsh…), which the system chose.
+  const name = await driver.evaluate(`document.querySelector('[role=tab][aria-selected=true] .tab-name').textContent.trim()`);
+  log(`the local shell's tab is "${name}"`);
+  await page.closeTab(name, { asks: true });
+}
+
 /** SSH-149 (SSH-48): settings saved in one window apply at once in another, and in the session
  *  already open, without reopening it or restarting. */
 async function settingsLive(page) {
@@ -719,6 +791,9 @@ async function scenario(page) {
 
   step = "the terminal fills its tab, and a split shows both panes filling their halves";
   await panesFill(page);
+
+  step = "a local shell opens beside the remote session, and in a tab of its own (SSH-108)";
+  await localShell(page);
 
   step = "move a running top to a new window and back, with no reconnect";
   await moveTopAndBack(page);

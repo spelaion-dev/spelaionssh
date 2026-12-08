@@ -270,13 +270,15 @@ fn the_folder_schema_is_a_servers_without_host_and_certificate() {
     assert_eq!(schema["additionalProperties"], false);
     assert_eq!(schema["required"], serde_json::json!(["schema_version"]));
     let server = serde_json::to_value(server_schema()).unwrap();
-    // Every field of a server but `host`, `certificate` and `container` (each server's own):
-    // so no field for agent access either.
+    // Every field of a server but `host`, `certificate`, `container`, `program` and `args`
+    // (each server's own): so no field for agent access either.
     let mut expected: Vec<&String> = server["properties"]
         .as_object()
         .unwrap()
         .keys()
-        .filter(|name| !["host", "certificate", "container"].contains(&name.as_str()))
+        .filter(|name| {
+            !["host", "certificate", "container", "program", "args"].contains(&name.as_str())
+        })
         .collect();
     let mut found: Vec<&String> = schema["properties"].as_object().unwrap().keys().collect();
     expected.sort();
@@ -295,7 +297,17 @@ fn the_schema_refuses_what_the_reader_refuses() {
         .iter()
         .map(|v| v.as_str().unwrap())
         .collect();
-    assert_eq!(required, ["schema_version", "host"]);
+    assert_eq!(required, ["schema_version"]);
+    // `host` too, but for a local shell (SSH-108).
+    assert_eq!(
+        schema["else"],
+        serde_json::json!({ "required": ["host"] }),
+        "{schema}"
+    );
+    assert_eq!(
+        schema["if"],
+        serde_json::json!({ "properties": { "protocol": { "const": "local" } }, "required": ["protocol"] })
+    );
     let properties = schema["properties"].as_object().unwrap();
     // No field for agent access, and the password is only a reference.
     for name in properties.keys() {

@@ -89,6 +89,10 @@ export function ConnectionDialog({
     if (problem?.field === name) setProblem(null);
   };
   const ssh = form.protocol === "ssh";
+  /** A shell of this computer (SSH-108): no server, so no host, route or session. */
+  const local = form.protocol === "local";
+  /** Only the personal folder can hold a local shell: a team folder cannot name a program. */
+  const personal = mode.kind === "add" ? team === null : mode.key.folder === null;
 
   const loadProfiles = useCallback(async () => {
     const result = await commands.listProfiles();
@@ -330,9 +334,32 @@ export function ConnectionDialog({
             options={[
               { value: "ssh", label: t("protocols.ssh") },
               { value: "telnet", label: t("protocols.telnet") },
+              ...(personal || local ? [{ value: "local" as const, label: t("protocols.local") }] : []),
             ]}
             onChange={(value) => set("protocol", value)}
           />
+          {local && (
+            <>
+              <TextField
+                id={field("program")}
+                label={t("localShell.program")}
+                value={form.program}
+                onChange={(value) => set("program", value)}
+                help={t("localShell.programHelp")}
+                code
+              />
+              <TextField
+                id={field("args")}
+                label={t("localShell.args")}
+                value={form.args}
+                onChange={(value) => set("args", value)}
+                help={t("localShell.argsHelp")}
+                code
+              />
+              {!personal && <p className="dialog-warning"><Icon name="error" /><span>{t("localShell.onlyPersonal")}</span></p>}
+            </>
+          )}
+          {!local && (
           <div className="field-row">
             <TextField
               className="field field-grow"
@@ -354,13 +381,14 @@ export function ConnectionDialog({
               code
             />
           </div>
+          )}
           {problemText("port") && (
             <p id={field("port-error")} className="field-error">
               <Icon name="error" />
               {problemText("port")}
             </p>
           )}
-          {!ssh && (
+          {form.protocol === "telnet" && (
             <>
               {/* TERM-9: the editor says that Telnet is not encrypted. */}
               <p className="dialog-warning">
@@ -432,6 +460,7 @@ export function ConnectionDialog({
           </EditorSection>
         )}
 
+        {!local && (
         <EditorSection title={t("editor.route")} open={open.has("route")} onToggle={() => toggle("route")} closedNote={closedNote("route")}>
           <div className="field-row field-row-end">
             <div className="field-grow">
@@ -547,6 +576,7 @@ export function ConnectionDialog({
             )}
           </fieldset>
         </EditorSection>
+        )}
 
         <EditorSection
           title={t("editor.terminal")}
@@ -599,6 +629,7 @@ export function ConnectionDialog({
           />
         </EditorSection>
 
+        {!local && (
         <EditorSection
           title={t("editor.session")}
           open={open.has("session")}
@@ -736,6 +767,7 @@ export function ConnectionDialog({
             />
           </div>
         </EditorSection>
+        )}
 
         {ssh && (
           <EditorSection
@@ -888,15 +920,18 @@ export function ConnectionDialog({
           </div>
         ) : (
           <div className="dialog-actions">
-            <button
-              type="button"
-              className="button dialog-actions-start"
-              disabled={saving || check.state.kind === "running"}
-              onClick={() => void test()}
-              title={form !== saved || key === null ? t("check.savesFirst") : undefined}
-            >
-              {t("check.test")}
-            </button>
+            {/* A local shell has no route to test. */}
+            {!local && (
+              <button
+                type="button"
+                className="button dialog-actions-start"
+                disabled={saving || check.state.kind === "running"}
+                onClick={() => void test()}
+                title={form !== saved || key === null ? t("check.savesFirst") : undefined}
+              >
+                {t("check.test")}
+              </button>
+            )}
             <button type="button" className="button" onClick={onCancel}>
               {t("dialog.cancel")}
             </button>

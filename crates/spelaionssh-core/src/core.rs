@@ -384,13 +384,30 @@ impl Core {
         size: TerminalSize,
         interaction: Arc<dyn Interaction>,
     ) -> Result<SessionId, ResolveError> {
-        let connection = self
-            .shared
-            .config
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .resolve(key)?;
-        Ok(self.start(connection, Some(key.clone()), None, None, size, interaction))
+        let resolved = {
+            let config = self
+                .shared
+                .config
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            match config.resolve(key) {
+                Ok(connection) => Ok(connection),
+                // One of the person's local shells (SSH-108): opened as one, never as a server.
+                Err(ResolveError::LocalShell { .. }) => Err(config.resolve_local(key)?),
+                Err(error) => return Err(error),
+            }
+        };
+        match resolved {
+            Ok(connection) => {
+                Ok(self.start(connection, Some(key.clone()), None, None, size, interaction))
+            }
+            Err(shell) => self
+                .start_shell(shell, size)
+                .map_err(|message| ResolveError::Invalid {
+                    key: key.clone(),
+                    message,
+                }),
+        }
     }
 
     /// Opens a session in a container of `key`'s host (SSH-94, CONT-2, CONT-3): its shell or its
@@ -488,6 +505,79 @@ impl Core {
         size: TerminalSize,
     ) -> Result<SessionId, String> {
         let path = crate::tools::find_program(&program.program)?;
+        Ok(self.spawn_local(LocalStart {
+            name: program.name,
+            key: None,
+            guarded: false,
+            program: path,
+            args: program.args,
+            env: program.env,
+            directory: None,
+            size,
+        }))
+    }
+
+    /// Opens a shell of this computer in a local shell tab (WORK-8, SSH-108): the settings'
+    /// `[local_shell]`, else this computer's own ([`crate::local::default_shell`]), in the
+    /// person's home folder. It is a local session like any other: views, panes, input groups;
+    /// no files, forwards or agent access. Reconnecting starts it again. Only the person opens
+    /// one. The error says why it did not start (its program is not on this machine).
+    pub fn open_local_shell(&self, size: TerminalSize) -> Result<SessionId, String> {
+        let shell = self
+            .shared
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .resolve_default_shell();
+        self.start_shell(shell, size)
+    }
+
+    /// Starts a resolved local shell: its program found here first, refused with why.
+    fn start_shell(
+        &self,
+        shell: spelaionssh_config::ResolvedLocal,
+        size: TerminalSize,
+    ) -> Result<SessionId, String> {
+        let (program, args) = match shell.program {
+            Some(program) => (program, shell.args),
+            None => crate::local::default_shell(),
+        };
+        let path = crate::tools::find_program(&program)?;
+        let name = if shell.name.is_empty() {
+            path.file_stem().map_or_else(
+                || program.clone(),
+                |stem| stem.to_string_lossy().into_owned(),
+            )
+        } else {
+            shell.name
+        };
+        Ok(self.spawn_local(LocalStart {
+            name,
+            key: shell.key,
+            guarded: shell
+                .environment
+                .as_ref()
+                .is_some_and(|environment| environment.guarded),
+            program: path,
+            args,
+            env: crate::local::shell_environment(&shell.terminal.term_type),
+            directory: crate::local::home(),
+            size,
+        }))
+    }
+
+    /// Announces a local session and starts its task.
+    fn spawn_local(&self, start: LocalStart) -> SessionId {
+        let LocalStart {
+            name,
+            key,
+            guarded,
+            program,
+            args,
+            env,
+            directory: start_in,
+            size,
+        } = start;
         let session = SessionId(self.shared.next_session.fetch_add(1, Ordering::Relaxed));
         let (commands, receiver) = mpsc::unbounded_channel();
         let log: Lines = Arc::default();
@@ -497,8 +587,8 @@ impl Core {
         let summary = SessionSummary {
             session,
             kind: SessionKind::Local,
-            connection: None,
-            name: program.name.clone(),
+            connection: key,
+            name,
             state: state.clone(),
             connection_number: None,
             legacy_algorithms: Vec::new(),
@@ -510,7 +600,7 @@ impl Core {
             directory.announce(CoreEvent::SessionOpened {
                 session,
                 kind: SessionKind::Local,
-                connection: None,
+                connection: summary.connection.clone(),
                 name: summary.name.clone(),
                 state,
             });
@@ -522,15 +612,16 @@ impl Core {
                     quick: None,
                     log: log.clone(),
                     container: None,
-                    guarded: false,
+                    guarded,
                 },
             );
         }
         tokio::spawn(actor::run_local(actor::StartLocal {
             session,
-            program: path,
-            args: program.args,
-            env: program.env,
+            program,
+            args,
+            env,
+            directory: start_in,
             routes: self.shared.routes.clone(),
             size,
             recent_output_bytes: RECENT_OUTPUT_DEFAULT_BYTES,
@@ -539,7 +630,7 @@ impl Core {
             core: Arc::downgrade(&self.shared),
             typing: self.shared.typing.clone(),
         }));
-        Ok(session)
+        session
     }
 
     /// Opens a quick connection (CONN-5): `target` with every default, no file saved. It is
@@ -1716,4 +1807,19 @@ async fn answer_of(channel: &mut spelaion_transport::SessionChannel) -> (u32, Ve
         }
     }
     (status, out, err)
+}
+
+/// What a local session starts with ([`Core::spawn_local`]).
+struct LocalStart {
+    name: String,
+    /// Its saved local shell, if it is one.
+    key: Option<ConnectionKey>,
+    /// Its environment type asks before it joins an input group or takes a paste of lines.
+    guarded: bool,
+    /// The program's full path, found already.
+    program: std::path::PathBuf,
+    args: Vec<String>,
+    env: Vec<(String, String)>,
+    directory: Option<std::path::PathBuf>,
+    size: TerminalSize,
 }

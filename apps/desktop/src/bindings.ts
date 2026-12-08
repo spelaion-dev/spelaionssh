@@ -187,6 +187,13 @@ export const commands = {
 	 *  read by the configuration. No file is saved. Its questions are asked in this window.
 	 */
 	openQuickSession: (text: string, legacyAlgorithms: boolean, size: TerminalSizeItem) => typedError<QuickOpened_Serialize, CommandError>(__TAURI_INVOKE("open_quick_session", { text, legacyAlgorithms, size })),
+	/**
+	 *  Opens a shell of this computer in a new tab (WORK-8, SSH-108): the settings' `[local_shell]`,
+	 *  else this computer's own, read again first. No file holds it. Its program not being on this
+	 *  machine is the error, said in the person's terms.
+	 */
+	openLocalShell: (size: TerminalSizeItem) => typedError<LocalShellOpened, CommandError>(__TAURI_INVOKE("open_local_shell", { size })),
+	localShells: () => typedError<LocalShells, CommandError>(__TAURI_INVOKE("local_shells")),
 	/**  A session's connection log so far (TERM-12), each line as the panel shows it. */
 	sessionLog: (session: SessionIdItem) => typedError<string[], CommandError>(__TAURI_INVOKE("session_log", { session })),
 	/**
@@ -819,6 +826,10 @@ export type ConnectionFields_Deserialize = {
 	 *  weakens the connection.
 	 */
 	legacyAlgorithms?: boolean | null,
+	/**  A local shell's program (SSH-108); `null` for the settings' shell. */
+	program?: string | null,
+	/**  Its arguments, each one. */
+	args?: string[] | null,
 };
 
 /**
@@ -874,6 +885,10 @@ export type ConnectionFields_Serialize = {
 	 *  weakens the connection.
 	 */
 	legacyAlgorithms: boolean | null,
+	/**  A local shell's program (SSH-108); `null` for the settings' shell. */
+	program: string | null,
+	/**  Its arguments, each one. */
+	args: string[] | null,
 };
 
 /**  One connection of the list. Nothing in it is resolved: a host may name a variable. */
@@ -1397,6 +1412,14 @@ export type ForwardStateItem = { kind: "opening" } |
 /**  The finished forwards were cleared, told to every window: each lists them again. */
 export type ForwardsCleared = null;
 
+/**  A shell found on this computer, for the settings to offer (SSH-108). */
+export type FoundShellItem = {
+	/**  What the settings' program is set to for it. */
+	program: string,
+	/**  Its full path, shown beside it. */
+	path: string,
+};
+
 /**  A value typed for a named secret. */
 export type GivenSecret = {
 	entry: string,
@@ -1685,6 +1708,19 @@ export type LanguageItem = "system" | "en" | "es";
 
 export type LineKindItem = "key" | "revoked" | "certAuthority" | "unknown";
 
+/**  A local shell tab's session (SSH-108), and the name its program gives it. */
+export type LocalShellOpened = {
+	session: SessionIdItem,
+	name: string,
+};
+
+/**  The shells found on this computer, this computer's own first; and that one's program. */
+export type LocalShells = {
+	found: FoundShellItem[],
+	/**  What runs when the settings name no program. */
+	defaultProgram: string,
+};
+
 /**  What "Lock keys" forgot: how many keys were unlocked, and how many typed passwords were kept. */
 export type LockedItem = {
 	keys: number,
@@ -1933,7 +1969,9 @@ export type PromptItem = {
 	question: QuestionItem,
 };
 
-export type ProtocolItem = "ssh" | "telnet";
+export type ProtocolItem = "ssh" | "telnet" | 
+/**  A shell of this computer (SSH-108): only the personal folder's. */
+"local";
 
 /**  A profile's proxy as the editor shows it. */
 export type ProxyFields = ProxyFields_Serialize | ProxyFields_Deserialize;
@@ -2488,6 +2526,13 @@ export type SettingsItem_Deserialize = {
 	 */
 	editor: string,
 	/**
+	 *  The local shell tab's program (SSH-108): a path or a name on the `PATH`; empty for this
+	 *  computer's own shell.
+	 */
+	localShellProgram: string,
+	/**  Its arguments, each one. */
+	localShellArgs: string[],
+	/**
 	 *  The person's own keys for the app's commands, by command id (SSH-47); `""` takes a
 	 *  command's key away.
 	 */
@@ -2562,6 +2607,13 @@ export type SettingsItem_Serialize = {
 	 *  empty for the system's editor for the file's kind.
 	 */
 	editor: string,
+	/**
+	 *  The local shell tab's program (SSH-108): a path or a name on the `PATH`; empty for this
+	 *  computer's own shell.
+	 */
+	localShellProgram: string,
+	/**  Its arguments, each one. */
+	localShellArgs: string[],
 	/**
 	 *  The person's own keys for the app's commands, by command id (SSH-47); `""` takes a
 	 *  command's key away.
