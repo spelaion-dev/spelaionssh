@@ -87,7 +87,7 @@ host_key bastion1 "ed25519 ecdsa rsa" "[127.0.0.1]:24221"
 host_key bastion2 ed25519 bastion2 "[bastion2]:2200" "[bastion2]:2201" \
   "[bastion2]:2210" "[bastion2]:2211" "[bastion2]:2212" "[bastion2]:2213" \
   "[bastion2]:2214" "[bastion2]:2215" "[bastion2]:2216" "[bastion2]:2217"
-host_key target ed25519 target "[127.0.0.1]:24222"
+host_key target ed25519 target "[127.0.0.1]:24222" "[127.0.0.1]:24225" "[127.0.0.1]:24226"
 host_key target-nosftp ed25519 target-nosftp "[127.0.0.1]:24223"
 host_key dockerhost ed25519 dockerhost "[127.0.0.1]:24250"
 host_key kubehost ed25519 kubehost "[127.0.0.1]:24261"

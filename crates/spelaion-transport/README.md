@@ -24,9 +24,17 @@ Not from SpelaionDB, so not in the table below: nothing to take back there.
   `Algorithms` and `Connection::algorithms()` (`lib.rs`, `connection.rs`); in `route.rs` the
   legacy lists, `preferred`'s switch for the last hop alone, `HopHandler::kex_done` (what was
   agreed) and `handshake_failed` (nothing in common: both sides' lists, and when the switch
-  would help). Russh's `des` feature for `3des-cbc`. **`tests/legacy.rs`**: testing/docker's
-  legacy-only listeners. The message for nothing in common changed for every hop: a fix to
-  take to SpelaionDB's copy too, where russh's own words were shown.
+  would help). Russh's `cipher-3des` feature (`des` before 0.66) for `3des-cbc`.
+  **`tests/legacy.rs`**: testing/docker's legacy-only listeners. The message for nothing in
+  common changed for every hop: a fix to take to SpelaionDB's copy too, where russh's own
+  words were shown.
+- **Every post-quantum key exchange, on russh 0.66** (SSH-190, AUTH-10): `KEX_ORDER` offers
+  `mlkem768x25519-sha256`, both sntrup761 names and the two NIST hybrids first, then the
+  classical ones as SpelaionDB's ADR-097 left them; `Cargo.toml` names each russh feature the
+  orders need. What 0.66 changed in the API, for SpelaionDB's copy when it updates: each
+  direction's cipher is agreed on its own (`Algorithms::server_cipher`, `kex_done`), and a
+  certificate is offered with the RSA hash the server announces (`auth.rs`).
+  **`tests/key_exchange.rs`**: which exchange each kind of server agrees.
 - **The connection log** (SSH-124, TERM-12): `src/log.rs` (`LogEvent` and the types it is
   made of, its one-line `Display`), `connect_logged` (`connection.rs`), and where the events
   are told: `route.rs` (each hop reached, the key exchange in `kex_done`, the hop up or failed),

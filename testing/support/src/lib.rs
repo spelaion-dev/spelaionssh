@@ -31,6 +31,11 @@ pub const SSH_NOSFTP: &str = "SPELAION_TEST_SSH_NOSFTP";
 /// The target's own server (its key, users and password) allowing one session per
 /// connection (`MaxSessions 1`).
 pub const SSH_ONE_SESSION: &str = "SPELAION_TEST_SSH_ONE_SESSION";
+/// The target's own server offering only the post-quantum key exchange
+/// `sntrup761x25519-sha512`, as OpenSSH 9.0 to 9.8 do (they have no ML-KEM).
+pub const SSH_SNTRUP: &str = "SPELAION_TEST_SSH_SNTRUP";
+/// The target's own server offering only the classical key exchange `curve25519-sha256`.
+pub const SSH_CLASSICAL_KEX: &str = "SPELAION_TEST_SSH_CLASSICAL_KEX";
 /// A Telnet server with a login prompt.
 pub const TELNET: &str = "SPELAION_TEST_TELNET";
 /// An SSH server (the target's key) whose port opens only after [`KNOCK_SEQUENCE`] is knocked

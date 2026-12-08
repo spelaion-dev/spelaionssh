@@ -452,7 +452,8 @@ impl client::Handler for HopHandler {
         let algorithms = Algorithms {
             kex: names.kex.as_ref().to_string(),
             host_key: names.key.to_string(),
-            cipher: names.cipher.as_ref().to_string(),
+            cipher: names.client_cipher.as_ref().to_string(),
+            server_cipher: names.server_cipher.as_ref().to_string(),
             mac: (mac != "none").then(|| mac.to_string()),
         };
         self.log.emit(|| LogEvent::Negotiated {
@@ -1169,13 +1170,22 @@ pub(crate) fn seconds(duration: Duration) -> String {
     }
 }
 
-/// The key exchanges a hop offers (SpelaionDB's ADR-097): russh's defaults, with the ECDH curves OpenSSH's
-/// client also offers in the place OpenSSH gives them (after Curve25519, before finite-field
-/// Diffie-Hellman). russh has no `sntrup761x25519-sha512`, the one other OpenSSH default. The
-/// last four are not exchanges: they announce extensions (`ext-info-c`) and the strict key
-/// exchange that closes Terrapin (`kex-strict-c-v00@openssh.com`); russh sends only the client's.
+/// The key exchanges a hop offers (SpelaionDB's ADR-097): every post-quantum one russh has
+/// first (AUTH-10), then russh's classical defaults, with the ECDH curves OpenSSH's client also
+/// offers in the place OpenSSH gives them (after Curve25519, before finite-field
+/// Diffie-Hellman). The post-quantum ones, in OpenSSH's order and then the NIST hybrids
+/// (RFC 10042), which OpenSSH does not have: `mlkem768x25519-sha256` (OpenSSH's default since
+/// 10.0), `sntrup761x25519-sha512` and its older name (OpenSSH's first choice from 9.0 to 9.9),
+/// `mlkem768nistp256-sha256`, `mlkem1024nistp384-sha384`. None is behind a switch, and a
+/// server with none of them gets the classical ones as before. The last four are not
+/// exchanges: they announce extensions (`ext-info-c`) and the strict key exchange that closes
+/// Terrapin (`kex-strict-c-v00@openssh.com`); russh sends only the client's.
 const KEX_ORDER: &[kex::Name] = &[
     kex::MLKEM768X25519_SHA256,
+    kex::SNTRUP761X25519_SHA512,
+    kex::SNTRUP761X25519_SHA512_OPENSSH,
+    kex::MLKEM768NISTP256_SHA256,
+    kex::MLKEM1024NISTP384_SHA384,
     kex::CURVE25519,
     kex::CURVE25519_PRE_RFC_8731,
     kex::ECDH_SHA2_NISTP256,
@@ -1220,7 +1230,8 @@ const MAC_ORDER: &[mac::Name] = &[
 /// every modern one: SHA-1 Diffie-Hellman, as old equipment still speaks it.
 const LEGACY_KEX: &[kex::Name] = &[kex::DH_G14_SHA1, kex::DH_GEX_SHA1, kex::DH_G1_SHA1];
 
-/// The ciphers the switch adds, after every modern one: AES-CBC, then 3DES (russh's `des`).
+/// The ciphers the switch adds, after every modern one: AES-CBC, then 3DES (russh's
+/// `cipher-3des`).
 const LEGACY_CIPHERS: &[cipher::Name] = &[
     cipher::AES_256_CBC,
     cipher::AES_192_CBC,
@@ -1230,7 +1241,7 @@ const LEGACY_CIPHERS: &[cipher::Name] = &[
 
 /// The key exchanges that are post-quantum (AUTH-10): each a hybrid of a post-quantum scheme
 /// and a classical one, so it holds while either does. Every such name OpenSSH or russh knows,
-/// whether or not this build offers it: `KEX_ORDER` offers the first.
+/// whether or not this build offers it: `KEX_ORDER` offers them all, first.
 const POST_QUANTUM_KEX: &[&str] = &[
     "mlkem768x25519-sha256",
     "sntrup761x25519-sha512",
@@ -1825,7 +1836,14 @@ mod tests {
     fn a_hop_offers_what_openssh_offers_and_nothing_older() {
         let offered = preferred(&HostKeyTypes::default(), false);
         let defaults = Preferred::DEFAULT;
-        widens_only_with_openssh(&offered.kex, &defaults.kex, OPENSSH_KEX);
+        // The NIST hybrids are neither russh's defaults nor OpenSSH's: every post-quantum
+        // exchange is offered all the same (AUTH-10).
+        let openssh_and_post_quantum: Vec<&str> = OPENSSH_KEX
+            .iter()
+            .chain(POST_QUANTUM_KEX)
+            .copied()
+            .collect();
+        widens_only_with_openssh(&offered.kex, &defaults.kex, &openssh_and_post_quantum);
         widens_only_with_openssh(&offered.cipher, &defaults.cipher, OPENSSH_CIPHERS);
         widens_only_with_openssh(&offered.mac, &defaults.mac, OPENSSH_MACS);
         // The extension announcements are names russh sends, not exchanges it runs.
@@ -1900,22 +1918,21 @@ mod tests {
     /// modern is never given a legacy one. Each name exists in russh as built here.
     #[test]
     fn only_the_hybrid_key_exchanges_are_post_quantum() {
-        // The first one offered is, and every other one offered is not.
-        assert_eq!(KEX_ORDER[0].as_ref(), "mlkem768x25519-sha256");
+        // Every post-quantum one is offered, first, and every other one offered is not.
+        assert_eq!(
+            strings(&KEX_ORDER[..POST_QUANTUM_KEX.len()]),
+            POST_QUANTUM_KEX
+        );
         for (at, name) in KEX_ORDER.iter().enumerate() {
-            assert_eq!(is_post_quantum(name.as_ref()), at == 0, "{}", name.as_ref());
+            assert_eq!(
+                is_post_quantum(name.as_ref()),
+                at < POST_QUANTUM_KEX.len(),
+                "{}",
+                name.as_ref()
+            );
         }
         for name in LEGACY_KEX {
             assert!(!is_post_quantum(name.as_ref()), "{}", name.as_ref());
-        }
-        // The ones OpenSSH and newer russh know, though this build does not offer them.
-        for name in [
-            "sntrup761x25519-sha512",
-            "sntrup761x25519-sha512@openssh.com",
-            "mlkem768nistp256-sha256",
-            "mlkem1024nistp384-sha384",
-        ] {
-            assert!(is_post_quantum(name), "{name}");
         }
         for name in ["curve25519-sha256", "ecdh-sha2-nistp256", "ext-info-c", ""] {
             assert!(!is_post_quantum(name), "{name}");
@@ -1929,20 +1946,113 @@ mod tests {
                     kex: kex.into(),
                     host_key: "ssh-ed25519".into(),
                     cipher: "chacha20-poly1305@openssh.com".into(),
+                    server_cipher: "chacha20-poly1305@openssh.com".into(),
                     mac: None,
                 },
             }
             .to_string()
         };
-        assert!(
-            said("mlkem768x25519-sha256").ends_with("(post-quantum key exchange)"),
-            "{}",
-            said("mlkem768x25519-sha256")
-        );
+        for name in POST_QUANTUM_KEX {
+            assert!(
+                said(name).ends_with("(post-quantum key exchange)"),
+                "{}",
+                said(name)
+            );
+        }
         assert!(
             said("curve25519-sha256").ends_with("(key exchange not post-quantum)"),
             "{}",
             said("curve25519-sha256")
+        );
+    }
+
+    /// Every name a hop offers, exactly and in order (what the pull request that changes it
+    /// lists): the post-quantum key exchanges first, then the classical ones as they were.
+    /// A russh update or a feature left out that drops or moves one fails here.
+    #[test]
+    fn a_hop_offers_exactly_these_names() {
+        let offered = preferred(&HostKeyTypes::default(), false);
+        assert_eq!(
+            strings(&offered.kex),
+            [
+                "mlkem768x25519-sha256",
+                "sntrup761x25519-sha512",
+                "sntrup761x25519-sha512@openssh.com",
+                "mlkem768nistp256-sha256",
+                "mlkem1024nistp384-sha384",
+                "curve25519-sha256",
+                "curve25519-sha256@libssh.org",
+                "ecdh-sha2-nistp256",
+                "ecdh-sha2-nistp384",
+                "ecdh-sha2-nistp521",
+                "diffie-hellman-group-exchange-sha256",
+                "diffie-hellman-group18-sha512",
+                "diffie-hellman-group17-sha512",
+                "diffie-hellman-group16-sha512",
+                "diffie-hellman-group15-sha512",
+                "diffie-hellman-group14-sha256",
+                "ext-info-c",
+                "ext-info-s",
+                "kex-strict-c-v00@openssh.com",
+                "kex-strict-s-v00@openssh.com",
+            ]
+        );
+        assert_eq!(
+            offered
+                .key
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
+            [
+                "ssh-ed25519",
+                "ecdsa-sha2-nistp256",
+                "ecdsa-sha2-nistp384",
+                "ecdsa-sha2-nistp521",
+                "rsa-sha2-512",
+                "rsa-sha2-256",
+                "ssh-rsa",
+            ]
+        );
+        assert_eq!(
+            strings(&offered.cipher),
+            [
+                "chacha20-poly1305@openssh.com",
+                "aes256-gcm@openssh.com",
+                "aes128-gcm@openssh.com",
+                "aes256-ctr",
+                "aes192-ctr",
+                "aes128-ctr",
+            ]
+        );
+        assert_eq!(
+            strings(&offered.mac),
+            [
+                "hmac-sha2-512-etm@openssh.com",
+                "hmac-sha2-256-etm@openssh.com",
+                "hmac-sha2-512",
+                "hmac-sha2-256",
+                "hmac-sha1-etm@openssh.com",
+                "hmac-sha1",
+            ]
+        );
+        assert_eq!(
+            strings(&offered.compression),
+            ["none", "zlib", "zlib@openssh.com"]
+        );
+        // The server with its switch on (ADR-019): the same, and the legacy ones after the
+        // modern ones.
+        let switched = preferred(&HostKeyTypes::default(), true);
+        assert_eq!(
+            strings(&switched.kex)[16..19],
+            [
+                "diffie-hellman-group14-sha1",
+                "diffie-hellman-group-exchange-sha1",
+                "diffie-hellman-group1-sha1",
+            ]
+        );
+        assert_eq!(
+            strings(&switched.cipher)[6..],
+            ["aes256-cbc", "aes192-cbc", "aes128-cbc", "3des-cbc"]
         );
     }
 
@@ -2053,6 +2163,7 @@ mod tests {
             kex: "diffie-hellman-group14-sha1".into(),
             host_key: "ssh-ed25519".into(),
             cipher: "aes128-cbc".into(),
+            server_cipher: "aes128-cbc".into(),
             mac: Some("hmac-sha1".into()),
         };
         assert_eq!(
@@ -2063,9 +2174,21 @@ mod tests {
             kex: "curve25519-sha256".into(),
             host_key: "ssh-ed25519".into(),
             cipher: "chacha20-poly1305@openssh.com".into(),
+            server_cipher: "chacha20-poly1305@openssh.com".into(),
             mac: None,
         };
         assert!(modern.legacy().is_empty());
+        // Each direction's cipher is agreed on its own: a legacy one in either is named.
+        let from_the_server = Algorithms {
+            server_cipher: "3des-cbc".into(),
+            ..modern.clone()
+        };
+        assert_eq!(from_the_server.legacy(), ["3des-cbc"]);
+        let to_the_server = Algorithms {
+            cipher: "aes256-cbc".into(),
+            ..modern
+        };
+        assert_eq!(to_the_server.legacy(), ["aes256-cbc"]);
     }
 
     #[test]

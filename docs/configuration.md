@@ -593,10 +593,14 @@ port = 1080
 
 ## Post-quantum key exchange
 
-The app offers a post-quantum key exchange first (`mlkem768x25519-sha256`, OpenSSH's default
-since 10.0), so a session with a current server cannot be recorded today and read later by
-breaking classical cryptography. Each hop of a route is a connection of its own, with its own
-key exchange. Beside a session's status ("Connected") a padlock says which it is:
+The app offers every post-quantum key exchange it can speak before any classical one, so a
+session with a server that has one cannot be recorded today and read later by breaking
+classical cryptography. In this order: `mlkem768x25519-sha256` (OpenSSH's default since
+10.0), `sntrup761x25519-sha512` and `sntrup761x25519-sha512@openssh.com` (OpenSSH's first
+choice from 9.0 to 9.9), `mlkem768nistp256-sha256` and `mlkem1024nistp384-sha384`. A server
+with none of them connects with a classical exchange, as before. Each hop of a route is a
+connection of its own, with its own key exchange. Beside a session's status ("Connected") a
+padlock says which it is:
 
 - closed and green: every hop's exchange is post-quantum;
 - closed and amber, with an exclamation mark: one is not (an older server, network
