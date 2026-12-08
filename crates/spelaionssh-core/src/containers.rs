@@ -1,0 +1,618 @@
+//! A host's containers (ADR-015, CONT-1, CONT-4): the host's own `docker` or `podman`, run on
+//! exec channels of the SSH connection the core already has to it, through every hop. Nothing
+//! is installed on the server and no API socket is exposed or forwarded.
+//!
+//! Every command is built as ADR-022 says, from a fixed program, fixed options and names
+//! checked against an allowlist ([`container_name`]); a name that does not match is refused
+//! before anything is sent, so it can never become part of a command. Such a command needs no
+//! probe of the server's shell. What the engine says is read from its machine-readable format
+//! (JSON), never from its table.
+
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+use spelaion_transport::{ChannelEvent, Interaction, SessionChannel};
+use spelaionssh_config::ConnectionKey;
+
+use crate::core::Core;
+use crate::files::FilesError;
+use crate::routes::{Asker, Lease, Unavailable};
+
+/// The container engines a host may have, tried in this order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ContainerEngine {
+    Docker,
+    Podman,
+}
+
+impl ContainerEngine {
+    pub const ALL: [ContainerEngine; 2] = [ContainerEngine::Docker, ContainerEngine::Podman];
+
+    /// The program, as the host's `PATH` finds it.
+    pub fn program(self) -> &'static str {
+        match self {
+            ContainerEngine::Docker => "docker",
+            ContainerEngine::Podman => "podman",
+        }
+    }
+
+    /// The listing command: every container, running or not, one JSON value for Docker per
+    /// line, one JSON array for Podman.
+    fn list_command(self) -> &'static str {
+        match self {
+            ContainerEngine::Docker => "docker ps --all --no-trunc --format '{{json .}}'",
+            ContainerEngine::Podman => "podman ps --all --format json",
+        }
+    }
+}
+
+/// What a container is doing, as its engine says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContainerState {
+    Created,
+    Running,
+    Paused,
+    Restarting,
+    Removing,
+    Exited,
+    Dead,
+    /// A state this version does not know, as the engine wrote it.
+    Other(String),
+}
+
+impl ContainerState {
+    fn of(state: &str) -> ContainerState {
+        match state.trim().to_ascii_lowercase().as_str() {
+            "created" | "configured" | "initialized" => ContainerState::Created,
+            "running" | "up" => ContainerState::Running,
+            "paused" => ContainerState::Paused,
+            "restarting" => ContainerState::Restarting,
+            "removing" | "stopping" => ContainerState::Removing,
+            "exited" | "stopped" => ContainerState::Exited,
+            "dead" => ContainerState::Dead,
+            _ => ContainerState::Other(state.trim().to_owned()),
+        }
+    }
+}
+
+/// One container of a host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Container {
+    /// Its full id.
+    pub id: String,
+    /// Its first name, without a leading `/`.
+    pub name: String,
+    pub image: String,
+    pub state: ContainerState,
+    /// The engine's own words for it (`Up 3 minutes`, `Exited (0) 2 hours ago`).
+    pub status: String,
+    pub labels: BTreeMap<String, String>,
+}
+
+/// What a host's containers are, as far as the core could tell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostContainers {
+    /// The engine answered: its containers, by name.
+    Listed {
+        engine: ContainerEngine,
+        containers: Vec<Container>,
+    },
+    /// Neither `docker` nor `podman` is on the host's `PATH` for this account.
+    NoEngine,
+    /// The engine is there and this account may not use it (`permission denied` on its
+    /// socket); `message` is the engine's own first line.
+    NotAllowed {
+        engine: ContainerEngine,
+        message: String,
+    },
+}
+
+/// What can be done to a container (CONT-4). The window asks first, twice on production.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContainerAction {
+    Start,
+    Stop,
+    Restart,
+}
+
+impl ContainerAction {
+    fn verb(self) -> &'static str {
+        match self {
+            ContainerAction::Start => "start",
+            ContainerAction::Stop => "stop",
+            ContainerAction::Restart => "restart",
+        }
+    }
+}
+
+/// What a container session shows (CONT-2, CONT-3, SSH-94).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ContainerSession {
+    /// A shell in the container: the first of `bash` and `sh` its image has.
+    Shell,
+    /// Its logs, the last ones and then as they come, until it stops.
+    Logs,
+}
+
+/// A container to open a session in: which engine of its host, which container (a name or id
+/// [`container_name`] accepts) and what of it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ContainerTarget {
+    pub engine: ContainerEngine,
+    pub name: String,
+    pub session: ContainerSession,
+}
+
+/// How many lines of a container's logs a logs session starts with.
+pub const LOG_TAIL_LINES: u32 = 500;
+
+/// What a shell session runs in its container or pod: the first of `bash` and `sh` the image
+/// has, a fixed script in single quotes with no backslash and no `!`, which every shell reads
+/// alike (ADR-022).
+pub(crate) const SHELL_SCRIPT: &str =
+    "sh -c 'if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi'";
+
+/// What a session on an exec channel of a host's connection runs in (SSH-94, SSH-104): a
+/// container of the host's engine, or a pod's container through the host's `kubectl`. Kept with
+/// the session to open it again, and to ask, when its program ends, whether it still runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum InContainer {
+    Engine(ContainerTarget),
+    Pod(crate::kube::PodTarget),
+}
+
+impl InContainer {
+    pub(crate) fn session(&self) -> ContainerSession {
+        match self {
+            InContainer::Engine(target) => target.session,
+            InContainer::Pod(target) => target.session,
+        }
+    }
+
+    /// The session's name: the container's, or the pod's.
+    pub(crate) fn name(&self) -> String {
+        match self {
+            InContainer::Engine(target) => target.name.clone(),
+            InContainer::Pod(target) => match &target.container {
+                Some(container) => format!("{}/{container}", target.pod),
+                None => target.pod.clone(),
+            },
+        }
+    }
+
+    /// The command the session runs, or why there is none.
+    pub(crate) fn command(&self) -> Result<String, String> {
+        match self {
+            InContainer::Engine(target) => target.command().map_err(|error| error.to_string()),
+            InContainer::Pod(target) => target.host_command().map_err(|error| error.to_string()),
+        }
+    }
+
+    /// The command that says whether it still runs, and what it prints when it does.
+    pub(crate) fn running_command(&self) -> Option<(String, &'static str)> {
+        match self {
+            InContainer::Engine(target) => target.running_command().ok().map(|c| (c, "true")),
+            InContainer::Pod(target) => target
+                .running_command()
+                .ok()
+                .map(|c| (c, crate::kube::POD_RUNS)),
+        }
+    }
+}
+
+impl ContainerTarget {
+    /// The command its session runs on an exec channel with a PTY, built as ADR-022 says: the
+    /// engine and fixed options, the checked name written bare, and for a shell a fixed script
+    /// in single quotes with no backslash and no `!`, which every shell reads alike.
+    pub(crate) fn command(&self) -> Result<String, ContainerError> {
+        let name = container_name(&self.name)?;
+        let program = self.engine.program();
+        Ok(match self.session {
+            ContainerSession::Shell => format!("{program} exec -it {name} {SHELL_SCRIPT}"),
+            ContainerSession::Logs => {
+                format!("{program} logs --follow --tail {LOG_TAIL_LINES} {name}")
+            }
+        })
+    }
+
+    /// The command that says whether the container still runs: `true` or `false`.
+    pub(crate) fn running_command(&self) -> Result<String, ContainerError> {
+        let name = container_name(&self.name)?;
+        Ok(format!(
+            "{} inspect --format '{{{{.State.Running}}}}' {name}",
+            self.engine.program()
+        ))
+    }
+}
+
+/// Why a host's containers could not be listed or changed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ContainerError {
+    /// The host could not be reached, or is not an SSH server.
+    #[error("{0}")]
+    Unavailable(String),
+    /// The server takes no more sessions on its connection (ADR-021).
+    #[error("{0}")]
+    NoFreeSession(String),
+    /// The name is not one a container can have: refused before anything was sent.
+    #[error("`{name}` is not a container's name: {reason}")]
+    InvalidName { name: String, reason: &'static str },
+    /// The engine refused, or failed: its own words.
+    #[error("{engine} said: {message}", engine = engine.program())]
+    Failed {
+        engine: ContainerEngine,
+        message: String,
+    },
+}
+
+/// The longest container name accepted.
+pub const MAX_CONTAINER_NAME: usize = 128;
+
+/// `name` if it is a name or id a container can have, as Docker and Podman allow them
+/// (`[a-zA-Z0-9][a-zA-Z0-9_.-]*`), at most [`MAX_CONTAINER_NAME`] characters: the allowlist of
+/// ADR-022, which leaves nothing a shell would read. It never starts with `-`, so it can never
+/// be read as an option.
+pub fn container_name(name: &str) -> Result<&str, ContainerError> {
+    let invalid = |reason| ContainerError::InvalidName {
+        name: name.chars().take(MAX_CONTAINER_NAME).collect(),
+        reason,
+    };
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return Err(invalid("it is empty"));
+    };
+    if name.len() > MAX_CONTAINER_NAME {
+        return Err(invalid("it is longer than 128 characters"));
+    }
+    if !first.is_ascii_alphanumeric() {
+        return Err(invalid("it starts with a letter or a digit"));
+    }
+    if !chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-')) {
+        return Err(invalid("it holds only letters, digits, `_`, `.` and `-`"));
+    }
+    Ok(name)
+}
+
+/// The output of a command run to its end.
+pub(crate) struct Ran {
+    pub(crate) stdout: Vec<u8>,
+    pub(crate) stderr: Vec<u8>,
+    pub(crate) status: Option<u32>,
+}
+
+/// The exit status of a command the shell did not find.
+const NOT_FOUND: u32 = 127;
+
+impl Core {
+    /// The containers of `key`'s host (CONT-1): its `docker`, else its `podman`, asked on
+    /// channels of the connection (asking as a session would, in `interaction`'s window, when
+    /// there is none). A host with neither, or an account not allowed to use it, is an answer,
+    /// not an error.
+    pub async fn host_containers(
+        &self,
+        key: &ConnectionKey,
+        interaction: std::sync::Arc<dyn Interaction>,
+    ) -> Result<HostContainers, ContainerError> {
+        for engine in ContainerEngine::ALL {
+            let ran = self
+                .run_on_host(key, interaction.clone(), engine.list_command())
+                .await?;
+            match ran.status {
+                Some(0) => {
+                    return Ok(HostContainers::Listed {
+                        engine,
+                        containers: parse_list(engine, &ran.stdout)?,
+                    });
+                }
+                Some(NOT_FOUND) => continue,
+                Some(_) | None => {
+                    let message = first_line(&ran.stderr);
+                    if message.to_ascii_lowercase().contains("permission denied") {
+                        return Ok(HostContainers::NotAllowed { engine, message });
+                    }
+                    return Err(ContainerError::Failed { engine, message });
+                }
+            }
+        }
+        Ok(HostContainers::NoEngine)
+    }
+
+    /// Starts, stops or restarts the container `name` of `key`'s host with `engine` (CONT-4).
+    /// The name is checked before anything is sent; the window has asked the person first.
+    pub async fn container_action(
+        &self,
+        key: &ConnectionKey,
+        engine: ContainerEngine,
+        name: &str,
+        action: ContainerAction,
+        interaction: std::sync::Arc<dyn Interaction>,
+    ) -> Result<(), ContainerError> {
+        let name = container_name(name)?;
+        // ADR-022: a fixed program, a fixed verb, and the checked name, bare.
+        let command = format!("{} {} {name}", engine.program(), action.verb());
+        let ran = self.run_on_host(key, interaction, &command).await?;
+        match ran.status {
+            Some(0) => Ok(()),
+            Some(_) | None => Err(ContainerError::Failed {
+                engine,
+                message: first_line(&ran.stderr),
+            }),
+        }
+    }
+
+    /// Runs `command`, built by this module or `kube` (ADR-022), on `key`'s host to its end: its
+    /// own channel of the host's connection, no PTY, no input.
+    pub(crate) async fn run_on_host(
+        &self,
+        key: &ConnectionKey,
+        interaction: std::sync::Arc<dyn Interaction>,
+        command: &str,
+    ) -> Result<Ran, ContainerError> {
+        let (mut channel, lease) = self.host_channel(key, interaction).await?;
+        let unavailable = |error: spelaion_transport::TransportError| {
+            ContainerError::Unavailable(error.to_string())
+        };
+        channel.exec(command).await.map_err(unavailable)?;
+        // No input: the engine reads end of file at once.
+        let _ = channel.eof().await;
+        let mut ran = Ran {
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            status: None,
+        };
+        while let Some(event) = channel.next().await {
+            match event {
+                ChannelEvent::Data(bytes) => ran.stdout.extend(bytes),
+                ChannelEvent::Stderr(bytes) => ran.stderr.extend(bytes),
+                ChannelEvent::ExitStatus(code) => ran.status = Some(code),
+                ChannelEvent::Eof | ChannelEvent::ExitSignal { .. } => {}
+            }
+        }
+        channel.close().await;
+        drop(lease);
+        Ok(ran)
+    }
+
+    /// A session channel on `key`'s host, on its shared connection (ADR-021).
+    async fn host_channel(
+        &self,
+        key: &ConnectionKey,
+        interaction: std::sync::Arc<dyn Interaction>,
+    ) -> Result<(SessionChannel, Lease), ContainerError> {
+        let (connection, route) = self
+            .shell_connection_and_route(key)
+            .await
+            .map_err(|error| match error {
+                FilesError::NotSsh => {
+                    ContainerError::Unavailable("containers are reached over SSH only".into())
+                }
+                other => ContainerError::Unavailable(other.to_string()),
+            })?;
+        let opened = self
+            .routes()
+            .session(&connection, route, Asker::Person, interaction, None, None)
+            .await
+            .map_err(|unavailable| match unavailable {
+                Unavailable::Failed(error) => ContainerError::Unavailable(error.to_string()),
+                Unavailable::Refused(refused) => ContainerError::NoFreeSession(refused.message),
+            })?;
+        Ok((opened.channel, opened.lease))
+    }
+}
+
+fn first_line(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("it gave no reason")
+        .to_owned()
+}
+
+/// Docker's `{{json .}}` of one container.
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct DockerLine {
+    #[serde(rename = "ID")]
+    id: String,
+    names: String,
+    image: String,
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    status: String,
+    /// `a=b,c=d`.
+    #[serde(default)]
+    labels: String,
+}
+
+/// One container of Podman's `--format json`.
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct PodmanEntry {
+    id: String,
+    #[serde(default)]
+    names: Vec<String>,
+    image: String,
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    labels: Option<BTreeMap<String, String>>,
+}
+
+/// The containers in an engine's listing, sorted by name.
+fn parse_list(engine: ContainerEngine, output: &[u8]) -> Result<Vec<Container>, ContainerError> {
+    let text = String::from_utf8_lossy(output);
+    let unreadable = |error: serde_json::Error| ContainerError::Failed {
+        engine,
+        message: format!("its listing could not be read: {error}"),
+    };
+    let mut containers = match engine {
+        ContainerEngine::Docker => text
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| {
+                let line: DockerLine = serde_json::from_str(line).map_err(unreadable)?;
+                Ok(Container {
+                    name: line
+                        .names
+                        .split(',')
+                        .next()
+                        .unwrap_or_default()
+                        .trim_start_matches('/')
+                        .to_owned(),
+                    state: ContainerState::of(&line.state),
+                    labels: line
+                        .labels
+                        .split(',')
+                        .filter(|pair| !pair.is_empty())
+                        .map(|pair| match pair.split_once('=') {
+                            Some((name, value)) => (name.to_owned(), value.to_owned()),
+                            None => (pair.to_owned(), String::new()),
+                        })
+                        .collect(),
+                    id: line.id,
+                    image: line.image,
+                    status: line.status,
+                })
+            })
+            .collect::<Result<Vec<_>, ContainerError>>()?,
+        ContainerEngine::Podman => {
+            let entries: Vec<PodmanEntry> = if text.trim().is_empty() {
+                Vec::new()
+            } else {
+                serde_json::from_str(&text).map_err(unreadable)?
+            };
+            entries
+                .into_iter()
+                .map(|entry| Container {
+                    name: entry
+                        .names
+                        .first()
+                        .map(|name| name.trim_start_matches('/').to_owned())
+                        .unwrap_or_default(),
+                    state: ContainerState::of(&entry.state),
+                    labels: entry.labels.unwrap_or_default(),
+                    id: entry.id,
+                    image: entry.image,
+                    status: entry.status,
+                })
+                .collect()
+        }
+    };
+    containers.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(containers)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_is_checked_before_it_reaches_a_command() {
+        for good in ["web", "web-1", "app_2.blue", "a", "0123456789abcdef"] {
+            assert_eq!(container_name(good), Ok(good));
+        }
+        for hostile in [
+            "",
+            "-rm",
+            "--all",
+            "web; touch pwned",
+            "a'b; touch pwned-$(id -u) #",
+            "$(id)",
+            "`id`",
+            "a b",
+            "web\nid",
+            "/web",
+            ".web",
+            "wéb",
+            &"a".repeat(129),
+        ] {
+            assert!(
+                matches!(
+                    container_name(hostile),
+                    Err(ContainerError::InvalidName { .. })
+                ),
+                "{hostile:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_session_s_command_is_fixed_parts_and_the_checked_name() {
+        let target = |engine, name: &str, session| ContainerTarget {
+            engine,
+            name: name.into(),
+            session,
+        };
+        assert_eq!(
+            target(ContainerEngine::Docker, "web", ContainerSession::Shell).command(),
+            Ok("docker exec -it web sh -c 'if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi'".into())
+        );
+        assert_eq!(
+            target(ContainerEngine::Podman, "web", ContainerSession::Logs).command(),
+            Ok("podman logs --follow --tail 500 web".into())
+        );
+        assert_eq!(
+            target(ContainerEngine::Docker, "web", ContainerSession::Logs).running_command(),
+            Ok("docker inspect --format '{{.State.Running}}' web".into())
+        );
+        // The script holds no backslash and no `!`: every shell reads it alike (ADR-022).
+        let shell = target(ContainerEngine::Docker, "web", ContainerSession::Shell)
+            .command()
+            .unwrap();
+        assert!(!shell.contains('\\') && !shell.contains('!'), "{shell}");
+        for hostile in ["web; id", "-it", "$(id)"] {
+            assert!(
+                target(ContainerEngine::Docker, hostile, ContainerSession::Shell)
+                    .command()
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn docker_s_listing_is_read_line_by_line() {
+        let output = br#"{"Command":"\"sh\"","ID":"b1c2","Image":"alpine:3","Labels":"tier=web,team=ops","Names":"web","State":"running","Status":"Up 3 minutes"}
+{"ID":"a0f1","Image":"redis","Labels":"","Names":"cache,cache-alias","State":"exited","Status":"Exited (0) 2 hours ago"}
+"#;
+        let containers = parse_list(ContainerEngine::Docker, output).unwrap();
+        assert_eq!(containers.len(), 2);
+        assert_eq!(containers[0].name, "cache");
+        assert_eq!(containers[0].state, ContainerState::Exited);
+        assert!(containers[0].labels.is_empty());
+        assert_eq!(containers[1].name, "web");
+        assert_eq!(containers[1].state, ContainerState::Running);
+        assert_eq!(
+            containers[1].labels.get("tier").map(String::as_str),
+            Some("web")
+        );
+        assert_eq!(containers[1].status, "Up 3 minutes");
+    }
+
+    #[test]
+    fn podman_s_listing_is_one_array() {
+        let output = br#"[{"Id":"c3d4","Names":["db"],"Image":"docker.io/library/postgres:16","State":"running","Status":"Up 5 seconds","Labels":{"app":"db"}},
+            {"Id":"e5f6","Names":["job"],"Image":"busybox","State":"created","Labels":null}]"#;
+        let containers = parse_list(ContainerEngine::Podman, output).unwrap();
+        assert_eq!(
+            containers
+                .iter()
+                .map(|c| c.name.as_str())
+                .collect::<Vec<_>>(),
+            ["db", "job"]
+        );
+        assert_eq!(
+            containers[0].labels.get("app").map(String::as_str),
+            Some("db")
+        );
+        assert_eq!(containers[1].state, ContainerState::Created);
+        assert_eq!(
+            parse_list(ContainerEngine::Podman, b"").unwrap(),
+            Vec::new()
+        );
+        assert!(parse_list(ContainerEngine::Podman, b"not json").is_err());
+    }
+}

@@ -12,19 +12,40 @@ tree of the personal folder's servers (the directories of `servers/` as folders,
 environment type as a badge with its name), a filter over names, hosts, folders, tags and
 descriptions with `tag:`, `env:`, `user:`, `host:`, `name:` and `folder:` terms, a context menu,
 moves by dragging onto a folder or with "Move to…", and the option to follow the active tab;
-added, edited, duplicated, moved and deleted through `spelaionssh-config`; the editor of a Telnet connection says that Telnet is not encrypted (TERM-9). Opening one opens a
+added, edited, duplicated, moved and deleted through `spelaionssh-config`; the editor of a Telnet connection says that Telnet is not encrypted (TERM-9).
+The server editor (SSH-36) has sections, as WinSSHTerm's connection panel: General,
+Authentication (the methods in order, the certificate, the password as a reference), Route (the
+network profile by name, the connect timeout, port knocking), Terminal and Session (command,
+environment variables, agent and X11 forwarding, keepalive). A value a folder gives is shown as
+its placeholder, with the file it comes from (`connection_inherited`); a section the server's
+own file says nothing in starts closed and says so. The fields later items bring (start
+directory, login commands, files, forwards: SSH-120, SSH-121, SSH-123, SSH-73,
+SSH-67) are not there, and what the editor does not show is
+kept as the file says it. The network profiles (SSH-36): a list and an editor (`ProfilesDialog`),
+from the side panel's header or a server's Route section, writing SpelaionDB's file through the
+configuration (its SSM and Kubernetes tables kept). "Test connection" in either editor saves
+first, then shows each part of the route in order (`test_connection`, `test_profile`; the
+window's own test is cancelled with `cancel_test` or by closing the editor). Opening one opens a
 session in the core and a terminal in a tab (SSH-20): xterm.js, a view of the session over two
 Tauri channels, WebGL while on screen and the DOM renderer otherwise or by the settings, its
 state as text under it. Its questions while it connects (SSH-22): an unknown server's key with
 its fingerprint, a key's passphrase (saying when the one before was wrong), a password, a
 proxy's password, a keyboard-interactive question and ADR-021's second connection, each a
 dialog in the window that opened it; a changed or revoked key is a blocking error in the tab,
-naming the file and line of the stored key, with nothing that accepts it. The settings (SSH-48): a floating dialog with categories, as in SpelaionDB (SSH-154), saved by the
+naming the file and line of the stored key, with nothing that accepts it; its "Open known
+hosts…" opens Settings' Known hosts searching for that host (SSH-132: `known_hosts.rs`,
+`components/KnownHostsPage.tsx`, `src/knownHosts.ts`): the app's accepted keys and trusted
+host certificate authorities, each removed after a question that shows the line, an authority
+added; revoked keys; the person's own file and each team folder's, read-only. The commands take
+no path, only a line and its text, so the page cannot name another file. Settings' Agents
+(SSH-64, `agents.rs`, `components/AgentsPage.tsx`, `src/agents.ts`) turns each capability on
+per server through the core; a guarded server asks twice, and `confirmed_twice` only says the
+page asked: the core refuses a guarded server without it (`docs/agent-map/mcp-and-cli.md`). The settings (SSH-48): a floating dialog with categories, as in SpelaionDB (SSH-154), saved by the
 configuration in `ssh/settings.toml`; saving broadcasts `SettingsChanged` to every window, which
 applies the theme and the side panel's side, and sets every window's zoom to the interface
 size. The terminal's, mouse's, tabs' and connections' settings are stored for SSH-20, SSH-23,
 SSH-24 and SSH-37 to read; applying them to open sessions and other windows is SSH-149's (a
-terminal already takes a new font, size, cursor, scrollback and renderer at once). The tabs
+terminal already takes a new font, size, cursor, scrollback and renderer at once). The X server (SSH-133, `x_server.rs`): saving the settings hands the core its `[x_server]` and display; `at_start` starts it when they say "with the app"; the app runs with `build` + `run` so that `RunEvent::Exit` calls `at_exit`, which stops what the app started. Settings' Connections shows its state with Start and Stop (`XServerControl`), and the arguments are one line split by `settings::argumentsOf`, never a shell. The tabs
 (SSH-23): reordered by dragging or Shift+arrows, renamed, duplicated, closed with the question
 the settings choose; the session's state written in the tab and in the status line under the
 terminal; the two options (a clean exit closes the tab; a server's title names it, made a short
@@ -33,6 +54,65 @@ server's own configuration. The tab's menu reconnects a disconnected or failed s
 (SSH-37: `reconnect_session`, `canReconnect`), its questions in that window. The files are
 loaded with the settings' keepalive (`load_config` in `sessions.rs`). The smoke test is
 there (SSH-26, below).
+The keychain around a password (SSH-155): a password question with `canRemember` (its
+reference is the keychain and its entry is empty) offers "Remember it in the system keychain",
+unchecked, and answers `secretToRemember` when it is ticked; the core saves it once the server
+accepted it. `SessionEvent::SecretNotSaved` is a notice over that session's terminal, with the
+core's message, until the person dismisses it; the session goes on.
+Quick connect (SSH-38, CONN-5): a field over the tree takes `user@host:port`, `ssh://` or
+`telnet://`; Enter opens a tab (`open_quick_session`, which the configuration parses) or says
+under the field why it is not one. The tab says it is not saved, with "Save connection…": the
+connection editor, filled with what was typed; once saved, the tab is that connection's and the
+tree selects it. Duplicating a quick tab opens the same target again.
+The workspace (SSH-46, WORK-6): each window's page sends its layout (`savedOf` in
+`src/workspace.ts`, `scripts/workspace.test.mjs`) 400 ms after its tabs last changed, and
+`src-tauri/src/workspace.rs` keeps the open windows' layouts and saves them all, in order, on
+one writer thread, through `spelaionssh_core::workspace`. A window the person closes while
+others stay leaves the workspace (`window_closing`, called before its tabs close); the last
+one closing keeps it and marks the run as ended; on exit the app waits up to 3 s for the last
+save. At start the main window's page asks `restore_workspace`: the first saved window comes
+back there and the others open, each taking its own. A restored pane is a `Tab` whose session
+is `{ kind: "waiting" }`, with a Connect button; it connects by itself only when the core says
+so (`RestoredWindowItem.connect`). A quick connection is not saved, and a pane whose connection
+is gone is left out. The smoke test closes the app, opens it again, and kills it with the
+setting on: both times the tabs wait and the core has no session.
+Split panes (SSH-40, WORK-2): every pane is a `Tab` with its session; a split tab is a group
+(`src/panes.ts`, tested in `scripts/panes.test.mjs`): its leader is the tab the strip lists
+(`stripTabs` shows it as its focused pane), the group holds the layout, the focused pane and
+whether it fills the tab. Panes that are not leaders come after every leader in `Tabs.tabs`,
+so `moved`, `cycled` and `closed` work on the strip; closing a leader passes the tab to the
+next pane. `components/Panes.tsx` draws the layout with draggable dividers; a terminal refits
+on its own (`ResizeObserver`). The panes' keys (`PANE_KEYS` in `shortcuts.ts`) are let through
+by a focused terminal's key handler instead of being sent, and the window acts on them.
+The connection log (SSH-156): the tab's menu's "Connection log" opens a panel over the status
+line (its text stays as it was: the smoke test reads it), with
+the core's lines (`session_log`, then `SessionEvent::LogLine` as they come) and "Save to a
+file", which writes exactly those lines to the personal folder's `ssh/logs/` and says where
+(`save_session_log`). Nothing is written unless the person asks.
+The legacy algorithms switch (SSH-159, ADR-019): the server editor's Route section has it (a
+folder's value shown as inherited), and says what it costs wherever it is on; a quick
+connection has a tick under the field for that session alone (`open_quick_session`'s
+`legacyAlgorithms`, never read from what was typed), off again once a session opens, and its
+own `quick:legacy:` key, so it never shares a connection with one without.
+Scrollback search, links and color schemes (SSH-49): Ctrl+Shift+F (⌘F) or the terminal's menu
+opens a search bar over the terminal (`@xterm/addon-search`; Enter, Shift+Enter, Escape); a
+link opens on Ctrl+click (`@xterm/addon-web-links`) through `open_link`, which opens only http
+and https URLs with a host (`links.rs`, the `open` crate's `that_detached`, the URL one
+argument: the page cannot open anything itself). Color schemes: `schemes.rs` lists, saves
+and deletes them, and `connection_scheme` gives the one a connection's files name; App keeps
+the list and each tab's choice (`src/schemes.ts`'s `chooseScheme`), and a terminal takes its
+scheme at once (`TerminalController::setScheme`), so a scheme edited in Settings' Color schemes
+shows in the open sessions that use it as it is edited. A name the person lacks says so in the
+tab. The server editor's Terminal section and Settings' Terminal (the default) choose one.
+The file explorer (SSH-53, FILE-2, ADR-010): a panel beside the terminal, shown from the tab's
+menu ("Show files"), or a tab of its own with no terminal, from a server's menu in the tree
+("Open files"; `TabSession` `noTerminal`). Either opens its own SFTP channel through the core
+(`files_open`, on the route's connection, or a new one for a tab with no session), and closes it
+when it goes. The page holds only listings and paths: a file's contents never pass through it.
+Only the rows in view are drawn (`rowWindow`, rows `--row-h` tall), so a folder of 50,000
+entries is as quick as one of fifty; every action has a key (arrows, Page Up/Down, Home/End,
+Enter, Backspace, F2, Delete, F5, Ctrl+Shift+N, Ctrl+., the menu key). A delete is always asked,
+naming what goes. A server without SFTP says so in the explorer's status line (SSH-57).
 Copy and paste (SSH-24): each system's keys, the terminal's menu, the mouse's buttons and
 select-to-copy as the settings say, and a paste of several lines that waits for the person,
 saying so on a guarded environment. A session on legacy algorithms names them in an amber
@@ -45,6 +125,11 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
   (`csp` for the built app, `devCsp` sent by Vite's server in development, see
   `vite.config.ts`). Its tests do not run on Windows (`test = false`): a Tauri test executable
   lacks the app manifest there.
+- A failed session's line (SSH-178): `sessionState.ts`'s `failureText` words each
+  `FailureKindItem` from its values, in English and Spanish; `sayText` says a `StateText`
+  whose list values (the ways of logging in tried) are translated item by item. Only what a
+  server or the system said (`detail`) stays in its own words. `terminal.test.mjs` words every
+  kind in both languages.
 - `src-tauri/src/error.rs`: `CommandError`, what every command answers when it fails, a
   generated tagged union (`kind`) the page switches on; its texts are the page's translations.
 - `src-tauri/src/panics.rs` and `macros/` (`spelaionssh-desktop-macros`): `#[command]`, the
@@ -55,8 +140,129 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
 - `src-tauri/src/connections.rs`: the connections' commands and the types the page reads
   (`ConnectionItem`, `ConnectionFields`, `ConnectionKeyItem`), each a translation of the
   configuration's own; the configuration reads and writes every file and chooses a new
-  server's id (`Config::new_personal_id`). Only the personal folder is loaded until team folders
-  open (SSH-39).
+  server's id (`Config::new_personal_id`). The open team folders are loaded beside the
+  personal one (SSH-84, `load_all`, which `sessions.rs` uses too): `list_connections` gives
+  each as a `TeamFolderItem` with its `TeamTrustItem` (untrusted, or trusted with how many
+  items wait for review); `open_team_folder`, `close_team_folder`, `trust_team_folder`,
+  `team_folder_review` and `accept_team_changes` pass the person's choice and the items they
+  were shown to the configuration, which decides. `watch` compares the configuration's
+  `files_fingerprint` every two seconds on a thread of its own and emits
+  `ConnectionsChanged` to every window when it differs. A team folder's connection opens only
+  (no edit, move, duplicate or delete: `NotPersonal`); `open_session` and
+  `reconnect_session` turn the core's `Untrusted` and `NeedsReview` into
+  `CommandError::TeamFolderUntrusted` and `TeamFolderChanged`, so the tab says where to act.
+- Saving where the person chooses (SSH-88): `add_connection(fields, team)`,
+  `edit_connection`, `duplicate_connection` (same layer), `delete_connection` and
+  `move_connection(key, folder, team)` work in any layer through the configuration's
+  `save_server`, `delete_server` and `move_server`; `layer_error` turns a read-only or
+  unreachable folder into `CommandError::TeamFolderReadOnly` / `TeamFolderUnreachable`.
+  `set_team_folder_read_only` is the group menu's "Open read-only". The editor's "Save in"
+  lists `savePlaces` (personal, then team folders `canWrite` allows); "Move to…" lists
+  `moveTargetsAcross`; a read-only folder's server opens in the editor as `view`, every field
+  in a disabled `fieldset`. Dragging moves only within the personal folder.
+- `src-tauri/src/transfer.rs` and `components/MoveConnections.tsx` (SSH-74): export and import
+  of personal servers, in Settings → Connections; the file by its path (no file dialog yet),
+  the passphrase as `SecretText`, read from its field when sent and the field emptied after.
+  `src/transfer.ts` (`scripts/transfer.test.mjs`) gives each item's and outcome's text. The
+  preview lists each server's host and warns when it forwards the agent (both from the core).
+- The split panes' layout (SSH-173): `.panes`, `.pane-split-row|column`, `.pane-slot` (its
+  inline `flex-grow` is the layout's share), `.pane` (`--shadow-pane`, the focused one
+  `--shadow-pane-focused`; a zoomed one covers the tab, absolutely placed) and `.pane-divider`
+  (`--space-xs`, `--line`, `--accent` on hover). They shipped with SSH-40 without styles, so a
+  terminal filled half its tab. The smoke test measures a terminal against its tab, and each
+  pane of a split to the right and down against its half.
+- A session's environment type (SSH-131, CONN-3): `Tab::environment` (name and tone, from the
+  listing's `EnvironmentItem::Type`), a badge in the tab strip and in `.pane-header` above the
+  terminal. `[terminal] environment_border` (on) puts `data-environment-border` on
+  `.pane-body`, an outline of `--tone-*`; `environment_tint` (off) makes `TerminalController::
+  setTint` mix the tone into the theme's background (`src/environment.ts`, `tinted`), kept on a
+  theme change. Both apply to the open sessions at once. `scripts/environment.test.mjs` checks
+  the tint's contrast from `styles.css`'s tokens; the smoke test checks the names, the border
+  and the tint on open sessions. `.pane-body` is a flex column so the header and the terminal
+  share the pane.
+- Settings applied live (SSH-149): `SettingsChanged` reaches every window, and each open
+  `TerminalController::applySettings` takes the font, size, scrollback, cursor, renderer, mouse,
+  the scrollbar (`data-scrollbar` on its host hides xterm.js's own), the bell (a flash of
+  `--shadow-bell`, a short tone made with Web Audio, or nothing) and scrolling on output
+  (`end` scrolls to the bottom after each write). The tabs' options, the window title and the
+  close question are read from `settingsRef` when used. A new session reads the settings'
+  terminal type and keepalive through `load_config` (`Config::with_terminal_type`), which
+  `open_session` reloads. The smoke test changes the theme, font size and scrollbar with a
+  second window open and checks both windows and the open terminal.
+- Several windows (SSH-41, WORK-3, ADR-004): `src-tauri/src/windows.rs` and `src/windows.ts`.
+  Every window is the same page, built from the main window's description (`build_window`,
+  label `window-N`). Moving a tab is the target window attaching views to its sessions (the
+  screen rebuilt from the core's copy, ADR-020) and the source dropping its own with
+  `closed`, never `close_session`: no reconnect. The tabs on their way (`MovedTab`) wait in
+  `Windows` under the target's label until its page takes them (`take_arriving_tabs`, on start
+  and on `TabsArriving`), so a window still loading loses none. Only an open session moves;
+  a split tab moves its panes, which arrive as tabs (its layout is not carried). A window asked
+  to close tells its page (`WindowCloseRequested`, once the page said `page_closes_window`):
+  the page closes its tabs, asking first as the settings say, then calls `close_window`; a page
+  that never started never holds its window open. Questions already go to the window that
+  asked (`prompts::interaction`). The smoke test moves a running program (`top` on sh,
+  `ping -t` on cmd) to a new window and back, checks a mark set in the shell is still there,
+  and that a question opens in the window that asked (its drivers' `switchTo` and
+  `evaluateIn`).
+- `src/teams.ts`, `components/OpenTeamFolder.tsx`, `components/ReviewChanges.tsx`
+  (`scripts/teams.test.mjs`): a group's need (trust, review or nothing), the folder typed by
+  its path (no file dialog yet: SSH-88), and the review, field by field, accepted per item or
+  whole; a refusal because the files changed again reads the review again. A change that
+  turns `legacy_algorithms` on carries an amber "Weakens the connection" mark (SSH-158): its
+  `FieldChangeItem::weakens_connection` is the configuration's
+  `FieldChange::weakens_connection`, never a list in the page, and is not read back when
+  accepting. In `src/tree.ts`
+  each open team folder is a `Team` whose root folder is its group row, after the personal
+  rows; folders are told apart across layers by `folderKey`.
+- `src/keymap.ts` (SSH-47, WORK-7, `scripts/keymap.test.mjs`): every command (`COMMANDS`, the
+  palette's), its default keys, the person's own from the settings' `shortcuts` (`bindings`,
+  checked as the configuration checks them), collisions (`conflictOf`, `RESERVED`), the keys a
+  terminal keeps (`isShellKey`) and the keys in force for the terminal and the tooltips
+  (`setKeysInForce`, `isAppKeyInTerminal`, `shownKeys`). App runs every command in one
+  `runCommand`; `components/CommandPalette.tsx` lists them and `components/ShortcutsPage.tsx`
+  changes their keys. `toggle_full_screen` (in `sessions.rs`) is the window's full screen.
+- `src-tauri/src/openssh.rs` (SSH-167, CONN-7): "Import from OpenSSH…", a button of the
+  connections' header. `openssh_import_preview` reads a file (`~/.ssh/config` when none is
+  typed) through the configuration's `import_openssh` and writes nothing; `openssh_import_write`
+  reads it again and writes through `save_openssh_import` under `openssh/`, keeping what is
+  there. `components/ImportOpenSsh.tsx` shows the servers, profiles and the report line by line;
+  `src/importOpenssh.ts` is its logic (`scripts/importOpenssh.test.mjs`).
+- `src-tauri/src/files.rs` (SSH-53): the explorer's commands, by a handle the page holds
+  (`files_open`, `files_list`, `files_make_folder`, `files_rename` (never replacing),
+  `files_delete`, `files_set_permissions`, `files_close`). A name that is not UTF-8 is listed
+  with `readable: false` and nothing is done to it. `src/explorer.ts` is the logic that needs no
+  window (`scripts/explorer.test.mjs`); `components/FileExplorer.tsx` the panel.
+- `src-tauri/src/profiles.rs` (SSH-36): the network profiles' commands and the connection
+  test's (`ProfileFields`, `CheckStepItem`). A test runs as the window's one test, abortable
+  (`futures_util::future::abortable`): cancelling drops it, which closes what it opened. Its
+  questions go through the window's `Prompts`, as a session's do.
+- `src/profiles.ts` (`scripts/profiles.test.mjs`): the profile editor's form and what it
+  saves; `src/connections.ts` the server editor's (`fieldsOf`, `sectionsSaid`, `checkStepText`).
+  `components/Fields.tsx` holds the editors' fields, sections and ordered list of methods;
+  `components/CheckResults.tsx` a test's state and its result.
+- `src-tauri/src/keys.rs` and `src/components/KeysPage.tsx` (SSH-135): the keys and agents
+  page, a category of Settings. `keys_page` gives paths, public fingerprints and the agents'
+  keys (a test serializes it and finds no private key material); `lock_key` locks one key;
+  `load_key_into_agent` loads one of the listed keys, after the page asked, naming the agent.
+  `src/keysPage.ts` is its logic that needs no window (`scripts/keys.test.mjs`).
+  Making and changing keys (SSH-164, AUTH-9), in `components/KeyActions.tsx`:
+  `generate_key_file` (an Ed25519 key where the person says, `~/.ssh/id_ed25519` or the first
+  free `_n` by default from `suggested_key_path`; its folder made owner-only on Unix),
+  `key_public_line` ("Copy public key"), `change_key_passphrase` (not offered for a `.ppk`),
+  `save_key_as_openssh` (a `.ppk` only), each refusing to write over a file; a key made is added
+  to the page's list, and its path can be kept as one of the person's variables
+  (`set_variable`). Passphrases cross as `SecretText` and an empty one is none.
+  `install_key_on_server` adds the key's public line to a server's `authorized_keys`
+  (`Core::install_public_key`): the page asks first, naming the server and the account, and a
+  second time for a guarded environment type (`installQuestions`); it is a command of the
+  window only, never an agent's.
+- `src-tauri/src/onboarding.rs` (SSH-85): `missing_values`, `give_values` (secrets as
+  `SecretText`), and the settings' `user_values`, `set_variable`, `forget_variable`,
+  `set_named_secret`, `forget_named_secret`; the core decides what is asked and what is saved.
+  `components/MissingValues.tsx` asks before `openConnection` opens a tab (a refusal the core
+  gives, such as an untrusted folder, opens the tab, which says why);
+  `components/UserValues.tsx` is Settings → Variables and secrets. Secret fields are read when
+  saved, emptied, and never enter React state (`src/values.ts`, `scripts/values.test.mjs`).
 - `src-tauri/src/settings.rs`: the settings' commands (`get_settings`, `save_settings`,
   `settings_limits`, `system_fonts`, the last listing the system's fixed-width fonts with
   `fontdb`) and the `SettingsChanged` event; `src/settings.ts`, `src/theme.ts` and
@@ -165,9 +371,11 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
   window shares, not from the emulator, and it is not solved (SSH-112).
 - **Memory grows with scrollback lines times columns**: xterm.js keeps every row at full
   width.
-- Measured on Windows, in WSL and on one real Linux laptop (Wayland, integrated GPU).
-  macOS, NVIDIA on Linux, an X11 session and native Wayland key presses are not measured
-  (SSH-113).
+- Measured on Windows, in WSL and on one real Linux laptop (Wayland, integrated GPU), and
+  on a macOS GitHub runner (`spikes/terminal/results/macos-runner.*`): WKWebView works as
+  decided, but a runner has no real GPU, display or keyboard and no trustworthy timing, so
+  its figures are not a Mac's. NVIDIA on Linux, an X11 session and native Wayland key
+  presses are not measured.
 
 ## What the app measured (SSH-152)
 - On Windows (the phase 0 machine), release build: PERF-5 met (3.01 / 4.45 / 17.72 ms), a
@@ -184,8 +392,10 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
   27 MB of private working set (23 to 31) and 55 MB of commit, and was usable 210 ms after
   it was asked for; the first window, 85 MB with no session. Closing four extra windows gave
   back all but about 13 MB. In WSL, drawing in software, a window cost 165 MB and the first
-  406 MB (proportional set size): one `WebKitWebProcess` per window. A real Linux machine and
-  macOS are not measured yet (SSH-141).
+  406 MB (proportional set size): one `WebKitWebProcess` per window. On a macOS runner a
+  window added 85 MB of resident memory (an upper bound), one `com.apple.WebKit.WebContent`
+  each (`spikes/windows/results/macos-runner.*`). A real Linux machine is not measured yet
+  (SSH-141).
 - **Every input from a terminal goes to the core, marked with its view.** xterm.js sends
   the answers to a program's queries (`ESC[6n` cursor reports, device attributes, OSC 10/11
   colors, DECRQM) and focus reports through `onData`, like keys. The page forwards them
@@ -214,8 +424,12 @@ built app with a personal folder and a WebView2 profile of its own, adds a conne
 the dialog, cancels and then accepts the unknown host key, cancels and then answers the
 password, types a command and reads its output on a row of its own, closes the tab, cancels a
 key's passphrase, gives a wrong one and then the right one, and sees a changed key refused with
-its file and line and nothing to accept it. After each answer it checks that the secret is in
-no field and nowhere in the page. Screenshots and a log go to `smoke/out` (CI keeps them).
+its file and line and nothing to accept it. Then (SSH-84) it opens a team folder by its path,
+sees it untrusted and its connection refused, trusts it, changes the connection's host in the
+file while the app runs (turning `legacy_algorithms` on too), waits for the group to say it
+has a change to review, sees the connection refused, reviews the change (the switch marked as
+weakening the connection) and accepts it, and connects. After each answer it checks
+that the secret is in no field and nowhere in the page. Screenshots and a log go to `smoke/out` (CI keeps them).
 - `smoke/build.mjs`: the debug build with the page inside; on Windows its window's
   `additionalBrowserArgs` opens WebView2's debugging port. GitHub's Windows runners ignore
   `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` and WebView2's per-app policy (seen in CI: neither
@@ -235,3 +449,57 @@ no field and nowhere in the page. Screenshots and a log go to `smoke/out` (CI ke
   against the runner's own OpenSSH server with a local user made for the run (Windows runners
   do not run Linux containers), whose shell is `cmd.exe` (`SMOKE_COMMAND`). Its key with a
   passphrase is unknown to that server, so the passphrase is asked and then the password.
+
+### The installers (SSH-75)
+`.github/workflows/release.yml` builds them for a tag on `main` and attaches them to its
+release; a pull request that changes the workflow, `tauri.conf.json` or the release scripts
+rehearses it without publishing. `docs/releasing.md` says how a release is made, what each
+installer is and what people see while they are not signed by the operating system.
+- `tauri.conf.json`'s `bundle` is what the installers are: NSIS per user in English and Spanish
+  (`languages`), macOS 12 as the minimum (PLAT-1), the deb's and rpm's dependency on D-Bus for
+  the keychain. The workflow chooses the formats (`--bundles`), not the file: a local
+  `npm run tauri build` makes every format the system can.
+- `scripts/release.mjs` (tested by `scripts/release.test.mjs`): the versions agree with the tag,
+  the notes of a new release, each installer against PERF-2 (the AppImage reported, not held
+  to it: it carries WebKitGTK).
+- `scripts/budgets.mjs` (tested by `scripts/budgets.test.mjs`, SSH-77): the table of PERF-1 to
+  PERF-8 in the release notes. `launch` times the built app's start to its page's
+  `page_ready` (`src-tauri/src/startup.rs`, which writes `READY_LINE` on stderr only with
+  `SPELAION_REPORT_STARTUP` set) and reads the memory of the app and every process below it;
+  `tree` times the filter; `report` fails on any miss that is not in
+  `scripts/budgets-known-misses.json` (misses the owner knows about, each with its item). What
+  it cannot measure keeps the figure measured by hand in `BY_HAND`: update it when a new
+  measurement is taken.
+- `scripts/start-in-container.sh`: installs one Linux installer in a fresh container and
+  starts the app under a virtual display. WebKitGTK's sandbox is off there only.
+- Found on the way: the NSIS installer is 4.9 MB, and installs into
+  `%LOCALAPPDATA%\SpelaionSSH\spelaionssh-desktop.exe`, with `uninstall.exe` beside it. The
+  release build's window is titled "SpelaionSSH", which the Windows check reads.
+
+### Updates (SSH-76)
+The app updates itself from the project's GitHub releases; `docs/releasing.md`, "Updates" and
+"Signing updates", says what it does and how the key is set.
+- `src-tauri/src/update.rs` (a security file: `.github/CODEOWNERS` covers `*update*`):
+  `check_for_update`, `live_session_count`, `install_update`, and `UpdateProgress`. Tauri's
+  updater plugin downloads and verifies (signature and signed version) before anything closes;
+  `install_update` refuses with `LiveSessions` when more sessions are live than the person was
+  told would close, closes every session through the core, installs and restarts. A failure
+  is `UpdateRefused` (the signature) or `UpdateFailed`; the check's, `UpdateCheckFailed`.
+- The plugin is registered only when the build's configuration has `plugins.updater`, which only
+  `tauri.update.conf.json` gives (merged by the release workflow and the update test): `npm
+  run tauri build` and the smoke build have no updater (`UpdateCheckItem::NotConfigured`). The
+  page has no permission on the plugin's own commands.
+- Pre-releases: the settings' `[updates] prereleases` makes the check read the project's list of
+  releases and pass the newest manifest to the plugin (`newest_manifest`, tested); otherwise the
+  plugin reads the stable manifest of `tauri.update.conf.json`.
+- `--features update-test` (like `measure`, never in a release): at start the app checks and
+  installs, writing each step to `spelaionssh-update-test.jsonl` in the system's temporary
+  folder, which `scripts/update-e2e.mjs` reads. Its configuration lets the updater use HTTP to
+  127.0.0.1; `release.mjs update-config` refuses that for a release.
+- The page: `src/updates.ts` (tested by `scripts/updates.test.mjs`), `components/Updates.tsx`
+  (the notice over the tabs, the update dialog, the Updates category of Settings). The main
+  window checks once at start when the settings say so.
+- Found on the way: Tauri's bundler refuses `createUpdaterArtifacts` without `plugins.updater`
+  in the configuration, and `generate_context!` then needs `serde_json` as a dependency. The
+  CLI (2.13) signs the version into the signature's trusted comment, which
+  `requireSignedVersion` checks.

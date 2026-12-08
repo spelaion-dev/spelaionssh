@@ -38,10 +38,21 @@ what was changed.
 ## Rules
 - `russh` on the `ring` backend: `aws-lc-rs`, its default, needs CMake and NASM on Windows.
 - Only `direct-tcpip` is asked of a hop that is not the last, never a shell.
+- `open_stream_logged` is `open_stream` telling the connection log, as `connect_logged` does
+  (SSH-156).
 - Every hop's key is checked, not only the server's. A changed key is
   `TransportError::HostKeyChanged` with the file and line of the old one; there is no path
   that accepts it. Known hosts: the team folders' reviewed files first (a key any of them
-  pins differently blocks), then the user's and the app's own.
+  pins differently blocks), then the user's and the app's own. A team's file is
+  `KnownHosts::team_files` as its text (`TeamFile`), given by the caller as the person
+  trusted it: the transport never reads a team's file from disk.
+- The known hosts page (`src/known_hosts_page.rs`, SSH-132): `KnownHosts::listing` reads every
+  file line by line (`read_lines`: its number, kind, hosts or "hashed", type and fingerprint);
+  `forget_line` removes one line of the app's own file only if it still says what the page
+  showed, keeping every other byte, written beside it and renamed over it; `trust_authority`
+  appends one `@cert-authority` line. Both refuse when the app's file is the person's own, and
+  take no path: nothing can name another file. Every write of the app's file, `learn`
+  included, holds one lock, so a key learned during a removal is not lost.
 - A key marked `@revoked` for the host in **any** of those files is
   `TransportError::HostKeyRevoked` (file and line), whatever the others trust: every file is
   read before any decides. A host certificate is trusted when an authority a file trusts for
@@ -52,6 +63,14 @@ what was changed.
 - A password asked for (`ask_password`) may be remembered: only when `password_kept(hop)`
   says the interaction keeps that hop's, the person asked, and the server **accepted** it
   (`remember_password`, SSH-34). A wrong one is never handed back to be kept.
+- A password typed for another connection of the same hop (ADR-025): `with_password` asks
+  `Interaction::typed_password(&PasswordHop)` before the person, tells
+  `typed_password_accepted` what the server accepted (typed now or kept) and
+  `forget_typed_password` when it refused the kept one, and then asks the person once. A route's
+  own password (`HopSpec::password`) and keyboard-interactive answers never reach those
+  methods. Every wrapper forwards them (`Timed`); their defaults keep nothing.
+- `Connection::when_ended` is `ended` with no handle in the future: whoever waits on it does
+  not hold the connection open.
 - A key's passphrase is asked at most three times per key file (after a remembered one that
   no longer works, if any); a key is encrypted when `russh` says so, or when its header does
   (PuTTY's `Encryption`, PKCS#8's `BEGIN ENCRYPTED PRIVATE KEY`). A PEM cipher `russh` cannot
@@ -79,6 +98,10 @@ what was changed.
 - A hop's command never runs through a shell (SSH-30): `command_words` splits it,
   `substitute` puts `%h`/`%p` into each argument on its own, a host beginning with `-` is
   refused, and `HopProcess` kills it with everything it started (process group / job object).
+- The connection log (`src/log.rs`, `connect_logged`) is told from the transport's own
+  decisions, never packets: no type of it has a field that could hold a secret, and a key is
+  its path and public fingerprint. A new event is a new variant there, and a test that tries
+  to get a secret into it.
 - A knock waits for no answer and its failure is not an error; the connection after it says
   what happened. Knocks go only from this machine to an address it connects to itself.
 - No message of `TransportError` holds a secret. Hops are counted from 1 in messages and from
@@ -95,9 +118,16 @@ what was changed.
   channels are not counted. Report it as its own error (`SessionRefused`). What to do then
   is ADR-021: the core asks the person before a second connection of the same route. The
   transport never opens one on its own, and `NonInteractive` answers no.
-- **A session channel's first output takes about 45 ms** through a hop, and so does the first
-  channel right after authenticating; the cause is not known (SSH-110). Do not build on it
-  being fast, and do not paper over it.
+- **A session channel's first output took about 45 ms** through a hop, and so did the first
+  channel right after authenticating: Nagle's algorithm on a server's socket waiting for a
+  delayed ACK, which nothing of ours carried (SSH-110, ADR-003's evidence). What carries it:
+  `SessionChannel::nudge`, the terminal's size again (`window-change`, no reply) after a
+  shell's or command's reply through a jump server, and a keepalive in
+  `HopHandler::openssh_ext_host_keys_announced`. Keep both. **Never send a keepalive with
+  `want_reply = false`**: `russh` 0.65.4 queues it as awaiting a reply, and the next real
+  global reply (a remote forward's) is then taken for it and ends the connection. Through jump
+  servers the first channel still takes about 45 ms. `tests/first_output.rs` measures it with
+  `SPELAION_TEST_TIMING=1`.
 - A key with a passphrase loaded without one fails as `KeyIsEncrypted`, with a wrong one as
   `SshKey(Crypto)`: that is how to know to ask, and to ask again.
 - **Do not rely on `russh`'s `known_hosts` helpers** (read in 0.65.4 for ADR-011's
@@ -109,6 +139,14 @@ what was changed.
   with a test for each of these. **Done** (SSH-117): SpelaionDB's parser came with SSH-107;
   SSH-117 added what it lacked (`@revoked` across files, host certificates, its own writer)
   and the tests.
+- **About one P-256 key in 512 does not load in `ssh-key` 0.7.0-rc.12** (SSH-162): OpenSSH
+  writes the private scalar as the shortest `mpint`, 31 bytes or fewer for those keys, and
+  `ssh-key` refuses any P-256 scalar under 32 bytes (`SshKey: length invalid`; `MIN_SIZE` in
+  its `private/ecdsa.rs`). `src/short_key.rs` reads them: the OpenSSH container (decrypted
+  with `ssh-key`'s own KDF and cipher when it has a passphrase), the scalar padded, and the key
+  built only if the scalar gives the file's public point. Every read of a private key goes
+  through `auth::decode_key`. Keys with a GCM cipher are not read that way. When russh's
+  `ssh-key` accepts them, `a_p256_key_with_a_short_scalar_loads` says so and the module can go.
 
 ## Tests
 Against the containers of `testing/docker` (its README has the servers, ports, users and
@@ -122,6 +160,45 @@ Agents on Windows (OpenSSH's and Pageant) are tried by hand; say which were.
 method, four hops, and a failure at each hop in turn named by that hop.
 `tests/agent.rs` runs with `SPELAION_TEST_SSH_AGENT` (any value on Unix, where CI's servers job
 starts an `ssh-agent`; `openssh` or `pageant` on Windows) and puts its own keys into that agent.
+It also loads a key file with a passphrase through `add_key_file` (SSH-135) and checks the agent
+lists it by the fingerprint `key_file` gives.
+
+`src/keygen.rs` (SSH-136, AUTH-9): `generate_key` (Ed25519, with or without a passphrase, and
+its `.pub`), `change_passphrase`, `save_as_openssh` (a `.ppk` or any readable key) and
+`public_line`; `canonical_public_line` rewrites a public key as one line. Every file is new:
+written beside, read back, then put in place; nothing is deleted; a private key is `0600` on
+Unix. Keys come from `russh::keys::key::safe_rng()`.
+
+Remote forwards (SSH-67): `Connection::forward_remote` sends `tcpip-forward` to the last hop
+and registers a receiver by port in the route's `Forwarded` table; `HopHandler` accepts a
+`forwarded-tcpip` channel only for a port in it (others are refused) and hands its stream over.
+Dropping the `RemoteForward` cancels it on the server.
+
+A session's options (SSH-71): `SessionChannel::set_env` and `forward_agent` answer `false` when
+the server refuses, never an error. `forward_agent` first sets the route's `AgentForwarding`
+flag, then asks; `HopHandler::server_channel_open_agent_forward` accepts an
+`auth-agent@openssh.com` channel only when `accepts_server_channel(last_hop, asked)`, and joins
+it to the system's agent (`agents::local_agent_stream`: `$SSH_AUTH_SOCK`, else the OpenSSH
+pipe, then Pageant) with `copy_bidirectional`. The same rule now guards `forwarded-tcpip`
+channels: a jump server never gets one, whatever port it names. Once a session asked, every
+session of that connection shares the forwarded agent, as with OpenSSH's multiplexing.
+
+X11 (SSH-72, `src/x11.rs`): `X11Display::parse` reads `DISPLAY`. On Windows, `:n` is TCP
+`127.0.0.1:6000+n` (VcXsrv, Xming); elsewhere it is `/tmp/.X11-unix/Xn`, or macOS's
+`/path:n`. `SessionChannel::request_x11` takes the route's `X11Forwarding`, one per
+connection so earlier sessions' cookies stay valid: 16 random bytes from `ring` as the
+made-up cookie, and the display's own from `$XAUTHORITY` or `~/.Xauthority`, kept as a
+`Secret`. `HopHandler::server_channel_open_x11` follows `accepts_server_channel`, and
+`X11Forwarding::serve` reads the X11 setup packet (at most 1 KiB of authentication). It drops
+the channel unless the cookie is the made-up one, exactly, and writes the setup to the display
+with the real cookie or none (`rewrite_setup`, unit-tested in both byte orders).
+
+`src/agents.rs` (SSH-135, AUTH-9): the keys page's agents. `agent_state` asks each agent of the
+system (`AgentKind::on_this_system`) for its keys, as algorithm, public fingerprint and comment;
+`key_file` reads a key file's public part as authentication does (`.pub`, the OpenSSH or PuTTY
+key's own public lines, or the key when it has no passphrase); `add_key_file` loads a key into
+an agent, reaching the agent before it asks for the passphrase (`load_key_with`, the same loader
+as a login). Nothing starts or installs an agent.
 
 `tests/connection.rs` writes each test's own `known_hosts` from `keys/hostkeys/<server>/`
 under the address it reaches the server by, so it does not depend on the published ports. To

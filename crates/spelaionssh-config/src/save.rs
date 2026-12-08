@@ -135,13 +135,18 @@ pub enum DeleteError {
 /// Nothing refers to a server by its id yet (a route names a network profile, ADR-017): when
 /// something does, refusing to delete one that is used, naming who uses it (CONN-6), goes here.
 pub fn delete_personal_server(personal: &Path, id: &ConnectionId) -> Result<PathBuf, DeleteError> {
+    delete_server(&personal.join(SERVERS_DIR), id)
+}
+
+/// Deletes server `id` of the `servers/` directory `servers`.
+pub(crate) fn delete_server(servers: &Path, id: &ConnectionId) -> Result<PathBuf, DeleteError> {
     if let Some(reason) = invalid_id_reason(id.as_str()) {
         return Err(DeleteError::InvalidId {
             id: id.as_str().to_owned(),
             reason,
         });
     }
-    let file = server_path(&personal.join(SERVERS_DIR), id);
+    let file = server_path(servers, id);
     match std::fs::remove_file(&file) {
         Ok(()) => Ok(file),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -362,6 +367,7 @@ env = { LANG = "C.UTF-8" }
         server.terminal = Some(TerminalSection {
             term_type: None,
             encoding: Some("iso-8859-1".into()),
+            scheme: None,
         });
         server.session = Some(SessionSection {
             env: Some([("LANG".to_owned(), "C".to_owned())].into_iter().collect()),
@@ -476,6 +482,7 @@ env = { LANG = "C.UTF-8" }
         server.terminal = Some(TerminalSection {
             term_type: Some("vt100".into()),
             encoding: None,
+            scheme: None,
         });
         save_personal_server(dir.path(), &id("prod/web-2"), &server).unwrap();
         let after = read(&path);

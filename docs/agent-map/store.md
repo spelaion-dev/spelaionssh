@@ -4,9 +4,14 @@
 folder. Audit entries, the windows to restore, recent servers.
 
 ## State
-The file, its migrations and recent connections are in (SSH-45). The workspace to restore
-arrives with SSH-46; the audit, with its first writer, with SSH-60. Each adds its tables as a
-new migration.
+The file, its migrations and recent connections are in (SSH-45); the audit, migration 2
+(SSH-60): `audit_entry`, one row per call of an agent, with triggers that refuse an update or a
+delete from any program, and `append_audit` / `audit` (latest first). The workspace to restore,
+migration 3 (SSH-46): `workspace_window`, `workspace_tab` and `workspace_node` (each tab's layout
+in preorder, a node naming its parent), saved whole every time; and `app_run`, whether the app
+is running, so the next start knows a crash from a close. A tab whose rows make no layout is
+left out when read, never an error. Each adds its tables as a new migration. Retention (ADR-013: a setting)
+will need a migration that replaces the delete trigger with a rule of its own.
 
 ## How it is built
 - `Store` is a handle to an actor: one thread owns the `rusqlite` connection and runs the

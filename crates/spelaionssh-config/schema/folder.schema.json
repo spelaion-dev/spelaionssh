@@ -15,6 +15,13 @@
         "$ref": "#/$defs/AuthMethod"
       }
     },
+    "before_connect": {
+      "description": "The person's tool that runs before every server below connects, unless it names its\nown (`\"\"`: none).",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "connect_timeout": {
       "type": [
         "integer",
@@ -35,6 +42,17 @@
       "type": [
         "string",
         "null"
+      ]
+    },
+    "files": {
+      "description": "Merged field by field with the `[files]` of the folders below and the server's. Not\napplied to a Telnet server.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FilesSection"
+        },
+        {
+          "type": "null"
+        }
       ]
     },
     "identity_file": {
@@ -162,6 +180,16 @@
         }
       ]
     },
+    "tools": {
+      "description": "The tools every server below opens in, by name, unless it lists its own.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/ToolUse"
+      }
+    },
     "tunnel": {
       "description": "The name of a network profile of `tunnels/`; `\"\"` for none.",
       "type": [
@@ -191,6 +219,49 @@
         "password",
         "keyboard-interactive"
       ]
+    },
+    "FilesProtocol": {
+      "description": "`files.protocol`.",
+      "type": "string",
+      "enum": [
+        "sftp",
+        "scp"
+      ]
+    },
+    "FilesSection": {
+      "description": "`[files]` (FILE-9): how the file explorer and transfers reach the server.",
+      "type": "object",
+      "properties": {
+        "name_encoding": {
+          "description": "The character encoding of the server's file names, for showing and typing them: a name\nstays the bytes the server gave. `utf-8` when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "port": {
+          "description": "The server's port for files when it is not the shell's: the files then go on a\nconnection of their own, through the same route, never on the session's.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 1
+        },
+        "protocol": {
+          "description": "`sftp` or `scp`, forced. When absent: SFTP, and commands with SCP on a server that has\nno SFTP.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FilesProtocol"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "KnockProtocol": {
       "description": "How a port is knocked (ROUTE-7). In a file it is written `tcp` or `udp`.",
@@ -276,6 +347,13 @@
             "type": "string"
           }
         },
+        "log": {
+          "description": "Write the session's output to a file (TERM-8), where and how the person's settings say:\n`true` turns it on, `false` off. Absent, the settings' `every_session` decides.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "x11": {
           "description": "Forward X11. Off when absent.",
           "type": [
@@ -297,6 +375,13 @@
             "null"
           ]
         },
+        "scheme": {
+          "description": "The color scheme (TERM-4, SSH-49): one of the person's own (`ssh/schemes/<name>.toml`) or\na built-in one (`light`, `dark`). The person's default when absent; a name they do not\nhave falls back to it, saying so.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "type": {
           "description": "The terminal type announced to the server (`TERM`). `xterm-256color` when absent.",
           "type": [
@@ -306,6 +391,37 @@
         }
       },
       "additionalProperties": false
+    },
+    "ToolUse": {
+      "description": "One tool a server opens in (ADR-018): a tool's name, never a program, which only the person\ndefines (`ssh/tools.toml`) or the app brings (`rdp`, `vnc`, `browser`).",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The tool's name.",
+          "type": "string"
+        },
+        "open": {
+          "description": "It opens when the server is opened, instead of a terminal; at most one tool says so,\nand such a server needs no SSH on its target.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "port": {
+          "description": "The server's port the tool reaches; the tool's own when absent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
     }
   }
 }

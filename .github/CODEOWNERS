@@ -27,6 +27,8 @@
 
 # The trust of team folders and its snapshots (ADR-014).
 /crates/**/*trust*                          @petilolz
+/crates/spelaionssh-core/src/transfer/      @petilolz
+/crates/spelaionssh-config/src/transfer.rs  @petilolz
 
 # Agent access, the audit and the MCP server (ADR-011).
 /crates/spelaionssh-mcp/                    @petilolz

@@ -101,7 +101,7 @@ async fn open_session(
         .lock()
         .unwrap()
         .insert(id, SessionHandle { flow: flow.clone(), input });
-    tauri::async_runtime::spawn(session::pump(source, on_data, flow, config));
+    tauri::async_runtime::spawn(session::pump(id, source, on_data, flow, config));
     Ok(())
 }
 
@@ -136,6 +136,8 @@ fn input(request: tauri::ipc::Request<'_>, state: AppState<'_>) -> Result<(), St
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse().ok())
         .ok_or("missing x-session header")?;
+    session::LAST_INPUT_SESSION.store(u64::from(id), Ordering::Release);
+    session::LAST_INPUT_MS.store(session::now_ms(), Ordering::Release);
     state.keys.on_input(received);
     if let Some(session) = state.sessions.lock().unwrap().get(&id) {
         if let Some(tx) = &session.input {

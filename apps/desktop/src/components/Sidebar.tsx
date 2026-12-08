@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { AuthMethodItem, ConnectionKeyItem_Serialize, EnvironmentItem } from "../bindings";
-import { commands } from "../bindings";
+import { problemText } from "../problems";
+import type { ConnectionKeyItem_Serialize, EnvironmentItem } from "../bindings";
+import { commands, events } from "../bindings";
 import {
   type Connection,
   type ConnectionKey,
@@ -11,21 +12,28 @@ import {
   formOf,
   keyText,
   movedSelection,
+  type Section,
+  sectionsSaid,
 } from "../connections";
 import { errorText } from "../errorText";
-import { LIST_KEYS, SHORTCUTS, shortcutText } from "../shortcuts";
+import { shownKeys } from "../keymap";
+import { LIST_KEYS } from "../shortcuts";
+import { canWrite, savePlaces, teamNeed } from "../teams";
 import {
   buildTree,
+  folderKey,
   folderOf,
-  foldersAbove,
   isSelected,
-  moveTargets,
+  keysToReveal,
+  moveTargetsAcross,
   parentIndex,
   parseFilter,
   type Row,
+  rowFolder,
   type Selection,
   selectionOf,
   serverCount,
+  type Team,
   type Tree,
   visibleRows,
 } from "../tree";
@@ -33,8 +41,12 @@ import { ConnectionDialog } from "./ConnectionDialog";
 import { DeleteConnection } from "./DeleteConnection";
 import { EmptyState } from "./EmptyState";
 import { Icon } from "./Icons";
+import { ImportOpenSsh } from "./ImportOpenSsh";
 import { Menu, type MenuItem } from "./Menu";
 import { MoveConnection } from "./MoveConnection";
+import { ProfilesDialog } from "./ProfilesDialog";
+import { OpenTeamFolder } from "./OpenTeamFolder";
+import { ReviewChanges } from "./ReviewChanges";
 
 type TreeState =
   | { readonly kind: "loading" }
@@ -44,11 +56,20 @@ type TreeState =
 type DialogState =
   | { readonly kind: "none" }
   | { readonly kind: "add" }
-  | { readonly kind: "edit"; readonly key: ConnectionKey; readonly form: Form; readonly fileAuth: readonly AuthMethodItem[] | null }
+  | { readonly kind: "edit"; readonly key: ConnectionKey; readonly form: Form; readonly said: ReadonlySet<Section> }
+  | { readonly kind: "view"; readonly key: ConnectionKey; readonly form: Form; readonly said: ReadonlySet<Section> }
+  | { readonly kind: "profiles" }
   | { readonly kind: "delete"; readonly connection: Connection }
-  | { readonly kind: "move"; readonly connection: Connection };
+  | { readonly kind: "move"; readonly connection: Connection }
+  | { readonly kind: "openFolder" }
+  | { readonly kind: "import" }
+  | { readonly kind: "review"; readonly team: Team };
 
 type MenuState = { readonly row: Row; readonly x: number; readonly y: number };
+
+/** A dialog of this panel a command of the palette asked for (SSH-47); `n` makes each ask a new
+ *  one. */
+export type SidebarRequest = { readonly kind: "add" | "openFolder" | "profiles" | "import" | "quick"; readonly n: number };
 
 /** A server being dragged: where it was taken from and, once it moved far enough, the folder
  *  under the pointer (`""` for the top). */
@@ -60,24 +81,43 @@ type Drag = {
   readonly target: string | null;
 };
 
+/** A new server's editor opens on what it needs: its name and host, and how it logs in. */
+const NEW_SERVER_SECTIONS: ReadonlySet<Section> = new Set(["general", "authentication"]);
+
 /** How far the pointer moves before a press becomes a drag, in CSS pixels. */
 const DRAG_DISTANCE = 4;
 
 /** The side panel's connections as a tree (SSH-35, CONN-2, CONN-3, CONN-4, CONN-6): the
  *  directories of `servers/` as folders that open and close, a filter, each server's
  *  environment type as a badge, a context menu, and moving a server by dragging it onto a
- *  folder or with "Move to…". The configuration reads, writes and moves every file. */
+ *  folder or with "Move to…". The configuration reads, writes and moves every file.
+ *  Each open team folder is a group below the personal connections (SSH-84, TEAM-1, TEAM-6):
+ *  it says when it is not trusted or has changes to review, with the action that does it, and
+ *  the tree is read again whenever a file changes on disk. */
 export function Sidebar({
   onHide,
   onOpen,
+  onOpenFiles,
   activeKey,
   followActiveTab,
+  onQuick,
+  reloadTo,
+  request,
 }: {
   onHide: () => void;
   onOpen: (connection: Connection) => void;
+  /** Opens the server's files on their own, in a tab with no terminal (SSH-53). */
+  onOpenFiles: (connection: Connection) => void;
   /** The server of the tab in front, if the tab is a connection's. */
   activeKey: ConnectionKey | null;
   followActiveTab: boolean;
+  /** Opens a quick connection (CONN-5): `null`, or why what was typed is not one. */
+  onQuick: (text: string, legacy: boolean) => Promise<string | null>;
+  /** A connection saved elsewhere (a quick connection's tab): the tree reloads and selects it. */
+  reloadTo: { readonly key: ConnectionKey; readonly n: number } | null;
+  /** A dialog a command asked for: New connection, Open a team folder, Network profiles, or the
+   *  quick connect field. */
+  request?: SidebarRequest | null;
 }) {
   const { t, i18n } = useTranslation("shell");
   const [state, setState] = useState<TreeState>({ kind: "loading" });
@@ -86,14 +126,40 @@ export function Sidebar({
   const [selection, setSelection] = useState<Selection | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [dialog, setDialog] = useState<DialogState>({ kind: "none" });
+  // A command of the palette opens one of this panel's dialogs, or the quick connect field.
+  useEffect(() => {
+    if (!request) return;
+    switch (request.kind) {
+      case "add":
+        setDialog({ kind: "add" });
+        return;
+      case "openFolder":
+        setDialog({ kind: "openFolder" });
+        return;
+      case "profiles":
+        setDialog({ kind: "profiles" });
+        return;
+      case "import":
+        setDialog({ kind: "import" });
+        return;
+      case "quick":
+        document.querySelector<HTMLInputElement>(".quick-connect input")?.focus();
+        return;
+      default: {
+        const unknown: never = request.kind;
+        return unknown;
+      }
+    }
+  }, [request]);
   const [notice, setNotice] = useState<string | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const treeRef = useRef<HTMLUListElement>(null);
   const hide = t("sidePanel.hide");
   const add = t("connections.new");
+  const openFolder = t("teams.openAction");
 
   const reveal = useCallback((key: ConnectionKey) => {
-    setExpanded((current) => new Set([...current, ...foldersAbove(key.id)]));
+    setExpanded((current) => new Set([...current, ...keysToReveal(key)]));
     setSelection({ kind: "server", key });
   }, []);
 
@@ -113,6 +179,38 @@ export function Sidebar({
     void reload();
   }, [reload]);
 
+  // A file changed on disk (a pull, a share, another window): the tree and its team folders'
+  // state are read again, without a restart.
+  useEffect(() => {
+    const listening = events.connectionsChanged.listen(() => void reload());
+    return () => {
+      void listening.then((unlisten) => unlisten());
+    };
+  }, [reload]);
+
+  useEffect(() => {
+    if (reloadTo) void reload(reloadTo.key);
+  }, [reloadTo, reload]);
+
+  // Quick connect (CONN-5): what is typed, and why it was not opened.
+  const [quick, setQuick] = useState("");
+  const [quickProblem, setQuickProblem] = useState<string | null>(null);
+  const [quickOpening, setQuickOpening] = useState(false);
+  // The legacy algorithms for this quick connection alone (ADR-019): the person's tick, never
+  // what was typed; it goes back off once a session opens.
+  const [quickLegacy, setQuickLegacy] = useState(false);
+  const submitQuick = async () => {
+    if (quickOpening || quick.trim() === "") return;
+    setQuickOpening(true);
+    const problem = await onQuick(quick, quickLegacy);
+    setQuickOpening(false);
+    setQuickProblem(problem);
+    if (problem === null) {
+      setQuick("");
+      setQuickLegacy(false);
+    }
+  };
+
   // The tree follows the tab in front, when the settings say so.
   useEffect(() => {
     if (followActiveTab && activeKey) reveal(activeKey);
@@ -130,13 +228,60 @@ export function Sidebar({
     if (currentId) document.getElementById(currentId)?.scrollIntoView({ block: "nearest" });
   }, [currentId]);
 
-  const toggle = (path: string, open?: boolean) =>
+  /** Opens or closes a folder or a team's group, by its `folderKey`. */
+  const toggle = (key: string, open?: boolean) =>
     setExpanded((now) => {
       const next = new Set(now);
-      if (open ?? !next.has(path)) next.add(path);
-      else next.delete(path);
+      if (open ?? !next.has(key)) next.add(key);
+      else next.delete(key);
       return next;
     });
+  const toggleRow = (row: Row, open?: boolean) => {
+    const folder = rowFolder(row);
+    if (folder) toggle(folderKey(folder.team, folder.path), open);
+  };
+
+  const trust = async (team: Team) => {
+    setNotice(null);
+    const result = await commands.trustTeamFolder(team.item.root);
+    if (result.status === "ok") await reload();
+    else setNotice(errorText(t, "trust", result.error));
+  };
+  const setReadOnly = async (team: Team, readOnly: boolean) => {
+    setNotice(null);
+    const result = await commands.setTeamFolderReadOnly(team.item.root, readOnly);
+    if (result.status === "ok") await reload();
+    else setNotice(errorText(t, "readOnly", result.error));
+  };
+  const view = async (connection: Connection) => {
+    setNotice(null);
+    const result = await commands.connectionFields(connection.key);
+    if (result.status === "ok") {
+      setDialog({ kind: "view", key: connection.key, form: formOf(result.data), said: sectionsSaid(result.data) });
+    } else {
+      setNotice(errorText(t, "read", result.error));
+    }
+  };
+  /** The team folder of a connection, `null` for a personal one. */
+  const teamOf = (connection: Connection): Team | null =>
+    connection.key.folder === null ? null : (tree?.teams.find((team) => team.item.root === connection.key.folder) ?? null);
+  /** Whether a connection's file may be changed from here: a personal one, or one of a team
+   *  folder the app may save in (the configuration checks again). */
+  const changeable = (connection: Connection): boolean => {
+    const team = teamOf(connection);
+    return connection.key.folder === null || (team !== null && canWrite(team.item));
+  };
+
+  const closeFolder = async (team: Team) => {
+    setNotice(null);
+    const result = await commands.closeTeamFolder(team.item.root);
+    if (result.status === "ok") {
+      setSelection(null);
+      await reload();
+    } else {
+      setNotice(errorText(t, "closeFolder", result.error));
+    }
+  };
 
   const open = (connection: Connection) => {
     if (connection.listing.kind === "server") onOpen(connection);
@@ -145,7 +290,7 @@ export function Sidebar({
     setNotice(null);
     const result = await commands.connectionFields(connection.key);
     if (result.status === "ok") {
-      setDialog({ kind: "edit", key: connection.key, form: formOf(result.data), fileAuth: result.data.auth });
+      setDialog({ kind: "edit", key: connection.key, form: formOf(result.data), said: sectionsSaid(result.data) });
     } else {
       setNotice(errorText(t, "read", result.error));
     }
@@ -156,10 +301,11 @@ export function Sidebar({
     if (result.status === "ok") await reload(result.data);
     else setNotice(errorText(t, "duplicate", result.error));
   };
+  /** Moves a personal server by dragging it onto a personal folder. */
   const move = async (connection: Connection, folder: string) => {
     if (folder === folderOf(connection.key.id)) return;
     setNotice(null);
-    const result = await commands.moveConnection(connection.key, folder);
+    const result = await commands.moveConnection(connection.key, folder, null);
     if (result.status === "ok") await reload(result.data);
     else setNotice(errorText(t, "move", result.error));
   };
@@ -172,19 +318,57 @@ export function Sidebar({
     closeDialog();
     void reload(key);
   };
+  /** Saved while its editor stays open (to test it): the tree shows it as it is now. */
+  const afterChanged = (key: ConnectionKeyItem_Serialize) => void reload(key);
 
   const menuItems = (row: Row): MenuItem[] => {
-    if (row.kind === "folder") {
-      return [
+    if (row.kind === "folder" || row.kind === "team") {
+      const items: MenuItem[] = [
         row.expanded
-          ? { id: "collapse", label: t("tree.collapse"), onSelect: () => toggle(row.folder.path, false) }
-          : { id: "expand", label: t("tree.expand"), onSelect: () => toggle(row.folder.path, true) },
+          ? { id: "collapse", label: t("tree.collapse"), onSelect: () => toggleRow(row, false) }
+          : { id: "expand", label: t("tree.expand"), onSelect: () => toggleRow(row, true) },
       ];
+      if (row.kind === "team") {
+        const need = teamNeed(row.team.item);
+        if (need.kind === "trust") items.push({ id: "trust", label: t("teams.trust"), onSelect: () => void trust(row.team) });
+        if (need.kind === "review") {
+          items.push({ id: "review", label: t("teams.review"), onSelect: () => setDialog({ kind: "review", team: row.team }) });
+        }
+        if (row.team.item.trust.kind !== "unreachable") {
+          items.push(
+            row.team.item.readOnly
+              ? { id: "writable", label: t("teams.allowSaving"), onSelect: () => void setReadOnly(row.team, false) }
+              : { id: "readOnly", label: t("teams.makeReadOnly"), onSelect: () => void setReadOnly(row.team, true) },
+          );
+        }
+        items.push({ id: "close", label: t("teams.close"), onSelect: () => void closeFolder(row.team) });
+      }
+      return items;
     }
     const connection = row.connection;
     const loads = connection.listing.kind === "server";
+    const files: MenuItem = {
+      id: "files",
+      label: t("connections.openFiles"),
+      disabled: connection.listing.kind !== "server" || connection.listing.protocol !== "ssh",
+      onSelect: () => onOpenFiles(connection),
+    };
+    // A team folder's connection the app may not change (not trusted, read-only, out of
+    // reach): opened from here, and a read-only one viewed in the editor.
+    if (!changeable(connection)) {
+      const team = teamOf(connection);
+      const items: MenuItem[] = [
+        { id: "open", label: t("connections.open"), disabled: !loads, onSelect: () => open(connection) },
+        files,
+      ];
+      if (team?.item.readOnly && team.item.trust.kind === "trusted") {
+        items.push({ id: "view", label: t("connections.view"), disabled: !loads, onSelect: () => void view(connection) });
+      }
+      return items;
+    }
     return [
       { id: "open", label: t("connections.open"), disabled: !loads, onSelect: () => open(connection) },
+      files,
       { id: "edit", label: t("connections.edit"), disabled: !loads, onSelect: () => void edit(connection) },
       { id: "duplicate", label: t("connections.duplicate"), disabled: !loads, onSelect: () => void duplicate(connection) },
       { id: "move", label: t("connections.move"), onSelect: () => setDialog({ kind: "move", connection }) },
@@ -206,26 +390,31 @@ export function Sidebar({
     }
     if (!current) return;
     const next = rows[index + 1];
-    if (event.key === "ArrowRight" && current.kind === "folder") {
+    if (event.key === "ArrowRight" && current.kind !== "server") {
       event.preventDefault();
-      if (!current.expanded) toggle(current.folder.path, true);
+      if (!current.expanded) toggleRow(current, true);
       else if (next && next.depth > current.depth) setSelection(selectionOf(next));
     } else if (event.key === "ArrowLeft") {
       event.preventDefault();
-      if (current.kind === "folder" && current.expanded && terms.length === 0) {
-        toggle(current.folder.path, false);
+      if (current.kind !== "server" && current.expanded && terms.length === 0) {
+        toggleRow(current, false);
       } else {
         const parent = rows[parentIndex(rows, index)];
         if (parent) setSelection(selectionOf(parent));
       }
     } else if (event.key === LIST_KEYS.open) {
       event.preventDefault();
-      if (current.kind === "folder") toggle(current.folder.path);
-      else open(current.connection);
-    } else if (event.key === LIST_KEYS.edit && current.kind === "server" && current.connection.listing.kind === "server") {
+      if (current.kind === "server") open(current.connection);
+      else toggleRow(current);
+    } else if (
+      event.key === LIST_KEYS.edit &&
+      current.kind === "server" &&
+      changeable(current.connection) &&
+      current.connection.listing.kind === "server"
+    ) {
       event.preventDefault();
       void edit(current.connection);
-    } else if (event.key === LIST_KEYS.delete && current.kind === "server") {
+    } else if (event.key === LIST_KEYS.delete && current.kind === "server" && changeable(current.connection)) {
       event.preventDefault();
       setDialog({ kind: "delete", connection: current.connection });
     } else if (event.key === LIST_KEYS.menu || (event.shiftKey && event.key === LIST_KEYS.menuWithShift)) {
@@ -280,7 +469,9 @@ export function Sidebar({
   });
 
   const loaded = state.kind === "loaded";
-  const empty = loaded && state.count === 0;
+  const empty = loaded && state.count === 0 && (tree?.teams.length ?? 0) === 0;
+  // The team folders that wait for the person: each says so, with what does it.
+  const waiting = (tree?.teams ?? []).filter((team) => teamNeed(team.item).kind !== "none");
   const matching = serverCount(rows);
   return (
     <aside id="connections-panel" className="sidebar" aria-labelledby="connections-title">
@@ -294,12 +485,86 @@ export function Sidebar({
         <button
           type="button"
           className="icon-button"
+          aria-label={t("profiles.manage")}
+          title={t("profiles.manage")}
+          onClick={() => setDialog({ kind: "profiles" })}
+        >
+          <Icon name="profiles" />
+        </button>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label={openFolder}
+          title={openFolder}
+          onClick={() => setDialog({ kind: "openFolder" })}
+        >
+          <Icon name="teamFolder" />
+        </button>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label={t("import.menu")}
+          title={t("import.menu")}
+          onClick={() => setDialog({ kind: "import" })}
+        >
+          <Icon name="import" />
+        </button>
+        <button
+          type="button"
+          className="icon-button"
           aria-label={hide}
-          title={t("withShortcut", { label: hide, shortcut: shortcutText(SHORTCUTS.toggleSidePanel) })}
+          title={shownKeys("toggle_side_panel") === "" ? hide : t("withShortcut", { label: hide, shortcut: shownKeys("toggle_side_panel") })}
           onClick={onHide}
         >
           <Icon name="hideSidePanel" />
         </button>
+      </div>
+      <div className="quick-connect">
+        <div className="tree-filter quick-connect-field">
+          <Icon name="session" />
+          <input
+            className="tree-filter-input input-code"
+            aria-label={t("quick.label")}
+            aria-describedby={quickProblem !== null ? "quick-connect-problem" : undefined}
+            aria-invalid={quickProblem !== null ? true : undefined}
+            placeholder={t("quick.placeholder")}
+            spellCheck={false}
+            autoComplete="off"
+            value={quick}
+            disabled={quickOpening}
+            onChange={(event) => {
+              setQuick(event.target.value);
+              setQuickProblem(null);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                void submitQuick();
+              } else if (event.key === "Escape") {
+                setQuick("");
+                setQuickProblem(null);
+              }
+            }}
+          />
+        </div>
+        {quick.trim() !== "" && !quick.trim().toLowerCase().startsWith("telnet://") && (
+          <label className="check-field quick-connect-legacy">
+            <input
+              type="checkbox"
+              className="checkbox"
+              checked={quickLegacy}
+              onChange={(event) => setQuickLegacy(event.target.checked)}
+            />
+            <span>{t("quick.legacy")}</span>
+          </label>
+        )}
+        {quickLegacy && <p className="dialog-warning quick-connect-warning">{t("legacy.warning")}</p>}
+        {quickProblem !== null && (
+          <p id="quick-connect-problem" className="field-error quick-connect-problem">
+            <Icon name="error" />
+            {quickProblem}
+          </p>
+        )}
       </div>
       {loaded && !empty && (
         <div className="tree-filter">
@@ -354,14 +619,12 @@ export function Sidebar({
         >
           {rows.map((row) => (
             <TreeRow
-              key={row.kind === "folder" ? `folder:${row.folder.path}` : keyText(row.connection.key)}
+              key={rowId(row)}
               row={row}
               selected={isSelected(row, selection)}
-              dropTarget={row.kind === "folder" && drag?.target === row.folder.path}
+              dropTarget={row.kind === "folder" && row.folder.team === null && drag?.target === row.folder.path}
               onSelect={() => setSelection(selectionOf(row))}
-              onToggle={() => {
-                if (row.kind === "folder") toggle(row.folder.path);
-              }}
+              onToggle={() => toggleRow(row)}
               onOpen={() => {
                 if (row.kind === "server") open(row.connection);
               }}
@@ -370,22 +633,38 @@ export function Sidebar({
                 setMenu({ row, x, y });
               }}
               onDragStart={(x, y) => {
-                if (row.kind === "server") setDrag({ connection: row.connection, x, y, moving: false, target: null });
+                if (row.kind === "server" && row.connection.key.folder === null) {
+                  setDrag({ connection: row.connection, x, y, moving: false, target: null });
+                }
               }}
             />
           ))}
         </ul>
       )}
+      {loaded && tree?.teamsProblem != null && (
+        <p className="sidebar-banner" role="alert">
+          <Icon name="broken" />
+          <span>{t("teams.listProblem", { detail: problemText(t, tree.teamsProblem) })}</span>
+        </p>
+      )}
+      {waiting.map((team) => (
+        <TeamBanner
+          key={team.item.root}
+          team={team}
+          onTrust={() => void trust(team)}
+          onReview={() => setDialog({ kind: "review", team })}
+        />
+      ))}
       {selectedServer?.listing.kind === "broken" && (
         <p className="sidebar-banner" role="status">
           <Icon name="broken" />
-          <span>{selectedServer.listing.problem}</span>
+          <span>{problemText(t, selectedServer.listing.problem)}</span>
         </p>
       )}
       {current?.kind === "folder" && current.folder.problem !== null && (
         <p className="sidebar-banner" role="status">
           <Icon name="broken" />
-          <span>{t("tree.folderProblem", { detail: current.folder.problem })}</span>
+          <span>{t("tree.folderProblem", { detail: problemText(t, current.folder.problem) })}</span>
         </p>
       )}
       {notice !== null && (
@@ -399,25 +678,72 @@ export function Sidebar({
           x={menu.x}
           y={menu.y}
           label={t("connections.actions", {
-            name: menu.row.kind === "folder" ? menu.row.folder.name : displayName(menu.row.connection),
+            name: menu.row.kind === "server" ? displayName(menu.row.connection) : (rowFolder(menu.row)?.name ?? ""),
           })}
           items={menuItems(menu.row)}
           onClose={() => setMenu(null)}
         />
       )}
       {dialog.kind === "add" && (
-        <ConnectionDialog mode={{ kind: "add" }} initial={EMPTY_FORM} onCancel={closeDialog} onSaved={afterSaved} />
+        <ConnectionDialog
+          mode={{ kind: "add", places: savePlaces(tree?.teams.map((team) => team.item) ?? []) }}
+          initial={EMPTY_FORM}
+          said={NEW_SERVER_SECTIONS}
+          onCancel={closeDialog}
+          onSaved={afterSaved}
+          onChanged={afterChanged}
+        />
       )}
       {dialog.kind === "edit" && (
         <ConnectionDialog
-          mode={{ kind: "edit", key: dialog.key, fileAuth: dialog.fileAuth }}
+          mode={{ kind: "edit", key: dialog.key }}
           initial={dialog.form}
+          said={dialog.said}
           onCancel={closeDialog}
           onSaved={afterSaved}
+          onChanged={afterChanged}
         />
       )}
+      {dialog.kind === "view" && (
+        <ConnectionDialog
+          mode={{ kind: "view", key: dialog.key }}
+          initial={dialog.form}
+          said={dialog.said}
+          onCancel={closeDialog}
+          onSaved={afterSaved}
+          onChanged={afterChanged}
+        />
+      )}
+      {dialog.kind === "profiles" && <ProfilesDialog onClose={closeDialog} />}
       {dialog.kind === "move" && tree && (
-        <MoveConnection connection={dialog.connection} targets={moveTargets(tree)} onCancel={closeDialog} onMoved={afterSaved} />
+        <MoveConnection
+          connection={dialog.connection}
+          targets={moveTargetsAcross(tree, canWrite)}
+          onCancel={closeDialog}
+          onMoved={afterSaved}
+        />
+      )}
+      {dialog.kind === "import" && <ImportOpenSsh onCancel={closeDialog} onImported={() => void reload()} />}
+      {dialog.kind === "openFolder" && (
+        <OpenTeamFolder
+          onCancel={closeDialog}
+          onOpened={(root) => {
+            closeDialog();
+            setExpanded((now) => new Set([...now, folderKey(root, "")]));
+            setSelection({ kind: "folder", team: root, path: "" });
+            void reload();
+          }}
+        />
+      )}
+      {dialog.kind === "review" && (
+        <ReviewChanges
+          root={dialog.team.item.root}
+          name={dialog.team.item.name}
+          onClose={(accepted) => {
+            closeDialog();
+            if (accepted) void reload();
+          }}
+        />
       )}
       {dialog.kind === "delete" && (
         <DeleteConnection
@@ -435,8 +761,56 @@ export function Sidebar({
 }
 
 function rowId(row: Row): string {
-  const text = row.kind === "folder" ? `folder:${row.folder.path}` : `server:${keyText(row.connection.key)}`;
+  const folder = rowFolder(row);
+  const text =
+    folder !== null
+      ? `folder:${folderKey(folder.team, folder.path)}`
+      : row.kind === "server"
+        ? `server:${keyText(row.connection.key)}`
+        : "";
   return `tree-${encodeURIComponent(text)}`;
+}
+
+/** What a team folder that waits for the person says, and the action that does it: trusting
+ *  it (nothing of it is used before), or reviewing what changed since. */
+function TeamBanner({ team, onTrust, onReview }: { team: Team; onTrust: () => void; onReview: () => void }) {
+  const { t } = useTranslation("shell");
+  const need = teamNeed(team.item);
+  switch (need.kind) {
+    case "none":
+      return null;
+    case "trust":
+      return (
+        <div className="team-banner" role="status">
+          <Icon name="teamFolder" />
+          <span className="team-banner-text">{t("teams.untrusted", { name: team.item.name })}</span>
+          <button type="button" className="button" onClick={onTrust}>
+            {t("teams.trust")}
+          </button>
+        </div>
+      );
+    case "review":
+      return (
+        <div className="team-banner" role="status">
+          <Icon name="teamFolder" />
+          <span className="team-banner-text">{t("teams.changed", { name: team.item.name, count: need.changes })}</span>
+          <button type="button" className="button" onClick={onReview}>
+            {t("teams.review")}
+          </button>
+        </div>
+      );
+    case "unreachable":
+      return (
+        <div className="team-banner" role="status">
+          <Icon name="teamFolder" />
+          <span className="team-banner-text">{t("teams.unreachable", { name: team.item.name })}</span>
+        </div>
+      );
+    default: {
+      const unknown: never = need;
+      return unknown;
+    }
+  }
 }
 
 function TreeRow({
@@ -465,6 +839,37 @@ function TreeRow({
     event.preventDefault();
     onMenu(event.clientX, event.clientY);
   };
+  if (row.kind === "team") {
+    const team = row.team;
+    const need = teamNeed(team.item);
+    return (
+      <li
+        id={rowId(row)}
+        ref={indent}
+        role="treeitem"
+        aria-level={row.depth + 1}
+        aria-selected={selected}
+        aria-expanded={row.expanded}
+        className="tree-row tree-folder tree-team"
+        title={team.item.root}
+        onContextMenu={onContextMenu}
+        onClick={() => {
+          onSelect();
+          onToggle();
+        }}
+      >
+        <Icon name={row.expanded ? "chevronOpen" : "chevronClosed"} />
+        <Icon name="teamFolder" />
+        <span className="connection-text">
+          <span className="connection-name">{team.item.name}</span>
+          {need.kind === "trust" && <span className="connection-broken">{t("teams.notTrusted")}</span>}
+          {need.kind === "review" && <span className="connection-broken">{t("teams.toReview", { count: need.changes })}</span>}
+          {need.kind === "unreachable" && <span className="connection-broken">{t("teams.unreachableShort")}</span>}
+          {team.item.readOnly && <span className="badge tone-neutral">{t("teams.readOnly")}</span>}
+        </span>
+      </li>
+    );
+  }
   if (row.kind === "folder") {
     const folder = row.folder;
     return (
@@ -476,7 +881,7 @@ function TreeRow({
         aria-selected={selected}
         aria-expanded={row.expanded}
         className="tree-row tree-folder"
-        data-drop-folder={folder.path}
+        data-drop-folder={folder.team === null ? folder.path : undefined}
         data-drop-target={dropTarget || undefined}
         title={folder.description ?? undefined}
         onContextMenu={onContextMenu}
@@ -557,7 +962,7 @@ function EnvironmentBadge({ environment }: { environment: EnvironmentItem }) {
       );
     case "broken":
       return (
-        <span className="badge tone-neutral" title={t("tree.typesProblem", { detail: environment.problem })}>
+        <span className="badge tone-neutral" title={t("tree.typesProblem", { detail: problemText(t, environment.problem) })}>
           {environment.label}
         </span>
       );

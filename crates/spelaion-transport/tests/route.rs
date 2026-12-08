@@ -20,7 +20,7 @@ use russh::keys::{Algorithm, EcdsaCurve, HashAlg, PublicKeyOrCertificate};
 use spelaion_transport::{
     AuthMethod, ByteStream, ConnectOptions, ConnectionState, HopSpec, HostInfo, Interaction,
     KnownHosts, NonInteractive, ProxyKind, ProxySpec, Route, RouteSpec, Secret, SecretRequest,
-    Target, TransportError,
+    Target, TeamFile, TransportError,
 };
 use spelaionssh_testing as env;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -83,7 +83,10 @@ impl TempKnownHosts {
         let team = self.0.join("team_known_hosts");
         std::fs::write(&team, content).unwrap();
         KnownHosts {
-            team_files: vec![team],
+            team_files: vec![TeamFile {
+                file: team,
+                text: content.to_owned(),
+            }],
             ..self.known()
         }
     }
@@ -144,6 +147,7 @@ fn hop(host: &str, port: u16, identity: &str) -> HopSpec {
         identity_file: Some(key(identity)),
         password: None,
         command: None,
+        certificate: None,
     }
 }
 
@@ -616,8 +620,9 @@ async fn auth_failures_say_which_hop_and_what_was_tried() {
         ) => {
             assert_eq!(user, "nobody");
             // Each key file tried is named, so the person knows which one was refused.
+            let tried: Vec<String> = tried.iter().map(ToString::to_string).collect();
             let key_tried = format!("key {}", key("id_ed25519").display());
-            assert_eq!(tried, &[key_tried.as_str(), "password"]);
+            assert_eq!(tried, [key_tried.as_str(), "password"]);
             // The password is never in the error.
             let shown = format!("{error} {error:?}");
             assert!(!shown.contains("not-the-password"), "{shown}");

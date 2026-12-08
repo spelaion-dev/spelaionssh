@@ -249,7 +249,11 @@ async fn an_unknown_encoding_fails_the_session_naming_it() {
     let Some(SessionState::Failed { failure }) = terminal.states.last() else {
         unreachable!()
     };
-    assert_eq!(failure.kind, FailureKind::Other);
+    assert!(
+        matches!(&failure.kind, FailureKind::Other { detail } if detail.contains("klingon-8")),
+        "{:?}",
+        failure.kind
+    );
     assert!(failure.message.contains("klingon-8"), "{}", failure.message);
     core.close(terminal.session);
 }

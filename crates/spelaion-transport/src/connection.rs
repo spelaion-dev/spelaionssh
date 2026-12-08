@@ -10,11 +10,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use russh::client::Msg;
 use russh::{Channel, ChannelMsg, ChannelOpenFailure};
 
+use crate::log::Log;
 use crate::route::{ByteStream, Route};
 use crate::{
     Algorithms, AnotherConnection, ConnectionState, Interaction, KnownHosts, RouteSpec, RouteStage,
     Target, TransportError,
 };
+use crate::{ChannelKind, LogEvent};
 
 /// Opens `route` and returns the connection to its last hop, authenticated. Every hop's key
 /// is checked against `known_hosts` (ADR-007): a key that changed is
@@ -30,6 +32,28 @@ pub async fn connect(
     interaction: Arc<dyn Interaction>,
     observer: impl Fn(RouteStage) + Send + Sync + 'static,
 ) -> Result<Connection, TransportError> {
+    open(route, known_hosts, interaction, observer, Log::default()).await
+}
+
+/// [`connect`], telling `log` what each hop does as it happens, and what the connection does
+/// afterwards (its channels): the connection log (TERM-12). No [`LogEvent`] can hold a secret.
+pub async fn connect_logged(
+    route: &RouteSpec,
+    known_hosts: &KnownHosts,
+    interaction: Arc<dyn Interaction>,
+    observer: impl Fn(RouteStage) + Send + Sync + 'static,
+    log: impl Fn(LogEvent) + Send + Sync + 'static,
+) -> Result<Connection, TransportError> {
+    open(route, known_hosts, interaction, observer, Log::to(log)).await
+}
+
+async fn open(
+    route: &RouteSpec,
+    known_hosts: &KnownHosts,
+    interaction: Arc<dyn Interaction>,
+    observer: impl Fn(RouteStage) + Send + Sync + 'static,
+    log: Log,
+) -> Result<Connection, TransportError> {
     let Some(last) = route.hops.last() else {
         return Err(TransportError::Other(
             "a connection needs an SSH server, and the route has no hops".into(),
@@ -38,7 +62,8 @@ pub async fn connect(
     let hop = route.hops.len() - 1;
     let host = last.host.clone();
     let (port, user) = (last.port, last.user.clone());
-    let opened = Route::connect_observed(route, known_hosts, interaction, &observer).await?;
+    let opened =
+        Route::connect_logged(route, known_hosts, interaction, &observer, log.clone()).await?;
     Ok(Connection {
         inner: Arc::new(Shared {
             route: opened,
@@ -47,6 +72,7 @@ pub async fn connect(
             port,
             user,
             sessions: Arc::new(AtomicUsize::new(0)),
+            log,
         }),
     })
 }
@@ -63,6 +89,8 @@ struct Shared {
     user: String,
     /// Session channels open on the connection: each holds a [`SessionSlot`].
     sessions: Arc<AtomicUsize>,
+    /// Where the channels opened are told (the connection log).
+    log: Log,
 }
 
 /// One session channel counted in [`Connection::sessions_open`], from the moment the server
@@ -128,6 +156,29 @@ impl Connection {
         }
     }
 
+    /// [`Connection::ended`] without a handle: the future keeps nothing of the connection alive,
+    /// so whoever waits on it does not hold it open. A connection already dropped has ended
+    /// as [`ConnectionState::Closed`], unless it went down first.
+    pub fn when_ended(
+        &self,
+    ) -> impl std::future::Future<Output = ConnectionState> + Send + 'static {
+        let mut state = self.inner.route.state();
+        async move {
+            let ended = state
+                .wait_for(|state| !matches!(state, ConnectionState::Up))
+                .await
+                .map(|ended| ended.clone());
+            match ended {
+                Ok(ended) => ended,
+                // The route is gone with every handle: closed, unless it went down first.
+                Err(_) => match state.borrow().clone() {
+                    ConnectionState::Up => ConnectionState::Closed,
+                    other => other,
+                },
+            }
+        }
+    }
+
     /// A session channel: for a shell with a PTY, a command, or a subsystem (SFTP). A server
     /// that will not open one more (its `MaxSessions`) is [`TransportError::SessionRefused`],
     /// with how many were open, and the connection stays usable. The transport never opens
@@ -136,14 +187,20 @@ impl Connection {
     pub async fn open_session(&self) -> Result<SessionChannel, TransportError> {
         let session = self.session()?;
         match session.channel_open_session().await {
-            Ok(channel) => Ok(SessionChannel {
-                channel: Some(channel),
-                pending: VecDeque::new(),
-                closed: false,
-                hop: self.inner.hop,
-                host: self.inner.host.clone(),
-                slot: Some(SessionSlot::take(&self.inner.sessions)),
-                _connection: self.inner.clone(),
+            Ok(channel) => Ok({
+                self.inner.log.emit(|| LogEvent::ChannelOpened {
+                    kind: ChannelKind::Session,
+                });
+                SessionChannel {
+                    channel: Some(channel),
+                    pending: VecDeque::new(),
+                    closed: false,
+                    hop: self.inner.hop,
+                    host: self.inner.host.clone(),
+                    slot: Some(SessionSlot::take(&self.inner.sessions)),
+                    pty: None,
+                    _connection: self.inner.clone(),
+                }
             }),
             Err(russh::Error::ChannelOpenFailure(failure)) => Err(TransportError::SessionRefused {
                 hop: self.inner.hop,
@@ -178,7 +235,44 @@ impl Connection {
     /// [`TransportError::Target`].
     pub async fn open_direct_tcpip(&self, target: &Target) -> Result<ByteStream, TransportError> {
         let stream = self.inner.route.stream(target).await?;
+        self.inner.log.emit(|| LogEvent::ChannelOpened {
+            kind: ChannelKind::DirectTcpip {
+                host: target.host.clone(),
+                port: target.port,
+            },
+        });
         Ok(stream.keeping(self.inner.clone()))
+    }
+
+    /// A remote forward (SSH-67): the server listens on `address`:`port` (0: a port it
+    /// chooses) and each connection to it arrives as a stream on the forward. Refused when the
+    /// server does not allow it.
+    pub async fn forward_remote(
+        &self,
+        address: &str,
+        port: u32,
+    ) -> Result<RemoteForward, TransportError> {
+        let session = self.session()?;
+        let chosen = session
+            .tcpip_forward(address, port)
+            .await
+            .map_err(|error| {
+                self.failed("the server would not listen for a remote forward", &error)
+            })?;
+        let port = if port == 0 { chosen } else { port };
+        let (sender, incoming) = tokio::sync::mpsc::unbounded_channel();
+        self.inner
+            .route
+            .forwarded()
+            .lock()
+            .expect("lock poisoned")
+            .insert(port, sender);
+        Ok(RemoteForward {
+            address: address.to_owned(),
+            port,
+            incoming,
+            connection: self.clone(),
+        })
     }
 
     /// Closes every hop, in an orderly way, for every handle of it. Its channels end. A
@@ -240,6 +334,49 @@ pub enum ChannelEvent {
     },
 }
 
+/// A remote forward of a [`Connection`]: the port the server listens on, and the streams of
+/// the connections to it. Dropping it stops the forward on the server.
+pub struct RemoteForward {
+    address: String,
+    port: u32,
+    incoming: tokio::sync::mpsc::UnboundedReceiver<ByteStream>,
+    connection: Connection,
+}
+
+impl RemoteForward {
+    /// The port the server listens on.
+    pub fn port(&self) -> u32 {
+        self.port
+    }
+
+    /// The next connection to the forwarded port; `None` once the connection is gone.
+    pub async fn accept(&mut self) -> Option<ByteStream> {
+        self.incoming.recv().await
+    }
+}
+
+impl Drop for RemoteForward {
+    fn drop(&mut self) {
+        self.connection
+            .inner
+            .route
+            .forwarded()
+            .lock()
+            .expect("lock poisoned")
+            .remove(&self.port);
+        // The server stops listening; a connection that is gone has nothing to stop.
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let connection = self.connection.clone();
+            let (address, port) = (self.address.clone(), self.port);
+            runtime.spawn(async move {
+                if let Ok(session) = connection.session() {
+                    let _ = session.cancel_tcpip_forward(address, port).await;
+                }
+            });
+        }
+    }
+}
+
 /// A session channel of a [`Connection`]: one shell, command or subsystem. It is always closed
 /// on the server: by [`SessionChannel::close`], or when it is dropped (phase 0 found that a
 /// dropped `russh` channel is not, and keeps its session on the server). It keeps its
@@ -255,6 +392,8 @@ pub struct SessionChannel {
     host: String,
     /// Counts the channel in [`Connection::sessions_open`] while it is open.
     slot: Option<SessionSlot>,
+    /// The terminal's size, once one was asked for: what the nudge after the start repeats.
+    pty: Option<(u32, u32)>,
     /// Declared last: the channel's close is sent before the connection can go.
     _connection: Arc<Shared>,
 }
@@ -279,19 +418,95 @@ impl SessionChannel {
     ) -> Result<(), TransportError> {
         let channel = self.channel()?;
         let sent = channel.request_pty(true, term, cols, rows, 0, 0, &[]).await;
-        self.reply("a terminal", sent).await
+        self.reply("a terminal", sent).await?;
+        self.pty = Some((cols, rows));
+        Ok(())
+    }
+
+    /// Asks the server to set the environment variable `name` for what starts on this channel:
+    /// `false` when it refuses, as an OpenSSH server does for a name its `AcceptEnv` does not
+    /// list. Before the shell or the command.
+    pub async fn set_env(&mut self, name: &str, value: &str) -> Result<bool, TransportError> {
+        let sent = self.channel()?.set_env(true, name, value).await;
+        self.answer(&format!("the variable {name}"), sent).await
+    }
+
+    /// Asks the server to forward the person's agent for this connection (SSH-71): `false` when
+    /// it refuses. Once asked, the server can open agent channels on the connection while it is
+    /// up, which are joined to the system's agent; until then any it opens is refused. Before
+    /// the shell or the command.
+    pub async fn forward_agent(&mut self) -> Result<bool, TransportError> {
+        // Allowed before asking: the server may open its channel as soon as it agrees.
+        self._connection.route.allow_agent_forwarding();
+        let sent = self.channel()?.agent_forward(true).await;
+        self.answer("agent forwarding", sent).await
+    }
+
+    /// Asks the server to forward X11 to `display` for this channel (SSH-72): `false` when it
+    /// refuses. The server is given a made-up cookie, never the display's own; a program there
+    /// that does not present it is dropped before anything reaches the display. Before the
+    /// shell or the command; the caller checks that the display answers first.
+    pub async fn request_x11(
+        &mut self,
+        display: &crate::x11::X11Display,
+    ) -> Result<bool, TransportError> {
+        let forwarding = self
+            ._connection
+            .route
+            .x11_forwarding(display)
+            .ok_or_else(|| TransportError::Other("no cookie could be made up for X11".into()))?;
+        let sent = self
+            .channel()?
+            .request_x11(
+                true,
+                false,
+                "MIT-MAGIC-COOKIE-1",
+                forwarding.fake_hex(),
+                forwarding.screen(),
+            )
+            .await;
+        self.answer("X11 forwarding", sent).await
     }
 
     /// Starts the user's shell.
     pub async fn shell(&mut self) -> Result<(), TransportError> {
         let sent = self.channel()?.request_shell(true).await;
-        self.reply("a shell", sent).await
+        self.reply("a shell", sent).await?;
+        self.nudge().await;
+        Ok(())
     }
 
     /// Runs `command` (through the user's shell on the server).
     pub async fn exec(&mut self, command: &str) -> Result<(), TransportError> {
         let sent = self.channel()?.exec(true, command).await;
-        self.reply("the command", sent).await
+        self.reply("the command", sent).await?;
+        self.nudge().await;
+        Ok(())
+    }
+
+    /// Through a jump server, sends the last hop a message that asks for no reply, right after
+    /// the shell or the command started (SSH-110). A jump server's sshd leaves Nagle's algorithm
+    /// on for a connection that carries no terminal of its own, and the hop before it delays
+    /// its ACK (about 40 ms on Linux) when it has nothing to send back: the program's first
+    /// output waited behind the start's reply for that ACK. These few bytes cross every hop
+    /// after the reply, and each carries the ACK, so the output leaves at once (first byte
+    /// through two hops: about 48 ms before, a few ms after).
+    ///
+    /// The message is the terminal's size again (`window-change`, no reply): the same size
+    /// changes nothing (the system signals the program only when the size changes), and with no
+    /// terminal an OpenSSH server ignores it. Not a keepalive: one that asks for a reply has
+    /// the server answer before the output, which then waits for that answer's ACK; and
+    /// `russh` 0.65.4 queues one that asks for none as if it awaited a reply, so the next real
+    /// reply (a remote forward's) is taken for its and the connection ends. A failure here is
+    /// the connection's, which the channel reports.
+    async fn nudge(&self) {
+        if self.hop == 0 {
+            return;
+        }
+        let (cols, rows) = self.pty.unwrap_or((0, 0));
+        if let Ok(channel) = self.channel() {
+            let _ = channel.window_change(cols, rows, 0, 0).await;
+        }
     }
 
     /// Starts the subsystem `name` (`sftp`).
@@ -398,20 +613,31 @@ impl SessionChannel {
         what: &str,
         sent: Result<(), russh::Error>,
     ) -> Result<(), TransportError> {
+        if self.answer(what, sent).await? {
+            Ok(())
+        } else {
+            Err(TransportError::Hop {
+                hop: self.hop,
+                host: self.host.clone(),
+                message: format!("the server refused {what}"),
+            })
+        }
+    }
+
+    /// Waits for the server's answer to a request: `true` when it agreed.
+    async fn answer(
+        &mut self,
+        what: &str,
+        sent: Result<(), russh::Error>,
+    ) -> Result<bool, TransportError> {
         sent.map_err(|e| self.failed(&format!("could not ask for {what}"), &e))?;
         loop {
             let Some(channel) = self.channel.as_mut() else {
                 return Err(self.gone());
             };
             match channel.wait().await {
-                Some(ChannelMsg::Success) => return Ok(()),
-                Some(ChannelMsg::Failure) => {
-                    return Err(TransportError::Hop {
-                        hop: self.hop,
-                        host: self.host.clone(),
-                        message: format!("the server refused {what}"),
-                    });
-                }
+                Some(ChannelMsg::Success) => return Ok(true),
+                Some(ChannelMsg::Failure) => return Ok(false),
                 Some(message) => {
                     if let Some(event) = self.event(message) {
                         self.pending.push_back(event);

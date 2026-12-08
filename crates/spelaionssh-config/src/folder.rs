@@ -161,24 +161,16 @@ pub(crate) fn find_servers(servers: &Path) -> Found {
 }
 
 fn read(path: &Path) -> Result<String, FileProblem> {
-    fs::read_to_string(path).map_err(|error| {
-        FileProblem::new(
-            path,
-            ProblemKind::Unreadable,
-            format!("it could not be read: {error}"),
-        )
-    })
+    fs::read_to_string(path).map_err(|error| FileProblem::unreadable(path, &error))
 }
 
 fn walk(dir: &Path, prefix: &str, found: &mut Found) {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) => {
-            found.problems.push(FileProblem::new(
-                dir,
-                ProblemKind::Unreadable,
-                format!("the folder could not be read: {error}"),
-            ));
+            found
+                .problems
+                .push(FileProblem::folder_unreadable(dir, &error));
             return;
         }
     };
@@ -186,21 +178,15 @@ fn walk(dir: &Path, prefix: &str, found: &mut Found) {
         let entry = match entry {
             Ok(entry) => entry,
             Err(error) => {
-                found.problems.push(FileProblem::new(
-                    dir,
-                    ProblemKind::Unreadable,
-                    format!("the folder could not be read: {error}"),
-                ));
+                found
+                    .problems
+                    .push(FileProblem::folder_unreadable(dir, &error));
                 continue;
             }
         };
         let path = entry.path();
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-            found.problems.push(FileProblem::new(
-                &path,
-                ProblemKind::Unreadable,
-                "its name is not valid text",
-            ));
+            found.problems.push(FileProblem::name_not_text(&path));
             continue;
         };
         // A link to a folder is not followed (it could loop); one to a file is read.

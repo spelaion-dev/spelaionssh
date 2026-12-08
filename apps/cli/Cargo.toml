@@ -1,6 +1,6 @@
 [package]
 name = "spelaionssh-cli"
-description = "SpelaionSSH CLI: `check` for a team repository's CI, and the MCP server"
+description = "SpelaionSSH CLI: `check` for a team repository's CI, `import openssh`, and the MCP server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,3 +13,12 @@ path = "src/main.rs"
 
 [lints]
 workspace = true
+
+[dependencies]
+spelaionssh-config.workspace = true
+# `spelaionssh mcp` (SSH-61): the MCP server, on a runtime of its own.
+spelaionssh-mcp.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+
+[dev-dependencies]
+tempfile = "3"

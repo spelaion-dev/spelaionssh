@@ -306,22 +306,14 @@ fn walk(dir: &Path, prefix: &str, found: &mut Vec<FoundProfile>, problems: &mut 
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) => {
-            problems.push(FileProblem::new(
-                dir,
-                ProblemKind::Unreadable,
-                format!("the folder could not be read: {error}"),
-            ));
+            problems.push(FileProblem::folder_unreadable(dir, &error));
             return;
         }
     };
     for entry in entries.flatten() {
         let path = entry.path();
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-            problems.push(FileProblem::new(
-                &path,
-                ProblemKind::Unreadable,
-                "its name is not valid text",
-            ));
+            problems.push(FileProblem::name_not_text(&path));
             continue;
         };
         let Ok(file_type) = entry.file_type() else {
@@ -337,13 +329,7 @@ fn walk(dir: &Path, prefix: &str, found: &mut Vec<FoundProfile>, problems: &mut 
             continue;
         };
         let state = fs::read_to_string(&path)
-            .map_err(|error| {
-                FileProblem::new(
-                    &path,
-                    ProblemKind::Unreadable,
-                    format!("it could not be read: {error}"),
-                )
-            })
+            .map_err(|error| FileProblem::unreadable(&path, &error))
             .and_then(|text| parse_profile(&path, &text));
         found.push(FoundProfile {
             name: format!("{prefix}{stem}"),
@@ -428,6 +414,11 @@ pub(crate) fn route_of(
                 .map_err(|message| problem(format!("hop {number}'s `password`: {message}")))
                 .ok()
         });
+        if hop.command.is_some() && layer.is_some() {
+            problem(format!(
+                "hop {number}: a team folder's file never chooses a program to run (`command`)"
+            ));
+        }
         if hop.command.is_some() && index > 0 {
             problem(format!(
                 "hop {number}: only the first hop can be reached by a command"
@@ -445,6 +436,9 @@ pub(crate) fn route_of(
             identity_file,
             password,
             command: hop.command.clone(),
+            // A profile is SpelaionDB's file and names no certificate (ADR-017): a hop of it
+            // has only the one beside its key.
+            certificate: None,
         });
     }
     if !problems.is_empty() {

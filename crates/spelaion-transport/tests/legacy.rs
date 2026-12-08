@@ -47,6 +47,7 @@ impl Setup {
             identity_file: Some(self.keys.join("id_ed25519")),
             password: None,
             command: None,
+            certificate: None,
         }
     }
 

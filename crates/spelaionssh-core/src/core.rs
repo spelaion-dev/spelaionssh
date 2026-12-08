@@ -9,19 +9,87 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, RwLock, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, Weak};
 
-use spelaion_transport::{Interaction, KnownHosts};
+use spelaion_transport::{Interaction, KnownHosts, KnownHostsError, KnownHostsListing};
 
-use crate::secrets::{Keychain, Programs, SystemKeychain, SystemPrograms};
-use spelaionssh_config::{Config, ConnectionKey, ResolveError, ResolvedEndpoint};
+use crate::check::{self, ConnectionCheck};
+use crate::secrets::{
+    Keychain, Programs, SystemKeychain, SystemPrograms, read_route_secrets_with, read_secrets_with,
+};
+use spelaionssh_config::{
+    Config, ConnectionKey, ProfileResolveError, QuickTarget, ResolveError, ResolvedConnection,
+    ResolvedEndpoint,
+};
 use tokio::sync::mpsc;
 
 use crate::actor::{self, Again, Command, Start};
+use crate::connection_log::{Lines, LogLine};
+use crate::containers::InContainer;
 use crate::event::CoreEvent;
 use crate::routes::Routes;
 use crate::session::{SessionId, SessionKind, SessionSummary, TerminalSize, ViewId};
 use crate::view::{InputOrigin, RECENT_OUTPUT_DEFAULT_BYTES, ViewSink};
+
+/// What only the person can do when a connection failed (MCP-4), so an agent is told it
+/// instead of being asked anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PersonAction {
+    /// An unknown server's key: they check it and accept it in SpelaionSSH.
+    AcceptKey,
+    /// A passphrase or a password nobody keeps: they keep it, or load the key into an agent.
+    GiveSecret,
+    /// A changed or revoked key: they check it in SpelaionSSH; nothing accepts it here.
+    CheckKey,
+}
+
+impl PersonAction {
+    /// What `error` needs from the person, if anything.
+    pub(crate) fn of(error: &spelaion_transport::TransportError) -> Option<Self> {
+        use spelaion_transport::TransportError;
+        match error {
+            TransportError::HostKeyRejected { .. } => Some(Self::AcceptKey),
+            TransportError::Auth { .. } | TransportError::Cancelled => Some(Self::GiveSecret),
+            TransportError::HostKeyChanged { .. } | TransportError::HostKeyRevoked { .. } => {
+                Some(Self::CheckKey)
+            }
+            TransportError::Connect { .. }
+            | TransportError::Timeout { .. }
+            | TransportError::Proxy { .. }
+            | TransportError::Target { .. }
+            | TransportError::SessionRefused { .. }
+            | TransportError::Hop { .. }
+            | TransportError::Other(_) => None,
+        }
+    }
+
+    /// What an agent reads about it.
+    pub(crate) fn words(self) -> &'static str {
+        match self {
+            Self::AcceptKey => {
+                "the person opens this connection once in SpelaionSSH, checks the server's key and                  accepts it; then call again"
+            }
+            Self::GiveSecret => {
+                "it needs something only the person can give (a key's passphrase, a password): they                  keep it in SpelaionSSH or load the key into their SSH agent; then call again"
+            }
+            Self::CheckKey => {
+                "the person checks it in SpelaionSSH; nothing accepts a changed or revoked key here"
+            }
+        }
+    }
+}
+
+/// What an agent reads when its connection failed (MCP-4): what failed, and, where a person
+/// must act, what they do in the app. Nothing is ever asked of the agent.
+fn agent_says(error: &spelaion_transport::TransportError) -> String {
+    match PersonAction::of(error) {
+        Some(action) => format!("{error}: {}", action.words()),
+        None => error.to_string(),
+    }
+}
+
+/// How long a connection an agent used stays open once idle, unless set otherwise.
+pub const AGENT_IDLE_DEFAULT: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// The core: every session of this run, and the views attached to them. Cloning it gives
 /// another handle to the same core. Dropping the last handle ends every session.
@@ -57,6 +125,19 @@ impl<T> Subscription<T> {
     }
 }
 
+/// Why a connection test could not start. Failing to connect is not one: it is a step of the
+/// [`ConnectionCheck`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CheckError {
+    #[error(transparent)]
+    Resolve(ResolveError),
+    #[error(transparent)]
+    Profile(ProfileResolveError),
+    /// A password reference could not be read (a keychain, `op`, a command).
+    #[error("{message}")]
+    Secrets { message: String },
+}
+
 /// What every handle of the core and every session's actor share.
 pub(crate) struct Shared {
     /// What `open` resolves with: the files as last loaded. Sessions already open keep the
@@ -67,8 +148,20 @@ pub(crate) struct Shared {
     /// What runs `op://` and `cmd:` password references.
     programs: Arc<dyn Programs>,
     routes: Routes,
+    /// Uploads and downloads, for every window (SSH-52).
+    transfers: crate::transfers::Transfers,
+    /// Port forwards, for every window (SSH-67).
+    forwards: crate::forwards::Forwards,
+    /// External tools started, for every window (SSH-127).
+    tools: crate::tools::Tools,
+    /// The person's own X server, which the app may start and stop (SSH-133).
+    x_server: crate::x_server::XServer,
     next_session: AtomicU64,
     next_view: AtomicU64,
+    /// The last key the person typed, which sets the other sessions' pace (SSH-112).
+    typing: Arc<crate::pacing::Typing>,
+    /// How long a connection an agent used stays open once idle, in milliseconds (ADR-011).
+    agent_idle_ms: AtomicU64,
     directory: Mutex<Directory>,
 }
 
@@ -82,7 +175,24 @@ struct Directory {
 struct Entry {
     summary: SessionSummary,
     commands: mpsc::UnboundedSender<Command>,
+    /// A quick connection's target (CONN-5): what it is resolved from again to reconnect, since
+    /// no file holds it.
+    quick: Option<QuickTarget>,
+    /// Its connection log, for as long as the session exists.
+    log: Lines,
+    /// A container or pod session's container (SSH-94, SSH-104): applied again to its host's
+    /// connection to reconnect.
+    container: Option<InContainer>,
 }
+
+/// The command "Install on a server" runs (SSH-136): fixed, the key read from its standard
+/// input. Owner-only permissions for what it makes (`umask 077`); a file whose last line has no
+/// end gets one first, so the key is never joined to another line; the key is added once.
+const INSTALL_PUBLIC_KEY: &str = "umask 077; mkdir -p \"$HOME/.ssh\" && f=\"$HOME/.ssh/authorized_keys\" && \
+     touch \"$f\" && IFS= read -r line && \
+     if grep -qxF -- \"$line\" \"$f\"; then echo present; else \
+     if [ -s \"$f\" ] && [ -n \"$(tail -c 1 \"$f\")\" ]; then echo >> \"$f\"; fi && \
+     printf '%s\\n' \"$line\" >> \"$f\" && echo added; fi";
 
 impl Core {
     /// A core that resolves connections with `config` and checks every server's key against
@@ -114,11 +224,124 @@ impl Core {
                 keychain,
                 programs,
                 routes: Routes::new(known_hosts),
+                transfers: crate::transfers::Transfers::new(),
+                forwards: crate::forwards::Forwards::new(),
+                tools: crate::tools::Tools::new(),
+                x_server: crate::x_server::XServer::default(),
                 next_session: AtomicU64::new(1),
                 next_view: AtomicU64::new(1),
+                typing: Arc::new(crate::pacing::Typing::new()),
+                agent_idle_ms: AtomicU64::new(AGENT_IDLE_DEFAULT.as_millis() as u64),
                 directory: Mutex::new(Directory::default()),
             }),
         }
+    }
+
+    /// Runs `read` with the files as last loaded; the lock is never held across an `.await`.
+    pub(crate) fn with_config<R>(&self, read: impl FnOnce(&Config) -> R) -> R {
+        let config = self.shared.config();
+        read(&config)
+    }
+
+    /// The connections agents may see, with what each allows (`ssh/agents.toml`).
+    pub(crate) fn agent_access_list(
+        &self,
+    ) -> Vec<(ConnectionKey, spelaionssh_config::AgentAccess)> {
+        self.with_config(Config::agent_connections)
+    }
+
+    /// Exports the personal servers `ids` (every one when empty), with their folder files,
+    /// profiles and keychain values, sealed with `passphrase` (ADR-023).
+    pub fn export_personal(
+        &self,
+        ids: &[spelaionssh_config::ConnectionId],
+        passphrase: &spelaion_transport::Secret,
+        confirm: &spelaion_transport::Secret,
+    ) -> Result<(Vec<u8>, crate::transfer::ExportSummary), crate::transfer::TransferError> {
+        let config = self.shared.config();
+        crate::transfer::export(
+            &config,
+            &*self.shared.keychain,
+            ids,
+            passphrase,
+            confirm,
+            crate::transfer::Cost::EXPORT,
+        )
+    }
+
+    /// What importing `file` would do, without writing anything.
+    pub fn preview_import(
+        &self,
+        file: &[u8],
+        passphrase: &spelaion_transport::Secret,
+    ) -> Result<Vec<crate::transfer::PreviewItem>, crate::transfer::TransferError> {
+        let personal = self.shared.config().personal_folder().to_path_buf();
+        crate::transfer::preview(file, passphrase, &personal, &*self.shared.keychain)
+    }
+
+    /// Imports `file` into the personal folder and the keychain; reload the configuration
+    /// afterwards.
+    pub fn import_personal(
+        &self,
+        file: &[u8],
+        passphrase: &spelaion_transport::Secret,
+        replace: &[(spelaionssh_config::ItemKind, String)],
+    ) -> Result<Vec<crate::transfer::ImportedItem>, crate::transfer::TransferError> {
+        let personal = self.shared.config().personal_folder().to_path_buf();
+        crate::transfer::import(file, passphrase, &personal, &*self.shared.keychain, replace)
+    }
+
+    /// What `key` needs that this person has not given (TEAM-8): its `${user.*}` variables
+    /// with no value and its named secrets not in the keychain, to ask together, once. A team
+    /// folder's connection that is not trusted, or changed, is refused first.
+    pub fn missing_values(
+        &self,
+        key: &ConnectionKey,
+    ) -> Result<crate::onboarding::MissingValues, ResolveError> {
+        let config = self.shared.config();
+        crate::onboarding::missing_values(&config, key, &*self.shared.keychain)
+    }
+
+    /// Saves what the person typed for `key`'s missing values; only values `key` misses now
+    /// are taken, or nothing is saved. Reload the configuration afterwards.
+    pub fn give_values(
+        &self,
+        key: &ConnectionKey,
+        given: crate::onboarding::GivenValues,
+    ) -> Result<(), crate::onboarding::OnboardingError> {
+        let config = self.shared.config();
+        crate::onboarding::give_values(&config, key, &*self.shared.keychain, given)
+    }
+
+    /// Every named secret this person's connections use, with whether the keychain holds it.
+    pub fn named_secrets(&self) -> Vec<crate::onboarding::StoredSecret> {
+        let config = self.shared.config();
+        crate::onboarding::named_secrets(&config, &*self.shared.keychain)
+    }
+
+    /// Changes a named secret, for every connection that names it.
+    pub fn set_named_secret(
+        &self,
+        entry: &str,
+        secret: &spelaion_transport::Secret,
+    ) -> Result<(), crate::onboarding::OnboardingError> {
+        let config = self.shared.config();
+        crate::onboarding::set_named_secret(&config, &*self.shared.keychain, entry, secret)
+    }
+
+    /// Removes a variable's value from `user.toml`. Reload the configuration afterwards.
+    pub fn forget_variable(&self, name: &str) -> Result<(), crate::onboarding::OnboardingError> {
+        let config = self.shared.config();
+        crate::onboarding::forget_variable(&config, name)
+    }
+
+    /// Removes a named secret from the keychain.
+    pub fn forget_named_secret(
+        &self,
+        entry: &str,
+    ) -> Result<(), crate::onboarding::OnboardingError> {
+        let config = self.shared.config();
+        crate::onboarding::forget_named_secret(&config, &*self.shared.keychain, entry)
     }
 
     /// Every later change, in order. Subscribe, then ask [`Core::sessions`], then follow
@@ -155,21 +378,198 @@ impl Core {
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .resolve(key)?;
-        let kind = match connection.endpoint {
-            ResolvedEndpoint::Ssh { .. } => SessionKind::Ssh,
-            ResolvedEndpoint::Telnet { .. } => SessionKind::Telnet,
+        Ok(self.start(connection, Some(key.clone()), None, None, size, interaction))
+    }
+
+    /// Opens a session in a container of `key`'s host (SSH-94, CONT-2, CONT-3): its shell or its
+    /// followed logs, on an exec channel with a PTY of the host's connection, so nothing logs
+    /// in again when one is open. The name is checked before anything is sent (ADR-022). The
+    /// session has the usual lifecycle and views; its state says when the container ended.
+    pub fn open_container(
+        &self,
+        key: &ConnectionKey,
+        target: crate::containers::ContainerTarget,
+        size: TerminalSize,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<SessionId, crate::containers::ContainerError> {
+        use crate::containers::ContainerError;
+        let connection = self
+            .shared
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .resolve(key)
+            .map_err(|error| ContainerError::Unavailable(error.to_string()))?;
+        // The name, checked before anything else.
+        target.command()?;
+        let target = InContainer::Engine(target);
+        let connection = in_container(connection, &target).map_err(ContainerError::Unavailable)?;
+        Ok(self.start(
+            connection,
+            Some(key.clone()),
+            None,
+            Some(target),
+            size,
+            interaction,
+        ))
+    }
+
+    /// Opens a session in a pod's container through the `kubectl` of `key`'s host (SSH-104,
+    /// CONT-10): its shell or its followed logs, on an exec channel with a PTY of the host's
+    /// connection, as a container's are, through the host's whole route. The host's kubeconfig
+    /// and account decide what is allowed: a refusal is `kubectl`'s message in the session,
+    /// which then ends. Every name is checked before anything is sent (ADR-022). Its state says
+    /// when the pod no longer runs.
+    pub fn open_pod_on_host(
+        &self,
+        key: &ConnectionKey,
+        target: crate::kube::PodTarget,
+        size: TerminalSize,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<SessionId, crate::kube::KubeError> {
+        use crate::kube::KubeError;
+        target.host_command()?;
+        let connection = self
+            .shared
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .resolve(key)
+            .map_err(|error| KubeError::HostUnavailable {
+                message: error.to_string(),
+            })?;
+        let target = InContainer::Pod(target);
+        let connection = in_container(connection, &target)
+            .map_err(|message| KubeError::HostUnavailable { message })?;
+        Ok(self.start(
+            connection,
+            Some(key.clone()),
+            None,
+            Some(target),
+            size,
+            interaction,
+        ))
+    }
+
+    /// Opens a session of a program on this machine, behind a pseudo-terminal (SSH-92, ADR-015):
+    /// the same lifecycle, views, copy of the screen and backpressure as a server's. The
+    /// program is found here first (on Windows by its full `.exe`, with `PATHEXT`), and refused
+    /// with why when it is not on this machine; it runs from its list of arguments, never a
+    /// shell line. Reconnecting starts it again. Only the person opens one.
+    pub fn open_local(
+        &self,
+        program: crate::local::LocalProgram,
+        size: TerminalSize,
+    ) -> Result<SessionId, String> {
+        let path = crate::tools::find_program(&program.program)?;
+        let session = SessionId(self.shared.next_session.fetch_add(1, Ordering::Relaxed));
+        let (commands, receiver) = mpsc::unbounded_channel();
+        let log: Lines = Arc::default();
+        let state = crate::session::SessionState::Connecting {
+            stage: crate::session::ConnectStage::Opening,
+        };
+        let summary = SessionSummary {
+            session,
+            kind: SessionKind::Local,
+            connection: None,
+            name: program.name.clone(),
+            state: state.clone(),
+            connection_number: None,
+            legacy_algorithms: Vec::new(),
+            notices: Vec::new(),
+        };
+        {
+            let mut directory = self.shared.directory();
+            directory.announce(CoreEvent::SessionOpened {
+                session,
+                kind: SessionKind::Local,
+                connection: None,
+                name: summary.name.clone(),
+                state,
+            });
+            directory.sessions.insert(
+                session,
+                Entry {
+                    summary,
+                    commands,
+                    quick: None,
+                    log: log.clone(),
+                    container: None,
+                },
+            );
+        }
+        tokio::spawn(actor::run_local(actor::StartLocal {
+            session,
+            program: path,
+            args: program.args,
+            routes: self.shared.routes.clone(),
+            size,
+            recent_output_bytes: RECENT_OUTPUT_DEFAULT_BYTES,
+            commands: receiver,
+            log,
+            core: Arc::downgrade(&self.shared),
+            typing: self.shared.typing.clone(),
+        }));
+        Ok(session)
+    }
+
+    /// Opens a quick connection (CONN-5): `target` with every default, no file saved. It is
+    /// reconnected from the same target; no key of it names a saved connection.
+    pub fn open_quick(
+        &self,
+        target: &QuickTarget,
+        size: TerminalSize,
+        interaction: Arc<dyn Interaction>,
+    ) -> SessionId {
+        let connection = self
+            .shared
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .resolve_quick(target);
+        self.start(
+            connection,
+            None,
+            Some(target.clone()),
+            None,
+            size,
+            interaction,
+        )
+    }
+
+    /// Starts the session of a resolved connection; `key` is its saved connection, if any.
+    fn start(
+        &self,
+        connection: ResolvedConnection,
+        key: Option<ConnectionKey>,
+        quick: Option<QuickTarget>,
+        container: Option<InContainer>,
+        size: TerminalSize,
+        interaction: Arc<dyn Interaction>,
+    ) -> SessionId {
+        use crate::containers::ContainerSession;
+        let kind = match (
+            &connection.endpoint,
+            container.as_ref().map(InContainer::session),
+        ) {
+            (_, Some(ContainerSession::Shell)) => SessionKind::ContainerShell,
+            (_, Some(ContainerSession::Logs)) => SessionKind::ContainerLogs,
+            (ResolvedEndpoint::Ssh { .. }, None) => SessionKind::Ssh,
+            (ResolvedEndpoint::Telnet { .. }, None) => SessionKind::Telnet,
         };
         let session = SessionId(self.shared.next_session.fetch_add(1, Ordering::Relaxed));
         let (commands, receiver) = mpsc::unbounded_channel();
+        let log: Lines = Arc::default();
         let state = actor::first_state(&connection);
         let summary = SessionSummary {
             session,
             kind,
-            connection: Some(key.clone()),
+            connection: key,
             name: connection.name.clone(),
             state: state.clone(),
             connection_number: None,
             legacy_algorithms: Vec::new(),
+            notices: Vec::new(),
         };
         {
             let mut directory = self.shared.directory();
@@ -180,9 +580,16 @@ impl Core {
                 name: summary.name.clone(),
                 state,
             });
-            directory
-                .sessions
-                .insert(session, Entry { summary, commands });
+            directory.sessions.insert(
+                session,
+                Entry {
+                    summary,
+                    commands,
+                    quick,
+                    log: log.clone(),
+                    container: container.clone(),
+                },
+            );
         }
         tokio::spawn(actor::run(Start {
             session,
@@ -194,9 +601,108 @@ impl Core {
             size,
             recent_output_bytes: RECENT_OUTPUT_DEFAULT_BYTES,
             commands: receiver,
+            log,
             core: Arc::downgrade(&self.shared),
+            typing: self.shared.typing.clone(),
+            container,
         }));
-        Ok(session)
+        session
+    }
+
+    /// Tests the connection `key` (ROUTE-5): each part of its route reached in order on a
+    /// connection of its own, its secrets read as a session reads them, its questions asked
+    /// through `interaction`. No session is opened and nothing typed is remembered. A failure
+    /// to connect is a step of the result, not an error here.
+    pub async fn check_connection(
+        &self,
+        key: &ConnectionKey,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<ConnectionCheck, CheckError> {
+        let connection = self
+            .shared
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .resolve(key)
+            .map_err(CheckError::Resolve)?;
+        let (owned, keychain, programs) = (
+            connection.clone(),
+            self.shared.keychain.clone(),
+            self.shared.programs.clone(),
+        );
+        let read = tokio::task::spawn_blocking(move || {
+            read_secrets_with(
+                &owned,
+                keychain.as_ref(),
+                &|name| std::env::var(name).ok(),
+                programs.as_ref(),
+            )
+        })
+        .await
+        .map_err(|_| CheckError::Secrets {
+            message: "reading the route's passwords stopped".into(),
+        })?
+        .map_err(|error| CheckError::Secrets {
+            message: error.to_string(),
+        })?;
+        let subject = check::of_connection(&connection, read.secrets);
+        Ok(check::run(subject, self.shared.routes.known_hosts(), interaction).await)
+    }
+
+    /// Tests the personal network profile `name` alone: its proxy and its hops in order, the
+    /// last hop logged in to, as [`Core::check_connection`] does for a server.
+    pub async fn check_profile(
+        &self,
+        name: &str,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<ConnectionCheck, CheckError> {
+        let (route, network) = self
+            .shared
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .resolve_personal_profile(name)
+            .map_err(CheckError::Profile)?;
+        let (owned, keychain, programs) = (
+            route.clone(),
+            self.shared.keychain.clone(),
+            self.shared.programs.clone(),
+        );
+        let read = tokio::task::spawn_blocking(move || {
+            read_route_secrets_with(
+                &owned,
+                keychain.as_ref(),
+                &|name| std::env::var(name).ok(),
+                programs.as_ref(),
+            )
+        })
+        .await
+        .map_err(|_| CheckError::Secrets {
+            message: "reading the route's passwords stopped".into(),
+        })?
+        .map_err(|error| CheckError::Secrets {
+            message: error.to_string(),
+        })?;
+        let subject = check::of_profile(&route, network, read.secrets);
+        Ok(check::run(subject, self.shared.routes.known_hosts(), interaction).await)
+    }
+
+    /// Every `known_hosts` the core checks servers against, line by line (SSH-132): the app's
+    /// own, the person's, each trusted team folder's.
+    pub fn known_hosts(&self) -> KnownHostsListing {
+        self.shared.routes.known_hosts().listing()
+    }
+
+    /// Removes line `line` of the app's own `known_hosts`, only if it still says `text`: how a
+    /// server whose key really changed is reached again, and the next connection asks for its
+    /// key as a first-time one. Only the app's own file is written; nothing connects.
+    pub fn forget_host_key(&self, line: usize, text: &str) -> Result<(), KnownHostsError> {
+        self.shared.routes.known_hosts().forget_line(line, text)
+    }
+
+    /// Trusts the host certificates `key` signs for `hosts`, in the app's own `known_hosts`.
+    pub fn trust_host_authority(&self, hosts: &str, key: &str) -> Result<(), KnownHostsError> {
+        self.shared.routes.known_hosts().trust_authority(hosts, key)
     }
 
     /// The files as they are now, loaded again by the adapter (a connection was added or
@@ -221,21 +727,51 @@ impl Core {
         session: SessionId,
         interaction: Arc<dyn Interaction>,
     ) -> Result<(), ResolveError> {
-        let key = self
-            .shared
-            .directory()
-            .sessions
-            .get(&session)
-            .and_then(|entry| entry.summary.connection.clone());
-        let Some(key) = key else {
-            return Ok(());
+        let found = self.shared.directory().sessions.get(&session).map(|entry| {
+            (
+                entry.summary.kind,
+                entry.summary.connection.clone(),
+                entry.quick.clone(),
+                entry.container.clone(),
+            )
+        });
+        // The directory's lock is let go before anything is sent: sending takes it again.
+        let (key, quick, container) = match found {
+            // A local session starts its program again (SSH-92).
+            Some((SessionKind::Local, _, _, _)) => {
+                self.shared.send(session, Command::Restart);
+                return Ok(());
+            }
+            Some((
+                SessionKind::Ssh
+                | SessionKind::Telnet
+                | SessionKind::ContainerShell
+                | SessionKind::ContainerLogs,
+                key,
+                quick,
+                container,
+            )) => (key, quick, container),
+            None => return Ok(()),
         };
-        let connection = self
+        let config = self
             .shared
             .config
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .resolve(&key)?;
+            .clone();
+        let connection = match (key, quick) {
+            (Some(key), _) => config.resolve(&key)?,
+            (None, Some(target)) => config.resolve_quick(&target),
+            (None, None) => return Ok(()),
+        };
+        // A container session opens the same container again, on its host's connection.
+        let connection = match &container {
+            Some(target) => match in_container(connection, target) {
+                Ok(connection) => connection,
+                Err(_) => return Ok(()),
+            },
+            None => connection,
+        };
         self.shared.send(
             session,
             Command::Reconnect(Box::new(Again {
@@ -244,6 +780,579 @@ impl Core {
             })),
         );
         Ok(())
+    }
+
+    /// The keys page's keys (SSH-135, SSH-163): every key file a server names, with the files
+    /// as last loaded, the ones the person added and the default ones; whether each is unlocked
+    /// or in the keychain is `prompts`'.
+    pub fn keys(&self, prompts: &crate::Prompts) -> Vec<crate::keys::KeyEntry> {
+        let config = self
+            .shared
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        crate::keys::keys(&config, prompts)
+    }
+
+    /// Opens the files of `key`'s server (ADR-010, SSH-51): an SFTP channel on its route's
+    /// connection, the one its sessions use, so nothing logs in again when one is open. Its
+    /// `[files]` decide the rest (FILE-9): SCP forced, or SFTP with no fallback; another port,
+    /// on a connection of their own through the same route, with the secrets it reads and the
+    /// keys the person unlocked; the encoding names are shown and typed in. A
+    /// server with no connection yet is connected to as a session would be, its secrets read
+    /// and its questions asked through `interaction`. Every SFTP channel is a session the server
+    /// counts (ADR-021).
+    pub async fn open_files(
+        &self,
+        key: &ConnectionKey,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<crate::files::Files, crate::files::FilesError> {
+        self.files(key, interaction, None).await
+    }
+
+    /// [`Core::open_files`] as another account of the server (FILE-8, SSH-59): its SFTP program
+    /// started through `sudo` (`sudo -n`, or with the login user's password asked through
+    /// `interaction` when `sudo` wants one), for the explorer and every transfer of these files.
+    /// `user` is a plain account name; anything else is refused before the server is asked.
+    pub async fn open_files_as(
+        &self,
+        key: &ConnectionKey,
+        user: &str,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<crate::files::Files, crate::files::FilesError> {
+        self.files(key, interaction, Some(user)).await
+    }
+
+    async fn files(
+        &self,
+        key: &ConnectionKey,
+        interaction: Arc<dyn Interaction>,
+        as_user: Option<&str>,
+    ) -> Result<crate::files::Files, crate::files::FilesError> {
+        let (connection, route) = self.connection_and_route(key).await?;
+        crate::files::Files::open(
+            self.shared.routes.clone(),
+            connection,
+            route,
+            interaction,
+            as_user,
+            crate::routes::Asker::Person,
+        )
+        .await
+    }
+
+    /// `key` resolved, and its route with its secrets read: what opening a channel on its
+    /// connection needs when it has none yet.
+    async fn connection_and_route(
+        &self,
+        key: &ConnectionKey,
+    ) -> Result<
+        (
+            spelaionssh_config::ResolvedConnection,
+            spelaion_transport::RouteSpec,
+        ),
+        crate::files::FilesError,
+    > {
+        self.route_of(key, true).await
+    }
+
+    /// [`connection_and_route`](Self::connection_and_route) for the server's shell, whatever
+    /// its files' own port: where its containers are listed (SSH-93).
+    pub(crate) async fn shell_connection_and_route(
+        &self,
+        key: &ConnectionKey,
+    ) -> Result<
+        (
+            spelaionssh_config::ResolvedConnection,
+            spelaion_transport::RouteSpec,
+        ),
+        crate::files::FilesError,
+    > {
+        self.route_of(key, false).await
+    }
+
+    /// The servers' shared connections (ADR-021), for the modules that open channels on them.
+    pub(crate) fn routes(&self) -> &crate::routes::Routes {
+        &self.shared.routes
+    }
+
+    async fn route_of(
+        &self,
+        key: &ConnectionKey,
+        files_port: bool,
+    ) -> Result<
+        (
+            spelaionssh_config::ResolvedConnection,
+            spelaion_transport::RouteSpec,
+        ),
+        crate::files::FilesError,
+    > {
+        use crate::files::FilesError;
+        let mut connection = self
+            .shared
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .resolve(key)
+            .map_err(|error| FilesError::Unavailable(error.to_string()))?;
+        // A port for files (`files.port`, FILE-9): the same route and credentials to another
+        // port of the server, so a connection of the files' own, in the same route actor.
+        if let (true, Some(port), spelaionssh_config::ResolvedEndpoint::Ssh { server }) =
+            (files_port, connection.files.port, &mut connection.endpoint)
+        {
+            server.port = port;
+        }
+        let (owned, keychain, programs) = (
+            connection.clone(),
+            self.shared.keychain.clone(),
+            self.shared.programs.clone(),
+        );
+        let read = tokio::task::spawn_blocking(move || {
+            read_secrets_with(
+                &owned,
+                keychain.as_ref(),
+                &|name| std::env::var(name).ok(),
+                programs.as_ref(),
+            )
+        })
+        .await
+        .map_err(|_| FilesError::Unavailable("reading the route's passwords stopped".into()))?
+        .map_err(|error| FilesError::Unavailable(error.to_string()))?;
+        let crate::route::Plan::Connection { route } =
+            crate::route::plan(&connection, read.secrets)
+        else {
+            return Err(FilesError::NotSsh);
+        };
+        Ok((connection, route))
+    }
+
+    /// "Install on a server" (AUTH-9, SSH-136): adds the public key `public_line` to the login
+    /// account's `~/.ssh/authorized_keys` on `key`'s server, once, through a channel of its
+    /// connection (asking as a session would when there is none). The directory and the file
+    /// are made with owner-only permissions when missing; an existing file keeps its other
+    /// lines and its permissions. The command is fixed and the key goes on its standard input:
+    /// nothing of it is part of the command (ADR-022). Returns whether a line was added (false:
+    /// it was there already). The window asks the person first; an agent never calls this.
+    pub async fn install_public_key(
+        &self,
+        key: &ConnectionKey,
+        public_line: &str,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<bool, crate::files::FilesError> {
+        use crate::files::FilesError;
+        let line = spelaion_transport::canonical_public_line(public_line).map_err(|error| {
+            FilesError::Failed {
+                path: "authorized_keys".into(),
+                message: error.to_string(),
+            }
+        })?;
+        let (connection, route) = self.connection_and_route(key).await?;
+        let unavailable =
+            |error: spelaion_transport::TransportError| FilesError::Unavailable(error.to_string());
+        // The command is a script in POSIX `sh`: it is sent only to a login shell that reads
+        // it so (ADR-022), asked first with a fixed probe on a channel of its own.
+        let probe = self
+            .person_channel(&connection, route.clone(), interaction.clone())
+            .await?;
+        let mut channel = probe.channel;
+        channel
+            .exec(crate::files::SHELL_PROBE)
+            .await
+            .map_err(unavailable)?;
+        let (status, out, _) = answer_of(&mut channel).await;
+        drop(channel);
+        drop(probe.lease);
+        if !crate::files::reads_quotes_as_posix(status, &out) {
+            return Err(FilesError::Failed {
+                path: "~/.ssh/authorized_keys".into(),
+                message: "the account's login shell does not read commands as a POSIX shell                           does, so the key was not installed"
+                    .into(),
+            });
+        }
+        let opened = self.person_channel(&connection, route, interaction).await?;
+        let mut channel = opened.channel;
+        channel
+            .exec(INSTALL_PUBLIC_KEY)
+            .await
+            .map_err(unavailable)?;
+        channel
+            .write(
+                format!(
+                    "{line}
+"
+                )
+                .as_bytes(),
+            )
+            .await
+            .map_err(unavailable)?;
+        channel.eof().await.map_err(unavailable)?;
+        let (status, out, err) = answer_of(&mut channel).await;
+        drop(channel);
+        drop(opened.lease);
+        let said = String::from_utf8_lossy(&out);
+        match (status, said.trim()) {
+            (0, "added") => Ok(true),
+            (0, "present") => Ok(false),
+            _ => Err(FilesError::Failed {
+                path: "~/.ssh/authorized_keys".into(),
+                message: String::from_utf8_lossy(&err).trim().to_owned(),
+            }),
+        }
+    }
+
+    /// How long a connection an agent used stays open once idle (ADR-011): the next call within
+    /// it does not log in again. Five minutes by default.
+    pub fn set_agent_idle(&self, idle: std::time::Duration) {
+        let ms = u64::try_from(idle.as_millis()).unwrap_or(u64::MAX);
+        self.shared.agent_idle_ms.store(ms, Ordering::Relaxed);
+    }
+
+    /// A channel on `connection`'s server for something the person asked for, asking as a
+    /// session would when there is no connection yet.
+    async fn person_channel(
+        &self,
+        connection: &spelaionssh_config::ResolvedConnection,
+        route: spelaion_transport::RouteSpec,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<crate::routes::Opened, crate::files::FilesError> {
+        use crate::files::FilesError;
+        self.shared
+            .routes
+            .session(
+                connection,
+                route,
+                crate::routes::Asker::Person,
+                interaction,
+                None,
+                None,
+            )
+            .await
+            .map_err(|unavailable| match unavailable {
+                crate::routes::Unavailable::Failed(error) => {
+                    FilesError::Unavailable(error.to_string())
+                }
+                crate::routes::Unavailable::Refused(refused) => {
+                    FilesError::NoFreeSession(refused.message)
+                }
+            })
+    }
+
+    /// A session channel on `connection`'s server for an agent (ADR-011, ADR-021): its secrets
+    /// read as for the person (from the keychain, `env:`, the person's own programs), and
+    /// nothing asked: an unknown key or a password not kept is a refusal, and a server that
+    /// takes no more sessions refuses at once, never opening a second connection.
+    pub(crate) async fn agent_channel(
+        &self,
+        connection: &spelaionssh_config::ResolvedConnection,
+    ) -> Result<(spelaion_transport::SessionChannel, crate::routes::Lease), String> {
+        let (owned, keychain, programs) = (
+            connection.clone(),
+            self.shared.keychain.clone(),
+            self.shared.programs.clone(),
+        );
+        let read = tokio::task::spawn_blocking(move || {
+            read_secrets_with(
+                &owned,
+                keychain.as_ref(),
+                &|name| std::env::var(name).ok(),
+                programs.as_ref(),
+            )
+        })
+        .await
+        .map_err(|_| "reading the route's passwords stopped".to_owned())?
+        .map_err(|error| error.to_string())?;
+        let crate::route::Plan::Connection { route } = crate::route::plan(connection, read.secrets)
+        else {
+            return Err("it is not an SSH server: agents run commands over SSH only".into());
+        };
+        let opened = self
+            .shared
+            .routes
+            .session(
+                connection,
+                route,
+                self.agent_asker(),
+                Arc::new(spelaion_transport::NonInteractive),
+                None,
+                None,
+            )
+            .await
+            .map_err(|unavailable| match unavailable {
+                crate::routes::Unavailable::Failed(error) => agent_says(&error),
+                crate::routes::Unavailable::Refused(refused) => format!(
+                    "{}; the server takes no more sessions now, held by other calls or \
+                     sessions: call again when one ends",
+                    refused.message
+                ),
+            })?;
+        Ok((opened.channel, opened.lease))
+    }
+
+    /// The external tools started (SSH-127, ADR-018), for every window.
+    pub fn tools(&self) -> &crate::tools::Tools {
+        &self.shared.tools
+    }
+
+    /// Opens `key`'s server in its tool `name` (ADR-018). Only the person calls this: never an
+    /// agent, the MCP server or a reconnect.
+    ///
+    /// Refused before anything starts, saying why: the server does not resolve, names no such
+    /// tool, the person's machine has no tool of that name (not set up) or not its program. A
+    /// server behind hops or a proxy gets a forward on `127.0.0.1`, on a free port, through
+    /// its route to the tool's port, listed with the other forwards; the route's questions go
+    /// through `interaction`. Then the program starts, from its list of arguments.
+    pub async fn start_tool(
+        &self,
+        key: &ConnectionKey,
+        name: &str,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<crate::tools::ToolId, String> {
+        let connection = self
+            .shared
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .resolve(key)
+            .map_err(|error| error.to_string())?;
+        let tool = connection
+            .tools
+            .iter()
+            .find(|tool| tool.name == name)
+            .cloned()
+            .ok_or_else(|| format!("{} has no tool `{name}`", connection.name))?;
+        let definition = tool.definition.clone().ok_or_else(|| {
+            format!(
+                "the tool `{name}` is not set up on this machine: define it in your \
+                 ssh/tools.toml"
+            )
+        })?;
+        let program = crate::tools::find_program(&definition.program)?;
+        let way = if connection.route.hops.is_empty() && connection.route.proxy.is_none() {
+            crate::tools::Way::Direct
+        } else {
+            let port = tool.port.ok_or_else(|| {
+                format!("the tool `{name}` names no port of the server to forward")
+            })?;
+            let (owned, keychain, programs) = (
+                connection.clone(),
+                self.shared.keychain.clone(),
+                self.shared.programs.clone(),
+            );
+            let read = tokio::task::spawn_blocking(move || {
+                read_secrets_with(
+                    &owned,
+                    keychain.as_ref(),
+                    &|name| std::env::var(name).ok(),
+                    programs.as_ref(),
+                )
+            })
+            .await
+            .map_err(|_| "reading the route's passwords stopped".to_string())?
+            .map_err(|error| error.to_string())?;
+            // The route's jump servers, and the server's port as the stream's target: the
+            // server itself needs no SSH (ADR-018).
+            let (spec, host) = match crate::route::plan(&connection, read.secrets) {
+                crate::route::Plan::Connection { mut route } => {
+                    let server = route
+                        .hops
+                        .pop()
+                        .ok_or_else(|| "the route has no hops".to_string())?;
+                    // The server's own switch is not for its jump servers (ADR-019).
+                    route.legacy_algorithms = false;
+                    (route, server.host)
+                }
+                crate::route::Plan::Stream { route, target } => (route, target.host),
+            };
+            crate::tools::Way::Route {
+                spec: Box::new(spec),
+                target: spelaion_transport::Target { host, port },
+                known_hosts: crate::route::known_hosts_for(
+                    self.shared.routes.known_hosts(),
+                    &connection,
+                ),
+                interaction,
+            }
+        };
+        Ok(crate::tools::start(
+            &self.shared.tools,
+            &self.shared.forwards,
+            crate::tools::Launch {
+                key: key.clone(),
+                connection,
+                tool,
+                definition,
+                program,
+                way,
+            },
+        ))
+    }
+
+    /// The port forwards (SSH-67), for every window.
+    pub fn forwards(&self) -> &crate::forwards::Forwards {
+        &self.shared.forwards
+    }
+
+    /// Starts `forward` on `key`'s server (FWD-1 to FWD-3, SSH-67): on the connection its
+    /// sessions use, or one held open for it with no terminal, connecting as a session would
+    /// (asking through `interaction`) when there is none. Returns the forward at once; it is
+    /// `Opening`, then `Listening` or `Failed`. Refused before anything starts when the
+    /// connection does not resolve or is not SSH.
+    pub async fn open_forward(
+        &self,
+        key: &ConnectionKey,
+        forward: crate::forwards::Forward,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<crate::forwards::ForwardId, String> {
+        if matches!(forward, crate::forwards::Forward::Kubernetes { .. }) {
+            // Before any secret is read or any connection made.
+            return Err("a Kubernetes forward runs kubectl; it is not opened on a server".into());
+        }
+        let connection = self
+            .shared
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .resolve(key)
+            .map_err(|error| error.to_string())?;
+        let (owned, keychain, programs) = (
+            connection.clone(),
+            self.shared.keychain.clone(),
+            self.shared.programs.clone(),
+        );
+        let read = tokio::task::spawn_blocking(move || {
+            read_secrets_with(
+                &owned,
+                keychain.as_ref(),
+                &|name| std::env::var(name).ok(),
+                programs.as_ref(),
+            )
+        })
+        .await
+        .map_err(|_| "reading the route's passwords stopped".to_string())?
+        .map_err(|error| error.to_string())?;
+        let crate::route::Plan::Connection { route } =
+            crate::route::plan(&connection, read.secrets)
+        else {
+            return Err("a Telnet device has no forwards".into());
+        };
+        let forwards = self.shared.forwards.clone();
+        let id = forwards.opening(
+            crate::forwards::ForwardOwner::Connection(key.clone()),
+            forward.clone(),
+        );
+        match self
+            .shared
+            .routes
+            .hold(
+                &connection,
+                route,
+                crate::routes::Asker::Person,
+                interaction,
+            )
+            .await
+        {
+            Ok(held) => forwards.start(id, forward, held),
+            Err(crate::routes::Unavailable::Failed(error)) => forwards.set(
+                id,
+                crate::forwards::ForwardState::Failed {
+                    message: error.to_string(),
+                },
+            ),
+            Err(crate::routes::Unavailable::Refused(refused)) => {
+                forwards.set(
+                    id,
+                    crate::forwards::ForwardState::Failed {
+                        message: refused.message,
+                    },
+                );
+            }
+        }
+        Ok(id)
+    }
+
+    /// A server's files for an agent (SSH-63): the connection resolved and checked by
+    /// [`Core::agent_call`], its secrets read as for the person, nothing asked.
+    pub(crate) async fn agent_files(
+        &self,
+        connection: &spelaionssh_config::ResolvedConnection,
+    ) -> Result<crate::files::Files, String> {
+        let (owned, keychain, programs) = (
+            connection.clone(),
+            self.shared.keychain.clone(),
+            self.shared.programs.clone(),
+        );
+        let read = tokio::task::spawn_blocking(move || {
+            read_secrets_with(
+                &owned,
+                keychain.as_ref(),
+                &|name| std::env::var(name).ok(),
+                programs.as_ref(),
+            )
+        })
+        .await
+        .map_err(|_| "reading the route's passwords stopped".to_owned())?
+        .map_err(|error| error.to_string())?;
+        let crate::route::Plan::Connection { route } = crate::route::plan(connection, read.secrets)
+        else {
+            return Err("it is not an SSH server: a Telnet device has no files".into());
+        };
+        crate::files::Files::open(
+            self.shared.routes.clone(),
+            connection.clone(),
+            route,
+            Arc::new(spelaion_transport::NonInteractive),
+            None,
+            self.agent_asker(),
+        )
+        .await
+        .map_err(crate::agents::files_say)
+    }
+
+    /// An agent's call as the route actor sees it: never asks for a second connection, and
+    /// keeps the connection for the idle time set (ADR-011, ADR-021).
+    fn agent_asker(&self) -> crate::routes::Asker {
+        crate::routes::Asker::Agent {
+            keep: std::time::Duration::from_millis(
+                self.shared.agent_idle_ms.load(Ordering::Relaxed),
+            ),
+        }
+    }
+
+    /// The passwords typed at a hop's prompt and kept while a connection they logged in is up
+    /// (ADR-025): the keys page counts them by server, and "Lock keys" forgets them
+    /// ([`TypedPasswords::forget_all`](crate::TypedPasswords::forget_all)). Nothing reads one
+    /// out.
+    pub fn typed_passwords(&self) -> &crate::TypedPasswords {
+        self.shared.routes.typed_passwords()
+    }
+
+    /// The transfer queue (SSH-52): uploads and downloads of files and folders, for every
+    /// window, each on an SFTP channel of its own.
+    pub fn transfers(&self) -> &crate::transfers::Transfers {
+        &self.shared.transfers
+    }
+
+    /// The person's own X server (SSH-133): its settings, its state, and its start and stop.
+    /// An adapter stops it when the app closes.
+    pub fn x_server(&self) -> &crate::x_server::XServer {
+        &self.shared.x_server
+    }
+
+    /// The session's connection log so far (TERM-12): every line, in order. Empty for a session
+    /// that does not exist.
+    pub fn session_log(&self, session: SessionId) -> Vec<LogLine> {
+        self.shared
+            .directory()
+            .sessions
+            .get(&session)
+            .map(|entry| {
+                entry
+                    .log
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clone()
+            })
+            .unwrap_or_default()
     }
 
     /// Ends the session, whatever its state, and removes it. Its views are detached.
@@ -296,6 +1405,23 @@ impl Core {
 }
 
 impl Shared {
+    /// The person's X server, for a session with X11 forwarding.
+    pub(crate) fn x_server(&self) -> crate::x_server::XServer {
+        self.x_server.clone()
+    }
+
+    /// The person's own folder, where their answers are kept.
+    pub(crate) fn personal_folder(&self) -> std::path::PathBuf {
+        self.config().personal_folder().to_path_buf()
+    }
+
+    /// The files as last loaded. Held only while reading them, never across an `.await`.
+    fn config(&self) -> RwLockReadGuard<'_, Config> {
+        self.config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     fn directory(&self) -> MutexGuard<'_, Directory> {
         // A panic while holding it leaves the directory as it was before the change that
         // panicked: every change is a single insert, remove or push.
@@ -344,13 +1470,20 @@ impl Shared {
                     entry.summary.legacy_algorithms.clone_from(algorithms);
                 }
             }
+            CoreEvent::SessionNotices { session, notices } => {
+                if let Some(entry) = directory.sessions.get_mut(session) {
+                    entry.summary.notices.clone_from(notices);
+                }
+            }
             CoreEvent::SessionRemoved { session } => {
                 directory.sessions.remove(session);
                 directory.views.retain(|_, owner| owner != session);
             }
             CoreEvent::SessionOpened { .. }
             | CoreEvent::GroupChanged { .. }
-            | CoreEvent::SecretNotSaved { .. } => {}
+            | CoreEvent::SecretNotSaved { .. }
+            | CoreEvent::SessionLogFailed { .. }
+            | CoreEvent::SessionLog { .. } => {}
         }
         directory.announce(event);
     }
@@ -376,3 +1509,37 @@ impl Directory {
 
 /// What an actor holds of the core: nothing that keeps it alive.
 pub(crate) type CoreRef = Weak<Shared>;
+
+/// `connection`, its host's, made a container or pod session's (SSH-94, SSH-104): its program
+/// is the command for `target`, with nothing of the host's own session options (no environment
+/// variables, no agent or X11 forwarding: they are for the host's shell). Or why it cannot be.
+fn in_container(
+    mut connection: ResolvedConnection,
+    target: &InContainer,
+) -> Result<ResolvedConnection, String> {
+    if !matches!(connection.endpoint, ResolvedEndpoint::Ssh { .. }) {
+        return Err("containers and pods are reached over SSH only".into());
+    }
+    connection.session = spelaionssh_config::SessionOptions {
+        command: Some(target.command()?),
+        ..spelaionssh_config::SessionOptions::default()
+    };
+    connection.name = target.name();
+    Ok(connection)
+}
+
+/// What a command on `channel` answered until it ended: its exit status (255 when it gave
+/// none), its output and its error output.
+async fn answer_of(channel: &mut spelaion_transport::SessionChannel) -> (u32, Vec<u8>, Vec<u8>) {
+    let (mut out, mut err, mut status) = (Vec::new(), Vec::new(), 255);
+    while let Some(event) = channel.next().await {
+        match event {
+            spelaion_transport::ChannelEvent::Data(bytes) => out.extend(bytes),
+            spelaion_transport::ChannelEvent::Stderr(bytes) => err.extend(bytes),
+            spelaion_transport::ChannelEvent::ExitStatus(code) => status = code,
+            spelaion_transport::ChannelEvent::Eof
+            | spelaion_transport::ChannelEvent::ExitSignal { .. } => {}
+        }
+    }
+    (status, out, err)
+}

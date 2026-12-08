@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 import { flatten, LOCALES } from "./check-i18n.mjs";
 import {
+  checkStepText,
   closed,
   displayName,
   EMPTY_FORM,
@@ -12,8 +13,13 @@ import {
   fieldsOf,
   formOf,
   movedSelection,
+  movedStep,
   NO_TABS,
   opened,
+  openedQuick,
+  quickForm,
+  savedQuick,
+  sectionsSaid,
   sessionOf,
   sortedForList,
   withSession,
@@ -44,56 +50,212 @@ test("the arrows, Home and End move the selection inside the list", () => {
   assert.equal(movedSelection("ArrowDown", -1, 0), null);
 });
 
+const NOTHING_SAID = {
+  name: "",
+  description: null,
+  tags: null,
+  env: null,
+  protocol: "ssh",
+  host: "h",
+  port: null,
+  user: null,
+  auth: null,
+  identityFile: null,
+  certificate: null,
+  password: null,
+  tunnel: null,
+  knock: null,
+  knockPauseMs: null,
+  connectTimeout: null,
+  keepaliveInterval: null,
+  keepaliveCount: null,
+  terminalType: null,
+  terminalEncoding: null,
+  terminalScheme: null,
+  sessionCommand: null,
+  sessionEnv: null,
+  agentForwarding: null,
+  x11: null,
+  filesProtocol: null,
+  filesPort: null,
+  filesNameEncoding: null,
+  sessionLog: null,
+  legacyAlgorithms: null,
+};
+
 test("a form saves what was typed, trimmed, and nothing for what was left empty", () => {
-  const form = { ...EMPTY_FORM, name: " Web ", host: " web-1.example ", port: "2222", user: " ana ", auth: "key" };
-  assert.deepEqual(fieldsOf(form, null), {
+  const form = {
+    ...EMPTY_FORM,
+    name: " Web ",
+    description: " front ",
+    tags: " web, , eu ",
+    host: " web-1.example ",
+    port: "2222",
+    user: " ana ",
+    auth: "key",
+    password: " keychain ",
+    tunnel: { kind: "profile", name: "bastion-eu" },
+    terminalEncoding: " iso-8859-1 ",
+    sessionEnv: [
+      { name: " LANG ", value: "C.UTF-8" },
+      { name: "", value: "" },
+    ],
+    agentForwarding: "on",
+    x11: "off",
+    sessionLog: "on",
+  };
+  assert.deepEqual(fieldsOf(form), {
     ok: {
+      ...NOTHING_SAID,
       name: "Web",
-      protocol: "ssh",
+      description: "front",
+      tags: ["web", "eu"],
       host: "web-1.example",
       port: 2222,
       user: "ana",
       auth: ["key"],
-      identityFile: null,
+      password: "keychain",
+      tunnel: "bastion-eu",
+      terminalEncoding: "iso-8859-1",
+      sessionEnv: [{ name: "LANG", value: "C.UTF-8" }],
+      agentForwarding: true,
+      x11: false,
+      sessionLog: true,
     },
   });
-  assert.deepEqual(fieldsOf({ ...EMPTY_FORM, host: "h" }, null).ok, {
-    name: "",
-    protocol: "ssh",
-    host: "h",
-    port: null,
-    user: null,
-    auth: null,
-    identityFile: null,
-  });
+  assert.deepEqual(fieldsOf({ ...EMPTY_FORM, host: "h" }).ok, NOTHING_SAID);
 });
 
-test("a form without a host, or with a port that is not one, names the field to change", () => {
-  assert.deepEqual(fieldsOf({ ...EMPTY_FORM, host: "  " }, null), { problem: { field: "host" } });
+test("a form without a host, or with a number that is not one, names the field to change", () => {
+  assert.deepEqual(fieldsOf({ ...EMPTY_FORM, host: "  " }), { problem: { field: "host" } });
   for (const port of ["0", "65536", "22a", "-1", "2.5", "1e3"]) {
-    assert.deepEqual(fieldsOf({ ...EMPTY_FORM, host: "h", port }, null), { problem: { field: "port" } }, port);
+    assert.deepEqual(fieldsOf({ ...EMPTY_FORM, host: "h", port }), { problem: { field: "port" } }, port);
   }
-  assert.equal(fieldsOf({ ...EMPTY_FORM, host: "h", port: "65535" }, null).ok.port, 65535);
+  assert.equal(fieldsOf({ ...EMPTY_FORM, host: "h", port: "65535" }).ok.port, 65535);
+  assert.deepEqual(fieldsOf({ ...EMPTY_FORM, host: "h", connectTimeout: "0" }), { problem: { field: "connectTimeout" } });
+  assert.deepEqual(fieldsOf({ ...EMPTY_FORM, host: "h", knockPause: "10001" }), { problem: { field: "knockPause" } });
+  assert.deepEqual(
+    fieldsOf({ ...EMPTY_FORM, host: "h", knock: [{ port: "7000", udp: false }, { port: "x", udp: true }] }),
+    { problem: { field: "knock", row: 1 } },
+  );
+  assert.deepEqual(
+    fieldsOf({ ...EMPTY_FORM, host: "h", sessionEnv: [{ name: "", value: "" }, { name: "1A", value: "v" }] }),
+    { problem: { field: "sessionEnv", row: 1 } },
+  );
+  assert.equal(fieldsOf({ ...EMPTY_FORM, host: "h", keepaliveInterval: "0" }).ok.keepaliveInterval, 0);
 });
 
-test("a Telnet server saves no user, authentication or key", () => {
-  const form = { ...EMPTY_FORM, protocol: "telnet", host: "switch", user: "admin", auth: "password", identityFile: "k" };
-  const { ok } = fieldsOf(form, null);
+test("a Telnet server saves no user, authentication, key or session options", () => {
+  const form = {
+    ...EMPTY_FORM,
+    protocol: "telnet",
+    host: "switch",
+    user: "admin",
+    auth: "password",
+    identityFile: "k",
+    password: "prompt",
+    sessionCommand: "top",
+    agentForwarding: "on",
+    terminalEncoding: "iso-8859-1",
+    filesProtocol: "scp",
+    filesPort: "2200",
+    filesNameEncoding: "iso-8859-1",
+  };
+  const { ok } = fieldsOf(form);
   assert.equal(ok.protocol, "telnet");
-  assert.equal(ok.user, null);
-  assert.equal(ok.auth, null);
-  assert.equal(ok.identityFile, null);
+  for (const field of [
+    "user",
+    "auth",
+    "identityFile",
+    "password",
+    "sessionCommand",
+    "agentForwarding",
+    "filesProtocol",
+    "filesPort",
+    "filesNameEncoding",
+  ]) {
+    assert.equal(ok[field], null, field);
+  }
+  assert.equal(ok.terminalEncoding, "iso-8859-1", "a Telnet server has a terminal");
 });
 
-test("several methods in the file are kept until another choice is made", () => {
-  const fields = { name: "", protocol: "ssh", host: "h", port: null, user: null, auth: ["key", "password"], identityFile: null };
+test("the files' protocol, port and name encoding round-trip, and open their section", () => {
+  const fields = { ...NOTHING_SAID, filesProtocol: "scp", filesPort: 2200, filesNameEncoding: "iso-8859-1" };
   const form = formOf(fields);
-  assert.equal(form.auth, "asFile");
-  assert.deepEqual(fieldsOf(form, fields.auth).ok.auth, ["key", "password"]);
-  assert.deepEqual(fieldsOf({ ...form, auth: "agent" }, fields.auth).ok.auth, ["agent"]);
+  assert.equal(form.filesProtocol, "scp");
+  assert.equal(form.filesPort, "2200");
+  assert.deepEqual(fieldsOf(form).ok, fields);
+  assert.ok(sectionsSaid(fields).has("files"));
+  assert.ok(!sectionsSaid(NOTHING_SAID).has("files"));
+  assert.equal(formOf(NOTHING_SAID).filesProtocol, "default");
+  assert.equal(fieldsOf({ ...form, filesProtocol: "default" }).ok.filesProtocol, null);
+  for (const filesPort of ["0", "65536", "x"]) {
+    assert.deepEqual(fieldsOf({ ...form, filesPort }), { problem: { field: "filesPort" } }, filesPort);
+  }
+});
+
+test("several methods keep their order, and an empty list says nothing", () => {
+  const fields = { ...NOTHING_SAID, auth: ["key", "password"] };
+  const form = formOf(fields);
+  assert.equal(form.auth, "several");
+  assert.deepEqual(form.authSteps.map((s) => [s.method, s.on]), [
+    ["key", true],
+    ["password", true],
+    ["agent", false],
+    ["keyboardInteractive", false],
+  ]);
+  assert.deepEqual(fieldsOf(form).ok.auth, ["key", "password"]);
+  const reordered = { ...form, authSteps: movedStep(form.authSteps, 1, -1) };
+  assert.deepEqual(fieldsOf(reordered).ok.auth, ["password", "key"]);
+  const none = { ...form, authSteps: form.authSteps.map((s) => ({ ...s, on: false })) };
+  assert.equal(fieldsOf(none).ok.auth, null);
+  assert.deepEqual(fieldsOf({ ...form, auth: "agent" }).ok.auth, ["agent"]);
   assert.equal(formOf({ ...fields, auth: ["password"] }).auth, "password");
   assert.equal(formOf({ ...fields, auth: null }).auth, "default");
-  assert.equal(formOf({ ...fields, port: 2222 }).port, "2222");
+  assert.deepEqual(movedStep([1, 2, 3], 0, -1), [1, 2, 3], "the first does not go up");
+  assert.deepEqual(movedStep([1, 2, 3], 2, 1), [1, 2, 3], "the last does not go down");
+});
+
+test("a network profile is the folders', none whatever they say, or one named", () => {
+  assert.deepEqual(formOf(NOTHING_SAID).tunnel, { kind: "default" });
+  assert.deepEqual(formOf({ ...NOTHING_SAID, tunnel: "" }).tunnel, { kind: "none" });
+  assert.deepEqual(formOf({ ...NOTHING_SAID, tunnel: "eu/bastion" }).tunnel, { kind: "profile", name: "eu/bastion" });
+  for (const tunnel of [null, "", "eu/bastion"]) {
+    assert.equal(fieldsOf(formOf({ ...NOTHING_SAID, tunnel })).ok.tunnel, tunnel);
+  }
+});
+
+test("a file's knock = [] is kept until a knock is added; its values round-trip", () => {
+  const none = formOf({ ...NOTHING_SAID, knock: [] });
+  assert.deepEqual(fieldsOf(none).ok.knock, []);
+  const two = formOf({ ...NOTHING_SAID, knock: [{ port: 7000, udp: false }, { port: 8000, udp: true }], knockPauseMs: 300 });
+  assert.deepEqual(fieldsOf(two).ok.knock, [
+    { port: 7000, udp: false },
+    { port: 8000, udp: true },
+  ]);
+  assert.equal(fieldsOf(two).ok.knockPauseMs, 300);
+  assert.equal(fieldsOf(formOf(NOTHING_SAID)).ok.knock, null);
+});
+
+test("the sections the file says something in open; the rest stay closed", () => {
+  assert.deepEqual([...sectionsSaid(NOTHING_SAID)], ["general"]);
+  assert.deepEqual(
+    [...sectionsSaid({ ...NOTHING_SAID, user: "ana", tunnel: "", terminalType: "vt100", keepaliveCount: 5 })],
+    ["general", "authentication", "route", "terminal", "session"],
+  );
+});
+
+test("each step of a connection test names its part and how it went", () => {
+  const text = (part, outcome) => checkStepText({ part, outcome });
+  assert.deepEqual(text({ kind: "proxy", host: "p", port: 1080 }, { kind: "reached" }), {
+    part: { key: "check.proxy", values: { address: "p:1080" } },
+    outcome: { key: "check.reached", values: {} },
+  });
+  assert.deepEqual(text({ kind: "hop", number: 2, host: "b2", port: 22 }, { kind: "failed", message: "no route" }), {
+    part: { key: "check.hop", values: { number: "2", address: "b2:22" } },
+    outcome: { key: "check.failed", values: { detail: "no route" } },
+  });
+  assert.equal(text({ kind: "server", host: "s", port: 22 }, { kind: "notTried" }).outcome.key, "check.notTried");
 });
 
 test("each open adds an active tab; closing the active one activates its neighbour", () => {
@@ -110,6 +272,23 @@ test("each open adds an active tab; closing the active one activates its neighbo
   tabs = closed(tabs, 3);
   assert.equal(tabs.active, 1, "the one before it");
   assert.deepEqual(closed(tabs, 99), tabs);
+});
+
+test("a tab shows its server's environment type by name and tone, guarded or not (SSH-131)", () => {
+  const typed = (environment) => ({
+    key: { folder: null, id: "web" },
+    listing: { kind: "server", name: "Web", description: null, protocol: "ssh", host: "h", environment },
+  });
+  const prod = opened(NO_TABS, typed({ kind: "type", id: "prod", name: "Production", tone: "red", guarded: true }), 1).tabs[0];
+  assert.deepEqual(prod.environment, { name: "Production", tone: "red" });
+  assert.equal(prod.guardedType, "Production");
+  // An unguarded type shows the same way: only asking makes a type guarded.
+  const staging = opened(NO_TABS, typed({ kind: "type", id: "staging", name: "Staging", tone: "red", guarded: false }), 1).tabs[0];
+  assert.deepEqual(staging.environment, { name: "Staging", tone: "red" });
+  assert.equal(staging.guardedType, null);
+  for (const environment of [null, { kind: "unknown", label: "x" }, { kind: "broken", label: "x", problem: "p" }]) {
+    assert.equal(opened(NO_TABS, typed(environment), 1).tabs[0].environment, null);
+  }
 });
 
 test("a tab gets its session once the core opened it, or says why it was refused", () => {
@@ -133,7 +312,17 @@ test("every error's text exists in English and Spanish, with its placeholders", 
     { kind: "notDeleted", detail: "d" },
     { kind: "notOpened", detail: "d" },
     { kind: "notMoved", detail: "d" },
+    { kind: "notTested", detail: "d" },
     { kind: "invalidSetting", field: "f", detail: "d" },
+    { kind: "keyNotLoaded", detail: "d" },
+    { kind: "teamFolderUntrusted", folder: "f" },
+    { kind: "teamFolderChanged", folder: "f" },
+    { kind: "folderNotOpened", detail: "d" },
+    { kind: "trustNotRecorded", detail: "d" },
+    { kind: "changedSinceShown", item: "i" },
+    { kind: "teamFolderReadOnly", folder: "f" },
+    { kind: "transferNotDone", detail: "d" },
+    { kind: "teamFolderUnreachable", folder: "f" },
   ];
   for (const locale of LOCALES) {
     const path = resolve(import.meta.dirname, `../src/locales/${locale}/shell.json`);
@@ -145,4 +334,57 @@ test("every error's text exists in English and Spanish, with its placeholders", 
     }
   }
   assert.deepEqual(errorDetail({ kind: "notSaved", detail: "x.toml:3: wrong" }).values, { detail: "x.toml:3: wrong" });
+  // A connection test's steps too.
+  const steps = [
+    [{ kind: "proxy", host: "p", port: 1 }, { kind: "reached" }],
+    [{ kind: "hop", number: 1, host: "h", port: 22 }, { kind: "failed", message: "m" }],
+    [{ kind: "server", host: "s", port: 22 }, { kind: "notTried" }],
+  ];
+  for (const locale of LOCALES) {
+    const path = resolve(import.meta.dirname, `../src/locales/${locale}/shell.json`);
+    const texts = flatten(JSON.parse(readFileSync(path, "utf8")));
+    for (const [part, outcome] of steps) {
+      for (const { key, values } of Object.values(checkStepText({ part, outcome }))) {
+        assert.ok(texts[key], `${locale}: ${key}`);
+        for (const name of Object.keys(values)) assert.ok(texts[key].includes(`{{${name}}}`), `${locale}: ${key} {{${name}}}`);
+      }
+    }
+  }
+});
+
+test("a quick connection opens its own tab, is saved into the editor's form, and the tab becomes the saved one", () => {
+  const target = { text: "ana@web-1:2222", protocol: "ssh", user: "ana", host: "web-1", port: 2222 };
+  let tabs = openedQuick(NO_TABS, target, 9, 1);
+  const tab = tabs.tabs[0];
+  assert.equal(tabs.active, 1);
+  assert.equal(tab.name, "ana@web-1:2222");
+  assert.deepEqual(tab.session, { kind: "open", session: 9 });
+  assert.equal(tab.quick, target);
+  assert.ok(tab.key.id.startsWith("quick:"), "no saved connection's key");
+  const form = quickForm(target);
+  assert.deepEqual([form.name, form.protocol, form.host, form.port, form.user], ["web-1", "ssh", "web-1", "2222", "ana"]);
+  assert.equal(quickForm({ ...target, port: null }).port, "", "the protocol's own port stays unsaid");
+  tabs = savedQuick(tabs, 1, { folder: null, id: "web-1" }, "web-1");
+  assert.deepEqual(tabs.tabs[0].key, { folder: null, id: "web-1" });
+  assert.equal(tabs.tabs[0].quick, null);
+  assert.deepEqual(tabs.tabs[0].session, { kind: "open", session: 9 }, "the session goes on");
+  const telnet = quickForm({ text: "telnet://sw", protocol: "telnet", user: null, host: "sw", port: null });
+  assert.deepEqual([telnet.protocol, telnet.user], ["telnet", ""]);
+});
+
+test("the legacy algorithms switch is saved for an SSH server, and never for a Telnet one", () => {
+  const on = { ...EMPTY_FORM, host: "old-switch", legacy: "on" };
+  assert.equal(fieldsOf(on).ok.legacyAlgorithms, true);
+  assert.equal(fieldsOf({ ...on, legacy: "off" }).ok.legacyAlgorithms, false);
+  assert.equal(fieldsOf({ ...on, legacy: "default" }).ok.legacyAlgorithms, null);
+  assert.equal(fieldsOf({ ...on, protocol: "telnet" }).ok.legacyAlgorithms, null);
+  assert.equal(formOf({ ...NOTHING_SAID, legacyAlgorithms: true }).legacy, "on");
+  assert.deepEqual([...sectionsSaid({ ...NOTHING_SAID, legacyAlgorithms: true })], ["general", "route"]);
+});
+
+test("a server's color scheme is saved by its id, and empty leaves a folder's or the default", () => {
+  assert.equal(fieldsOf({ ...EMPTY_FORM, host: "h", terminalScheme: " prod-red " }).ok.terminalScheme, "prod-red");
+  assert.equal(fieldsOf({ ...EMPTY_FORM, host: "h" }).ok.terminalScheme, null);
+  assert.equal(formOf({ ...NOTHING_SAID, terminalScheme: "prod-red" }).terminalScheme, "prod-red");
+  assert.deepEqual([...sectionsSaid({ ...NOTHING_SAID, terminalScheme: "prod-red" })], ["general", "terminal"]);
 });

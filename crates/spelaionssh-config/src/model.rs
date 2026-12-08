@@ -67,6 +67,11 @@ pub struct ServerFile {
     /// `~/` is the home folder. Not for Telnet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity_file: Option<String>,
+    /// An OpenSSH certificate of `identity_file`'s key, when it is not beside the key
+    /// (`<key>-cert.pub`, which is found without this). This server's own: a folder cannot
+    /// say it. `~/` is the home folder. Not for Telnet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub certificate: Option<String>,
     /// Where the password is, never the password. Not for Telnet: the device asks, and the
     /// person answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -109,6 +114,19 @@ pub struct ServerFile {
     /// What the session starts with. Not for Telnet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionSection>,
+    /// How the file explorer and transfers reach the server. Not for Telnet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<FilesSection>,
+    /// The tools this server opens in (ADR-018), by name: never a program. `[]` for none,
+    /// whatever a folder says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Vec<ToolUse>>,
+    /// One of the person's own tools (`ssh/tools.toml`), by name, that runs to its end before
+    /// the session connects (ADR-018): never a program, never a tool the app brings. The first
+    /// time a team folder asks for a given tool, the person is asked. `""` for none, whatever
+    /// a folder says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_connect: Option<String>,
 }
 
 impl ServerFile {
@@ -126,6 +144,7 @@ impl ServerFile {
             user: None,
             auth: None,
             identity_file: None,
+            certificate: None,
             password: None,
             tunnel: None,
             keepalive_interval: None,
@@ -136,6 +155,9 @@ impl ServerFile {
             legacy_algorithms: None,
             terminal: None,
             session: None,
+            files: None,
+            tools: None,
+            before_connect: None,
         }
     }
 }
@@ -208,6 +230,17 @@ pub struct FolderFile {
     /// folders below and the server's. Not applied to a Telnet server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionSection>,
+    /// Merged field by field with the `[files]` of the folders below and the server's. Not
+    /// applied to a Telnet server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<FilesSection>,
+    /// The tools every server below opens in, by name, unless it lists its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Vec<ToolUse>>,
+    /// The person's tool that runs before every server below connects, unless it names its
+    /// own (`""`: none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_connect: Option<String>,
 }
 
 impl FolderFile {
@@ -249,6 +282,11 @@ pub struct TerminalSection {
     /// The character encoding of what the server sends. `utf-8` when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encoding: Option<String>,
+    /// The color scheme (TERM-4, SSH-49): one of the person's own (`ssh/schemes/<name>.toml`) or
+    /// a built-in one (`light`, `dark`). The person's default when absent; a name they do not
+    /// have falls back to it, saying so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheme: Option<String>,
 }
 
 /// `[session]`.
@@ -267,6 +305,54 @@ pub struct SessionSection {
     /// Forward X11. Off when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x11: Option<bool>,
+    /// Write the session's output to a file (TERM-8), where and how the person's settings say:
+    /// `true` turns it on, `false` off. Absent, the settings' `every_session` decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log: Option<bool>,
+}
+
+/// `[files]` (FILE-9): how the file explorer and transfers reach the server.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FilesSection {
+    /// `sftp` or `scp`, forced. When absent: SFTP, and commands with SCP on a server that has
+    /// no SFTP.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<FilesProtocol>,
+    /// The server's port for files when it is not the shell's: the files then go on a
+    /// connection of their own, through the same route, never on the session's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1))]
+    pub port: Option<u16>,
+    /// The character encoding of the server's file names, for showing and typing them: a name
+    /// stays the bytes the server gave. `utf-8` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_encoding: Option<String>,
+}
+
+/// One tool a server opens in (ADR-018): a tool's name, never a program, which only the person
+/// defines (`ssh/tools.toml`) or the app brings (`rdp`, `vnc`, `browser`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ToolUse {
+    /// The tool's name.
+    pub name: String,
+    /// The server's port the tool reaches; the tool's own when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1))]
+    pub port: Option<u16>,
+    /// It opens when the server is opened, instead of a terminal; at most one tool says so,
+    /// and such a server needs no SSH on its target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<bool>,
+}
+
+/// `files.protocol`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum FilesProtocol {
+    Sftp,
+    Scp,
 }
 
 /// `password = { secret = "<reference>" }`: where a password is, never the password
@@ -363,7 +449,10 @@ pub(crate) fn check_version(file: &Path, text: &str) -> Result<(), FileProblem> 
             file,
             ProblemKind::Invalid,
             format!("missing field `schema_version`: write `schema_version = {SCHEMA_VERSION}`"),
-        ));
+        )
+        .because(crate::problem::ProblemReason::MissingSchemaVersion {
+            expected: SCHEMA_VERSION,
+        }));
     };
     let span = Some(version.span());
     match version.into_inner() {
@@ -377,7 +466,11 @@ pub(crate) fn check_version(file: &Path, text: &str) -> Result<(), FileProblem> 
                     "a newer version of SpelaionSSH wrote this file (schema_version {found}); \
                      this one reads up to {SCHEMA_VERSION}, and leaves the file as it is"
                 ),
-            ));
+            )
+            .because(crate::problem::ProblemReason::NewerVersion {
+                found,
+                reads: SCHEMA_VERSION,
+            }));
         }
         toml::Value::Integer(found) if found >= 1 => {}
         _ => {
@@ -387,7 +480,11 @@ pub(crate) fn check_version(file: &Path, text: &str) -> Result<(), FileProblem> 
                 span,
                 ProblemKind::Invalid,
                 format!("`schema_version` is {SCHEMA_VERSION}"),
-            ));
+            )
+            .because(crate::problem::ProblemReason::WrongSchemaVersion {
+                expected: SCHEMA_VERSION,
+                found: None,
+            }));
         }
     }
     Ok(())
@@ -499,18 +596,35 @@ x11 = false
         let problem = parse("schema_version = 2\nhost = \"h\"\nnew_field = 1\n").unwrap_err();
         assert_eq!(problem.kind, ProblemKind::NewerVersion { found: 2 });
         assert_eq!(problem.line, Some(1));
+        // The window words it from its values (SSH-153).
+        let newer = crate::ProblemReason::NewerVersion {
+            found: 2,
+            reads: SCHEMA_VERSION,
+        };
+        assert_eq!(*problem.reason, newer);
 
-        for text in [
-            "host = \"h\"\n",
-            "schema_version = 0\nhost = \"h\"\n",
-            "schema_version = \"1\"\nhost = \"h\"\n",
+        let missing = crate::ProblemReason::MissingSchemaVersion {
+            expected: SCHEMA_VERSION,
+        };
+        let wrong = crate::ProblemReason::WrongSchemaVersion {
+            expected: SCHEMA_VERSION,
+            found: None,
+        };
+        for (text, reason) in [
+            ("host = \"h\"\n", &missing),
+            ("schema_version = 0\nhost = \"h\"\n", &wrong),
+            ("schema_version = \"1\"\nhost = \"h\"\n", &wrong),
         ] {
-            assert_eq!(
-                parse(text).unwrap_err().kind,
-                ProblemKind::Invalid,
-                "{text}"
-            );
+            let problem = parse(text).unwrap_err();
+            assert_eq!(problem.kind, ProblemKind::Invalid, "{text}");
+            assert_eq!(&*problem.reason, reason, "{text}");
         }
+        // An unknown field is named as a value, not inside a sentence.
+        let problem = parse("schema_version = 1\nhots = \"h\"\n").unwrap_err();
+        let unknown = crate::ProblemReason::UnknownField {
+            field: "hots".into(),
+        };
+        assert_eq!(*problem.reason, unknown);
     }
 
     #[test]

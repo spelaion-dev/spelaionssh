@@ -263,18 +263,19 @@ fn the_kept_json_schemas_are_the_generated_ones() {
 }
 
 #[test]
-fn the_folder_schema_is_a_servers_without_host() {
+fn the_folder_schema_is_a_servers_without_host_and_certificate() {
     let schema = serde_json::to_value(folder_schema()).unwrap();
     assert_eq!(schema["$id"], FOLDER_SCHEMA_URL);
     assert_eq!(schema["additionalProperties"], false);
     assert_eq!(schema["required"], serde_json::json!(["schema_version"]));
     let server = serde_json::to_value(server_schema()).unwrap();
-    // Every field of a server but `host`: so no field for agent access either.
+    // Every field of a server but `host` and `certificate` (each server's own): so no field
+    // for agent access either.
     let mut expected: Vec<&String> = server["properties"]
         .as_object()
         .unwrap()
         .keys()
-        .filter(|name| *name != "host")
+        .filter(|name| *name != "host" && *name != "certificate")
         .collect();
     let mut found: Vec<&String> = schema["properties"].as_object().unwrap().keys().collect();
     expected.sort();

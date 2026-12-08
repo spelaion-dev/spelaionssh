@@ -1,7 +1,21 @@
 // The smoke test of the real app (SSH-26): it starts the built app, adds a connection, accepts
 // a host key, types a command, reads its output and closes, and on the way answers and
 // cancels each question a session asks (SSH-22): an unknown server's key, a password, a key's
-// passphrase; and checks that a changed key is a blocking error with no way to accept it.
+// passphrase; and checks that a changed key is a blocking error with no way to accept it. A
+// running top moves to a new window and back with no reconnect, and a question opens in the
+// window that asked (SSH-41).
+// Then a team folder (SSH-84): opened, refused until trusted, trusted; its connection's host
+// changed in the files while the app is open, the folder says so without a restart, the
+// connection is refused, the change is reviewed (the legacy algorithms it turns on marked as
+// weakening the connection) and accepted, and it connects. And a newcomer's
+// values (SSH-85): a team connection that names a user variable and a named secret asks for
+// both in one dialog, a second that names the same asks nothing, and the secret is removed
+// from the keychain in the settings (where the system has a keychain; elsewhere only the
+// variable is asked, and the connection says it needs a keychain, naming its hop). And saving
+// where the person chooses (SSH-88): a personal connection moved into the team folder is one new
+// file there and needs no review; a team folder opened read-only is not offered as a place to
+// save. And agents (SSH-64): a server's capability turned on in the settings is written to
+// the person's `ssh/agents.toml`, and the audit view is shown.
 //
 //   node smoke/run.mjs
 //
@@ -26,9 +40,11 @@
 //   SMOKE_PASSPHRASE      its passphrase (default spelaion-test)
 //   SMOKE_COMMAND, SMOKE_EXPECT  a command whose output holds what its line does not
 //                         (default `echo smoke-$((40 + 2))`, smoke-42)
+//   SMOKE_SHELL           the server's shell, sh or cmd (default: cmd when SMOKE_COMMAND is
+//                         written for it, with `^`; else sh)
 //   SMOKE_ARTIFACTS       where screenshots and the log go (default smoke/out)
 import { generateKeyPairSync } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { cdp, webdriver } from "./drivers.mjs";
@@ -53,10 +69,35 @@ const config = {
   passphrase: process.env.SMOKE_PASSPHRASE ?? "spelaion-test",
   command: process.env.SMOKE_COMMAND ?? "echo smoke-$((40 + 2))",
   expect: process.env.SMOKE_EXPECT ?? "smoke-42",
+  shell: process.env.SMOKE_SHELL ?? (process.env.SMOKE_COMMAND?.includes("^") ? "cmd" : "sh"),
   artifacts: resolve(process.env.SMOKE_ARTIFACTS ?? join(here, "out")),
 };
 
 mkdirSync(config.artifacts, { recursive: true });
+
+/** What the moving windows' step types in the server's shell (SSH-41): a mark kept in a
+ *  variable of the shell, read back later (the same mark means the same shell, so nothing
+ *  reconnected: a reconnect starts another), and a program that keeps printing until it is
+ *  stopped. The lines typed never hold what their output does. */
+const SHELLS = {
+  sh: {
+    setMark: "SMOKE_MARK=mark-$((40 + 1))",
+    echoMark: "echo $SMOKE_MARK",
+    program: "top -d 1",
+    // procps' top, or busybox's.
+    running: String.raw`/^(top -|Load average)/`,
+    stop: "q",
+  },
+  cmd: {
+    setMark: "set SMOKE_MARK=mark-4^1",
+    echoMark: "echo %SMOKE_MARK%",
+    program: "ping -t 127.0.0.1",
+    running: String.raw`/^Reply from/`,
+    stop: "\u0003",
+  },
+};
+const SHELL = SHELLS[config.shell];
+if (!SHELL) throw new Error(`SMOKE_SHELL is sh or cmd, not ${config.shell}`);
 const logLines = [];
 function log(line) {
   const text = `[${new Date().toISOString()}] ${String(line).trimEnd()}`;
@@ -84,9 +125,22 @@ function hostName(host, port) {
   return port === 22 ? host : `[${host}]:${port}`;
 }
 
+/** The team folder's server, before a pull changes its host. */
+const TEAM_HOST_BEFORE = "smoke-before.invalid";
+
+function teamServer(host, legacy = false) {
+  const switched = legacy ? "legacy_algorithms = true\n" : "";
+  return `schema_version = 1\nname = "Team web"\nhost = "${host}"\nport = ${config.port}\nuser = "${config.user}"\nauth = ["password"]\n${switched}`;
+}
+
+/** A team server that names a user variable and a named secret. */
+function namedServer(name) {
+  return `schema_version = 1\nname = "${name}"\nhost = "${config.host}"\nport = ${config.port}\nuser = "\${user.smoke_user}"\nauth = ["password"]\npassword = { secret = "keychain:smoke" }\n`;
+}
+
 /** The folders the app runs with: its personal folder and WebView2's profile, empty but
  *  for the settings, two servers written as files, and a `known_hosts` that holds a stranger's
- *  key for the alias. */
+ *  key for the alias; and a team folder, not open yet, with one server. */
 function folders() {
   const top = mkdtempSync(join(tmpdir(), "spelaion-smoke-"));
   const personal = join(top, "personal");
@@ -100,14 +154,21 @@ function folders() {
   writeFileSync(
     join(personal, "servers", "keyed.toml"),
     `schema_version = 1\nname = "Smoke key"\nhost = "${config.host}"\nport = ${config.port}\nuser = "${config.user}"\n` +
-      `auth = ["key", "password"]\nidentity_file = ${quote(config.key)}\n`,
+      `auth = ["key", "password"]\nidentity_file = ${quote(config.key)}\nenv = "prod"\n`,
   );
   writeFileSync(
     join(personal, "servers", "changed.toml"),
-    `schema_version = 1\nname = "Smoke changed"\nhost = "${config.alias}"\nport = ${config.port}\nuser = "${config.user}"\nauth = ["password"]\n`,
+    `schema_version = 1\nname = "Smoke changed"\nhost = "${config.alias}"\nport = ${config.port}\nuser = "${config.user}"\nauth = ["password"]\nenv = "test"\n`,
   );
   writeFileSync(join(personal, "known_hosts"), `${hostName(config.alias, config.port)} ${strangerKey()}\n`);
-  return { top, personal, data };
+  const team = join(top, "smoke-team");
+  mkdirSync(join(team, ".spelaion", "servers"), { recursive: true });
+  const teamFile = join(team, ".spelaion", "servers", "web.toml");
+  writeFileSync(teamFile, teamServer(TEAM_HOST_BEFORE));
+  writeFileSync(join(team, ".spelaion", "servers", "named.toml"), namedServer("Team named"));
+  writeFileSync(join(team, ".spelaion", "servers", "named2.toml"), namedServer("Team second"));
+  // The root as the app names it: its canonical path.
+  return { top, personal, data, team, teamFile, teamRoot: realpathSync.native(team) };
 }
 
 const dirs = folders();
@@ -126,18 +187,23 @@ let driver;
 let page;
 let step = "start";
 let failed = false;
+
+/** Starts the app with the smoke test's folders, and a driver for it. */
+function launch() {
+  return config.driver === "cdp"
+    ? cdp({ app: config.app, env, port: config.cdpPort, log })
+    : webdriver({
+        app: config.app,
+        env,
+        port: config.webdriverPort,
+        tauriDriver: config.tauriDriver,
+        nativeDriver: config.nativeDriver,
+        log,
+      });
+}
+
 try {
-  driver =
-    config.driver === "cdp"
-      ? await cdp({ app: config.app, env, port: config.cdpPort, log })
-      : await webdriver({
-          app: config.app,
-          env,
-          port: config.webdriverPort,
-          tauriDriver: config.tauriDriver,
-          nativeDriver: config.nativeDriver,
-          log,
-        });
+  driver = await launch();
   page = new Page(driver, log, config.artifacts);
   log(`driving the app with ${driver.name}`);
   await scenario(page);
@@ -158,6 +224,253 @@ try {
   }
 }
 process.exit(failed ? 1 : 0);
+
+/** Saves the settings with `changes`, as the settings page does. */
+function saveSettings(changes) {
+  return driver.evaluate(`window.__TAURI_INTERNALS__.invoke('get_settings').then((s) =>
+    window.__TAURI_INTERNALS__.invoke('save_settings', { settings: { ...s.settings, ...${JSON.stringify(changes)} } }))`);
+}
+
+/** SSH-131 (CONN-3): two sessions of different environment types are told apart by their text,
+ *  never by color alone; the border is on by default, and each setting changes the open ones. */
+async function environments(page) {
+  // "Smoke changed" is a Test server whose key changed: refused, its tab stays.
+  await page.open("Smoke changed");
+  await page.waitFor("the refused key", `!!document.querySelector('.tab-panel:not([hidden]) .key-refused')`);
+  // "Smoke key" is a Production server; its passphrase is cancelled, so nothing is unlocked.
+  await page.open("Smoke key");
+  await page.waitForDialog("Unlock private key");
+  await page.clickButton("Cancel");
+  await page.waitForStatus("Not connected: a question was cancelled.");
+  const tabs = await driver.evaluate(`[...document.querySelectorAll('[role=tab]')].map((t) => t.textContent)`);
+  if (!tabs.some((t) => t.includes("Smoke changed") && t.includes("Test"))) throw new Error(`no "Test" in its tab: ${tabs}`);
+  if (!tabs.some((t) => t.includes("Smoke key") && t.includes("Production"))) throw new Error(`no "Production" in its tab: ${tabs}`);
+  const header = await driver.evaluate(`document.querySelector('.tab-panel:not([hidden]) .pane-header')?.textContent ?? ''`);
+  if (!header.includes("Production")) throw new Error(`the pane's header does not name its type: "${header}"`);
+  const PANE = `document.querySelector('.tab-panel:not([hidden]) .pane-body')`;
+  await page.waitFor("the border, on by default", `${PANE}?.hasAttribute('data-environment-border') && ${PANE}.dataset.environment === 'red'`);
+  await page.shot("05e-environments");
+
+  // The terminal's background, whichever of its layers draws it.
+  const BACKGROUND = `['.xterm', '.xterm-viewport', '.xterm-screen', '.xterm-rows', '.xterm-scrollable-element']
+    .map((part) => document.querySelector('.tab-panel:not([hidden]) ' + part))
+    .filter((e) => e).map((e) => getComputedStyle(e).backgroundColor).join(' ')`;
+  const plain = await driver.evaluate(BACKGROUND);
+  await saveSettings({ environmentBorder: false, environmentTint: true });
+  await page.waitFor("no border on the open session", `!${PANE}.hasAttribute('data-environment-border')`);
+  const tint = await page.waitFor("the open terminal tinted", `(${BACKGROUND}) !== ${JSON.stringify(plain)} && (${BACKGROUND})`);
+  log(`the terminal's background: ${plain}, tinted ${tint}`);
+  await page.shot("05f-environment-tint");
+  await saveSettings({ environmentBorder: true, environmentTint: false });
+  await page.waitFor("the border back, and the tint gone", `${PANE}.hasAttribute('data-environment-border') && (${BACKGROUND}) === ${JSON.stringify(plain)}`);
+  await page.closeTab("Smoke key");
+  await page.closeTab("Smoke changed");
+}
+
+/** An expression for the rows of the terminal of the tab in front, as text. */
+function rows() {
+  return `[...document.querySelectorAll('.tab-panel:not([hidden]) .xterm-rows > div')].map((r) => r.textContent)`;
+}
+
+
+/** Presses Ctrl+Shift+`key` in the page, as the app's keys hear it. */
+function pressCtrlShift(key) {
+  return driver.evaluate(
+    `window.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, ctrlKey: true, shiftKey: true, bubbles: true }))`,
+  );
+}
+
+/** SSH-41 (WORK-3, ADR-004): a tab moves to a new window and back with its session, never a
+ *  reconnect; its screen is rebuilt there; and a question is asked in the window that asked. */
+async function moveTopAndBack(page) {
+  await page.typeInTerminal(SHELL.setMark);
+  await page.typeInTerminal(SHELL.program);
+  await page.waitFor(`"${SHELL.program}" on the screen`, `${rows()}.some((r) => ${SHELL.running}.test(r.trim()))`);
+  const session = await driver.evaluate(`window.__TAURI_INTERNALS__.invoke('list_sessions').then((s) => s.map((x) => x.session))`);
+  // Ctrl+Shift+M: the tab in front to a new window.
+  await pressCtrlShift("M");
+  await page.waitFor("the tab gone from the first window", `document.querySelectorAll('[role=tab]').length === 0`);
+  await driver.switchTo("window-1");
+  await page.waitFor("the moved tab in the new window", `[...document.querySelectorAll('[role=tab]')].some((t) => t.textContent.includes('Smoke password'))`);
+  await page.waitFor(`"${SHELL.program}" rebuilt and running in the new window`, `${rows()}.some((r) => ${SHELL.running}.test(r.trim()))`);
+  const moved = await driver.evaluate(`window.__TAURI_INTERNALS__.invoke('list_sessions').then((s) => s.map((x) => x.session))`);
+  if (JSON.stringify(moved) !== JSON.stringify(session)) throw new Error(`the sessions changed: ${session} became ${moved}`);
+  await page.shot("05c-moved-to-new-window");
+
+  // A question is asked in the window that asked: this one, never the first. (A second
+  // session of "Smoke password" would share its connection and ask nothing, ADR-021.)
+  await page.open("Smoke key");
+  await page.waitForDialog("Unlock private key");
+  const elsewhere = await driver.evaluateIn("main", `document.querySelector('dialog[open]')?.innerText ?? null`);
+  if (elsewhere) throw new Error(`the first window shows a question it did not ask: ${elsewhere}`);
+  await page.clickButton("Cancel");
+  await page.waitForStatus("Not connected: a question was cancelled.");
+  await page.closeTab("Smoke key");
+
+  // Back, by the tab's menu: "Move to" the first window, named by its title.
+  const tab = await page.mark("the moved tab", `[...document.querySelectorAll('[role=tab]')].find((t) => t.textContent.includes('Smoke password'))`);
+  await driver.evaluate(`(() => { const b = document.querySelector(${JSON.stringify(tab)}).getBoundingClientRect();
+    document.querySelector(${JSON.stringify(tab)}).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: b.left + 5, clientY: b.top + 5 })); })()`);
+  const item = await page.mark("the menu's Move to the first window", `[...document.querySelectorAll('[role=menuitem]')].find((e) => e.textContent.startsWith('Move to SpelaionSSH'))`);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(item)}).click()`);
+  await page.waitFor("no tab left in the new window", `document.querySelectorAll('[role=tab]').length === 0`);
+  // An empty window closes at once when asked: not awaited, since the page goes with it.
+  await driver.evaluate(`(window.__TAURI_INTERNALS__.invoke('close_window'), true)`);
+  await driver.switchTo("main");
+  await page.waitFor("the new window closed", `window.__TAURI_INTERNALS__.invoke('other_windows').then((w) => w.length === 0)`);
+  await page.waitFor("the tab back in the first window", `[...document.querySelectorAll('[role=tab]')].some((t) => t.textContent.includes('Smoke password'))`);
+  await page.waitFor(`"${SHELL.program}" rebuilt and running in the first window`, `${rows()}.some((r) => ${SHELL.running}.test(r.trim()))`);
+  await page.shot("05d-moved-back");
+  // The program stops; the same shell is there, with the mark set before the moves.
+  const input = await page.mark("the terminal's input", `document.querySelector('.tab-panel:not([hidden]) .xterm-helper-textarea')`);
+  await driver.typeInto(input, SHELL.stop);
+  // busybox's top leaves its last screen where it was: the shell's prompt comes after it.
+  await page.waitFor("the shell's prompt again", `/[$>]$/.test((${rows()}.filter((r) => r.trim() !== '').at(-1) ?? '').trim())`);
+  await page.typeInTerminal(SHELL.echoMark);
+  await page.waitFor("the mark set before the moves", `${rows()}.some((r) => r.trim() === 'mark-41')`);
+  log("the same shell after both moves: its mark is still set");
+}
+
+/** The rectangles of the tab in front and of its terminals, `[panel, ...terminals]`. */
+function boxes() {
+  return driver.evaluate(`(() => {
+    const panel = document.querySelector('.tab-panel:not([hidden])');
+    const box = (e) => { const r = e.getBoundingClientRect(); return { w: r.width, h: r.height }; };
+    return [box(panel), ...[...panel.querySelectorAll('.terminal-host')].map(box)];
+  })()`);
+}
+
+/** SSH-173 (SSH-40): a single terminal fills its whole tab; a split tab shows both panes,
+ *  each filling its half, with a divider between them. */
+async function panesFill(page) {
+  const [panel, terminal] = await boxes();
+  // The status line under it and the padding take a little; the rest is the terminal's.
+  if (!(terminal && terminal.h >= panel.h * 0.85 && terminal.w >= panel.w * 0.95)) {
+    throw new Error(`the terminal does not fill its tab: ${JSON.stringify({ panel, terminal })}`);
+  }
+  // Alt+Shift+Plus splits to the right, Alt+Shift+Minus down: each time a second session of
+  // the same server, in a pane of its own; then Ctrl+Shift+W closes it, asking first.
+  for (const [key, row] of [["+", true], ["-", false]]) {
+    await driver.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', altKey: true, shiftKey: true, bubbles: true }))`);
+    await page.waitFor("two panes and a divider", `document.querySelectorAll('.tab-panel:not([hidden]) .pane').length === 2 && !!document.querySelector('.tab-panel:not([hidden]) .pane-divider')`);
+    await page.waitFor("the second pane connected", `document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host').length === 2`);
+    const [split, one, other] = await boxes();
+    for (const half of [one, other]) {
+      const along = row ? half.w / split.w : half.h / split.h;
+      const across = row ? half.h / split.h : half.w / split.w;
+      if (!(half && along >= 0.4 && along <= 0.6 && across >= 0.8)) {
+        throw new Error(`a pane does not fill its half: ${JSON.stringify({ row, split, one, other })}`);
+      }
+    }
+    await page.shot(row ? "05g-split-right" : "05h-split-down");
+    await driver.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'W', ctrlKey: true, shiftKey: true, bubbles: true }))`);
+    await page.waitFor("the question before closing a live session", `document.querySelector('dialog[open]')?.innerText`);
+    const confirm = await page.mark("the confirmation's action", `document.querySelector('dialog[open] .button-danger, dialog[open] .button-primary')`);
+    await driver.evaluate(`document.querySelector(${JSON.stringify(confirm)}).click()`);
+    await page.waitFor("one terminal again", `document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host').length === 1 && !document.querySelector('.tab-panel:not([hidden]) .pane-divider')`);
+    const [again, alone] = await boxes();
+    if (!(alone && alone.h >= again.h * 0.85)) throw new Error(`the terminal does not fill its tab again: ${JSON.stringify({ again, alone })}`);
+  }
+  log(`a terminal fills its tab (${Math.round(terminal.h)} of ${Math.round(panel.h)} px high), and each pane its half`);
+}
+
+/** SSH-149 (SSH-48): settings saved in one window apply at once in another, and in the session
+ *  already open, without reopening it or restarting. */
+async function settingsLive(page) {
+  await driver.evaluate(`(window.__TAURI_INTERNALS__.invoke('open_window', { tabs: [] }), true)`);
+  await page.waitFor("a second window", `window.__TAURI_INTERNALS__.invoke('other_windows').then((w) => w.length === 1)`);
+  const TERMINAL = `document.querySelector('.tab-panel:not([hidden]) .terminal-host')`;
+  const FONT = `getComputedStyle(document.querySelector('.tab-panel:not([hidden]) .xterm-rows')).fontSize`;
+  const before = await driver.evaluate(`({ theme: document.documentElement.dataset.theme, font: ${FONT} })`);
+  const other = before.theme === "dark" ? "light" : "dark";
+  await saveSettings({ theme: other, fontSize: 17, scrollbar: false });
+  await page.waitFor("the open terminal's new font size", `${FONT} === '17px'`);
+  await page.waitFor("its scrollbar hidden", `${TERMINAL}.dataset.scrollbar === 'hidden'`);
+  await page.waitFor("this window's new theme", `document.documentElement.dataset.theme === '${other}'`);
+  // The other window hears the change on its own, a moment later: wait for it there, however
+  // slow the machine (a window still opening reads the settings again once it listens).
+  let there = null;
+  const deadline = Date.now() + 20_000;
+  while (there !== other && Date.now() < deadline) {
+    there = await driver.evaluateIn("window-2", "document.documentElement.dataset.theme");
+    if (there !== other) await new Promise((done) => setTimeout(done, 200));
+  }
+  if (there !== other) throw new Error(`the other window kept its theme: ${there}, not ${other}`);
+  await page.shot("05i-settings-live");
+  log(`the theme ${before.theme} → ${other} and the font ${before.font} → 17px applied in both windows and the open session`);
+  await saveSettings({ theme: "system", fontSize: 13, scrollbar: true });
+  await page.waitFor("the settings back", `${FONT} === '13px' && !${TERMINAL}.dataset.scrollbar`);
+  await driver.evaluateIn("window-2", `(window.__TAURI_INTERNALS__.invoke('close_window'), true)`);
+  await page.waitFor("the second window closed", `window.__TAURI_INTERNALS__.invoke('other_windows').then((w) => w.length === 0)`);
+}
+
+/** Waits until the app has ended, or fails after `ms`. */
+async function ended(what, ms = 20_000) {
+  const deadline = Date.now() + ms;
+  while (!(await driver.ended()) && Date.now() < deadline) await new Promise((done) => setTimeout(done, 200));
+  if (!(await driver.ended())) throw new Error(`the app did not end: ${what}`);
+}
+
+/** The app again, with the same folders: a new driver and page, the old ones dropped. */
+async function relaunch() {
+  await driver.quit().catch(() => {});
+  driver = await launch();
+  page = new Page(driver, log, config.artifacts);
+  await page.waitFor("the connections", `document.querySelectorAll('[role=treeitem]').length > 0`);
+  return page;
+}
+
+/** The tab in front shows two panes waiting to connect, and the core has no session at all. */
+async function twoPanesWaiting(current, what) {
+  await current.waitFor(`two panes waiting to connect ${what}`, `document.querySelectorAll('.tab-panel:not([hidden]) .pane').length === 2 && document.querySelectorAll('.tab-panel:not([hidden]) .session-waiting').length === 2`);
+  const sessions = await driver.evaluate(`window.__TAURI_INTERNALS__.invoke('list_sessions').then((s) => s.length)`);
+  if (sessions !== 0) throw new Error(`${sessions} sessions were opened by themselves ${what}`);
+}
+
+/** SSH-46 (WORK-6): the app closed by the person comes back with its tab and both its panes,
+ *  each waiting to connect; and after a crash nothing connects by itself, even with the
+ *  setting that asks for it. Returns the page of the app as it runs at the end. */
+async function restoreAfterRestart(current) {
+  // A known layout in front: "Smoke password", split to the right (a second session of the
+  // same connection asks nothing, ADR-021).
+  await current.open("Smoke password");
+  await current.waitForDialog("Password");
+  await current.answerSecret(config.password, "Log in");
+  await current.waitForStatus("Connected");
+  await driver.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: '+', altKey: true, shiftKey: true, bubbles: true }))`);
+  await current.waitFor("the second pane connected", `document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host').length === 2`);
+  // The layout is saved once it stays still for a moment.
+  await new Promise((done) => setTimeout(done, 1500));
+  // The person closes the window: its live sessions ask first, then the app ends.
+  await driver.evaluate(`window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event: 'window-close-requested', payload: null }).then(() => true)`);
+  await current.waitFor("the question before closing live sessions", `document.querySelector('dialog[open]')?.innerText`);
+  const confirm = await current.mark("the confirmation's action", `document.querySelector('dialog[open] .button-danger, dialog[open] .button-primary')`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(confirm)}).click(), true)`).catch(() => {});
+  await ended("after its last window closed");
+  log("the app ended as the person closed it");
+
+  let again = await relaunch();
+  await twoPanesWaiting(again, "after a normal close, with the setting off");
+  await again.shot("19-restored-waiting");
+  log("the split tab came back, both panes waiting to connect, no session opened");
+
+  // The setting asks for the tabs to connect; then the app is killed, as a crash would.
+  await saveSettings({ reopenSessions: true });
+  await new Promise((done) => setTimeout(done, 1500));
+  await driver.killApp();
+  await ended("after it was killed");
+  again = await relaunch();
+  await twoPanesWaiting(again, "after a crash, with the setting on");
+  log("after a crash nothing connected by itself, though the setting asks for it");
+
+  // A waiting pane connects when the person asks: its password is asked again.
+  const connect = await again.mark("a pane's Connect button", `document.querySelector('.tab-panel:not([hidden]) .session-waiting button')`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(connect)}).click(), true)`);
+  await again.waitForDialog("Password");
+  await again.clickButton("Cancel");
+  await saveSettings({ reopenSessions: false });
+  return again;
+}
 
 async function scenario(page) {
   step = "start";
@@ -183,7 +496,9 @@ async function scenario(page) {
   if (!prompt.includes("Smoke password")) throw new Error(`the dialog does not name the connection: ${prompt}`);
   await page.shot("03-unknown-host");
   await page.clickButton("Cancel");
-  await page.waitForStatus("unknown server and its fingerprint was not confirmed");
+  // Worded from the failure's kind and values (SSH-178): the hop counted from 1.
+  await page.waitForStatus("the key of hop 1 (");
+  await page.waitForStatus("was not accepted.");
   await page.closeTab("Smoke password");
 
   step = "accept the host key, then cancel the password";
@@ -191,6 +506,8 @@ async function scenario(page) {
   await page.waitForDialog("Trust this server's key?");
   await page.clickButton("Trust and connect");
   prompt = await page.waitForDialog("Password");
+  // Its password has no keychain reference: nothing offers to remember it (SSH-155).
+  if (/keychain/i.test(prompt)) throw new Error(`a password with no keychain reference offers to remember it: ${prompt}`);
   await page.shot("04-password");
   await page.clickButton("Cancel");
   await page.waitForStatus("Not connected: a question was cancelled.");
@@ -201,17 +518,32 @@ async function scenario(page) {
   // The key is known now: the password is the only question.
   await page.waitForDialog("Password");
   await page.answerSecret(config.password, "Log in");
-  await page.waitForStatus("Connected");
+  // The first login of the server's account: on the Windows runner, sshd logged a new local
+  // account on in 15 to 28 s after the password was accepted, as Windows made its profile.
+  // ci.yml makes the profile beforehand; this wait is longer still, and ends on a failure.
+  await page.waitForStatusUnlessTrouble("Connected", 90_000);
   await page.noSecretInPage(config.password);
   await page.typeInTerminal(config.command);
   await page.waitForTerminal(config.expect);
   await page.shot("05-command");
+
+  step = "the terminal fills its tab, and a split shows both panes filling their halves";
+  await panesFill(page);
+
+  step = "move a running top to a new window and back, with no reconnect";
+  await moveTopAndBack(page);
+
+  step = "a settings change shows in every window and in the session already open";
+  await settingsLive(page);
 
   step = "close the session";
   // A live session asks before it closes (SSH-23, the default setting).
   await page.shot("05b-before-close");
   await page.closeTab("Smoke password", { asks: true });
   await page.waitFor("no tab left", `document.querySelectorAll('[role=tab]').length === 0`);
+
+  step = "two environment types told apart by their text, and their settings change open sessions";
+  await environments(page);
 
   step = "cancel the passphrase";
   await page.open("Smoke key");
@@ -249,14 +581,276 @@ async function scenario(page) {
   if (!/has changed/.test(refused) || !/known_hosts, line 1/.test(refused)) {
     throw new Error(`the changed-key error does not name its file and line: ${refused}`);
   }
+  // Its one button opens the known hosts page (SSH-132); nothing accepts the key.
   const offers = await driver.evaluate(
-    `document.querySelectorAll('dialog[open]').length + document.querySelectorAll('.tab-panel:not([hidden]) .key-refused button').length`,
+    `document.querySelectorAll('dialog[open]').length + [...document.querySelectorAll('.tab-panel:not([hidden]) .key-refused button')].filter((b) => b.innerText.trim() !== 'Open known hosts…').length`,
   );
   if (offers !== 0) throw new Error("a changed key offered a dialog or a button");
   await page.shot("07-key-changed");
+  await page.clickButton("Open known hosts…");
+  const page132 = await page.waitForDialog("Each server key you trusted");
+  if (!/line 1/i.test(page132)) throw new Error(`the known hosts page does not show the blocking line: ${page132}`);
+  await page.shot("07b-known-hosts");
+  await page.clickButton("Close settings", { label: true });
+  await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
   await page.closeTab("Smoke changed");
+
+  step = "open a team folder";
+  const groupSays = (text) =>
+    `[...document.querySelectorAll('[role=treeitem]')].some((e) => e.textContent.startsWith('smoke-team') && e.textContent.includes(${JSON.stringify(text)}))`;
+  await page.clickButton("Open team folder…", { label: true });
+  await page.waitForDialog("Open team folder");
+  await page.fill("Folder", dirs.team);
+  await page.clickButton("Open folder");
+  await page.waitFor("the team folder's group, not trusted", groupSays("Not trusted"));
+  await page.shot("08-team-untrusted");
+
+  step = "an untrusted folder's connection does not open";
+  await page.open("Team web");
+  await page.waitForStatus("is not trusted yet");
+  await page.closeTab("Team web");
+
+  step = "trust the team folder";
+  await page.clickButton("Trust");
+  await page.waitFor("the team folder trusted", `!(${groupSays("Not trusted")}) && ${groupSays("")}`);
+
+  step = "a pull changes the host, and turns the legacy algorithms on, while the app is open";
+  writeFileSync(dirs.teamFile, teamServer(config.host, true));
+  await page.waitFor("the folder saying it has a change to review", groupSays("Changes to review: 1"));
+  await page.shot("09-team-changed");
+  await page.open("Team web");
+  await page.waitForStatus("changed in its team folder");
+  await page.closeTab("Team web");
+
+  step = "review and accept the change";
+  await page.clickButton("Review changes…");
+  // The dialog reads the review after it opens: wait for its items.
+  const review = await page.waitForDialog(TEAM_HOST_BEFORE);
+  if (!review.startsWith("Changes in smoke-team") || !review.includes(config.host)) {
+    throw new Error(`the review does not show the host before and after: ${review}`);
+  }
+  // SSH-158, ADR-019: the switch turned on is marked, as the configuration says.
+  if (!review.includes("legacy_algorithms") || !review.includes("Weakens the connection")) {
+    throw new Error(`the review does not mark the legacy algorithms turned on: ${review}`);
+  }
+  await page.shot("10-team-review");
+  await page.clickButton("Accept all (1)");
+  await page.waitForDialog("Nothing changed since you trusted this folder.");
+  await page.clickButton("Close");
+  await page.waitFor("nothing left to review", `!document.querySelector('dialog[open]') && !(${groupSays("Changes to review")})`);
+
+  step = "the reviewed connection opens";
+  await page.open("Team web");
+  await page.waitForDialog("Password");
+  await page.answerSecret(config.password, "Log in");
+  await page.waitForStatus("Connected");
+  await page.noSecretInPage(config.password);
+  await page.shot("11-team-connected");
+  await page.closeTab("Team web", { asks: true });
+
+  step = "a newcomer is asked every missing value once";
+  await page.open("Team named");
+  await page.waitForDialog("Values for Team named");
+  await page.fill("smoke_user", config.user);
+  const keychain = await driver.evaluate(`!!document.querySelector('dialog[open] input[type=password]')`);
+  log(keychain ? "the named secret is asked with the variable" : "no keychain here: only the variable is asked");
+  if (keychain) {
+    const field = await page.mark("the named secret's field", `document.querySelector('dialog[open] input[type=password]')`);
+    await driver.typeInto(field, config.password);
+  }
+  await page.shot("12-values");
+  await page.clickButton("Save and connect");
+  await page.waitFor(
+    "the values saved",
+    `!document.querySelector('dialog[open]')?.innerText.startsWith('Values for') ||
+     document.querySelector('dialog[open] .dialog-error')?.innerText`,
+  ).then((done) => {
+    if (typeof done === "string") throw new Error(`the values were not saved: ${done}`);
+  });
+  // With a keychain it connects with the secret saved; with none, a `keychain:` reference cannot
+  // be read, and the session says so (SSH-83): the values were still asked only once.
+  const reachedOne = () =>
+    page.waitFor(
+      "connected, or the keychain's absence",
+      `(document.querySelector('dialog[open]')?.innerText.startsWith('Values for') && 'values') ||
+       (document.querySelector('dialog[open]')?.innerText.startsWith('Password') && 'password') ||
+       (document.querySelector('.tab-panel:not([hidden]) .session-status')?.innerText === 'Connected' && 'connected') ||
+       (document.querySelector('.tab-panel:not([hidden]) .session-status')?.innerText.includes('no system keychain') && 'no-keychain') ||
+       undefined`,
+    );
+  const expected = keychain ? "connected" : "no-keychain";
+  let reached = await reachedOne();
+  if (reached !== expected) throw new Error(`the first connection reached "${reached}", not "${expected}"`);
+  await page.noSecretInPage(config.password);
+  await page.closeTab("Team named", { asks: keychain });
+
+  step = "a second connection with the same values asks nothing";
+  await page.open("Team second");
+  reached = await reachedOne();
+  if (reached !== expected) throw new Error(`the second connection reached "${reached}", not "${expected}"`);
+  await page.closeTab("Team second", { asks: keychain });
+
+  if (keychain) {
+    step = "the named secret is removed in the settings";
+    await page.clickButton("Settings", { label: true });
+    await page.clickButton("Variables and secrets");
+    await page.waitForDialog("Kept");
+    await page.shot("13-values-settings");
+    const remove = await page.mark(
+      "the named secret's Remove",
+      `[...document.querySelectorAll('dialog[open] .field')].find((f) => f.querySelector('label')?.textContent.startsWith('smoke') && f.textContent.includes('Kept'))?.querySelectorAll('button')[1]`,
+    );
+    await driver.evaluate(`document.querySelector(${JSON.stringify(remove)}).click()`);
+    await page.waitForDialog("Not given");
+    await page.clickButton("Close settings", { label: true });
+  }
+
+  step = "the command palette lists every command and runs one (SSH-47)";
+  // Ctrl+Shift+P, as the window hears it; its own field gets the focus.
+  await driver.evaluate(
+    `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'P', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`,
+  );
+  await page.waitForDialog("Show all commands");
+  await page.shot("16-command-palette");
+  // "Open the settings" from the palette, then Settings is closed again.
+  const settingsItem = await page.mark(
+    "the palette's Open the settings",
+    `[...document.querySelectorAll('dialog[open] .palette-item')].find((item) => item.textContent.startsWith('Open the settings'))`,
+  );
+  await driver.evaluate(`document.querySelector(${JSON.stringify(settingsItem)}).click()`);
+  await page.waitForDialog("Shortcuts");
+  await page.clickButton("Close settings", { label: true });
+  await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
+
+  step = "the keys page opens, and offers to generate a key (SSH-164)";
+  await page.clickButton("Settings", { label: true });
+  await page.clickButton("Keys and agents");
+  await page.clickButton("Generate a key…");
+  // The generate dialog opens over Settings: the last open dialog.
+  await page.waitFor(
+    "the generate dialog",
+    `[...document.querySelectorAll('dialog[open]')].at(-1)?.innerText.includes('Where to write it')`,
+  );
+  await page.shot("14-generate-key");
+  const cancelGenerate = await page.mark(
+    "the generate dialog's Cancel",
+    `[...[...document.querySelectorAll('dialog[open]')].at(-1).querySelectorAll('button')].find((b) => b.textContent.trim() === 'Cancel')`,
+  );
+  await driver.evaluate(`document.querySelector(${JSON.stringify(cancelGenerate)}).click()`);
+  await page.waitFor("the generate dialog closed", `![...document.querySelectorAll('dialog[open]')].some((d) => d.textContent.includes('Where to write it'))`);
+  await page.clickButton("Close settings", { label: true });
+  await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
+
+  step = "Import from OpenSSH previews a file before writing anything (SSH-167)";
+  await page.clickButton("Import from OpenSSH…", { label: true });
+  await page.waitForDialog("OpenSSH configuration");
+  const importFile = await page.field("OpenSSH configuration");
+  await driver.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(importFile)});
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(join(root, "crates", "spelaionssh-config", "tests", "fixtures", "openssh", "config"))});
+    el.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await page.clickButton("Read");
+  await page.waitForDialog("Not imported");
+  await page.shot("15-import-openssh");
+  await page.clickButton("Cancel");
+  await page.waitFor("the import dialog closed", `!document.querySelector('dialog[open]')`);
+
+  step = "a personal connection moved into the team folder is one new file there";
+  const menuOn = async (name) => {
+    const row = await page.mark(
+      `the row "${name}"`,
+      `[...document.querySelectorAll('[role=treeitem]')].find((e) => e.textContent.startsWith(${JSON.stringify(name)}))`,
+    );
+    await driver.evaluate(
+      `(() => { const e = document.querySelector(${JSON.stringify(row)}); const b = e.getBoundingClientRect();
+                e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: b.left + 10, clientY: b.top + 5 })); })()`,
+    );
+  };
+  const personalFile = join(dirs.personal, "servers", "keyed.toml");
+  const before = readFileSync(personalFile, "utf8");
+  await menuOn("Smoke key");
+  await page.clickButton("Move to…");
+  await page.waitForDialog("Move Smoke key");
+  await page.select("Folder", `${dirs.teamRoot}\u0000`);
+  await page.clickButton("Move connection");
+  const movedFile = join(dirs.team, ".spelaion", "servers", "keyed.toml");
+  await page.waitFor("the connection in the team folder", `!document.querySelector('dialog[open]')`);
+  if (!existsSync(movedFile) || existsSync(personalFile)) throw new Error("the connection was not moved into the team folder");
+  if (readFileSync(movedFile, "utf8") !== before) throw new Error("the moved file is not the same file");
+  // Saved by the app: nothing to review.
+  await page.waitFor("the team folder with nothing to review", `!(${groupSays("Changes to review")})`, 6000);
+  await page.shot("14-moved-into-team");
+
+  step = "a read-only team folder is not a place to save";
+  await page.clickButton("New connection…", { label: true });
+  await page.waitForDialog("Save in");
+  await page.clickButton("Cancel");
+  await menuOn("smoke-team");
+  await page.clickButton("Open read-only");
+  await page.waitFor("the team folder read-only", groupSays("Read-only"));
+  await page.clickButton("New connection…", { label: true });
+  const adding = await page.waitFor("the connection dialog", `document.querySelector('dialog[open]')?.innerText`);
+  if (adding.includes("Save in")) throw new Error("a read-only team folder was offered as a place to save");
+  await page.shot("15-read-only");
+  await page.clickButton("Cancel");
+
+  step = "the personal connections are exported, and the file read back";
+  // SSH-74: the file is sealed with a passphrase; reading it back finds every item already here.
+  const exportFile = join(dirs.top, "moved.spelaion-ssh");
+  const PASSPHRASE = "smoke passphrase, long enough";
+  await page.clickButton("Settings", { label: true });
+  await page.clickButton("Connections");
+  await page.clickButton("Export connections…");
+  await page.waitForDialog("Export connections");
+  await page.fill("File", exportFile);
+  for (const label of ["Passphrase", "Passphrase again"]) {
+    const field = await page.field(label);
+    await driver.typeInto(field, PASSPHRASE);
+  }
+  await page.clickButton("Export");
+  const exported = await page.waitForDialog("Exported:");
+  log(`export: ${exported.replace(/\s+/g, " ")}`);
+  await page.noSecretInPage(PASSPHRASE);
+  if (!existsSync(exportFile)) throw new Error("the export wrote no file");
+  const sealedText = readFileSync(exportFile).toString("latin1");
+  if (sealedText.includes(config.host) || sealedText.includes("Smoke")) throw new Error("the file holds a server's text in clear");
+  await page.clickButton("Close");
+  await page.clickButton("Import connections…");
+  await page.waitForDialog("Import connections");
+  await page.fill("File", exportFile);
+  await driver.typeInto(await page.field("Passphrase"), PASSPHRASE);
+  await page.clickButton("Read file");
+  await page.waitForDialog("One of that name is here");
+  // Each server says where it would connect, before anything is imported.
+  await page.waitForDialog(`Connects to ${config.host}`);
+  await page.shot("16-import-preview");
+  await page.clickButton("Import");
+  await page.waitForDialog("Kept as it was");
+  await page.noSecretInPage(PASSPHRASE);
+  await page.clickButton("Close");
+  await page.clickButton("Close settings", { label: true });
+  step = "agent access is turned on in the settings, and the audit is shown";
+  await page.clickButton("Settings", { label: true });
+  await page.clickButton("Agents");
+  await page.waitForDialog("own permissions are the boundary");
+  const runOn = await page.mark(
+    "the box Run commands on changed",
+    `[...document.querySelectorAll('dialog[open] input[type=checkbox]')].find((e) => e.getAttribute('aria-label') === 'Run commands on changed')`,
+  );
+  await driver.evaluate(`document.querySelector(${JSON.stringify(runOn)}).click()`);
+  await page.waitFor("the box ticked", `document.querySelector(${JSON.stringify(runOn)})?.checked || undefined`);
+  const agentsFile = join(dirs.personal, "ssh", "agents.toml");
+  const written = () => existsSync(agentsFile) && /server = "changed"[\s\S]*run_commands = true/.test(readFileSync(agentsFile, "utf8"));
+  for (let waited = 0; !written() && waited < 5000; waited += 100) await new Promise((done) => setTimeout(done, 100));
+  if (!written()) throw new Error("turning agents on did not write the person's ssh/agents.toml");
+  await page.waitForDialog("No calls match.");
+  await page.shot("17-agents");
+  await page.clickButton("Close settings", { label: true });
+  await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
 
   step = "the app is still running";
   if (!driver.alive()) throw new Error("the app ended on its own");
+
+  step = "the workspace comes back after a restart, and nothing connects after a crash";
+  page = await restoreAfterRestart(page);
 }
 

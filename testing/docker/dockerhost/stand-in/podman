@@ -1,0 +1,25 @@
+#!/bin/sh
+# A stand-in for Podman (SSH-93): it answers as Podman does, with its JSON, and records each
+# call's arguments, one call per line, in /tmp/podman-calls, so a test can see exactly what
+# reached it (and that a hostile name never did). A real Podman host is a Backlog item.
+printf '%s\n' "$*" >> /tmp/podman-calls
+case "${1:-}" in
+  ps)
+    cat <<'JSON'
+[{"Id":"3b1f0c2d4e5f","Names":["db"],"Image":"docker.io/library/postgres:16","State":"running","Status":"Up 5 minutes","Labels":{"app":"db"}},{"Id":"9a8b7c6d5e4f","Names":["job"],"Image":"docker.io/library/busybox:latest","State":"exited","Status":"Exited (0) 1 hour ago","Labels":null}]
+JSON
+    ;;
+  start | stop | restart)
+    case "${2:-}" in
+      db | job) echo "$2" ;;
+      *)
+        echo "Error: no container with name or ID \"${2:-}\" found: no such container" >&2
+        exit 125
+        ;;
+    esac
+    ;;
+  *)
+    echo "Error: unrecognized command \`podman ${1:-}\`" >&2
+    exit 125
+    ;;
+esac

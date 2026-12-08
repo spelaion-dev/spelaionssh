@@ -117,6 +117,27 @@ same costs 173 ms (37) and another authentication.
   1.9 ms. The cause was not found. Ruled out: name resolution on the bastions, asking for
   the request's reply, and closing the command's input. OpenSSH's client runs a command on
   a live two-hop connection in 10 to 13 ms, so it is not the servers alone.
+  **Found and fixed (SSH-110, 2026-12-03)**: Nagle's algorithm on a server's socket waiting
+  for a delayed ACK. Captured with `tcpdump` in the containers' network namespaces: through
+  two hops the target's output reached bastion2 a few ms after the command's reply, and
+  bastion2 held it towards bastion1 for 42.6 ms, until bastion1's delayed ACK of the reply's
+  segment (OpenSSH turns `TCP_NODELAY` on only for a connection with a terminal, and one that
+  carries only `direct-tcpip` channels has none). Straight, after authenticating, the target
+  announces its host keys (`hostkeys-00@openssh.com`) as it receives the first channel open,
+  and the open's confirmation waited 45 ms for our ACK of that announcement. Nothing of ours
+  crossed meanwhile to carry the ACK. The transport now sends a message that asks for no
+  reply right after a shell's or command's reply through a jump server (the terminal's size
+  again, `window-change`: the same size changes nothing), and a keepalive when the host keys
+  are announced. The first byte through two hops went from a median of 51.8 ms to about 5 ms,
+  and the first channel after connecting straight from about 48 ms to 6 to 10 ms
+  (`crates/spelaion-transport/tests/first_output.rs`, testing/docker on Windows). Through jump
+  servers the first channel after connecting still takes about 45 ms, once per connection:
+  the server's reply to that keepalive is what bastion2 then holds, and `russh` offers no
+  message without a reply at the connection's level. A keepalive that asks for none would do,
+  but `russh` 0.65.4 (and its main branch) queues it as awaiting a reply, so a server's reply
+  to a later request (a remote forward's, 4 bytes of port) is taken for its, and the
+  connection ends ("unexpected trailing data"): an upstream defect, not reported yet. The
+  stall itself is between the servers' TCP stacks, not a `russh` defect.
 - **OpenSSH counts shells, SFTP and commands of one connection against `MaxSessions`** (10 by
   default; some servers set 1). The eleventh was refused as
   `ChannelOpenFailure(ConnectFailed)`, the connection stayed usable, and `direct-tcpip`

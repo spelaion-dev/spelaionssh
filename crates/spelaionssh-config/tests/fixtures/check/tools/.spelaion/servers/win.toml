@@ -1,0 +1,7 @@
+schema_version = 1
+host = "win.internal"
+
+# A server names tools, never programs.
+[[tools]]
+name = "rdp"
+program = "calc.exe"

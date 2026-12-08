@@ -1,0 +1,6 @@
+schema_version = 1
+name = "Infrastructure"
+
+user = "${user.name}"
+auth = ["agent", "password"]
+password = { secret = "keychain:directory" }

@@ -3,6 +3,14 @@
    the build otherwise). Taken from SpelaionDB's, so both products look the same. `theme.ts`
    sets data-theme on <html> to light or dark, following the system. */
 :root {
+  --files-col-mode: 92px;
+  --files-col-date: 132px;
+  --files-col-size: 80px;
+  --files-panel-w: 520px;
+  --import-preview-max-h: 360px;
+  --shadow-pane-focused: inset 0 0 0 var(--hairline) var(--accent);
+  --shadow-bell: inset 0 0 0 var(--edge) var(--accent);
+  --shadow-pane: inset 0 0 0 var(--hairline) var(--line);
   /* Surfaces */
   --bg: #f6f7f9;
   --panel: #ffffff;
@@ -122,6 +130,13 @@
   --activity-button-h: 44px;
   --sidebar-w: 280px;
   --tab-label-max: 200px;
+  /* The command palette (SSH-47): how tall its list grows before it scrolls. */
+  --palette-list-max-h: 360px;
+  /* The file explorer (SSH-53): its width beside a terminal, and its columns. */
+  --files-panel-w: 520px;
+  --files-col-size: 80px;
+  --files-col-date: 132px;
+  --files-col-mode: 92px;
   --empty-max-w: 360px;
   /* Dialogs (docs/ui-guidelines.md: 400, 560 or 760px wide), menus and a few fields. */
   --dialog-sm: 400px;
@@ -516,7 +531,8 @@ button {
   gap: var(--space-xs);
   min-width: 0;
 }
-.field > label {
+.field > label,
+.field-label {
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
 }
@@ -659,6 +675,56 @@ button {
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   white-space: pre;
+}
+/* A newer version of the app, over the tabs until the person answers (SSH-76). */
+.update-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  margin: 0;
+  padding: var(--space-sm) var(--space-lg);
+  border-bottom: var(--hairline) solid var(--line);
+  color: var(--info-fg);
+  background: var(--info-soft);
+  font-size: var(--text-sm);
+}
+.update-notice-text {
+  flex: 1;
+}
+/* The update's own notes, as its release says them. */
+.update-notes-heading {
+  margin: var(--space-lg) 0 var(--space-sm);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.update-notes {
+  max-height: var(--paste-preview-h);
+  margin: 0 0 var(--space-lg);
+  padding: var(--space-md) var(--space-lg);
+  overflow: auto;
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  line-height: var(--leading-prose);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.update-progress {
+  width: 100%;
+  margin: var(--space-lg) 0 var(--space-sm);
+}
+.update-status {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  margin: 0 0 var(--space-lg);
+}
+.update-status .dialog-error {
+  margin: 0;
+}
+.update-status-actions {
+  display: flex;
+  gap: var(--space-md);
 }
 .dialog-actions {
   display: flex;
@@ -895,6 +961,107 @@ button {
   line-height: var(--leading-xs);
   white-space: nowrap;
 }
+/* ---------------------------------------------------------------- split panes */
+/* A split tab's panes (SSH-40, SSH-173): a split lays its places out side by side (row) or one
+   under another (column), each growing by its share; the divider sits after each place but the
+   last, on the split's axis. A pane fills its place; the focused one of a split shows it. A
+   zoomed pane covers the whole tab, the others keeping their place under it. */
+.panes {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.pane-split {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.pane-split-row,
+.pane-split-row > .pane-slot {
+  flex-direction: row;
+}
+.pane-split-column,
+.pane-split-column > .pane-slot {
+  flex-direction: column;
+}
+.pane-slot {
+  display: flex;
+  flex-basis: 0;
+  min-width: 0;
+  min-height: 0;
+}
+.pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  box-shadow: var(--shadow-pane);
+}
+.pane[data-focused] {
+  box-shadow: var(--shadow-pane-focused);
+}
+.pane[hidden] {
+  display: none;
+}
+.pane-zoomed {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-sticky);
+  background: var(--terminal-bg);
+}
+.pane-divider {
+  flex: none;
+  background: var(--line);
+}
+.pane-divider:hover {
+  background: var(--accent);
+}
+.pane-split-row > .pane-slot > .pane-divider {
+  width: var(--space-xs);
+  cursor: col-resize;
+}
+.pane-split-column > .pane-slot > .pane-divider {
+  height: var(--space-xs);
+  cursor: row-resize;
+}
+
+/* A session's environment type (SSH-131): its name above the terminal, and, with the
+   settings, a border of its tone around the pane drawn over its edge. */
+.pane-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-xs) var(--space-sm);
+  border-bottom: var(--hairline) solid var(--line);
+}
+.pane-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.pane-body[data-environment-border] {
+  outline: var(--edge) solid var(--tone-neutral);
+  outline-offset: calc(-1 * var(--edge));
+}
+.pane-body[data-environment-border][data-environment="green"] {
+  outline-color: var(--tone-green);
+}
+.pane-body[data-environment-border][data-environment="blue"] {
+  outline-color: var(--tone-blue);
+}
+.pane-body[data-environment-border][data-environment="amber"] {
+  outline-color: var(--tone-amber);
+}
+.pane-body[data-environment-border][data-environment="red"] {
+  outline-color: var(--tone-red);
+}
 .tone-neutral {
   color: var(--tone-neutral-fg);
   background: var(--tone-neutral-soft);
@@ -1002,6 +1169,34 @@ button {
 }
 .terminal-host .xterm {
   height: 100%;
+}
+/* The settings' scrollbar off (SSH-149): xterm.js's own, hidden; scrolling still works. */
+.terminal-host[data-scrollbar="hidden"] .xterm .xterm-scrollable-element > .scrollbar {
+  display: none;
+}
+/* The visual bell: one short flash of the terminal's edge. */
+.terminal-host.terminal-bell {
+  animation: terminal-bell var(--duration-overlay) var(--ease-out);
+}
+@keyframes terminal-bell {
+  from {
+    box-shadow: var(--shadow-bell);
+  }
+  to {
+    box-shadow: none;
+  }
+}
+/* A pane restored from the last run, waiting for the person to connect it (SSH-46). */
+.session-waiting {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-md);
+}
+.session-waiting .session-status {
+  border-top: none;
 }
 .session-status {
   display: flex;
@@ -1170,6 +1365,12 @@ button {
   font-weight: 600;
   line-height: var(--leading-lg);
 }
+.settings-subheading {
+  margin: var(--space-lg) 0 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+  line-height: var(--leading-md);
+}
 .settings-field {
   max-width: var(--settings-field-w);
 }
@@ -1207,4 +1408,989 @@ button {
   .button {
     transition: none;
   }
+}
+
+/* ---------------------------------------------------------------- editors */
+/* The server and network profile editors (SSH-36): sections that open and close, ordered lists
+   of methods, rows of knocks and variables, hops, and a connection test's result. */
+.editor {
+  gap: var(--space-md);
+}
+.editor-section {
+  display: flex;
+  flex-direction: column;
+  border-bottom: var(--hairline) solid var(--line);
+}
+.editor-section-title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+  line-height: var(--leading-md);
+}
+.editor-section-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  width: 100%;
+  height: var(--control-lg);
+  padding: 0 var(--space-xs);
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--fg);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.editor-section-toggle:hover {
+  background: var(--hover);
+}
+.editor-section-toggle:focus-visible {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: calc(-1 * var(--focus-ring));
+}
+.editor-section-note {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+.editor-section-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+  padding: var(--space-md) var(--space-xs) var(--space-xl);
+}
+.editor-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+  padding-top: var(--space-md);
+}
+.editor-group-title {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: var(--leading-xs);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+.field-row-end {
+  align-items: flex-end;
+}
+.field-row-end > .button {
+  margin-bottom: var(--space-lg);
+}
+.method-list,
+.row-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.method-list legend,
+.row-list legend {
+  margin-bottom: var(--space-xs);
+  padding: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+.method-list ol,
+.hop-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.method-list ol {
+  gap: var(--space-2xs);
+}
+.method-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+.method-row .check-field {
+  flex: 1;
+  align-items: center;
+}
+.method-row .checkbox {
+  margin: 0;
+}
+.list-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-md);
+}
+.list-row > .icon-button {
+  margin-top: calc(var(--leading-sm) + var(--space-xs) + (var(--control-md) - var(--control-sm)) / 2);
+}
+.list-row .field:not(.field-grow):not(.field-port) {
+  flex: none;
+}
+.hop-list {
+  gap: var(--space-xl);
+}
+.hop {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+  padding-left: var(--space-lg);
+  border-left: var(--edge) solid var(--line);
+}
+.hop-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+.hop-title {
+  flex: 1;
+  font-weight: 600;
+}
+.dialog-actions-start {
+  margin-right: auto;
+}
+.check-results {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-md);
+  padding: var(--space-md) var(--space-lg);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+}
+.check-status {
+  margin: 0;
+  font-weight: 600;
+}
+.check-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.check-step {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  line-height: var(--leading-prose);
+  overflow-wrap: anywhere;
+}
+.check-step > svg {
+  flex: none;
+  margin-top: var(--space-2xs);
+}
+.check-step-reached > svg {
+  color: var(--success);
+}
+.check-step-failed > svg,
+.check-step-failed .check-outcome {
+  color: var(--danger-fg);
+}
+.check-step-notTried {
+  color: var(--muted);
+}
+.check-part {
+  flex: none;
+  font-family: var(--font-code);
+  font-size: var(--text-sm);
+}
+.check-outcome::before {
+  content: "— ";
+  color: var(--muted);
+}
+.profile-list {
+  display: flex;
+  flex-direction: column;
+  margin: var(--space-lg) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.profile-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  padding: var(--space-md) 0;
+  border-bottom: var(--hairline) solid var(--line);
+}
+.profile-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  min-width: 0;
+}
+.profile-name {
+  font-weight: 600;
+}
+.profile-route,
+.profile-used {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.profile-route {
+  font-family: var(--font-code);
+}
+.profiles-empty {
+  margin-top: var(--space-lg);
+}
+
+/* ---------------------------------------------------------------- keys and agents (SSH-135) */
+.key-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.key-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  padding-bottom: var(--space-md);
+  border-bottom: var(--hairline) solid var(--line);
+}
+.key-path {
+  font-family: var(--font-code);
+  overflow-wrap: anywhere;
+}
+.key-name {
+  font-weight: 600;
+}
+.key-meta {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  overflow-wrap: anywhere;
+}
+.key-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-md);
+}
+.key-actions:empty {
+  display: none;
+}
+
+/* ---------------------------------------------------------------- team folders */
+/* A team folder that waits for the person (SSH-84): what it needs, and the action, in amber. */
+.team-banner {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  margin: var(--space-md);
+  padding: var(--space-md);
+  border-radius: var(--radius-md);
+  color: var(--warning-fg);
+  background: var(--warning-soft);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  overflow-wrap: anywhere;
+}
+/* The sentence on its own line, the action under it. */
+.team-banner-text {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+/* The review of a team folder's changes: a panel, its items one under another. */
+.review-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-lg);
+  min-height: 0;
+  padding: var(--space-xl) var(--space-2xl);
+  overflow-y: auto;
+}
+.review-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding: var(--space-md) var(--space-lg);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+}
+.review-item-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+}
+.review-file {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-family: var(--font-code);
+  font-size: var(--text-md);
+  font-weight: normal;
+  overflow-wrap: anywhere;
+}
+.review-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+.review-table th {
+  color: var(--muted);
+  font-weight: normal;
+  text-align: start;
+}
+.review-table th,
+.review-table td {
+  padding: var(--space-xs) var(--space-sm);
+  border-bottom: var(--hairline) solid var(--line);
+  vertical-align: top;
+}
+.review-table td {
+  font-family: var(--font-code);
+  overflow-wrap: anywhere;
+}
+.review-mark {
+  margin-inline-start: var(--space-sm);
+  font-family: var(--font-ui);
+}
+.review-actions {
+  flex: none;
+  margin: 0;
+  padding: var(--space-lg) var(--space-2xl);
+  border-top: var(--hairline) solid var(--line);
+}
+.key-add {
+  display: flex;
+  align-items: flex-end;
+}
+
+/* ---------------------------------------------------------------- values */
+/* Settings → Variables and secrets (SSH-85): a heading per kind, a row per value. */
+.values-heading {
+  margin: var(--space-lg) 0 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+.values-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+.values-row .input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* A read-only team folder's server in the editor (SSH-88): every field disabled at once. */
+.editor-fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* A password the keychain did not keep (SSH-155): said over the terminal until dismissed. */
+.session-notice {
+  align-items: center;
+}
+.session-notice > span {
+  flex: 1;
+}
+
+/* Quick connect (SSH-38): a field over the tree, and the bar of a session that is not saved. */
+.quick-connect {
+  flex: none;
+}
+.quick-connect-field {
+  margin-bottom: 0;
+}
+.quick-connect-problem {
+  margin: var(--space-xs) var(--space-md) 0;
+}
+.session-quick {
+  align-items: center;
+  color: var(--muted);
+  background: var(--panel);
+}
+.session-quick > span {
+  flex: 1;
+}
+
+/* ---------------------------------------------------------------- known hosts */
+/* The known hosts page in Settings (SSH-132): the app's keys and authorities, revoked keys, and
+   the read-only files, each line its hosts, its key and where it is. */
+.known-hosts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xl);
+}
+.known-hosts-filter {
+  margin: 0;
+}
+.host-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+.host-group-title {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: var(--leading-xs);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+.host-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.host-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  padding: var(--space-sm) 0;
+  border-bottom: var(--hairline) solid var(--line);
+}
+.host-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  min-width: 0;
+}
+.host-hosts {
+  font-family: var(--font-code);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.host-key,
+.host-where {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.host-key {
+  font-family: var(--font-code);
+}
+.host-problem {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  color: var(--danger-fg);
+  font-size: var(--text-sm);
+}
+.host-remove-note {
+  margin-top: var(--space-lg);
+}
+.known-hosts-add {
+  padding: var(--space-lg);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+}
+.known-hosts-key {
+  height: auto;
+  min-height: calc(3 * var(--control-md));
+  padding: var(--space-sm) var(--space-md);
+  resize: vertical;
+}
+.known-hosts-add-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-md);
+}
+/* ------------------------------------------------------------------ agents */
+/* The agents page (SSH-64): servers with a box per capability, a client's snippet, the audit. */
+.agents {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+}
+/* The boundary is guidance, not a failure: the informational tone, not the danger one. */
+.settings-banner.agents-boundary {
+  color: var(--tone-blue-fg);
+  background: var(--tone-blue-soft);
+}
+.agents-row {
+  flex-wrap: wrap;
+}
+.agents-capabilities {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm) var(--space-lg);
+}
+.agents-snippet {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.agents-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-md);
+}
+.agents-refresh {
+  margin-bottom: var(--space-xs);
+}
+
+
+
+/* ---------------------------------------------------------------- transfer */
+/* Importing connections (SSH-74): one line per item of the file, what it is and how it goes. */
+.transfer-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  max-height: 50vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.transfer-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm) var(--space-md);
+  padding: var(--space-sm) 0;
+  border-bottom: var(--hairline) solid var(--line);
+}
+.transfer-name {
+  flex: 1 1 auto;
+  font-family: var(--font-code);
+  overflow-wrap: anywhere;
+}
+.transfer-state {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+/* Where a server of the file would connect, and what it would be given there: on lines of
+   their own under its name. */
+.transfer-host,
+.transfer-warning {
+  flex: 1 0 100%;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.transfer-host {
+  color: var(--muted);
+}
+.transfer-warning {
+  color: var(--warning-fg);
+}
+
+/* The command palette (SSH-47): a field, and the commands with their keys. */
+.palette-search {
+  width: 100%;
+}
+.palette-list {
+  max-height: var(--palette-list-max-h);
+  margin: var(--space-md) 0 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+.palette-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  min-height: var(--row-h);
+  padding: var(--space-xs) var(--space-md);
+  border-radius: var(--radius-sm);
+  cursor: default;
+}
+.palette-item-selected {
+  background: var(--accent-soft);
+}
+.palette-item[aria-disabled="true"] {
+  color: var(--faint);
+}
+.palette-title {
+  flex: 1;
+  min-width: 0;
+}
+.palette-keys,
+.shortcut-keys kbd {
+  color: var(--muted);
+  font-family: var(--font-code);
+  font-size: var(--text-sm);
+}
+
+/* Settings' Shortcuts (SSH-47). */
+.shortcut-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.shortcut-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-md);
+  padding: var(--space-sm) 0;
+  border-bottom: var(--hairline) solid var(--line);
+}
+.shortcut-keys {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.shortcut-note {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.shortcut-actions {
+  display: flex;
+  gap: var(--space-xs);
+}
+
+/* The keys page's actions (SSH-164): "Generate a key…" beside the keys' title, and a public line
+   to read and copy. */
+.key-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+}
+.key-public {
+  resize: none;
+  word-break: break-all;
+}
+
+/* ---------------------------------------------------------------- connection log */
+/* A session's connection log (SSH-156): a panel over the status line, opened from the tab's
+   menu. */
+.log-panel {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-xs);
+  max-height: var(--paste-preview-h);
+  padding: var(--space-sm) var(--space-lg);
+  border-top: var(--hairline) solid var(--line);
+  background: var(--panel);
+}
+.log-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+}
+.log-title {
+  flex: 1;
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+.log-help {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.log-lines {
+  flex: 1;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  font-family: var(--font-code);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The legacy algorithms of a quick connection (SSH-159): a tick under the field, and what it costs. */
+.quick-connect-legacy {
+  align-items: center;
+  margin: var(--space-xs) var(--space-md) 0;
+  font-size: var(--text-sm);
+}
+.quick-connect-warning {
+  margin: var(--space-xs) var(--space-md) 0;
+  font-size: var(--text-sm);
+}
+
+/* ---------------------------------------------------------------- color schemes */
+/* The color schemes (SSH-49): the editor in Settings, its preview, and a tab's note when its
+   scheme is not one of the person's. */
+.scheme-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+}
+.scheme-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  padding: var(--space-md) var(--space-lg);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+  font-family: var(--font-code);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+.scheme-preview-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+.scheme-preview-cursor {
+  display: inline-block;
+  width: var(--space-sm);
+  height: var(--leading-sm);
+}
+.scheme-preview-chip::before {
+  content: "■";
+}
+.scheme-colors {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-sm) var(--space-lg);
+}
+.scheme-color {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+.scheme-swatch {
+  flex: none;
+  width: var(--control-md);
+  height: var(--control-md);
+  padding: 0;
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: transparent;
+  cursor: pointer;
+}
+.scheme-color-label {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-sm);
+}
+.scheme-hex {
+  flex: none;
+  width: var(--field-port-w);
+}
+.scheme-actions,
+.scheme-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-md);
+}
+.scheme-confirm > span {
+  flex: 1;
+}
+.session-scheme {
+  color: var(--muted);
+  background: var(--panel);
+}
+/* Search in a terminal's scrollback (SSH-49): a bar over its terminal. */
+.terminal-search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-xs) var(--space-md);
+  border-bottom: var(--hairline) solid var(--line);
+  background: var(--panel);
+}
+.terminal-search-input {
+  width: var(--settings-field-w);
+  height: var(--control-sm);
+}
+.terminal-search-case {
+  align-items: center;
+  font-size: var(--text-sm);
+}
+.terminal-search-case .checkbox {
+  margin: 0;
+}
+.terminal-search-result {
+  flex: 1;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+/* The file explorer (SSH-53): a tab of its own, or a panel beside the terminal. Only the rows in
+   view are drawn, placed by their index in a box as tall as every row. */
+.tab-split {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.tab-split > .terminal-host {
+  flex: 1;
+}
+.files {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--panel);
+}
+.tab-split > .files {
+  flex: none;
+  width: var(--files-panel-w);
+  border-left: var(--hairline) solid var(--line);
+}
+.files-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-sm);
+  height: var(--bar-h);
+  padding: 0 var(--space-md);
+  border-bottom: var(--hairline) solid var(--line);
+}
+.files-path {
+  flex: 1;
+  min-width: 0;
+}
+.files-hidden {
+  flex: none;
+  align-items: center;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.files-problem {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-sm);
+  margin: 0;
+  justify-content: space-between;
+  padding: var(--space-xs) var(--space-md);
+  color: var(--danger-fg);
+  background: var(--danger-soft);
+  font-size: var(--text-sm);
+}
+.files-header,
+.files-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--files-col-size) var(--files-col-date) var(--files-col-mode);
+  align-items: center;
+  gap: var(--space-md);
+  padding: 0 var(--space-md);
+}
+.files-header {
+  flex: none;
+  height: var(--row-h);
+  border-bottom: var(--hairline) solid var(--line);
+}
+.files-header-cell {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  color: var(--muted);
+  background: none;
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: default;
+}
+.files-header-cell:hover {
+  color: var(--fg);
+}
+.files-list {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.files-list:focus-visible {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: calc(-1 * var(--focus-ring));
+}
+.files-rows {
+  position: relative;
+}
+.files-empty {
+  margin: 0;
+  padding: var(--space-xl);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+.files-row {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: var(--row-h);
+  cursor: default;
+  user-select: none;
+}
+.files-row:hover {
+  background: var(--hover);
+}
+.files-row-selected,
+.files-row-selected:hover {
+  background: var(--accent-soft);
+}
+.files-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+.files-name > span,
+.files-date,
+.files-size {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.files-name > .icon {
+  flex: none;
+  color: var(--muted);
+}
+.files-size,
+.files-date,
+.files-mode {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.files-size {
+  text-align: right;
+}
+.files-mode {
+  font-family: var(--font-code);
+}
+.files-status {
+  flex: none;
+  margin: 0;
+  padding: var(--space-xs) var(--space-md);
+  border-top: var(--hairline) solid var(--line);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.files-status-trouble {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  color: var(--danger-fg);
+}
+.files-status-trouble > span,
+.files-problem > span {
+  flex: 1;
 }

@@ -15,7 +15,21 @@ turns it on or changes it; an agent prepares the change in a pull request and as
 CI is required, and no review is. The code owner's approval for the files of `CODEOWNERS` is
 not required while the owner and the agents share one GitHub account (below): requiring it
 would only force merges with `--admin`. `CODEOWNERS` still marks those pull requests for the
-owner to read. The merge queue is not on yet.
+owner to read.
+
+**The merge queue (2026-12-03).** The owner turned on `dev-merge-queue.json`, also as it is
+here. A pull request whose "CI passed" is green is added to the queue with GitHub's
+`enqueuePullRequest` mutation (`gh pr merge` does not work here: it asks for auto-merge, which
+the repository does not allow):
+
+```bash
+gh api graphql -f query='mutation($id:ID!){enqueuePullRequest(input:{pullRequestId:$id}){mergeQueueEntry{state position}}}' -f id=$(gh pr view <n> --json id -q .id)
+```
+
+GitHub runs CI again on top of the current `dev` and of the pull requests queued before it, and
+rebases it in only if that run is green. Nobody needs to rebase
+right before merging any more, and two pull requests that pass apart but break together cannot
+both land, which happened once on 2026-12-03 before the queue was on.
 
 The only required check is "CI passed", the last job of `.github/workflows/ci.yml`: it passes
 only when every other job of that file passed, and fails when a job is missing from its
@@ -71,8 +85,8 @@ the author of a pull request approve it. So a pull request that touches a file o
 `CODEOWNERS` cannot get the code owner's approval as a review. That is why the review is not
 required today, and why `enforce_admins` can be `true`: nobody needs `--admin`, and GitHub
 refuses any merge whose "CI passed" is not green, from any account. The merge queue's ruleset
-still lets administrators bypass it, for when it is turned on.
+lets administrators bypass it; an agent never does (AGENTS.md: never `--admin`).
 
-To require the code owner's approval as a real review, the agents need their own GitHub
-identity with the "write" role, not "admin" (SSH-115); then `require_code_owner_reviews`
-goes back to `true` here.
+Requiring the code owner's approval as a real review would need the agents to have their own
+GitHub identity with the "write" role, not "admin". The owner decided on 2026-12-02 that they
+do not (SSH-115, cancelled), so the review stays off.

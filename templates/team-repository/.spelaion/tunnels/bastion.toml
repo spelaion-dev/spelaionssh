@@ -1,0 +1,9 @@
+# A network profile: the route to production. SpelaionDB reads the same file, so only its own
+# fields go here (ADR-017).
+schema_version = 1
+
+[[hops]]
+host = "bastion.example.internal"
+user = "${user.name}"
+auth = ["agent", "key"]
+identity_file = "${user.key}"

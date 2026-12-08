@@ -16,6 +16,7 @@ host ──127.0.0.1:24240──► knock (only after knocking :24241/tcp, :2424
 host ──127.0.0.1:24280──► proxy, SOCKS5 ──────┐
 host ──127.0.0.1:24281──► proxy, HTTP CONNECT ─┴─► bastion2, target, target-nosftp, telnet
 host ──127.0.0.1:24282/24283──► the same two, without authentication
+host ──127.0.0.1:24250──► dockerhost (also behind bastion2, as "dockerhost")
 ```
 
 ## Starting and stopping it
@@ -50,7 +51,7 @@ turns a missing variable into a failure.
 |---|---|---|
 | `SPELAION_TEST_SSH_BASTION` | `127.0.0.1:24221` | bastion1, the chain's first hop |
 | `SPELAION_TEST_SSH_TARGET` | `127.0.0.1:24222` | the target, directly (no hops) |
-| `SPELAION_TEST_SSH_NOSFTP` | `127.0.0.1:24223` | the target without the SFTP subsystem |
+| `SPELAION_TEST_SSH_NOSFTP` | `127.0.0.1:24223` | the target without the SFTP subsystem (it has `scp`, for the SCP fallback) |
 | `SPELAION_TEST_SSH_ONE_SESSION` | `127.0.0.1:24224` | the target's server allowing one session per connection |
 | `SPELAION_TEST_TELNET` | `127.0.0.1:24230` | the Telnet server |
 | `SPELAION_TEST_SSH_KNOCK` | `127.0.0.1:24240` | the knock host: SSH only after the knock sequence |
@@ -58,6 +59,10 @@ turns a missing variable into a failure.
 | `SPELAION_TEST_HTTP_PROXY` | `127.0.0.1:24281` | the HTTP `CONNECT` proxy |
 | `SPELAION_TEST_SOCKS_OPEN` | `127.0.0.1:24282` | the SOCKS5 proxy without authentication |
 | `SPELAION_TEST_HTTP_PROXY_OPEN` | `127.0.0.1:24283` | the HTTP `CONNECT` proxy without authentication |
+| `SPELAION_TEST_SSH_DOCKER` | `127.0.0.1:24250` | a host of containers: its own Docker daemon (Docker in Docker, privileged) with `app` running and `idle` created; accounts `spelaion` (may use `docker`), `spelaion-denied` (gets Docker's "permission denied"), `spelaion-noengine` (no engine on its `PATH`), `spelaion-podman` (a stand-in `podman` that answers with Podman's JSON and records its arguments in `/tmp/podman-calls`) and `spelaion-rootless` (the real Podman, rootless, no `docker`; its containers `web` running and `batch` created) |
+| `SPELAION_TEST_KUBE` | `127.0.0.1:24260` | a one-node Kubernetes cluster (k3s), **only with `docker compose --profile kube up -d --wait`**. Accounts are static tokens (`kube/tokens.csv`): `spelaion-admin` (a cluster administrator) and `spelaion-reader` (may read `spelaion-apps` only). `kube/fixtures.yaml` puts a deployment, a stateful set, a daemon set and a finished job in `spelaion-apps`, a deployment in `spelaion-secret`, and in `spelaion-forward` a web server (`busybox httpd`, answering `spelaion-echo`) behind the service `echo` on port 80. The tests write their own kubeconfig; none of yours is read. The tests also need `kubectl`: the one on the `PATH`, or `SPELAION_TEST_KUBECTL` |
+| `SPELAION_TEST_SSH_KUBE` | `127.0.0.1:24261` | a host that has `kubectl` and reaches the k3s (also behind bastion2, as `kubehost`), **only with `--profile kube`**: accounts `spelaion` (the cluster's administrator), `spelaion-reader` (may read `spelaion-apps` only) and `spelaion-nokubectl` (no `kubectl` on its `PATH`), each with its own kubeconfig |
+| `SPELAION_TEST_SOCKS4` | `127.0.0.1:24284` | SOCKS4 and SOCKS4a without authentication: OpenSSH's dynamic forward through the target, so names resolve and connections start on the target's side (`127.0.0.1` there is the target's loopback) |
 | `SPELAION_TEST_KEYS` | `testing/docker/keys` | the generated keys and `known_hosts`; relative to the repository's root |
 | `SPELAION_TEST_REQUIRE` | unset | `1`: a missing variable fails the test instead of skipping it |
 | `SPELAION_TEST_SSH_AGENT` | unset (not in `test.env`) | the agent tests run, and put their keys into an agent: on Unix the one of `$SSH_AUTH_SOCK` (any value; the route test also wants `id_agent` loaded with `ssh-add`), on Windows `openssh` (the ssh-agent service) or `pageant`. CI's Linux job starts an agent and sets it |
@@ -102,14 +107,29 @@ and the Telnet server logs in.
 | `target-nosftp` | `127.0.0.1:24223`; `target-nosftp:22` behind | the target without the SFTP subsystem; its health check fails if sshd offers one |
 | `telnet` | `127.0.0.1:24230`; `telnet:23` behind | BusyBox `telnetd`, with option negotiation and a login prompt |
 | `knock` | `127.0.0.1:24240`, knocked at `127.0.0.1:24241`/tcp, `:24242`/udp, `:24243`/tcp | the target's sshd (same host key, password and key) behind a gate: port 22 lets one connection through after the three knocks in that order, the last less than 30 s before, and closes any other before sshd sees it. `KNOCK_SEQUENCE` in `spelaionssh-testing` |
-| `proxy` | `127.0.0.1:24280` (SOCKS5), `127.0.0.1:24281` (HTTP); without authentication `127.0.0.1:24282` (SOCKS5), `127.0.0.1:24283` (HTTP) | Dante and tinyproxy, with a user and a password, and each again without; they resolve names on their side |
+| `proxy` | `127.0.0.1:24280` (SOCKS5), `127.0.0.1:24281` (HTTP); without authentication `127.0.0.1:24282` (SOCKS5), `127.0.0.1:24283` (HTTP) | Dante and tinyproxy, with a user and a password, and each again without; they resolve names on their side. On `127.0.0.1:24284`, SOCKS4/SOCKS4a without authentication: OpenSSH's dynamic forward through the target (`proxy/start.sh`) |
 
 - Each hop sees only the next one: `bastion2` does not resolve from the host, and `target`
   does not resolve from bastion1 (a route that skips a hop fails).
+- The targets allow remote forwards too (`AllowTcpForwarding yes`, SSH-67); the bastions only
+  local ones.
+- The targets accept the environment variables `LANG` and `SPELAION_*` (`AcceptEnv`, SSH-71), so
+  a test sees one set and another refused, and allow agent forwarding (OpenSSH's default).
+- The targets forward X11 (`X11Forwarding yes`, SSH-72), with `xauth` for sshd's cookie and
+  `xset` as a client to try it. The X server is the test's own, on this machine.
 - Both targets run an echo service on their own `127.0.0.1:7777`, which only a forward from
   the target reaches.
 - Every server has `vim` and `htop`, the full-screen programs the core's copy of the screen
   is tested with.
+- A second user, `spelaion-sudo`, with the same keys and password, for browsing files as root
+  (SSH-59): `spelaion` may start `/usr/lib/ssh/sftp-server` through `sudo` with no password,
+  `spelaion-sudo` only with its password; neither may run anything else through `sudo`.
+  `/root/secret.txt` holds `secret` and only root can read it.
+- Two more users with the same keys and password, whose login shell is not a POSIX one:
+  `spelaion-fish` (`fish`) and `spelaion-tcsh` (`tcsh`). The app sends them no quoted path and
+  no script (ADR-022): its files by commands and its key install are refused for them.
+- The targets read each user's own `~/.ssh/authorized_keys` too, after `/keys/authorized_keys`:
+  the keys the app installs on a server (SSH-136). A test leaves it absent when it ends.
 - SSH user: `spelaion`, on every server. Password `spelaion-test`: the targets accept it, the
   bastions do not. The Telnet login is the same user and password.
 - OpenSSH's per-source penalties are off on every SSH server (`PerSourcePenalties no`, in
@@ -128,8 +148,10 @@ and the Telnet server logs in.
   and `localhost`, with no end date. A client that trusts `host_ca.pub` with a
   `@cert-authority` line is shown it; OpenSSH's client asks for certificates by default and,
   with no such line, checks the key inside against `known_hosts` as before.
-- Not here yet: keyboard-interactive authentication (Alpine's OpenSSH has no PAM) and user
-  certificates. The items that need them add them.
+- The targets trust `keys/user_ca.pub` for user certificates: `id_cert` logs in with
+  `id_cert-cert.pub`, and not without it.
+- Not here: keyboard-interactive authentication (Alpine's OpenSSH has no PAM). The
+  transport's tests use a small SSH server of their own for it.
 
 ## Keys
 
@@ -148,6 +170,8 @@ the next `up` makes new ones.
 | `id_ecdsa_pem`, `id_ecdsa_pkcs8` | `id_ecdsa` as SEC1 PEM and as PKCS#8, without a passphrase |
 | `authorized_keys` | what every SSH server accepts for `spelaion`: `id_ed25519`, `id_ed25519_pass`, `id_rsa`, `id_agent`, `id_ecdsa`, and the PuTTY test keys of `crates/spelaion-transport/tests/fixtures/ppk` (`ppk_rsa.pub`, `ppk_ed25519.pub`) |
 | `hostkeys/<server>/` | each SSH server's ed25519 host key, the same across containers; bastion1 also has `ssh_host_ecdsa_key` (P-256) and `ssh_host_rsa_key` (3072) |
+| `user_ca`, `user_ca.pub` | a user certificate authority, which the targets trust (`TrustedUserCAKeys`) |
+| `id_cert`, `id_cert-cert.pub` | a key that is in no `authorized_keys`, and its certificate from `user_ca` for `spelaion`: it logs in to the targets only with the certificate |
 | `host_ca`, `host_ca.pub` | the authority of target's host certificate; no `known_hosts` line names it |
 | `hostkeys/target/ssh_host_ed25519_key-cert.pub` | target's host certificate, from `host_ca` |
 | `known_hosts` | every one of those host keys under the names a test reaches them by: `[127.0.0.1]:24221` (its three types), `bastion2`, `[bastion2]:2200`, `[bastion2]:2201`, `[bastion2]:2210` to `[bastion2]:2217`, `target`, `[127.0.0.1]:24222`, `target-nosftp`, `[127.0.0.1]:24223` |

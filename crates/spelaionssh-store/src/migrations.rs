@@ -27,6 +27,63 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (folder, id)
     ) STRICT, WITHOUT ROWID;
     CREATE INDEX recent_connection_by_time ON recent_connection (last_opened_ms DESC);",
+    // 2: the audit (SSH-60). One row per call of an agent, appended and never changed: the
+    // triggers refuse an update or a delete from any process. No column for a secret or for
+    // what a server printed.
+    "CREATE TABLE audit_entry (
+        sequence  INTEGER PRIMARY KEY,
+        at_ms     INTEGER NOT NULL,
+        client    TEXT    NOT NULL,
+        folder    TEXT,
+        id        TEXT,
+        action    TEXT    NOT NULL,
+        request   TEXT    NOT NULL,
+        outcome   TEXT    NOT NULL CHECK (outcome IN ('done', 'failed', 'refused')),
+        message   TEXT    NOT NULL,
+        CHECK ((folder IS NULL) = (id IS NULL))
+    ) STRICT;
+    CREATE TRIGGER audit_entry_never_changed BEFORE UPDATE ON audit_entry
+    BEGIN SELECT RAISE(ABORT, 'audit entries are never changed'); END;
+    CREATE TRIGGER audit_entry_never_deleted BEFORE DELETE ON audit_entry
+    BEGIN SELECT RAISE(ABORT, 'audit entries are never deleted'); END;",
+    // 3: the workspace to restore (SSH-46): the windows in order, each one's tabs in order,
+    // and each tab's layout as its nodes in preorder. A node is a split (a direction) or a
+    // pane (a connection, as `recent_connection` keys one); `share` is its part of its
+    // parent's room. Written whole, every time. And whether the app is running, so the next
+    // start knows whether the last one ended or was cut short.
+    "CREATE TABLE workspace_window (
+        position   INTEGER PRIMARY KEY CHECK (position >= 0),
+        active_tab INTEGER CHECK (active_tab >= 0)
+    ) STRICT;
+    CREATE TABLE workspace_tab (
+        window   INTEGER NOT NULL REFERENCES workspace_window (position) ON DELETE CASCADE,
+        position INTEGER NOT NULL CHECK (position >= 0),
+        focused  INTEGER NOT NULL CHECK (focused >= 0),
+        zoomed   INTEGER NOT NULL CHECK (zoomed IN (0, 1)),
+        PRIMARY KEY (window, position)
+    ) STRICT, WITHOUT ROWID;
+    CREATE TABLE workspace_node (
+        window      INTEGER NOT NULL,
+        tab         INTEGER NOT NULL,
+        node        INTEGER NOT NULL CHECK (node >= 0),
+        parent      INTEGER,
+        share       REAL    NOT NULL CHECK (share > 0 AND share <= 1),
+        direction   TEXT    CHECK (direction IN ('row', 'column')),
+        folder      TEXT,
+        id          TEXT,
+        custom_name TEXT,
+        CHECK ((direction IS NULL) = (id IS NOT NULL)),
+        CHECK ((folder IS NULL) = (id IS NULL)),
+        CHECK (custom_name IS NULL OR id IS NOT NULL),
+        CHECK ((parent IS NULL) = (node = 0)),
+        CHECK (parent IS NULL OR parent < node),
+        PRIMARY KEY (window, tab, node),
+        FOREIGN KEY (window, tab) REFERENCES workspace_tab (window, position) ON DELETE CASCADE
+    ) STRICT, WITHOUT ROWID;
+    CREATE TABLE app_run (
+        only    INTEGER PRIMARY KEY CHECK (only = 1),
+        running INTEGER NOT NULL CHECK (running IN (0, 1))
+    ) STRICT;",
 ];
 
 /// The schema version this build writes, and the newest it reads.
@@ -91,6 +148,26 @@ mod tests {
     /// Writes into a file at `version` the data a user of that version would have, using
     /// only that version's schema. A new migration adds an arm here.
     fn seed(conn: &Connection, version: u32) {
+        if version >= 2 {
+            conn.execute(
+                "INSERT INTO audit_entry (at_ms, client, folder, id, action, request, outcome, message)
+                 VALUES (3000, 'codex', '', 'web-1', 'run_command', 'uptime', 'done', 'exit 0')",
+                [],
+            )
+            .unwrap();
+        }
+        if version >= 3 {
+            conn.execute_batch(
+                "INSERT INTO workspace_window (position, active_tab) VALUES (0, 0);
+                 INSERT INTO workspace_tab (window, position, focused, zoomed) VALUES (0, 0, 1, 0);
+                 INSERT INTO workspace_node (window, tab, node, parent, share, direction, folder, id, custom_name)
+                 VALUES (0, 0, 0, NULL, 1.0, 'row', NULL, NULL, NULL),
+                        (0, 0, 1, 0, 0.5, NULL, '', 'web-1', 'deploy'),
+                        (0, 0, 2, 0, 0.5, NULL, '/teams/ops', 'web-1', NULL);
+                 INSERT INTO app_run (only, running) VALUES (1, 0);",
+            )
+            .unwrap();
+        }
         match version {
             0 => {}
             _ => {
@@ -106,6 +183,17 @@ mod tests {
 
     /// What `seed` wrote must still be readable at the latest version.
     fn check_seed(db: &mut Database, version: u32) {
+        let audit = db.audit(&crate::AuditQuery::latest(10)).unwrap();
+        assert_eq!(audit.len(), usize::from(version >= 2), "{audit:?}");
+        let workspace = db.workspace().unwrap();
+        if version >= 3 {
+            let tab = &workspace.windows[0].tabs[0];
+            assert_eq!((tab.focused, tab.zoomed, tab.layout.panes()), (1, false, 2));
+            assert_eq!(db.begin_run().unwrap(), crate::PreviousRun::Ended);
+        } else {
+            assert!(workspace.windows.is_empty(), "{workspace:?}");
+            assert_eq!(db.begin_run().unwrap(), crate::PreviousRun::None);
+        }
         let recents = db.recent(10).unwrap();
         match version {
             0 => assert!(recents.is_empty()),

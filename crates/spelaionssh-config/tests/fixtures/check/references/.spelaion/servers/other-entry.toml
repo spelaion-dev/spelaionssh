@@ -1,0 +1,4 @@
+schema_version = 1
+host = "b.internal"
+user = "deploy"
+password = { secret = "keychain:ssh-repo:/elsewhere/web/password" }

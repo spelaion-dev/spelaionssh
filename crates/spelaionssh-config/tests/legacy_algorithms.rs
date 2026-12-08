@@ -95,3 +95,23 @@ fn only_the_switch_weakens_the_connection() {
         assert!(!field.weakens_connection(), "{field}");
     }
 }
+
+/// A key of a server's file reads as the field it names, so the review can ask the field.
+#[test]
+fn a_key_names_its_field() {
+    for field in [
+        Field::LegacyAlgorithms,
+        Field::Host,
+        Field::TerminalType,
+        Field::SessionAgentForwarding,
+        Field::SessionEnv("LANG".into()),
+    ] {
+        assert_eq!(
+            Field::named(&field.to_string()),
+            Some(field.clone()),
+            "{field}"
+        );
+    }
+    assert_eq!(Field::named("hops.1.host"), None);
+    assert_eq!(Field::named("legacy"), None);
+}

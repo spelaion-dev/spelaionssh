@@ -46,6 +46,12 @@ function PromptDialog({ prompt, onDone }: { prompt: PromptItem; onDone: () => vo
   const fieldId = useId();
   const [failure, setFailure] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  // Until the app closes is the default (SSH-134): the person types a key's passphrase once.
+  const [keep, setKeep] = useState(true);
+  const keepId = useId();
+  // Remembering it in the keychain is asked each time, unticked (SpelaionDB's ADR-090).
+  const [remember, setRemember] = useState(false);
+  const rememberId = useId();
 
   const send = async (answer: AnswerItem) => {
     setSending(true);
@@ -69,7 +75,9 @@ function PromptDialog({ prompt, onDone }: { prompt: PromptItem; onDone: () => vo
         if (!input) return;
         const secret = input.value;
         input.value = "";
-        void send({ kind: "secret", secret });
+        if (texts.remember !== null && remember) void send({ kind: "secretToRemember", secret });
+        else if (texts.keep !== null && keep) void send({ kind: "secretUntilClosed", secret });
+        else void send({ kind: "secret", secret });
         break;
       }
       default: {
@@ -105,6 +113,34 @@ function PromptDialog({ prompt, onDone }: { prompt: PromptItem; onDone: () => vo
               spellCheck={false}
               data-autofocus
             />
+          </div>
+        )}
+        {texts.keep && (
+          <div className="check-field">
+            <input
+              id={keepId}
+              type="checkbox"
+              className="checkbox"
+              checked={keep}
+              onChange={(event) => setKeep(event.target.checked)}
+            />
+            <div className="check-text">
+              <label htmlFor={keepId}>{t(texts.keep.key, { ...texts.keep.values })}</label>
+            </div>
+          </div>
+        )}
+        {texts.remember && (
+          <div className="check-field">
+            <input
+              id={rememberId}
+              type="checkbox"
+              className="checkbox"
+              checked={remember}
+              onChange={(event) => setRemember(event.target.checked)}
+            />
+            <div className="check-text">
+              <label htmlFor={rememberId}>{t(texts.remember.key, { ...texts.remember.values })}</label>
+            </div>
           </div>
         )}
         {failure !== null && (

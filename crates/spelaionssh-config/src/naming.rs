@@ -1,7 +1,7 @@
 //! The id of a new server: what its file is called, chosen from the name a person gave it.
 
-use crate::folder::{SERVERS_DIR, invalid_id_reason, server_path};
-use crate::{Config, ConnectionId};
+use crate::folder::{SERVERS_DIR, TEAM_DIR, invalid_id_reason, server_path};
+use crate::{Config, ConnectionId, FolderRoot};
 
 /// The id when a name leaves nothing usable.
 const FALLBACK_ID: &str = "server";
@@ -12,11 +12,20 @@ impl Config {
     /// until no server has it (letter case aside, as Windows compares names) and no file is
     /// there. The id is the file's name only: the name shown stays the one given.
     pub fn new_personal_id(&self, name: &str) -> ConnectionId {
+        self.new_id_in(None, name)
+    }
+
+    /// [`new_personal_id`](Self::new_personal_id) in the layer `folder`: the personal folder
+    /// (`None`) or an open team folder's `servers/`.
+    pub fn new_id_in(&self, folder: Option<&FolderRoot>, name: &str) -> ConnectionId {
         let base = id_from_name(name);
-        let servers = self.personal_folder().join(SERVERS_DIR);
+        let servers = match folder {
+            None => self.personal_folder().join(SERVERS_DIR),
+            Some(root) => root.as_path().join(TEAM_DIR).join(SERVERS_DIR),
+        };
         let taken = |id: &ConnectionId| {
             self.list().iter().any(|summary| {
-                summary.key.folder.is_none()
+                summary.key.folder.as_ref() == folder
                     && summary.key.id.as_str().to_lowercase() == id.as_str().to_lowercase()
             }) || server_path(&servers, id).exists()
         };

@@ -24,7 +24,17 @@
       "description": "For servers whose file and folders set none.",
       "$ref": "#/$defs/ConnectionDefaults",
       "default": {
-        "keepalive_interval": 15
+        "keepalive_interval": 15,
+        "lock_unused_keys_after": 0,
+        "x11_display": ""
+      }
+    },
+    "kubernetes": {
+      "description": "The person's `kubectl` and kubeconfig (SSH-99, ADR-015): only these settings name them.",
+      "$ref": "#/$defs/KubernetesSettings",
+      "default": {
+        "kubeconfig": "",
+        "kubectl": ""
       }
     },
     "mouse": {
@@ -48,12 +58,30 @@
         "on_output": "stay"
       }
     },
+    "session_log": {
+      "description": "Writing sessions' output to files (TERM-8, SSH-50).",
+      "$ref": "#/$defs/SessionLogSettings",
+      "default": {
+        "directory": "",
+        "every_session": false,
+        "file_name": "{name}_{date}_{time}.log",
+        "format": "text"
+      }
+    },
+    "shortcuts": {
+      "description": "`[shortcuts]`: the person's own keys for the app's commands (SSH-47, WORK-7), by the\ncommand's id: `command_palette = \"Ctrl+Shift+P\"`. `\"\"` takes a command's key away; a\ncommand not named keeps its own. Ctrl stands for Cmd on macOS.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
     "tabs": {
       "description": "What tabs do, and the window's title (SSH-23).",
       "$ref": "#/$defs/TabSettings",
       "default": {
         "close_on_clean_exit": false,
         "remote_title": false,
+        "reopen_sessions": false,
         "window_title": "{name}"
       }
     },
@@ -64,8 +92,11 @@
         "bell": "visual",
         "cursor_blink": true,
         "cursor_shape": "block",
+        "environment_border": true,
+        "environment_tint": false,
         "font_size": 13,
         "renderer": "webgl",
+        "scheme": "system",
         "scrollback": 2000,
         "scrollbar": true,
         "type": "xterm-256color"
@@ -76,6 +107,23 @@
       "$ref": "#/$defs/TreeSettings",
       "default": {
         "follow_active_tab": false
+      }
+    },
+    "updates": {
+      "description": "The app's signed updates (SSH-76).",
+      "$ref": "#/$defs/UpdateSettings",
+      "default": {
+        "check_on_start": true,
+        "prereleases": false
+      }
+    },
+    "x_server": {
+      "description": "The person's own X server, which the app may start and stop (SSH-133, ADR-018).",
+      "$ref": "#/$defs/XServerSettings",
+      "default": {
+        "args": [],
+        "program": "",
+        "start": "first_session"
       }
     }
   },
@@ -170,6 +218,19 @@
           "default": 15,
           "maximum": 3600,
           "minimum": 0
+        },
+        "lock_unused_keys_after": {
+          "description": "Minutes a key unlocked until the app closes may go unused before it is locked again;\n0 keeps it until \"Lock keys\" or the app closes. Up to 1,440 (a day).",
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "maximum": 1440,
+          "minimum": 0
+        },
+        "x11_display": {
+          "description": "The X display a server with `session.x11` forwards to (SSH-72), such as `:0` or\n`localhost:10.0`; empty, the app's `DISPLAY`. The app brings no X server.",
+          "type": "string",
+          "default": ""
         }
       },
       "additionalProperties": false
@@ -182,12 +243,44 @@
         "bar"
       ]
     },
+    "KubernetesSettings": {
+      "description": "`[kubernetes]`: the person's `kubectl` and the kubeconfig it reads (SSH-99, ADR-015). Only\nthe personal layer names them, never a team folder.",
+      "type": "object",
+      "properties": {
+        "kubeconfig": {
+          "description": "The kubeconfig `kubectl` reads, passed as `--kubeconfig` and `KUBECONFIG`; empty for\nnone, so `kubectl` reads its own default. `~/` is the home folder.",
+          "type": "string",
+          "default": ""
+        },
+        "kubectl": {
+          "description": "A path, or a name found on the `PATH` (on Windows, with an extension of `PATHEXT`);\nempty for `kubectl`.",
+          "type": "string",
+          "default": ""
+        }
+      },
+      "additionalProperties": false
+    },
     "LanguageChoice": {
       "type": "string",
       "enum": [
         "system",
         "en",
         "es"
+      ]
+    },
+    "LogFormat": {
+      "description": "What a log file holds.",
+      "oneOf": [
+        {
+          "description": "The text as shown: the output's characters and line breaks, without the terminal's\ncontrol sequences (colors, cursor moves, titles).",
+          "type": "string",
+          "const": "text"
+        },
+        {
+          "description": "The bytes as the server sent them, control sequences and all, in its encoding.",
+          "type": "string",
+          "const": "raw"
+        }
       ]
     },
     "MiddleButton": {
@@ -279,6 +372,32 @@
       },
       "additionalProperties": false
     },
+    "SessionLogSettings": {
+      "description": "`[session_log]` of the settings.",
+      "type": "object",
+      "properties": {
+        "directory": {
+          "description": "Where the files go: an absolute path. Empty is `ssh/logs` in the personal folder.",
+          "type": "string",
+          "default": ""
+        },
+        "every_session": {
+          "description": "Every session writes its log, unless its server or a folder above says `log = false`.",
+          "type": "boolean",
+          "default": false
+        },
+        "file_name": {
+          "description": "The file's name, from `{name}`, `{host}`, `{date}` (`2026-12-03`) and `{time}`\n(`14-05-09`). No folders: it is always a file of the directory.",
+          "type": "string",
+          "default": "{name}_{date}_{time}.log"
+        },
+        "format": {
+          "$ref": "#/$defs/LogFormat",
+          "default": "text"
+        }
+      },
+      "additionalProperties": false
+    },
     "SidebarSide": {
       "type": "string",
       "enum": [
@@ -297,6 +416,11 @@
         },
         "remote_title": {
           "description": "The title a server sets becomes the tab's label (shown as plain text, cut short); a\nname the person gave the tab always wins.",
+          "type": "boolean",
+          "default": false
+        },
+        "reopen_sessions": {
+          "description": "At start, the tabs restored from the last run connect by themselves (WORK-6, SSH-46):\nonly when that run ended as the person closed it, never after a crash. Off, they wait\nfor the person.",
           "type": "boolean",
           "default": false
         },
@@ -325,6 +449,16 @@
           "$ref": "#/$defs/CursorShape",
           "default": "block"
         },
+        "environment_border": {
+          "description": "A session of a server with an environment type has a border of its type's tone around\nits pane (SSH-131, CONN-3). Its name is always written in the tab and the pane's header.",
+          "type": "boolean",
+          "default": true
+        },
+        "environment_tint": {
+          "description": "The terminal's background takes a tint of its type's tone, the text keeping its\ncontrast.",
+          "type": "boolean",
+          "default": false
+        },
         "font_family": {
           "description": "A fixed-width font's family name; absent, the app's own list of monospace fonts.",
           "type": [
@@ -344,6 +478,11 @@
           "description": "What draws the terminals. WebGL being available does not mean it is fast: drawn in\nsoftware (as in WSL) the DOM renderer was three times faster (ADR-005's evidence).",
           "$ref": "#/$defs/Renderer",
           "default": "webgl"
+        },
+        "scheme": {
+          "description": "The color scheme of a server whose files name none (SSH-49): `system` for the app's own\nof its theme, `light`, `dark`, or one of `ssh/schemes/`.",
+          "type": "string",
+          "default": "system"
         },
         "scrollback": {
           "description": "Lines kept above the screen, up to 1,000,000 (TERM-2).",
@@ -385,6 +524,68 @@
         }
       },
       "additionalProperties": false
+    },
+    "UpdateSettings": {
+      "description": "`[updates]`: where the app looks for a newer version of itself (SSH-76). Whatever these\nsay, an update is installed only when the person asks, after it was verified.",
+      "type": "object",
+      "properties": {
+        "check_on_start": {
+          "description": "Ask the project's GitHub releases for a newer version when the app starts.",
+          "type": "boolean",
+          "default": true
+        },
+        "prereleases": {
+          "description": "Offer pre-releases too (a version with a suffix, such as `0.3.0-rc.1`, or a release\nmarked as one), not only releases.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "XServerSettings": {
+      "description": "`[x_server]`: the person's own X server (SSH-133), one more of their tools (ADR-018). Only\nthese settings name it, never a team folder. It runs from its list of arguments, never a\nshell line, and the app downloads and installs nothing.",
+      "type": "object",
+      "properties": {
+        "args": {
+          "description": "Each one argument, as in `[\":0\", \"-multiwindow\", \"-clipboard\"]`.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "program": {
+          "description": "A path, or a name found on the `PATH` (on Windows, with an extension of `PATHEXT`), such\nas `C:/Program Files/VcXsrv/vcxsrv.exe`; empty for none: the app starts nothing.",
+          "type": "string",
+          "default": ""
+        },
+        "start": {
+          "description": "When the app starts it: never, with the app, or when the first session with X11\nforwarding opens.",
+          "$ref": "#/$defs/XServerStart",
+          "default": "first_session"
+        }
+      },
+      "additionalProperties": false
+    },
+    "XServerStart": {
+      "description": "`x_server.start`.",
+      "oneOf": [
+        {
+          "description": "Only the settings page's Start starts it.",
+          "type": "string",
+          "const": "never"
+        },
+        {
+          "description": "When the app starts.",
+          "type": "string",
+          "const": "with_app"
+        },
+        {
+          "description": "When the first session with X11 forwarding opens and no X server answers.",
+          "type": "string",
+          "const": "first_session"
+        }
+      ]
     }
   }
 }

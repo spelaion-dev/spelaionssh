@@ -3,18 +3,29 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::folder::{self, SERVERS_DIR, TEAM_DIR};
+use crate::agents::{AgentsState, load_agents};
+use crate::atomic;
+use crate::folder::{self, SERVERS_DIR, TEAM_DIR, invalid_id_reason};
 use crate::inherit::{Field, InheritedServer, inherit};
 use crate::model::PasswordRef;
 use crate::model::{FolderFile, Protocol, ServerFile, parse_folder, parse_server};
+use crate::open_folders::is_read_only;
 use crate::problem::FileProblem;
 use crate::profiles::{self, ProfileError, ProfileFile, TUNNELS_DIR, find_profiles};
-use crate::types::{TypeRefusal, TypesLayer, load_types, resolve_type};
+use crate::save::{self, DeleteError, SaveError};
+use crate::tools::{ToolsState, load_tools};
+use crate::tree::{MoveError, move_personal_server};
+use crate::trust::{
+    Snapshot, TrustError, TrustFile, TrustState, TrustedFolder, changes, known_hosts_changes,
+    known_hosts_entries, load_trust, save_trust, snapshot_of, trusted_text,
+};
+use crate::types::{TypeRefusal, TypesLayer, load_types, resolve_type, safeguards_snapshot};
 use crate::vars::{self, Piece, UserVariables, load_user_variables};
 use crate::{
-    AgentAccess, AuthMethod, ConnectionId, ConnectionKey, FolderRoot, Knock, KnockProtocol,
-    NetworkOptions, PortKnock, ResolveError, ResolvedConnection, ResolvedEndpoint, ResolvedHop,
-    ResolvedRoute, SecretOwner, SecretRef, SessionOptions, TerminalOptions, secret_reference,
+    AgentAccess, AgentServer, AuthMethod, ConnectionId, ConnectionKey, FieldChange, FileOptions,
+    FolderRoot, Knock, KnockProtocol, NetworkOptions, PortKnock, ResolveError, ResolvedConnection,
+    ResolvedEndpoint, ResolvedHop, ResolvedRoute, SecretOwner, SecretRef, SessionLog,
+    SessionLogSettings, SessionOptions, TeamKnownHosts, TerminalOptions, secret_reference,
 };
 
 /// The personal folder and the open team folders, loaded. A file that does not load is a
@@ -36,6 +47,23 @@ pub struct Config {
     profiles: Vec<ProfileEntry>,
     /// What a server that says nothing of its network gets.
     network_defaults: NetworkOptions,
+    /// The settings' `[session_log]`.
+    session_log: SessionLogSettings,
+    /// The person's `connection.x11_display`, for servers with X11 forwarding (SSH-72).
+    x11_display: Option<String>,
+    /// The settings' `terminal.type`, for a server whose files name none (SSH-149).
+    terminal_type: Option<String>,
+    /// Each open team folder's `connection-types.toml`.
+    team_types: Vec<(FolderRoot, TypesLayer)>,
+    /// `ssh/trusted-folders.toml`.
+    trust: TrustState,
+    /// Open team folders whose `.spelaion/` cannot be reached (a share that is down): their
+    /// servers are listed from the last snapshot and used for nothing.
+    unreachable: Vec<FolderRoot>,
+    /// `ssh/agents.toml`: what agents may do on which server (SSH-60).
+    agents: AgentsState,
+    /// `ssh/tools.toml` and the app's own tools (ADR-018).
+    tools: ToolsState,
 }
 
 /// A network profile of `tunnels/`, read or not.
@@ -45,6 +73,31 @@ struct ProfileEntry {
     name: String,
     file: PathBuf,
     state: Result<ProfileFile, FileProblem>,
+}
+
+/// A personal network profile, read or not: what the profile editor lists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileSummary {
+    /// Its path under `tunnels/` without `.toml`: what a server's `tunnel` names.
+    pub name: String,
+    pub file: PathBuf,
+    /// The profile, or why its file does not load.
+    pub state: Result<ProfileFile, FileProblem>,
+}
+
+/// Why a personal network profile cannot be tested.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ProfileResolveError {
+    #[error("there is no network profile `{name}` in the personal folder")]
+    NotFound { name: String },
+
+    /// Per-person values this person has not given yet, all of them together.
+    #[error("these values are missing: {}", names.join(", "))]
+    MissingVariables { names: Vec<String> },
+
+    /// The profile does not make a usable route; `message` names the file.
+    #[error("{message}")]
+    Invalid { message: String },
 }
 
 #[derive(Debug, Clone)]
@@ -58,6 +111,11 @@ struct Entry {
 enum EntryState {
     Loaded(Box<ServerFile>),
     Broken(FileProblem),
+    /// Its team folder cannot be reached: listed from the last snapshot, with its host as it
+    /// was then.
+    Unreachable {
+        host: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -112,6 +170,11 @@ pub enum Listing {
     Server(ServerOverview),
     /// Its file does not load: the tree shows it with its problem.
     Broken(FileProblem),
+    /// Its team folder cannot be reached: listed as the last snapshot saw it, with its host
+    /// then (`None` for a folder never trusted, which lists nothing).
+    Unreachable {
+        host: Option<String>,
+    },
 }
 
 /// What the tree shows of a server: its own name, description and host, and its tags,
@@ -130,6 +193,78 @@ pub struct ServerOverview {
     pub env: Option<String>,
 }
 
+/// What a person has not given yet for a connection (TEAM-8): asked together, once.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Needs {
+    /// `${user.<name>}` variables with no value, by name (without `user.`).
+    pub variables: Vec<String>,
+    /// Every named secret the connection uses; the core keeps those not in the keychain.
+    pub secrets: Vec<NamedSecret>,
+}
+
+/// A secret named in a file (`keychain:<name>`), shared by every connection that names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedSecret {
+    /// As the file names it.
+    pub name: String,
+    /// The keychain entry it reads: the name itself in a personal file, and
+    /// `repo:<folder>/<name>` in a team folder's.
+    pub entry: String,
+}
+
+/// Where an open team folder stands (ADR-014, TEAM-6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FolderTrust {
+    /// It is not among the folders the configuration was loaded with.
+    NotOpen,
+    /// Open, and its `.spelaion/` cannot be reached (a share that is down): its servers are
+    /// listed from the last snapshot, and nothing of it is used.
+    Unreachable,
+    /// Listed, and nothing of it is used until the person trusts it.
+    Untrusted,
+    /// Trusted; `review` holds every item that is not as it was then, each to be accepted
+    /// before it is used (empty when nothing changed).
+    Trusted { review: Vec<ItemReview> },
+}
+
+/// One item of a team folder that is not as it was when trusted, field by field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemReview {
+    pub item: ReviewItem,
+    /// Each named `<file>: <field>`, before and after as written. A new item has no before, a
+    /// gone one no after.
+    pub changes: Vec<FieldChange>,
+}
+
+/// What of a team folder is reviewed, each accepted on its own.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ReviewItem {
+    /// A server, by id.
+    Server(ConnectionId),
+    /// A `_folder.toml`, by its directory under `servers/` (`""` for `servers/` itself).
+    FolderFile(String),
+    /// A network profile of `tunnels/`, by name.
+    Profile(String),
+    /// The safeguards of `connection-types.toml`.
+    ConnectionTypes,
+    /// The reviewed `known_hosts`.
+    KnownHosts,
+}
+
+impl ReviewItem {
+    /// Its file, relative to `.spelaion/`, as a change names it.
+    pub fn label(&self) -> String {
+        match self {
+            ReviewItem::Server(id) => format!("servers/{id}.toml"),
+            ReviewItem::FolderFile(path) if path.is_empty() => "servers/_folder.toml".to_owned(),
+            ReviewItem::FolderFile(path) => format!("servers/{path}/_folder.toml"),
+            ReviewItem::Profile(name) => format!("tunnels/{name}.toml"),
+            ReviewItem::ConnectionTypes => "connection-types.toml".to_owned(),
+            ReviewItem::KnownHosts => "known_hosts".to_owned(),
+        }
+    }
+}
+
 impl Config {
     /// Loads the personal folder (`personal`, usually [`folder::personal_folder`]) and the
     /// open team folders (each a repository's root, the directory that holds `.spelaion/`).
@@ -143,13 +278,28 @@ impl Config {
             types: load_types(personal, false),
             profiles: Vec::new(),
             network_defaults: NetworkOptions::default(),
+            session_log: SessionLogSettings::default(),
+            x11_display: None,
+            terminal_type: None,
+            team_types: Vec::new(),
+            trust: load_trust(personal),
+            unreachable: Vec::new(),
+            agents: load_agents(personal),
+            tools: load_tools(personal),
         };
         config.load_layer(None, &personal.join(SERVERS_DIR));
         config.load_profiles(None, &personal.join(TUNNELS_DIR));
         for root in folders {
             let team = root.as_path().join(TEAM_DIR);
+            if !team.is_dir() {
+                config.list_unreachable(root);
+                continue;
+            }
             config.load_layer(Some(root.clone()), &team.join(SERVERS_DIR));
             config.load_profiles(Some(root.clone()), &team.join(TUNNELS_DIR));
+            config
+                .team_types
+                .push((root.clone(), load_types(&team, true)));
         }
         config
             .profiles
@@ -159,6 +309,38 @@ impl Config {
             .folders
             .sort_by(|a, b| (&a.layer, &a.path).cmp(&(&b.layer, &b.path)));
         config
+    }
+
+    /// An open team folder that cannot be reached: its servers as its snapshot last saw them,
+    /// never dropped from the tree, and used for nothing.
+    fn list_unreachable(&mut self, root: &FolderRoot) {
+        self.unreachable.push(root.clone());
+        let servers = root.as_path().join(TEAM_DIR).join(SERVERS_DIR);
+        let snapshots = self
+            .trust
+            .folder(root)
+            .map(|trusted| trusted.servers.clone())
+            .unwrap_or_default();
+        for (id, snapshot) in snapshots {
+            let id = ConnectionId::new(id);
+            self.servers.push(Entry {
+                file: crate::folder::server_path(&servers, &id),
+                key: ConnectionKey {
+                    folder: Some(root.clone()),
+                    id,
+                },
+                state: EntryState::Unreachable {
+                    host: snapshot
+                        .get("host")
+                        .map(|value| value.trim_matches('"').to_owned()),
+                },
+            });
+        }
+    }
+
+    /// Whether the open team folder `root` could not be reached when the files were loaded.
+    pub fn is_unreachable(&self, root: &FolderRoot) -> bool {
+        self.unreachable.contains(root)
     }
 
     fn load_profiles(&mut self, layer: Option<FolderRoot>, tunnels: &Path) {
@@ -242,6 +424,7 @@ impl Config {
                         })
                     }
                     EntryState::Broken(problem) => Listing::Broken(problem.clone()),
+                    EntryState::Unreachable { host } => Listing::Unreachable { host: host.clone() },
                 },
             })
             .collect()
@@ -274,7 +457,7 @@ impl Config {
     pub fn problems(&self) -> Vec<FileProblem> {
         let servers = self.servers.iter().filter_map(|entry| match &entry.state {
             EntryState::Broken(problem) => Some(problem.clone()),
-            EntryState::Loaded(_) => None,
+            EntryState::Loaded(_) | EntryState::Unreachable { .. } => None,
         });
         let folders = self.folders.iter().filter_map(|entry| match &entry.state {
             FolderState::Broken(problem) => Some(problem.clone()),
@@ -292,9 +475,26 @@ impl Config {
             .profiles
             .iter()
             .filter_map(|entry| entry.state.as_ref().err().cloned());
+        let team_types = self.team_types.iter().filter_map(|(_, layer)| match layer {
+            TypesLayer::Broken(problem) => Some(problem.clone()),
+            TypesLayer::Absent | TypesLayer::Loaded(_) => None,
+        });
+        let trust = match &self.trust {
+            TrustState::Broken(problem) => Some(problem.clone()),
+            TrustState::Loaded(_) => None,
+        };
+        let agents = match &self.agents {
+            AgentsState::Broken(problem) => Some(problem.clone()),
+            AgentsState::Loaded(_) => None,
+        };
+        let tools = self.tools.problem().cloned();
         servers
             .chain(folders)
             .chain(profiles)
+            .chain(team_types)
+            .chain(trust)
+            .chain(agents)
+            .chain(tools)
             .chain(user)
             .chain(types)
             .chain(self.problems.iter().cloned())
@@ -318,6 +518,11 @@ impl Config {
                 Err(message) => message,
             },
             EntryState::Broken(problem) => problem.to_string(),
+            EntryState::Unreachable { .. } => {
+                return Err(ResolveError::Unreachable {
+                    folder: key.folder.clone().unwrap_or_else(|| FolderRoot::new("")),
+                });
+            }
         };
         Err(ResolveError::Invalid {
             key: key.clone(),
@@ -360,7 +565,7 @@ impl Config {
     pub fn server(&self, key: &ConnectionKey) -> Option<&ServerFile> {
         match &self.entry(key)?.state {
             EntryState::Loaded(server) => Some(server),
-            EntryState::Broken(_) => None,
+            EntryState::Broken(_) | EntryState::Unreachable { .. } => None,
         }
     }
 
@@ -390,6 +595,48 @@ impl Config {
         self
     }
 
+    /// The terminal type a session announces (`TERM`) when its server's files name none: the
+    /// person's `terminal.type` in `ssh/settings.toml` (SSH-149). Blank keeps the built-in one.
+    #[must_use]
+    pub fn with_terminal_type(mut self, term_type: &str) -> Config {
+        let term_type = term_type.trim();
+        self.terminal_type = (!term_type.is_empty()).then(|| term_type.to_owned());
+        self
+    }
+
+    /// The terminal type for a server whose files name none.
+    pub(crate) fn default_terminal_type(&self) -> Option<&str> {
+        self.terminal_type.as_deref()
+    }
+
+    /// A connection's log: on when its files say `log = true` (`said`), or say nothing and the
+    /// settings log every session. Where it goes is the person's alone.
+    pub(crate) fn session_log_for(&self, said: Option<bool>) -> Option<SessionLog> {
+        said.unwrap_or(self.session_log.every_session)
+            .then(|| SessionLog {
+                directory: self.session_log.directory_in(&self.personal),
+                file_name: self.session_log.file_name.clone(),
+                format: self.session_log.format,
+            })
+    }
+
+    /// The person's `[session_log]` in `ssh/settings.toml`: whether every session writes its
+    /// log, and where and how the logs are written (TERM-8).
+    #[must_use]
+    pub fn with_session_log(mut self, settings: SessionLogSettings) -> Config {
+        self.session_log = settings;
+        self
+    }
+
+    /// The X display servers with `session.x11` forward to: the person's
+    /// `connection.x11_display` in `ssh/settings.toml`. Empty, the app's `DISPLAY`.
+    #[must_use]
+    pub fn with_x11_display(mut self, display: &str) -> Config {
+        let display = display.trim();
+        self.x11_display = (!display.is_empty()).then(|| display.to_owned());
+        self
+    }
+
     pub fn resolve(&self, key: &ConnectionKey) -> Result<ResolvedConnection, ResolveError> {
         self.resolve_with(key, &|name| std::env::var(name).ok())
     }
@@ -405,9 +652,23 @@ impl Config {
             .entry(key)
             .ok_or_else(|| ResolveError::NotFound { key: key.clone() })?;
         if let Some(folder) = &key.folder {
-            return Err(ResolveError::Untrusted {
-                folder: folder.clone(),
-            });
+            if self.is_unreachable(folder) {
+                return Err(ResolveError::Unreachable {
+                    folder: folder.clone(),
+                });
+            }
+            let Some(trusted) = self.trust.folder(folder) else {
+                return Err(ResolveError::Untrusted {
+                    folder: folder.clone(),
+                });
+            };
+            let changes = self.review(entry, folder, trusted);
+            if !changes.is_empty() {
+                return Err(ResolveError::NeedsReview {
+                    key: key.clone(),
+                    changes,
+                });
+            }
         }
         let inherited = self.inherited(key)?;
         let invalid = |problems: Vec<String>| ResolveError::Invalid {
@@ -460,14 +721,84 @@ impl Config {
         if !replacer.problems.is_empty() {
             return Err(invalid(replacer.problems));
         }
-        resolve_server(
+        let teams: Vec<&TypesLayer> = key
+            .folder
+            .as_ref()
+            .and_then(|folder| self.team_types(folder))
+            .into_iter()
+            .collect();
+        let mut resolved = resolve_server(
             key,
             &inherited.with_server(replaced),
+            &teams,
             &self.types,
             route,
             self.network_defaults,
         )
-        .map_err(invalid)
+        .map_err(invalid)?;
+        // A team server checks keys against its own folder's file, a personal one against every
+        // open folder's (SpelaionDB's ADR-022 and ADR-075).
+        resolved.team_known_hosts = match &key.folder {
+            Some(folder) => self.trusted_known_hosts(folder).into_iter().collect(),
+            None => self.every_trusted_known_hosts(),
+        };
+        resolved.agent_access = self.agents.access(key);
+        // The settings' terminal type, for a server whose files name none.
+        let names_type = inherited
+            .server()
+            .terminal
+            .as_ref()
+            .is_some_and(|terminal| terminal.term_type.is_some());
+        if let (false, Some(term_type)) = (names_type, self.default_terminal_type()) {
+            resolved.terminal.term_type = term_type.to_owned();
+        }
+        resolved.log = self.session_log_for(
+            inherited
+                .server()
+                .session
+                .as_ref()
+                .and_then(|session| session.log),
+        );
+        // The person's display, never a file's: a server's file only turns forwarding on.
+        if resolved.session.x11 {
+            resolved.session.x11_display.clone_from(&self.x11_display);
+        }
+        // Only one of the person's own tools runs before connecting: never one the app brings.
+        if let Some(before) = &mut resolved.before_connect {
+            before.definition = self
+                .tools
+                .find(&before.name)
+                .filter(|definition| !definition.built_in);
+        }
+        // A server names tools; what each starts is the person's own definition or the app's.
+        for tool in &mut resolved.tools {
+            tool.definition = self.tools.find(&tool.name);
+            if tool.port.is_none() {
+                tool.port = tool
+                    .definition
+                    .as_ref()
+                    .and_then(|definition| definition.port);
+            }
+        }
+        Ok(resolved)
+    }
+
+    /// Every tool there is (ADR-018): the person's, then the app's they do not redefine.
+    pub fn tools(&self) -> Vec<crate::ToolDefinition> {
+        self.tools.all()
+    }
+
+    /// Every open, trusted folder's `known_hosts`, as a personal server checks keys against.
+    pub(crate) fn every_trusted_known_hosts(&self) -> Vec<TeamKnownHosts> {
+        self.team_types
+            .iter()
+            .filter_map(|(root, _)| self.trusted_known_hosts(root))
+            .collect()
+    }
+
+    /// What a server that says nothing of its network gets.
+    pub(crate) fn network_defaults(&self) -> NetworkOptions {
+        self.network_defaults
     }
 
     /// The network profile `name`, for a server of `layer` (ADR-017): a team's server looks in
@@ -521,17 +852,30 @@ impl Config {
             ));
         };
         if let Some(folder) = &found.layer {
-            // SSH-39 trusts team folders; until then nothing of one is used.
-            return Err(format!(
-                "`tunnel = \"{name}\"`: the network profile is in the team folder {folder}, which \
-                 is not trusted yet"
-            ));
+            // Nothing of a team folder is used before it is trusted, nor once it changed.
+            let Some(trusted) = self.trust.folder(folder) else {
+                return Err(format!(
+                    "`tunnel = \"{name}\"`: the network profile is in the team folder {folder}, \
+                     which is not trusted yet"
+                ));
+            };
+            let now = found.state.as_ref().ok().map(snapshot_of_profile);
+            if now.is_some() && trusted.profiles.get(name) != now.as_ref() {
+                return Err(format!(
+                    "`tunnel = \"{name}\"`: the network profile in the team folder {folder} \
+                     changed since it was trusted: review it first"
+                ));
+            }
         }
+        let base = match &found.layer {
+            Some(folder) => folder.as_path().to_path_buf(),
+            None => self.personal.clone(),
+        };
         match &found.state {
             Ok(profile) => Ok(FoundRoute {
                 profile,
                 file: found.file.clone(),
-                base: self.personal.clone(),
+                base,
                 layer: found.layer.clone(),
                 name: found.name.clone(),
             }),
@@ -540,6 +884,648 @@ impl Config {
                  the file loads"
             )),
         }
+    }
+
+    fn team_types(&self, folder: &FolderRoot) -> Option<&TypesLayer> {
+        self.team_types
+            .iter()
+            .find(|(root, _)| root == folder)
+            .map(|(_, layer)| layer)
+    }
+
+    /// The profile a team server's `tunnel` names, as written (with its folders' defaults),
+    /// when it is in the server's own folder; `None` when it names none there or is not known
+    /// before its variables are replaced.
+    fn own_profile_name(&self, entry: &Entry) -> Option<String> {
+        let inherited = self.inherited(&entry.key).ok()?;
+        let name = inherited.server().tunnel.as_deref()?.trim().to_owned();
+        (!name.is_empty() && !name.contains('$')).then_some(name)
+    }
+
+    /// What of a team server's items differs from the folder's snapshots: the server, every
+    /// `_folder.toml` above it, its network profile in the folder, and the environment types.
+    fn review(
+        &self,
+        entry: &Entry,
+        folder: &FolderRoot,
+        trusted: &TrustedFolder,
+    ) -> Vec<FieldChange> {
+        let mut found = Vec::new();
+        let id = entry.key.id.as_str();
+        if let EntryState::Loaded(server) = &entry.state {
+            found.extend(changes(
+                &format!("servers/{id}.toml"),
+                trusted.servers.get(id),
+                Some(&snapshot_of_server(server)),
+            ));
+        }
+        for path in folders_above(&entry.key.id) {
+            let now = self
+                .folder(Some(folder), &path)
+                .and_then(|found| match &found.state {
+                    FolderState::Loaded(file) => Some(snapshot_of_folder(file)),
+                    FolderState::Broken(_) => None,
+                });
+            let label = if path.is_empty() {
+                "servers/_folder.toml".to_owned()
+            } else {
+                format!("servers/{path}/_folder.toml")
+            };
+            found.extend(changes(
+                &label,
+                trusted.folder_files.get(&path),
+                now.as_ref(),
+            ));
+        }
+        if let Some(name) = self.own_profile_name(entry) {
+            let now = self
+                .profiles
+                .iter()
+                .find(|profile| profile.layer.as_ref() == Some(folder) && profile.name == name)
+                .and_then(|profile| profile.state.as_ref().ok())
+                .map(snapshot_of_profile);
+            found.extend(changes(
+                &format!("tunnels/{name}.toml"),
+                trusted.profiles.get(&name),
+                now.as_ref(),
+            ));
+        }
+        let types_now = self.team_types(folder).and_then(safeguards_snapshot);
+        found.extend(changes(
+            "connection-types.toml",
+            trusted.connection_types.as_ref(),
+            types_now.as_ref(),
+        ));
+        found.extend(known_hosts_changes(
+            trusted.known_hosts.as_deref(),
+            team_known_hosts_entries(folder).as_deref(),
+        ));
+        found
+    }
+
+    /// The trust file as it is on disk now (not as loaded), refusing one that does not load.
+    fn trust_on_disk(&self) -> Result<TrustFile, TrustError> {
+        match load_trust(&self.personal) {
+            TrustState::Loaded(trust) => Ok(trust),
+            TrustState::Broken(problem) => Err(TrustError::Refused(problem)),
+        }
+    }
+
+    /// Trusts the open team folder `root` as it is now: records a snapshot of every server,
+    /// `_folder.toml` and network profile that loads, of `known_hosts` entry by entry and of
+    /// the environment types' safeguards, replacing what was recorded before. A file that does
+    /// not load is not recorded: once it loads, it is new, and reviewed. Load the configuration
+    /// again to use it. Returns the trust file.
+    pub fn trust_folder(&self, root: &FolderRoot) -> Result<PathBuf, TrustError> {
+        if !self.team_types.iter().any(|(open, _)| open == root) {
+            return Err(TrustError::NotOpen(root.clone()));
+        }
+        let mut trust = self.trust_on_disk()?;
+        let mut folder = TrustedFolder {
+            root: root.as_path().display().to_string(),
+            ..TrustedFolder::default()
+        };
+        for entry in self
+            .servers
+            .iter()
+            .filter(|e| e.key.folder.as_ref() == Some(root))
+        {
+            if let EntryState::Loaded(server) = &entry.state {
+                folder
+                    .servers
+                    .insert(entry.key.id.to_string(), snapshot_of_server(server));
+            }
+        }
+        for entry in self
+            .folders
+            .iter()
+            .filter(|e| e.layer.as_ref() == Some(root))
+        {
+            if let FolderState::Loaded(file) = &entry.state {
+                folder
+                    .folder_files
+                    .insert(entry.path.clone(), snapshot_of_folder(file));
+            }
+        }
+        for entry in self
+            .profiles
+            .iter()
+            .filter(|e| e.layer.as_ref() == Some(root))
+        {
+            if let Ok(profile) = &entry.state {
+                folder
+                    .profiles
+                    .insert(entry.name.clone(), snapshot_of_profile(profile));
+            }
+        }
+        folder.connection_types = self.team_types(root).and_then(safeguards_snapshot);
+        folder.known_hosts = team_known_hosts_entries(root);
+        trust.folders.retain(|trusted| trusted.root != folder.root);
+        trust.folders.push(folder);
+        save_trust(&self.personal, &trust)
+    }
+
+    /// Accepts the change a team server's review showed: records the new snapshots of the
+    /// server, every `_folder.toml` above it, its profile in the folder, the environment
+    /// types and the folder's `known_hosts`, and nothing else. Load the configuration again to
+    /// use it.
+    pub fn accept_review(&self, key: &ConnectionKey) -> Result<PathBuf, TrustError> {
+        let Some(root) = &key.folder else {
+            return Err(TrustError::NotTrusted(FolderRoot::new("")));
+        };
+        let entry = self
+            .entry(key)
+            .ok_or_else(|| TrustError::NotOpen(root.clone()))?;
+        let mut trust = self.trust_on_disk()?;
+        let Some(folder) = trust
+            .folders
+            .iter_mut()
+            .find(|trusted| trusted.root == root.as_path().display().to_string())
+        else {
+            return Err(TrustError::NotTrusted(root.clone()));
+        };
+        let id = key.id.to_string();
+        match &entry.state {
+            EntryState::Loaded(server) => {
+                folder.servers.insert(id, snapshot_of_server(server));
+            }
+            EntryState::Broken(_) => {
+                folder.servers.remove(&id);
+            }
+            EntryState::Unreachable { .. } => return Err(TrustError::NotOpen(root.clone())),
+        }
+        for path in folders_above(&key.id) {
+            match self.folder(Some(root), &path).map(|found| &found.state) {
+                Some(FolderState::Loaded(file)) => {
+                    folder.folder_files.insert(path, snapshot_of_folder(file));
+                }
+                Some(FolderState::Broken(_)) | None => {
+                    folder.folder_files.remove(&path);
+                }
+            }
+        }
+        if let Some(name) = self.own_profile_name(entry) {
+            let now = self
+                .profiles
+                .iter()
+                .find(|profile| profile.layer.as_ref() == Some(root) && profile.name == name)
+                .and_then(|profile| profile.state.as_ref().ok())
+                .map(snapshot_of_profile);
+            match now {
+                Some(snapshot) => {
+                    folder.profiles.insert(name, snapshot);
+                }
+                None => {
+                    folder.profiles.remove(&name);
+                }
+            }
+        }
+        folder.connection_types = self.team_types(root).and_then(safeguards_snapshot);
+        folder.known_hosts = team_known_hosts_entries(root);
+        save_trust(&self.personal, &trust)
+    }
+
+    /// Where the open team folder `root` stands (TEAM-6): not open, not trusted, or trusted
+    /// with every item that is not as it was then. Nothing is resolved to find it out.
+    pub fn folder_trust(&self, root: &FolderRoot) -> FolderTrust {
+        if self.is_unreachable(root) {
+            return FolderTrust::Unreachable;
+        }
+        if !self.team_types.iter().any(|(open, _)| open == root) {
+            return FolderTrust::NotOpen;
+        }
+        match self.trust.folder(root) {
+            None => FolderTrust::Untrusted,
+            Some(trusted) => FolderTrust::Trusted {
+                review: self.folder_review(root, trusted),
+            },
+        }
+    }
+
+    /// Every item of the folder that differs from its snapshot, as a server's own review would
+    /// show it: a server that loads, a `_folder.toml` (one that does not load is gone), a
+    /// network profile (likewise), the environment types' safeguards and `known_hosts`.
+    fn folder_review(&self, root: &FolderRoot, trusted: &TrustedFolder) -> Vec<ItemReview> {
+        let mut review = Vec::new();
+        let mut ids: Vec<String> = trusted.servers.keys().cloned().collect();
+        let mut loaded = BTreeMap::new();
+        for entry in self
+            .servers
+            .iter()
+            .filter(|e| e.key.folder.as_ref() == Some(root))
+        {
+            if let EntryState::Loaded(server) = &entry.state {
+                ids.push(entry.key.id.to_string());
+                loaded.insert(entry.key.id.to_string(), snapshot_of_server(server));
+            } else {
+                // A file that does not load is shown with its problem, not reviewed: nothing
+                // of it is used until it loads, and then it is compared.
+                ids.retain(|id| *id != entry.key.id.as_str());
+            }
+        }
+        ids.sort();
+        ids.dedup();
+        for id in ids {
+            let item = ReviewItem::Server(ConnectionId::new(id.clone()));
+            let found = changes(&item.label(), trusted.servers.get(&id), loaded.get(&id));
+            push_review(&mut review, item, found);
+        }
+        let mut paths: Vec<String> = trusted.folder_files.keys().cloned().collect();
+        let mut folder_now = BTreeMap::new();
+        for entry in self
+            .folders
+            .iter()
+            .filter(|e| e.layer.as_ref() == Some(root))
+        {
+            paths.push(entry.path.clone());
+            if let FolderState::Loaded(file) = &entry.state {
+                folder_now.insert(entry.path.clone(), snapshot_of_folder(file));
+            }
+        }
+        paths.sort();
+        paths.dedup();
+        for path in paths {
+            let item = ReviewItem::FolderFile(path.clone());
+            let found = changes(
+                &item.label(),
+                trusted.folder_files.get(&path),
+                folder_now.get(&path),
+            );
+            push_review(&mut review, item, found);
+        }
+        let mut names: Vec<String> = trusted.profiles.keys().cloned().collect();
+        let mut profile_now = BTreeMap::new();
+        for entry in self
+            .profiles
+            .iter()
+            .filter(|e| e.layer.as_ref() == Some(root))
+        {
+            names.push(entry.name.clone());
+            if let Ok(profile) = &entry.state {
+                profile_now.insert(entry.name.clone(), snapshot_of_profile(profile));
+            }
+        }
+        names.sort();
+        names.dedup();
+        for name in names {
+            let item = ReviewItem::Profile(name.clone());
+            let found = changes(
+                &item.label(),
+                trusted.profiles.get(&name),
+                profile_now.get(&name),
+            );
+            push_review(&mut review, item, found);
+        }
+        let types_now = self.team_types(root).and_then(safeguards_snapshot);
+        let item = ReviewItem::ConnectionTypes;
+        let found = changes(
+            &item.label(),
+            trusted.connection_types.as_ref(),
+            types_now.as_ref(),
+        );
+        push_review(&mut review, item, found);
+        let item = ReviewItem::KnownHosts;
+        let found = changes(
+            &item.label(),
+            trusted
+                .known_hosts
+                .as_deref()
+                .map(entries_snapshot)
+                .as_ref(),
+            team_known_hosts_entries(root)
+                .as_deref()
+                .map(entries_snapshot)
+                .as_ref(),
+        );
+        push_review(&mut review, item, found);
+        review
+    }
+
+    /// Accepts the items the person was shown, each exactly as shown: records each one's new
+    /// snapshot, and nothing else. If an item is no longer as it was shown (it changed again,
+    /// or its change was accepted already), nothing at all is recorded: the person reviews it
+    /// again. Load the configuration again to use what was accepted.
+    pub fn accept_items(
+        &self,
+        root: &FolderRoot,
+        shown: &[ItemReview],
+    ) -> Result<PathBuf, TrustError> {
+        if !self.team_types.iter().any(|(open, _)| open == root) {
+            return Err(TrustError::NotOpen(root.clone()));
+        }
+        let mut trust = self.trust_on_disk()?;
+        let Some(folder) = trust
+            .folders
+            .iter_mut()
+            .find(|trusted| trusted.root == root.as_path().display().to_string())
+        else {
+            return Err(TrustError::NotTrusted(root.clone()));
+        };
+        // Compared with the trust file on disk, not the one loaded: what another window
+        // accepted meanwhile is not accepted twice.
+        let current = self.folder_review(root, folder);
+        for item in shown {
+            if !current.contains(item) {
+                return Err(TrustError::ChangedSinceShown {
+                    item: item.item.label(),
+                });
+            }
+        }
+        for item in shown {
+            match &item.item {
+                ReviewItem::Server(id) => {
+                    let now = self
+                        .entry(&ConnectionKey {
+                            folder: Some(root.clone()),
+                            id: id.clone(),
+                        })
+                        .and_then(|entry| match &entry.state {
+                            EntryState::Loaded(server) => Some(snapshot_of_server(server)),
+                            EntryState::Broken(_) | EntryState::Unreachable { .. } => None,
+                        });
+                    set_snapshot(&mut folder.servers, id.to_string(), now);
+                }
+                ReviewItem::FolderFile(path) => {
+                    let now = self
+                        .folder(Some(root), path)
+                        .and_then(|found| match &found.state {
+                            FolderState::Loaded(file) => Some(snapshot_of_folder(file)),
+                            FolderState::Broken(_) => None,
+                        });
+                    set_snapshot(&mut folder.folder_files, path.clone(), now);
+                }
+                ReviewItem::Profile(name) => {
+                    let now = self
+                        .profiles
+                        .iter()
+                        .find(|p| p.layer.as_ref() == Some(root) && p.name == *name)
+                        .and_then(|p| p.state.as_ref().ok())
+                        .map(snapshot_of_profile);
+                    set_snapshot(&mut folder.profiles, name.clone(), now);
+                }
+                ReviewItem::ConnectionTypes => {
+                    folder.connection_types = self.team_types(root).and_then(safeguards_snapshot);
+                }
+                ReviewItem::KnownHosts => folder.known_hosts = team_known_hosts_entries(root),
+            }
+        }
+        save_trust(&self.personal, &trust)
+    }
+
+    /// What this person has not given yet for a connection (TEAM-8, ADR-014): the
+    /// `${user.*}` variables it and its route name that have no value, and every named secret
+    /// (`keychain:<name>`) its password and its route's name, each with the entry it reads.
+    /// Which named secrets are already in the keychain is the core's to find out: nothing is
+    /// read here.
+    ///
+    /// The same gate as [`resolve_with`](Self::resolve_with): a team folder's connection that
+    /// is not trusted, or changed, is refused before anything is looked at. A route whose name
+    /// is a missing variable is not known yet, so its named secrets come once it is.
+    pub fn needs_with(
+        &self,
+        key: &ConnectionKey,
+        environment: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Needs, ResolveError> {
+        let variables = match self.resolve_with(key, environment) {
+            Ok(_) => Vec::new(),
+            Err(ResolveError::MissingVariables { names }) => names
+                .iter()
+                .map(|name| name.strip_prefix("user.").unwrap_or(name).to_owned())
+                .collect(),
+            Err(
+                error @ (ResolveError::NotFound { .. }
+                | ResolveError::Untrusted { .. }
+                | ResolveError::NeedsReview { .. }
+                | ResolveError::Unreachable { .. }
+                | ResolveError::Invalid { .. }),
+            ) => return Err(error),
+        };
+        let mut secrets = Vec::new();
+        self.named_secrets_of(key, &mut secrets);
+        Ok(Needs { variables, secrets })
+    }
+
+    /// [`needs_with`](Self::needs_with) with the app's own environment.
+    pub fn needs(&self, key: &ConnectionKey) -> Result<Needs, ResolveError> {
+        self.needs_with(key, &|name| std::env::var(name).ok())
+    }
+
+    /// The named secrets a server's password (with its folders' defaults) and its route name.
+    fn named_secrets_of(&self, key: &ConnectionKey, into: &mut Vec<NamedSecret>) {
+        let Ok(inherited) = self.inherited(key) else {
+            return;
+        };
+        let server = inherited.server();
+        if let Some(reference) = &server.password {
+            push_named(into, &reference.secret, &SecretOwner::Server(key.clone()));
+        }
+        let Some(name) = server
+            .tunnel
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty() && !name.contains('$'))
+        else {
+            return;
+        };
+        let Ok(found) = self.find_profile(key.folder.as_ref(), name) else {
+            return;
+        };
+        if let Some(reference) = found
+            .profile
+            .proxy
+            .as_ref()
+            .and_then(|p| p.password.as_ref())
+        {
+            let owner = SecretOwner::ProfileProxy {
+                layer: found.layer.clone(),
+                profile: found.name.clone(),
+            };
+            push_named(into, &reference.secret, &owner);
+        }
+        for (hop, entry) in found.profile.hops.iter().enumerate() {
+            if let Some(reference) = &entry.password {
+                let owner = SecretOwner::ProfileHop {
+                    layer: found.layer.clone(),
+                    profile: found.name.clone(),
+                    hop,
+                };
+                push_named(into, &reference.secret, &owner);
+            }
+        }
+    }
+
+    /// Every named secret the connections this person can use name: the personal ones, and
+    /// those of each open team folder that is trusted and unchanged (a folder's names are not
+    /// looked at before). Sorted by entry, each once.
+    pub fn named_secrets(&self) -> Vec<NamedSecret> {
+        let mut found = Vec::new();
+        for entry in &self.servers {
+            let usable = match &entry.key.folder {
+                None => true,
+                Some(root) => matches!(
+                    self.folder_trust(root),
+                    FolderTrust::Trusted { review } if review.is_empty()
+                ),
+            };
+            if usable {
+                self.named_secrets_of(&entry.key, &mut found);
+            }
+        }
+        found.sort_by(|a, b| a.entry.cmp(&b.entry));
+        found.dedup_by(|a, b| a.entry == b.entry);
+        found
+    }
+
+    /// What agents may do on `key` (ADR-011): from the person's `ssh/agents.toml` only, off for
+    /// a server that is not there and for every server while that file does not load. Nothing
+    /// is resolved to answer.
+    pub fn agent_access(&self, key: &ConnectionKey) -> AgentAccess {
+        if self.entry(key).is_none() {
+            return AgentAccess::default();
+        }
+        self.agents.access(key)
+    }
+
+    /// The connections agents can see: every server there is that the person's file turns at
+    /// least one capability on for, sorted by key. The rest are invisible to agents.
+    pub fn agent_connections(&self) -> Vec<(ConnectionKey, AgentAccess)> {
+        self.servers
+            .iter()
+            .map(|entry| (entry.key.clone(), self.agents.access(&entry.key)))
+            .filter(|(_, access)| access.any())
+            .collect()
+    }
+
+    /// Every server, with what agents may do on it and whether turning it on must be asked
+    /// twice (MCP-8): what the agents page lists. A server whose environment type cannot be
+    /// told now (it does not resolve) counts as guarded.
+    pub fn agent_servers(&self) -> Vec<AgentServer> {
+        self.servers
+            .iter()
+            .map(|entry| {
+                let (guarded, environment) = match self.resolve(&entry.key) {
+                    Ok(resolved) => (
+                        resolved.guarded(),
+                        resolved.environment.map(|environment| environment.name),
+                    ),
+                    Err(_) => (true, None),
+                };
+                AgentServer {
+                    key: entry.key.clone(),
+                    access: self.agents.access(&entry.key),
+                    guarded,
+                    environment,
+                }
+            })
+            .collect()
+    }
+
+    /// Why the person's `ssh/agents.toml` does not load, when it does not: then no agent gets
+    /// anything, and it is not written until fixed.
+    pub fn agents_problem(&self) -> Option<&FileProblem> {
+        match &self.agents {
+            AgentsState::Loaded(_) => None,
+            AgentsState::Broken(problem) => Some(problem),
+        }
+    }
+
+    /// The team folder's reviewed `known_hosts`, for the transport to check before the
+    /// person's own (ADR-014): only from a trusted folder, and only the entries the person
+    /// trusted; one that is new or changed since waits for review. `None` when the folder is
+    /// not trusted or has no file.
+    pub fn trusted_known_hosts(&self, root: &FolderRoot) -> Option<TeamKnownHosts> {
+        let trusted = self.trust.folder(root)?;
+        let file = team_known_hosts_file(root);
+        let text = std::fs::read_to_string(&file).ok()?;
+        let entries = trusted.known_hosts.as_deref().unwrap_or_default();
+        Some(TeamKnownHosts {
+            text: trusted_text(&text, entries),
+            file,
+        })
+    }
+
+    /// The personal folder's network profiles, sorted by name, each read or with why it does
+    /// not load: what the profile editor lists. Team folders' profiles are not edited here.
+    pub fn personal_profiles(&self) -> Vec<ProfileSummary> {
+        self.profiles
+            .iter()
+            .filter(|entry| entry.layer.is_none())
+            .map(|entry| ProfileSummary {
+                name: entry.name.clone(),
+                file: entry.file.clone(),
+                state: entry.state.clone(),
+            })
+            .collect()
+    }
+
+    /// The personal network profile `name` as its file says it, for the editor: `None` when
+    /// there is none or it does not load.
+    pub fn personal_profile(&self, name: &str) -> Option<&ProfileFile> {
+        self.profiles
+            .iter()
+            .find(|entry| entry.layer.is_none() && entry.name == name)
+            .and_then(|entry| entry.state.as_ref().ok())
+    }
+
+    /// The personal network profile `name` as a route, for its connection test: its variables
+    /// replaced (all the missing ones together, before anything else), checked as a server's
+    /// route is, with the network options it gives the whole route.
+    pub fn resolve_personal_profile(
+        &self,
+        name: &str,
+    ) -> Result<(ResolvedRoute, NetworkOptions), ProfileResolveError> {
+        self.resolve_personal_profile_with(name, &|variable| std::env::var(variable).ok())
+    }
+
+    /// [`resolve_personal_profile`](Self::resolve_personal_profile), with `${env:<NAME>}` read
+    /// from `environment`.
+    pub fn resolve_personal_profile_with(
+        &self,
+        name: &str,
+        environment: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<(ResolvedRoute, NetworkOptions), ProfileResolveError> {
+        let entry = self
+            .profiles
+            .iter()
+            .find(|entry| entry.layer.is_none() && entry.name == name)
+            .ok_or_else(|| ProfileResolveError::NotFound {
+                name: name.to_owned(),
+            })?;
+        let mut profile = match &entry.state {
+            Ok(profile) => profile.clone(),
+            Err(problem) => {
+                return Err(ProfileResolveError::Invalid {
+                    message: problem.to_string(),
+                });
+            }
+        };
+        let mut replacer = Replacer {
+            user: &self.user,
+            environment,
+            missing: Vec::new(),
+            problems: Vec::new(),
+        };
+        let label = format!("network profile `{name}`");
+        for (field, text) in profiles::texts_mut(&mut profile) {
+            if let Some(value) = replacer.replace(&format!("{label}, {field}"), "", text) {
+                *text = value;
+            }
+        }
+        if !replacer.missing.is_empty() {
+            return Err(ProfileResolveError::MissingVariables {
+                names: replacer.missing,
+            });
+        }
+        if !replacer.problems.is_empty() {
+            return Err(ProfileResolveError::Invalid {
+                message: format!("{}: {}", entry.file.display(), replacer.problems.join("; ")),
+            });
+        }
+        profiles::route_of(&profile, &entry.file, &self.personal, None, &entry.name).map_err(
+            |problems| ProfileResolveError::Invalid {
+                message: problems.join("; "),
+            },
+        )
     }
 
     /// The servers whose route is the personal network profile `name`: every personal server
@@ -599,9 +1585,286 @@ impl Config {
     }
 }
 
+/// Why a server was not saved, moved or deleted. Nothing was written.
+#[derive(Debug, thiserror::Error)]
+pub enum LayerError {
+    #[error("the team folder {0} is not open")]
+    NotOpen(FolderRoot),
+    #[error("the team folder {0} is open read-only: nothing is saved in it from here")]
+    ReadOnly(FolderRoot),
+    #[error("the team folder {0} cannot be reached")]
+    Unreachable(FolderRoot),
+    #[error(transparent)]
+    Trust(#[from] TrustError),
+    /// The server changed in its team folder since it was trusted: saving over it would accept
+    /// a change nobody reviewed.
+    #[error("{item} changed in its team folder since you trusted it: review the change first")]
+    NeedsReview { item: String },
+    #[error("{}: a server is already there", file.display())]
+    Taken { file: PathBuf },
+    #[error("there is no connection {0}")]
+    NotFound(ConnectionKey),
+    #[error(transparent)]
+    Save(#[from] SaveError),
+    #[error(transparent)]
+    Delete(#[from] DeleteError),
+    #[error(transparent)]
+    Move(#[from] MoveError),
+    #[error("{}: {source}", file.display())]
+    Io {
+        file: PathBuf,
+        source: std::io::Error,
+    },
+}
+
+/// Saving, moving and deleting servers in any layer (SSH-88, TEAM-10). In a team folder, only
+/// one that is open and not read-only, reachable and trusted; and a server there only while it
+/// is as it was trusted. What the app writes there is the person's own: its snapshot is
+/// recorded, so it needs no review (ADR-014), and nothing else's is.
+impl Config {
+    /// `servers/` of a layer.
+    fn servers_dir(&self, folder: Option<&FolderRoot>) -> PathBuf {
+        match folder {
+            None => self.personal.join(SERVERS_DIR),
+            Some(root) => root.as_path().join(TEAM_DIR).join(SERVERS_DIR),
+        }
+    }
+
+    /// The trust file on disk, for a write into the team folder `root`: refused when the
+    /// folder is not open, read-only, out of reach or not trusted.
+    fn writable(&self, root: &FolderRoot) -> Result<TrustFile, LayerError> {
+        if self.is_unreachable(root) {
+            return Err(LayerError::Unreachable(root.clone()));
+        }
+        if !self.team_types.iter().any(|(open, _)| open == root) {
+            return Err(LayerError::NotOpen(root.clone()));
+        }
+        match is_read_only(&self.personal, root) {
+            Some(false) => {}
+            Some(true) => return Err(LayerError::ReadOnly(root.clone())),
+            None => return Err(LayerError::NotOpen(root.clone())),
+        }
+        let trust = self.trust_on_disk()?;
+        if !trust
+            .folders
+            .iter()
+            .any(|folder| folder.root == root.as_path().display().to_string())
+        {
+            return Err(TrustError::NotTrusted(root.clone()).into());
+        }
+        Ok(trust)
+    }
+
+    /// Refuses a team server that is not as it was trusted: one that changed, or is new and
+    /// never reviewed. A server that is not there is free.
+    fn unchanged(&self, trust: &TrustFile, key: &ConnectionKey) -> Result<(), LayerError> {
+        let Some(root) = &key.folder else {
+            return Ok(());
+        };
+        let Some(entry) = self.entry(key) else {
+            return Ok(());
+        };
+        let snapshot = trust
+            .folders
+            .iter()
+            .find(|folder| folder.root == root.as_path().display().to_string())
+            .and_then(|folder| folder.servers.get(key.id.as_str()));
+        let as_trusted = match &entry.state {
+            EntryState::Loaded(server) => snapshot == Some(&snapshot_of_server(server)),
+            // A file that does not load is never written over (`save_server` refuses it); one
+            // can be deleted or moved only if it was not trusted as something else.
+            EntryState::Broken(_) => snapshot.is_none(),
+            EntryState::Unreachable { .. } => return Err(LayerError::Unreachable(root.clone())),
+        };
+        if as_trusted {
+            Ok(())
+        } else {
+            Err(LayerError::NeedsReview {
+                item: ReviewItem::Server(key.id.clone()).label(),
+            })
+        }
+    }
+
+    /// Records (or forgets) one team server's snapshot in `trust`.
+    fn record(trust: &mut TrustFile, key: &ConnectionKey, server: Option<&ServerFile>) {
+        let Some(root) = &key.folder else {
+            return;
+        };
+        if let Some(folder) = trust
+            .folders
+            .iter_mut()
+            .find(|folder| folder.root == root.as_path().display().to_string())
+        {
+            set_snapshot(
+                &mut folder.servers,
+                key.id.to_string(),
+                server.map(snapshot_of_server),
+            );
+        }
+    }
+
+    /// Saves `server` as `key`, in its layer: a new file, or an existing one keeping its
+    /// comments and order. In a team folder, the snapshot of what was written is recorded.
+    pub fn save_server(
+        &self,
+        key: &ConnectionKey,
+        server: &ServerFile,
+    ) -> Result<PathBuf, LayerError> {
+        let Some(root) = &key.folder else {
+            return Ok(save::save_server(&self.servers_dir(None), &key.id, server)?);
+        };
+        let mut trust = self.writable(root)?;
+        self.unchanged(&trust, key)?;
+        let file = save::save_server(&self.servers_dir(Some(root)), &key.id, server)?;
+        Self::record(&mut trust, key, Some(server));
+        save_trust(&self.personal, &trust)?;
+        Ok(file)
+    }
+
+    /// Deletes server `key`'s file, in its layer; in a team folder, its snapshot too.
+    pub fn delete_server(&self, key: &ConnectionKey) -> Result<PathBuf, LayerError> {
+        let Some(root) = &key.folder else {
+            return Ok(save::delete_server(&self.servers_dir(None), &key.id)?);
+        };
+        let mut trust = self.writable(root)?;
+        self.unchanged(&trust, key)?;
+        let file = save::delete_server(&self.servers_dir(Some(root)), &key.id)?;
+        Self::record(&mut trust, key, None);
+        save_trust(&self.personal, &trust)?;
+        Ok(file)
+    }
+
+    /// Moves server `from` to `to`, in the same layer or another: its file as it is, comments
+    /// and all, never over another server. Into a team folder it is one new file there, its
+    /// snapshot recorded; out of one, its file and snapshot are gone.
+    pub fn move_server(
+        &self,
+        from: &ConnectionKey,
+        to: &ConnectionKey,
+    ) -> Result<PathBuf, LayerError> {
+        let Some(first) = from.folder.as_ref().or(to.folder.as_ref()) else {
+            return Ok(move_personal_server(&self.personal, &from.id, &to.id)?);
+        };
+        for id in [&from.id, &to.id] {
+            if let Some(reason) = invalid_id_reason(id.as_str()) {
+                return Err(SaveError::InvalidId {
+                    id: id.as_str().to_owned(),
+                    reason,
+                }
+                .into());
+            }
+        }
+        let mut trust = self.writable(first)?;
+        if let (Some(source), Some(target)) = (&from.folder, &to.folder)
+            && source != target
+        {
+            self.writable(target)?;
+        }
+        self.unchanged(&trust, from)?;
+        let source = crate::folder::server_path(&self.servers_dir(from.folder.as_ref()), &from.id);
+        let target = crate::folder::server_path(&self.servers_dir(to.folder.as_ref()), &to.id);
+        if self.entry(to).is_some() || target.exists() {
+            return Err(LayerError::Taken { file: target });
+        }
+        let io_error = |file: &Path| {
+            let file = file.to_path_buf();
+            move |source| LayerError::Io { file, source }
+        };
+        let text = match std::fs::read_to_string(&source) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(LayerError::NotFound(from.clone()));
+            }
+            Err(error) => return Err(io_error(&source)(error)),
+        };
+        // Into a team folder, only a file that loads: its snapshot is what is recorded.
+        let parsed = parse_server(&target, &text).ok();
+        if to.folder.is_some() && parsed.is_none() {
+            return Err(LayerError::Save(SaveError::Refused(
+                parse_server(&source, &text).err().unwrap_or_else(|| {
+                    FileProblem::new(
+                        &source,
+                        crate::problem::ProblemKind::Invalid,
+                        "it does not load".to_owned(),
+                    )
+                }),
+            )));
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(io_error(&target))?;
+        }
+        atomic::replace(&target, text.as_bytes()).map_err(io_error(&target))?;
+        if let Err(error) = std::fs::remove_file(&source) {
+            // The new file is there: take it back, so the server is in one place only.
+            let _ = std::fs::remove_file(&target);
+            return Err(io_error(&source)(error));
+        }
+        Self::record(&mut trust, from, None);
+        Self::record(&mut trust, to, parsed.as_ref());
+        save_trust(&self.personal, &trust)?;
+        Ok(target)
+    }
+}
+
+/// A server's snapshot: every field but its display name and description.
+fn snapshot_of_server(server: &ServerFile) -> Snapshot {
+    snapshot_of(server, &["name", "description", "schema_version"])
+}
+
+/// A folder file's snapshot: every field but its display name and description.
+fn snapshot_of_folder(folder: &FolderFile) -> Snapshot {
+    snapshot_of(folder, &["name", "description", "schema_version"])
+}
+
+/// A network profile's snapshot: every field.
+fn snapshot_of_profile(profile: &ProfileFile) -> Snapshot {
+    snapshot_of(profile, &["schema_version"])
+}
+
+/// `text`'s named secret, if it names one (`keychain:<name>`) that `owner`'s layer may name; a
+/// refused name is the resolution's problem, not a need.
+fn push_named(into: &mut Vec<NamedSecret>, text: &str, owner: &SecretOwner) {
+    let Some(("keychain", name)) = text.trim().split_once(':') else {
+        return;
+    };
+    if let Ok(SecretRef::Keychain { entry }) = secret_reference(text, owner)
+        && !into.iter().any(|known| known.entry == entry)
+    {
+        into.push(NamedSecret {
+            name: name.trim().to_owned(),
+            entry,
+        });
+    }
+}
+
+/// `known_hosts`' entries as a snapshot: each entry a field, so a change names the line.
+fn entries_snapshot(entries: &[String]) -> Snapshot {
+    entries
+        .iter()
+        .map(|entry| (entry.clone(), "listed".to_owned()))
+        .collect()
+}
+
+fn push_review(review: &mut Vec<ItemReview>, item: ReviewItem, changes: Vec<FieldChange>) {
+    if !changes.is_empty() {
+        review.push(ItemReview { item, changes });
+    }
+}
+
+fn set_snapshot(into: &mut BTreeMap<String, Snapshot>, key: String, now: Option<Snapshot>) {
+    match now {
+        Some(snapshot) => {
+            into.insert(key, snapshot);
+        }
+        None => {
+            into.remove(&key);
+        }
+    }
+}
+
 /// The directories of `servers/` whose `_folder.toml` applies to server `id`, from `servers/`
 /// itself (`""`) down to its own: `""`, `prod`, `prod/eu` for `prod/eu/web-1`.
-fn folders_above(id: &ConnectionId) -> Vec<String> {
+pub(crate) fn folders_above(id: &ConnectionId) -> Vec<String> {
     let mut paths = vec![String::new()];
     let parts: Vec<&str> = id.as_str().split('/').collect();
     for depth in 1..parts.len() {
@@ -630,17 +1893,17 @@ fn from(inherited: &InheritedServer, field: &Field) -> String {
 }
 
 /// The reasons a server is not valid, each naming the folder file its value came from when it
-/// is not the server's own.
+/// is not the server's own, with the field it is about (`check` points at its line).
 struct Problems<'a> {
     inherited: &'a InheritedServer,
-    list: Vec<String>,
+    list: Vec<(Option<Field>, String)>,
 }
 
 impl Problems<'_> {
     fn push(&mut self, field: Field, message: impl Into<String>) {
         let message = message.into();
         let from = from(self.inherited, &field);
-        self.list.push(format!("{message}{from}"));
+        self.list.push((Some(field), format!("{message}{from}")));
     }
 }
 
@@ -648,7 +1911,7 @@ impl Problems<'_> {
 /// `password`: a secret reference is read as written (as SpelaionDB does), so a variable can
 /// never choose what it names, nor a program to run. Not `description` nor `tags` either:
 /// they are for people, and shown as written.
-fn texts_mut(server: &mut ServerFile) -> Vec<(Field, &mut String)> {
+pub(crate) fn texts_mut(server: &mut ServerFile) -> Vec<(Field, &mut String)> {
     let ServerFile {
         name,
         host,
@@ -790,16 +2053,31 @@ fn replace_variables(
     (server, incomplete)
 }
 
-/// A personal server with its folders' defaults applied and its variables replaced, or every
-/// reason it is not valid. `types` is the personal layer of environment types; no team
-/// folder is trusted yet, so no team layer counts (SSH-39 adds the trusted ones).
+/// A server with its folders' defaults applied and its variables replaced, or every reason it
+/// is not valid. `types` is the personal layer of environment types, `team_types` the layers
+/// of the trusted folders the server sees.
 fn resolve_server(
     key: &ConnectionKey,
     inherited: &InheritedServer,
+    team_types: &[&TypesLayer],
     types: &TypesLayer,
     route: Option<Result<(ResolvedRoute, NetworkOptions), Vec<String>>>,
     network_defaults: NetworkOptions,
 ) -> Result<ResolvedConnection, Vec<String>> {
+    check_server(key, inherited, team_types, types, route, network_defaults)
+        .map_err(|problems| problems.into_iter().map(|(_, message)| message).collect())
+}
+
+/// [`resolve_server`], with each reason's field when it is about one: `check` points at the
+/// line that says it.
+pub(crate) fn check_server(
+    key: &ConnectionKey,
+    inherited: &InheritedServer,
+    team_types: &[&TypesLayer],
+    types: &TypesLayer,
+    route: Option<Result<(ResolvedRoute, NetworkOptions), Vec<String>>>,
+    network_defaults: NetworkOptions,
+) -> Result<ResolvedConnection, Vec<(Option<Field>, String)>> {
     let server = inherited.server();
     let mut problems = Problems {
         inherited,
@@ -809,7 +2087,7 @@ fn resolve_server(
 
     let environment = match server.env.as_deref() {
         None => None,
-        Some(label) => match resolve_type(label, &[], types) {
+        Some(label) => match resolve_type(label, team_types, types) {
             Ok(environment) => environment,
             Err(TypeRefusal::Unknown { id, known }) => {
                 problems.push(
@@ -855,6 +2133,10 @@ fn resolve_server(
     };
 
     let terminal = terminal_options(server, &mut problems);
+    let files = match protocol {
+        Protocol::Ssh => file_options(server, &mut problems),
+        Protocol::Telnet => FileOptions::default(),
+    };
     // A server's own keep-alive and timeout apply when it has no network profile; with one,
     // the profile's apply to every hop (ADR-017). `tunnel = ""` is no profile, whatever a
     // folder above says.
@@ -870,9 +2152,14 @@ fn resolve_server(
         }
     };
     let knock = port_knock(server, &route, &mut problems);
+    let tools = tool_uses(server, &mut problems);
+    let before_connect = before_connect(server, &mut problems);
+    // A server that opens in a tool needs no SSH on its target (ADR-018): no user is asked of
+    // it, and its terminal is never opened.
+    let opens_in_tool = tools.iter().any(|tool| tool.opens);
 
     let endpoint = match protocol {
-        Protocol::Ssh => ssh_endpoint(key, server, host, port, &mut problems),
+        Protocol::Ssh => ssh_endpoint(key, server, host, port, opens_in_tool, &mut problems),
         Protocol::Telnet => {
             // Only the server's own file can say these here: a folder's SSH-only defaults do
             // not reach a Telnet server.
@@ -883,6 +2170,11 @@ fn resolve_server(
                     Field::IdentityFile,
                     "identity_file",
                     server.identity_file.is_some(),
+                ),
+                (
+                    Field::Certificate,
+                    "certificate",
+                    server.certificate.is_some(),
                 ),
                 (Field::Password, "password", server.password.is_some()),
                 (
@@ -901,10 +2193,17 @@ fn resolve_server(
                 }
             }
             if server.session.is_some() {
-                problems.list.push(
+                problems.list.push((
+                    None,
                     "`[session]` is not for a Telnet server: the device asks, and the person answers"
                         .into(),
-                );
+                ));
+            }
+            if server.files.is_some() {
+                problems.list.push((
+                    None,
+                    "`[files]` is not for a Telnet server: it has no file transfer".into(),
+                ));
             }
             ResolvedEndpoint::Telnet {
                 host: host.to_owned(),
@@ -923,6 +2222,7 @@ fn resolve_server(
                 .collect(),
             agent_forwarding: session.agent_forwarding.unwrap_or(false),
             x11: session.x11.unwrap_or(false),
+            x11_display: None,
         },
         None => SessionOptions::default(),
     };
@@ -938,6 +2238,9 @@ fn resolve_server(
         environment,
         terminal,
         session,
+        files,
+        tools,
+        before_connect,
         network,
         knock,
         // A folder's reaches only SSH servers (`ssh_only`), and a Telnet server's own is
@@ -946,6 +2249,9 @@ fn resolve_server(
         // Only the person's `ssh/agents.toml` turns it on (SSH-60): never a server's file,
         // nor a folder's.
         agent_access: AgentAccess::default(),
+        // Set by `resolve_with`, from the trust of the folders.
+        team_known_hosts: Vec::new(),
+        log: None,
     })
 }
 
@@ -954,6 +2260,7 @@ fn ssh_endpoint(
     server: &ServerFile,
     host: &str,
     port: u16,
+    opens_in_tool: bool,
     problems: &mut Problems<'_>,
 ) -> ResolvedEndpoint {
     let user = match server.user.as_deref().map(str::trim) {
@@ -962,6 +2269,7 @@ fn ssh_endpoint(
             problems.push(Field::User, "`user` is empty");
             String::new()
         }
+        None if opens_in_tool => String::new(),
         None => {
             problems.push(Field::User, "an SSH server needs a `user`");
             String::new()
@@ -974,16 +2282,30 @@ fn ssh_endpoint(
     if auth.is_empty() {
         problems.push(Field::Auth, "`auth` lists no way to authenticate");
     }
-    let identity_file = server
-        .identity_file
-        .as_deref()
-        .and_then(|path| match expand_home(path) {
-            Ok(path) => Some(path),
-            Err(problem) => {
-                problems.push(Field::IdentityFile, problem);
-                None
-            }
-        });
+    let identity_file =
+        server
+            .identity_file
+            .as_deref()
+            .and_then(|path| match expand_home(path, "identity_file") {
+                Ok(path) => Some(path),
+                Err(problem) => {
+                    problems.push(Field::IdentityFile, problem);
+                    None
+                }
+            });
+    // The server's own file alone names a certificate (a folder's would sign every server's
+    // key with one certificate); without one it is looked for beside the key.
+    let certificate =
+        server
+            .certificate
+            .as_deref()
+            .and_then(|path| match expand_home(path, "certificate") {
+                Ok(path) => Some(path),
+                Err(problem) => {
+                    problems.push(Field::Certificate, problem);
+                    None
+                }
+            });
     let password = server
         .password
         .as_ref()
@@ -997,6 +2319,7 @@ fn ssh_endpoint(
             identity_file,
             password,
             command: None,
+            certificate,
         },
     }
 }
@@ -1017,14 +2340,14 @@ fn password_reference(
     }
 }
 
-fn expand_home(path: &str) -> Result<PathBuf, String> {
+fn expand_home(path: &str, field: &str) -> Result<PathBuf, String> {
     if path.trim().is_empty() {
-        return Err("`identity_file` is empty".into());
+        return Err(format!("`{field}` is empty"));
     }
     match path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
         Some(rest) => folder::home_dir()
             .map(|home| home.join(rest))
-            .ok_or_else(|| "`identity_file` starts with `~/`, and there is no home folder".into()),
+            .ok_or_else(|| format!("`{field}` starts with `~/`, and there is no home folder")),
         None => Ok(PathBuf::from(path)),
     }
 }
@@ -1055,7 +2378,94 @@ fn terminal_options(server: &ServerFile, problems: &mut Problems<'_>) -> Termina
             None => {}
         }
     }
+    match terminal.scheme.as_deref().map(str::trim) {
+        Some("") => problems.push(Field::TerminalScheme, "`terminal.scheme` is empty"),
+        Some(name) => options.scheme = Some(name.to_owned()),
+        None => {}
+    }
     options
+}
+
+fn file_options(server: &ServerFile, problems: &mut Problems<'_>) -> FileOptions {
+    let mut options = FileOptions::default();
+    let Some(files) = &server.files else {
+        return options;
+    };
+    options.protocol = files.protocol;
+    match files.port {
+        Some(0) => problems.push(Field::FilesPort, "`files.port` is 0"),
+        port => options.port = port,
+    }
+    match files.name_encoding.as_deref().map(str::trim) {
+        Some("") => problems.push(Field::FilesNameEncoding, "`files.name_encoding` is empty"),
+        Some(label) => options.name_encoding = label.to_owned(),
+        None => {}
+    }
+    options
+}
+
+/// The tools a server names (ADR-018), checked: a name a tool can have, each once, a port that
+/// is one, and at most one that opens instead of a terminal. What each starts is looked up
+/// later, in the person's tools: a name the machine has not is not an error here.
+fn tool_uses(server: &ServerFile, problems: &mut Problems<'_>) -> Vec<crate::ResolvedTool> {
+    let mut tools: Vec<crate::ResolvedTool> = Vec::new();
+    for tool in server.tools.iter().flatten() {
+        let name = tool.name.trim();
+        if !crate::tools::valid_tool_name(name) {
+            problems.push(
+                Field::Tools,
+                format!("`{name}` cannot name a tool: lower-case letters, digits, `-` and `_`"),
+            );
+            continue;
+        }
+        if tools.iter().any(|known| known.name == name) {
+            problems.push(Field::Tools, format!("the tool `{name}` is listed twice"));
+            continue;
+        }
+        if tool.port == Some(0) {
+            problems.push(
+                Field::Tools,
+                format!("the tool `{name}`: port 0 is not a port"),
+            );
+            continue;
+        }
+        tools.push(crate::ResolvedTool {
+            name: name.to_owned(),
+            port: tool.port,
+            opens: tool.open.unwrap_or(false),
+            definition: None,
+        });
+    }
+    if tools.iter().filter(|tool| tool.opens).count() > 1 {
+        problems.push(
+            Field::Tools,
+            "more than one tool says `open = true`: at most one opens instead of a terminal",
+        );
+    }
+    tools
+}
+
+/// The person's tool a server runs before it connects (ADR-018), checked: a name a tool can
+/// have, or `""` for none. Its definition is looked up later, in the person's own tools.
+fn before_connect(
+    server: &ServerFile,
+    problems: &mut Problems<'_>,
+) -> Option<crate::ResolvedBeforeConnect> {
+    let name = server.before_connect.as_deref()?.trim();
+    if name.is_empty() {
+        return None;
+    }
+    if !crate::tools::valid_tool_name(name) {
+        problems.push(
+            Field::BeforeConnect,
+            format!("`{name}` cannot name a tool: lower-case letters, digits, `-` and `_`"),
+        );
+        return None;
+    }
+    Some(crate::ResolvedBeforeConnect {
+        name: name.to_owned(),
+        definition: None,
+    })
 }
 
 /// The knock sequence, knocked at the first address `route` reaches. Knocking opens a port to
@@ -1138,6 +2548,19 @@ fn network_options(
     }
 }
 
+/// A team folder's `known_hosts`.
+fn team_known_hosts_file(root: &FolderRoot) -> PathBuf {
+    root.as_path().join(TEAM_DIR).join("known_hosts")
+}
+
+/// The entries of a team folder's `known_hosts` now; `None` when it has none (or it cannot be
+/// read as text).
+fn team_known_hosts_entries(root: &FolderRoot) -> Option<Vec<String>> {
+    std::fs::read_to_string(team_known_hosts_file(root))
+        .ok()
+        .map(|text| known_hosts_entries(&text))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1161,6 +2584,7 @@ mod tests {
             identity_file: None,
             password: None,
             command: None,
+            certificate: None,
         };
         let through_proxy = ResolvedRoute {
             proxy: Some(ResolvedProxy {
@@ -1176,6 +2600,7 @@ mod tests {
             proxy: None,
             hops: vec![ResolvedHop {
                 command: Some("connect-somehow %h %p".into()),
+                certificate: None,
                 ..hop.clone()
             }],
         };
@@ -1202,7 +2627,7 @@ mod tests {
             match expected {
                 Some(expected) => {
                     assert_eq!(problems.list.len(), 1, "{:?}", problems.list);
-                    assert!(problems.list[0].contains(expected), "{:?}", problems.list);
+                    assert!(problems.list[0].1.contains(expected), "{:?}", problems.list);
                 }
                 None => assert!(problems.list.is_empty(), "{:?}", problems.list),
             }

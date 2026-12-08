@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "apps/cli", "apps/desktop/src-tauri", "apps/desktop/macros", "testing/support"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/spelaion-dev/spelaionssh"
@@ -41,3 +41,12 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# What the installers carry (PERF-2, SSH-185): the whole program optimized as one unit, which
+# drops what no caller reaches, and no symbol table. Speed stays at the default level: the
+# latency budgets (PERF-5, PERF-6) matter more than a smaller file. Panics still unwind, as
+# the app's commands catch them (apps/desktop/src-tauri/src/panics.rs).
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

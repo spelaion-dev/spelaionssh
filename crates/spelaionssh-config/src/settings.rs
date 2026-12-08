@@ -7,6 +7,7 @@
 //! default. A file that does not load is a problem to show, and the defaults apply until it is
 //! fixed: it is never rewritten, so nothing in it is lost.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -15,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use toml_edit::DocumentMut;
 
 use crate::atomic;
+use crate::log::SessionLogSettings;
 use crate::problem::{FileProblem, ProblemKind};
 use crate::save::merge_tables;
 
@@ -38,6 +40,10 @@ pub const MAX_SCROLLBACK: u32 = 1_000_000;
 
 /// The longest keepalive interval, in seconds.
 pub const MAX_KEEPALIVE_INTERVAL: u32 = 3_600;
+
+/// The longest time a key unlocked until the app closes may go unused before it is locked, in
+/// minutes: a day.
+pub const MAX_LOCK_UNUSED_KEYS_AFTER: u32 = 1_440;
 
 /// The longest window title pattern, in characters.
 pub const MAX_WINDOW_TITLE: usize = 200;
@@ -81,6 +87,23 @@ pub struct Settings {
     /// The connection tree (SSH-35).
     #[serde(default)]
     pub tree: TreeSettings,
+    /// The app's signed updates (SSH-76).
+    #[serde(default)]
+    pub updates: UpdateSettings,
+    /// Writing sessions' output to files (TERM-8, SSH-50).
+    #[serde(default)]
+    pub session_log: SessionLogSettings,
+    /// The person's own X server, which the app may start and stop (SSH-133, ADR-018).
+    #[serde(default)]
+    pub x_server: XServerSettings,
+    /// The person's `kubectl` and kubeconfig (SSH-99, ADR-015): only these settings name them.
+    #[serde(default)]
+    pub kubernetes: KubernetesSettings,
+    /// `[shortcuts]`: the person's own keys for the app's commands (SSH-47, WORK-7), by the
+    /// command's id: `command_palette = "Ctrl+Shift+P"`. `""` takes a command's key away; a
+    /// command not named keeps its own. Ctrl stands for Cmd on macOS.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub shortcuts: BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -95,6 +118,75 @@ impl Default for Settings {
             closing: Closing::default(),
             connection: ConnectionDefaults::default(),
             tree: TreeSettings::default(),
+            updates: UpdateSettings::default(),
+            session_log: SessionLogSettings::default(),
+            x_server: XServerSettings::default(),
+            kubernetes: KubernetesSettings::default(),
+            shortcuts: BTreeMap::new(),
+        }
+    }
+}
+
+/// `[x_server]`: the person's own X server (SSH-133), one more of their tools (ADR-018). Only
+/// these settings name it, never a team folder. It runs from its list of arguments, never a
+/// shell line, and the app downloads and installs nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct XServerSettings {
+    /// A path, or a name found on the `PATH` (on Windows, with an extension of `PATHEXT`), such
+    /// as `C:/Program Files/VcXsrv/vcxsrv.exe`; empty for none: the app starts nothing.
+    pub program: String,
+    /// Each one argument, as in `[":0", "-multiwindow", "-clipboard"]`.
+    pub args: Vec<String>,
+    /// When the app starts it: never, with the app, or when the first session with X11
+    /// forwarding opens.
+    pub start: XServerStart,
+}
+
+/// `x_server.start`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum XServerStart {
+    /// Only the settings page's Start starts it.
+    Never,
+    /// When the app starts.
+    WithApp,
+    /// When the first session with X11 forwarding opens and no X server answers.
+    #[default]
+    FirstSession,
+}
+
+/// `[kubernetes]`: the person's `kubectl` and the kubeconfig it reads (SSH-99, ADR-015). Only
+/// the personal layer names them, never a team folder.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct KubernetesSettings {
+    /// A path, or a name found on the `PATH` (on Windows, with an extension of `PATHEXT`);
+    /// empty for `kubectl`.
+    pub kubectl: String,
+    /// The kubeconfig `kubectl` reads, passed as `--kubeconfig` and `KUBECONFIG`; empty for
+    /// none, so `kubectl` reads its own default. `~/` is the home folder.
+    pub kubeconfig: String,
+}
+
+impl KubernetesSettings {
+    /// The program to run: the settings', else `kubectl`.
+    pub fn program(&self) -> &str {
+        match self.kubectl.trim() {
+            "" => "kubectl",
+            program => program,
+        }
+    }
+
+    /// The kubeconfig named, with `~/` made the home folder; `None` when none is.
+    pub fn kubeconfig_path(&self) -> Option<std::path::PathBuf> {
+        let text = self.kubeconfig.trim();
+        if text.is_empty() {
+            return None;
+        }
+        match text.strip_prefix("~/") {
+            Some(rest) => crate::folder::home_dir().map(|home| home.join(rest)),
+            None => Some(std::path::PathBuf::from(text)),
         }
     }
 }
@@ -172,6 +264,15 @@ pub struct TerminalSettings {
     /// What draws the terminals. WebGL being available does not mean it is fast: drawn in
     /// software (as in WSL) the DOM renderer was three times faster (ADR-005's evidence).
     pub renderer: Renderer,
+    /// A session of a server with an environment type has a border of its type's tone around
+    /// its pane (SSH-131, CONN-3). Its name is always written in the tab and the pane's header.
+    pub environment_border: bool,
+    /// The terminal's background takes a tint of its type's tone, the text keeping its
+    /// contrast.
+    pub environment_tint: bool,
+    /// The color scheme of a server whose files name none (SSH-49): `system` for the app's own
+    /// of its theme, `light`, `dark`, or one of `ssh/schemes/`.
+    pub scheme: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -195,6 +296,9 @@ impl Default for TerminalSettings {
             bell: Bell::Visual,
             term_type: "xterm-256color".into(),
             renderer: Renderer::Webgl,
+            environment_border: true,
+            environment_tint: false,
+            scheme: crate::SYSTEM_SCHEME.into(),
         }
     }
 }
@@ -307,6 +411,10 @@ pub struct TabSettings {
     /// The window's title for the active session: `{name}`, `{user}` and `{host}` are the
     /// server's. At most 200 characters.
     pub window_title: String,
+    /// At start, the tabs restored from the last run connect by themselves (WORK-6, SSH-46):
+    /// only when that run ended as the person closed it, never after a crash. Off, they wait
+    /// for the person.
+    pub reopen_sessions: bool,
 }
 
 impl Default for TabSettings {
@@ -315,6 +423,7 @@ impl Default for TabSettings {
             close_on_clean_exit: false,
             remote_title: false,
             window_title: "{name}".into(),
+            reopen_sessions: false,
         }
     }
 }
@@ -352,6 +461,27 @@ pub struct TreeSettings {
     pub follow_active_tab: bool,
 }
 
+/// `[updates]`: where the app looks for a newer version of itself (SSH-76). Whatever these
+/// say, an update is installed only when the person asks, after it was verified.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct UpdateSettings {
+    /// Ask the project's GitHub releases for a newer version when the app starts.
+    pub check_on_start: bool,
+    /// Offer pre-releases too (a version with a suffix, such as `0.3.0-rc.1`, or a release
+    /// marked as one), not only releases.
+    pub prereleases: bool,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self {
+            check_on_start: true,
+            prereleases: false,
+        }
+    }
+}
+
 /// `[connection]`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, default)]
@@ -359,14 +489,110 @@ pub struct ConnectionDefaults {
     /// Seconds between keepalives for a server that sets none; 0 sends none. Up to 3,600.
     #[schemars(range(max = 3_600))]
     pub keepalive_interval: u32,
+    /// Minutes a key unlocked until the app closes may go unused before it is locked again;
+    /// 0 keeps it until "Lock keys" or the app closes. Up to 1,440 (a day).
+    #[schemars(range(max = 1_440))]
+    pub lock_unused_keys_after: u32,
+    /// The X display a server with `session.x11` forwards to (SSH-72), such as `:0` or
+    /// `localhost:10.0`; empty, the app's `DISPLAY`. The app brings no X server.
+    pub x11_display: String,
 }
 
 impl Default for ConnectionDefaults {
     fn default() -> Self {
         Self {
             keepalive_interval: 15,
+            lock_unused_keys_after: 0,
+            x11_display: String::new(),
         }
     }
+}
+
+impl ConnectionDefaults {
+    /// How long an unlocked key may go unused before it is locked; `None`: until "Lock keys"
+    /// or the app closes.
+    pub fn unused_key_limit(&self) -> Option<std::time::Duration> {
+        (self.lock_unused_keys_after > 0)
+            .then(|| std::time::Duration::from_secs(u64::from(self.lock_unused_keys_after) * 60))
+    }
+}
+
+/// The keys a shortcut can end in besides one character: the names a browser gives them.
+const NAMED_KEYS: &[&str] = &[
+    "Enter",
+    "Escape",
+    "Tab",
+    "Backspace",
+    "Delete",
+    "Insert",
+    "Home",
+    "End",
+    "PageUp",
+    "PageDown",
+    "ArrowUp",
+    "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight",
+    "Space",
+    "F1",
+    "F2",
+    "F3",
+    "F4",
+    "F5",
+    "F6",
+    "F7",
+    "F8",
+    "F9",
+    "F10",
+    "F11",
+    "F12",
+];
+
+fn is_command_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id.starts_with(|c: char| c.is_ascii_lowercase())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// Why `keys` cannot be a shortcut, if it cannot: `""` (none), or `Ctrl`, `Shift` and `Alt`,
+/// each at most once, then one key. Without Ctrl or Alt only a function key can be one: a
+/// plain letter or Shift and a letter is what a person types.
+fn shortcut_problem(keys: &str) -> Result<(), String> {
+    if keys.is_empty() {
+        return Ok(());
+    }
+    let parts: Vec<&str> = keys.split('+').collect();
+    // `Ctrl++` is Ctrl and the key `+`.
+    let (modifiers, key) = match parts.as_slice() {
+        [rest @ .., "", ""] => (rest, "+"),
+        [rest @ .., key] => (rest, *key),
+        [] => return Err("it names no key".into()),
+    };
+    let mut seen = Vec::new();
+    for modifier in modifiers {
+        if !matches!(*modifier, "Ctrl" | "Shift" | "Alt") || seen.contains(modifier) {
+            return Err(format!(
+                "\"{keys}\" is written Ctrl, Shift and Alt, each once, then a key"
+            ));
+        }
+        seen.push(*modifier);
+    }
+    let one_character = key.chars().count() == 1 && !key.chars().all(char::is_whitespace);
+    if !one_character && !NAMED_KEYS.contains(&key) {
+        return Err(format!(
+            "{key} is not a key: one character, or a name like F5 or PageDown"
+        ));
+    }
+    let function = key.len() >= 2 && key.starts_with('F') && key[1..].parse::<u8>().is_ok();
+    if !seen.contains(&"Ctrl") && !seen.contains(&"Alt") && !function {
+        return Err(format!(
+            "\"{keys}\" needs Ctrl or Alt: without them it is what a person types"
+        ));
+    }
+    Ok(())
 }
 
 /// A value the settings cannot have: which one, and why.
@@ -428,6 +654,18 @@ impl Settings {
                 "a terminal type is a name like xterm-256color: letters, digits and - + . _".into(),
             );
         }
+        let scheme = &self.terminal.scheme;
+        if scheme.is_empty()
+            || scheme.len() > 64
+            || !scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            push(
+                "terminal.scheme",
+                "a scheme's name is letters, digits, - and _".into(),
+            );
+        }
         let title = &self.tabs.window_title;
         if title.chars().count() > MAX_WINDOW_TITLE || has_control(title) {
             push(
@@ -449,6 +687,77 @@ impl Settings {
                     self.connection.keepalive_interval
                 ),
             );
+        }
+        let display = self.connection.x11_display.trim();
+        if !display.is_empty() && !display.contains(':') {
+            push(
+                "connection.x11_display",
+                format!("`{display}` is not a display: it has no `:<number>`, as in `:0`"),
+            );
+        }
+        if self.connection.lock_unused_keys_after > MAX_LOCK_UNUSED_KEYS_AFTER {
+            push(
+                "connection.lock_unused_keys_after",
+                format!(
+                    "{} minutes is more than 1,440 (a day)",
+                    self.connection.lock_unused_keys_after
+                ),
+            );
+        }
+        if has_control(&self.x_server.program) {
+            push(
+                "x_server.program",
+                "the X server's program has a control character".into(),
+            );
+        }
+        if self.x_server.args.iter().any(|arg| has_control(arg)) {
+            push(
+                "x_server.args",
+                "an argument of the X server has a control character".into(),
+            );
+        }
+        if self.x_server.program.trim().is_empty() && !self.x_server.args.is_empty() {
+            push(
+                "x_server.program",
+                "the X server has arguments and no program".into(),
+            );
+        }
+        if has_control(&self.kubernetes.kubectl) {
+            push(
+                "kubernetes.kubectl",
+                "the kubectl program has a control character".into(),
+            );
+        }
+        let kubeconfig = self.kubernetes.kubeconfig.trim();
+        if has_control(kubeconfig) {
+            push(
+                "kubernetes.kubeconfig",
+                "the kubeconfig has a control character".into(),
+            );
+        } else if !kubeconfig.is_empty()
+            && !kubeconfig.starts_with("~/")
+            && !std::path::Path::new(kubeconfig).is_absolute()
+        {
+            push(
+                "kubernetes.kubeconfig",
+                format!("`{kubeconfig}` is not a full path (or one from ~/)"),
+            );
+        }
+        if let Some(problem) = self.session_log.directory_problem() {
+            push("session_log.directory", problem);
+        }
+        if let Some(problem) = self.session_log.file_name_problem() {
+            push("session_log.file_name", problem);
+        }
+        for (command, keys) in &self.shortcuts {
+            if !is_command_id(command) {
+                push(
+                    "shortcuts",
+                    format!("{command} is not a command's id: lowercase letters, digits and _"),
+                );
+            } else if let Err(why) = shortcut_problem(keys) {
+                push("shortcuts", format!("{command}: {why}"));
+            }
         }
         invalid
     }
@@ -482,11 +791,7 @@ pub fn load_settings(personal: &Path) -> Result<Settings, FileProblem> {
     match std::fs::read_to_string(&file) {
         Ok(text) => parse_settings(&file, &text),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Settings::default()),
-        Err(error) => Err(FileProblem::new(
-            &file,
-            ProblemKind::Unreadable,
-            format!("it could not be read: {error}"),
-        )),
+        Err(error) => Err(FileProblem::unreadable(&file, &error)),
     }
 }
 
@@ -506,7 +811,8 @@ pub fn parse_settings(file: &Path, text: &str) -> Result<Settings, FileProblem> 
                 format!(
                     "missing field `schema_version`: write `schema_version = {SETTINGS_SCHEMA_VERSION}`"
                 ),
-            ));
+            )
+            .because(crate::problem::ProblemReason::MissingSchemaVersion { expected: SETTINGS_SCHEMA_VERSION }));
         }
         Some(found) if found > i64::from(SETTINGS_SCHEMA_VERSION) => {
             return Err(FileProblem::new(
@@ -515,7 +821,8 @@ pub fn parse_settings(file: &Path, text: &str) -> Result<Settings, FileProblem> 
                 format!(
                     "a newer version of SpelaionSSH wrote it (schema_version {found}); this one reads {SETTINGS_SCHEMA_VERSION}"
                 ),
-            ));
+            )
+            .because(crate::problem::ProblemReason::NewerVersion { found, reads: SETTINGS_SCHEMA_VERSION }));
         }
         Some(_) => {}
     }
@@ -529,7 +836,11 @@ pub fn parse_settings(file: &Path, text: &str) -> Result<Settings, FileProblem> 
                 "`schema_version` is {SETTINGS_SCHEMA_VERSION}, not {}",
                 settings.schema_version
             ),
-        ));
+        )
+        .because(crate::problem::ProblemReason::WrongSchemaVersion {
+            expected: SETTINGS_SCHEMA_VERSION,
+            found: Some(i64::from(settings.schema_version)),
+        }));
     }
     if let Some(first) = settings.invalid().into_iter().next() {
         return Err(FileProblem::new(
@@ -625,6 +936,59 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_shortcut_is_modifiers_then_one_key_and_never_what_a_person_types() {
+        for good in [
+            "",
+            "Ctrl+Shift+P",
+            "Ctrl+,",
+            "Alt+F4",
+            "F11",
+            "Ctrl++",
+            "Ctrl+PageDown",
+            "Shift+F10",
+        ] {
+            assert_eq!(shortcut_problem(good), Ok(()), "{good}");
+        }
+        for bad in [
+            "P",
+            "Shift+P",
+            "Ctrl+Ctrl+P",
+            "Cmd+P",
+            "Ctrl+",
+            "Ctrl+Foo",
+            "Ctrl+ ",
+            "Super+P",
+        ] {
+            assert!(shortcut_problem(bad).is_err(), "{bad}");
+        }
+        let mut settings = Settings::default();
+        settings
+            .shortcuts
+            .insert("command_palette".into(), "Ctrl+Shift+P".into());
+        assert!(settings.invalid().is_empty());
+        settings.shortcuts.insert("Bad Id".into(), "Ctrl+K".into());
+        settings
+            .shortcuts
+            .insert("toggle_side_panel".into(), "B".into());
+        let invalid = settings.invalid();
+        assert_eq!(invalid.len(), 2, "{invalid:?}");
+        assert!(invalid.iter().all(|problem| problem.field == "shortcuts"));
+    }
+
+    #[test]
+    fn a_changed_shortcut_is_saved_and_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = Settings::default();
+        settings
+            .shortcuts
+            .insert("full_screen".into(), "Ctrl+Shift+F11".into());
+        save_settings(dir.path(), &settings).unwrap();
+        let text = fs::read_to_string(settings_path(dir.path())).unwrap();
+        assert!(text.contains("[shortcuts]"), "{text}");
+        assert_eq!(load_settings(dir.path()).unwrap(), settings);
+    }
+
+    #[test]
     fn no_file_is_every_default_and_an_empty_one_too() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(load_settings(dir.path()).unwrap(), Settings::default());
@@ -704,6 +1068,42 @@ mod tests {
                 s.connection.keepalive_interval = 3_601;
                 s
             }),
+            ("connection.lock_unused_keys_after", {
+                let mut s = Settings::default();
+                s.connection.lock_unused_keys_after = 1_441;
+                s
+            }),
+            ("connection.x11_display", {
+                let mut s = Settings::default();
+                s.connection.x11_display = "localhost".into();
+                s
+            }),
+            ("x_server.program", {
+                let mut s = Settings::default();
+                s.x_server.program = "vcxsrv.exe\r\ncalc.exe".into();
+                s
+            }),
+            ("x_server.args", {
+                let mut s = Settings::default();
+                s.x_server.program = "vcxsrv.exe".into();
+                s.x_server.args = vec![":0".into(), "-a\u{1b}".into()];
+                s
+            }),
+            ("x_server.program", {
+                let mut s = Settings::default();
+                s.x_server.args = vec![":0".into()];
+                s
+            }),
+            ("kubernetes.kubeconfig", {
+                let mut s = Settings::default();
+                s.kubernetes.kubeconfig = "kube/config".into();
+                s
+            }),
+            ("kubernetes.kubectl", {
+                let mut s = Settings::default();
+                s.kubernetes.kubectl = "kubectl\n--kubeconfig=x".into();
+                s
+            }),
         ];
         for (field, settings) in bad {
             match save_settings(dir.path(), &settings) {
@@ -766,5 +1166,49 @@ mod tests {
         };
         assert_eq!(chosen.middle(), MiddleButton::Paste);
         assert_eq!(Mouse::default().right_button, RightButton::Menu);
+    }
+
+    /// SSH-76: updates are looked for at start and pre-releases are not offered, unless the
+    /// file says otherwise; an unknown field of `[updates]` is refused like any other.
+    #[test]
+    fn updates_are_checked_at_start_and_pre_releases_are_opt_in() {
+        let defaults = Settings::default().updates;
+        assert!(defaults.check_on_start);
+        assert!(!defaults.prereleases);
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("ssh")).unwrap();
+        let file = settings_path(dir.path());
+        fs::write(
+            &file,
+            "schema_version = 1\n[updates]\ncheck_on_start = false\nprereleases = true\n",
+        )
+        .unwrap();
+        let read = load_settings(dir.path()).unwrap().updates;
+        assert!(!read.check_on_start);
+        assert!(read.prereleases);
+        fs::write(&file, "schema_version = 1\n[updates]\nchannel = \"beta\"\n").unwrap();
+        assert!(load_settings(dir.path()).is_err());
+    }
+
+    /// SSH-160: the time an unlocked key may go unused, in minutes; 0 keeps it.
+    #[test]
+    fn an_unused_key_is_locked_after_the_minutes_set() {
+        let mut connection = ConnectionDefaults::default();
+        assert_eq!(connection.unused_key_limit(), None, "kept by default");
+        connection.lock_unused_keys_after = 1;
+        assert_eq!(
+            connection.unused_key_limit(),
+            Some(std::time::Duration::from_secs(60))
+        );
+        connection.lock_unused_keys_after = MAX_LOCK_UNUSED_KEYS_AFTER;
+        assert_eq!(
+            connection.unused_key_limit(),
+            Some(std::time::Duration::from_secs(86_400))
+        );
+        let read: Settings =
+            toml::from_str("schema_version = 1\n[connection]\nlock_unused_keys_after = 5\n")
+                .unwrap();
+        assert_eq!(read.connection.lock_unused_keys_after, 5);
+        assert_eq!(read.connection.keepalive_interval, 15);
     }
 }

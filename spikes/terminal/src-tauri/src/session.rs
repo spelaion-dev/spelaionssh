@@ -8,6 +8,29 @@ use std::time::{Duration, Instant};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tokio::sync::{mpsc, Notify};
 
+/// SSH-112: when a key was last typed into any session of the window, in milliseconds since
+/// the app started. While it is recent, a flooding session sends at most
+/// `SPIKE_TYPING_CEILING` bytes per frame (unset: no ceiling), so the typed key does not wait
+/// behind its batches in the IPC the window shares.
+pub static LAST_INPUT_MS: AtomicU64 = AtomicU64::new(0);
+/// ...and which session it was typed into: that one's own output is never held back.
+pub static LAST_INPUT_SESSION: AtomicU64 = AtomicU64::new(u64::MAX);
+static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+pub fn now_ms() -> u64 {
+    EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1
+}
+
+/// The typing ceiling, from the environment: (bytes per frame, how long after a key it holds).
+fn typing_ceiling() -> Option<(usize, u64)> {
+    let bytes: usize = std::env::var("SPIKE_TYPING_CEILING").ok()?.parse().ok()?;
+    let window: u64 = std::env::var("SPIKE_TYPING_WINDOW_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(250);
+    Some((bytes.max(1), window))
+}
+
 /// How the pump batches and when it stops reading.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -139,6 +162,7 @@ impl Source {
 
 /// Reads the source and sends batches until the source ends.
 pub async fn pump(
+    id: u32,
     mut source: Source,
     channel: Channel<InvokeResponseBody>,
     flow: Arc<Flow>,
@@ -151,6 +175,12 @@ pub async fn pump(
     // "Long ago": the first bytes of a quiet session leave at once.
     let mut last_flush = Instant::now() - frame;
     let mut ended = false;
+    let ceiling = typing_ceiling();
+    let typing = || {
+        let last = LAST_INPUT_MS.load(Ordering::Acquire);
+        let other = LAST_INPUT_SESSION.load(Ordering::Acquire) != u64::from(id);
+        ceiling.filter(|(_, window)| other && last != 0 && now_ms().saturating_sub(last) < *window)
+    };
 
     while !ended || !batch.is_empty() {
         // Backpressure: past the high-water mark nothing is read until the page catches up.
@@ -189,6 +219,26 @@ pub async fn pump(
         let full = batch.len() >= batch_max;
         let due = Instant::now() >= deadline;
         if !batch.is_empty() && (ended || due || (full && config.flush_when_full)) {
+            // While another session is typed into: at most `limit` bytes, one message per frame.
+            if let Some((limit, _)) = typing() {
+                if Instant::now() < deadline {
+                    tokio::time::sleep_until(deadline.into()).await;
+                }
+                if batch.len() > limit {
+                    let rest = batch.split_off(limit);
+                    let bytes = std::mem::replace(&mut batch, rest);
+                    let len = bytes.len() as u64;
+                    let sent = flow.sent.fetch_add(len, Ordering::AcqRel) + len;
+                    let outstanding = sent.saturating_sub(flow.acked.load(Ordering::Acquire));
+                    flow.max_outstanding.fetch_max(outstanding, Ordering::AcqRel);
+                    flow.messages.fetch_add(1, Ordering::AcqRel);
+                    last_flush = Instant::now();
+                    if channel.send(InvokeResponseBody::Raw(bytes)).is_err() {
+                        break;
+                    }
+                    continue;
+                }
+            }
             let bytes = std::mem::replace(&mut batch, Vec::with_capacity(batch_max));
             let len = bytes.len() as u64;
             let sent = flow.sent.fetch_add(len, Ordering::AcqRel) + len;

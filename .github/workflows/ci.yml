@@ -64,21 +64,21 @@ jobs:
       - run: cargo fmt --all --check
 
   rust:
-    name: Rust · ${{ matrix.name }} · clippy and tests
+    name: Rust · ${{ matrix.os == 'ubuntu-latest' && 'Linux' || matrix.os == 'windows-latest' && 'Windows' || 'macOS' }} · clippy and tests
     runs-on: ${{ matrix.os }}
     # A hung test must not hold the runner for GitHub's default of six hours.
     timeout-minutes: 60
     strategy:
       # One system failing does not hide what the others say.
       fail-fast: false
+      # macOS runs on every pull request and on every push to `dev` and `main`, but not in the
+      # merge queue. GitHub's macOS runners are short (2026-12-03: jobs "not acquired by Runner
+      # of type hosted even after multiple attempts" and cancelled after 20-30 minutes), and in
+      # the queue each such cancellation drops the entry with nothing wrong in its code. The
+      # pull request's own run has already passed on macOS; what two pull requests break only on
+      # macOS together shows in the run of the push to `dev` that merges them.
       matrix:
-        include:
-          - name: Linux
-            os: ubuntu-latest
-          - name: Windows
-            os: windows-latest
-          - name: macOS
-            os: macos-latest
+        os: ${{ fromJSON(github.event_name == 'merge_group' && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest", "windows-latest", "macos-latest"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -174,8 +174,12 @@ jobs:
           save-if: ${{ github.event_name == 'push' }}
       - name: Build the tests
         run: cargo test --workspace --locked --no-run
+      # With its Kubernetes cluster (k3s) for the Kubernetes tests, which also need the runner's
+      # own kubectl.
       - name: Start testing/docker
-        run: docker compose -f testing/docker/compose.yaml up -d --wait --wait-timeout 180
+        run: |
+          kubectl version --client
+          docker compose -f testing/docker/compose.yaml --profile kube up -d --wait --wait-timeout 300
       # Not CARGO_, RUST_ or CC_ variables, so rust-cache's key does not change.
       - name: Load its variables, and require every test to run
         shell: bash
@@ -197,8 +201,8 @@ jobs:
       - name: The servers' state and logs
         if: failure()
         run: |
-          docker compose -f testing/docker/compose.yaml ps -a
-          docker compose -f testing/docker/compose.yaml logs --no-color
+          docker compose -f testing/docker/compose.yaml --profile kube ps -a
+          docker compose -f testing/docker/compose.yaml --profile kube logs --no-color
 
   deny:
     name: Licenses, advisories, bans and sources
@@ -220,6 +224,12 @@ jobs:
     name: App · ${{ matrix.name }} · frontend build
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    # Not on macOS: the page is built by Node alone, the same on every system, and Linux and
+    # Windows already build it. GitHub's macOS runners are short (2026-12-03: "not acquired by
+    # Runner of type hosted even after multiple attempts"), and every macOS job that waits is
+    # one more way for "CI passed" to fail with nothing wrong in the code. macOS still compiles
+    # the whole workspace, the app's Rust included, in "Rust · macOS", and the release builds
+    # its installer there.
     strategy:
       fail-fast: false
       matrix:
@@ -228,8 +238,6 @@ jobs:
             os: ubuntu-latest
           - name: Windows
             os: windows-latest
-          - name: macOS
-            os: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -355,6 +363,17 @@ jobs:
             New-LocalGroup -Name 'OpenSSH Users' | Out-Null
           }
           Add-LocalGroupMember -Group 'OpenSSH Users' -Member smoke
+          # Windows makes a new account's profile at its first logon, which sshd would do after
+          # the password is accepted: 15 to 28 s on a runner, against the smoke test's waits.
+          # Made here once, by starting a program as the account with its profile loaded.
+          $started = Get-Date
+          try {
+            $credential = [pscredential]::new('smoke', (ConvertTo-SecureString $password -AsPlainText -Force))
+            Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList '/c', 'exit' -Credential $credential -LoadUserProfile -WorkingDirectory $env:SystemRoot -Wait
+            Write-Output "The account's profile was made in $([int]((Get-Date) - $started).TotalSeconds) s."
+          } catch {
+            Write-Output "::warning::The account's profile was not made beforehand ($($_.Exception.Message)): the first login makes it."
+          }
           $key = Join-Path $env:RUNNER_TEMP 'smoke_key'
           ssh-keygen -q -t ed25519 -N 'smoke-passphrase' -f $key
           "SMOKE_HOST=127.0.0.1" >> $env:GITHUB_ENV

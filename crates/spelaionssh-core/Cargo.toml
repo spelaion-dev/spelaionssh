@@ -8,20 +8,39 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# A local program's pseudo-terminal (SSH-92): ConPTY on Windows, a pty on Unix. The crate SSH-91
+# chose (ADR-015); the workspace forbids `unsafe`, and it wraps the system's API.
+portable-pty = "0.9"
 # `Interaction` is an async trait: the adapter of `prompt` implements it, and secrets.rs's
 # wrapper that remembers a password.
 async-trait.workspace = true
 # A Telnet device's character encoding (`terminal.encoding`, ADR-012).
 encoding_rs.workspace = true
+# The session log (TERM-8): the text form reads the output as a terminal does, with the parser
+# vt100 itself uses, and the file's name holds the local date and time.
+vte = "0.15"
+jiff = "1"
 spelaion-transport.workspace = true
 spelaionssh-config.workspace = true
+# The audit of agents' calls (agents.rs, ADR-011, ADR-013).
+spelaionssh-store.workspace = true
 serde.workspace = true
+# The encrypted export of personal servers (transfer/, ADR-023): SpelaionDB's ADR-088 choices,
+# at the versions russh already brings, so each stays one copy.
+aes-gcm = "0.11"
+argon2 = "0.6"
+getrandom = "0.4"
+serde_json = "1"
+zeroize = "1"
 thiserror.workspace = true
-tokio = { workspace = true, features = ["sync", "rt", "macros", "time", "io-util"] }
+tokio = { workspace = true, features = ["sync", "rt", "macros", "time", "io-util", "fs", "net"] }
 vt100.workspace = true
 # The system keychain (secrets.rs): the same crates and versions as SpelaionDB's
 # `crates/spelaion-config`, one store per platform, as keyring-rs recommends for applications.
 keyring-core = "1"
+# The file client (src/files.rs, ADR-010): SFTP on a session channel. `raw-string` keeps names
+# as the server's bytes: a name that is not UTF-8 is used again as it came (phase 0, SSH-2).
+russh-sftp = { version = "4", features = ["raw-string"] }
 
 # On Windows, the Credential Manager.
 [target.'cfg(target_os = "windows")'.dependencies]

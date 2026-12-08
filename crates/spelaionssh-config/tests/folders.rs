@@ -221,6 +221,33 @@ const INHERITABLE: &[(&str, [&str; 4])] = &[
             "[session]\nx11 = true",
         ],
     ),
+    (
+        "files.protocol",
+        [
+            "[files]\nprotocol = \"scp\"",
+            "[files]\nprotocol = \"sftp\"",
+            "[files]\nprotocol = \"scp\"",
+            "[files]\nprotocol = \"sftp\"",
+        ],
+    ),
+    (
+        "files.port",
+        [
+            "[files]\nport = 2201",
+            "[files]\nport = 2202",
+            "[files]\nport = 2203",
+            "[files]\nport = 2204",
+        ],
+    ),
+    (
+        "files.name_encoding",
+        [
+            "[files]\nname_encoding = \"iso-8859-1\"",
+            "[files]\nname_encoding = \"windows-1252\"",
+            "[files]\nname_encoding = \"utf-8\"",
+            "[files]\nname_encoding = \"shift_jis\"",
+        ],
+    ),
 ];
 
 const LEVELS: [&str; 4] = [
@@ -252,6 +279,9 @@ fn field_named(name: &str) -> Field {
         "session.env.K" => Field::SessionEnv("K".into()),
         "session.agent_forwarding" => Field::SessionAgentForwarding,
         "session.x11" => Field::SessionX11,
+        "files.protocol" => Field::FilesProtocol,
+        "files.port" => Field::FilesPort,
+        "files.name_encoding" => Field::FilesNameEncoding,
         other => panic!("{other}"),
     }
 }
@@ -420,6 +450,7 @@ fn a_table_merges_field_by_field_and_session_env_variable_by_variable() {
 
     // And they reach the resolved connection.
     let resolved = config.resolve(&personal("p/s")).unwrap();
+    assert_eq!(resolved.files, spelaionssh_config::FileOptions::default());
     assert_eq!(resolved.terminal.term_type, "vt220");
     assert_eq!(resolved.terminal.encoding, "iso-8859-1");
     assert_eq!(resolved.session.command.as_deref(), Some("tmux"));
@@ -739,7 +770,7 @@ fn a_folders_ssh_defaults_do_not_reach_a_telnet_server() {
     write(
         dir.path(),
         "servers/_folder.toml",
-        "schema_version = 1\nuser = \"ana\"\nauth = [\"agent\", \"password\"]\nidentity_file = \"/k\"\npassword = { secret = \"prompt\" }\nport = 2323\n[session]\ncommand = \"x\"\n[terminal]\ntype = \"vt100\"\n",
+        "schema_version = 1\nuser = \"ana\"\nauth = [\"agent\", \"password\"]\nidentity_file = \"/k\"\npassword = { secret = \"prompt\" }\nport = 2323\n[session]\ncommand = \"x\"\n[terminal]\ntype = \"vt100\"\n[files]\nprotocol = \"scp\"\n",
     );
     write(
         dir.path(),
@@ -767,9 +798,10 @@ fn a_folders_ssh_defaults_do_not_reach_a_telnet_server() {
                 &server.auth,
                 &server.identity_file,
                 &server.password,
-                &server.session
+                &server.session,
+                &server.files
             ),
-            (&None, &None, &None, &None, &None),
+            (&None, &None, &None, &None, &None, &None),
             "{id}"
         );
         for field in [
@@ -777,6 +809,7 @@ fn a_folders_ssh_defaults_do_not_reach_a_telnet_server() {
             Field::Auth,
             Field::Password,
             Field::SessionCommand,
+            Field::FilesProtocol,
         ] {
             assert!(field.ssh_only());
             assert_eq!(inherited.origin(&field), None, "{id}: {field}");
@@ -784,6 +817,7 @@ fn a_folders_ssh_defaults_do_not_reach_a_telnet_server() {
         // What is not only for SSH still applies.
         let resolved = config.resolve(&personal(id)).unwrap();
         assert_eq!(resolved.terminal.term_type, "vt100");
+        assert_eq!(resolved.files, spelaionssh_config::FileOptions::default());
         let ResolvedEndpoint::Telnet { port, .. } = resolved.endpoint else {
             panic!("not Telnet");
         };
@@ -848,4 +882,45 @@ fn a_folder_file_has_no_field_for_agent_access_and_no_password_as_text() {
             assert!(!shown.contains(secret), "{shown}");
         }
     }
+}
+
+#[test]
+fn a_production_folder_has_its_own_color_scheme_and_a_server_may_name_another() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "servers/prod/_folder.toml",
+        "schema_version = 1\n\n[terminal]\nscheme = \"prod-red\"\n",
+    );
+    write(
+        dir.path(),
+        "servers/prod/web.toml",
+        "schema_version = 1\nhost = \"web\"\nuser = \"ana\"\n",
+    );
+    write(
+        dir.path(),
+        "servers/prod/db.toml",
+        "schema_version = 1\nhost = \"db\"\nuser = \"ana\"\n\n[terminal]\nscheme = \"calm\"\n",
+    );
+    write(
+        dir.path(),
+        "servers/lab.toml",
+        "schema_version = 1\nhost = \"lab\"\nuser = \"ana\"\n",
+    );
+    let config = Config::load(dir.path(), &[]);
+    let scheme = |id: &str| {
+        config
+            .resolve_with(&personal(id), &|_| None)
+            .unwrap()
+            .terminal
+            .scheme
+    };
+    assert_eq!(scheme("prod/web").as_deref(), Some("prod-red"));
+    assert_eq!(scheme("prod/db").as_deref(), Some("calm"));
+    assert_eq!(scheme("lab"), None, "the person's default");
+    let inherited = config.inherited(&personal("prod/web")).unwrap();
+    assert_eq!(
+        inherited.origin(&Field::TerminalScheme),
+        Some(native(dir.path(), "servers/prod/_folder.toml").as_path())
+    );
 }

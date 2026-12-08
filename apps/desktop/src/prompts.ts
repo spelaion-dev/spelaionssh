@@ -37,8 +37,8 @@ export function withPending(queue: PromptQueue, pending: readonly PromptItem[]):
 /** A translation key and its values, in the `shell` namespace. */
 export type Text = { readonly key: string; readonly values: Readonly<Record<string, string>> };
 
-/** What a dialog takes: a yes (an unknown key, a second connection) or a secret, typed with or
- *  without showing it. */
+/** What a dialog takes: a yes (an unknown key, a second connection, a team folder's tool to run
+ *  before connecting) or a secret, typed with or without showing it. */
 export type Takes = { readonly kind: "accept" } | { readonly kind: "secret"; readonly shown: boolean };
 
 /** Everything a question's dialog says. `detail` is shown as code (a fingerprint, a key file);
@@ -52,6 +52,12 @@ export type PromptTexts = {
   readonly retry: Text | null;
   readonly action: Text;
   readonly takes: Takes;
+  /** A key's passphrase may keep the key unlocked until the app closes (checked by default):
+   *  the label of that choice, or `null` where it is not offered. */
+  readonly keep: Text | null;
+  /** A key's passphrase may also be remembered in the system keychain (unticked; SSH-163):
+   *  the label of that choice, or `null` where there is no keychain or it is not offered. */
+  readonly remember: Text | null;
 };
 
 function text(key: string, values: Record<string, string> = {}): Text {
@@ -83,6 +89,8 @@ export function promptTexts(connection: string, question: QuestionItem): PromptT
         retry: null,
         action: text("unknownHost.accept"),
         takes: { kind: "accept" },
+        keep: null,
+        remember: null,
       };
     case "keyPassphrase":
       return {
@@ -94,6 +102,8 @@ export function promptTexts(connection: string, question: QuestionItem): PromptT
         retry: question.retry ? text("keyPassphrase.retry") : null,
         action: text("keyPassphrase.unlock"),
         takes: { kind: "secret", shown: false },
+        keep: question.canKeep ? text("keyPassphrase.keep") : null,
+        remember: question.canKeep && question.canRemember ? text("keyPassphrase.remember") : null,
       };
     case "password":
       return {
@@ -105,6 +115,8 @@ export function promptTexts(connection: string, question: QuestionItem): PromptT
         retry: null,
         action: text("password.logIn"),
         takes: { kind: "secret", shown: false },
+        keep: null,
+        remember: question.canRemember ? text("password.remember") : null,
       };
     case "proxyPassword":
       return {
@@ -116,6 +128,8 @@ export function promptTexts(connection: string, question: QuestionItem): PromptT
         retry: null,
         action: text("proxyPassword.connect"),
         takes: { kind: "secret", shown: false },
+        keep: null,
+        remember: null,
       };
     case "challenge": {
       const written = [question.instructions, question.prompt].filter((part) => part.trim() !== "").join("\n");
@@ -128,6 +142,8 @@ export function promptTexts(connection: string, question: QuestionItem): PromptT
         retry: null,
         action: text("challenge.answer"),
         takes: { kind: "secret", shown: question.echo },
+        keep: null,
+        remember: null,
       };
     }
     case "anotherConnection":
@@ -146,6 +162,21 @@ export function promptTexts(connection: string, question: QuestionItem): PromptT
         retry: null,
         action: text("anotherConnection.open"),
         takes: { kind: "accept" },
+        keep: null,
+        remember: null,
+      };
+    case "toolBeforeConnecting":
+      return {
+        title: text("toolBeforeConnecting.title", { tool: question.tool }),
+        body: text("toolBeforeConnecting.body", { connection, tool: question.tool, folder: question.folder }),
+        detail: text("toolBeforeConnecting.program", { program: question.program }),
+        serverText: null,
+        field: null,
+        retry: null,
+        action: text("toolBeforeConnecting.allow"),
+        takes: { kind: "accept" },
+        keep: null,
+        remember: null,
       };
     default: {
       const unknown: never = question;

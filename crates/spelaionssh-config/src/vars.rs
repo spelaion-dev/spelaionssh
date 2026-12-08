@@ -106,11 +106,7 @@ pub(crate) fn load_user_variables(personal: &Path) -> UserVariables {
             return UserVariables::Loaded(BTreeMap::new());
         }
         Err(error) => {
-            return UserVariables::Broken(FileProblem::new(
-                &file,
-                ProblemKind::Unreadable,
-                format!("it could not be read: {error}"),
-            ));
+            return UserVariables::Broken(FileProblem::unreadable(&file, &error));
         }
     };
     match parse_user_variables(&file, &text) {
@@ -143,7 +139,11 @@ fn parse_user_variables(file: &Path, text: &str) -> Result<BTreeMap<String, Stri
                         "a newer version wrote this file (schema_version {found}); this one \
                          reads up to {SCHEMA_VERSION}, and leaves the file as it is"
                     ),
-                ));
+                )
+                .because(crate::problem::ProblemReason::NewerVersion {
+                    found,
+                    reads: SCHEMA_VERSION,
+                }));
             }
             toml::Value::Integer(found) if found >= 1 => {}
             _ => {
@@ -153,7 +153,11 @@ fn parse_user_variables(file: &Path, text: &str) -> Result<BTreeMap<String, Stri
                     span,
                     ProblemKind::Invalid,
                     format!("`schema_version` is {SCHEMA_VERSION}"),
-                ));
+                )
+                .because(crate::problem::ProblemReason::WrongSchemaVersion {
+                    expected: SCHEMA_VERSION,
+                    found: None,
+                }));
             }
         }
     }
@@ -311,6 +315,51 @@ pub fn set_user_variables(
     std::fs::create_dir_all(personal).map_err(io_error)?;
     // A new file is the owner's only (on Unix); an existing one keeps its mode.
     atomic::replace(&file, text.as_bytes()).map_err(io_error)?;
+    Ok(file)
+}
+
+/// Removes `${user.<name>}`'s value from `personal/user.toml`, keeping everything else the
+/// file says, its comments and its order (it is SpelaionDB's file too). A file that does not
+/// load is never rewritten; a variable that is not there changes nothing.
+pub fn remove_user_variable(personal: &Path, name: &str) -> Result<PathBuf, UserFileError> {
+    let file = personal.join(USER_FILE);
+    let io_error = |source| UserFileError::Io {
+        file: file.clone(),
+        source,
+    };
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(file),
+        Err(error) => return Err(io_error(error)),
+    };
+    parse_user_variables(&file, &text).map_err(UserFileError::Refused)?;
+    let mut document =
+        text.parse::<DocumentMut>()
+            .map_err(|error| UserFileError::WouldNotReadBack {
+                file: file.clone(),
+                detail: error.message().to_owned(),
+            })?;
+    let removed = document
+        .get_mut("vars")
+        .and_then(toml_edit::Item::as_table_like_mut)
+        .and_then(|vars| vars.remove(name))
+        .is_some();
+    if !removed {
+        return Ok(file);
+    }
+    let after = document.to_string();
+    let read_back =
+        parse_user_variables(&file, &after).map_err(|problem| UserFileError::WouldNotReadBack {
+            file: file.clone(),
+            detail: problem.message,
+        })?;
+    if read_back.contains_key(name) {
+        return Err(UserFileError::WouldNotReadBack {
+            file,
+            detail: format!("`{name}` is still there"),
+        });
+    }
+    atomic::replace(&file, after.as_bytes()).map_err(io_error)?;
     Ok(file)
 }
 

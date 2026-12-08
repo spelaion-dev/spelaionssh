@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 import { flatten, LOCALES } from "./check-i18n.mjs";
 import { Feed, parseBatch, SLICE_BYTES } from "../src/terminalFeed.ts";
-import { canReconnect, isTrouble, refusedKey, stateText } from "../src/sessionState.ts";
+import { canReconnect, failureText, isTrouble, noticeText, refusedKey, sayText, stateText } from "../src/sessionState.ts";
 
 function message(offset, bytes) {
   const out = new Uint8Array(8 + bytes.length);
@@ -133,7 +133,7 @@ test("every state has a text in English and Spanish, and trouble is failed or lo
     { state: "disconnected", reason: { kind: "ended", exit_status: null } },
     { state: "disconnected", reason: { kind: "ended", exit_status: 1 } },
     { state: "disconnected", reason: { kind: "lost", message: "m" } },
-    { state: "failed", failure: { stage: { kind: "opening" }, kind: { kind: "authentication" }, message: "m" } },
+    { state: "failed", failure: { stage: { kind: "opening" }, kind: { kind: "authentication", hop: { number: 1, host: "web-1" }, user: "ops", tried: [{ kind: "password" }] }, message: "m" } },
     { state: "closed" },
     { state: "failed", failure: { stage: { kind: "hop", index: 0, total: 1 }, kind: { kind: "cancelled" }, message: "cancelled" } },
     { state: "failed", failure: { stage: { kind: "hop", index: 1, total: 2 }, kind: changed, message: "m" } },
@@ -190,4 +190,95 @@ test("a tab offers to reconnect only a session that is disconnected or failed (T
   ];
   for (const state of offered) assert.equal(canReconnect(state), true, JSON.stringify(state));
   for (const state of not) assert.equal(canReconnect(state), false, JSON.stringify(state));
+});
+
+test("what a session's options did has a text in every language, and a forwarded agent warns", () => {
+  const forwarded = noticeText({ notice: "agentForwarded" });
+  assert.equal(forwarded.key, "session.agentForwarded");
+  assert.equal(forwarded.warning, true);
+  assert.equal(noticeText({ notice: "agentForwardingRefused" }).warning, false);
+  const env = noticeText({ notice: "envRefused", names: ["LANG", "TZ"] });
+  assert.deepEqual(env.values, { names: "LANG, TZ" });
+  assert.equal(env.warning, false);
+  const x11 = noticeText({ notice: "x11Forwarded", display: ":0" });
+  assert.equal(x11.warning, true);
+  assert.deepEqual(x11.values, { display: ":0" });
+  assert.equal(noticeText({ notice: "x11Refused" }).warning, false);
+  const missing = noticeText({ notice: "x11Unavailable", display: null, why: "nothing answers at :0" });
+  assert.deepEqual(missing.values, { why: "nothing answers at :0" });
+  for (const locale of ["en", "es"]) {
+    const texts = JSON.parse(readFileSync(resolve(import.meta.dirname, `../src/locales/${locale}/shell.json`), "utf8"));
+    for (const key of ["agentForwarded", "agentForwardingRefused", "envRefused", "x11Forwarded", "x11Refused", "x11Unavailable"]) {
+      assert.ok(texts.session[key], `${locale}: session.${key}`);
+    }
+    assert.ok(texts.session.envRefused.includes("{{names}}"), locale);
+  }
+});
+
+// SSH-178: every kind of failure, with the values it carries.
+const hop = { number: 2, host: "web-1" };
+const FAILURES = [
+  { kind: "hostKeyRejected", hop },
+  {
+    kind: "authentication",
+    hop,
+    user: "ops",
+    tried: [{ kind: "key", path: "/home/ops/.ssh/id_ed25519" }, { kind: "key", path: null }, { kind: "agent" }, { kind: "password" }, { kind: "keyboardInteractive" }],
+  },
+  { kind: "authentication", hop, user: "ops", tried: [] },
+  { kind: "unreachable", place: { kind: "hop", hop }, detail: "Connection refused (os error 111)" },
+  { kind: "unreachable", place: { kind: "device", host: "switch-1", port: 23 }, detail: "Connection refused (os error 111)" },
+  { kind: "timeout", hop, seconds: 15 },
+  ...["unreachable", "rejected", "target", "timeout", "protocol"].map((problem) => ({ kind: "proxy", proxy: "socks5://proxy:1080", problem, detail: "general failure" })),
+  { kind: "sessionRefused", hop, open: 10 },
+  { kind: "cancelled" },
+  { kind: "other", detail: "unknown encoding klingon-8" },
+  { kind: "hostKeyChanged", stored },
+  { kind: "hostKeyRevoked", stored },
+];
+
+/** A `t` over a locale's texts that fails on a key it lacks and leaves no placeholder. */
+function translator(locale) {
+  const texts = flatten(JSON.parse(readFileSync(resolve(import.meta.dirname, `../src/locales/${locale}/shell.json`), "utf8")));
+  return (key, values = {}) => {
+    const text = texts[key.replace(/^shell:/, "")];
+    assert.ok(text !== undefined, `${locale}: no text for ${key}`);
+    return text.replace(/\{\{(\w+)\}\}/g, (_, name) => {
+      assert.ok(name in values, `${locale}: ${key} has no value for {{${name}}}`);
+      return values[name];
+    });
+  };
+}
+
+test("every kind of failure reads in English and Spanish, with its values", () => {
+  for (const locale of LOCALES) {
+    const t = translator(locale);
+    for (const kind of FAILURES) {
+      const line = sayText(t, failureText(kind));
+      assert.ok(!line.includes("{{"), `${locale} ${kind.kind}: ${line}`);
+      if (kind.hop) assert.ok(line.includes("2") && line.includes("web-1"), `${locale} ${kind.kind}: the hop counted from 1 and its host: ${line}`);
+      if (kind.detail) assert.ok(line.includes(kind.detail), `${locale} ${kind.kind}: what the system said, as it said it: ${line}`);
+    }
+  }
+  // Spanish has no English sentence left around the values.
+  const es = translator("es");
+  for (const kind of FAILURES) {
+    const line = sayText(es, failureText(kind));
+    for (const english of ["Could not", "hop ", "Tried", "the key", "did not", "proxy did", "Not connected"]) {
+      assert.ok(!line.includes(english), `es ${kind.kind}: ${line}`);
+    }
+  }
+});
+
+test("the ways of logging in that were tried are each worded, in order", () => {
+  const en = sayText(translator("en"), failureText(FAILURES[1]));
+  assert.equal(
+    en,
+    "Could not log in as ops at hop 2 (web-1). Tried: the key /home/ops/.ssh/id_ed25519, no key file, the SSH agent, the password, the server's questions.",
+  );
+  const es = sayText(translator("es"), failureText(FAILURES[1]));
+  assert.equal(
+    es,
+    "No se pudo iniciar sesión como ops en el salto 2 (web-1). Se probó: la clave /home/ops/.ssh/id_ed25519, ningún archivo de clave, el agente SSH, la contraseña, las preguntas del servidor.",
+  );
 });

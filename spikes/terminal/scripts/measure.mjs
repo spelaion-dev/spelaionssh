@@ -62,7 +62,7 @@ function build() {
 }
 
 const osKeys = options['no-os-keys'] ? '0' : '1';
-const latency = (name, extra) => ({ name, times: 1, timeout: 240, args: { scenario: 'latency', 'os-keys': osKeys, ...extra } });
+const latency = (name, extra, env = {}) => ({ name, times: 1, timeout: 240, args: { scenario: 'latency', 'os-keys': osKeys, ...extra }, env });
 const flood = (name, extra, times = repeat) => ({ name, times, timeout: 900, args: { scenario: 'flood', bytes, ...extra } });
 const suite = [
   flood('flood-webgl-plain', { renderer: 'webgl', pattern: 'plain' }),
@@ -79,6 +79,13 @@ const suite = [
   latency('latency-during-flood-whole-batches', { 'background-flood': 1, 'slice-bytes': 0 }),
   // The flood crosses the channel and is dropped: what the channel alone costs the others.
   latency('latency-during-channel-only-flood', { 'background-flood': 1, sink: 'null' }),
+  // SSH-112: while another session is typed into, the flooding one sends at most one batch of
+  // 128 KiB per frame (src-tauri/src/session.rs, SPIKE_TYPING_CEILING).
+  latency('latency-during-flood-typing-ceiling', { 'background-flood': 1 }, { SPIKE_TYPING_CEILING: '131072' }),
+  latency('latency-during-channel-only-flood-typing-ceiling', { 'background-flood': 1, sink: 'null' }, { SPIKE_TYPING_CEILING: '131072' }),
+  // Smaller ceilings, for a page that draws in software (no GPU): less to draw per frame.
+  latency('latency-during-flood-typing-ceiling-64k', { 'background-flood': 1 }, { SPIKE_TYPING_CEILING: '65536' }),
+  latency('latency-during-flood-typing-ceiling-32k', { 'background-flood': 1 }, { SPIKE_TYPING_CEILING: '32768' }),
   ...[1000, 2000, 5000, 10000].map((scrollback) => ({ name: `sessions-scrollback-${scrollback}`, times: 1, timeout: 600, args: { scenario: 'sessions', sessions: 20, scrollback } })),
   { name: 'webgl-max', times: 1, timeout: 120, args: { scenario: 'webgl-max', terminals: 20 } },
 ];
@@ -115,7 +122,7 @@ function runScenario(entry, index) {
     const out = path.join(os.tmpdir(), `spike-terminal-${process.pid}-${entry.name}-${index}.json`);
     fs.rmSync(out, { force: true });
     const args = Object.entries({ ...entry.args, out, timeout: entry.timeout }).flatMap(([k, v]) => [`--${k}`, String(v)]);
-    const env = { ...process.env };
+    const env = { ...process.env, ...(entry.env ?? {}) };
     for (const pair of options.env) {
       const at = pair.indexOf('=');
       env[pair.slice(0, at)] = pair.slice(at + 1);

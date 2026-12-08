@@ -1,17 +1,70 @@
 # MCP and CLI
 
 `crates/spelaionssh-mcp` and `apps/cli`: the `spelaionssh` binary, with `check` for a team
-repository's CI and `mcp`, the server agents talk to (ADR-011, ADR-014).
+repository's CI, `import openssh` (SSH-69), and `mcp`, the server agents talk to (ADR-011,
+ADR-014).
 
 ## State
-Empty. `check` arrives with SSH-87; the audit and agent access in the core with SSH-60; the
-server and its first tools with SSH-61, its non-interactive policy with SSH-62, the file
-tools with SSH-63, the threat model with SSH-65.
+`spelaionssh check` is there (SSH-87): `check_team_folder` in `spelaionssh-config`
+(`check.rs`), printed by `apps/cli` with hand-written argument parsing (no dependency for it). Agent access and the audit are in the core (SSH-60,
+`spelaionssh_core::agents`): a tool calls `Core::agent_call` with its `Capability` and its
+request, and gets back its result or an `AgentError` whose text is what the agent reads;
+listing is `Core::agent_connections`. The server and its first tools are in (SSH-61):
+`spelaionssh mcp` serves `list_connections` and `run_command` over stdio with `rmcp` 3.12
+(`crates/spelaionssh-mcp`, `McpServer`), the core's `agent_run_command` running each command
+on its own channel, without a PTY or input, within `CommandLimits` (256 KiB of each output, 60
+s by default). The files are read again at every call, so a change to `ssh/agents.toml` or a
+pull counts with no restart. A refusal is `CallToolResult::error` with the core's words; a
+result is JSON headed by `DATA_NOTE`. A connection an agent's call opened is kept for an idle time
+after its last channel ends (SSH-62: `Asker::Agent { keep }` in the core's route actor, five
+minutes by default, `Core::set_agent_idle`), so the next call does not log in again; an idle
+close is void once a channel opened on it since, so a running command is never cut. What needs
+a person (an unknown server's key, a passphrase or password not kept, a changed key) is refused
+with what they do in the app (`agent_says` in `core.rs`, from `PersonAction`, matched
+exhaustively over the transport's errors). The file tools say the same (SSH-169): a failed
+connection that needs the person is `FilesError::NeedsPerson`, which `agents::files_say` words. The file tools (SSH-63):
+`list_directory` and `read_file` under reading files, `write_file` under writing files, each
+through `agent_call` with its path in the audit (`agent_list_directory`, `agent_read_file`,
+`agent_write_file` in the core). They use the explorer's `Files`, opened with `NonInteractive`
+and **as the agent's work**: `Files::open` takes the `Asker`, and every channel the files open
+goes to the route actor as that one, so an agent's file call is refused at a full server
+(ADR-021) and its connection kept like a command's. A new way to open `Files` for an agent must
+pass `Core::agent_asker()`, never `Asker::Person`. `FileLimits`: 1 MiB to read or write, 1,000
+entries listed; a larger file is refused with its size. Text is UTF-8; other bytes go as
+base64 both ways (`encoding`). A transfer goes through a scratch file in the system's temporary
+folder, removed when it ends. The threat model comes with SSH-65.
+
+The app's agents page (SSH-64) is a category of Settings (`AgentsPage.tsx`, logic in
+`src/agents.ts`, commands in `src-tauri/src/agents.rs`): a box per capability per server,
+written by `Core::set_agent_access`; a guarded server asks twice in the page and the core
+refuses it without `GuardedConfirmation::GivenTwice`; a snippet for Claude Code, Claude
+Desktop and Codex that starts `spelaionssh mcp` (from beside the app when it is there,
+`mcp_setup`); and the audit, filtered by server, tool and outcome (`Core::agent_audit`).
 
 ## `spelaionssh check`
 - It uses `spelaionssh-config` alone and reads only the repository: never the personal
   folder, a secret or the keychain. It needs no trust, so it runs in any CI.
-- Errors exit with 1; warnings only with `--strict`. One fixture per error and per warning.
+- Errors exit with 1; warnings only with `--strict`; 2 when nothing could be checked (no
+  `.spelaion/`, a wrong argument). One fixture per error and per warning, in
+  `crates/spelaionssh-config/tests/fixtures/check/`; the private keys are written at run time,
+  so that no file of the repository looks like a leaked key.
+- Each finding is `<file>:<line>:<column>: error|warning: <message>`, the file relative to the
+  repository, at the line of the file the value came from (a folder file's default is named
+  there, once).
+- Warnings: a broken `known_hosts` line, a guarded server with agent forwarding, and
+  `legacy_algorithms` turned on (SSH-158, ADR-019), each at the line of the file that says it.
+- A team server's `tunnel` must name a profile of its own folder: `check` cannot see a
+  person's personal profiles, so one it does not find is an error (ADR-014's "a route that
+  names something missing").
+- No message repeats a value that may be a secret (`FileProblem` and `secret_reference`
+  already hold to it); the tests look for the fixtures' passwords in the output.
+
+## `spelaionssh import openssh`
+- `import_openssh` and `save_openssh_import` of `spelaionssh-config` (SSH-69). Without
+  `--write` it prints the servers, profiles and report and writes nothing; with it, it writes
+  into `personal_folder()` under `openssh/`, keeping what is there. 0 when done, 1 when a file
+  could not be written, 2 when the config could not be read. `tests/import.rs` runs it over the
+  config crate's fixture with `SPELAION_USER_DIR` set to a temporary folder.
 
 ## `spelaionssh mcp`
 - Over standard input and output, with the `rmcp` crate. No daemon, no network listener, and

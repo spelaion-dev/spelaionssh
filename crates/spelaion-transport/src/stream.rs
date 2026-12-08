@@ -7,8 +7,11 @@ use std::sync::Arc;
 
 use tokio::net::TcpStream;
 
+use crate::log::Log;
 use crate::route::{ByteStream, Route};
-use crate::{Interaction, KnownHosts, RouteSpec, RouteStage, Target, TransportError, knock};
+use crate::{
+    Interaction, KnownHosts, LogEvent, RouteSpec, RouteStage, Target, TransportError, knock,
+};
 
 /// A byte stream to `target`: from the route's last hop; with no hops, through the proxy; with
 /// neither, a plain TCP connection. Every hop's key is checked as [`crate::connect`] checks it.
@@ -20,10 +23,25 @@ pub async fn open_stream(
     interaction: Arc<dyn Interaction>,
     observer: impl Fn(RouteStage) + Send + Sync + 'static,
 ) -> Result<ByteStream, TransportError> {
+    open_stream_logged(route, known_hosts, target, interaction, observer, |_| {}).await
+}
+
+/// [`open_stream`], telling `log` what each hop does as it happens (the connection log,
+/// TERM-12). No [`LogEvent`] can hold a secret. A stream with no hop and no proxy is a plain
+/// TCP connection, which has nothing to tell.
+pub async fn open_stream_logged(
+    route: &RouteSpec,
+    known_hosts: &KnownHosts,
+    target: &Target,
+    interaction: Arc<dyn Interaction>,
+    observer: impl Fn(RouteStage) + Send + Sync + 'static,
+    log: impl Fn(LogEvent) + Send + Sync + 'static,
+) -> Result<ByteStream, TransportError> {
     if route.hops.is_empty() && route.proxy.is_none() {
         return direct(route, target).await;
     }
-    let opened = Route::connect_observed(route, known_hosts, interaction, &observer).await?;
+    let opened =
+        Route::connect_logged(route, known_hosts, interaction, &observer, Log::to(log)).await?;
     let stream = opened.stream(target).await?;
     Ok(stream.keeping(Arc::new(opened)))
 }

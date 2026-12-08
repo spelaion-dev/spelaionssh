@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use spelaionssh_config::{
-    AuthMethod, Config, ConnectionId, ConnectionKey, FolderRoot, ProfileError, ProxyKind,
-    ResolveError, ResolvedConnection, ResolvedEndpoint, ResolvedHop, ResolvedProxy, parse_profile,
-    save_personal_profile,
+    AuthMethod, Config, ConnectionId, ConnectionKey, FolderRoot, ProfileError, ProfileResolveError,
+    ProxyKind, ResolveError, ResolvedConnection, ResolvedEndpoint, ResolvedHop, ResolvedProxy,
+    parse_profile, save_personal_profile,
 };
 
 fn write(root: &Path, relative: &str, text: &str) -> PathBuf {
@@ -95,6 +95,7 @@ fn a_profile_of_a_proxy_and_two_hops_is_the_servers_route() {
         identity_file: None,
         password: None,
         command: None,
+        certificate: None,
     };
     assert_eq!(
         resolved.route.hops,
@@ -658,4 +659,51 @@ fn an_edited_profile_changes_only_its_lines_and_still_loads_in_spelaiondb() {
         fs::read_to_string(&broken).unwrap(),
         "schema_version = 1\n[[hops]\n"
     );
+}
+
+#[test]
+fn the_editor_lists_the_personal_profiles_and_tests_one_as_a_route_of_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "tunnels/bastion-eu.toml", BASTION_EU);
+    write(
+        dir.path(),
+        "tunnels/eu/broken.toml",
+        "schema_version = 1\nhops = 3\n",
+    );
+    let config = Config::load(dir.path(), &[]);
+
+    let listed = config.personal_profiles();
+    let names: Vec<&str> = listed.iter().map(|profile| profile.name.as_str()).collect();
+    assert_eq!(names, ["bastion-eu", "eu/broken"]);
+    assert!(listed[0].state.is_ok());
+    assert!(
+        listed[1].state.is_err(),
+        "a profile that does not load says so"
+    );
+    assert_eq!(config.personal_profile("bastion-eu").unwrap().hops.len(), 2);
+    assert!(config.personal_profile("eu/broken").is_none());
+
+    // Every missing variable together, before anything else.
+    match config.resolve_personal_profile_with("bastion-eu", &|_| None) {
+        Err(ProfileResolveError::MissingVariables { names }) => assert_eq!(names, ["user.name"]),
+        other => panic!("expected the missing variable, got {other:?}"),
+    }
+    write(dir.path(), "user.toml", "[vars]\nname = \"ana\"\n");
+    let config = Config::load(dir.path(), &[]);
+    let (route, network) = config
+        .resolve_personal_profile_with("bastion-eu", &|_| None)
+        .unwrap();
+    assert_eq!(route.proxy.unwrap().host, "proxy.corp.example");
+    let users: Vec<&str> = route.hops.iter().map(|hop| hop.user.as_str()).collect();
+    assert_eq!(users, ["ana", "ana"]);
+    assert_eq!(network.connect_timeout, 20);
+
+    assert!(matches!(
+        config.resolve_personal_profile_with("nowhere", &|_| None),
+        Err(ProfileResolveError::NotFound { .. })
+    ));
+    assert!(matches!(
+        config.resolve_personal_profile_with("eu/broken", &|_| None),
+        Err(ProfileResolveError::Invalid { .. })
+    ));
 }

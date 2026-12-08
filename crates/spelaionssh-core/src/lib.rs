@@ -22,27 +22,53 @@
 //! - Nothing the person typed or ran is ever sent again by the core.
 
 mod actor;
+pub mod agents;
+mod before_connect;
 mod charset;
+pub mod check;
+mod connection_log;
+pub mod containers;
 mod core;
 pub mod event;
+pub mod files;
+pub mod forwards;
+pub mod keys;
+pub mod kube;
+pub mod local;
+pub mod onboarding;
 mod output;
+mod pacing;
 pub mod prompt;
 pub mod route;
 mod routes;
 mod screen;
 pub mod secrets;
 pub mod session;
+mod session_log;
+mod settle;
 mod telnet;
+pub mod tools;
+pub mod transfer;
+pub mod transfers;
+pub mod typed;
+pub mod unlocked;
 pub mod view;
 mod views;
+pub mod workspace;
+pub mod x_server;
 
-pub use crate::core::{Core, Subscription};
-pub use event::CoreEvent;
+pub use crate::core::{CheckError, Core, PersonAction, Subscription};
+pub use check::{CheckOutcome, CheckPart, CheckStep, ConnectionCheck};
+pub use connection_log::LogLine;
+pub use event::{CoreEvent, SessionNotice};
 pub use prompt::{Answer, AnswerError, Asker, AskerGone, Prompt, PromptId, Prompts, Question};
 pub use session::{
-    ConnectStage, DisconnectReason, Failure, FailureKind, GroupId, SessionId, SessionKind,
-    SessionState, SessionSummary, StoredKey, TerminalSize, ViewId,
+    BeforeConnectProblem, ConnectStage, DisconnectReason, FailedHop, FailedPlace, Failure,
+    FailureKind, GroupId, LoginTried, ProxyProblem, SessionId, SessionKind, SessionState,
+    SessionSummary, StoredKey, TerminalSize, ViewId,
 };
+pub use typed::{KeptForServer, TypedPasswords};
+pub use unlocked::UnlockedKeys;
 pub use view::{
     BATCH_MAX_BYTES, HIGH_WATER_BYTES, InputOrigin, OutputBatch, RECENT_OUTPUT_DEFAULT_BYTES,
     ViewGone, ViewSink, over_high_water,
@@ -50,7 +76,10 @@ pub use view::{
 
 /// What an adapter needs of the crates below, so it depends on the core alone for them.
 pub use spelaion_transport::{
-    AnotherConnection, HostInfo, Interaction, KeyPassphraseAnswer, KnownHosts, NonInteractive,
-    Secret, SecretRequest,
+    AgentError, AgentKey, AgentKind, AgentState, AnotherConnection, HostInfo, HostPatterns,
+    HostsFile, Interaction, KeyFile, KeyFileError, KeyPassphraseAnswer, KnownHostLine, KnownHosts,
+    KnownHostsError, KnownHostsListing, LineKind, NonInteractive, PasswordHop, Secret,
+    SecretRequest, ToolBeforeConnecting, add_key_file, agent_state, change_passphrase,
+    generate_key, public_line, save_as_openssh,
 };
 pub use spelaionssh_config::{Config, ConnectionKey, FieldChange, ResolveError};

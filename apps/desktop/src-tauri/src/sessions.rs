@@ -14,8 +14,9 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_config::personal_folder;
 use spelaionssh_core::{
-    ConnectStage, Core, CoreEvent, DisconnectReason, Failure, FailureKind, InputOrigin, KnownHosts,
-    OutputBatch, Prompts, SessionId, SessionKind, SessionState, SessionSummary, StoredKey,
+    BeforeConnectProblem, ConnectStage, Core, CoreEvent, DisconnectReason, FailedHop, FailedPlace,
+    Failure, FailureKind, InputOrigin, KnownHosts, LoginTried, OutputBatch, Prompts, ProxyProblem,
+    ResolveError, SessionId, SessionKind, SessionNotice, SessionState, SessionSummary, StoredKey,
     TerminalSize, ViewGone, ViewId, ViewSink,
 };
 use spelaionssh_desktop_macros::command;
@@ -39,10 +40,33 @@ impl Sessions {
     pub fn start() -> Option<Self> {
         let personal = personal_folder()?;
         let core = Core::new(load_config(&personal), KnownHosts::for_user(&personal));
-        Some(Self {
-            core,
-            prompts: Prompts::new(),
-        })
+        // A key's passphrase may be remembered in the system keychain (SSH-163).
+        let prompts = Prompts::with_keychain(Arc::new(spelaionssh_core::secrets::SystemKeychain));
+        // From the start, unlocked keys are locked after the settings' time without use.
+        prompts
+            .unlocked_keys()
+            .set_idle_limit(crate::settings::current().connection.unused_key_limit());
+        Some(Self { core, prompts })
+    }
+
+    /// The core, with the files read again first, so what was just saved is what it uses.
+    pub(crate) fn reloaded_core(&self) -> CmdResult<Core> {
+        let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
+        self.core.reload(load_config(&personal));
+        Ok(self.core.clone())
+    }
+
+    /// The keys page's keys (SSH-135), with the files read again first, as opening a session
+    /// does.
+    pub(crate) fn keys_now(&self) -> CmdResult<Vec<spelaionssh_core::keys::KeyEntry>> {
+        let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
+        self.core.reload(load_config(&personal));
+        Ok(self.core.keys(&self.prompts))
+    }
+
+    /// The core, for the commands of other modules.
+    pub(crate) fn core(&self) -> Core {
+        self.core.clone()
     }
 
     /// Tells every window of every change the core announces, in order.
@@ -56,7 +80,7 @@ impl Sessions {
     }
 }
 
-fn core(state: &State<'_, Option<Sessions>>) -> CmdResult<Core> {
+pub(crate) fn core(state: &State<'_, Option<Sessions>>) -> CmdResult<Core> {
     state
         .as_ref()
         .map(|sessions| sessions.core.clone())
@@ -83,6 +107,12 @@ pub struct OffsetItem(#[specta(type = u32)] pub u64);
 pub enum SessionKindItem {
     Ssh,
     Telnet,
+    /// A program on this machine behind a pseudo-terminal (SSH-92).
+    Local,
+    /// A shell in a container of an SSH server's host (SSH-94).
+    ContainerShell,
+    /// A container's logs, followed.
+    ContainerLogs,
 }
 
 impl From<SessionKind> for SessionKindItem {
@@ -90,14 +120,21 @@ impl From<SessionKind> for SessionKindItem {
         match kind {
             SessionKind::Ssh => Self::Ssh,
             SessionKind::Telnet => Self::Telnet,
+            SessionKind::Local => Self::Local,
+            SessionKind::ContainerShell => Self::ContainerShell,
+            SessionKind::ContainerLogs => Self::ContainerLogs,
         }
     }
 }
 
 /// The part of connecting a session is on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ConnectStageItem {
+    /// Running the person's tool `tool` before connecting (ADR-018).
+    BeforeConnect {
+        tool: String,
+    },
     Proxy,
     /// `index` from 0, `total` counting the server.
     Hop {
@@ -114,6 +151,7 @@ fn small(n: usize) -> u32 {
 impl From<ConnectStage> for ConnectStageItem {
     fn from(stage: ConnectStage) -> Self {
         match stage {
+            ConnectStage::BeforeConnect { tool } => Self::BeforeConnect { tool },
             ConnectStage::Proxy => Self::Proxy,
             ConnectStage::Hop { index, total } => Self::Hop {
                 index: small(index),
@@ -127,8 +165,16 @@ impl From<ConnectStage> for ConnectStageItem {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum DisconnectReasonItem {
-    Ended { exit_status: Option<u32> },
-    Lost { message: String },
+    Ended {
+        exit_status: Option<u32>,
+    },
+    Lost {
+        message: String,
+    },
+    /// A container session's container is no longer running (SSH-94).
+    ContainerEnded {
+        exit_status: Option<u32>,
+    },
 }
 
 impl From<DisconnectReason> for DisconnectReasonItem {
@@ -136,6 +182,9 @@ impl From<DisconnectReason> for DisconnectReasonItem {
         match reason {
             DisconnectReason::Ended { exit_status } => Self::Ended { exit_status },
             DisconnectReason::Lost { message } => Self::Lost { message },
+            DisconnectReason::ContainerEnded { exit_status } => {
+                Self::ContainerEnded { exit_status }
+            }
         }
     }
 }
@@ -169,14 +218,132 @@ pub enum FailureKindItem {
     HostKeyRevoked {
         stored: StoredKeyItem,
     },
-    HostKeyRejected,
-    Authentication,
-    Unreachable,
-    Timeout,
-    Proxy,
-    SessionRefused,
+    HostKeyRejected {
+        hop: FailedHopItem,
+    },
+    Authentication {
+        hop: FailedHopItem,
+        user: String,
+        tried: Vec<LoginTriedItem>,
+    },
+    Unreachable {
+        place: FailedPlaceItem,
+        /// What the system said, as it said it.
+        detail: String,
+    },
+    Timeout {
+        hop: FailedHopItem,
+        seconds: u32,
+    },
+    Proxy {
+        proxy: String,
+        problem: ProxyProblemItem,
+        /// What the proxy or the system said, as it said it.
+        detail: String,
+    },
+    SessionRefused {
+        hop: FailedHopItem,
+        open: u32,
+    },
     Cancelled,
-    Other,
+    /// The person's tool that runs before connecting stopped the connection: its output is in
+    /// the terminal.
+    BeforeConnect {
+        tool: String,
+        problem: BeforeConnectProblemItem,
+    },
+    Other {
+        /// What failed, in the transport's or the system's words.
+        detail: String,
+    },
+}
+
+/// How the person's tool that runs before connecting stopped the connection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum BeforeConnectProblemItem {
+    /// Not one of the person's own tools.
+    NotDefined,
+    Exited {
+        code: i32,
+    },
+    /// Ended by a signal.
+    Ended,
+    TimedOut {
+        seconds: u32,
+    },
+    NotStarted {
+        detail: String,
+    },
+    /// Allowed for a team folder, and the answer could not be kept.
+    AnswerNotKept {
+        detail: String,
+    },
+    /// The person's answers to team folders do not load.
+    AnswersUnreadable {
+        detail: String,
+    },
+}
+
+impl From<BeforeConnectProblem> for BeforeConnectProblemItem {
+    fn from(problem: BeforeConnectProblem) -> Self {
+        match problem {
+            BeforeConnectProblem::NotDefined => Self::NotDefined,
+            BeforeConnectProblem::Exited { code } => Self::Exited { code },
+            BeforeConnectProblem::Ended => Self::Ended,
+            BeforeConnectProblem::TimedOut { seconds } => Self::TimedOut { seconds },
+            BeforeConnectProblem::NotStarted { detail } => Self::NotStarted { detail },
+            BeforeConnectProblem::AnswerNotKept { detail } => Self::AnswerNotKept { detail },
+            BeforeConnectProblem::AnswersUnreadable { detail } => {
+                Self::AnswersUnreadable { detail }
+            }
+        }
+    }
+}
+
+/// A hop of a route, counted from 1, and its host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct FailedHopItem {
+    pub number: u32,
+    pub host: String,
+}
+
+impl From<FailedHop> for FailedHopItem {
+    fn from(hop: FailedHop) -> Self {
+        Self {
+            number: hop.number,
+            host: hop.host,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum FailedPlaceItem {
+    Hop { hop: FailedHopItem },
+    Device { host: String, port: u16 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum LoginTriedItem {
+    Password,
+    KeyboardInteractive,
+    Agent,
+    /// A key file, or none at all when `path` is `null`.
+    Key {
+        path: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProxyProblemItem {
+    Unreachable,
+    Rejected,
+    Target,
+    Timeout,
+    Protocol,
 }
 
 impl From<FailureKind> for FailureKindItem {
@@ -188,14 +355,56 @@ impl From<FailureKind> for FailureKindItem {
             FailureKind::HostKeyRevoked { stored } => Self::HostKeyRevoked {
                 stored: stored.into(),
             },
-            FailureKind::HostKeyRejected => Self::HostKeyRejected,
-            FailureKind::Authentication => Self::Authentication,
-            FailureKind::Unreachable => Self::Unreachable,
-            FailureKind::Timeout => Self::Timeout,
-            FailureKind::Proxy => Self::Proxy,
-            FailureKind::SessionRefused => Self::SessionRefused,
+            FailureKind::HostKeyRejected { hop } => Self::HostKeyRejected { hop: hop.into() },
+            FailureKind::Authentication { hop, user, tried } => Self::Authentication {
+                hop: hop.into(),
+                user,
+                tried: tried
+                    .into_iter()
+                    .map(|tried| match tried {
+                        LoginTried::Password => LoginTriedItem::Password,
+                        LoginTried::KeyboardInteractive => LoginTriedItem::KeyboardInteractive,
+                        LoginTried::Agent => LoginTriedItem::Agent,
+                        LoginTried::Key { path } => LoginTriedItem::Key { path },
+                    })
+                    .collect(),
+            },
+            FailureKind::Unreachable { place, detail } => Self::Unreachable {
+                place: match place {
+                    FailedPlace::Hop { hop } => FailedPlaceItem::Hop { hop: hop.into() },
+                    FailedPlace::Device { host, port } => FailedPlaceItem::Device { host, port },
+                },
+                detail,
+            },
+            FailureKind::Timeout { hop, seconds } => Self::Timeout {
+                hop: hop.into(),
+                seconds,
+            },
+            FailureKind::Proxy {
+                proxy,
+                problem,
+                detail,
+            } => Self::Proxy {
+                proxy,
+                problem: match problem {
+                    ProxyProblem::Unreachable => ProxyProblemItem::Unreachable,
+                    ProxyProblem::Rejected => ProxyProblemItem::Rejected,
+                    ProxyProblem::Target => ProxyProblemItem::Target,
+                    ProxyProblem::Timeout => ProxyProblemItem::Timeout,
+                    ProxyProblem::Protocol => ProxyProblemItem::Protocol,
+                },
+                detail,
+            },
+            FailureKind::SessionRefused { hop, open } => Self::SessionRefused {
+                hop: hop.into(),
+                open,
+            },
             FailureKind::Cancelled => Self::Cancelled,
-            FailureKind::Other => Self::Other,
+            FailureKind::BeforeConnect { tool, problem } => Self::BeforeConnect {
+                tool,
+                problem: problem.into(),
+            },
+            FailureKind::Other { detail } => Self::Other { detail },
         }
     }
 }
@@ -261,6 +470,44 @@ pub struct SessionItem {
     pub connection_number: Option<u32>,
     /// The legacy algorithms it is connected with (ADR-019); empty when it uses none.
     pub legacy_algorithms: Vec<String>,
+    /// What its options did (SSH-71); empty when they said nothing.
+    pub notices: Vec<SessionNoticeItem>,
+}
+
+/// Something a session's options did, for the window to say (SSH-71).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "notice", rename_all = "camelCase")]
+pub enum SessionNoticeItem {
+    /// The person's agent is forwarded to the server: it can ask the agent to sign while the
+    /// connection is up.
+    AgentForwarded,
+    /// The server refused to forward the agent.
+    AgentForwardingRefused,
+    /// The server did not set these environment variables.
+    EnvRefused { names: Vec<String> },
+    /// X11 is forwarded to `display`: the server can show windows on it, watch it and type
+    /// into it.
+    X11Forwarded { display: String },
+    /// The server refused X11 forwarding.
+    X11Refused,
+    /// No X server answers here (`display`, `null` when none is set): not forwarded, and why.
+    X11Unavailable {
+        display: Option<String>,
+        why: String,
+    },
+}
+
+impl From<SessionNotice> for SessionNoticeItem {
+    fn from(notice: SessionNotice) -> Self {
+        match notice {
+            SessionNotice::AgentForwarded => Self::AgentForwarded,
+            SessionNotice::AgentForwardingRefused => Self::AgentForwardingRefused,
+            SessionNotice::EnvRefused { names } => Self::EnvRefused { names },
+            SessionNotice::X11Forwarded { display } => Self::X11Forwarded { display },
+            SessionNotice::X11Refused => Self::X11Refused,
+            SessionNotice::X11Unavailable { display, why } => Self::X11Unavailable { display, why },
+        }
+    }
 }
 
 impl From<SessionSummary> for SessionItem {
@@ -273,6 +520,7 @@ impl From<SessionSummary> for SessionItem {
             state: summary.state.into(),
             connection_number: summary.connection_number,
             legacy_algorithms: summary.legacy_algorithms,
+            notices: summary.notices.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -298,6 +546,11 @@ pub enum SessionEvent {
         session: SessionIdItem,
         algorithms: Vec<String>,
     },
+    /// What the session's options did (SSH-71): agent forwarding on, or what the server refused.
+    Notices {
+        session: SessionIdItem,
+        notices: Vec<SessionNoticeItem>,
+    },
     Removed {
         session: SessionIdItem,
     },
@@ -311,6 +564,17 @@ pub enum SessionEvent {
     SecretNotSaved {
         session: SessionIdItem,
         message: String,
+    },
+    /// The session's log could not be written; `message` names the file and why. The session
+    /// goes on.
+    SessionLogFailed {
+        session: SessionIdItem,
+        message: String,
+    },
+    /// One more line of the session's connection log, as the panel shows it.
+    LogLine {
+        session: SessionIdItem,
+        line: String,
     },
 }
 
@@ -332,6 +596,7 @@ impl From<CoreEvent> for SessionEvent {
                     state: state.into(),
                     connection_number: None,
                     legacy_algorithms: Vec::new(),
+                    notices: Vec::new(),
                 },
             },
             CoreEvent::SessionChanged { session, state } => Self::Changed {
@@ -349,6 +614,10 @@ impl From<CoreEvent> for SessionEvent {
                 session: SessionIdItem(session.0),
                 algorithms,
             },
+            CoreEvent::SessionNotices { session, notices } => Self::Notices {
+                session: SessionIdItem(session.0),
+                notices: notices.into_iter().map(Into::into).collect(),
+            },
             CoreEvent::SessionRemoved { session } => Self::Removed {
                 session: SessionIdItem(session.0),
             },
@@ -359,6 +628,14 @@ impl From<CoreEvent> for SessionEvent {
             CoreEvent::SecretNotSaved { session, message } => Self::SecretNotSaved {
                 session: SessionIdItem(session.0),
                 message,
+            },
+            CoreEvent::SessionLogFailed { session, message } => Self::SessionLogFailed {
+                session: SessionIdItem(session.0),
+                message,
+            },
+            CoreEvent::SessionLog { session, line } => Self::LogLine {
+                session: SessionIdItem(session.0),
+                line: line.to_string(),
             },
         }
     }
@@ -420,16 +697,139 @@ pub async fn open_session(
     let session = core
         .open(&key, size.into(), interaction)
         .await
-        .map_err(|error| CommandError::NotOpened {
-            detail: error.to_string(),
-        })?;
+        .map_err(not_opened)?;
     Ok(SessionIdItem(session.0))
 }
 
-/// The personal folder's files, with the settings' keepalive for servers that set none.
-fn load_config(personal: &std::path::Path) -> spelaionssh_config::Config {
-    spelaionssh_config::Config::load(personal, &[])
-        .with_keepalive_interval(crate::settings::current().connection.keepalive_interval)
+/// A quick connection's target as the page shows it (CONN-5); it moves with its tab to another
+/// window (SSH-41).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickItem {
+    /// As it is typed again: what names the tab and reopens it.
+    pub text: String,
+    pub protocol: crate::connections::ProtocolItem,
+    pub user: Option<String>,
+    pub host: String,
+    /// Written only when it was typed; the protocol's own otherwise.
+    pub port: Option<u16>,
+    /// The person turned the legacy algorithms on for it (ADR-019).
+    pub legacy_algorithms: bool,
+}
+
+/// A quick connection opened: its session, and what it reaches.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct QuickOpened {
+    pub session: SessionIdItem,
+    pub target: QuickItem,
+}
+
+/// Opens a quick connection (CONN-5): `text` is `user@host:port`, `ssh://…` or `telnet://…`,
+/// read by the configuration. No file is saved. Its questions are asked in this window.
+#[command]
+pub async fn open_quick_session(
+    text: String,
+    legacy_algorithms: bool,
+    size: TerminalSizeItem,
+    window: WebviewWindow,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<QuickOpened> {
+    let mut target =
+        spelaionssh_config::QuickTarget::parse(&text).map_err(|error| CommandError::NotOpened {
+            detail: error.to_string(),
+        })?;
+    // Only from the person's own tick, never from what was typed (ADR-019).
+    target.legacy_algorithms = legacy_algorithms;
+    let core = core(&state)?;
+    let prompts = state
+        .as_ref()
+        .map(|sessions| sessions.prompts.clone())
+        .ok_or(CommandError::NoPersonalFolder)?;
+    let interaction = crate::prompts::interaction(&prompts, &window, target.text());
+    let session = core.open_quick(&target, size.into(), interaction);
+    Ok(QuickOpened {
+        session: SessionIdItem(session.0),
+        target: QuickItem {
+            text: target.text(),
+            protocol: target.protocol.into(),
+            user: target.user.clone(),
+            host: target.host.clone(),
+            port: target.port,
+            legacy_algorithms: target.legacy_algorithms,
+        },
+    })
+}
+
+/// A session's connection log so far (TERM-12), each line as the panel shows it.
+#[command]
+pub async fn session_log(
+    session: SessionIdItem,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<Vec<String>> {
+    Ok(core(&state)?
+        .session_log(spelaionssh_core::SessionId(session.0))
+        .iter()
+        .map(ToString::to_string)
+        .collect())
+}
+
+/// Saves a session's connection log, as the panel shows it, to a new file of the personal
+/// folder's `ssh/logs/`, and only when the person asks: its path. The log holds no secret.
+#[command]
+pub async fn save_session_log(
+    session: SessionIdItem,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<String> {
+    let core = core(&state)?;
+    let id = spelaionssh_core::SessionId(session.0);
+    let name = core
+        .sessions()
+        .into_iter()
+        .find(|summary| summary.session == id)
+        .map(|summary| summary.name)
+        .ok_or(CommandError::NotFound)?;
+    let lines: Vec<String> = core
+        .session_log(id)
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
+    let folder = personal.join("ssh").join("logs");
+    // A file's name of the session's name: letters, digits, `.`, `_` and `-`, the rest `-`.
+    let safe: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or_default();
+    let file = folder.join(format!("{safe}-{seconds}.log"));
+    let not_saved = |error: std::io::Error| CommandError::NotSaved {
+        detail: format!("{}: {error}", file.display()),
+    };
+    std::fs::create_dir_all(&folder).map_err(not_saved)?;
+    let mut text = lines.join("\n");
+    text.push('\n');
+    std::fs::write(&file, text).map_err(not_saved)?;
+    Ok(file.display().to_string())
+}
+
+/// The personal folder's files and the open team folders', with the settings' keepalive for
+/// servers that set none.
+pub(crate) fn load_config(personal: &std::path::Path) -> spelaionssh_config::Config {
+    let settings = crate::settings::current();
+    crate::connections::load_all(personal)
+        .with_keepalive_interval(settings.connection.keepalive_interval)
+        .with_terminal_type(&settings.terminal.term_type)
+        .with_session_log(settings.session_log)
+        .with_x11_display(&settings.connection.x11_display)
 }
 
 /// Connects a disconnected or failed session again, in the same tab: the files are read again
@@ -456,10 +856,31 @@ pub async fn reconnect_session(
         .map(|summary| summary.name)
         .ok_or(CommandError::NotFound)?;
     let interaction = crate::prompts::interaction(&prompts, &window, name);
-    core.reconnect(id, interaction)
-        .map_err(|error| CommandError::NotOpened {
+    core.reconnect(id, interaction).map_err(not_opened)
+}
+
+/// Why the core did not resolve a connection, as the page tells it: a team folder to trust or
+/// to review is a variant of its own, so the page can say where to do it.
+pub(crate) fn not_opened(error: ResolveError) -> CommandError {
+    match error {
+        ResolveError::Untrusted { folder } => CommandError::TeamFolderUntrusted {
+            folder: folder.as_path().to_string_lossy().into_owned(),
+        },
+        ResolveError::NeedsReview { key, .. } => CommandError::TeamFolderChanged {
+            folder: key
+                .folder
+                .map(|folder| folder.as_path().to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        },
+        ResolveError::Unreachable { folder } => CommandError::TeamFolderUnreachable {
+            folder: folder.as_path().to_string_lossy().into_owned(),
+        },
+        ResolveError::NotFound { .. }
+        | ResolveError::MissingVariables { .. }
+        | ResolveError::Invalid { .. } => CommandError::NotOpened {
             detail: error.to_string(),
-        })
+        },
+    }
 }
 
 /// Ends the session, whatever its state.
@@ -508,7 +929,22 @@ pub async fn set_window_title(title: String, window: tauri::WebviewWindow) -> Cm
         .collect();
     // A window that cannot take a title keeps its own.
     let _ = window.set_title(&title);
+    // The other windows' "Move to" menus name it by its title.
+    let _ = crate::windows::WindowsChanged.emit(window.app_handle());
     Ok(())
+}
+
+/// "Full screen" (SSH-47): the window fills the screen, or goes back. Returns whether it is in
+/// full screen now.
+#[command]
+pub async fn toggle_full_screen(window: tauri::WebviewWindow) -> CmdResult<bool> {
+    let now = !window.is_fullscreen().unwrap_or(false);
+    window
+        .set_fullscreen(now)
+        .map_err(|error| CommandError::Internal {
+            command: format!("toggle_full_screen: {error}"),
+        })?;
+    Ok(now)
 }
 
 /// The view is this size now.

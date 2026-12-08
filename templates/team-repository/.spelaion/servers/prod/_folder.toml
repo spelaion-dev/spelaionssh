@@ -1,0 +1,9 @@
+#:schema https://spelaion.dev/schema/ssh/folder.schema.json
+schema_version = 1
+name = "Production"
+
+# The environment type (see connection-types.toml): its badge in the tree, and the questions
+# it asks before anything reaches several sessions at once.
+env = "prod"
+# Every production server is reached through the bastion (tunnels/bastion.toml).
+tunnel = "bastion"

@@ -22,6 +22,9 @@ there and everyone opens it in the app. It is the same folder SpelaionDB uses.
 
 ## A team folder
 
+A guide to setting up a team's first repository, with a template to copy, is
+[team-repository.md](team-repository.md).
+
 ```
 infra/                          a git repository
 └── .spelaion/
@@ -203,7 +206,11 @@ no server with an `env` is used. A team folder's types count once you trust the 
 ### `known_hosts`
 
 OpenSSH's format, reviewed by the team. It is checked before your own, so a newcomer's first
-connection to a bastion is already verified. A key that differs from it blocks.
+connection to a bastion is already verified. A key that differs from it blocks, even when your
+own file has the right one. The app reads it and never writes it, and uses it only once you
+trust the folder, and only the entries you trusted: one added or changed after a `git pull` is
+not used until you review it. A team's server uses its own folder's file; your own servers use
+the file of every open folder you trust.
 
 ## The personal folder
 
@@ -212,12 +219,16 @@ spelaion/
 ├── user.toml                   your values for the variables (shared with SpelaionDB)
 ├── servers/                    your own servers, in the same format
 ├── tunnels/                    your own network profiles (shared)
-├── known_hosts                 keys you accepted in the app (shared)
+├── known_hosts                 keys you accepted in the app, and the host certificate
+│                               authorities you trust there (shared)
 ├── connection-types.toml       your own environment types (shared)
 └── ssh/                        SpelaionSSH's own
+    ├── team-folders.toml       the team folders you have open
     ├── trusted-folders.toml    the team folders you trust, and what they looked like
     ├── agents.toml             which servers agents may use
+    ├── keys.toml               key files you added to the keys page
     ├── settings.toml           your preferences
+    ├── schemes/                your own color schemes, one file each
     └── state.db                the audit, the windows to restore, recent servers
 ```
 
@@ -225,6 +236,14 @@ spelaion/
 
 Your value for each variable the shared files name. The app asks for a missing one the first
 time it is needed and writes it here. Not for passwords.
+
+Before a connection opens, the app asks in one dialog for every value it needs that you have
+not given (SSH-85): its variables with no value, written here, and the named secrets
+(`keychain:<name>`) it and its network profile use that are not in your keychain, saved there.
+A second connection that names the same ones asks nothing. Settings → Variables and secrets
+lists your variables, to change or remove, and the named secrets of your connections (personal
+ones, and trusted team folders' with no change waiting), saying whether each is kept, to
+change or remove; a secret's value is never shown.
 
 ```toml
 [vars]
@@ -261,6 +280,10 @@ cursor_blink = true
 bell = "visual"                 # visual, sound or none
 type = "xterm-256color"         # TERM, for a server that says none
 renderer = "webgl"              # webgl or dom: what draws the terminals
+environment_border = true       # a border of the environment type's tone around its panes
+environment_tint = false        # a tint of that tone on their terminals' background
+scheme = "system"               # the color scheme of a server whose files name none: system
+                                # (the app's own of its theme), light, dark or one of ssh/schemes/
 
 [scrolling]
 on_output = "stay"              # stay or end, when output arrives while scrolled up
@@ -274,16 +297,91 @@ select_to_copy = false
 close_on_clean_exit = false
 remote_title = false
 window_title = "{name}"         # {name}, {user} and {host}, the server's own
+reopen_sessions = false         # restored tabs connect at start, only after a clean exit
 
 [closing]
 ask = "live_session"            # live_session or several
 
 [connection]
 keepalive_interval = 15         # seconds, for a server that sets none; 0 sends none
+lock_unused_keys_after = 0      # minutes a key unlocked until the app closes may go unused
+                                # before it is locked again; 0 keeps it until "Lock keys"
+x11_display = ""                # where servers with `session.x11` show windows, such as ":0";
+                                # empty, the app's DISPLAY, else ":0" when an X server is set
 
 [tree]
 follow_active_tab = false       # the tree selects the server of the tab in front
+
+[updates]                       # the app's signed updates, from its GitHub releases
+check_on_start = true           # ask for a newer version when the app starts
+prereleases = false             # offer pre-releases too (0.3.0-rc.1)
+
+[session_log]                   # writing sessions' output to files (TERM-8)
+every_session = false           # a server or folder can still turn its own on or off
+directory = ""                  # a full path; empty is ssh/logs in this folder
+file_name = "{name}_{date}_{time}.log"  # {name}, {host}, {date}, {time}; no folders
+format = "text"                 # text (as shown) or raw (the bytes the server sent)
+
+[x_server]                      # your own X server, which the app may start and stop (SSH-133)
+program = ""                    # a path or a name on the PATH, such as
+                                # "C:/Program Files/VcXsrv/vcxsrv.exe"; empty: none
+args = []                       # each one, such as [":0", "-multiwindow", "-clipboard"]
+start = "first_session"         # first_session, with_app or never
+
+[kubernetes]                    # your kubectl and the kubeconfig it reads (SSH-99)
+kubectl = ""                    # a path or a name on the PATH; empty for kubectl
+kubeconfig = ""                 # a full path (or from ~/); empty: kubectl's own default
+[shortcuts]                     # your own keys for the app's commands; the rest keep theirs
+toggle_side_panel = "Ctrl+Shift+B"
+full_screen = ""                # "" takes a command's keys away
 ```
+
+`[x_server]` is one more of your own tools (ADR-018): only these settings name it, never a
+team folder, and it runs from its list of arguments, never a shell line. The app downloads and
+installs nothing.
+
+- **When it starts:** `first_session` (the default), when a session with X11 forwarding opens
+  and no X server answers at the display; `with_app`, when the app starts (and for a session, if
+  it is not running then); `never`, only with Settings' Start.
+- **It is given 10 seconds to answer** at the display. One that does not is stopped, and the
+  session opens without X11, saying why.
+- **Only what the app started is stopped:** by Settings' Stop, and when the app closes. An X
+  server that was already running is used and left alone.
+- With no program set and no X server answering, the session says what to install.
+
+`[kubernetes]` is only ever yours: a team folder never names a `kubectl` or a kubeconfig. The
+kubeconfig named is the one read, passed both as `--kubeconfig` and as `KUBECONFIG`, and the app
+never changes its current context: every call names its context. Without `kubectl`, the app
+says so and the rest works.
+
+`[shortcuts]` names a command by its id, as Settings' Shortcuts and the command palette list
+them (`command_palette`, `toggle_side_panel`, `full_screen`, `close_tab`…). Keys are `Ctrl`,
+`Shift` and `Alt`, each once, then one key (`Ctrl+Shift+P`, `Ctrl+,`, `F11`); Ctrl stands for
+Cmd on macOS. A shortcut needs Ctrl or Alt unless it is a function key, and anything else is
+refused when the file is read.
+
+### `ssh/schemes/<name>.toml`
+
+A color scheme of your own (TERM-4, SSH-49), made in Settings by duplicating one and changing
+its colors. A scheme is colors and nothing else, each `#rrggbb` (or `#rrggbbaa`):
+
+```toml
+schema_version = 1
+name = "Production red"
+background = "#1a0f10"
+foreground = "#f0e6e6"
+cursor = "#ffb938"
+selection = "#ff6b6b4d"
+
+[colors]
+black = "#484f58"
+red = "#ff7b72"
+# … green, yellow, blue, magenta, cyan, white, then bright_black to bright_white
+```
+
+A folder's or a server's `[terminal] scheme = "prod-red"` names one, `light` and `dark` being
+the app's own. A name you do not have (a team folder's, say) falls back to your default, and
+the session's tab says so.
 
 ### `ssh/agents.toml`
 
@@ -305,12 +403,102 @@ read_files = true
 write_files = true
 ```
 
+### `ssh/team-folders.toml`
+
+Written by the app: the team folders you have open, each by its root (the directory that holds
+`.spelaion/`), in the order you opened them, and whether you opened it read-only (SSH-88): a
+read-only folder is never offered as a place to save, and its servers open in the editor with
+nothing to change. A team folder does not have to be a git repository: any folder with a
+`.spelaion/` opens the same way, a network share included; git is still where a team reviews
+its changes. A folder that cannot be reached (a share that is down) stays in the tree, its
+servers listed as you last trusted them, and none opens until it is back. Opening a folder lists its connections and
+trusts nothing; closing it keeps its trust, so opening it again asks nothing you accepted. A
+file of this name inside a repository is never read. If it does not load, no team folder is
+open and the app says why; it is never written over.
+
+```toml
+schema_version = 1
+
+[[folder]]
+root = 'C:\repos\infra'
+
+[[folder]]
+root = '\\files\ops\connections'
+read_only = true
+```
+
+Saving asks where (TEAM-10): a new connection goes to your personal folder or to a team folder
+you trust and may save in, and "Move to…" moves one between them. What the app saves in a team
+folder is yours: its snapshot is recorded, so it needs no review on your machine. A server that
+changed in the folder since you trusted it is never saved over, deleted or moved out until you
+review the change. Moved into a team folder, a connection is one new file there, as it was.
+
+### `ssh/keys.toml`
+
+Written by the app's keys page (Settings → Keys and agents): key files you added though no
+server names them, so the page lists them and can load them into an agent. Paths as you typed
+them; `~/` is your home folder. It holds no secret; removing a key from the list does not touch
+the file.
+
+```toml
+schema_version = 1
+
+[[key]]
+path = "~/.ssh/id_deploy"
+```
+
+A key's passphrase may be remembered in the system keychain, when you tick it in the
+passphrase question (unticked each time): the entry `key:<the key file's canonical path>` in
+the keychain service `Spelaion`, the one SpelaionDB reads too (its ADR-090). It is read before
+asking, written only once it unlocked the key, and deleted when it no longer does; the keys
+page says which keys have one and forgets it. Only the desktop app reads it: `spelaionssh mcp`
+and the command line never do.
+
 ### `ssh/trusted-folders.toml`
 
-Written by the app. For each team folder you trust, a snapshot of every server, folder file,
-network profile and cluster, of `known_hosts` and of the environment types. After a
-`git pull`, anything that differs from its snapshot is shown to you field by field, and is
-not used until you accept it. A repository cannot write this file.
+Written by the app. For each team folder you trust, a snapshot of every server and folder
+file (every field but the display name and the description), every network profile, of
+`known_hosts` entry by entry and of the environment types' safeguards (not their names or
+tones). After a `git pull`, a server whose file, a `_folder.toml` above it, its network
+profile in the folder, the environment types or the folder's `known_hosts` differ from their
+snapshots is not used: what changed is shown to you field by field (`servers/prod/web.toml:
+host`, before and after, as written: no variable replaced; `known_hosts: bastion` for each
+entry gone or new), and accepting it records the new snapshots of that server's items only
+(and of the folder's `known_hosts`). A new server, folder file or profile is a change too. A repository cannot write
+this file, and a folder trusted in SpelaionDB is asked about again here. A file of the folder
+that does not load is not recorded: once it loads, it is new.
+
+The app also reviews a whole folder at once (SSH-84): every server, folder file and profile
+that changed, is new or is gone, the environment types' safeguards and `known_hosts`, each an
+item you accept on its own or all together. Accepting an item records that item's snapshot
+and nothing else, and only as you were shown it: if its file changed again while you read
+it, nothing is accepted and you read it again. A file that does not load is not an item: it
+is shown with its problem, and reviewed once it loads. The app notices a change on disk
+while it is open (a pull, a shared folder), within a few seconds, without a restart.
+
+## Moving to another machine
+
+Settings → Connections → "Move to another machine" (SSH-74, ADR-023) exports your personal
+servers, the personal `_folder.toml` above them, the personal network profiles they name and
+the keychain values they name, into one file encrypted with a passphrase of at least 12
+characters (Argon2id and AES-256-GCM, the same choices as SpelaionDB's). Team folders are
+never in it: they move with their repository. Nor are `known_hosts`, the trust file,
+`user.toml` or your settings: the new machine asks each server's key again.
+
+Importing it on the new machine reads the file only with its passphrase; a changed byte is
+refused as a wrong passphrase is, and nothing is written. Every item is checked first and
+listed: new, already here (kept unless you choose to replace it), or not imported and why. An
+import never brings a server or profile whose password runs a program or is read from the
+environment (`cmd:`, `op://`, `env:`), a hop reached by a command, or a `${env:…}` variable;
+add those again by hand. A named secret is imported only when the file carries it and this
+machine keeps no other under that name. A server is checked with the `_folder.toml` files
+that will be above it afterwards, the file's or the ones this machine keeps: one that would
+take a named secret, a program or an environment variable from a folder file of this machine
+is not imported. The list shows each server's host, and says when a server forwards your SSH
+agent to it. Each item's passwords go to the keychain first, read
+back, then its file; if a step fails, what it changed is put back.
+
+The file is for moving passwords, not for keeping them: delete it once imported.
 
 ## Port knocking
 
@@ -365,6 +553,182 @@ legacy_algorithms = true
   connection.
 - Host keys keep their rules: an unknown key is confirmed, a changed key blocks.
 
+## Importing from OpenSSH
+
+```
+spelaionssh import openssh [--write] [<config>]
+```
+
+It reads an OpenSSH client configuration, `~/.ssh/config` by default, the way `ssh` reads it.
+For each host, the first value of each keyword among the `Host` blocks that match it, in
+order, so a `Host *` at the end gives defaults. Without `--write` it only says what it found;
+with it, it writes the servers into your personal folder's `servers/openssh/` and the jumps
+into `tunnels/openssh/`. A file that is already there is kept, never replaced.
+
+- **One server per host the file names** (`Host web-1 web-2` is two). A block of patterns
+  (`Host *.prod`, `!name`) is not a server: what it says goes into the hosts it matches.
+- **Imported:** `HostName` (with `%h`), `User`, `Port`, the first `IdentityFile` and
+  `CertificateFile` (`~` and `%d` for the home folder), `IdentityAgent none` (no agent),
+  `ProxyJump`, `ServerAliveInterval`, `ServerAliveCountMax`, `ConnectTimeout`, `ForwardAgent`
+  and `ForwardX11` (yes or no).
+- **A `ProxyJump` becomes a network profile**, in SpelaionDB's format with nothing added. Each
+  jump is read with the file's own options for it, and the jumps of a jump come first. Servers
+  with the same jumps share one profile; `ProxyJump none` is `tunnel = ""`.
+- With no `User`, a server logs in as `${user.name}`, your name in `user.toml`, asked once if it
+  is not there (`ssh` would take your account's). It tries the agent, its key, then what the
+  server asks (keyboard-interactive, a password); no password is stored.
+- **A report of everything not imported**, with its line: `Match` blocks and `Include` (`ssh`'s
+  to evaluate when it connects), and each keyword the app has no field for. A host reached
+  through a `ProxyCommand`, or through a `ProxyJump` that cannot be imported, is not imported
+  at all: reaching it directly would go around the way its file says to reach it, and an
+  imported file never chooses a program to run.
+- A `$` of the file stays a `$`: it never becomes one of the app's variables.
+
+## Files
+
+How the file explorer and transfers reach a server (FILE-9): a `[files]` table in a server's
+file, or a folder's for every server below.
+
+```toml
+[files]
+protocol = "scp"              # or "sftp"; absent: SFTP, else commands and SCP
+port = 2022                   # absent: the shell's port
+name_encoding = "iso-8859-1"  # absent: utf-8
+```
+
+- `protocol` forces one. Without it the app uses SFTP, and on a server that has no SFTP
+  subsystem it lists by commands and copies by SCP (FILE-6). `scp` goes by commands and SCP
+  even when the server has SFTP; `sftp` never falls back to SCP, and a server without it says
+  so. Browsing as another account through `sudo` (FILE-8) needs SFTP.
+- `port` is for a server whose SFTP listens on a port that is not the shell's. The files then
+  go on a connection of their own, through the same route and with the same credentials: the
+  secrets the server's file names, the agent and the keys you unlocked. Nothing asks again for
+  what the app has; a password you typed for the shell and did not keep is asked again, as for
+  any new connection. The explorer then does not share the session's connection. That port has
+  its own host key entry (`[host]:port`), as with OpenSSH.
+- `name_encoding` is for old servers whose file names are not UTF-8, with the WHATWG's labels
+  (`iso-8859-1`, `windows-1252`, `shift_jis`, `koi8-r`…). It changes only how a name is shown
+  and typed: a file is always used by the bytes the server gave, so a name that does not decode
+  is still listed, transferred, renamed and deleted. A name typed with a character the encoding
+  has no place for is refused, never sent changed.
+- SSH only: a Telnet server cannot have it, and a folder's does not reach one. No external
+  program is ever started (ADR-010).
+
+## Session log
+
+A session can write what its server sends to a file (TERM-8):
+
+```toml
+[session]
+log = true
+```
+
+- Off unless something turns it on. `log = true` in a server's or a folder's `[session]` turns
+  it on, `false` keeps it off, and a server that says nothing follows the settings'
+  `every_session`. A folder's value is inherited like any other of `[session]`; SSH only, so a
+  Telnet device logs when `every_session` is on.
+- Where and how are yours alone: the folder, the file's name and its form are in
+  `[session_log]` of your settings, so a team folder can turn a server's log on but never
+  choose where it goes. The server's name and host are written into the file's name with
+  `/`, `\`, `:` and the other characters a system refuses replaced by `_`: a server named
+  `../x` writes `.._x.log`, in the log folder.
+- Only the server's output is written, never what you type: a password typed at a prompt
+  that does not echo it is not in the file. A program that shows what you type shows it in
+  the file too, as on the screen.
+- `text` is what the screen shows: the characters and line breaks, without colors and cursor
+  moves. `raw` is the bytes as they came, in the server's encoding.
+- Each connection writes a new file, named with the date and time it started; one that never
+  connects writes none. A file that cannot be written stops the log, not the session.
+
+## External tools
+
+A server can open in another program, instead of a terminal or beside it (ADR-018, CONN-8): the
+system's RDP client, a VNC viewer, a browser, or a tool of your own. **Only you choose a
+program.** A tool is one the app brings or one you write in your personal folder; a server's
+file, and a `_folder.toml`, only name tools.
+
+```toml
+# ssh/tools.toml, in your personal folder only
+schema_version = 1
+
+[[tool]]
+name = "winbox"                       # lower-case letters, digits, - and _
+program = "C:/Tools/winbox.exe"       # a path, or a name found on the PATH
+args = ["{host}:{port}", "--title", "{name}"]
+port = 8291                           # the server's port it reaches, unless the server says one
+```
+
+```toml
+# in a server's file, or a _folder.toml
+[[tools]]
+name = "rdp"
+port = 3389          # absent: the tool's own
+open = true          # it opens when the server is opened, instead of a terminal
+```
+
+- **The app brings `rdp`, `vnc` and `browser`,** each starting what your system has for it:
+  - Windows: `mstsc`, `vncviewer` and the default browser;
+  - macOS: `open` with `rdp://`, `vnc://` and `http://`;
+  - Linux: `xfreerdp`, `vncviewer` and `xdg-open`.
+  Their ports are 3389, 5900 and 80. A tool of yours with the same name replaces the app's.
+- **Placeholders**, each inside the argument it is written in: `{name}`, `{host}`, `{port}`,
+  `{user}`, `{tags}` (comma-separated). There is none for a password or any secret: the program
+  asks for it, or uses its own store.
+- **The program runs from its list of arguments, never a shell line.** A server's host, name or
+  tags stay inside their argument whatever they hold (a space, a quote, `;`). A value that would
+  make an argument start with `-`, so the program would read an option, is refused, and so is a
+  value with a control character.
+- **Through the route:** when the server has a network profile, the app opens a forward on
+  `127.0.0.1`, on a free port, through the route to the server's port, and gives the tool that
+  address. The forward is listed with the others, and closes when the tool ends or you close it.
+  A tool that hands the address to another program and returns at once (the browser, `open`)
+  keeps its forward until you close it.
+- **A server that opens in a tool needs no SSH on its target:** it has no `user`, and its
+  terminal is never opened. At most one tool says `open = true`.
+- **A name your machine does not have** (in neither your `tools.toml` nor the app's) is shown as
+  not set up, with what to define; the server still opens otherwise.
+- `[[tools]]` is a list: a server's own replaces its folder's whole, and `tools = []` is none
+  whatever a folder says. From a team folder a tool's name and port are fields of the review of
+  its changes; a `tools.toml` in a repository is never read, and `spelaionssh check` refuses it.
+- You start a tool (from the menu, the palette, or by opening the server): never an agent, the
+  MCP server or a reconnect.
+
+### A tool that runs before connecting
+
+A server can run one of your own tools to its end before its session connects (ADR-018,
+SSH-129): bring a VPN up, fetch something. WinSSHTerm's custom launch tools do this.
+
+```toml
+# in a server's file, or a _folder.toml
+before_connect = "vpn"     # one of your tools in ssh/tools.toml; "" for none
+```
+
+```toml
+# ssh/tools.toml
+[[tool]]
+name = "vpn"
+program = "C:/Tools/vpn-up.exe"
+args = ["--to", "{host}"]
+time_limit = 60            # seconds it may run before connecting; 60 when absent, at most 3600
+```
+
+- **Only a tool of yours**, from your `ssh/tools.toml`: never one the app brings (`rdp`,
+  `vnc`, `browser`) and never a program. A name you have not defined stops the connection,
+  saying what to define.
+- **It is the first stage of connecting:** the tab says it is running. Its placeholders are the
+  server's (`{host}` is the server's own host, never a forward), and no secret is handed to it.
+- **It runs to its end within its `time_limit`.** If it ends with an error, runs out of time
+  (it is stopped) or cannot start, the connection does not start. Its output is shown in the
+  session's terminal, and never written to the session's log. Closing the session stops it.
+- **From a team folder:** the first time a team folder asks for a given tool of yours, you are
+  asked. A yes is kept in `ssh/before-connect.toml` in your personal folder, by the folder and
+  the tool, and that folder is not asked about that tool again; a no is not kept, so the next
+  connection asks again. With nobody to ask (the command line), it is a no. The field itself is
+  in the review of the folder's changes like any other.
+- **Only for a session you open.** An agent's call to such a server is refused, saying why.
+  The file explorer, transfers, forwards and tools that open the server's route without a
+  session do not run it yet.
+
 ## Variables
 
 | Form | Value |
@@ -400,7 +764,9 @@ variable never chooses what it names. `description` and `tags` are shown as writ
 | `cmd:<command>` | A command's output: your team's secret manager |
 
 The app reads the value when it connects and keeps it only in memory. `op://` and `cmd:` run
-a program: from a team folder, only once you have trusted it. A command's output is never
+a program: only from your personal files, never from a team folder's, trusted or not (a
+repository's file never chooses a program to run, nor does a profile hop's `command`). A
+command's output is never
 shown, nor the command itself when it fails: only how it ended and what it said on its error
 output. Variables are not replaced in a reference: it is read as written.
 
@@ -428,14 +794,22 @@ The nearest value wins: the server's own, then each `_folder.toml` going up to `
 
 - A single value replaces: `user`, `port`, `env`, `tunnel`, `password`, `knock_pause_ms`,
   `legacy_algorithms`.
-- A list replaces whole: `auth`, `tags`, `knock`.
-- A table merges field by field: `[terminal]`, `[session]`; `env` inside `[session]` merges
-  variable by variable.
+- A list replaces whole: `auth`, `tags`, `knock`, `tools`.
+- `before_connect` replaces too, and `""` is none, whatever a folder says.
+- A table merges field by field: `[terminal]`, `[session]` (`log` among them), `[files]`;
+  `env` inside `[session]` merges variable by variable.
 - `host`, `name` and `description` are never inherited. A folder's own `name` and
   `description` are for the folder in the tree, and a folder file has no `host`.
+- `certificate` is each server's own, and a folder file has none: the OpenSSH certificate of
+  the server's key, as WinSSHTerm's "Certificate" field (`certificate = "~/certs/web-cert.pub"`).
+  Without it, `<key>-cert.pub` beside `identity_file` is offered when it is there, as OpenSSH
+  does. A certificate named here that cannot be read, or that is another key's, is an error
+  that names the file. SSH only; a hop of a network profile (SpelaionDB's file) has only the
+  one beside its key.
 - `tunnel = ""` means no profile, whatever a folder above says.
-- A folder's SSH-only defaults (`user`, `auth`, `identity_file`, `password`, `[session]`) do
-  not reach a Telnet server. Written in a Telnet server's own file, they are an error.
+- A folder's SSH-only defaults (`user`, `auth`, `identity_file`, `password`, `[session]`,
+  `[files]`) do not reach a Telnet server. Written in a Telnet server's own file, they are an
+  error, and so is `certificate`.
 - A folder file that does not load holds back every server below it until it does: its
   defaults are never skipped.
 
@@ -444,7 +818,19 @@ The app shows, for each field of a server, the file its value came from.
 ## Checking a team folder
 
 `spelaionssh check` reads a team folder and nothing else: not your personal folder, not your
-keychain. It fails on a file that does not load, a server whose profile does not exist or
-cannot be used, a malformed variable, an invalid secret reference, a password written in a
-file or inside a `cmd:`, and a private key anywhere in the folder. Run it in the repository's
-CI and before a commit.
+keychain. It fails on a file that does not load (an unknown field among them, so a server
+cannot turn agent access on), a server whose profile does not exist in the team folder or
+cannot be used (`[ssm]`, `[kubernetes]`), a malformed variable, an invalid secret reference, a
+password written in a file or inside a `cmd:`, a private key anywhere in the folder (or named
+by an `identity_file` inside the repository), and an `agents.toml` or a `tools.toml` in it (a
+server that tries to name a program fails as an unknown field). It warns about a
+`known_hosts` line SSH would not read, a guarded server with agent forwarding, and
+`legacy_algorithms` turned on; `--strict` makes warnings fail too. Run it in the repository's CI and before a commit:
+
+```bash
+spelaionssh check            # the repository in the current directory
+spelaionssh check --strict path/to/repository
+```
+
+Each problem is printed as `<file>:<line>:<column>: error: <message>`. It exits with 0 when
+the folder passes, 1 when it does not, and 2 when there was nothing to check.

@@ -1,36 +1,86 @@
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { AuthMethodItem, ConnectionKeyItem_Serialize } from "../bindings";
+import type { ConnectionKeyItem_Serialize, InheritedItem, SchemeItem } from "../bindings";
 import { commands } from "../bindings";
-import { type AuthChoice, defaultPort, type Form, type FormProblem, fieldsOf } from "../connections";
+import {
+  type AuthChoice,
+  defaultPort,
+  type EnvRow,
+  type Form,
+  type FormProblem,
+  fieldsOf,
+  type KnockRow,
+  SECTIONS,
+  type Section,
+  type Switch,
+  type TunnelChoice,
+} from "../connections";
 import { errorText } from "../errorText";
+import type { Place } from "../teams";
+import { CheckResults, useCheck } from "./CheckResults";
 import { Dialog } from "./Dialog";
+import { EditorSection, MethodList, SelectField, TextField } from "./Fields";
 import { Icon } from "./Icons";
+import { ProfilesDialog } from "./ProfilesDialog";
 
-/** What the dialog does: add a connection, or edit one, starting from its own values. */
+/** What the editor does: add a connection, or edit one, starting from its own values. */
 export type ConnectionDialogMode =
-  | { readonly kind: "add" }
-  | { readonly kind: "edit"; readonly key: ConnectionKeyItem_Serialize; readonly fileAuth: readonly AuthMethodItem[] | null };
+  | { readonly kind: "add"; readonly places: readonly Place[] }
+  | { readonly kind: "edit"; readonly key: ConnectionKeyItem_Serialize }
+  /** A read-only team folder's server: its values shown, nothing to change (SSH-88). */
+  | { readonly kind: "view"; readonly key: ConnectionKeyItem_Serialize };
 
-/** The connection's form (CONN-1): name, protocol, host, port, user and authentication. The
- *  configuration writes the file and says what is wrong with it; the form only asks for a host
- *  and a port that is a port. `onSaved` gets the saved connection's key. */
+/** The server editor (SSH-36, CONN-1, ROUTE-5): its fields in sections, as WinSSHTerm's
+ *  connection panel has them: General, Authentication, Route, Terminal and Session. A value a
+ *  folder above gives is shown as such, with the file it comes from; a section where the server
+ *  says nothing of its own starts closed and says so. "Test connection" saves first, then
+ *  reaches each part of the route in order. The configuration writes the file and says what is
+ *  wrong with it; the form only asks for a host, and numbers that are numbers.
+ *
+ *  `onChanged` is told when the file was saved and the editor stays open (to test it);
+ *  `onSaved` when it was saved and the editor closes. */
 export function ConnectionDialog({
   mode,
   initial,
+  said,
   onCancel,
   onSaved,
+  onChanged,
 }: {
   mode: ConnectionDialogMode;
   initial: Form;
+  /** The sections the server's own file says something in: they start open. */
+  said: ReadonlySet<Section>;
   onCancel: () => void;
   onSaved: (key: ConnectionKeyItem_Serialize) => void;
+  onChanged: (key: ConnectionKeyItem_Serialize) => void;
 }) {
   const { t } = useTranslation("shell");
   const [form, setForm] = useState<Form>(initial);
+  const [saved, setSaved] = useState<Form>(initial);
+  const [key, setKey] = useState<ConnectionKeyItem_Serialize | null>(mode.kind === "add" ? null : mode.key);
+  const viewing = mode.kind === "view";
+  const places = mode.kind === "add" ? mode.places : [];
+  // Where a new connection is saved: the first place, the personal folder.
+  const [team, setTeam] = useState<string | null>(places[0]?.team ?? null);
   const [problem, setProblem] = useState<FormProblem | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // Viewing, every section is open: their toggles are disabled with the rest.
+  const [open, setOpen] = useState<ReadonlySet<Section>>(viewing ? new Set(SECTIONS) : said);
+  const [inherited, setInherited] = useState<readonly InheritedItem[]>([]);
+  const [profiles, setProfiles] = useState<readonly string[]>([]);
+  const [editingProfiles, setEditingProfiles] = useState(false);
+  const [schemes, setSchemes] = useState<readonly SchemeItem[]>([]);
+  useEffect(() => {
+    void commands.colorSchemes().then((result) => {
+      if (result.status === "ok") setSchemes(result.data.schemes);
+    });
+  }, []);
+  /** A scheme's name, or its id with a note when the person does not have it. */
+  const schemeName = (id: string) =>
+    schemes.find((scheme) => scheme.id === id)?.colors.name ?? t("schemes.notYours", { name: id });
+  const check = useCheck();
   const id = useId();
   const field = (name: string) => `${id}-${name}`;
   const set = <K extends keyof Form>(name: K, value: Form[K]) => {
@@ -39,191 +89,730 @@ export function ConnectionDialog({
   };
   const ssh = form.protocol === "ssh";
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (saving) return;
-    const checked = fieldsOf(form, mode.kind === "edit" ? mode.fileAuth : null);
+  const loadProfiles = useCallback(async () => {
+    const result = await commands.listProfiles();
+    if (result.status === "ok") setProfiles(result.data.filter((p) => p.problem === null).map((p) => p.name));
+  }, []);
+  useEffect(() => {
+    void loadProfiles();
+  }, [loadProfiles]);
+  useEffect(() => {
+    if (key === null) return;
+    void commands.connectionInherited(key).then((result) => {
+      if (result.status === "ok") setInherited(result.data);
+    });
+  }, [key]);
+
+  const from = (name: string) => inherited.find((item) => item.field === name) ?? null;
+  const placeholder = (name: string, fallback?: string) => from(name)?.value ?? fallback;
+  const inheritedHelp = (name: string, help?: string) => {
+    const item = from(name);
+    return item ? t("editor.inheritedFrom", { file: item.from }) : help;
+  };
+  const toggle = (section: Section) =>
+    setOpen((now) => {
+      const next = new Set(now);
+      if (next.has(section)) next.delete(section);
+      else next.add(section);
+      return next;
+    });
+  const closedNote = (section: Section) => (said.has(section) ? null : t("editor.sectionInherited"));
+
+  /** Saves the form; the connection's key, or `null` when there was something to fix. */
+  const save = async (): Promise<ConnectionKeyItem_Serialize | null> => {
+    const checked = fieldsOf(form);
     if ("problem" in checked) {
       setProblem(checked.problem);
-      document.getElementById(field(checked.problem.field))?.focus();
-      return;
+      const section: Section =
+        checked.problem.field === "host" || checked.problem.field === "port"
+          ? "general"
+          : checked.problem.field === "sessionEnv" ||
+              checked.problem.field === "keepaliveInterval" ||
+              checked.problem.field === "keepaliveCount"
+            ? "session"
+            : checked.problem.field === "filesPort"
+              ? "files"
+              : "route";
+      setOpen((now) => new Set([...now, section]));
+      return null;
     }
     setSaving(true);
     setFailure(null);
-    if (mode.kind === "add") {
-      const result = await commands.addConnection(checked.ok);
-      setSaving(false);
-      if (result.status === "ok") onSaved(result.data);
-      else setFailure(errorText(t, "save", result.error));
-    } else {
-      const result = await commands.editConnection(mode.key, checked.ok);
-      setSaving(false);
-      if (result.status === "ok") onSaved(mode.key);
-      else setFailure(errorText(t, "save", result.error));
+    const result = key === null ? await commands.addConnection(checked.ok, team) : await commands.editConnection(key, checked.ok);
+    setSaving(false);
+    if (result.status === "error") {
+      setFailure(errorText(t, "save", result.error));
+      return null;
     }
+    const savedKey = key ?? (result.data as ConnectionKeyItem_Serialize);
+    setKey(savedKey);
+    setSaved(form);
+    return savedKey;
   };
 
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (saving) return;
+    const savedKey = await save();
+    if (savedKey) onSaved(savedKey);
+  };
+
+  const test = async () => {
+    if (saving || check.state.kind === "running") return;
+    let testKey = key;
+    if (testKey === null || form !== saved) {
+      testKey = await save();
+      if (testKey === null) return;
+      onChanged(testKey);
+    }
+    const target = testKey;
+    await check.start(() => commands.testConnection(target));
+  };
+
+  useEffect(() => {
+    if (problem) {
+      const target = "row" in problem ? `${problem.field}-${problem.row}` : problem.field;
+      document.getElementById(field(target))?.focus();
+    }
+  });
+
   const authChoices: { value: AuthChoice; label: string }[] = [
-    { value: "default", label: t("connectionDialog.authDefault") },
+    {
+      value: "default",
+      label: from("auth") ? t("editor.asFolders", { value: from("auth")?.value }) : t("connectionDialog.authDefault"),
+    },
     { value: "agent", label: t("connectionDialog.authAgent") },
     { value: "key", label: t("connectionDialog.authKey") },
     { value: "password", label: t("connectionDialog.authPassword") },
     { value: "keyboardInteractive", label: t("connectionDialog.authKeyboard") },
+    { value: "several", label: t("editor.authSeveral") },
   ];
-  if (form.auth === "asFile") authChoices.push({ value: "asFile", label: t("connectionDialog.authAsFile") });
+  const switchChoices = (name: string): { value: Switch; label: string }[] => {
+    const folder = from(name);
+    return [
+      {
+        value: "default",
+        label: folder
+          ? t("editor.asFolders", { value: folder.value === "true" ? t("editor.on") : t("editor.off") })
+          : t("editor.defaultOff"),
+      },
+      { value: "on", label: t("editor.on") },
+      { value: "off", label: t("editor.off") },
+    ];
+  };
+  const tunnelValue = (choice: TunnelChoice) =>
+    choice.kind === "profile" ? `profile:${choice.name}` : choice.kind;
+  const tunnelOptions = [
+    {
+      value: "default",
+      label: from("tunnel")
+        ? t("editor.asFolders", { value: from("tunnel")?.value || t("editor.noProfile") })
+        : t("editor.noProfile"),
+    },
+    { value: "none", label: t("editor.noProfileEver") },
+    ...[...new Set([...profiles, ...(form.tunnel.kind === "profile" ? [form.tunnel.name] : [])])].map((name) => ({
+      value: `profile:${name}`,
+      label: name,
+    })),
+  ];
+  const problemText = (name: FormProblem["field"]): string | null => {
+    if (problem?.field !== name || "row" in problem) return null;
+    switch (name) {
+      case "host":
+        return t("connectionDialog.hostRequired");
+      case "port":
+        return t("connectionDialog.portInvalid");
+      case "connectTimeout":
+        return t("editor.timeoutInvalid");
+      case "keepaliveInterval":
+        return t("editor.keepaliveIntervalInvalid");
+      case "keepaliveCount":
+        return t("editor.keepaliveCountInvalid");
+      case "knockPause":
+        return t("editor.knockPauseInvalid");
+      case "filesPort":
+        return t("connectionDialog.portInvalid");
+      case "knock":
+      case "sessionEnv":
+        return null;
+      default: {
+        const unknown: never = name;
+        return unknown;
+      }
+    }
+  };
+  const rowProblem = (name: "knock" | "sessionEnv", row: number) =>
+    problem?.field === name && "row" in problem && problem.row === row;
+
+  const setKnock = (rows: KnockRow[]) => {
+    setForm((current) => ({ ...current, knock: rows }));
+    if (problem?.field === "knock") setProblem(null);
+  };
+  const setEnv = (rows: EnvRow[]) => {
+    setForm((current) => ({ ...current, sessionEnv: rows }));
+    if (problem?.field === "sessionEnv") setProblem(null);
+  };
 
   return (
     <Dialog
-      title={mode.kind === "add" ? t("connectionDialog.addTitle") : t("connectionDialog.editTitle")}
-      size="md"
+      title={viewing ? t("connectionDialog.viewTitle") : key === null ? t("connectionDialog.addTitle") : t("connectionDialog.editTitle")}
+      size="lg"
       onCancel={onCancel}
     >
-      <form className="form" noValidate onSubmit={(event) => void submit(event)}>
-        <div className="field">
-          <label htmlFor={field("name")}>{t("connectionDialog.name")}</label>
-          <input
+      <form className="form editor" noValidate onSubmit={(event) => void submit(event)}>
+        {viewing && (
+          <p className="dialog-note" role="status">
+            {t("connectionDialog.readOnlyNote")}
+          </p>
+        )}
+        <fieldset className="editor-fieldset" disabled={viewing}>
+        <EditorSection title={t("editor.general")} open={open.has("general")} onToggle={() => toggle("general")} closedNote={null}>
+          {places.length > 1 && (
+            <SelectField
+              id={field("place")}
+              label={t("places.saveIn")}
+              value={team ?? ""}
+              options={places.map((place) => ({
+                value: place.team ?? "",
+                label: place.name ?? t("places.personal"),
+              }))}
+              onChange={(value) => setTeam(value === "" ? null : value)}
+              help={t("places.saveInHelp")}
+            />
+          )}
+          <TextField
             id={field("name")}
-            className="input"
-            data-autofocus
-            autoComplete="off"
-            spellCheck={false}
+            label={t("connectionDialog.name")}
             value={form.name}
-            onChange={(event) => set("name", event.target.value)}
-            aria-describedby={field("name-help")}
+            onChange={(value) => set("name", value)}
+            help={t("connectionDialog.nameHelp")}
+            autoFocus
           />
-          <p id={field("name-help")} className="field-help">
-            {t("connectionDialog.nameHelp")}
-          </p>
-        </div>
-        <div className="field">
-          <label htmlFor={field("protocol")}>{t("connectionDialog.protocol")}</label>
-          <select
+          <TextField
+            id={field("description")}
+            label={t("editor.description")}
+            value={form.description}
+            onChange={(value) => set("description", value)}
+          />
+          <div className="field-row">
+            <TextField
+              className="field field-grow"
+              id={field("tags")}
+              label={t("editor.tags")}
+              value={form.tags}
+              onChange={(value) => set("tags", value)}
+              placeholder={placeholder("tags")}
+              help={inheritedHelp("tags", t("editor.tagsHelp"))}
+            />
+            <TextField
+              className="field field-grow"
+              id={field("env")}
+              label={t("editor.environment")}
+              value={form.env}
+              onChange={(value) => set("env", value)}
+              placeholder={placeholder("env")}
+              help={inheritedHelp("env", t("editor.environmentHelp"))}
+              code
+            />
+          </div>
+          <SelectField
             id={field("protocol")}
-            className="input"
+            label={t("connectionDialog.protocol")}
             value={form.protocol}
-            onChange={(event) => set("protocol", event.target.value === "telnet" ? "telnet" : "ssh")}
-          >
-            <option value="ssh">{t("protocols.ssh")}</option>
-            <option value="telnet">{t("protocols.telnet")}</option>
-          </select>
-        </div>
-        <div className="field-row">
-          <div className="field field-grow">
-            <label htmlFor={field("host")}>{t("connectionDialog.host")}</label>
-            <input
+            options={[
+              { value: "ssh", label: t("protocols.ssh") },
+              { value: "telnet", label: t("protocols.telnet") },
+            ]}
+            onChange={(value) => set("protocol", value)}
+          />
+          <div className="field-row">
+            <TextField
+              className="field field-grow"
               id={field("host")}
-              className="input input-code"
-              autoComplete="off"
-              spellCheck={false}
+              label={t("connectionDialog.host")}
               value={form.host}
-              onChange={(event) => set("host", event.target.value)}
-              aria-invalid={problem?.field === "host"}
-              aria-describedby={problem?.field === "host" ? field("host-error") : undefined}
+              onChange={(value) => set("host", value)}
+              error={problemText("host")}
+              code
             />
-            {problem?.field === "host" && (
-              <p id={field("host-error")} className="field-error">
-                <Icon name="error" />
-                {t("connectionDialog.hostRequired")}
-              </p>
-            )}
-          </div>
-          <div className="field field-port">
-            <label htmlFor={field("port")}>{t("connectionDialog.port")}</label>
-            <input
+            <TextField
+              className="field field-port"
               id={field("port")}
-              className="input input-code"
-              inputMode="numeric"
-              autoComplete="off"
-              placeholder={String(defaultPort(form.protocol))}
+              label={t("connectionDialog.port")}
               value={form.port}
-              onChange={(event) => set("port", event.target.value)}
-              aria-invalid={problem?.field === "port"}
-              aria-describedby={problem?.field === "port" ? field("port-error") : undefined}
+              onChange={(value) => set("port", value)}
+              placeholder={placeholder("port", String(defaultPort(form.protocol)))}
+              numeric
+              code
             />
           </div>
-        </div>
-        {problem?.field === "port" && (
-          <p id={field("port-error")} className="field-error">
-            <Icon name="error" />
-            {t("connectionDialog.portInvalid")}
-          </p>
-        )}
-        {ssh ? (
-          <>
-            <div className="field">
-              <label htmlFor={field("user")}>{t("connectionDialog.user")}</label>
-              <input
-                id={field("user")}
-                className="input input-code"
-                autoComplete="off"
-                spellCheck={false}
-                value={form.user}
-                onChange={(event) => set("user", event.target.value)}
-                aria-describedby={field("user-help")}
-              />
-              <p id={field("user-help")} className="field-help">
-                {t("connectionDialog.userHelp")}
-              </p>
-            </div>
-            <div className="field">
-              <label htmlFor={field("auth")}>{t("connectionDialog.auth")}</label>
-              <select
-                id={field("auth")}
-                className="input"
-                value={form.auth}
-                onChange={(event) => {
-                  const choice = authChoices.find((c) => c.value === event.target.value);
-                  if (choice) set("auth", choice.value);
-                }}
-              >
-                {authChoices.map((choice) => (
-                  <option key={choice.value} value={choice.value}>
-                    {choice.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label htmlFor={field("key")}>{t("connectionDialog.identityFile")}</label>
-              <input
-                id={field("key")}
-                className="input input-code"
-                autoComplete="off"
-                spellCheck={false}
-                value={form.identityFile}
-                onChange={(event) => set("identityFile", event.target.value)}
-                aria-describedby={field("key-help")}
-              />
-              <p id={field("key-help")} className="field-help">
-                {t("connectionDialog.identityFileHelp")}
-              </p>
-            </div>
-          </>
-        ) : (
-          <>
-            {/* TERM-9: the editor says that Telnet is not encrypted. */}
-            <p className="dialog-warning">
-              <Icon name="unencrypted" />
-              <span>{t("connectionDialog.telnetUnencrypted")}</span>
+          {problemText("port") && (
+            <p id={field("port-error")} className="field-error">
+              <Icon name="error" />
+              {problemText("port")}
             </p>
-            <p className="dialog-note">{t("connectionDialog.telnetNote")}</p>
-          </>
+          )}
+          {!ssh && (
+            <>
+              {/* TERM-9: the editor says that Telnet is not encrypted. */}
+              <p className="dialog-warning">
+                <Icon name="unencrypted" />
+                <span>{t("connectionDialog.telnetUnencrypted")}</span>
+              </p>
+              <p className="dialog-note">{t("connectionDialog.telnetNote")}</p>
+            </>
+          )}
+        </EditorSection>
+
+        {ssh && (
+          <EditorSection
+            title={t("editor.authentication")}
+            open={open.has("authentication")}
+            onToggle={() => toggle("authentication")}
+            closedNote={closedNote("authentication")}
+          >
+            <TextField
+              id={field("user")}
+              label={t("connectionDialog.user")}
+              value={form.user}
+              onChange={(value) => set("user", value)}
+              placeholder={placeholder("user")}
+              help={inheritedHelp("user", t("connectionDialog.userHelp"))}
+              code
+            />
+            <SelectField
+              id={field("auth")}
+              label={t("connectionDialog.auth")}
+              value={form.auth}
+              options={authChoices}
+              onChange={(value) => set("auth", value)}
+              help={from("auth") ? t("editor.inheritedFrom", { file: from("auth")?.from }) : null}
+            />
+            {form.auth === "several" && (
+              <MethodList
+                label={t("editor.authOrder")}
+                steps={form.authSteps}
+                onChange={(steps) => set("authSteps", steps)}
+              />
+            )}
+            <TextField
+              id={field("key")}
+              label={t("connectionDialog.identityFile")}
+              value={form.identityFile}
+              onChange={(value) => set("identityFile", value)}
+              placeholder={placeholder("identity_file")}
+              help={inheritedHelp("identity_file", t("connectionDialog.identityFileHelp"))}
+              code
+            />
+            <TextField
+              id={field("certificate")}
+              label={t("editor.certificate")}
+              value={form.certificate}
+              onChange={(value) => set("certificate", value)}
+              help={t("editor.certificateHelp")}
+              code
+            />
+            <TextField
+              id={field("password")}
+              label={t("editor.password")}
+              value={form.password}
+              onChange={(value) => set("password", value)}
+              placeholder={placeholder("password")}
+              help={inheritedHelp("password", t("editor.passwordHelp"))}
+              code
+            />
+          </EditorSection>
         )}
+
+        <EditorSection title={t("editor.route")} open={open.has("route")} onToggle={() => toggle("route")} closedNote={closedNote("route")}>
+          <div className="field-row field-row-end">
+            <div className="field-grow">
+              <SelectField
+                id={field("tunnel")}
+                label={t("editor.profile")}
+                value={tunnelValue(form.tunnel)}
+                options={tunnelOptions}
+                onChange={(value) =>
+                  set(
+                    "tunnel",
+                    value === "default"
+                      ? { kind: "default" }
+                      : value === "none"
+                        ? { kind: "none" }
+                        : { kind: "profile", name: value.slice("profile:".length) },
+                  )
+                }
+                help={from("tunnel") ? t("editor.inheritedFrom", { file: from("tunnel")?.from }) : t("editor.profileHelp")}
+              />
+            </div>
+            <button type="button" className="button" onClick={() => setEditingProfiles(true)}>
+              {t("profiles.manage")}
+            </button>
+          </div>
+          {ssh && (
+            <>
+              <SelectField
+                id={field("legacy")}
+                label={t("legacy.label")}
+                value={form.legacy}
+                options={switchChoices("legacy_algorithms")}
+                onChange={(value) => set("legacy", value)}
+                help={from("legacy_algorithms") ? t("editor.inheritedFrom", { file: from("legacy_algorithms")?.from }) : t("legacy.help")}
+              />
+              {(form.legacy === "on" || (form.legacy === "default" && from("legacy_algorithms")?.value === "true")) && (
+                // ADR-019: where it is on, the editor says what it costs.
+                <p className="dialog-warning" role="note">
+                  <Icon name="unencrypted" />
+                  <span>{t("legacy.warning")}</span>
+                </p>
+              )}
+            </>
+          )}
+          <TextField
+            id={field("connectTimeout")}
+            label={t("editor.connectTimeout")}
+            value={form.connectTimeout}
+            onChange={(value) => set("connectTimeout", value)}
+            placeholder={placeholder("connect_timeout", "15")}
+            help={inheritedHelp("connect_timeout", t("editor.connectTimeoutHelp"))}
+            error={problemText("connectTimeout")}
+            numeric
+          />
+          <fieldset className="row-list">
+            <legend>{t("editor.knock")}</legend>
+            <p className="field-help">
+              {from("knock") && form.knock.length === 0
+                ? t("editor.knockInherited", { value: from("knock")?.value, file: from("knock")?.from })
+                : t("editor.knockHelp")}
+            </p>
+            {form.knock.map((row, index) => (
+              // Rows have no identity but their place; they are edited in place.
+              <div key={index} className="list-row">
+                <TextField
+                  className="field field-port"
+                  id={field(`knock-${index}`)}
+                  label={t("editor.knockPort", { number: index + 1 })}
+                  value={row.port}
+                  onChange={(value) => setKnock(form.knock.map((r, i) => (i === index ? { ...r, port: value } : r)))}
+                  error={rowProblem("knock", index) ? t("connectionDialog.portInvalid") : null}
+                  numeric
+                  code
+                />
+                <SelectField
+                  id={field(`knock-protocol-${index}`)}
+                  label={t("editor.knockProtocol")}
+                  value={row.udp ? "udp" : "tcp"}
+                  options={[
+                    { value: "tcp", label: "TCP" },
+                    { value: "udp", label: "UDP" },
+                  ]}
+                  onChange={(value) => setKnock(form.knock.map((r, i) => (i === index ? { ...r, udp: value === "udp" } : r)))}
+                />
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label={t("editor.removeKnock", { number: index + 1 })}
+                  title={t("editor.removeKnock", { number: index + 1 })}
+                  onClick={() => setKnock(form.knock.filter((_, i) => i !== index))}
+                >
+                  <Icon name="remove" />
+                </button>
+              </div>
+            ))}
+            <div>
+              <button type="button" className="button" onClick={() => setKnock([...form.knock, { port: "", udp: false }])}>
+                <Icon name="add" />
+                {t("editor.addKnock")}
+              </button>
+            </div>
+            {form.knock.length > 0 && (
+              <TextField
+                className="field field-port"
+                id={field("knockPause")}
+                label={t("editor.knockPause")}
+                value={form.knockPause}
+                onChange={(value) => set("knockPause", value)}
+                placeholder={placeholder("knock_pause_ms", "200")}
+                error={problemText("knockPause")}
+                numeric
+              />
+            )}
+          </fieldset>
+        </EditorSection>
+
+        <EditorSection
+          title={t("editor.terminal")}
+          open={open.has("terminal")}
+          onToggle={() => toggle("terminal")}
+          closedNote={closedNote("terminal")}
+        >
+          <div className="field-row">
+            <TextField
+              className="field field-grow"
+              id={field("terminalType")}
+              label={t("editor.terminalType")}
+              value={form.terminalType}
+              onChange={(value) => set("terminalType", value)}
+              placeholder={placeholder("terminal.type")}
+              help={inheritedHelp("terminal.type", t("editor.terminalTypeHelp"))}
+              code
+            />
+            <TextField
+              className="field field-grow"
+              id={field("terminalEncoding")}
+              label={t("editor.encoding")}
+              value={form.terminalEncoding}
+              onChange={(value) => set("terminalEncoding", value)}
+              placeholder={placeholder("terminal.encoding", "utf-8")}
+              help={inheritedHelp("terminal.encoding", t("editor.encodingHelp"))}
+              code
+            />
+          </div>
+          <SelectField
+            id={field("terminalScheme")}
+            label={t("schemes.label")}
+            value={form.terminalScheme}
+            options={[
+              {
+                value: "",
+                label: from("terminal.scheme")
+                  ? t("editor.asFolders", { value: schemeName(from("terminal.scheme")?.value ?? "") })
+                  : t("schemes.yourDefault"),
+              },
+              ...schemes
+                .filter((scheme) => scheme.id !== form.terminalScheme)
+                .map((scheme) => ({ value: scheme.id, label: scheme.colors.name })),
+              ...(form.terminalScheme !== ""
+                ? [{ value: form.terminalScheme, label: schemeName(form.terminalScheme) }]
+                : []),
+            ]}
+            onChange={(value) => set("terminalScheme", value)}
+            help={from("terminal.scheme") ? t("editor.inheritedFrom", { file: from("terminal.scheme")?.from }) : t("schemes.help")}
+          />
+        </EditorSection>
+
+        <EditorSection
+          title={t("editor.session")}
+          open={open.has("session")}
+          onToggle={() => toggle("session")}
+          closedNote={closedNote("session")}
+        >
+          {ssh && (
+            <>
+              <TextField
+                id={field("sessionCommand")}
+                label={t("editor.command")}
+                value={form.sessionCommand}
+                onChange={(value) => set("sessionCommand", value)}
+                placeholder={placeholder("session.command")}
+                help={inheritedHelp("session.command", t("editor.commandHelp"))}
+                code
+              />
+              <fieldset className="row-list">
+                <legend>{t("editor.environmentVariables")}</legend>
+                {inherited
+                  .filter((item) => item.field.startsWith("session.env."))
+                  .map((item) => (
+                    <p key={item.field} className="field-help">
+                      {t("editor.variableInherited", {
+                        name: item.field.slice("session.env.".length),
+                        value: item.value,
+                        file: item.from,
+                      })}
+                    </p>
+                  ))}
+                {form.sessionEnv.map((row, index) => (
+                  <div key={index} className="list-row">
+                    <TextField
+                      className="field field-grow"
+                      id={field(`sessionEnv-${index}`)}
+                      label={t("editor.variableName", { number: index + 1 })}
+                      value={row.name}
+                      onChange={(value) => setEnv(form.sessionEnv.map((r, i) => (i === index ? { ...r, name: value } : r)))}
+                      error={rowProblem("sessionEnv", index) ? t("editor.variableNameInvalid") : null}
+                      code
+                    />
+                    <TextField
+                      className="field field-grow"
+                      id={field(`sessionEnv-value-${index}`)}
+                      label={t("editor.variableValue", { number: index + 1 })}
+                      value={row.value}
+                      onChange={(value) => setEnv(form.sessionEnv.map((r, i) => (i === index ? { ...r, value } : r)))}
+                      code
+                    />
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label={t("editor.removeVariable", { number: index + 1 })}
+                      title={t("editor.removeVariable", { number: index + 1 })}
+                      onClick={() => setEnv(form.sessionEnv.filter((_, i) => i !== index))}
+                    >
+                      <Icon name="remove" />
+                    </button>
+                  </div>
+                ))}
+                <div>
+                  <button type="button" className="button" onClick={() => setEnv([...form.sessionEnv, { name: "", value: "" }])}>
+                    <Icon name="add" />
+                    {t("editor.addVariable")}
+                  </button>
+                </div>
+              </fieldset>
+              <div className="field-row">
+                <div className="field-grow">
+                  <SelectField
+                    id={field("agentForwarding")}
+                    label={t("editor.agentForwarding")}
+                    value={form.agentForwarding}
+                    options={switchChoices("session.agent_forwarding")}
+                    onChange={(value) => set("agentForwarding", value)}
+                    help={inheritedHelp("session.agent_forwarding", t("editor.agentForwardingHelp"))}
+                  />
+                </div>
+                <div className="field-grow">
+                  <SelectField
+                    id={field("x11")}
+                    label={t("editor.x11")}
+                    value={form.x11}
+                    options={switchChoices("session.x11")}
+                    onChange={(value) => set("x11", value)}
+                    help={inheritedHelp("session.x11", t("editor.x11Help"))}
+                  />
+                </div>
+              </div>
+              <div className="field-row">
+                <div className="field-grow">
+                  <SelectField
+                    id={field("sessionLog")}
+                    label={t("editor.sessionLog")}
+                    help={t("editor.sessionLogHelp")}
+                    value={form.sessionLog}
+                    options={switchChoices("session.log")}
+                    onChange={(value) => set("sessionLog", value)}
+                  />
+                </div>
+              </div>
+            </>
+          )}
+          <div className="field-row">
+            <TextField
+              className="field field-grow"
+              id={field("keepaliveInterval")}
+              label={t("editor.keepaliveInterval")}
+              value={form.keepaliveInterval}
+              onChange={(value) => set("keepaliveInterval", value)}
+              placeholder={placeholder("keepalive_interval")}
+              help={inheritedHelp("keepalive_interval", t("editor.keepaliveIntervalHelp"))}
+              error={problemText("keepaliveInterval")}
+              numeric
+            />
+            <TextField
+              className="field field-grow"
+              id={field("keepaliveCount")}
+              label={t("editor.keepaliveCount")}
+              value={form.keepaliveCount}
+              onChange={(value) => set("keepaliveCount", value)}
+              placeholder={placeholder("keepalive_count", "3")}
+              help={inheritedHelp("keepalive_count", t("editor.keepaliveCountHelp"))}
+              error={problemText("keepaliveCount")}
+              numeric
+            />
+          </div>
+        </EditorSection>
+
+        {ssh && (
+          <EditorSection
+            title={t("editor.files")}
+            open={open.has("files")}
+            onToggle={() => toggle("files")}
+            closedNote={closedNote("files")}
+          >
+            <SelectField
+              id={field("filesProtocol")}
+              label={t("editor.filesProtocol")}
+              value={form.filesProtocol}
+              options={[
+                {
+                  value: "default",
+                  label: from("files.protocol")
+                    ? t("editor.asFolders", { value: from("files.protocol")?.value })
+                    : t("editor.filesProtocolDefault"),
+                },
+                { value: "sftp", label: t("editor.filesSftp") },
+                { value: "scp", label: t("editor.filesScp") },
+              ]}
+              onChange={(value) => set("filesProtocol", value)}
+              help={from("files.protocol") ? t("editor.inheritedFrom", { file: from("files.protocol")?.from }) : null}
+            />
+            <div className="field-row">
+              <TextField
+                className="field field-port"
+                id={field("filesPort")}
+                label={t("editor.filesPort")}
+                value={form.filesPort}
+                onChange={(value) => set("filesPort", value)}
+                placeholder={placeholder("files.port")}
+                help={inheritedHelp("files.port", t("editor.filesPortHelp"))}
+                error={problemText("filesPort")}
+                numeric
+              />
+              <TextField
+                className="field field-grow"
+                id={field("filesNameEncoding")}
+                label={t("editor.filesNameEncoding")}
+                value={form.filesNameEncoding}
+                onChange={(value) => set("filesNameEncoding", value)}
+                placeholder={placeholder("files.name_encoding", "utf-8")}
+                help={inheritedHelp("files.name_encoding", t("editor.filesNameEncodingHelp"))}
+                code
+              />
+            </div>
+          </EditorSection>
+        )}
+
+        </fieldset>
+        <CheckResults state={check.state} onCancel={check.cancel} />
         {failure !== null && (
           <p className="dialog-error" role="alert">
             <Icon name="error" />
             <span>{failure}</span>
           </p>
         )}
-        <div className="dialog-actions">
-          <button type="button" className="button" onClick={onCancel}>
-            {t("dialog.cancel")}
-          </button>
-          <button type="submit" className="button button-primary" disabled={saving}>
-            {mode.kind === "add" ? t("connectionDialog.add") : t("connectionDialog.save")}
-          </button>
-        </div>
+        {viewing ? (
+          <div className="dialog-actions">
+            <button type="button" className="button" onClick={onCancel}>
+              {t("dialog.close")}
+            </button>
+          </div>
+        ) : (
+          <div className="dialog-actions">
+            <button
+              type="button"
+              className="button dialog-actions-start"
+              disabled={saving || check.state.kind === "running"}
+              onClick={() => void test()}
+              title={form !== saved || key === null ? t("check.savesFirst") : undefined}
+            >
+              {t("check.test")}
+            </button>
+            <button type="button" className="button" onClick={onCancel}>
+              {t("dialog.cancel")}
+            </button>
+            <button type="submit" className="button button-primary" disabled={saving}>
+              {key === null ? t("connectionDialog.add") : t("connectionDialog.save")}
+            </button>
+          </div>
+        )}
       </form>
+      {editingProfiles && (
+        <ProfilesDialog
+          onClose={() => {
+            setEditingProfiles(false);
+            void loadProfiles();
+          }}
+        />
+      )}
     </Dialog>
   );
 }
+

@@ -1,0 +1,389 @@
+//! The file tools (SSH-63, MCP-3): each under its own capability, refused without it and
+//! audited with its path; size limits; binary content said as such. A real MCP client against
+//! testing/docker's target: without its variables each test says it was skipped, and skipped
+//! is not tested.
+
+use std::path::Path;
+use std::time::Duration;
+
+use rmcp::ServiceExt;
+use rmcp::model::{CallToolRequestParams, CallToolResult};
+use spelaionssh_config::AGENTS_FILE;
+use spelaionssh_core::agents::{CommandLimits, FileLimits};
+use spelaionssh_mcp::McpServer;
+use spelaionssh_store::{AuditAction, AuditOutcome, FILE_NAME, Store};
+use spelaionssh_testing as env;
+
+fn write(root: &Path, relative: &str, text: &str) {
+    let path = relative
+        .split('/')
+        .fold(root.to_path_buf(), |path, part| path.join(part));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+/// The same target four times: `reader` may read files, `writer` may read and write them,
+/// `runner` may only run commands, `both` may read files and run commands.
+fn personal() -> Option<tempfile::TempDir> {
+    let target = env::address(env::SSH_TARGET)?;
+    let keys = env::keys()?;
+    let dir = tempfile::tempdir().unwrap();
+    let (host, port) = target.rsplit_once(':').unwrap();
+    let key = keys.join("id_ed25519");
+    for id in ["reader", "writer", "runner", "both"] {
+        write(
+            dir.path(),
+            &format!("servers/{id}.toml"),
+            &format!(
+                "schema_version = 1\nhost = \"{host}\"\nport = {port}\nuser = \"{}\"\nauth = [\"key\"]\nidentity_file = '{}'\n",
+                env::SSH_USER,
+                key.display()
+            ),
+        );
+    }
+    write(
+        dir.path(),
+        AGENTS_FILE,
+        "schema_version = 1\n\n[[access]]\nserver = \"reader\"\nread_files = true\n\n\
+         [[access]]\nserver = \"writer\"\nread_files = true\nwrite_files = true\n\n\
+         [[access]]\nserver = \"runner\"\nrun_commands = true\n\n\
+         [[access]]\nserver = \"both\"\nread_files = true\nrun_commands = true\n",
+    );
+    std::fs::copy(keys.join("known_hosts"), dir.path().join("known_hosts")).unwrap();
+    Some(dir)
+}
+
+type Client = rmcp::service::RunningService<rmcp::RoleClient, ()>;
+
+async fn connect(personal: &Path) -> Client {
+    let limits = FileLimits {
+        read_bytes: 4096,
+        write_bytes: 4096,
+        entries: 1000,
+    };
+    connect_with(personal, Duration::from_secs(300), limits).await
+}
+
+/// The same, with connections kept for `idle` after an agent's last call on them.
+async fn connect_with(personal: &Path, idle: Duration, limits: FileLimits) -> Client {
+    let server = McpServer::open(personal, CommandLimits::default())
+        .await
+        .unwrap()
+        .with_file_limits(limits);
+    server.set_agent_idle(idle);
+    let (server_io, client_io) = tokio::io::duplex(1 << 16);
+    tokio::spawn(server.serve(tokio::io::split(server_io)));
+    ().serve(tokio::io::split(client_io)).await.unwrap()
+}
+
+async fn call(client: &Client, tool: &str, arguments: serde_json::Value) -> CallToolResult {
+    let mut params = CallToolRequestParams::new(tool.to_owned());
+    params.arguments = arguments.as_object().cloned();
+    tokio::time::timeout(Duration::from_secs(60), client.call_tool(params))
+        .await
+        .expect("in time")
+        .expect("a tool result")
+}
+
+fn text(result: &CallToolResult) -> String {
+    result
+        .content
+        .iter()
+        .filter_map(|content| content.as_text().map(|text| text.text.clone()))
+        .collect()
+}
+
+fn json(result: &CallToolResult) -> serde_json::Value {
+    assert_ne!(result.is_error, Some(true), "{}", text(result));
+    serde_json::from_str(&text(result)).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_file_tool_is_refused_without_its_capability_and_audited_with_its_path() {
+    let Some(dir) = personal() else {
+        return;
+    };
+    let client = connect(dir.path()).await;
+    let path = format!("/tmp/spelaion-agent-{}.txt", std::process::id());
+    let refusals = [
+        (
+            "list_directory",
+            "runner",
+            serde_json::json!({ "connection": "runner", "path": "/tmp" }),
+        ),
+        (
+            "read_file",
+            "runner",
+            serde_json::json!({ "connection": "runner", "path": path }),
+        ),
+        (
+            "write_file",
+            "runner",
+            serde_json::json!({ "connection": "runner", "path": path, "content": "x" }),
+        ),
+        (
+            "write_file",
+            "reader",
+            serde_json::json!({ "connection": "reader", "path": path, "content": "x" }),
+        ),
+    ];
+    for (tool, connection, arguments) in refusals {
+        let refused = call(&client, tool, arguments).await;
+        assert_eq!(
+            refused.is_error,
+            Some(true),
+            "{tool} on {connection}: {}",
+            text(&refused)
+        );
+        assert!(
+            text(&refused).contains("is not turned on for agents"),
+            "{}",
+            text(&refused)
+        );
+    }
+    client.cancel().await.ok();
+    let store = Store::open(dir.path().join("ssh").join(FILE_NAME))
+        .await
+        .unwrap();
+    let audit = store.audit(10).await.unwrap();
+    assert_eq!(audit.len(), 4);
+    assert!(
+        audit
+            .iter()
+            .all(|record| record.entry.outcome == AuditOutcome::Refused)
+    );
+    let actions: Vec<AuditAction> = audit
+        .iter()
+        .rev()
+        .map(|record| record.entry.action)
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            AuditAction::ListDirectory,
+            AuditAction::ReadFile,
+            AuditAction::WriteFile,
+            AuditAction::WriteFile
+        ]
+    );
+    assert!(
+        audit
+            .iter()
+            .all(|record| record.entry.request.contains("/tmp")),
+        "{audit:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn text_and_bytes_are_written_listed_and_read_back_within_the_limits() {
+    let Some(dir) = personal() else {
+        return;
+    };
+    let client = connect(dir.path()).await;
+    let folder = format!("/tmp/spelaion-agent-files-{}", std::process::id());
+    let text_path = format!("{folder}.txt");
+    let bin_path = format!("{folder}.bin");
+
+    let wrote = json(&call(&client, "write_file", serde_json::json!({ "connection": "writer", "path": text_path, "content": "hello, files\n" })).await);
+    assert_eq!(wrote["written"], 13);
+    let read = json(
+        &call(
+            &client,
+            "read_file",
+            serde_json::json!({ "connection": "reader", "path": text_path }),
+        )
+        .await,
+    );
+    assert_eq!(read["encoding"], "utf-8");
+    assert_eq!(read["content"], "hello, files\n");
+
+    // Bytes that are not text go in and come out as base64.
+    let bytes = "AP8AAQIDgIGC/w==";
+    json(&call(&client, "write_file", serde_json::json!({ "connection": "writer", "path": bin_path, "content": bytes, "encoding": "base64" })).await);
+    let read = json(
+        &call(
+            &client,
+            "read_file",
+            serde_json::json!({ "connection": "reader", "path": bin_path }),
+        )
+        .await,
+    );
+    assert_eq!(read["encoding"], "base64");
+    assert_eq!(read["content"], bytes);
+
+    let listed = json(
+        &call(
+            &client,
+            "list_directory",
+            serde_json::json!({ "connection": "reader", "path": "/tmp" }),
+        )
+        .await,
+    );
+    let names: Vec<&str> = listed["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["name"].as_str())
+        .collect();
+    assert!(
+        names.iter().any(|name| text_path.ends_with(name)),
+        "{names:?}"
+    );
+
+    // Over the limits: refused, with the size.
+    let big = "y".repeat(5000);
+    let too_big = call(
+        &client,
+        "write_file",
+        serde_json::json!({ "connection": "writer", "path": text_path, "content": big }),
+    )
+    .await;
+    assert_eq!(too_big.is_error, Some(true));
+    assert!(text(&too_big).contains("5000 bytes"), "{}", text(&too_big));
+    let read_big = call(
+        &client,
+        "read_file",
+        serde_json::json!({ "connection": "reader", "path": "/etc/services" }),
+    )
+    .await;
+    assert_eq!(read_big.is_error, Some(true), "{}", text(&read_big));
+    assert!(
+        text(&read_big).contains("bytes, more than"),
+        "{}",
+        text(&read_big)
+    );
+    client.cancel().await.ok();
+}
+
+/// The client ports of the TCP connections established to `server_port`, from the lines of
+/// `/proc/net/tcp` or `/proc/net/tcp6` (`sl local rem st ...`, ports in hexadecimal).
+fn established_from(table: &str, server_port: u16) -> Vec<u16> {
+    let port = |address: &str| {
+        address
+            .rsplit_once(':')
+            .and_then(|(_, port)| u16::from_str_radix(port, 16).ok())
+    };
+    table
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            match fields.as_slice() {
+                [_, local, remote, "01", ..] if port(local) == Some(server_port) => port(remote),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// A file call is an agent's call to the route too (ADR-021): the connection it opened is kept
+/// for the agent's idle time, and the next call runs on it instead of logging in again. Were
+/// it the person's work, the connection would close with the file call's channel, and the
+/// command would log in anew, from a port not open while the file was read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_calls_connection_is_kept_for_the_agents_next_call() {
+    let Some(dir) = personal() else {
+        return;
+    };
+    let limits = FileLimits {
+        read_bytes: 1024 * 1024,
+        ..FileLimits::default()
+    };
+    let client = connect_with(dir.path(), Duration::from_secs(30), limits).await;
+    // The connections open on the target while the file call's own is.
+    let mut table = String::new();
+    for path in ["/proc/net/tcp", "/proc/net/tcp6"] {
+        let read = json(
+            &call(
+                &client,
+                "read_file",
+                serde_json::json!({ "connection": "both", "path": path }),
+            )
+            .await,
+        );
+        table.push_str(read["content"].as_str().unwrap());
+    }
+    let ran = json(
+        &call(
+            &client,
+            "run_command",
+            serde_json::json!({ "connection": "both", "command": "echo $SSH_CONNECTION" }),
+        )
+        .await,
+    );
+    let seen = ran["stdout"].as_str().unwrap().trim().to_owned();
+    let fields: Vec<&str> = seen.split(' ').collect();
+    let [_, client_port, _, server_port] = fields.as_slice() else {
+        panic!("not an SSH_CONNECTION: {seen}");
+    };
+    let open = established_from(&table, server_port.parse().unwrap());
+    assert!(
+        open.contains(&client_port.parse().unwrap()),
+        "the command logged in anew (from port {client_port}) instead of running on the file \
+         call's kept connection; open then: {open:?}"
+    );
+    client.cancel().await.ok();
+}
+
+/// MCP-4 for the file tools (SSH-169): a file call that needs the person, a server key nobody
+/// accepted or a key whose passphrase is kept nowhere, is refused with what they do in
+/// SpelaionSSH, never asked.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_call_that_needs_the_person_says_what_to_do_in_the_app() {
+    let Some(target) = env::address(env::SSH_TARGET) else {
+        return;
+    };
+    let Some(stranger) = env::address(env::SSH_NOSFTP) else {
+        return;
+    };
+    let Some(keys) = env::keys() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let server = |address: &str, key: &str| {
+        let (host, port) = address.rsplit_once(':').unwrap();
+        format!(
+            "schema_version = 1\nhost = \"{host}\"\nport = {port}\nuser = \"{}\"\nauth = [\"key\"]\nidentity_file = '{}'\n",
+            env::SSH_USER,
+            keys.join(key).display()
+        )
+    };
+    write(
+        dir.path(),
+        "servers/stranger.toml",
+        &server(&stranger, "id_ed25519"),
+    );
+    write(
+        dir.path(),
+        "servers/locked.toml",
+        &server(&target, "id_ed25519_pass"),
+    );
+    write(
+        dir.path(),
+        AGENTS_FILE,
+        "schema_version = 1\n\n[[access]]\nserver = \"stranger\"\nread_files = true\n\n\
+         [[access]]\nserver = \"locked\"\nread_files = true\n",
+    );
+    // The stranger's key is left out: nobody accepted it.
+    let (_, stranger_port) = stranger.rsplit_once(':').unwrap();
+    let known: String = std::fs::read_to_string(keys.join("known_hosts"))
+        .unwrap()
+        .lines()
+        .filter(|line| !line.contains(&format!("]:{stranger_port} ")))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    std::fs::write(dir.path().join("known_hosts"), known).unwrap();
+    let client = connect(dir.path()).await;
+    for (connection, about) in [("stranger", "key"), ("locked", "passphrase")] {
+        let refused = call(
+            &client,
+            "read_file",
+            serde_json::json!({ "connection": connection, "path": "/etc/hostname" }),
+        )
+        .await;
+        let said = text(&refused);
+        assert_eq!(refused.is_error, Some(true), "{connection}: {said}");
+        assert!(said.contains("SpelaionSSH"), "{connection}: {said}");
+        assert!(said.contains(about), "{connection}: {said}");
+    }
+    client.cancel().await.ok();
+}

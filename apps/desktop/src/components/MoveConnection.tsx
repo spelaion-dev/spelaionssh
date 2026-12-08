@@ -4,12 +4,18 @@ import type { ConnectionKeyItem_Serialize } from "../bindings";
 import { commands } from "../bindings";
 import { type Connection, displayName } from "../connections";
 import { errorText } from "../errorText";
-import { folderOf } from "../tree";
+import { folderOf, type MoveTarget } from "../tree";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
 
-/** "Move to…": the keyboard's way to do what dragging a server onto a folder does. The
- *  configuration moves the file, and never over another server. */
+/** A target as one value of the select: its team folder's root and its path. */
+function valueOf(target: { readonly team: string | null; readonly path: string }): string {
+  return `${target.team ?? ""}\u0000${target.path}`;
+}
+
+/** "Move to…": the keyboard's way to do what dragging a server onto a folder does, and the way
+ *  to move one into a team folder or out of one (SSH-88, TEAM-10). The configuration moves the
+ *  file as it is, never over another server; into a team folder it is one new file there. */
 export function MoveConnection({
   connection,
   targets,
@@ -17,24 +23,30 @@ export function MoveConnection({
   onMoved,
 }: {
   connection: Connection;
-  /** Folder paths, `""` for the top. */
-  targets: readonly string[];
+  /** Every folder it can go to, in every layer the app may save in. */
+  targets: readonly MoveTarget[];
   onCancel: () => void;
   onMoved: (key: ConnectionKeyItem_Serialize) => void;
 }) {
   const { t } = useTranslation("shell");
-  const current = folderOf(connection.key.id);
-  const [target, setTarget] = useState(targets.find((path) => path !== current) ?? current);
+  const current = valueOf({ team: connection.key.folder, path: folderOf(connection.key.id) });
+  const [target, setTarget] = useState(targets.map(valueOf).find((value) => value !== current) ?? current);
   const [failure, setFailure] = useState<string | null>(null);
   const [moving, setMoving] = useState(false);
   const id = useId();
+  const chosen = targets.find((candidate) => valueOf(candidate) === target);
   const move = async () => {
+    if (!chosen) return;
     setMoving(true);
     setFailure(null);
-    const result = await commands.moveConnection(connection.key, target);
+    const result = await commands.moveConnection(connection.key, chosen.path, chosen.team);
     setMoving(false);
     if (result.status === "ok") onMoved(result.data);
     else setFailure(errorText(t, "move", result.error));
+  };
+  const label = (candidate: MoveTarget): string => {
+    const path = candidate.path === "" ? t("moveConnection.top") : candidate.path;
+    return t("moveConnection.inPlace", { place: candidate.teamName ?? t("places.personal"), path });
   };
   return (
     <Dialog title={t("moveConnection.title", { name: displayName(connection) })} size="sm" onCancel={onCancel}>
@@ -54,9 +66,14 @@ export function MoveConnection({
             value={target}
             onChange={(event) => setTarget(event.target.value)}
           >
-            {targets.map((path) => (
-              <option key={path} value={path} disabled={path === current}>
-                {path === "" ? t("moveConnection.top") : path}
+            {targets.map((candidate) => (
+              <option
+                key={valueOf(candidate)}
+                value={valueOf(candidate)}
+                disabled={valueOf(candidate) === current}
+                title={candidate.team ?? undefined}
+              >
+                {label(candidate)}
               </option>
             ))}
           </select>
@@ -72,7 +89,7 @@ export function MoveConnection({
           <button type="button" className="button" onClick={onCancel}>
             {t("dialog.cancel")}
           </button>
-          <button type="submit" className="button button-primary" disabled={moving || target === current}>
+          <button type="submit" className="button button-primary" disabled={moving || target === current || !chosen}>
             {t("moveConnection.confirm")}
           </button>
         </div>

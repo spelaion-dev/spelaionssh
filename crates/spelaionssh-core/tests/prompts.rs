@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use spelaionssh_config::ConnectionId;
+use spelaionssh_core::secrets::{Keychain, KeychainError};
 use spelaionssh_core::{
     Answer, Asker, AskerGone, Config, ConnectionKey, Core, CoreEvent, FailureKind, KnownHosts,
     Prompt, PromptId, Prompts, Question, Secret, SessionId, SessionState, Subscription,
@@ -282,8 +283,11 @@ async fn settled(events: &mut Subscription<CoreEvent>, session: SessionId) -> Ve
                 | CoreEvent::SessionOnConnection { .. }
                 | CoreEvent::SessionRemoved { .. }
                 | CoreEvent::LegacyAlgorithms { .. }
+                | CoreEvent::SessionNotices { .. }
                 | CoreEvent::GroupChanged { .. }
-                | CoreEvent::SecretNotSaved { .. } => continue,
+                | CoreEvent::SecretNotSaved { .. }
+                | CoreEvent::SessionLogFailed { .. }
+                | CoreEvent::SessionLog { .. } => continue,
             };
             let done = matches!(state, SessionState::Connected | SessionState::Failed { .. });
             states.push(state);
@@ -326,7 +330,9 @@ async fn a_changed_host_key_fails_with_its_file_and_line_and_no_answer_can_accep
     let prompts = Prompts::new();
     // A window that says yes to everything, with a secret too, whatever it is asked.
     let window = Window::new(&prompts, |question| match question {
-        Question::UnknownHost { .. } | Question::AnotherConnection { .. } => Answer::Accept,
+        Question::UnknownHost { .. }
+        | Question::AnotherConnection { .. }
+        | Question::ToolBeforeConnecting { .. } => Answer::Accept,
         Question::KeyPassphrase { .. }
         | Question::Password { .. }
         | Question::ProxyPassword { .. }
@@ -361,7 +367,11 @@ async fn an_unknown_host_is_shown_with_its_fingerprint_and_trusted_only_when_acc
     // Cancelled: the session fails, saying the key was not confirmed, and stores nothing.
     let refusing = Window::new(&prompts, |_| Answer::Cancel);
     let (session, states) = open(core, &prompts, "unknown", &refusing).await;
-    assert_eq!(failure_kind(&states), FailureKind::HostKeyRejected);
+    assert!(
+        matches!(failure_kind(&states), FailureKind::HostKeyRejected { ref hop } if hop.number == 1),
+        "{:?}",
+        failure_kind(&states)
+    );
     let shown = refusing.shown();
     assert_eq!(shown.len(), 1, "{shown:?}");
     let (unknown_host, unknown_port) = &servers.unknown;
@@ -390,7 +400,11 @@ async fn an_unknown_host_is_shown_with_its_fingerprint_and_trusted_only_when_acc
     // Answered with a secret instead of a yes: it does not fit, so it is a no.
     let confused = Window::new(&prompts, |_| Answer::Secret(Secret::new("yes")));
     let (session, states) = open(core, &prompts, "unknown", &confused).await;
-    assert_eq!(failure_kind(&states), FailureKind::HostKeyRejected);
+    assert!(
+        matches!(failure_kind(&states), FailureKind::HostKeyRejected { ref hop } if hop.number == 1),
+        "{:?}",
+        failure_kind(&states)
+    );
     close(core, session).await;
 
     // Accepted: it connects, and its key goes to the app's file.
@@ -559,4 +573,218 @@ async fn closing_a_session_while_it_asks_withdraws_the_question() {
         vec![id]
     );
     assert!(prompts.pending(WINDOW).is_empty());
+}
+
+/// A key unlocked until the app closes (SSH-134): two sessions with one question, the second
+/// connecting with no question at all; after "Lock keys" the next one asks again. No event of
+/// the core holds the passphrase.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_passphrase_opens_two_sessions_until_the_keys_are_locked() {
+    let Some(servers) = servers() else { return };
+    let fixture = fixture(&servers, false);
+    let core = &fixture.core;
+    let prompts = Prompts::new();
+    let mut all_events = core.subscribe();
+    let keeping = Window::new(&prompts, |question| match question {
+        Question::KeyPassphrase { can_keep: true, .. } => {
+            Answer::SecretUntilClosed(Secret::new(env::KEY_PASSPHRASE))
+        }
+        other => panic!("only a key's passphrase, offered to keep: {other:?}"),
+    });
+
+    let (first, states) = open(core, &prompts, "passphrase", &keeping).await;
+    assert_eq!(states.last(), Some(&SessionState::Connected), "{states:?}");
+    assert_eq!(keeping.shown().len(), 1);
+    assert_eq!(prompts.unlocked_keys().count(), 1);
+    // Each session is gone before the next opens: a server's sessions share its connection
+    // (ADR-021), and the next one must log in again to show what the unlocked key does.
+    close(core, first).await;
+
+    let (second, states) = open(core, &prompts, "passphrase", &keeping).await;
+    assert_eq!(states.last(), Some(&SessionState::Connected), "{states:?}");
+    assert_eq!(keeping.shown().len(), 1, "the second session asked nothing");
+    close(core, second).await;
+
+    assert_eq!(prompts.unlocked_keys().lock_all(), 1);
+    let (third, states) = open(core, &prompts, "passphrase", &keeping).await;
+    assert_eq!(states.last(), Some(&SessionState::Connected), "{states:?}");
+    assert_eq!(keeping.shown().len(), 2, "locked: asked again");
+    close(core, third).await;
+
+    // Every event the core emitted, in the form an adapter would serialize it.
+    let mut seen = String::new();
+    while let Ok(Some(event)) =
+        tokio::time::timeout(Duration::from_millis(200), all_events.recv()).await
+    {
+        seen.push_str(&format!("{event:?}\n"));
+    }
+    assert!(!seen.is_empty());
+    assert!(!seen.contains(env::KEY_PASSPHRASE), "{seen}");
+}
+
+/// The setting "lock an unused key after" (SSH-160) drives the time a key unlocked until the app
+/// closes may go unused (`unused_key_limit`: one minute is 60 seconds, which the configuration's
+/// own test checks). Here the same limit, short: a key used within it opens the next session
+/// with no question; once unused for longer, the next session asks for its passphrase again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_unused_for_longer_than_the_limit_asks_again() {
+    let Some(servers) = servers() else { return };
+    let fixture = fixture(&servers, false);
+    let core = &fixture.core;
+    let prompts = Prompts::new();
+    let limit = Duration::from_secs(2);
+    prompts.unlocked_keys().set_idle_limit(Some(limit));
+    let keeping = Window::new(&prompts, |question| match question {
+        Question::KeyPassphrase { can_keep: true, .. } => {
+            Answer::SecretUntilClosed(Secret::new(env::KEY_PASSPHRASE))
+        }
+        other => panic!("only a key's passphrase, offered to keep: {other:?}"),
+    });
+
+    let (first, states) = open(core, &prompts, "passphrase", &keeping).await;
+    assert_eq!(states.last(), Some(&SessionState::Connected), "{states:?}");
+    assert_eq!(keeping.shown().len(), 1);
+    close(core, first).await;
+
+    // Within the limit: no question.
+    let (second, states) = open(core, &prompts, "passphrase", &keeping).await;
+    assert_eq!(states.last(), Some(&SessionState::Connected), "{states:?}");
+    assert_eq!(
+        keeping.shown().len(),
+        1,
+        "used within the limit: nothing asked"
+    );
+    close(core, second).await;
+
+    // Unused for longer: locked again, and asked.
+    tokio::time::sleep(limit + Duration::from_millis(500)).await;
+    assert_eq!(prompts.unlocked_keys().count(), 0, "locked after the limit");
+    let (third, states) = open(core, &prompts, "passphrase", &keeping).await;
+    assert_eq!(states.last(), Some(&SessionState::Connected), "{states:?}");
+    assert_eq!(keeping.shown().len(), 2, "unused for longer: asked again");
+    close(core, third).await;
+}
+
+/// A keychain in memory: the test's, never the system's.
+#[derive(Default)]
+struct MemoryKeychain {
+    entries: Mutex<std::collections::HashMap<String, String>>,
+}
+
+impl Keychain for MemoryKeychain {
+    fn available(&self) -> bool {
+        true
+    }
+    fn get(&self, entry: &str) -> Result<Option<Secret>, KeychainError> {
+        Ok(self
+            .entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(entry)
+            .map(Secret::new))
+    }
+    fn set(&self, entry: &str, secret: &Secret) -> Result<(), KeychainError> {
+        self.entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(entry.into(), secret.expose().into());
+        Ok(())
+    }
+    fn delete(&self, entry: &str) -> Result<(), KeychainError> {
+        self.entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(entry);
+        Ok(())
+    }
+}
+
+/// SSH-163 (SpelaionDB's ADR-090): a key's passphrase remembered in the keychain opens the key
+/// with no question after a restart (new prompts, nothing unlocked in memory, the same
+/// keychain); the keys page says it is there; "Forget passphrase" deletes the entry, and the
+/// next session asks again. No event of the core holds the passphrase.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_passphrase_remembered_in_the_keychain_opens_the_key_after_a_restart() {
+    let Some(servers) = servers() else { return };
+    let fixture = fixture(&servers, false);
+    let core = &fixture.core;
+    let keychain = Arc::new(MemoryKeychain::default());
+    let key_file = servers.keys.join("id_ed25519_pass");
+    let entry = format!(
+        "key:{}",
+        std::fs::canonicalize(&key_file)
+            .expect("the key file")
+            .display()
+    );
+    let mut all_events = core.subscribe();
+    let remembering = |prompts: &Prompts| {
+        Window::new(prompts, |question| match question {
+            Question::KeyPassphrase {
+                can_remember: true, ..
+            } => Answer::SecretToRemember(Secret::new(env::KEY_PASSPHRASE)),
+            other => panic!("only a key's passphrase, offered to remember: {other:?}"),
+        })
+    };
+
+    let prompts = Prompts::with_keychain(keychain.clone());
+    let window = remembering(&prompts);
+    let (first, states) = open(core, &prompts, "passphrase", &window).await;
+    assert_eq!(states.last(), Some(&SessionState::Connected), "{states:?}");
+    assert_eq!(window.shown().len(), 1);
+    close(core, first).await;
+    assert_eq!(
+        keychain
+            .entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&entry)
+            .map(String::as_str),
+        Some(env::KEY_PASSPHRASE),
+        "written to key:<canonical path> once it unlocked the key"
+    );
+
+    // A restart: new prompts, nothing unlocked, the same keychain.
+    let restarted = Prompts::with_keychain(keychain.clone());
+    let window = remembering(&restarted);
+    let (second, states) = open(core, &restarted, "passphrase", &window).await;
+    assert_eq!(states.last(), Some(&SessionState::Connected), "{states:?}");
+    assert!(
+        window.shown().is_empty(),
+        "the keychain opened it: nothing asked"
+    );
+    close(core, second).await;
+    assert!(
+        core.keys(&restarted)
+            .iter()
+            .any(|key| key.path == key_file && key.in_keychain),
+        "the keys page says it is in the keychain"
+    );
+
+    // "Forget passphrase": the entry is gone, and the next session asks.
+    restarted
+        .forget_passphrase_in_keychain(&key_file)
+        .expect("forgotten");
+    assert!(
+        keychain
+            .entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&entry)
+            .is_none(),
+        "the entry is gone"
+    );
+    let after = Prompts::with_keychain(keychain.clone());
+    let window = remembering(&after);
+    let (third, states) = open(core, &after, "passphrase", &window).await;
+    assert_eq!(states.last(), Some(&SessionState::Connected), "{states:?}");
+    assert_eq!(window.shown().len(), 1, "forgotten: asked again");
+    close(core, third).await;
+
+    let mut seen = String::new();
+    while let Ok(Some(event)) =
+        tokio::time::timeout(Duration::from_millis(200), all_events.recv()).await
+    {
+        seen.push_str(&format!("{event:?}\n"));
+    }
+    assert!(!seen.contains(env::KEY_PASSPHRASE), "{seen}");
 }

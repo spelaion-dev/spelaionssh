@@ -1,28 +1,62 @@
-import { useEffect, useRef, useState } from "react";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { commands, events, type SessionStateItem, type SettingsState_Serialize } from "./bindings";
+import type { FileProblemItem } from "./bindings";
+import { problemText } from "./problems";
+import {
+  commands,
+  events,
+  type MissingValuesItem,
+  type SchemeItem,
+  type SessionNoticeItem,
+  type SessionStateItem,
+  type SettingsState_Serialize,
+  type WindowItem,
+} from "./bindings";
 import { ActivityBar } from "./components/ActivityBar";
+import { ConnectionDialog } from "./components/ConnectionDialog";
 import { Dialog } from "./components/Dialog";
 import { EmptyState } from "./components/EmptyState";
+import { FileExplorer } from "./components/FileExplorer";
 import { Icon } from "./components/Icons";
+import { MissingValues } from "./components/MissingValues";
+import { Panes } from "./components/Panes";
+import { LogPanel } from "./components/LogPanel";
 import { Prompts } from "./components/PromptDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
 import { TabStrip } from "./components/TabStrip";
 import { TerminalView } from "./components/TerminalView";
+import { UpdateDialog, UpdateNotice } from "./components/Updates";
 import {
   type Connection,
+  adopted,
   closed,
+  displayName,
   NO_TABS,
   opened,
+  openedFiles,
   sessionOf,
   type Tab,
   type Tabs,
   withSession,
+  hasFiles,
+  withFilesPanel,
+  openedQuick,
+  type QuickItem,
+  quickForm,
+  savedQuick,
+  type Section,
+  focusedPane,
+  splitTab,
+  stripTabs,
+  withGroup,
 } from "./connections";
 import { errorText } from "./errorText";
+import { savePlaces } from "./teams";
+import { chooseScheme, type SchemeChoice, SYSTEM_SCHEME, terminalColors } from "./schemes";
 import { applyLanguage } from "./i18n";
-import { isTrouble, refusedKey, stateText } from "./sessionState";
+import { isTrouble, noticeText, refusedKey, sayText, stateText } from "./sessionState";
 import {
   asksBeforeClosing,
   cycled,
@@ -35,10 +69,21 @@ import {
   windowTitle,
   withRemoteTitle,
 } from "./tabs";
-import type { Settings, SettingsCategory } from "./settings";
-import { matches, SHORTCUTS } from "./shortcuts";
+import { followSettings, type Settings, type SettingsCategory } from "./settings";
+import { PANE_KEYS, paneKey } from "./shortcuts";
+import { type Direction, focusedOf, neighbour, panesOf, resized, swapped, tiled, withSizes } from "./panes";
 import { CONNECTIONS, HIDDEN, type SidePanel, toggled } from "./sidePanel";
+import { bindings, type CommandId, commandFor, isShellKey, keysOf, needsTab, setKeysInForce } from "./keymap";
+import { CommandPalette } from "./components/CommandPalette";
+import type { SidebarRequest } from "./components/Sidebar";
 import { chooseTheme } from "./theme";
+import { checksOnStart, type Offer, offered, type UpdateState } from "./updates";
+import { asksValues } from "./values";
+import { movedOf, tabOfMoved } from "./windows";
+import { restoredTabs, savedOf, waitingPanes } from "./workspace";
+
+/** How long the layout stays still before it is saved: a divider being dragged saves once. */
+const LAYOUT_SAVE_DELAY_MS = 400;
 
 /** The size a session opens at, before its terminal has fitted its pane and said its own. */
 const OPENING_SIZE = { cols: 120, rows: 32 };
@@ -51,10 +96,52 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const [panel, setPanel] = useState<SidePanel>(CONNECTIONS);
   const [tabs, setTabs] = useState<Tabs>(NO_TABS);
   const [settings, setSettings] = useState<Settings | null>(initial?.settings ?? null);
-  const [settingsProblem, setSettingsProblem] = useState<string | null>(initial?.problem ?? null);
+  const [settingsProblem, setSettingsProblem] = useState<FileProblemItem | null>(initial?.problem ?? null);
   const [states, setStates] = useState<ReadonlyMap<number, SessionStateItem>>(new Map());
   // The legacy algorithms each session is connected with, as the core named them (ADR-019).
   const [legacy, setLegacy] = useState<ReadonlyMap<number, readonly string[]>>(new Map());
+  // What each session's options did (SSH-71): a forwarded agent, what the server refused.
+  const [notices, setNotices] = useState<ReadonlyMap<number, readonly SessionNoticeItem[]>>(new Map());
+  // The color schemes (SSH-49), and the one each tab's connection names in its files (`null`:
+  // the person's default). A scheme edited in Settings is here as it is edited.
+  const [schemes, setSchemes] = useState<readonly SchemeItem[]>([]);
+  // The palette's "Search the scrollback" (SSH-49): the pane asked, and how many times.
+  const [searchAsked, setSearchAsked] = useState<{ readonly pane: number; readonly times: number }>({ pane: -1, times: 0 });
+  const [tabSchemes, setTabSchemes] = useState<ReadonlyMap<number, string | null>>(new Map());
+  const reloadSchemes = () => {
+    void commands.colorSchemes().then((result) => {
+      if (result.status === "ok") setSchemes(result.data.schemes);
+    });
+  };
+  // A password the person asked to remember that the keychain did not keep, per session, until
+  // the person dismisses it (SSH-155): the session goes on, and the person must know.
+  const [notSaved, setNotSaved] = useState<ReadonlyMap<number, string>>(new Map());
+  const dismissNotSaved = (session: number) =>
+    setNotSaved((current) => {
+      const next = new Map(current);
+      next.delete(session);
+      return next;
+    });
+  // A session log that could not be written, per session, until the person dismisses it
+  // (SSH-50): the session goes on, and nothing more of it is written.
+  const [logFailed, setLogFailed] = useState<ReadonlyMap<number, string>>(new Map());
+  const dismissLogFailed = (session: number) =>
+    setLogFailed((current) => {
+      const next = new Map(current);
+      next.delete(session);
+      return next;
+    });
+  // Each session's connection log as this window heard it (SSH-156), and whose panel is open.
+  const [logs, setLogs] = useState<ReadonlyMap<number, readonly string[]>>(new Map());
+  const [logsOpen, setLogsOpen] = useState<ReadonlySet<number>>(new Set());
+  const toggleLog = (session: number) =>
+    setLogsOpen((current) => {
+      const next = new Set(current);
+      if (next.has(session)) next.delete(session);
+      else next.add(session);
+      return next;
+    });
+  const setLogOf = (session: number, lines: readonly string[]) => setLogs((current) => new Map(current).set(session, lines));
   const nextTab = useRef(1);
   const newTabId = () => nextTab.current++;
   /** The Settings dialog, open on a category, or closed (`null`). */
@@ -63,14 +150,56 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const lastCategory = useRef<SettingsCategory>("appearance");
   const settingsOpenRef = useRef(settingsOpen);
   settingsOpenRef.current = settingsOpen;
+  /** What the known hosts page searches for when Settings opens on it. */
+  const [knownHostsQuery, setKnownHostsQuery] = useState("");
   const openSettings = (category: SettingsCategory = lastCategory.current) => {
     lastCategory.current = category;
+    if (category !== "knownHosts") setKnownHostsQuery("");
     setSettingsOpen(category);
   };
+  /** The changed-key error opens the known hosts page at its host: it never accepts the key. */
+  const openKnownHosts = (host: string) => {
+    setKnownHostsQuery(host);
+    lastCategory.current = "knownHosts";
+    setSettingsOpen("knownHosts");
+  };
   /** Tabs waiting for the person to confirm closing their live sessions. */
-  const [confirmClose, setConfirmClose] = useState<{ readonly ids: readonly number[]; readonly live: number; readonly name: string } | null>(null);
+  const [confirmClose, setConfirmClose] = useState<{
+    readonly ids: readonly number[];
+    readonly live: number;
+    readonly name: string;
+    /** The window closes once they are (SSH-41). */
+    readonly window?: boolean;
+  } | null>(null);
+  /** The app's other windows, which a tab can be moved to (SSH-41). */
+  const [windows, setWindows] = useState<readonly WindowItem[]>([]);
   /** The tab being renamed. */
   const [renaming, setRenaming] = useState<number | null>(null);
+  /** The command palette (SSH-47). */
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  /** A dialog of the connections' panel a command asked for; `n` makes each ask a new one. */
+  const [sidebarRequest, setSidebarRequest] = useState<SidebarRequest | null>(null);
+  const askSidebar = (kind: SidebarRequest["kind"]) => {
+    setPanel(CONNECTIONS);
+    setSidebarRequest((current) => ({ kind, n: (current?.n ?? 0) + 1 }));
+  };
+  // A connection that needs values the person has not given, asked before it opens (SSH-85).
+  const [asking, setAsking] = useState<{
+    readonly connection: Connection;
+    readonly missing: MissingValuesItem;
+    /** What opens once they are given: a session, or the server's files alone. */
+    readonly then: "session" | "files";
+  } | null>(null);
+  // Updates (SSH-76): what the last check found, whether its notice was put off, and the
+  // update being installed.
+  const [update, setUpdate] = useState<UpdateState>({ kind: "unknown" });
+  const [noticeLater, setNoticeLater] = useState(false);
+  const [installing, setInstalling] = useState<Offer | null>(null);
+  const checkForUpdate = async () => {
+    setUpdate({ kind: "checking" });
+    const result = await commands.checkForUpdate();
+    setUpdate(result.status === "ok" ? { kind: "checked", result: result.data } : { kind: "failed", text: errorText(t, "checkUpdate", result.error) });
+  };
   // What the listeners below read without being made again.
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
@@ -83,41 +212,79 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     const onKey = (event: KeyboardEvent) => {
       // While Settings is open, the app's shortcuts do not act behind it.
       if (event.defaultPrevented || settingsOpenRef.current !== null) return;
-      // A focused terminal keeps every key it can send (docs/ui-guidelines.md).
+      // A focused terminal keeps the keys a shell reads (docs/ui-guidelines.md, SSH-47).
       const inTerminal = event.target instanceof Element && event.target.closest(".xterm") !== null;
-      if (matches(event, SHORTCUTS.toggleSidePanel) && !inTerminal) {
+      const keys = keysOf(event);
+      const command = commandFor(keys, keysRef.current);
+      if (command !== null && keys !== null && !(inTerminal && isShellKey(keys))) {
         event.preventDefault();
-        setPanel(toggled);
-      } else if (matches(event, SHORTCUTS.openSettings)) {
-        event.preventDefault();
-        openSettings();
-      } else if (matches(event, SHORTCUTS.closeTab) && !inTerminal) {
-        const active = tabsRef.current.active;
-        if (active !== null) {
+        runRef.current(command);
+      } else {
+        // The panes' keys act in a focused terminal too: it lets them through (SSH-40).
+        const action = paneKey(event);
+        if (action !== null && (tabsRef.current.active !== null || action.kind === "newWindow")) {
           event.preventDefault();
-          requestClose([active]);
+          paneAction(action);
         }
-      } else if ((matches(event, SHORTCUTS.nextTab) || matches(event, SHORTCUTS.previousTab)) && !inTerminal) {
-        event.preventDefault();
-        setTabs((current) => cycled(current, matches(event, SHORTCUTS.nextTab) ? 1 : -1));
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // Every window hears what any of them saved, and applies it.
+  // The window is usable once its first frame is drawn: said once, for the performance budgets
+  // (SSH-77, PERF-1); the app ignores it unless asked to report it.
   useEffect(() => {
-    const listening = events.settingsChanged.listen((event) => {
-      setSettings(event.payload.settings);
-      setSettingsProblem(null);
-      chooseTheme(event.payload.settings.theme);
-      applyLanguage(event.payload.settings.language);
-    });
+    requestAnimationFrame(() => requestAnimationFrame(() => void commands.pageReady()));
+  }, []);
+
+  // The main window looks for an update once, at start, when the settings say so; a failure
+  // then is kept for the Updates category and interrupts nothing.
+  useEffect(() => {
+    if (checksOnStart(getCurrentWebviewWindow().label, settingsRef.current?.checkUpdatesOnStart ?? false)) void checkForUpdate();
+  }, []);
+  useEffect(reloadSchemes, []);
+
+  // Which scheme each tab's connection names: asked once per tab, and again whenever the files
+  // change (an edit, a pull).
+  const schemeKeys = tabs.tabs.map((tab) => `${tab.id} ${tab.key.folder ?? ""} ${tab.key.id}`).join("\n");
+  const [filesChanged, setFilesChanged] = useState(0);
+  useEffect(() => {
+    const listening = events.connectionsChanged.listen(() => setFilesChanged((n) => n + 1));
     return () => {
       void listening.then((unlisten) => unlisten());
     };
   }, []);
+  useEffect(() => {
+    for (const tab of tabsRef.current.tabs) {
+      void commands.connectionScheme(tab.key).then((result) => {
+        const scheme = result.status === "ok" ? result.data : null;
+        setTabSchemes((current) => (current.get(tab.id) === scheme && current.has(tab.id) ? current : new Map(current).set(tab.id, scheme)));
+      });
+    }
+  }, [schemeKeys, filesChanged]);
+
+  // Every window hears what any of them saved, and applies it. The settings this window started
+  // with were read before it listened: once it listens, they are read again, so a change saved
+  // in between (by another window, while this one opened) is not missed, and a read older than
+  // a change it heard meanwhile is dropped (`followSettings`).
+  useEffect(
+    () =>
+      followSettings(
+        (heard) => events.settingsChanged.listen((event) => heard({ settings: event.payload.settings, problem: null })),
+        async () => {
+          const result = await commands.getSettings();
+          return result.status === "ok" ? result.data : null;
+        },
+        ({ settings: next, problem }) => {
+          setSettings(next);
+          setSettingsProblem(problem);
+          chooseTheme(next.theme);
+          applyLanguage(next.language);
+        },
+      ),
+    [],
+  );
 
   // The core's sessions: the list once, then every change it announces.
   useEffect(() => {
@@ -126,8 +293,37 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         setLegacy((current) => new Map(current).set(payload.session, payload.algorithms));
         return;
       }
+      if (payload.event === "notices") {
+        setNotices((current) => new Map(current).set(payload.session, payload.notices));
+        return;
+      }
+      if (payload.event === "secretNotSaved") {
+        setNotSaved((current) => new Map(current).set(payload.session, payload.message));
+        return;
+      }
+      if (payload.event === "sessionLogFailed") {
+        setLogFailed((current) => new Map(current).set(payload.session, payload.message));
+        return;
+      }
+      if (payload.event === "logLine") {
+        setLogs((current) => new Map(current).set(payload.session, [...(current.get(payload.session) ?? []), payload.line]));
+        return;
+      }
       if (payload.event === "removed") {
+        dismissNotSaved(payload.session);
+        dismissLogFailed(payload.session);
+        setLogs((current) => {
+          const next = new Map(current);
+          next.delete(payload.session);
+          return next;
+        });
         setLegacy((current) => {
+          if (!current.has(payload.session)) return current;
+          const next = new Map(current);
+          next.delete(payload.session);
+          return next;
+        });
+        setNotices((current) => {
           if (!current.has(payload.session)) return current;
           const next = new Map(current);
           next.delete(payload.session);
@@ -159,10 +355,6 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           case "onConnection":
           case "groupChanged":
             break;
-          // A password not saved in the keychain: the session goes on. Showing it to the
-          // person is the session tab's notices, not yet built.
-          case "secretNotSaved":
-            break;
           default: {
             const unknown: never = payload;
             return unknown;
@@ -187,6 +379,15 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           }
           return next;
         });
+        setNotices((current) => {
+          const next = new Map(current);
+          for (const session of result.data) {
+            if (session.notices.length > 0 && !next.has(session.session)) {
+              next.set(session.session, session.notices);
+            }
+          }
+          return next;
+        });
       }
     });
     return () => {
@@ -194,11 +395,57 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     };
   }, []);
 
-  const openConnection = (connection: Connection) => {
+  /** Opens a connection in a new tab; first, every value it needs that the person has not
+   *  given is asked, together, once (TEAM-8). One the core refuses to look at (an untrusted or
+   *  changed team folder) opens, and its tab says why. */
+  const openConnection = (connection: Connection) => askValuesThen(connection, "session");
+  /** Opens a server's files on their own (SSH-53): a tab with no terminal, its explorer on a
+   *  connection of its own; its values asked first, as a session's are. */
+  const openFiles = (connection: Connection) => askValuesThen(connection, "files");
+  const askValuesThen = (connection: Connection, then: "session" | "files") => {
+    void commands.missingValues(connection.key).then((result) => {
+      if (result.status === "ok" && asksValues(result.data)) setAsking({ connection, missing: result.data, then });
+      else openThen(connection, then);
+    });
+  };
+  const openThen = (connection: Connection, then: "session" | "files") => {
+    switch (then) {
+      case "session":
+        openTab(connection);
+        return;
+      case "files": {
+        const id = newTabId();
+        setTabs((current) => openedFiles(current, connection, id));
+        return;
+      }
+      default: {
+        const unknown: never = then;
+        return unknown;
+      }
+    }
+  };
+
+  const openTab = (connection: Connection) => {
     const id = newTabId();
     setTabs((current) => opened(current, connection, id));
     startSession(id, connection.key);
   };
+
+  /** Opens a quick connection (CONN-5) in a new tab: `null`, or why what was typed is not one
+   *  (said under the field, where it was typed). */
+  const openQuick = async (text: string, legacy: boolean): Promise<string | null> => {
+    const result = await commands.openQuickSession(text, legacy, OPENING_SIZE);
+    if (result.status === "error") return errorText(t, "open", result.error);
+    const id = newTabId();
+    setTabs((current) => openedQuick(current, result.data.target, result.data.session, id));
+    return null;
+  };
+
+  /** The tab whose quick connection is being saved, in the connection editor. */
+  const [savingQuick, setSavingQuick] = useState<{ readonly tab: number; readonly target: QuickItem } | null>(null);
+  /** The connection the tree shows next, after one was saved here: it reloads and selects it. */
+  const [treeReload, setTreeReload] = useState<{ readonly key: Connection["key"]; readonly n: number } | null>(null);
+  const showInTree = (key: Connection["key"]) => setTreeReload((current) => ({ key, n: (current?.n ?? 0) + 1 }));
 
   /** Opens the session of tab `id`, and gives the tab its session or the refusal. */
   const startSession = (id: number, key: Connection["key"]) => {
@@ -216,24 +463,310 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   };
 
   const duplicateTab = (id: number) => {
-    const tab = tabsRef.current.tabs.find((candidate) => candidate.id === id);
+    const focused = focusedOf(tabsRef.current.groups, id);
+    const tab = tabsRef.current.tabs.find((candidate) => candidate.id === focused);
     if (!tab) return;
+    if (tab.quick) {
+      // A quick connection is opened again from what was typed.
+      void openQuick(tab.quick.text, tab.quick.legacyAlgorithms);
+      return;
+    }
     const copy = newTabId();
     setTabs((current) => duplicated(current, tab, copy));
-    startSession(copy, tab.key);
+    // A tab of files alone is copied as one: its explorer opens its own channel.
+    if (tab.session.kind !== "noTerminal") startSession(copy, tab.key);
   };
+
+  /** Splits the focused pane of the tab in front: a new session of the same connection beside
+   *  it (`row`) or below it (`column`), which takes the focus (SSH-40). */
+  const splitPane = (leader: number, direction: Direction) => {
+    const current = tabsRef.current;
+    const focused = focusedOf(current.groups, leader);
+    const of = current.tabs.find((candidate) => candidate.id === focused);
+    if (!of) return;
+    const id = newTabId();
+    const pane: Tab = { ...of, id, session: { kind: "opening" }, customName: null, remoteTitle: null };
+    setTabs((now) => splitTab(now, focused, direction, pane));
+    if (of.quick) {
+      // A quick connection's pane is opened again from what was typed: no file holds it.
+      void commands.openQuickSession(of.quick.text, of.quick.legacyAlgorithms, OPENING_SIZE).then((result) => {
+        setTabs((now) =>
+          withSession(
+            now,
+            id,
+            result.status === "ok"
+              ? { kind: "open", session: result.data.session }
+              : { kind: "refused", message: errorText(t, "open", result.error) },
+          ),
+        );
+      });
+    } else {
+      startSession(id, of.key);
+    }
+  };
+
+  /** What a pane key does to the tab in front. */
+  const paneAction = (action: (typeof PANE_KEYS)[number]["action"]) => {
+    if (action.kind === "newWindow") {
+      void commands.openWindow([]);
+      return;
+    }
+    const current = tabsRef.current;
+    const leader = current.active;
+    if (leader === null) return;
+    const focused = focusedOf(current.groups, leader);
+    const layout = current.groups.get(leader)?.layout;
+    switch (action.kind) {
+      case "split":
+        splitPane(leader, action.direction);
+        return;
+      case "close":
+        requestClose([focused], false);
+        return;
+      case "zoom":
+        setTabs((now) => withGroup(now, leader, (group) => ({ ...group, zoomed: !group.zoomed })));
+        return;
+      case "focus": {
+        const next = layout ? neighbour(layout, focused, action.side) : null;
+        if (next !== null) setTabs((now) => focusedPane(now, next));
+        return;
+      }
+      case "resize":
+        setTabs((now) => withGroup(now, leader, (group) => ({ ...group, layout: resized(group.layout, focused, action.side) })));
+        return;
+      case "swap": {
+        const other = layout ? neighbour(layout, focused, action.side) : null;
+        if (other !== null) {
+          setTabs((now) => withGroup(now, leader, (group) => ({ ...group, layout: swapped(group.layout, focused, other) })));
+        }
+        return;
+      }
+      case "moveToNewWindow":
+        void moveToWindow([focused], null);
+        return;
+      default: {
+        const unknown: never = action;
+        return unknown;
+      }
+    }
+  };
+
+  /** Lays the tab's panes out as an even grid, as WinSSHTerm's tiling does. */
+  const tilePanes = (leader: number) =>
+    setTabs((now) => withGroup(now, leader, (group) => ({ ...group, layout: tiled(panesOf(now.groups, leader)), zoomed: false })));
 
   /** Connects a tab's disconnected or failed session again, in the same tab (TERM-6): its
    *  questions are asked in this window, and nothing typed before is sent again. */
   const reconnectTab = (id: number) => {
-    const tab = tabsRef.current.tabs.find((candidate) => candidate.id === id);
+    const focused = focusedOf(tabsRef.current.groups, id);
+    const tab = tabsRef.current.tabs.find((candidate) => candidate.id === focused);
     const session = tab ? sessionOf(tab) : null;
     if (session !== null) void commands.reconnectSession(session);
   };
 
+  /** Moves panes to the window `to`, or a new one (`null`), their sessions kept (SSH-41): that
+   *  window attaches its views, and these are dropped here without closing anything. A pane
+   *  whose session is not open stays. */
+  const moveToWindow = async (ids: readonly number[], to: string | null) => {
+    const moving = tabsRef.current.tabs.filter((tab) => ids.includes(tab.id) && movedOf(tab) !== null);
+    const moved = moving.flatMap((tab) => movedOf(tab) ?? []);
+    if (moved.length === 0) return;
+    const result = to === null ? await commands.openWindow(moved) : await commands.moveTabs(to, moved);
+    if (result.status !== "ok") return;
+    setTabs((current) => moving.reduce((acc, tab) => closed(acc, tab.id), current));
+  };
+
+  /** Asked to close the window: its tabs close first, asking as the settings say. */
+  const closeWindow = () => {
+    const closing = tabsRef.current.tabs;
+    const question = settingsRef.current?.closeQuestion ?? "liveSession";
+    const { ask, live } = asksBeforeClosing(question, closing, statesRef.current);
+    const first = closing[0];
+    if (ask && first) {
+      setConfirmClose({ ids: closing.map((tab) => tab.id), live, name: tabLabel(first, settingsRef.current?.remoteTitle ?? false), window: true });
+    } else {
+      void windowClosing().then(() => {
+        closeNow(closing.map((tab) => tab.id));
+        void commands.closeWindow();
+      });
+    }
+  };
+  const closeWindowRef = useRef(closeWindow);
+  closeWindowRef.current = closeWindow;
+
+  /** Connects a pane restored from the last run (SSH-46), as when it is opened. */
+  const connectWaiting = (id: number) => {
+    const tab = tabsRef.current.tabs.find((candidate) => candidate.id === id);
+    if (!tab || tab.session.kind !== "waiting") return;
+    setTabs((current) => withSession(current, id, { kind: "opening" }));
+    startSession(id, tab.key);
+  };
+
+  // The workspace (SSH-46, WORK-6): this window's saved tabs come back at start, waiting to
+  // connect unless the core says they connect; from then on its layout is saved as it changes.
+  // Nothing is saved before the saved one was read, and nothing once the window is closing.
+  const [restored, setRestored] = useState(false);
+  const closingRef = useRef(false);
+  useEffect(() => {
+    const restore = async () => {
+      const result = await commands.restoreWorkspace();
+      const saved = result.status === "ok" ? result.data : null;
+      if (saved && saved.window.tabs.length > 0) {
+        const listing = await commands.listConnections();
+        if (listing.status === "ok") {
+          const back = restoredTabs(saved.window, listing.data.connections, newTabId);
+          setTabs((current) => (current.tabs.length === 0 ? back : current));
+          if (saved.connect) {
+            for (const pane of waitingPanes(back)) {
+              setTabs((current) => withSession(current, pane.id, { kind: "opening" }));
+              startSession(pane.id, pane.key);
+            }
+          }
+        }
+      }
+      setRestored(true);
+    };
+    void restore();
+  }, []);
+  useEffect(() => {
+    if (!restored || closingRef.current) return;
+    const timer = setTimeout(() => {
+      if (!closingRef.current) void commands.saveWindowLayout(savedOf(tabs));
+    }, LAYOUT_SAVE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [tabs, restored]);
+  /** The window closes for good: the core keeps or drops its layout, before its tabs go. */
+  const windowClosing = async () => {
+    closingRef.current = true;
+    await commands.windowClosing();
+  };
+
+  // This window's part of several (SSH-41): the tabs moved to it, the other windows a tab can
+  // go to, and closing it once its tabs are closed.
+  useEffect(() => {
+    const take = async () => {
+      const result = await commands.takeArrivingTabs();
+      if (result.status !== "ok" || result.data.length === 0) return;
+      setTabs((current) => result.data.reduce((acc, moved) => adopted(acc, tabOfMoved(moved, newTabId())), current));
+    };
+    const others = async () => {
+      const result = await commands.otherWindows();
+      if (result.status === "ok") setWindows(result.data);
+    };
+    void commands.pageClosesWindow();
+    void take();
+    void others();
+    const listening = [
+      events.tabsArriving.listen(() => void take()),
+      events.windowsChanged.listen(() => void others()),
+      events.windowCloseRequested.listen(() => closeWindowRef.current()),
+    ];
+    return () => {
+      for (const unlisten of listening) void unlisten.then((stop) => stop());
+    };
+  }, []);
+
+  /** Runs a command of the palette or of its keys (SSH-47). One that needs a tab does nothing
+   *  while there is none. */
+  const runCommand = (id: CommandId) => {
+    const active = tabsRef.current.active;
+    if (needsTab(id) && active === null) return;
+    switch (id) {
+      case "command_palette":
+        setPaletteOpen(true);
+        return;
+      case "toggle_side_panel":
+        setPanel(toggled);
+        return;
+      case "full_screen":
+        void commands.toggleFullScreen();
+        return;
+      case "open_settings":
+        openSettings();
+        return;
+      case "new_connection":
+        askSidebar("add");
+        return;
+      case "quick_connect":
+        askSidebar("quick");
+        return;
+      case "open_team_folder":
+        askSidebar("openFolder");
+        return;
+      case "network_profiles":
+        askSidebar("profiles");
+        return;
+      case "import_openssh":
+        askSidebar("import");
+        return;
+      case "keys_page":
+        openSettings("keys");
+        return;
+      case "known_hosts":
+        openSettings("knownHosts");
+        return;
+      case "close_tab":
+        if (active !== null) requestClose([active]);
+        return;
+      case "next_tab":
+      case "previous_tab":
+        setTabs((current) => cycled(current, id === "next_tab" ? 1 : -1));
+        return;
+      case "rename_tab":
+        if (active !== null) setRenaming(active);
+        return;
+      case "duplicate_tab":
+        if (active !== null) duplicateTab(active);
+        return;
+      case "reconnect_tab":
+        if (active !== null) reconnectTab(active);
+        return;
+      case "split_right":
+        paneAction({ kind: "split", direction: "row" });
+        return;
+      case "split_down":
+        paneAction({ kind: "split", direction: "column" });
+        return;
+      case "close_pane":
+        paneAction({ kind: "close" });
+        return;
+      case "zoom_pane":
+        paneAction({ kind: "zoom" });
+        return;
+      case "tile_panes":
+        if (active !== null) tilePanes(active);
+        return;
+      case "toggle_files": {
+        // As the tab's menu does: a server reached over SSH, its terminal open (SSH-53).
+        const tab = tabsRef.current.tabs.find((candidate) => candidate.id === active);
+        if (tab && hasFiles(tab) && tab.session.kind !== "noTerminal") setTabs((current) => withFilesPanel(current, tab.id, !tab.filesPanel));
+        return;
+      }
+      case "search_scrollback":
+        if (active !== null) {
+          const pane = focusedOf(tabsRef.current.groups, active);
+          setSearchAsked((now) => ({ pane, times: now.times + 1 }));
+        }
+        return;
+      default: {
+        const unknown: never = id;
+        return unknown;
+      }
+    }
+  };
+  const runRef = useRef(runCommand);
+  runRef.current = runCommand;
+  // The keys in force: the settings' own over each command's default.
+  const currentKeys = useMemo(() => bindings(settings?.shortcuts ?? {}), [settings]);
+  const keysRef = useRef(currentKeys);
+  keysRef.current = currentKeys;
+  useEffect(() => setKeysInForce(currentKeys), [currentKeys]);
+
   /** Closing tabs ends their sessions, asking first as the settings say (WORK-1). */
-  const requestClose = (ids: readonly number[]) => {
-    const closing = tabsRef.current.tabs.filter((tab) => ids.includes(tab.id));
+  const requestClose = (ids: readonly number[], whole = true) => {
+    // A strip's tab is every pane of it; a pane alone when `whole` is false (SSH-40).
+    const panes = whole ? ids.flatMap((id) => panesOf(tabsRef.current.groups, id)) : ids;
+    const closing = tabsRef.current.tabs.filter((tab) => panes.includes(tab.id));
     if (closing.length === 0) return;
     const question = settingsRef.current?.closeQuestion ?? "liveSession";
     const { ask, live } = asksBeforeClosing(question, closing, statesRef.current);
@@ -253,7 +786,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     setTabs((current) => ids.reduce((acc, id) => closed(acc, id), current));
   };
 
-  const active = tabs.tabs.find((tab) => tab.id === tabs.active);
+  const strip = stripTabs(tabs);
+  const active = strip.find((tab) => tab.id === tabs.active);
   const remoteTitles = settings?.remoteTitle ?? false;
 
   // The window's title follows the tab in front, by the settings' pattern (SSH-23).
@@ -273,13 +807,23 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         <Sidebar
           onHide={() => setPanel(HIDDEN)}
           onOpen={openConnection}
+          onOpenFiles={openFiles}
           activeKey={active ? active.key : null}
           followActiveTab={settings?.followActiveTab ?? false}
+          onQuick={openQuick}
+          reloadTo={treeReload}
+          request={sidebarRequest}
         />
       )}
       <main className="main" aria-label={t("sessions.label")}>
+        {(() => {
+          const offer = offered(update);
+          return offer !== null && !noticeLater && installing === null ? (
+            <UpdateNotice offer={offer} onUpdate={() => setInstalling(offer)} onLater={() => setNoticeLater(true)} />
+          ) : null;
+        })()}
         <TabStrip
-          tabs={tabs}
+          tabs={{ ...tabs, tabs: strip }}
           states={states}
           remoteTitles={remoteTitles}
           onActivate={(id) => setTabs((current) => ({ ...current, active: id }))}
@@ -288,52 +832,177 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           onRename={setRenaming}
           onDuplicate={duplicateTab}
           onReconnect={reconnectTab}
+          onLog={(id) => {
+            const tab = tabsRef.current.tabs.find((candidate) => candidate.id === id);
+            const session = tab ? sessionOf(tab) : null;
+            if (session !== null) toggleLog(session);
+          }}
+          onSplit={splitPane}
+          onTile={tilePanes}
+          splitTabs={new Set(tabs.groups.keys())}
+          windows={windows}
+          onMoveToWindow={(id, to) => void moveToWindow(panesOf(tabsRef.current.groups, id), to)}
+          onToggleFiles={(id) => setTabs((current) => withFilesPanel(current, id, !current.tabs.find((tab) => tab.id === id)?.filesPanel))}
           onMove={(id, to) => setTabs((current) => moved(current, id, to))}
         />
         <div className="workspace">
-          {tabs.tabs.map((tab) => (
-            <div
-              key={tab.id}
-              id={`tab-panel-${tab.id}`}
-              role="tabpanel"
-              aria-labelledby={`tab-${tab.id}`}
-              className="tab-panel"
-              hidden={tab.id !== tabs.active}
-            >
-              <TabContent
-                tab={tab}
-                visible={tab.id === tabs.active}
-                states={states}
-                legacy={legacy}
-                settings={settings}
-                onTitle={(session, text) => setTabs((current) => withRemoteTitle(current, session, text))}
-              />
-            </div>
-          ))}
+          {strip.map(({ id }) => {
+            const group = tabs.groups.get(id);
+            const focused = group?.focused ?? id;
+            const content = (paneId: number, shown: boolean) => {
+              const pane = tabs.tabs.find((candidate) => candidate.id === paneId);
+              return pane ? (
+                // The pane the pointer goes down in takes the focus.
+                <div
+                  className="pane-body"
+                  data-environment={pane.environment?.tone}
+                  data-environment-border={(pane.environment && settings?.environmentBorder) || undefined}
+                  onPointerDownCapture={() => paneId !== focused && setTabs((now) => focusedPane(now, paneId))}
+                >
+                  {/* The server's environment type, always written (SSH-131, CONN-3). */}
+                  {pane.environment && (
+                    <div className="pane-header">
+                      <span className={`badge tone-${pane.environment.tone}`}>{pane.environment.name}</span>
+                    </div>
+                  )}
+                  <TabContent
+                    tab={pane}
+                    visible={id === tabs.active && shown}
+                    focused={paneId === focused}
+                    states={states}
+                    legacy={legacy}
+                    notices={notices}
+                    notSaved={notSaved}
+                    onDismissNotSaved={dismissNotSaved}
+                    logFailed={logFailed}
+                    onDismissLogFailed={dismissLogFailed}
+                    logs={logs}
+                    logsOpen={logsOpen}
+                    onToggleLog={toggleLog}
+                    onLog={setLogOf}
+                    settings={settings}
+                    scheme={chooseScheme(schemes, tabSchemes.get(paneId) ?? null, settings?.scheme ?? SYSTEM_SCHEME)}
+                    searchAsked={searchAsked.pane === paneId ? searchAsked.times : 0}
+                    onTitle={(session, text) => setTabs((current) => withRemoteTitle(current, session, text))}
+                    onSaveQuick={(target) => setSavingQuick({ tab: paneId, target })}
+                    onKnownHosts={openKnownHosts}
+                    onConnect={() => connectWaiting(paneId)}
+                  />
+                </div>
+              ) : null;
+            };
+            return (
+              <div
+                key={id}
+                id={`tab-panel-${id}`}
+                role="tabpanel"
+                aria-labelledby={`tab-${id}`}
+                className="tab-panel"
+                hidden={id !== tabs.active}
+              >
+                {group ? (
+                  <Panes
+                    layout={group.layout}
+                    zoomed={group.zoomed}
+                    focused={focused}
+                    pane={content}
+                    onSizes={(path, sizes) =>
+                      setTabs((now) => withGroup(now, id, (g) => ({ ...g, layout: withSizes(g.layout, path, sizes) })))
+                    }
+                  />
+                ) : (
+                  content(id, true)
+                )}
+              </div>
+            );
+          })}
           {!active && <EmptyState icon="session" title={t("sessions.emptyTitle")} text={t("sessions.emptyText")} />}
         </div>
       </main>
       <Prompts />
+      {paletteOpen && (
+        <CommandPalette
+          hasTab={tabs.active !== null}
+          onCancel={() => setPaletteOpen(false)}
+          onRun={(id) => {
+            setPaletteOpen(false);
+            // After the palette has closed, so what the command opens takes the focus.
+            requestAnimationFrame(() => runRef.current(id));
+          }}
+        />
+      )}
+      {asking && (
+        <MissingValues
+          connectionKey={asking.connection.key}
+          name={displayName(asking.connection)}
+          missing={asking.missing}
+          onCancel={() => setAsking(null)}
+          onSaved={() => {
+            const { connection, then } = asking;
+            setAsking(null);
+            openThen(connection, then);
+          }}
+        />
+      )}
+      {savingQuick && (
+        <ConnectionDialog
+          // A quick connection is saved among the personal ones; moving it to a team folder is
+          // the tree's.
+          mode={{ kind: "add", places: savePlaces([]) }}
+          initial={quickForm(savingQuick.target)}
+          said={SAVE_QUICK_SECTIONS}
+          onCancel={() => setSavingQuick(null)}
+          onChanged={showInTree}
+          onSaved={(key) => {
+            const saving = savingQuick;
+            setSavingQuick(null);
+            const name = quickForm(saving.target).name;
+            setTabs((current) => savedQuick(current, saving.tab, key, name));
+            showInTree(key);
+          }}
+        />
+      )}
       {settingsOpen !== null &&
         (settings ? (
           <SettingsDialog
             settings={settings}
-            problem={settingsProblem}
+            problem={settingsProblem === null ? null : problemText(t, settingsProblem)}
             category={settingsOpen}
             onCategory={openSettings}
             onClose={() => setSettingsOpen(null)}
+            knownHostsQuery={knownHostsQuery}
+            update={update}
+            onCheckUpdate={() => void checkForUpdate()}
+            onInstallUpdate={(offer) => {
+              setSettingsOpen(null);
+              setInstalling(offer);
+            }}
+            schemes={schemes}
+            onSchemeDraft={(id, colors) =>
+              setSchemes((current) => current.map((scheme) => (scheme.id === id ? { ...scheme, colors } : scheme)))
+            }
+            onSchemesChanged={reloadSchemes}
           />
         ) : (
           <SettingsUnavailable onClose={() => setSettingsOpen(null)} />
         ))}
+      {installing && <UpdateDialog offer={installing} onClose={() => setInstalling(null)} />}
       {confirmClose && (
         <CloseSessions
           live={confirmClose.live}
           name={confirmClose.name}
           onCancel={() => setConfirmClose(null)}
           onClose={() => {
-            closeNow(confirmClose.ids);
+            const { ids, window } = confirmClose;
             setConfirmClose(null);
+            if (window) {
+              void windowClosing().then(() => {
+                closeNow(ids);
+                void commands.closeWindow();
+              });
+            } else {
+              closeNow(ids);
+            }
           }}
         />
       )}
@@ -442,27 +1111,80 @@ function SettingsUnavailable({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** Saving a quick connection opens on what was typed, and how it logs in. */
+const SAVE_QUICK_SECTIONS: ReadonlySet<Section> = new Set(["general", "authentication"]);
+
 function TabContent({
   tab,
   visible,
+  focused,
   states,
   legacy,
+  notices,
+  notSaved,
+  onDismissNotSaved,
+  logFailed,
+  onDismissLogFailed,
+  logs,
+  logsOpen,
+  onToggleLog,
+  onLog,
   settings,
+  scheme,
+  searchAsked,
   onTitle,
+  onSaveQuick,
+  onKnownHosts,
+  onConnect,
 }: {
   tab: Tab;
   visible: boolean;
+  /** It is its tab's focused pane: its terminal takes the keys. */
+  focused: boolean;
   states: ReadonlyMap<number, SessionStateItem>;
   legacy: ReadonlyMap<number, readonly string[]>;
+  /** What each session's options did (SSH-71). */
+  notices: ReadonlyMap<number, readonly SessionNoticeItem[]>;
+  /** Why the keychain did not keep the password a session's person asked to remember. */
+  notSaved: ReadonlyMap<number, string>;
+  onDismissNotSaved: (session: number) => void;
+  /** Why a session's log could not be written (SSH-50). */
+  logFailed: ReadonlyMap<number, string>;
+  onDismissLogFailed: (session: number) => void;
+  logs: ReadonlyMap<number, readonly string[]>;
+  logsOpen: ReadonlySet<number>;
+  onToggleLog: (session: number) => void;
+  onLog: (session: number, lines: readonly string[]) => void;
   settings: Settings | null;
+  /** Its color scheme, and the name its files gave that the person does not have. */
+  scheme: SchemeChoice;
+  /** Its terminal's count of searches the palette asked for (SSH-49). */
+  searchAsked: number;
   /** The program of session `session` set its terminal's title. */
   onTitle: (session: number, title: string) => void;
+  /** Saves the tab's quick connection, in the connection editor. */
+  onSaveQuick: (target: QuickItem) => void;
+  /** Opens the known hosts page searching for `host`. */
+  onKnownHosts: (host: string) => void;
+  /** Connects a pane restored from the last run. */
+  onConnect: () => void;
 }) {
   const { t } = useTranslation("shell");
   const session = tab.session;
   switch (session.kind) {
+    case "waiting":
+      return (
+        <div className="session-waiting">
+          <p className="session-status">{t("session.waiting")}</p>
+          <button type="button" className="button button-primary" autoFocus={visible && focused} onClick={onConnect}>
+            {t("session.connect")}
+          </button>
+        </div>
+      );
     case "opening":
       return <p className="session-status">{t("session.opening")}</p>;
+    case "noTerminal":
+      return <FileExplorer connection={tab.key} name={tab.name} />;
     case "refused":
       return (
         <p className="session-status session-trouble" role="alert">
@@ -475,14 +1197,67 @@ function TabContent({
       const text = state ? stateText(state) : null;
       const refused = state ? refusedKey(state) : null;
       const weak = legacy.get(session.session) ?? [];
+      const unsaved = notSaved.get(session.session) ?? null;
+      const said = (notices.get(session.session) ?? []).map(noticeText);
+      const unlogged = logFailed.get(session.session) ?? null;
       return (
         <>
+          {tab.quick && (
+            <div className="session-banner session-quick" role="status">
+              <span>{t("quick.notSaved", { target: tab.quick.text })}</span>
+              <button type="button" className="button" onClick={() => tab.quick && onSaveQuick(tab.quick)}>
+                {t("quick.save")}
+              </button>
+            </div>
+          )}
+          {scheme.missing !== null && (
+            <p className="session-banner session-scheme" role="status">
+              <span>{t("schemes.missing", { name: scheme.missing })}</span>
+            </p>
+          )}
           {/* Never silent (ADR-019): a session on a legacy algorithm names it while it lasts. */}
           {weak.length > 0 && (
             <p className="session-banner" role="status">
               <Icon name="unencrypted" />
               <span>{t("session.legacyAlgorithms", { algorithms: weak.join(", ") })}</span>
             </p>
+          )}
+          {/* What the session's options did (SSH-71): a forwarded agent warns while it lasts. */}
+          {said.map((notice) => (
+            <p key={notice.key} className="session-banner" role="status">
+              <Icon name={notice.warning ? "unencrypted" : "error"} />
+              <span>{t(notice.key, { ...notice.values })}</span>
+            </p>
+          ))}
+          {unsaved !== null && (
+            <div className="session-banner session-notice" role="status">
+              <Icon name="error" />
+              <span>{t("session.secretNotSaved", { detail: unsaved })}</span>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label={t("session.dismiss")}
+                title={t("session.dismiss")}
+                onClick={() => onDismissNotSaved(session.session)}
+              >
+                <Icon name="close" />
+              </button>
+            </div>
+          )}
+          {unlogged !== null && (
+            <div className="session-banner session-notice" role="status">
+              <Icon name="error" />
+              <span>{t("session.logFailed", { detail: unlogged })}</span>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label={t("session.dismiss")}
+                title={t("session.dismiss")}
+                onClick={() => onDismissLogFailed(session.session)}
+              >
+                <Icon name="close" />
+              </button>
+            </div>
           )}
           {refused && (
             <section className="key-refused" role="alert" aria-labelledby={`key-refused-${tab.id}`}>
@@ -493,23 +1268,44 @@ function TabContent({
               <p className="key-refused-text">{t(refused.body.key, { ...refused.body.values })}</p>
               <p className="key-refused-where">{t(refused.where.key, { ...refused.where.values })}</p>
               <p className="key-refused-text">{t(refused.todo.key, { ...refused.todo.values })}</p>
+              <div>
+                <button type="button" className="button" onClick={() => onKnownHosts(refused.title.values.host ?? "")}>
+                  {t("knownHosts.open")}
+                </button>
+              </div>
             </section>
           )}
           {/* A refused key never connected: there is no terminal to show under it. */}
           {settings && !refused && (
-            <TerminalView
+            <div className="tab-split">
+              <TerminalView
+                session={session.session}
+                colors={scheme.scheme ? terminalColors(scheme.scheme.colors) : null}
+                visible={visible}
+                focused={focused}
+                settings={settings}
+                label={tab.name}
+                guardedType={tab.guardedType}
+                tint={settings.environmentTint ? (tab.environment?.tone ?? null) : null}
+                searchAsked={searchAsked}
+                onTitle={(title) => onTitle(session.session, title)}
+              />
+              {/* Beside the terminal, on the session's connection when it can be (ADR-021). */}
+              {tab.filesPanel && <FileExplorer connection={tab.key} name={tab.name} />}
+            </div>
+          )}
+          {logsOpen.has(session.session) && (
+            <LogPanel
               session={session.session}
-              visible={visible}
-              settings={settings}
-              label={tab.name}
-              guardedType={tab.guardedType}
-              onTitle={(title) => onTitle(session.session, title)}
+              lines={logs.get(session.session) ?? []}
+              onLines={(lines) => onLog(session.session, lines)}
+              onClose={() => onToggleLog(session.session)}
             />
           )}
           {state && text && (
             <p className={isTrouble(state) ? "session-status session-trouble" : "session-status"} role="status">
               {isTrouble(state) && <Icon name="error" />}
-              <span>{t(text.key, { ...text.values })}</span>
+              <span>{sayText(t, text)}</span>
             </p>
           )}
         </>

@@ -17,9 +17,10 @@ use tokio::task::JoinHandle;
 use crate::Secret;
 use crate::auth::authenticate;
 use crate::hostkeys::{self, HostKeyTypes, KnownHosts};
+use crate::log::Log;
 use crate::{
-    Algorithms, ConnectionState, HopSpec, HostInfo, Interaction, KnockSequence, ProxySpec,
-    RouteSpec, RouteStage, SecretRequest, Target, TransportError,
+    Algorithms, ConnectionState, HopSpec, HostInfo, Interaction, KnockSequence, LogEvent,
+    ProxySpec, RouteSpec, RouteStage, SecretRequest, Target, TransportError, Via,
 };
 
 /// How many questions a hop's handshake is waiting on a person to answer. The hop's connect
@@ -97,6 +98,11 @@ impl Interaction for Timed {
         self.inner.confirm_another_connection(request).await
     }
 
+    async fn confirm_tool_before_connecting(&self, request: &crate::ToolBeforeConnecting) -> bool {
+        let _open = self.asking.open();
+        self.inner.confirm_tool_before_connecting(request).await
+    }
+
     async fn ask_password(&self, request: &SecretRequest) -> Option<crate::PasswordAnswer> {
         let _open = self.asking.open();
         self.inner.ask_password(request).await
@@ -108,6 +114,18 @@ impl Interaction for Timed {
 
     async fn remember_password(&self, hop: usize, password: &Secret) {
         self.inner.remember_password(hop, password).await;
+    }
+
+    async fn typed_password(&self, hop: &crate::PasswordHop) -> Option<Secret> {
+        self.inner.typed_password(hop).await
+    }
+
+    async fn typed_password_accepted(&self, hop: &crate::PasswordHop, password: &Secret) {
+        self.inner.typed_password_accepted(hop, password).await;
+    }
+
+    async fn forget_typed_password(&self, hop: &crate::PasswordHop) {
+        self.inner.forget_typed_password(hop).await;
     }
 }
 
@@ -299,7 +317,35 @@ impl Lifecycle {
 }
 
 /// Session handler for a hop: verifies the server key and reports if it goes down.
+/// Where the channels a server opens for a remote forward go, by the port it listens on
+/// (SSH-67): each forward's receiver.
+pub(crate) type Forwarded =
+    Arc<Mutex<std::collections::HashMap<u32, tokio::sync::mpsc::UnboundedSender<ByteStream>>>>;
+
+/// Whether a session of the route asked its server to forward the person's agent (SSH-71):
+/// until then, an `auth-agent@openssh.com` channel the server opens is refused.
+pub(crate) type AgentForwarding = Arc<std::sync::atomic::AtomicBool>;
+
+/// The route's X11 forwarding, once a session asked for it (SSH-72): until then, an `x11`
+/// channel the server opens is refused.
+pub(crate) type X11Slot = Arc<Mutex<Option<Arc<crate::x11::X11Forwarding>>>>;
+
+/// Whether a channel a server opens on its own (a remote forward's, the agent's) is accepted:
+/// only from the route's last hop, the server the sessions are on, and only for what was asked
+/// of it. A jump server never gets one: it was asked for nothing.
+fn accepts_server_channel(last_hop: bool, asked: bool) -> bool {
+    last_hop && asked
+}
+
 pub(crate) struct HopHandler {
+    /// The remote forwards of the route (only the last hop's server opens such channels).
+    forwarded: Forwarded,
+    /// Whether the agent may be forwarded to the last hop.
+    agent_forwarding: AgentForwarding,
+    /// The X11 forwarding of the last hop, once asked for.
+    x11: X11Slot,
+    /// This hop is the route's last: the server itself.
+    last_hop: bool,
     hop: usize,
     host: String,
     port: u16,
@@ -309,24 +355,114 @@ pub(crate) struct HopHandler {
     lifecycle: Lifecycle,
     /// What the last key exchange agreed on (a rekey updates it).
     algorithms: Arc<Mutex<Option<Algorithms>>>,
+    log: Log,
 }
 
 impl client::Handler for HopHandler {
     type Error = russh::Error;
 
+    /// A channel the server opens for a remote forward: handed to the forward listening on that
+    /// port; one nobody asked for is refused.
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        _connected_address: &str,
+        connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        let sender = self
+            .forwarded
+            .lock()
+            .expect("lock poisoned")
+            .get(&connected_port)
+            .cloned();
+        match sender {
+            Some(sender) if accepts_server_channel(self.last_hop, true) => {
+                reply.accept().await;
+                let _ = sender.send(ByteStream::new(channel.into_stream()));
+            }
+            Some(_) | None => drop(reply),
+        }
+        Ok(())
+    }
+
+    /// A channel the server opens to use the person's agent (SSH-71): accepted only from the
+    /// last hop once a session asked for agent forwarding, and then joined to the system's agent
+    /// (`$SSH_AUTH_SOCK`; on Windows the OpenSSH agent's pipe, then Pageant). Its keys never
+    /// leave the agent: the server can only ask it to sign while the channel is open. Any other
+    /// is refused, so a jump server, or a server nobody asked, gets nothing.
+    async fn server_channel_open_x11(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        // Accepted only from the last hop once a session asked (SSH-72), and then only joined
+        // to the display if its first packet carries the made-up cookie (`X11Forwarding::serve`).
+        let forwarding = self.x11.lock().expect("lock poisoned").clone();
+        let Some(forwarding) = forwarding.filter(|_| accepts_server_channel(self.last_hop, true))
+        else {
+            drop(reply);
+            return Ok(());
+        };
+        reply.accept().await;
+        tokio::spawn(async move {
+            forwarding.serve(channel.into_stream()).await;
+        });
+        Ok(())
+    }
+
+    async fn server_channel_open_agent_forward(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        let asked = self
+            .agent_forwarding
+            .load(std::sync::atomic::Ordering::SeqCst);
+        if !accepts_server_channel(self.last_hop, asked) {
+            drop(reply);
+            return Ok(());
+        }
+        let Some(mut agent) = crate::agents::local_agent_stream().await else {
+            drop(reply);
+            return Ok(());
+        };
+        reply.accept().await;
+        tokio::spawn(async move {
+            let mut stream = channel.into_stream();
+            let _ = tokio::io::copy_bidirectional(&mut stream, &mut agent).await;
+        });
+        Ok(())
+    }
+
     async fn kex_done(
         &mut self,
         _shared_secret: Option<&[u8]>,
         names: &russh::Names,
-        _session: &mut client::Session,
+        session: &mut client::Session,
     ) -> Result<(), Self::Error> {
         let mac = names.client_mac.as_ref();
-        *self.algorithms.lock().expect("lock poisoned") = Some(Algorithms {
+        let algorithms = Algorithms {
             kex: names.kex.as_ref().to_string(),
             host_key: names.key.to_string(),
             cipher: names.cipher.as_ref().to_string(),
             mac: (mac != "none").then(|| mac.to_string()),
+        };
+        self.log.emit(|| LogEvent::Negotiated {
+            hop: self.hop,
+            server: String::from_utf8_lossy(session.remote_sshid())
+                .trim()
+                .to_string(),
+            algorithms: algorithms.clone(),
         });
+        *self.algorithms.lock().expect("lock poisoned") = Some(algorithms);
         Ok(())
     }
 
@@ -346,9 +482,26 @@ impl client::Handler for HopHandler {
                 self.port,
                 key,
                 &self.outcome,
+                &self.log,
             ) => Ok(trusted),
             _ = self.lifecycle.wait_lost_before(self.hop) => Ok(false),
         }
+    }
+
+    /// An OpenSSH server announces its host keys right after authentication, and with Nagle's
+    /// algorithm on (a connection with no terminal yet) whatever it sends next, such as the
+    /// first channel's confirmation, waits for our ACK of that announcement, which the system
+    /// delays (about 40 ms on Linux) when it has nothing to send (SSH-110). A keepalive carries
+    /// the ACK at once. It asks for a reply: `russh` 0.65.4 queues every keepalive as awaiting
+    /// one, and a server's reply to a later request (a remote forward's) would otherwise be
+    /// taken for this one's. The keys themselves are not used.
+    async fn openssh_ext_host_keys_announced(
+        &mut self,
+        _keys: Vec<russh::keys::PublicKey>,
+        session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        let _ = session.send_keepalive(true);
+        Ok(())
     }
 
     async fn disconnected(
@@ -433,6 +586,12 @@ pub struct Route {
     child: Mutex<Option<HopProcess>>,
     /// What the last hop's key exchange agreed on; `None` for a proxy alone.
     algorithms: Option<Arc<Mutex<Option<Algorithms>>>>,
+    /// Where the channels of remote forwards go (SSH-67).
+    forwarded: Forwarded,
+    /// Whether the last hop may use the person's agent (SSH-71).
+    agent_forwarding: AgentForwarding,
+    /// The last hop's X11 forwarding, once asked for (SSH-72).
+    x11: X11Slot,
 }
 
 impl Route {
@@ -453,6 +612,17 @@ impl Route {
         known_hosts: &KnownHosts,
         ui: Arc<dyn Interaction>,
         observe: &(dyn Fn(RouteStage) + Send + Sync),
+    ) -> Result<Route, TransportError> {
+        Self::connect_logged(spec, known_hosts, ui, observe, Log::default()).await
+    }
+
+    /// [`Route::connect_observed`], telling `log` what each hop does (the connection log).
+    pub(crate) async fn connect_logged(
+        spec: &RouteSpec,
+        known_hosts: &KnownHosts,
+        ui: Arc<dyn Interaction>,
+        observe: &(dyn Fn(RouteStage) + Send + Sync),
+        log: Log,
     ) -> Result<Route, TransportError> {
         if spec.hops.is_empty() && spec.proxy.is_none() {
             return Err(TransportError::Other("the route has no hops".into()));
@@ -480,7 +650,9 @@ impl Route {
         }
         // Human interaction is not part of the network handshake timeout.
         let mut proxy = spec.proxy.clone();
+        // A SOCKS4 proxy has a user id and no password: nothing to ask.
         if let Some(proxy) = &mut proxy
+            && proxy.kind != crate::ProxyKind::Socks4
             && let (Some(user), None) = (&proxy.user, &proxy.password)
         {
             proxy.password = Some(
@@ -514,6 +686,9 @@ impl Route {
         let mut negotiated = Vec::new();
         let known = Arc::new(known_hosts.clone());
         let lifecycle = Lifecycle::new();
+        let forwarded: Forwarded = Arc::new(Mutex::new(std::collections::HashMap::new()));
+        let agent_forwarding = AgentForwarding::default();
+        let x11 = X11Slot::default();
         let mut sessions: Vec<Arc<Handle<HopHandler>>> = Vec::new();
         let mut child = None;
 
@@ -534,6 +709,10 @@ impl Route {
                 asking: asking.clone(),
             });
             let handler = HopHandler {
+                forwarded: forwarded.clone(),
+                agent_forwarding: agent_forwarding.clone(),
+                x11: x11.clone(),
+                last_hop: hop + 1 == spec.hops.len(),
                 hop,
                 host: hop_spec.host.clone(),
                 port: hop_spec.port,
@@ -542,7 +721,28 @@ impl Route {
                 outcome: outcome.clone(),
                 lifecycle: lifecycle.clone(),
                 algorithms,
+                log: log.clone(),
             };
+            log.emit(|| LogEvent::Reaching {
+                hop,
+                host: hop_spec.host.clone(),
+                port: hop_spec.port,
+                via: match (hop, &hop_spec.command, &proxy) {
+                    (0, Some(command), _) => Via::Command {
+                        program: command_words(command)
+                            .ok()
+                            .and_then(|words| words.into_iter().next())
+                            .unwrap_or_default(),
+                    },
+                    (0, None, Some(proxy)) => Via::Proxy {
+                        kind: proxy.kind,
+                        host: proxy.host.clone(),
+                        port: proxy.port,
+                    },
+                    (0, None, None) => Via::Tcp,
+                    _ => Via::PreviousHop,
+                },
+            });
             let timeout = spec.options.connect_timeout;
             let handshake = async {
                 match (sessions.last(), &hop_spec.command) {
@@ -638,7 +838,7 @@ impl Route {
                         }));
                     }
                 };
-                authenticate(&mut session, hop, hop_spec, &ui).await?;
+                authenticate(&mut session, hop, hop_spec, &ui, &log).await?;
                 Ok(session)
             };
             // Boxed: the handshake is a large future, and callers that wait on a route deep in
@@ -655,9 +855,15 @@ impl Route {
                                 | TransportError::HostKeyRevoked { .. }
                         )
                     });
-                    return Err(changed.unwrap_or(error));
+                    let error = changed.unwrap_or(error);
+                    log.emit(|| LogEvent::HopFailed {
+                        hop,
+                        message: error.to_string(),
+                    });
+                    return Err(error);
                 }
             };
+            log.emit(|| LogEvent::HopUp { hop });
             sessions.push(Arc::new(session));
         }
 
@@ -680,6 +886,9 @@ impl Route {
             child,
         );
         route.algorithms = negotiated.pop();
+        route.forwarded = forwarded;
+        route.agent_forwarding = agent_forwarding;
+        route.x11 = x11;
         Ok(route)
     }
 
@@ -689,7 +898,37 @@ impl Route {
             shape,
             child: Mutex::new(child),
             algorithms: None,
+            forwarded: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            agent_forwarding: AgentForwarding::default(),
+            x11: X11Slot::default(),
         }
+    }
+
+    /// The table remote forwards register their receivers in.
+    pub(crate) fn forwarded(&self) -> &Forwarded {
+        &self.forwarded
+    }
+
+    /// The route's X11 forwarding to `display` (SSH-72): the one already made for an earlier
+    /// session of the connection, so its made-up cookie stays valid, or a new one. `None` when
+    /// no cookie could be made up.
+    pub(crate) fn x11_forwarding(
+        &self,
+        display: &crate::x11::X11Display,
+    ) -> Option<Arc<crate::x11::X11Forwarding>> {
+        let mut slot = self.x11.lock().expect("lock poisoned");
+        if let Some(existing) = slot.as_ref() {
+            return Some(existing.clone());
+        }
+        let made = Arc::new(crate::x11::X11Forwarding::new(display.clone())?);
+        *slot = Some(made.clone());
+        Some(made)
+    }
+
+    /// Lets the last hop's server use the person's agent from now on (SSH-71).
+    pub(crate) fn allow_agent_forwarding(&self) {
+        self.agent_forwarding
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// What the last hop's key exchange agreed on (the server's, for an SSH session); `None`
@@ -708,7 +947,12 @@ impl Route {
     ) -> Result<Route, TransportError> {
         let mut proxy = spec.proxy.clone().expect("a proxy-only route has a proxy");
         let timeout = spec.options.connect_timeout;
-        if let (Some(user), None) = (&proxy.user, &proxy.password) {
+        // A SOCKS4 proxy has a user id and no password: nothing to ask.
+        if let (Some(user), None, false) = (
+            &proxy.user,
+            &proxy.password,
+            proxy.kind == crate::ProxyKind::Socks4,
+        ) {
             proxy.password = Some(
                 ui.ask_secret(&SecretRequest::ProxyPassword {
                     user: user.clone(),
@@ -1326,6 +1570,17 @@ fn spawn_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The barrier of SSH-71 and SSH-67: a channel a server opens on its own is taken only from
+    /// the last hop, and only for what was asked. A jump server that opens an agent channel, or
+    /// a server that opens one nobody asked for, gets a refusal.
+    #[test]
+    fn only_the_last_hop_gets_a_channel_and_only_when_asked() {
+        assert!(accepts_server_channel(true, true));
+        assert!(!accepts_server_channel(true, false), "not asked");
+        assert!(!accepts_server_channel(false, true), "a jump server");
+        assert!(!accepts_server_channel(false, false));
+    }
 
     #[test]
     fn a_hop_command_is_split_into_words_without_a_shell() {

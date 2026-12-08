@@ -13,8 +13,38 @@ export type Action =
   | "move"
   | "open"
   | "answer"
+  | "test"
+  | "readProfiles"
+  | "saveProfile"
+  | "deleteProfile"
+  | "readKnownHosts"
+  | "removeKnownHost"
+  | "trustAuthority"
+  | "saveLog"
+  | "saveScheme"
+  | "deleteScheme"
   | "readSettings"
-  | "saveSettings";
+  | "saveSettings"
+  | "openFolder"
+  | "closeFolder"
+  | "trust"
+  | "review"
+  | "accept"
+  | "saveValues"
+  | "readValues"
+  | "forgetValue"
+  | "readOnly"
+  | "export"
+  | "import"
+  | "checkUpdate"
+  | "installUpdate"
+  | "startXServer"
+  | "readAgents"
+  | "saveAgents"
+  | "readAudit"
+  | "openFiles"
+  | "listFiles"
+  | "changeFiles";
 
 function actionText(t: TFunction<"shell">, action: Action): string {
   switch (action) {
@@ -34,10 +64,70 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.open");
     case "answer":
       return t("shell:errors.actions.answer");
+    case "test":
+      return t("shell:errors.actions.test");
+    case "readProfiles":
+      return t("shell:errors.actions.readProfiles");
+    case "saveProfile":
+      return t("shell:errors.actions.saveProfile");
+    case "deleteProfile":
+      return t("shell:errors.actions.deleteProfile");
+    case "readKnownHosts":
+      return t("shell:errors.actions.readKnownHosts");
+    case "removeKnownHost":
+      return t("shell:errors.actions.removeKnownHost");
+    case "trustAuthority":
+      return t("shell:errors.actions.trustAuthority");
+    case "saveLog":
+      return t("shell:errors.actions.saveLog");
+    case "saveScheme":
+      return t("shell:errors.actions.saveScheme");
+    case "deleteScheme":
+      return t("shell:errors.actions.deleteScheme");
     case "readSettings":
       return t("shell:errors.actions.readSettings");
     case "saveSettings":
       return t("shell:errors.actions.saveSettings");
+    case "openFolder":
+      return t("shell:errors.actions.openFolder");
+    case "closeFolder":
+      return t("shell:errors.actions.closeFolder");
+    case "trust":
+      return t("shell:errors.actions.trust");
+    case "review":
+      return t("shell:errors.actions.review");
+    case "accept":
+      return t("shell:errors.actions.accept");
+    case "saveValues":
+      return t("shell:errors.actions.saveValues");
+    case "readValues":
+      return t("shell:errors.actions.readValues");
+    case "forgetValue":
+      return t("shell:errors.actions.forgetValue");
+    case "readOnly":
+      return t("shell:errors.actions.readOnly");
+    case "export":
+      return t("shell:errors.actions.export");
+    case "import":
+      return t("shell:errors.actions.import");
+    case "checkUpdate":
+      return t("shell:errors.actions.checkUpdate");
+    case "installUpdate":
+      return t("shell:errors.actions.installUpdate");
+    case "startXServer":
+      return t("shell:errors.actions.startXServer");
+    case "readAgents":
+      return t("shell:errors.actions.readAgents");
+    case "saveAgents":
+      return t("shell:errors.actions.saveAgents");
+    case "readAudit":
+      return t("shell:errors.actions.readAudit");
+    case "openFiles":
+      return t("shell:errors.actions.openFiles");
+    case "listFiles":
+      return t("shell:errors.actions.listFiles");
+    case "changeFiles":
+      return t("shell:errors.actions.changeFiles");
     default: {
       const unknown: never = action;
       return unknown;

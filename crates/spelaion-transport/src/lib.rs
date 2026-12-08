@@ -32,26 +32,47 @@
 //! - A [`ConnectionState`] only moves forward. Nothing is ever reopened or re-run on its own.
 //! - A [`Secret`] is never printed, and no message of [`TransportError`] holds one.
 
+mod agents;
 mod auth;
 mod connection;
 mod hostkeys;
+mod keygen;
 mod knock;
+mod known_hosts_page;
+mod log;
 mod proxy;
 mod route;
 mod secret;
+mod short_key;
 mod stream;
+mod x11;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use async_trait::async_trait;
 
-pub use connection::{ChannelEvent, Connection, SessionChannel, connect};
-pub use hostkeys::KnownHosts;
+pub use agents::{
+    AgentError, AgentKey, AgentKind, AgentState, KeyFile, add_key_file, agent_state,
+    default_key_files, key_file,
+};
+pub use connection::{
+    ChannelEvent, Connection, RemoteForward, SessionChannel, connect, connect_logged,
+};
+pub use hostkeys::{KnownHosts, TeamFile};
+pub use keygen::{
+    KeyFileError, canonical_public_line, change_passphrase, generate_key, public_line,
+    save_as_openssh,
+};
 pub use knock::{Knock, KnockProtocol, KnockSequence, knock};
+pub use known_hosts_page::{
+    HostPatterns, HostsFile, KnownHostLine, KnownHostsError, KnownHostsListing, LineKind,
+};
+pub use log::{AuthOutcome, ChannelKind, HostKeyVerdict, LogEvent, Via};
 pub use route::{ByteStream, Route};
 pub use secret::Secret;
-pub use stream::open_stream;
+pub use stream::{open_stream, open_stream_logged};
+pub use x11::X11Display;
 
 /// A route: an optional proxy, then hops in order. Each hop is reached through the one
 /// before it; the first, through the proxy when there is one.
@@ -115,6 +136,10 @@ pub struct ProxySpec {
 pub enum ProxyKind {
     /// SOCKS5; the proxy resolves the target's name.
     Socks5,
+    /// SOCKS4, and SOCKS4a for a name, which the proxy resolves (ROUTE-8). A user id and no
+    /// password: a route that gives a SOCKS4 proxy a password is refused. Not yet a value of a
+    /// network profile (SpelaionDB's file; SDB-568).
+    Socks4,
     /// HTTP `CONNECT`.
     Http,
 }
@@ -160,6 +185,10 @@ pub struct HopSpec {
     /// A specific private key. With an agent, only the agent key matching it is tried:
     /// trying them all hits `MaxAuthTries` on strict servers.
     pub identity_file: Option<PathBuf>,
+    /// The OpenSSH certificate of `identity_file`'s key, named in the server's own file; without
+    /// one, `<key>-cert.pub` beside the key is offered if it is there. A hop of a network
+    /// profile, SpelaionDB's file, has only the one beside the key (ADR-017).
+    pub certificate: Option<PathBuf>,
     pub password: Option<Secret>,
     /// External command whose stdin/stdout is the connection to this hop (like `ProxyCommand`).
     /// First hop only. It runs without a shell (SSH-30): its words are split as a shell would
@@ -210,6 +239,19 @@ pub struct AnotherConnection {
     pub user: String,
     /// How many session channels the connection had open when it refused.
     pub limit: usize,
+}
+
+/// What the person is asked the first time a team folder asks for one of their own tools to
+/// run before its servers connect (ADR-018). The transport never asks it: the core does,
+/// before the route opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolBeforeConnecting {
+    /// The tool's name, in the person's `ssh/tools.toml`.
+    pub tool: String,
+    /// The program it starts, as the person's definition names it.
+    pub program: String,
+    /// The team folder that asks: its root.
+    pub folder: PathBuf,
 }
 
 /// Something to ask the person while a route opens.
@@ -308,6 +350,13 @@ pub trait Interaction: Send + Sync {
     async fn confirm_another_connection(&self, _request: &AnotherConnection) -> bool {
         false
     }
+    /// A team folder asks for one of the person's own tools to run before its server
+    /// connects, for the first time: `true` lets it run, now and from then on (ADR-018). By
+    /// default it answers no, so an interaction that does not override it (the MCP server's,
+    /// the command line's) never runs one.
+    async fn confirm_tool_before_connecting(&self, _request: &ToolBeforeConnecting) -> bool {
+        false
+    }
     /// Asks for a hop's password ([`SecretRequest::Password`]); `None` cancels. By default it
     /// is [`Interaction::ask_secret`], never remembered.
     async fn ask_password(&self, request: &SecretRequest) -> Option<PasswordAnswer> {
@@ -327,6 +376,35 @@ pub trait Interaction: Send + Sync {
 
     /// Remembers `password` for hop `hop` (0-based), once the hop's server accepted it.
     async fn remember_password(&self, _hop: usize, _password: &Secret) {}
+
+    /// A password the person typed at hop `hop`'s prompt (0-based) for an earlier connection,
+    /// which this interaction keeps while a connection it logged in is up (ADR-025). It is
+    /// tried before asking; if the server refuses it,
+    /// [`Interaction::forget_typed_password`] is called and the person is asked. By default
+    /// there is none, so an interaction that does not override it (the MCP server's, the
+    /// command line's, an agent's) never answers a prompt with one.
+    async fn typed_password(&self, _hop: &PasswordHop) -> Option<Secret> {
+        None
+    }
+
+    /// Hop `hop`'s server accepted `password`, which the person typed at its prompt for this
+    /// connection, or which [`Interaction::typed_password`] gave. Never called for a password
+    /// the route carried (the keychain, a variable, a program) nor for a keyboard-interactive
+    /// answer, which may be a one-time code.
+    async fn typed_password_accepted(&self, _hop: &PasswordHop, _password: &Secret) {}
+
+    /// Hop `hop`'s server refused the password [`Interaction::typed_password`] gave: it is not
+    /// to be given again.
+    async fn forget_typed_password(&self, _hop: &PasswordHop) {}
+}
+
+/// The hop a typed password is for: its index (0-based) and the user and host it logs in as,
+/// as the route names them (ADR-025).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PasswordHop {
+    pub hop: usize,
+    pub user: String,
+    pub host: String,
 }
 
 /// Headless: rejects unknown hosts and answers no question.
@@ -342,6 +420,47 @@ impl Interaction for NonInteractive {
     async fn ask_secret(&self, _request: &SecretRequest) -> Option<Secret> {
         None
     }
+}
+/// One way of logging in that a hop tried and the server did not take, in the order tried
+/// (SSH-178): what the interface words in the person's language. Its text is the message's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuthAttempt {
+    Password,
+    KeyboardInteractive,
+    /// The agents, with what each did or why none was asked (the transport's own words).
+    Agent {
+        detail: String,
+    },
+    /// A key file, or, with no path, why no key file was tried.
+    Key {
+        path: Option<PathBuf>,
+        detail: Option<String>,
+    },
+}
+
+impl std::fmt::Display for AuthAttempt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AuthAttempt::Password => f.write_str("password"),
+            AuthAttempt::KeyboardInteractive => f.write_str("keyboard-interactive"),
+            AuthAttempt::Agent { detail } => write!(f, "agent ({detail})"),
+            AuthAttempt::Key {
+                path: Some(path), ..
+            } => write!(f, "key {}", path.display()),
+            AuthAttempt::Key { path: None, detail } => {
+                write!(f, "key ({})", detail.as_deref().unwrap_or("none"))
+            }
+        }
+    }
+}
+
+/// The attempts as the message lists them.
+fn attempts(tried: &[AuthAttempt]) -> String {
+    tried
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// What went wrong with a proxy, for the connection test's hints.
@@ -420,12 +539,12 @@ pub enum TransportError {
     #[error("hop {} ({host}): unknown server and its fingerprint was not confirmed", hop + 1)]
     HostKeyRejected { hop: usize, host: String },
 
-    #[error("hop {} ({user}@{host}): authentication rejected (tried: {})", hop + 1, tried.join(", "))]
+    #[error("hop {} ({user}@{host}): authentication rejected (tried: {})", hop + 1, attempts(tried))]
     Auth {
         hop: usize,
         host: String,
         user: String,
-        tried: Vec<String>,
+        tried: Vec<AuthAttempt>,
     },
 
     #[error("cancelled")]

@@ -3,17 +3,21 @@
 //! commands only translate between its types and the page's, generated to TypeScript: no file
 //! is read or written here, and nothing is decided.
 //!
-//! Only the personal folder is loaded: team folders are opened with SSH-39, and their
-//! connections are never changed from here ([`CommandError::NotPersonal`]).
+//! The open team folders are loaded beside the personal one (SSH-84): each listed as a group
+//! with where its trust stands, its connections never changed from here
+//! ([`CommandError::NotPersonal`]). Opening, trusting and reviewing one are the configuration's:
+//! these commands pass on what the person chose and what they were shown.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_config::{
-    AuthMethod, Config, ConnectionId, ConnectionKey, DeleteError, EnvironmentBadge, FolderListing,
-    FolderRoot, Listing, MoveError, Protocol, ServerFile, Tone, delete_personal_server,
-    move_personal_server, personal_folder, save_personal_server,
+    AuthMethod, Config, ConnectionId, ConnectionKey, DeleteError, EnvironmentBadge, Field,
+    FieldChange, FilesProtocol, FilesSection, FolderListing, FolderRoot, FolderTrust, ItemReview,
+    KnockProtocol, KnockStep, LayerError, Listing, MoveError, OpenFolderError, PasswordRef,
+    Protocol, ReviewItem, ServerFile, SessionSection, TerminalSection, Tone, TrustError,
+    open_team_folder_entries, open_team_folders, personal_folder,
 };
 use spelaionssh_desktop_macros::command;
 
@@ -75,6 +79,32 @@ impl From<ProtocolItem> for Protocol {
     }
 }
 
+/// `files.protocol`: SFTP or SCP, forced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum FilesProtocolItem {
+    Sftp,
+    Scp,
+}
+
+impl From<FilesProtocol> for FilesProtocolItem {
+    fn from(protocol: FilesProtocol) -> Self {
+        match protocol {
+            FilesProtocol::Sftp => Self::Sftp,
+            FilesProtocol::Scp => Self::Scp,
+        }
+    }
+}
+
+impl From<FilesProtocolItem> for FilesProtocol {
+    fn from(protocol: FilesProtocolItem) -> Self {
+        match protocol {
+            FilesProtocolItem::Sftp => Self::Sftp,
+            FilesProtocolItem::Scp => Self::Scp,
+        }
+    }
+}
+
 /// A way to authenticate, as a server's file writes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -107,28 +137,63 @@ impl From<AuthMethodItem> for AuthMethod {
     }
 }
 
-/// Everything the connection tree shows: the servers, and the folders that have a
-/// `_folder.toml` (the others are only the directories the servers' ids name).
+/// Everything the connection tree shows: the servers, the folders that have a `_folder.toml`
+/// (the others are only the directories the servers' ids name), and the open team folders.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct ConnectionTree {
     pub connections: Vec<ConnectionItem>,
     pub folders: Vec<FolderItem>,
+    /// In the order they were opened.
+    pub teams: Vec<TeamFolderItem>,
+    /// The list of open team folders does not load: none is open until it does. Why, with
+    /// its file and line.
+    pub teams_problem: Option<crate::problems::FileProblemItem>,
+}
+
+/// An open team folder: a group of the tree.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamFolderItem {
+    /// Its root, as connections' keys name it.
+    pub root: String,
+    /// The person's choice: never a place to save, and nothing in it changed from here.
+    pub read_only: bool,
+    /// Its directory's name.
+    pub name: String,
+    pub trust: TeamTrustItem,
+}
+
+/// Where a team folder's trust stands (ADR-014): the configuration's, read as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum TeamTrustItem {
+    /// Nothing of it is used until the person trusts it.
+    Untrusted,
+    /// Trusted; `changes` items are not as they were and wait for review (0: none).
+    Trusted { changes: u32 },
+    /// Its `.spelaion/` cannot be reached (a share that is down): its servers are listed as
+    /// last trusted, and none opens.
+    Unreachable,
 }
 
 /// A directory of `servers/` with a `_folder.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct FolderItem {
+    /// Its team folder's root; `null` for a personal folder.
+    pub team: Option<String>,
     /// Its directory under `servers/`, with `/` between folders.
     pub path: String,
     /// Its `name`, else its directory's.
     pub name: String,
     pub description: Option<String>,
     /// Its file does not load: no server below it opens until it does.
-    pub problem: Option<String>,
+    pub problem: Option<crate::problems::FileProblemItem>,
 }
 
-/// The fixed palette of an environment type's badge.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+/// The fixed palette of an environment type's badge; it moves with a tab to another window
+/// (SSH-41).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum ToneItem {
     Neutral,
@@ -164,7 +229,10 @@ pub enum EnvironmentItem {
     /// No type has this id.
     Unknown { label: String },
     /// A file of types does not load.
-    Broken { label: String, problem: String },
+    Broken {
+        label: String,
+        problem: crate::problems::FileProblemItem,
+    },
 }
 
 impl EnvironmentItem {
@@ -179,7 +247,7 @@ impl EnvironmentItem {
             EnvironmentBadge::Unknown { label } => Self::Unknown { label },
             EnvironmentBadge::Broken(problem) => Self::Broken {
                 label: label.to_owned(),
-                problem: problem.to_string(),
+                problem: (&problem).into(),
             },
         }
     }
@@ -207,28 +275,87 @@ pub enum ConnectionListing {
         environment: Option<EnvironmentItem>,
     },
     /// Its file does not load: why, with its file and line.
-    Broken { problem: String },
+    Broken {
+        problem: crate::problems::FileProblemItem,
+    },
+    /// Its team folder cannot be reached: its host as last trusted, if it was.
+    Unreachable { host: Option<String> },
 }
 
-/// What the connection dialog shows and saves: the server's own values, as its file writes
-/// them (not what it inherits). `null` or `""` is "not said": the default applies.
+/// One port of a server's knock sequence (ROUTE-7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct KnockItem {
+    pub port: u16,
+    /// UDP rather than TCP.
+    pub udp: bool,
+}
+
+/// One environment variable of `[session] env`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct EnvVarItem {
+    pub name: String,
+    pub value: String,
+}
+
+/// What the connection editor shows and saves: the server's own values, as its file writes
+/// them (not what it inherits). `null` or `""` is "not said": a folder's value or the default
+/// applies. What the editor does not show (`legacy_algorithms`) is kept as the file says it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionFields {
     pub name: String,
+    pub description: Option<String>,
+    pub tags: Option<Vec<String>>,
+    /// An environment type's id or name, as written.
+    pub env: Option<String>,
     pub protocol: ProtocolItem,
     pub host: String,
     pub port: Option<u16>,
     pub user: Option<String>,
-    /// Tried in order; `null` for the default (the SSH agent).
+    /// Tried in order; `null` for what a folder says, else the SSH agent.
     pub auth: Option<Vec<AuthMethodItem>>,
     pub identity_file: Option<String>,
+    pub certificate: Option<String>,
+    /// The password's reference (`keychain`, `prompt`, `env:…`), never a password.
+    pub password: Option<String>,
+    /// The network profile's name; `""` for none whatever a folder says.
+    pub tunnel: Option<String>,
+    /// `[]` knocks nothing whatever a folder says.
+    pub knock: Option<Vec<KnockItem>>,
+    pub knock_pause_ms: Option<u32>,
+    pub connect_timeout: Option<u32>,
+    pub keepalive_interval: Option<u32>,
+    pub keepalive_count: Option<u32>,
+    pub terminal_type: Option<String>,
+    pub terminal_encoding: Option<String>,
+    /// The color scheme's id (SSH-49); `null` for a folder's, else the person's default.
+    pub terminal_scheme: Option<String>,
+    pub session_command: Option<String>,
+    pub session_env: Option<Vec<EnvVarItem>>,
+    pub agent_forwarding: Option<bool>,
+    pub x11: Option<bool>,
+    /// `null` lets the app choose: SFTP, then commands with SCP.
+    pub files_protocol: Option<FilesProtocolItem>,
+    /// A port for files that is not the shell's: a connection of its own.
+    pub files_port: Option<u16>,
+    pub files_name_encoding: Option<String>,
+    /// `[session] log`: the session's output written to a file, where the settings say.
+    pub session_log: Option<bool>,
+    /// The legacy key exchanges and ciphers, offered after the modern ones (ADR-019). It
+    /// weakens the connection.
+    pub legacy_algorithms: Option<bool>,
 }
 
 impl ConnectionFields {
     fn of(server: &ServerFile) -> Self {
+        let terminal = server.terminal.clone().unwrap_or_default();
+        let session = server.session.clone().unwrap_or_default();
+        let files = server.files.clone().unwrap_or_default();
         Self {
             name: server.name.clone().unwrap_or_default(),
+            description: server.description.clone(),
+            tags: server.tags.clone(),
+            env: server.env.clone(),
             protocol: server.protocol.unwrap_or_default().into(),
             host: server.host.clone(),
             port: server.port,
@@ -238,13 +365,54 @@ impl ConnectionFields {
                 .as_ref()
                 .map(|methods| methods.iter().copied().map(Into::into).collect()),
             identity_file: server.identity_file.clone(),
+            certificate: server.certificate.clone(),
+            password: server
+                .password
+                .as_ref()
+                .map(|reference| reference.secret.clone()),
+            tunnel: server.tunnel.clone(),
+            knock: server.knock.as_ref().map(|steps| {
+                steps
+                    .iter()
+                    .map(|step| KnockItem {
+                        port: step.port,
+                        udp: step.protocol == Some(KnockProtocol::Udp),
+                    })
+                    .collect()
+            }),
+            knock_pause_ms: server.knock_pause_ms,
+            connect_timeout: server.connect_timeout,
+            keepalive_interval: server.keepalive_interval,
+            keepalive_count: server.keepalive_count,
+            terminal_type: terminal.term_type,
+            terminal_encoding: terminal.encoding,
+            terminal_scheme: terminal.scheme,
+            session_command: session.command,
+            session_env: session.env.map(|env| {
+                env.into_iter()
+                    .map(|(name, value)| EnvVarItem { name, value })
+                    .collect()
+            }),
+            agent_forwarding: session.agent_forwarding,
+            x11: session.x11,
+            files_protocol: files.protocol.map(Into::into),
+            files_port: files.port,
+            files_name_encoding: files.name_encoding,
+            session_log: session.log,
+            legacy_algorithms: server.legacy_algorithms,
         }
     }
 
     /// Writes these values into `server`, keeping everything else it says. A protocol left at
-    /// SSH that the file did not write stays unwritten.
+    /// SSH that the file did not write stays unwritten. A Telnet server keeps none of the
+    /// fields only SSH has: written in its file, they would be an error.
     fn apply_to(self, server: &mut ServerFile) {
         server.name = said(Some(self.name));
+        server.description = said(self.description);
+        server.tags = self
+            .tags
+            .map(|tags| tags.into_iter().filter_map(|tag| said(Some(tag))).collect());
+        server.env = said(self.env);
         server.protocol = match (self.protocol, server.protocol) {
             (ProtocolItem::Ssh, None) => None,
             (protocol, _) => Some(protocol.into()),
@@ -257,6 +425,150 @@ impl ConnectionFields {
             .filter(|methods| !methods.is_empty())
             .map(|methods| methods.into_iter().map(Into::into).collect());
         server.identity_file = said(self.identity_file);
+        server.certificate = said(self.certificate);
+        server.password = said(self.password).map(PasswordRef::new);
+        // `""` is said: no profile, whatever a folder says.
+        server.tunnel = self.tunnel.map(|name| name.trim().to_owned());
+        server.knock = self.knock.map(|steps| {
+            steps
+                .into_iter()
+                .map(|step| KnockStep {
+                    port: step.port,
+                    protocol: step.udp.then_some(KnockProtocol::Udp),
+                })
+                .collect()
+        });
+        server.knock_pause_ms = self.knock_pause_ms;
+        server.connect_timeout = self.connect_timeout;
+        server.keepalive_interval = self.keepalive_interval;
+        server.keepalive_count = self.keepalive_count;
+        let terminal = TerminalSection {
+            term_type: said(self.terminal_type),
+            encoding: said(self.terminal_encoding),
+            scheme: said(self.terminal_scheme),
+        };
+        server.terminal = (terminal != TerminalSection::default()).then_some(terminal);
+        let session = SessionSection {
+            command: said(self.session_command),
+            env: self
+                .session_env
+                .filter(|env| env.iter().any(|var| !var.name.trim().is_empty()))
+                .map(|env| {
+                    env.into_iter()
+                        .filter_map(|var| said(Some(var.name)).map(|name| (name, var.value)))
+                        .collect()
+                }),
+            agent_forwarding: self.agent_forwarding,
+            x11: self.x11,
+            log: self.session_log,
+        };
+        server.session = (session != SessionSection::default()).then_some(session);
+        let files = FilesSection {
+            protocol: self.files_protocol.map(Into::into),
+            port: self.files_port,
+            name_encoding: said(self.files_name_encoding),
+        };
+        server.files = (files != FilesSection::default()).then_some(files);
+        server.legacy_algorithms = self.legacy_algorithms;
+        if server.protocol == Some(Protocol::Telnet) {
+            server.user = None;
+            server.auth = None;
+            server.identity_file = None;
+            server.certificate = None;
+            server.password = None;
+            server.legacy_algorithms = None;
+            server.session = None;
+            server.files = None;
+        }
+    }
+}
+
+/// A value a server takes from a folder above it, for the editor to show as inherited.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct InheritedItem {
+    /// The field as the files write it: `user`, `terminal.type`, `session.env.LANG`.
+    pub field: String,
+    /// Its value as written there (a variable is not replaced).
+    pub value: String,
+    /// The folder file it comes from, under the personal folder, with `/`.
+    pub from: String,
+}
+
+/// The value of `field` in the merged `server`, as a text for the editor.
+fn shown(server: &ServerFile, field: &Field) -> Option<String> {
+    let number = |value: Option<u32>| value.map(|value| value.to_string());
+    let flag = |value: Option<bool>| value.map(|value| value.to_string());
+    let terminal = server.terminal.clone().unwrap_or_default();
+    let session = server.session.clone().unwrap_or_default();
+    let files = server.files.clone().unwrap_or_default();
+    match field {
+        Field::Name | Field::Description | Field::Host | Field::Certificate => None,
+        Field::Tags => server.tags.as_ref().map(|tags| tags.join(", ")),
+        Field::Protocol => server.protocol.map(|protocol| match protocol {
+            Protocol::Ssh => "ssh".to_owned(),
+            Protocol::Telnet => "telnet".to_owned(),
+        }),
+        Field::Env => server.env.clone(),
+        Field::Port => server.port.map(|port| port.to_string()),
+        Field::User => server.user.clone(),
+        Field::Auth => server.auth.as_ref().map(|methods| {
+            methods
+                .iter()
+                .map(|method| match method {
+                    AuthMethod::Agent => "agent",
+                    AuthMethod::Key => "key",
+                    AuthMethod::Password => "password",
+                    AuthMethod::KeyboardInteractive => "keyboard-interactive",
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        }),
+        Field::IdentityFile => server.identity_file.clone(),
+        Field::Password => server
+            .password
+            .as_ref()
+            .map(|reference| reference.secret.clone()),
+        Field::Tunnel => server.tunnel.clone(),
+        Field::KeepaliveInterval => number(server.keepalive_interval),
+        Field::KeepaliveCount => number(server.keepalive_count),
+        Field::ConnectTimeout => number(server.connect_timeout),
+        Field::Knock => server.knock.as_ref().map(|steps| {
+            steps
+                .iter()
+                .map(|step| match step.protocol {
+                    Some(KnockProtocol::Udp) => format!("{}/udp", step.port),
+                    Some(KnockProtocol::Tcp) | None => step.port.to_string(),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        }),
+        Field::KnockPauseMs => number(server.knock_pause_ms),
+        Field::LegacyAlgorithms => flag(server.legacy_algorithms),
+        Field::TerminalType => terminal.term_type,
+        Field::TerminalEncoding => terminal.encoding,
+        Field::TerminalScheme => terminal.scheme,
+        Field::SessionCommand => session.command,
+        Field::SessionEnv(name) => session.env.and_then(|env| env.get(name).cloned()),
+        Field::SessionAgentForwarding => flag(session.agent_forwarding),
+        Field::SessionX11 => flag(session.x11),
+        Field::FilesProtocol => files.protocol.map(|protocol| match protocol {
+            FilesProtocol::Sftp => "sftp".to_owned(),
+            FilesProtocol::Scp => "scp".to_owned(),
+        }),
+        Field::FilesPort => files.port.map(|port| port.to_string()),
+        Field::FilesNameEncoding => files.name_encoding,
+        Field::SessionLog => flag(session.log),
+        Field::BeforeConnect => server.before_connect.clone(),
+        Field::Tools => server.tools.as_ref().map(|tools| {
+            tools
+                .iter()
+                .map(|tool| match tool.port {
+                    Some(port) => format!("{}:{port}", tool.name),
+                    None => tool.name.clone(),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        }),
     }
 }
 
@@ -266,16 +578,26 @@ fn said(text: Option<String>) -> Option<String> {
         .filter(|text| !text.is_empty())
 }
 
-fn load() -> CmdResult<Config> {
-    let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
-    Ok(Config::load(&personal, &[]))
+/// The team folders open now: none while their list does not load (its problem).
+pub(crate) fn open_folders(personal: &Path) -> (Vec<FolderRoot>, Option<String>) {
+    match open_team_folders(personal) {
+        Ok(folders) => (folders, None),
+        Err(problem) => (Vec::new(), Some(problem.to_string())),
+    }
 }
 
-/// The server's own file, read: the key must be a personal connection that loads.
+/// The personal folder and the open team folders, loaded.
+pub(crate) fn load_all(personal: &Path) -> Config {
+    Config::load(personal, &open_folders(personal).0)
+}
+
+fn load() -> CmdResult<Config> {
+    let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
+    Ok(load_all(&personal))
+}
+
+/// The server's own file, read, in any layer: it must load.
 fn own_server(config: &Config, key: &ConnectionKey) -> CmdResult<ServerFile> {
-    if key.folder.is_some() {
-        return Err(CommandError::NotPersonal);
-    }
     if let Some(server) = config.server(key) {
         return Ok(server.clone());
     }
@@ -287,26 +609,91 @@ fn own_server(config: &Config, key: &ConnectionKey) -> CmdResult<ServerFile> {
         Some(Listing::Broken(problem)) => Err(CommandError::Unreadable {
             detail: problem.to_string(),
         }),
+        Some(Listing::Unreachable { .. }) => Err(CommandError::TeamFolderUnreachable {
+            folder: key.folder.as_ref().map(root_text).unwrap_or_default(),
+        }),
         Some(Listing::Server(_)) | None => Err(CommandError::NotFound),
     }
 }
 
-/// Saves `server` as a new personal connection named after `name` (its host when it has no
-/// name), with a free id; returns its key.
-fn save_new(config: &Config, name: &str, server: &ServerFile) -> CmdResult<ConnectionKeyItem> {
-    let id = config.new_personal_id(name);
-    save_personal_server(config.personal_folder(), &id, server).map_err(|error| {
-        CommandError::NotSaved {
-            detail: error.to_string(),
+/// What a command answers when the configuration did not save, move or delete a server in a
+/// layer: a team folder's state is a variant of its own, so the page says where to act;
+/// anything else is the configuration's message, as `otherwise` names it.
+fn layer_error(error: LayerError, otherwise: fn(String) -> CommandError) -> CommandError {
+    match error {
+        LayerError::NeedsReview { .. } | LayerError::Trust(TrustError::NotTrusted(_)) => {
+            otherwise(error.to_string())
         }
-    })?;
-    Ok(ConnectionKeyItem::from(&ConnectionKey::personal(id)))
+        LayerError::ReadOnly(root) => CommandError::TeamFolderReadOnly {
+            folder: root_text(&root),
+        },
+        LayerError::Unreachable(root) => CommandError::TeamFolderUnreachable {
+            folder: root_text(&root),
+        },
+        LayerError::NotFound(_) | LayerError::Delete(DeleteError::NotFound { .. }) => {
+            CommandError::NotFound
+        }
+        LayerError::Move(MoveError::NotFound { .. }) => CommandError::NotFound,
+        LayerError::NotOpen(_)
+        | LayerError::Trust(_)
+        | LayerError::Taken { .. }
+        | LayerError::Save(_)
+        | LayerError::Delete(_)
+        | LayerError::Move(_)
+        | LayerError::Io { .. } => otherwise(error.to_string()),
+    }
 }
 
-/// Every connection and named folder, personal ones only for now, sorted by id.
+fn not_saved(detail: String) -> CommandError {
+    CommandError::NotSaved { detail }
+}
+
+/// Saves `server` as a new connection in `folder` (`None`: personal) named after `name` (its
+/// host when it has no name), with a free id there; returns its key.
+fn save_new(
+    config: &Config,
+    folder: Option<FolderRoot>,
+    name: &str,
+    server: &ServerFile,
+) -> CmdResult<ConnectionKeyItem> {
+    let id = config.new_id_in(folder.as_ref(), name);
+    let key = ConnectionKey { folder, id };
+    config
+        .save_server(&key, server)
+        .map_err(|error| layer_error(error, not_saved))?;
+    Ok(ConnectionKeyItem::from(&key))
+}
+
+/// Every connection and named folder, personal and of every open team folder, sorted by key;
+/// and the open team folders with where each one's trust stands.
 #[command]
 pub async fn list_connections() -> CmdResult<ConnectionTree> {
-    let config = load()?;
+    let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
+    let (entries, teams_problem) = match open_team_folder_entries(&personal) {
+        Ok(entries) => (entries, None),
+        Err(problem) => (Vec::new(), Some((&problem).into())),
+    };
+    let roots: Vec<FolderRoot> = entries.iter().map(|entry| entry.root.clone()).collect();
+    let config = Config::load(&personal, &roots);
+    let teams = entries
+        .iter()
+        .map(|entry| (&entry.root, entry.read_only))
+        .map(|(root, read_only)| TeamFolderItem {
+            read_only,
+            root: root_text(root),
+            name: root.as_path().file_name().map_or_else(
+                || root_text(root),
+                |name| name.to_string_lossy().into_owned(),
+            ),
+            trust: match config.folder_trust(root) {
+                FolderTrust::Trusted { review } => TeamTrustItem::Trusted {
+                    changes: u32::try_from(review.len()).unwrap_or(u32::MAX),
+                },
+                FolderTrust::Unreachable => TeamTrustItem::Unreachable,
+                FolderTrust::Untrusted | FolderTrust::NotOpen => TeamTrustItem::Untrusted,
+            },
+        })
+        .collect();
     let connections = config
         .list()
         .iter()
@@ -330,23 +717,28 @@ pub async fn list_connections() -> CmdResult<ConnectionTree> {
                     }),
                 },
                 Listing::Broken(problem) => ConnectionListing::Broken {
-                    problem: problem.to_string(),
+                    problem: problem.into(),
                 },
+                Listing::Unreachable { host } => {
+                    ConnectionListing::Unreachable { host: host.clone() }
+                }
             },
         })
         .collect();
     let folders = config
         .folders()
         .into_iter()
-        .filter(|folder| folder.layer.is_none() && !folder.path.is_empty())
+        .filter(|folder| !folder.path.is_empty())
         .map(|folder| match folder.listing {
             FolderListing::Folder { name, description } => FolderItem {
+                team: folder.layer.as_ref().map(root_text),
                 path: folder.path,
                 name,
                 description,
                 problem: None,
             },
             FolderListing::Broken(problem) => FolderItem {
+                team: folder.layer.as_ref().map(root_text),
                 name: folder
                     .path
                     .rsplit('/')
@@ -355,28 +747,29 @@ pub async fn list_connections() -> CmdResult<ConnectionTree> {
                     .to_owned(),
                 path: folder.path,
                 description: None,
-                problem: Some(problem.to_string()),
+                problem: Some((&problem).into()),
             },
         })
         .collect();
     Ok(ConnectionTree {
         connections,
         folders,
+        teams,
+        teams_problem,
     })
 }
 
-/// Moves a personal connection's file into `folder` (a directory of `servers/`, `""` for the
-/// top), keeping its file's name; its new key. A server already there is never overwritten.
+/// Moves a connection's file into `folder` (a directory of `servers/`, `""` for the top) of
+/// the layer `team` (`null`: personal), keeping its file's name; its new key. A server already
+/// there is never overwritten; into a team folder it is one new file there.
 #[command]
 pub async fn move_connection(
     key: ConnectionKeyItem,
     folder: String,
+    team: Option<String>,
 ) -> CmdResult<ConnectionKeyItem> {
     let config = load()?;
     let key = ConnectionKey::from(key);
-    if key.folder.is_some() {
-        return Err(CommandError::NotPersonal);
-    }
     let file_name = key.id.as_str().rsplit('/').next().unwrap_or_default();
     let folder = folder.trim_matches('/');
     let to = ConnectionId::new(if folder.is_empty() {
@@ -384,15 +777,14 @@ pub async fn move_connection(
     } else {
         format!("{folder}/{file_name}")
     });
-    match move_personal_server(config.personal_folder(), &key.id, &to) {
-        Ok(_) => Ok(ConnectionKeyItem::from(&ConnectionKey::personal(to))),
-        Err(MoveError::NotFound { .. }) => Err(CommandError::NotFound),
-        Err(
-            error @ (MoveError::InvalidId { .. } | MoveError::Taken { .. } | MoveError::Io { .. }),
-        ) => Err(CommandError::NotMoved {
-            detail: error.to_string(),
-        }),
-    }
+    let to = ConnectionKey {
+        folder: team.map(|root| FolderRoot::new(PathBuf::from(root))),
+        id: to,
+    };
+    config
+        .move_server(&key, &to)
+        .map_err(|error| layer_error(error, |detail| CommandError::NotMoved { detail }))?;
+    Ok(ConnectionKeyItem::from(&to))
 }
 
 /// The values the dialog edits, from the connection's own file.
@@ -403,17 +795,60 @@ pub async fn connection_fields(key: ConnectionKeyItem) -> CmdResult<ConnectionFi
     Ok(ConnectionFields::of(&server))
 }
 
-/// Saves a new personal connection; its key.
+/// What a personal connection takes from the folders above it: every field it does not say
+/// itself that a `_folder.toml` does, with that file. A field neither says has its default.
 #[command]
-pub async fn add_connection(fields: ConnectionFields) -> CmdResult<ConnectionKeyItem> {
+pub async fn connection_inherited(key: ConnectionKeyItem) -> CmdResult<Vec<InheritedItem>> {
+    let config = load()?;
+    let key = ConnectionKey::from(key);
+    own_server(&config, &key)?;
+    let inherited = config
+        .inherited(&key)
+        .map_err(|error| CommandError::Unreadable {
+            detail: error.to_string(),
+        })?;
+    let base = key.folder.as_ref().map_or_else(
+        || config.personal_folder().to_path_buf(),
+        |root| root.as_path().join(spelaionssh_config::TEAM_DIR),
+    );
+    Ok(inherited
+        .origins()
+        .filter(|(_, file)| *file != inherited.file())
+        .filter_map(|(field, file)| {
+            let value = shown(inherited.server(), field)?;
+            let from = file.strip_prefix(&base).unwrap_or(file);
+            Some(InheritedItem {
+                field: field.to_string(),
+                value,
+                from: from
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/"),
+            })
+        })
+        .collect())
+}
+
+/// Saves a new connection in `team` (`null`: personal); its key.
+#[command]
+pub async fn add_connection(
+    fields: ConnectionFields,
+    team: Option<String>,
+) -> CmdResult<ConnectionKeyItem> {
     let config = load()?;
     let name = said(Some(fields.name.clone())).unwrap_or_else(|| fields.host.trim().to_owned());
     let mut server = ServerFile::new(String::new());
     fields.apply_to(&mut server);
-    save_new(&config, &name, &server)
+    save_new(
+        &config,
+        team.map(|root| FolderRoot::new(PathBuf::from(root))),
+        &name,
+        &server,
+    )
 }
 
-/// Saves the dialog's values into a personal connection's file, keeping its comments and
+/// Saves the dialog's values into a connection's file, in its layer, keeping its comments and
 /// whatever else it says.
 #[command]
 pub async fn edit_connection(key: ConnectionKeyItem, fields: ConnectionFields) -> CmdResult<()> {
@@ -421,42 +856,242 @@ pub async fn edit_connection(key: ConnectionKeyItem, fields: ConnectionFields) -
     let key = ConnectionKey::from(key);
     let mut server = own_server(&config, &key)?;
     fields.apply_to(&mut server);
-    save_personal_server(config.personal_folder(), &key.id, &server).map_err(|error| {
-        CommandError::NotSaved {
-            detail: error.to_string(),
-        }
-    })?;
+    config
+        .save_server(&key, &server)
+        .map_err(|error| layer_error(error, not_saved))?;
     Ok(())
 }
 
-/// Saves a copy of a personal connection under `name`, with everything else it says; the
-/// copy's key.
+/// Saves a copy of a connection under `name`, in the same layer, with everything else it says;
+/// the copy's key.
 #[command]
 pub async fn duplicate_connection(
     key: ConnectionKeyItem,
     name: String,
 ) -> CmdResult<ConnectionKeyItem> {
     let config = load()?;
-    let mut server = own_server(&config, &key.into())?;
+    let key = ConnectionKey::from(key);
+    let mut server = own_server(&config, &key)?;
     server.name = said(Some(name.clone()));
-    save_new(&config, &name, &server)
+    save_new(&config, key.folder, &name, &server)
 }
 
-/// Deletes a personal connection's file, whether it loads or not.
+/// Deletes a connection's file, in its layer, whether it loads or not.
 #[command]
 pub async fn delete_connection(key: ConnectionKeyItem) -> CmdResult<()> {
     let config = load()?;
-    let key = ConnectionKey::from(key);
-    if key.folder.is_some() {
-        return Err(CommandError::NotPersonal);
-    }
-    match delete_personal_server(config.personal_folder(), &key.id) {
-        Ok(_) => Ok(()),
-        Err(DeleteError::NotFound { .. }) => Err(CommandError::NotFound),
-        Err(error @ (DeleteError::InvalidId { .. } | DeleteError::Io { .. })) => {
-            Err(CommandError::NotDeleted {
-                detail: error.to_string(),
-            })
+    config
+        .delete_server(&ConnectionKey::from(key))
+        .map(|_| ())
+        .map_err(|error| layer_error(error, |detail| CommandError::NotDeleted { detail }))
+}
+
+/// Opens an open team folder read-only, or not: the person's choice for that folder. Read-only,
+/// it is never offered as a place to save, and nothing in it is changed from here.
+#[command]
+pub async fn set_team_folder_read_only(root: String, read_only: bool) -> CmdResult<()> {
+    let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
+    spelaionssh_config::set_team_folder_read_only(&personal, &FolderRoot::new(root), read_only)
+        .map_err(folder_error)
+}
+
+fn root_text(root: &FolderRoot) -> String {
+    root.as_path().to_string_lossy().into_owned()
+}
+
+/// One field of a review, as written before and after (`null`: not there).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FieldChangeItem {
+    pub field: String,
+    pub before: Option<String>,
+    pub after: Option<String>,
+    /// The change turns on a field that weakens the connection (ADR-019): the configuration's
+    /// `FieldChange::weakens_connection`, shown as a mark. Never read back: accepting compares
+    /// only the field and its values.
+    #[serde(default, skip_deserializing)]
+    pub weakens_connection: bool,
+}
+
+/// What of a team folder an item of the review is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ReviewItemKind {
+    Server { id: String },
+    FolderFile { path: String },
+    Profile { name: String },
+    ConnectionTypes,
+    KnownHosts,
+}
+
+/// An item of a team folder that is not as it was when trusted, field by field. The page
+/// sends back the items the person accepted as it was shown them; the configuration accepts
+/// them only if they are still exactly so.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct ReviewItemView {
+    pub item: ReviewItemKind,
+    /// Its file under `.spelaion/`.
+    pub file: String,
+    pub changes: Vec<FieldChangeItem>,
+}
+
+impl From<ItemReview> for ReviewItemView {
+    fn from(review: ItemReview) -> Self {
+        Self {
+            file: review.item.label(),
+            item: match review.item {
+                ReviewItem::Server(id) => ReviewItemKind::Server { id: id.to_string() },
+                ReviewItem::FolderFile(path) => ReviewItemKind::FolderFile { path },
+                ReviewItem::Profile(name) => ReviewItemKind::Profile { name },
+                ReviewItem::ConnectionTypes => ReviewItemKind::ConnectionTypes,
+                ReviewItem::KnownHosts => ReviewItemKind::KnownHosts,
+            },
+            changes: review
+                .changes
+                .into_iter()
+                .map(|change| FieldChangeItem {
+                    weakens_connection: change.weakens_connection(),
+                    field: change.field,
+                    before: change.before,
+                    after: change.after,
+                })
+                .collect(),
         }
     }
 }
+
+impl From<ReviewItemView> for ItemReview {
+    fn from(view: ReviewItemView) -> Self {
+        Self {
+            item: match view.item {
+                ReviewItemKind::Server { id } => ReviewItem::Server(ConnectionId::new(id)),
+                ReviewItemKind::FolderFile { path } => ReviewItem::FolderFile(path),
+                ReviewItemKind::Profile { name } => ReviewItem::Profile(name),
+                ReviewItemKind::ConnectionTypes => ReviewItem::ConnectionTypes,
+                ReviewItemKind::KnownHosts => ReviewItem::KnownHosts,
+            },
+            changes: view
+                .changes
+                .into_iter()
+                .map(|change| FieldChange {
+                    field: change.field,
+                    before: change.before,
+                    after: change.after,
+                })
+                .collect(),
+        }
+    }
+}
+
+fn folder_error(error: OpenFolderError) -> CommandError {
+    match error {
+        OpenFolderError::NotTeamFolder { .. }
+        | OpenFolderError::NotOpen { .. }
+        | OpenFolderError::Unreachable { .. }
+        | OpenFolderError::Refused(_)
+        | OpenFolderError::Io { .. } => CommandError::FolderNotOpened {
+            detail: error.to_string(),
+        },
+    }
+}
+
+fn trust_error(error: TrustError) -> CommandError {
+    match error {
+        TrustError::ChangedSinceShown { item } => CommandError::ChangedSinceShown { item },
+        TrustError::Refused(_)
+        | TrustError::NotOpen(_)
+        | TrustError::NotTrusted(_)
+        | TrustError::Io { .. } => CommandError::TrustNotRecorded {
+            detail: error.to_string(),
+        },
+    }
+}
+
+/// Opens the team folder at `path` (its root, or its `.spelaion` directory), remembered for the
+/// next start: its connections are listed, and nothing of it is used until it is trusted.
+/// Returns its root.
+#[command]
+pub async fn open_team_folder(path: String) -> CmdResult<String> {
+    let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
+    let root = spelaionssh_config::open_team_folder(&personal, Path::new(path.trim()))
+        .map_err(folder_error)?;
+    Ok(root_text(&root))
+}
+
+/// Closes an open team folder: it is listed no more, and its trust is kept.
+#[command]
+pub async fn close_team_folder(root: String) -> CmdResult<()> {
+    let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
+    spelaionssh_config::close_team_folder(&personal, &FolderRoot::new(root)).map_err(folder_error)
+}
+
+/// Trusts an open team folder as it is now (ADR-014): its items' snapshots are recorded in the
+/// personal folder.
+#[command]
+pub async fn trust_team_folder(root: String) -> CmdResult<()> {
+    load()?
+        .trust_folder(&FolderRoot::new(root))
+        .map(|_| ())
+        .map_err(trust_error)
+}
+
+/// Every item of a trusted team folder that is not as it was then, field by field.
+#[command]
+pub async fn team_folder_review(root: String) -> CmdResult<Vec<ReviewItemView>> {
+    let root = FolderRoot::new(root);
+    match load()?.folder_trust(&root) {
+        FolderTrust::Trusted { review } => Ok(review.into_iter().map(Into::into).collect()),
+        FolderTrust::Unreachable => Err(CommandError::TeamFolderUnreachable {
+            folder: root_text(&root),
+        }),
+        FolderTrust::Untrusted | FolderTrust::NotOpen => Err(CommandError::TrustNotRecorded {
+            detail: TrustError::NotTrusted(root).to_string(),
+        }),
+    }
+}
+
+/// Accepts the items the person was shown, each exactly as shown: if one is no longer so,
+/// nothing is accepted ([`CommandError::ChangedSinceShown`]) and the review is shown again.
+#[command]
+pub async fn accept_team_changes(root: String, items: Vec<ReviewItemView>) -> CmdResult<()> {
+    let shown: Vec<ItemReview> = items.into_iter().map(Into::into).collect();
+    load()?
+        .accept_items(&FolderRoot::new(root), &shown)
+        .map(|_| ())
+        .map_err(trust_error)
+}
+
+/// Every few seconds, tells every window when a file of the connections changed on disk (a
+/// pull, a share, another program), so the tree and its team folders' state are read again
+/// without a restart. Only names, sizes and times are compared.
+pub fn watch(app: tauri::AppHandle) {
+    use tauri_specta::Event as _;
+    let Some(personal) = personal_folder() else {
+        return;
+    };
+    let spawned = std::thread::Builder::new()
+        .name("connections-watch".into())
+        .spawn(move || {
+            let fingerprint =
+                || spelaionssh_config::files_fingerprint(&personal, &open_folders(&personal).0);
+            let mut last = fingerprint();
+            loop {
+                std::thread::sleep(WATCH_INTERVAL);
+                let now = fingerprint();
+                if now != last {
+                    last = now;
+                    let _ = ConnectionsChanged.emit(&app);
+                }
+            }
+        });
+    if let Err(error) = spawned {
+        eprintln!("could not watch the connections' files: {error}");
+    }
+}
+
+/// How often the files are compared.
+const WATCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// A file of the connections changed on disk: every window reads the tree again.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+pub struct ConnectionsChanged;

@@ -22,7 +22,7 @@ use russh::keys::HashAlg;
 use spelaion_transport::{
     AnotherConnection, AuthMethod, ChannelEvent, Connection, ConnectionState, HopSpec, HostInfo,
     Interaction, KnownHosts, NonInteractive, RouteSpec, RouteStage, Secret, SecretRequest,
-    SessionChannel, Target, TransportError, connect,
+    SessionChannel, Target, TeamFile, TransportError, connect,
 };
 use spelaionssh_testing as env;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -132,6 +132,7 @@ fn hop(host: &str, port: u16, keys: &Path) -> HopSpec {
         identity_file: Some(keys.join("id_ed25519")),
         password: None,
         command: None,
+        certificate: None,
     }
 }
 
@@ -177,7 +178,10 @@ impl Files {
 
     fn with_team(&self) -> KnownHosts {
         KnownHosts {
-            team_files: vec![self.team()],
+            team_files: vec![TeamFile {
+                text: Self::read(&self.team()).unwrap_or_default(),
+                file: self.team(),
+            }],
             ..self.known()
         }
     }

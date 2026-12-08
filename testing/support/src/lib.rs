@@ -36,7 +36,21 @@ pub const TELNET: &str = "SPELAION_TEST_TELNET";
 /// An SSH server (the target's key) whose port opens only after [`KNOCK_SEQUENCE`] is knocked
 /// at the same host, once per sequence.
 pub const SSH_KNOCK: &str = "SPELAION_TEST_SSH_KNOCK";
+/// A host of containers (SSH-93): its own Docker daemon with the containers `app` (running)
+/// and `idle` (created), and the accounts `testing/docker/dockerhost/Dockerfile` names.
+pub const SSH_DOCKER: &str = "SPELAION_TEST_SSH_DOCKER";
 /// SOCKS5, with [`PROXY_USER`] and [`PROXY_PASSWORD`].
+/// A one-node Kubernetes cluster's API (k3s, `--profile kube`), as `127.0.0.1:port`.
+pub const KUBE: &str = "SPELAION_TEST_KUBE";
+/// A host that has `kubectl` and reaches the cluster (`--profile kube`), as `127.0.0.1:port`.
+pub const SSH_KUBE: &str = "SPELAION_TEST_SSH_KUBE";
+/// The `kubectl` the Kubernetes tests run; unset, the one on the `PATH`. Not a server: absent
+/// is not a skip.
+pub const KUBECTL: &str = "SPELAION_TEST_KUBECTL";
+/// The cluster administrator's static token (`testing/docker/kube/tokens.csv`), test-only.
+pub const KUBE_ADMIN_TOKEN: &str = "spelaion-admin-token";
+/// The token of an account that may read the namespace `spelaion-apps` only.
+pub const KUBE_READER_TOKEN: &str = "spelaion-reader-token";
 pub const SOCKS: &str = "SPELAION_TEST_SOCKS";
 /// HTTP `CONNECT`, with [`PROXY_USER`] and [`PROXY_PASSWORD`].
 pub const HTTP_PROXY: &str = "SPELAION_TEST_HTTP_PROXY";
@@ -44,6 +58,10 @@ pub const HTTP_PROXY: &str = "SPELAION_TEST_HTTP_PROXY";
 pub const SOCKS_OPEN: &str = "SPELAION_TEST_SOCKS_OPEN";
 /// The same HTTP `CONNECT` proxy without authentication.
 pub const HTTP_PROXY_OPEN: &str = "SPELAION_TEST_HTTP_PROXY_OPEN";
+/// SOCKS4 and SOCKS4a without authentication: names are resolved, and connections made, on the
+/// target's side (OpenSSH's dynamic forward through it), so `127.0.0.1` is the target's own
+/// loopback and its echo service there is [`inside::ECHO`].
+pub const SOCKS4: &str = "SPELAION_TEST_SOCKS4";
 /// The folder of generated keys and `known_hosts`. A relative path is taken from the
 /// repository's root.
 pub const KEYS: &str = "SPELAION_TEST_KEYS";
@@ -52,6 +70,9 @@ pub const REQUIRE: &str = "SPELAION_TEST_REQUIRE";
 
 /// The user of every SSH server and of the Telnet login.
 pub const SSH_USER: &str = "spelaion";
+/// Logins of the targets whose shell is not a POSIX one, with the keys of [`SSH_USER`]: `fish`
+/// and `tcsh` (ADR-022).
+pub const SSH_USERS_NOT_POSIX: [&str; 2] = ["spelaion-fish", "spelaion-tcsh"];
 /// The password of [`SSH_USER`]: the targets and Telnet accept it, the bastions do not.
 pub const SSH_PASSWORD: &str = "spelaion-test";
 /// The passphrase of the key `id_ed25519_pass`.
@@ -70,6 +91,8 @@ pub mod inside {
     pub const TARGET: &str = "target:22";
     pub const TARGET_NOSFTP: &str = "target-nosftp:22";
     pub const TELNET: &str = "telnet:23";
+    /// The host that has `kubectl`, behind bastion2.
+    pub const KUBEHOST: &str = "kubehost:22";
     /// An echo service on the targets' own loopback: what a forward from a target reaches.
     pub const ECHO: &str = "127.0.0.1:7777";
 }

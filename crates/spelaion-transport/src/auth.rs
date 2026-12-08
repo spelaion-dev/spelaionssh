@@ -3,14 +3,18 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::Secret;
 use russh::client::{AuthResult, Handle, KeyboardInteractiveAuthResponse};
 use russh::keys::agent::AgentIdentity;
 use russh::keys::agent::client::{AgentClient, AgentStream};
 use russh::keys::{PrivateKey, PrivateKeyWithHashAlg, PublicKey};
 
+use crate::log::Log;
 use crate::route::HopHandler;
-use crate::{AuthMethod, HopSpec, Interaction, SecretRequest, TransportError};
+use crate::{
+    AuthAttempt, AuthMethod, HopSpec, Interaction, PasswordHop, SecretRequest, TransportError,
+};
+use crate::{AuthOutcome, LogEvent};
+use russh::keys::HashAlg;
 
 /// Keys tried with `AuthMethod::Key` when none is given, like OpenSSH.
 const DEFAULT_KEYS: &[&str] = &["id_ed25519", "id_ecdsa", "id_rsa"];
@@ -20,19 +24,21 @@ pub(crate) async fn authenticate(
     hop: usize,
     spec: &HopSpec,
     ui: &Arc<dyn Interaction>,
+    log: &Log,
 ) -> Result<(), TransportError> {
     let mut tried = Vec::new();
+    let said = Said { hop, log };
     for method in &spec.auth {
         let ok = match method {
-            AuthMethod::Agent => with_agent(session, hop, spec, &mut tried).await?,
-            AuthMethod::Key => with_key(session, hop, spec, ui, &mut tried).await?,
+            AuthMethod::Agent => with_agent(session, hop, spec, &mut tried, &said).await?,
+            AuthMethod::Key => with_key(session, hop, spec, ui, &mut tried, &said).await?,
             AuthMethod::Password => {
-                tried.push("password".to_string());
-                with_password(session, hop, spec, ui).await?
+                tried.push(AuthAttempt::Password);
+                with_password(session, hop, spec, ui, &said).await?
             }
             AuthMethod::KeyboardInteractive => {
-                tried.push("keyboard-interactive".to_string());
-                with_challenge(session, hop, spec, ui).await?
+                tried.push(AuthAttempt::KeyboardInteractive);
+                with_challenge(session, hop, spec, ui, &said).await?
             }
         };
         if ok {
@@ -59,6 +65,45 @@ fn accepted(result: &AuthResult) -> bool {
     result.success()
 }
 
+/// What the server offers to go on with, after it refused a method.
+fn offers(methods: &russh::MethodSet) -> Vec<String> {
+    methods
+        .iter()
+        .map(|method| <&str>::from(method).to_string())
+        .collect()
+}
+
+/// Tells the connection log how each authentication attempt ended. `method` names the method
+/// and, for a key, its path and public fingerprint: never a secret.
+struct Said<'a> {
+    hop: usize,
+    log: &'a Log,
+}
+
+impl Said<'_> {
+    fn result(&self, method: impl Fn() -> String, result: &AuthResult) {
+        self.outcome(
+            method,
+            match result {
+                AuthResult::Success => AuthOutcome::Accepted,
+                AuthResult::Failure {
+                    remaining_methods, ..
+                } => AuthOutcome::Refused {
+                    server_offers: offers(remaining_methods),
+                },
+            },
+        );
+    }
+
+    fn outcome(&self, method: impl Fn() -> String, outcome: AuthOutcome) {
+        self.log.emit(|| LogEvent::Authentication {
+            hop: self.hop,
+            method: method(),
+            outcome,
+        });
+    }
+}
+
 // ----------------------------------------------------------------------------- agent
 
 /// Public key of `identity_file`, to filter the agent's keys: from the `.pub` next to it, from
@@ -66,7 +111,7 @@ fn accepted(result: &AuthResult) -> bool {
 /// the key itself when it is not encrypted, or from a PuTTY key's own public lines, which are
 /// never encrypted (Pageant holds `.ppk` keys). Nothing is asked: an encrypted PEM or PKCS#8
 /// key with no `.pub` beside it has no public key to read.
-fn public_key_of(identity: &Path) -> Option<PublicKey> {
+pub(crate) fn public_key_of(identity: &Path) -> Option<PublicKey> {
     let mut pub_path = identity.as_os_str().to_owned();
     pub_path.push(".pub");
     russh::keys::load_public_key(PathBuf::from(pub_path))
@@ -76,13 +121,22 @@ fn public_key_of(identity: &Path) -> Option<PublicKey> {
             russh::keys::ssh_key::PrivateKey::from_openssh(&text)
                 .ok()
                 .map(|k| k.public_key().clone())
-                .or_else(|| {
-                    russh::keys::decode_secret_key(&text, None)
-                        .ok()
-                        .map(|k| k.public_key().clone())
-                })
+                .or_else(|| decode_key(&text, None).ok().map(|k| k.public_key().clone()))
                 .or_else(|| ppk_public_key(&text))
         })
+}
+
+/// Reads a private key as russh does, and an OpenSSH P-256 key with a short scalar, which the
+/// `ssh-key` under russh refuses though OpenSSH writes and reads it (`short_key`, SSH-162). The
+/// first error stands when the second way does not read it either.
+pub(crate) fn decode_key(
+    text: &str,
+    passphrase: Option<&str>,
+) -> Result<PrivateKey, russh::keys::Error> {
+    russh::keys::decode_secret_key(text, passphrase).or_else(|error| match error {
+        russh::keys::Error::KeyIsEncrypted => Err(error),
+        other => crate::short_key::short_p256(text, passphrase).ok_or(other),
+    })
 }
 
 /// The Windows OpenSSH agent's named pipe.
@@ -95,8 +149,8 @@ enum AgentOutcome {
     Accepted,
     /// It could not be reached, or holds nothing to offer: why, in the person's terms.
     Nothing(String),
-    /// The server refused this many of its keys.
-    Refused(usize),
+    /// The server refused this many of its keys, and offers these methods to go on with.
+    Refused(usize, Vec<String>),
 }
 
 /// Whether `text` is a key in PuTTY's format (`.ppk`, versions 2 and 3).
@@ -165,24 +219,27 @@ async fn with_agent(
     session: &mut Handle<HopHandler>,
     hop: usize,
     spec: &HopSpec,
-    tried: &mut Vec<String>,
+    tried: &mut Vec<AuthAttempt>,
+    said: &Said<'_>,
 ) -> Result<bool, TransportError> {
     let only = match spec.identity_file.as_deref() {
         None => None,
         Some(path) => match public_key_of(path) {
             Some(key) => Some((path, key)),
             None => {
-                tried.push(format!(
-                    "agent (no key offered: the public key of {} cannot be read; put its .pub \
-                     beside it)",
+                let why = format!(
+                    "no key offered: the public key of {} cannot be read; put its .pub \
+                     beside it",
                     path.display()
-                ));
+                );
+                said.outcome(|| "agent".into(), AuthOutcome::Skipped { why: why.clone() });
+                tried.push(AuthAttempt::Agent { detail: why });
                 return Ok(false);
             }
         },
     };
     let only = only.as_ref().map(|(path, key)| (*path, key));
-    let mut said = Vec::new();
+    let mut described = Vec::new();
 
     #[cfg(unix)]
     {
@@ -193,9 +250,10 @@ async fn with_agent(
             }
             Err(e) => AgentOutcome::Nothing(format!("could not reach it: {e}")),
         };
+        log_agent(said, "ssh-agent", &outcome);
         match outcome {
             AgentOutcome::Accepted => return Ok(true),
-            other => said.push(describe("ssh-agent", other)),
+            other => described.push(describe("ssh-agent", other)),
         }
     }
     #[cfg(windows)]
@@ -205,21 +263,40 @@ async fn with_agent(
             Ok(agent) => agent_identities(session, hop, spec, agent, only).await?,
             Err(_) => AgentOutcome::Nothing("not running".into()),
         };
+        log_agent(said, "OpenSSH agent", &outcome);
         match outcome {
             AgentOutcome::Accepted => return Ok(true),
-            other => said.push(describe("OpenSSH agent", other)),
+            other => described.push(describe("OpenSSH agent", other)),
         }
         let outcome = match AgentClient::connect_pageant().await {
             Ok(agent) => agent_identities(session, hop, spec, agent, only).await?,
             Err(_) => AgentOutcome::Nothing("not running".into()),
         };
+        log_agent(said, "Pageant", &outcome);
         match outcome {
             AgentOutcome::Accepted => return Ok(true),
-            other => said.push(describe("Pageant", other)),
+            other => described.push(describe("Pageant", other)),
         }
     }
-    tried.push(format!("agent ({})", said.join("; ")));
+    tried.push(AuthAttempt::Agent {
+        detail: described.join("; "),
+    });
     Ok(false)
+}
+
+/// What an agent did, for the connection log.
+fn log_agent(said: &Said<'_>, name: &str, outcome: &AgentOutcome) {
+    let method = || format!("agent ({name})");
+    said.outcome(
+        method,
+        match outcome {
+            AgentOutcome::Accepted => AuthOutcome::Accepted,
+            AgentOutcome::Nothing(why) => AuthOutcome::Skipped { why: why.clone() },
+            AgentOutcome::Refused(_, server_offers) => AuthOutcome::Refused {
+                server_offers: server_offers.clone(),
+            },
+        },
+    );
 }
 
 /// `name: what it did`, for `tried`.
@@ -227,8 +304,8 @@ fn describe(name: &str, outcome: AgentOutcome) -> String {
     match outcome {
         AgentOutcome::Accepted => format!("{name}: accepted"),
         AgentOutcome::Nothing(why) => format!("{name}: {why}"),
-        AgentOutcome::Refused(1) => format!("{name}: 1 key refused"),
-        AgentOutcome::Refused(n) => format!("{name}: {n} keys refused"),
+        AgentOutcome::Refused(1, _) => format!("{name}: 1 key refused"),
+        AgentOutcome::Refused(n, _) => format!("{name}: {n} keys refused"),
     }
 }
 
@@ -270,6 +347,7 @@ where
         .map_err(|e| hop_error(hop, spec, e))?
         .flatten();
     let mut refused = 0;
+    let mut server_offers = Vec::new();
     for identity in offered {
         let result = match identity {
             AgentIdentity::PublicKey { key, .. } => {
@@ -285,7 +363,13 @@ where
         };
         match result {
             Ok(r) if accepted(&r) => return Ok(AgentOutcome::Accepted),
-            Ok(_) => refused += 1,
+            Ok(AuthResult::Failure {
+                remaining_methods, ..
+            }) => {
+                refused += 1;
+                server_offers = offers(&remaining_methods);
+            }
+            Ok(AuthResult::Success) => return Ok(AgentOutcome::Accepted),
             Err(e) => {
                 return Err(hop_error(
                     hop,
@@ -295,7 +379,7 @@ where
             }
         }
     }
-    Ok(AgentOutcome::Refused(refused))
+    Ok(AgentOutcome::Refused(refused, server_offers))
 }
 
 // ------------------------------------------------------------------------------- key
@@ -304,6 +388,12 @@ fn key_candidates(spec: &HopSpec) -> Vec<PathBuf> {
     if let Some(path) = &spec.identity_file {
         return vec![path.clone()];
     }
+    default_keys()
+}
+
+/// The key files tried when a hop names none: `~/.ssh/id_ed25519`, `id_ecdsa` and `id_rsa`,
+/// those that exist.
+pub(crate) fn default_keys() -> Vec<PathBuf> {
     let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     let Some(home) = std::env::var_os(var) else {
         return Vec::new();
@@ -326,24 +416,30 @@ async fn load_key(
     spec: &HopSpec,
     ui: &Arc<dyn Interaction>,
 ) -> Result<PrivateKey, TransportError> {
-    let reading = |e: &dyn std::fmt::Display| {
-        hop_error(hop, spec, format!("reading {}: {e}", path.display()))
-    };
+    load_key_with(path, hop, ui, &|message| hop_error(hop, spec, message)).await
+}
+
+/// [`load_key`], with `fail` making the error of what went wrong: a hop's, or (for the keys
+/// page, SSH-135) the key file's alone. A cancelled question is always
+/// [`TransportError::Cancelled`].
+pub(crate) async fn load_key_with(
+    path: &Path,
+    hop: usize,
+    ui: &Arc<dyn Interaction>,
+    fail: &(dyn Fn(String) -> TransportError + Sync),
+) -> Result<PrivateKey, TransportError> {
+    let reading = |e: &dyn std::fmt::Display| fail(format!("reading {}: {e}", path.display()));
     let text = std::fs::read_to_string(path).map_err(|e| reading(&e))?;
     if let Some(cipher) = unsupported_pem_cipher(&text) {
-        return Err(hop_error(
-            hop,
-            spec,
-            format!(
-                "{} is encrypted with {cipher}, which cannot be read; `ssh-keygen -p -f {}` \
-                 rewrites it in OpenSSH's format",
-                path.display(),
-                path.display()
-            ),
-        ));
+        return Err(fail(format!(
+            "{} is encrypted with {cipher}, which cannot be read; `ssh-keygen -p -f {}` \
+             rewrites it in OpenSSH's format",
+            path.display(),
+            path.display()
+        )));
     }
     if !is_encrypted_ppk(&text) && !is_encrypted_pkcs8(&text) {
-        match russh::keys::decode_secret_key(&text, None) {
+        match decode_key(&text, None) {
             Ok(key) => return Ok(key),
             Err(russh::keys::Error::KeyIsEncrypted) => {}
             Err(e) => return Err(reading(&e)),
@@ -355,7 +451,7 @@ async fn load_key(
     let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let mut retry = false;
     if let Some(remembered) = ui.remembered_passphrase(&canonical).await {
-        if let Ok(key) = russh::keys::decode_secret_key(&text, Some(remembered.expose())) {
+        if let Ok(key) = decode_key(&text, Some(remembered.expose())) {
             return Ok(key);
         }
         ui.forget_passphrase(&canonical).await;
@@ -373,7 +469,7 @@ async fn load_key(
             .ask_key_passphrase(&request)
             .await
             .ok_or(TransportError::Cancelled)?;
-        if let Ok(key) = russh::keys::decode_secret_key(&text, Some(answer.passphrase.expose())) {
+        if let Ok(key) = decode_key(&text, Some(answer.passphrase.expose())) {
             // Only a passphrase that decrypted the key is remembered, and only when asked.
             if answer.remember && can_remember {
                 ui.remember_passphrase(&canonical, &answer.passphrase).await;
@@ -381,11 +477,10 @@ async fn load_key(
             return Ok(key);
         }
     }
-    Err(hop_error(
-        hop,
-        spec,
-        format!("wrong passphrase for {} (asked 3 times)", path.display()),
-    ))
+    Err(fail(format!(
+        "wrong passphrase for {} (asked 3 times)",
+        path.display()
+    )))
 }
 
 /// Tries each key file in turn; `tried` gets one entry per file (`key <path>`), or says that
@@ -395,27 +490,46 @@ async fn with_key(
     hop: usize,
     spec: &HopSpec,
     ui: &Arc<dyn Interaction>,
-    tried: &mut Vec<String>,
+    tried: &mut Vec<AuthAttempt>,
+    said: &Said<'_>,
 ) -> Result<bool, TransportError> {
     let candidates = key_candidates(spec);
     if candidates.is_empty() {
-        tried.push(format!(
-            "key (none of {} in ~/.ssh)",
-            DEFAULT_KEYS.join(", ")
-        ));
+        let why = format!("none of {} in ~/.ssh", DEFAULT_KEYS.join(", "));
+        said.outcome(|| "key".into(), AuthOutcome::Skipped { why: why.clone() });
+        tried.push(AuthAttempt::Key {
+            path: None,
+            detail: Some(why),
+        });
     }
     for path in candidates {
-        tried.push(format!("key {}", path.display()));
+        tried.push(AuthAttempt::Key {
+            path: Some(path.clone()),
+            detail: None,
+        });
         let key = Arc::new(load_key(&path, hop, spec, ui).await?);
+        // The key by its path and its public fingerprint: never more.
+        let named = format!(
+            "{} {}",
+            path.display(),
+            key.public_key().fingerprint(HashAlg::Sha256)
+        );
 
-        // User certificate next to the key (`id_ed25519-cert.pub`), like OpenSSH.
-        let mut cert_path = path.as_os_str().to_owned();
-        cert_path.push("-cert.pub");
-        if let Ok(cert) = russh::keys::load_openssh_certificate(PathBuf::from(cert_path)) {
+        // The key's certificate: the one the server's file names, else the one beside the key
+        // (`id_ed25519-cert.pub`), like OpenSSH. A named one that cannot be read, or that is
+        // not this key's, says so rather than being skipped.
+        if let Some(cert) =
+            certificate_for(spec, &path, &key).map_err(|e| hop_error(hop, spec, e))?
+        {
+            let (cert, cert_path) = cert;
             let result = session
                 .authenticate_openssh_cert(&spec.user, key.clone(), cert)
                 .await
                 .map_err(|e| hop_error(hop, spec, e))?;
+            said.result(
+                || format!("certificate {} of key {named}", cert_path.display()),
+                &result,
+            );
             if accepted(&result) {
                 return Ok(true);
             }
@@ -430,11 +544,47 @@ async fn with_key(
             .authenticate_publickey(&spec.user, PrivateKeyWithHashAlg::new(key, hash))
             .await
             .map_err(|e| hop_error(hop, spec, e))?;
+        said.result(|| format!("key {named}"), &result);
         if accepted(&result) {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+/// The certificate to offer with `key` (read from `key_path`): the hop's named certificate,
+/// else `<key>-cert.pub` beside the key; `None` when there is neither. A named certificate
+/// that cannot be read, or that certifies another key, is an error naming its file; one beside
+/// the key that cannot be read is ignored, as OpenSSH does.
+fn certificate_for(
+    spec: &HopSpec,
+    key_path: &Path,
+    key: &PrivateKey,
+) -> Result<Option<(russh::keys::Certificate, PathBuf)>, String> {
+    let (path, named) = match &spec.certificate {
+        Some(named) => (named.clone(), true),
+        None => {
+            let mut beside = key_path.as_os_str().to_owned();
+            beside.push("-cert.pub");
+            (PathBuf::from(beside), false)
+        }
+    };
+    let cert = match russh::keys::load_openssh_certificate(&path) {
+        Ok(cert) => cert,
+        Err(_) if !named => return Ok(None),
+        Err(e) => return Err(format!("reading the certificate {}: {e}", path.display())),
+    };
+    if cert.public_key() != key.public_key().key_data() {
+        if named {
+            return Err(format!(
+                "the certificate {} is not for the key {}",
+                path.display(),
+                key_path.display()
+            ));
+        }
+        return Ok(None);
+    }
+    Ok(Some((cert, path)))
 }
 
 // -------------------------------------------------------------------------- password
@@ -444,32 +594,60 @@ async fn with_password(
     hop: usize,
     spec: &HopSpec,
     ui: &Arc<dyn Interaction>,
+    said: &Said<'_>,
 ) -> Result<bool, TransportError> {
-    // A password asked for may be remembered, and only once the server accepted it: a wrong
-    // one is never kept.
-    let can_remember = ui.password_kept(hop);
-    let (password, remember): (Secret, bool) = match &spec.password {
-        Some(p) => (p.clone(), false),
-        None => {
-            let answer = ui
-                .ask_password(&SecretRequest::Password {
-                    hop,
-                    user: spec.user.clone(),
-                    host: spec.host.clone(),
-                    can_remember,
-                })
-                .await
-                .ok_or(TransportError::Cancelled)?;
-            (answer.password, answer.remember && can_remember)
-        }
+    if let Some(password) = &spec.password {
+        // The route's own (the keychain, a variable, a program): never kept in memory.
+        let result = session
+            .authenticate_password(&spec.user, password.expose())
+            .await
+            .map_err(|e| hop_error(hop, spec, e))?;
+        said.result(|| "password".into(), &result);
+        return Ok(accepted(&result));
+    }
+    let typed = PasswordHop {
+        hop,
+        user: spec.user.clone(),
+        host: spec.host.clone(),
     };
+    // A password typed for another connection of the same hop, kept while that one is up
+    // (ADR-025). Refused, it is forgotten and the person is asked, as with none.
+    if let Some(kept) = ui.typed_password(&typed).await {
+        let result = session
+            .authenticate_password(&spec.user, kept.expose())
+            .await
+            .map_err(|e| hop_error(hop, spec, e))?;
+        said.result(|| "password (typed for another connection)".into(), &result);
+        if accepted(&result) {
+            ui.typed_password_accepted(&typed, &kept).await;
+            return Ok(true);
+        }
+        ui.forget_typed_password(&typed).await;
+    }
+    // A password asked for may be remembered, and only once the server accepted it: a wrong
+    // one is never kept, in the keychain or in memory.
+    let can_remember = ui.password_kept(hop);
+    let answer = ui
+        .ask_password(&SecretRequest::Password {
+            hop,
+            user: spec.user.clone(),
+            host: spec.host.clone(),
+            can_remember,
+        })
+        .await
+        .ok_or(TransportError::Cancelled)?;
+    let (password, remember) = (answer.password, answer.remember && can_remember);
     let result = session
         .authenticate_password(&spec.user, password.expose())
         .await
         .map_err(|e| hop_error(hop, spec, e))?;
+    said.result(|| "password".into(), &result);
     let ok = accepted(&result);
-    if ok && remember {
-        ui.remember_password(hop, &password).await;
+    if ok {
+        if remember {
+            ui.remember_password(hop, &password).await;
+        }
+        ui.typed_password_accepted(&typed, &password).await;
     }
     Ok(ok)
 }
@@ -481,6 +659,7 @@ async fn with_challenge(
     hop: usize,
     spec: &HopSpec,
     ui: &Arc<dyn Interaction>,
+    said: &Said<'_>,
 ) -> Result<bool, TransportError> {
     let mut response = session
         .authenticate_keyboard_interactive_start(&spec.user, None::<String>)
@@ -489,8 +668,21 @@ async fn with_challenge(
     // A server may chain several rounds (password and then a 2FA code).
     for _ in 0..10 {
         match response {
-            KeyboardInteractiveAuthResponse::Success => return Ok(true),
-            KeyboardInteractiveAuthResponse::Failure { .. } => return Ok(false),
+            KeyboardInteractiveAuthResponse::Success => {
+                said.outcome(|| "keyboard-interactive".into(), AuthOutcome::Accepted);
+                return Ok(true);
+            }
+            KeyboardInteractiveAuthResponse::Failure {
+                remaining_methods, ..
+            } => {
+                said.outcome(
+                    || "keyboard-interactive".into(),
+                    AuthOutcome::Refused {
+                        server_offers: offers(&remaining_methods),
+                    },
+                );
+                return Ok(false);
+            }
             KeyboardInteractiveAuthResponse::InfoRequest {
                 instructions,
                 prompts,
@@ -531,7 +723,7 @@ mod tests {
     use async_trait::async_trait;
 
     use super::*;
-    use crate::{HostInfo, KeyPassphraseAnswer};
+    use crate::{HostInfo, KeyPassphraseAnswer, Secret};
 
     /// PuTTY keys made with puttygen 0.82 (SDB-528): one RSA and one Ed25519 key, each as PPK
     /// version 2 and version 3 (Argon2id), without and with the passphrase `spelaion-test`, and
@@ -612,6 +804,7 @@ mod tests {
             identity_file: None,
             password: None,
             command: None,
+            certificate: None,
         }
     }
 
@@ -935,6 +1128,68 @@ mod tests {
         assert_eq!(read.key_data(), decrypted.public_key().key_data());
     }
 
+    fn openssh_fixture(name: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/openssh")
+            .join(name)
+    }
+
+    /// SSH-162: an OpenSSH P-256 key whose private scalar is 31 bytes, as OpenSSH writes about
+    /// one P-256 key in 512, which the `ssh-key` under russh refuses (`length invalid`). It
+    /// loads, without a passphrase and with one (wrong first, asked again), it is the key its
+    /// `.pub` names, and its public part is read without the passphrase. The fixtures were made
+    /// for this, so the case no longer depends on a key generated by chance.
+    #[tokio::test]
+    async fn a_p256_key_with_a_short_scalar_loads() {
+        let plain = openssh_fixture("ecdsa_short");
+        let text = std::fs::read_to_string(&plain).unwrap();
+        // If this starts to succeed, russh's ssh-key reads these keys and `short_key` can go.
+        assert!(russh::keys::decode_secret_key(&text, None).is_err());
+        let expected = russh::keys::load_public_key(openssh_fixture("ecdsa_short.pub")).unwrap();
+
+        let ui: Arc<dyn Interaction> = Answers::new(&[]);
+        let key = load_key(&plain, 0, &spec(), &ui).await.expect("loads");
+        assert_eq!(key.public_key().key_data(), expected.key_data());
+
+        let encrypted = openssh_fixture("ecdsa_short_pass");
+        let answers = Answers::new(&[Some("wrong"), Some("spelaion-test")]);
+        let ui: Arc<dyn Interaction> = answers.clone();
+        let key = load_key(&encrypted, 0, &spec(), &ui).await.expect("loads");
+        assert_eq!(key.public_key().key_data(), expected.key_data());
+        assert_eq!(answers.retries(), [false, true]);
+        assert_eq!(
+            public_key_of(&encrypted).map(|k| k.key_data().clone()),
+            Some(expected.key_data().clone())
+        );
+
+        // The same key signs, and its signature verifies with the public key the file names.
+        let signed = russh::keys::ssh_key::SshSig::sign(
+            &key,
+            "spelaion-test",
+            russh::keys::HashAlg::Sha256,
+            b"message",
+        )
+        .expect("signs");
+        expected
+            .verify("spelaion-test", b"message", &signed)
+            .expect("verifies with the .pub");
+    }
+
+    /// Only a short P-256 scalar is read the second way: a wrong passphrase, another key type
+    /// or a damaged file is the usual reader's error.
+    #[test]
+    fn only_a_short_p256_scalar_is_read_the_second_way() {
+        let text = std::fs::read_to_string(openssh_fixture("ecdsa_short_pass")).unwrap();
+        assert!(crate::short_key::short_p256(&text, Some("wrong")).is_none());
+        assert!(crate::short_key::short_p256(&text, None).is_none());
+        assert!(crate::short_key::short_p256(&text, Some("spelaion-test")).is_some());
+        let ed = std::fs::read_to_string(openssh_fixture("ed25519_pass")).unwrap();
+        assert!(crate::short_key::short_p256(&ed, Some("spelaion-test")).is_none());
+        let plain = std::fs::read_to_string(openssh_fixture("ecdsa_short")).unwrap();
+        let damaged = plain.replacen('A', "B", 3);
+        assert!(crate::short_key::short_p256(&damaged, None).is_none());
+    }
+
     #[test]
     fn what_each_agent_did_is_said_in_the_persons_terms() {
         assert_eq!(
@@ -942,11 +1197,11 @@ mod tests {
             "Pageant: not running"
         );
         assert_eq!(
-            describe("ssh-agent", AgentOutcome::Refused(1)),
+            describe("ssh-agent", AgentOutcome::Refused(1, Vec::new())),
             "ssh-agent: 1 key refused"
         );
         assert_eq!(
-            describe("OpenSSH agent", AgentOutcome::Refused(3)),
+            describe("OpenSSH agent", AgentOutcome::Refused(3, Vec::new())),
             "OpenSSH agent: 3 keys refused"
         );
     }

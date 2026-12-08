@@ -21,6 +21,9 @@
 //! folders' trust arrive with their own items: until then `resolve` refuses what needs them,
 //! saying what.
 //!
+//! [`check_team_folder`] is `spelaionssh check`: a team folder validated for its repository's
+//! CI, reading nothing outside the repository.
+//!
 //! # Rules this crate guarantees
 //!
 //! - It never holds a secret's value: a password is a [`SecretRef`], read by the core when
@@ -36,53 +39,106 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+mod added_keys;
+mod agents;
 mod atomic;
+mod before_connect;
+mod check;
 mod config;
 mod folder;
+mod import_openssh;
 mod inherit;
+mod log;
 mod model;
 mod naming;
+mod open_folders;
 mod problem;
 mod profiles;
+mod quick;
 mod references;
 mod save;
 mod schema;
+mod schemes;
 mod settings;
+mod tools;
+mod transfer;
 mod tree;
+mod trust;
 mod types;
 mod vars;
 
+pub use added_keys::{
+    AddedKeysError, KEYS_FILE, add_key_file, added_keys, expand_home, remove_key_file,
+};
+pub use agents::{AGENTS_FILE, AgentsWriteError, set_agent_access};
+pub use before_connect::{
+    BEFORE_CONNECT_FILE, BeforeConnectError, allow_before_connect, before_connect_allowed,
+};
+pub use check::{CheckError, CheckReport, Finding, Severity, check_team_folder};
 pub use config::{
-    Config, ConnectionSummary, FolderListing, FolderSummary, Listing, ServerOverview,
+    Config, ConnectionSummary, FolderListing, FolderSummary, FolderTrust, ItemReview, LayerError,
+    Listing, NamedSecret, Needs, ProfileResolveError, ProfileSummary, ReviewItem, ServerOverview,
 };
 pub use folder::{
     SERVERS_DIR, TEAM_DIR, USER_DIR_VARIABLE, default_personal_folder, invalid_id_reason,
     personal_folder,
 };
-pub use inherit::{Field, InheritedServer};
-pub use model::{
-    FOLDER_FILE, FOLDER_SCHEMA_URL, FolderFile, KnockStep, PasswordRef, Protocol, SCHEMA_VERSION,
-    SERVER_SCHEMA_URL, ServerFile, SessionSection, TerminalSection, parse_folder, parse_server,
+pub use import_openssh::{
+    ImportNote, ImportWritten, ImportedProfile, ImportedServer, OpenSshImport, import_openssh,
+    save_openssh_import,
 };
-pub use problem::{FileProblem, ProblemKind};
+pub use inherit::{Field, InheritedServer};
+pub use log::{
+    DEFAULT_LOG_DIR, LOG_FILE_PLACEHOLDERS, LogFormat, MAX_LOG_FILE_NAME, SessionLog,
+    SessionLogSettings,
+};
+pub use model::{
+    FOLDER_FILE, FOLDER_SCHEMA_URL, FilesProtocol, FilesSection, FolderFile, KnockStep,
+    PasswordRef, Protocol, SCHEMA_VERSION, SERVER_SCHEMA_URL, ServerFile, SessionSection,
+    TerminalSection, ToolUse, parse_folder, parse_server,
+};
+pub use open_folders::{
+    OPEN_FOLDERS_FILE, OpenFolderError, OpenTeamFolder, close_team_folder, files_fingerprint,
+    open_team_folder, open_team_folder_entries, open_team_folders, set_team_folder_read_only,
+    team_folder_root,
+};
+pub use problem::{FileProblem, ProblemKind, ProblemReason};
 pub use profiles::{
     ProfileError, ProfileFile, ProfileHop, ProfileKubernetes, ProfileProxy, ProfileProxyKind,
     ProfileSsm, TUNNELS_DIR, parse_profile, save_personal_profile,
 };
+pub use quick::{QuickError, QuickTarget};
 pub use references::{SecretOwner, secret_reference};
 pub use save::{DeleteError, SaveError, delete_personal_server, save_personal_server};
 pub use schema::{folder_schema, server_schema};
+pub use schemes::{
+    AnsiColors, SCHEMES_DIR, SYSTEM_SCHEME, Scheme, SchemeChoice, SchemeError, SchemeFile,
+    builtin_schemes, choose_scheme, delete_scheme, is_color, load_schemes, parse_scheme,
+    save_scheme,
+};
 pub use settings::{
     Appearance, Bell, CloseQuestion, Closing, ConnectionDefaults, CursorShape, FONT_SIZES,
-    INTERFACE_SIZES, InvalidSetting, LanguageChoice, MAX_KEEPALIVE_INTERVAL, MAX_SCROLLBACK,
-    MAX_WINDOW_TITLE, MiddleButton, Mouse, OnOutput, Renderer, RightButton, SETTINGS_FILE,
-    SETTINGS_SCHEMA_URL, SETTINGS_SCHEMA_VERSION, Scrolling, Settings, SettingsError, SidebarSide,
-    TabSettings, TerminalSettings, Theme, TreeSettings, WINDOW_TITLE_PLACEHOLDERS, load_settings,
+    INTERFACE_SIZES, InvalidSetting, KubernetesSettings, LanguageChoice, MAX_KEEPALIVE_INTERVAL,
+    MAX_LOCK_UNUSED_KEYS_AFTER, MAX_SCROLLBACK, MAX_WINDOW_TITLE, MiddleButton, Mouse, OnOutput,
+    Renderer, RightButton, SETTINGS_FILE, SETTINGS_SCHEMA_URL, SETTINGS_SCHEMA_VERSION, Scrolling,
+    Settings, SettingsError, SidebarSide, TabSettings, TerminalSettings, Theme, TreeSettings,
+    UpdateSettings, WINDOW_TITLE_PLACEHOLDERS, XServerSettings, XServerStart, load_settings,
     parse_settings, save_settings, settings_path, settings_schema,
 };
+pub use tools::{
+    DEFAULT_TIME_LIMIT, MAX_TIME_LIMIT, PLACEHOLDERS, TOOLS_FILE, ToolDefinition, argument_problem,
+    built_in as built_in_tools, valid_tool_name,
+};
+pub use transfer::{
+    CheckedItem, ItemKind, ItemText, PersonalItems, TransferFileError, UsedItem, check_item,
+    personal_item_exists, personal_item_path, used_item, write_item,
+};
 pub use tree::{EnvironmentBadge, MoveError, move_personal_server};
+pub use trust::{TRUST_FILE, TrustError};
 pub use types::CONNECTION_TYPES_FILE;
-pub use vars::{USER_FILE, UserFileError, set_user_variables, valid_variable_name};
+pub use vars::{
+    USER_FILE, UserFileError, remove_user_variable, set_user_variables, valid_variable_name,
+};
 
 /// A connection's id inside its layer: its path under `servers/` without the extension, with
 /// `/` between folders (`prod/web-1`). It never holds the team folder.
@@ -192,6 +248,8 @@ pub struct TerminalOptions {
     pub term_type: String,
     /// The name of the character encoding of what the server sends.
     pub encoding: String,
+    /// The color scheme the files name (SSH-49); `None` for the person's default.
+    pub scheme: Option<String>,
 }
 
 impl Default for TerminalOptions {
@@ -199,7 +257,62 @@ impl Default for TerminalOptions {
         Self {
             term_type: "xterm-256color".into(),
             encoding: "utf-8".into(),
+            scheme: None,
         }
+    }
+}
+
+/// How the file explorer and transfers reach a server (`[files]`, FILE-9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileOptions {
+    /// SFTP or SCP, forced; `None` lets the app choose (SFTP, then commands with SCP where the
+    /// server has no SFTP).
+    pub protocol: Option<FilesProtocol>,
+    /// The server's port for files when it is not the shell's: they then go on a connection
+    /// of their own, through the same route. `None` for the shell's.
+    pub port: Option<u16>,
+    /// The name of the character encoding of the server's file names, for showing and typing
+    /// them; a name stays the server's bytes.
+    pub name_encoding: String,
+}
+
+impl Default for FileOptions {
+    fn default() -> Self {
+        Self {
+            protocol: None,
+            port: None,
+            name_encoding: "utf-8".into(),
+        }
+    }
+}
+
+/// The person's tool a server runs to its end before its session connects (ADR-018).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedBeforeConnect {
+    pub name: String,
+    /// The person's own definition, from their `ssh/tools.toml`; `None` when it has no tool of
+    /// that name. One the app brings never runs this way.
+    pub definition: Option<ToolDefinition>,
+}
+
+/// A tool a server opens in (ADR-018), with what the person's machine has for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedTool {
+    pub name: String,
+    /// The server's port it reaches: the server's file's, else the tool's own; `None` for one
+    /// that reaches no port.
+    pub port: Option<u16>,
+    /// It opens when the server is opened, instead of a terminal.
+    pub opens: bool,
+    /// Its definition; `None` when the person's machine has no tool of that name: a state to
+    /// show ("not set up"), never an error that hides the server.
+    pub definition: Option<ToolDefinition>,
+}
+
+impl ResolvedConnection {
+    /// The tool that opens when the server is opened, instead of a terminal.
+    pub fn opening_tool(&self) -> Option<&ResolvedTool> {
+        self.tools.iter().find(|tool| tool.opens)
     }
 }
 
@@ -212,6 +325,9 @@ pub struct SessionOptions {
     pub env: Vec<(String, String)>,
     pub agent_forwarding: bool,
     pub x11: bool,
+    /// The X display to forward to, from the person's settings (SSH-72); `None`: the app's
+    /// `DISPLAY`. Only read when `x11` is on.
+    pub x11_display: Option<String>,
 }
 
 /// How the connection behaves on the network, in seconds, for a server with no network
@@ -251,6 +367,18 @@ impl AgentAccess {
     }
 }
 
+/// A server as the agents page lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentServer {
+    pub key: ConnectionKey,
+    pub access: AgentAccess,
+    /// Turning agent access on asks twice (MCP-8): its environment type is guarded, or it
+    /// cannot be told now.
+    pub guarded: bool,
+    /// Its environment type's name, when it resolves to one.
+    pub environment: Option<String>,
+}
+
 /// The keychain service of every entry: the brand's, shared with SpelaionDB (ADR-017).
 pub const KEYCHAIN_SERVICE: &str = "Spelaion";
 
@@ -260,6 +388,13 @@ pub const KEYCHAIN_SERVICE: &str = "Spelaion";
 /// connection's.
 pub fn server_password_entry(key: &ConnectionKey) -> String {
     SecretOwner::Server(key.clone()).own_entry()
+}
+
+/// The keychain entry of a key file's remembered passphrase (SpelaionDB's ADR-090):
+/// `key:<canonical path>`, shared with SpelaionDB. `canonical` is the path the transport
+/// canonicalized, never text a file writes; no file can name a `key:` entry.
+pub fn key_passphrase_entry(canonical: &std::path::Path) -> String {
+    format!("key:{}", canonical.display())
 }
 
 /// Where a secret's value is, never the value (ADR-008).
@@ -336,6 +471,9 @@ pub struct ResolvedHop {
     pub auth: Vec<AuthMethod>,
     /// A specific private key; with an agent, the only key of it to offer.
     pub identity_file: Option<PathBuf>,
+    /// The key's OpenSSH certificate, when the server's file names one; else it is looked for
+    /// beside the key.
+    pub certificate: Option<PathBuf>,
     pub password: Option<SecretRef>,
     /// An external command whose input and output are the connection to this hop. First hop
     /// only, and only from the personal layer or a trusted folder.
@@ -382,6 +520,13 @@ pub struct ResolvedConnection {
     pub environment: Option<Environment>,
     pub terminal: TerminalOptions,
     pub session: SessionOptions,
+    /// Always the default for Telnet.
+    pub files: FileOptions,
+    /// The tools it opens in (ADR-018), in its file's order.
+    pub tools: Vec<ResolvedTool>,
+    /// The person's tool that runs before its session connects (ADR-018); `None` for none.
+    /// A team server's needs the person's yes first ([`before_connect_allowed`]).
+    pub before_connect: Option<ResolvedBeforeConnect>,
     pub network: NetworkOptions,
     /// Ports to knock before connecting; `None` for none.
     pub knock: Option<PortKnock>,
@@ -390,6 +535,25 @@ pub struct ResolvedConnection {
     pub legacy_algorithms: bool,
     /// From the person's own `ssh/agents.toml`, never from a server's file.
     pub agent_access: AgentAccess,
+    /// The team folders' `known_hosts` its keys are checked against before the person's own
+    /// (ADR-014): a team server's own folder's, a personal server's every open folder's; only
+    /// trusted folders, and only the entries the person trusted.
+    pub team_known_hosts: Vec<TeamKnownHosts>,
+    /// Where the session's output is written, when its log is on (TERM-8): the server's or a
+    /// folder's `[session] log`, else the settings' `every_session`. The directory and the
+    /// file's name are always the person's settings.
+    pub log: Option<SessionLog>,
+}
+
+/// A team folder's `known_hosts` as the person trusted it (ADR-014): read once, when the
+/// connection was resolved, and never written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TeamKnownHosts {
+    /// The file, for the messages that name it and a line of it.
+    pub file: PathBuf,
+    /// Its text with every entry the person has not trusted (new, or changed since) left out
+    /// as an empty line, so every line keeps its number.
+    pub text: String,
 }
 
 impl ResolvedConnection {
@@ -410,6 +574,21 @@ pub struct FieldChange {
     pub after: Option<String>,
 }
 
+impl FieldChange {
+    /// Whether this change turns on a field of a server or folder file that weakens the
+    /// connection ([`Field::weakens_connection`], ADR-019): the review marks it as such.
+    pub fn weakens_connection(&self) -> bool {
+        let Some((item, name)) = self.field.split_once(": ") else {
+            return false;
+        };
+        let turned_on =
+            self.after.as_deref() == Some("true") && self.before.as_deref() != Some("true");
+        turned_on
+            && item.starts_with("servers/")
+            && Field::named(name).is_some_and(|field| field.weakens_connection())
+    }
+}
+
 /// Why a connection was not resolved. None of these is a failure of the program: each is
 /// something the person, or the agent's user, has to do first.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -420,6 +599,10 @@ pub enum ResolveError {
     /// The folder has never been trusted: its connections are listed, and cannot be used.
     #[error("the folder {folder} is not trusted yet")]
     Untrusted { folder: FolderRoot },
+
+    /// Its team folder cannot be reached now (a share that is down): nothing of it is used.
+    #[error("its team folder {folder} cannot be reached")]
+    Unreachable { folder: FolderRoot },
 
     /// The item changed, or is new, since the folder was trusted: nothing of it was resolved.
     #[error("{key} changed since its folder was trusted: review the change before using it")]
@@ -496,10 +679,15 @@ mod tests {
             environment,
             terminal: TerminalOptions::default(),
             session: SessionOptions::default(),
+            files: FileOptions::default(),
+            tools: Vec::new(),
+            before_connect: None,
             network: NetworkOptions::default(),
             knock: None,
             legacy_algorithms: false,
             agent_access: AgentAccess::default(),
+            team_known_hosts: Vec::new(),
+            log: None,
         };
         assert!(connection(Some(environment(true))).guarded());
         // A red badge alone asks nothing: the tone is only a color.

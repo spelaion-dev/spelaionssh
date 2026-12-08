@@ -1,0 +1,12 @@
+# The pod a shell is opened in: one container that sleeps, with a shell and busybox's `top`.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: spike-pod
+  namespace: default
+spec:
+  terminationGracePeriodSeconds: 1
+  containers:
+    - name: main
+      image: alpine:3.20
+      command: ["sleep", "infinity"]

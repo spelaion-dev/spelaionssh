@@ -49,10 +49,71 @@ pub enum CommandError {
     /// The configuration did not delete the connection; its file is as it was.
     #[error("not deleted: {detail}")]
     NotDeleted { detail: String },
+    /// The connection test could not start (the connection or profile does not resolve, a
+    /// password reference could not be read): what to do first.
+    #[error("not tested: {detail}")]
+    NotTested { detail: String },
+    /// The connection is in a team folder the person has not trusted: nothing of it is used
+    /// until they do (ADR-014). The folder's root.
+    #[error("its team folder {folder} is not trusted yet")]
+    TeamFolderUntrusted { folder: String },
+    /// The connection, or something it uses, changed in its team folder since it was trusted:
+    /// it is not used until the change is reviewed (ADR-014). The folder's root.
+    #[error("it changed in its team folder {folder}: review the change first")]
+    TeamFolderChanged { folder: String },
+    /// The team folder is open read-only, by the person's choice: nothing is saved in it from
+    /// here. Its root.
+    #[error("its team folder {folder} is open read-only")]
+    TeamFolderReadOnly { folder: String },
+    /// The team folder cannot be reached now (a share that is down). Its root.
+    #[error("its team folder {folder} cannot be reached")]
+    TeamFolderUnreachable { folder: String },
+    /// The team folder was not opened or closed: why (not a team folder, out of reach).
+    #[error("the folder was not opened: {detail}")]
+    FolderNotOpened { detail: String },
+    /// Trust was not recorded: why. The trust file is as it was.
+    #[error("nothing was trusted: {detail}")]
+    TrustNotRecorded { detail: String },
+    /// An item accepted is no longer as the person was shown it: nothing was accepted, and the
+    /// review is to be read again. Its file under `.spelaion/`.
+    #[error("{item} changed again since it was shown: nothing was accepted")]
+    ChangedSinceShown { item: String },
+    /// An export or an import did not happen: why (a wrong passphrase or a changed file, a
+    /// file that is not ours, a passphrase too short). Nothing was written.
+    #[error("not done: {detail}")]
+    TransferNotDone { detail: String },
+    /// A file operation did not happen (SSH-53): the core's message, naming the path.
+    #[error("{detail}")]
+    FilesFailed { detail: String },
     /// The question is no longer waiting: answered already, or its session was closed.
     #[error("the question is no longer waiting")]
     PromptGone,
+    /// The key was not loaded into the agent: why, in the person's terms (never a passphrase).
+    #[error("the key was not loaded: {detail}")]
+    KeyNotLoaded { detail: String },
     /// The answer did not fit the question, which the core cancelled.
     #[error("the answer did not fit the question, which was cancelled")]
     PromptCancelled,
+    /// Looking for an update failed (no connection, GitHub did not answer): why. Nothing
+    /// changed.
+    #[error("could not look for an update: {detail}")]
+    UpdateCheckFailed { detail: String },
+    /// More sessions are live than the person was told installing would close: how many now.
+    /// Nothing was downloaded or closed; the page asks again.
+    #[error("{count} sessions are live")]
+    LiveSessions { count: u32 },
+    /// The update to install is not the one the last check offered: check again. Nothing
+    /// changed.
+    #[error("that update is no longer the one offered")]
+    UpdateGone,
+    /// The update arrived but is not what SpelaionSSH's key signed for that version: tampered
+    /// with, or signed by someone else. It was refused; nothing was installed or closed.
+    #[error("the update to {version} was refused: {detail}")]
+    UpdateRefused { version: String, detail: String },
+    /// The update could not be downloaded or installed: why. The running version stays.
+    #[error("the update was not installed: {detail}")]
+    UpdateFailed { detail: String },
+    /// The person's X server did not start, or does not answer (SSH-133): why, and what to do.
+    #[error("{detail}")]
+    XServerNotStarted { detail: String },
 }

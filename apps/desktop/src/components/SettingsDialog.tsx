@@ -1,12 +1,31 @@
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { SettingsLimits } from "../bindings";
+import type { KeptPasswordsItem, LockedItem, SchemeColors, SchemeItem, SettingsLimits, XServerStatusItem } from "../bindings";
 import { commands } from "../bindings";
 import { errorText } from "../errorText";
-import { fieldOf, numberRange, SETTINGS_CATEGORIES, type Settings, type SettingsCategory, wholeNumber, withField } from "../settings";
-import { matches, SHORTCUTS } from "../shortcuts";
+import {
+  argumentsOf,
+  argumentsText,
+  fieldOf,
+  numberRange,
+  SETTINGS_CATEGORIES,
+  type Settings,
+  type SettingsCategory,
+  wholeNumber,
+  withField,
+} from "../settings";
+import { keysNow, keysOf } from "../keymap";
+import { ShortcutsPage } from "./ShortcutsPage";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
+import { MoveConnections } from "./MoveConnections";
+import { KeysPage } from "./KeysPage";
+import type { Offer, UpdateState } from "../updates";
+import { UpdateStatus } from "./Updates";
+import { SchemeEditor } from "./SchemeEditor";
+import { UserValues } from "./UserValues";
+import { KnownHostsPage } from "./KnownHostsPage";
+import { AgentsPage } from "./AgentsPage";
 
 /** Settings, a floating dialog as in SpelaionDB (SSH-154): the categories on the left, the
  *  chosen one on the right. Every change is saved at once by the configuration in
@@ -19,12 +38,29 @@ export function SettingsDialog({
   category,
   onCategory,
   onClose,
+  knownHostsQuery = "",
+  update,
+  onCheckUpdate,
+  onInstallUpdate,
+  schemes,
+  onSchemeDraft,
+  onSchemesChanged,
 }: {
   settings: Settings;
   problem: string | null;
   category: SettingsCategory;
   onCategory: (category: SettingsCategory) => void;
   onClose: () => void;
+  /** What the known hosts page searches for when it opens: the changed-key error's host. */
+  knownHostsQuery?: string;
+  /** What this window knows of updates (SSH-76), for the Updates category. */
+  update: UpdateState;
+  onCheckUpdate: () => void;
+  onInstallUpdate: (offer: Offer) => void;
+  /** The color schemes, as App holds them (SSH-49). */
+  schemes: readonly SchemeItem[];
+  onSchemeDraft: (id: string, colors: SchemeColors) => void;
+  onSchemesChanged: () => void;
 }) {
   const { t } = useTranslation("shell");
   const [limits, setLimits] = useState<SettingsLimits | null>(null);
@@ -69,6 +105,20 @@ export function SettingsDialog({
         return t("settings.tabs");
       case "connections":
         return t("settings.connections");
+      case "keys":
+        return t("settings.keys");
+      case "values":
+        return t("settings.values");
+      case "knownHosts":
+        return t("settings.knownHosts");
+      case "shortcuts":
+        return t("settings.shortcuts");
+      case "updates":
+        return t("settings.updates");
+      case "agents":
+        return t("settings.agents");
+      case "schemes":
+        return t("settings.schemes");
       default: {
         const unknown: never = which;
         return unknown;
@@ -136,6 +186,20 @@ export function SettingsDialog({
         return (
           <>
             <p className="settings-note">{t("settings.terminalNote")}</p>
+            <Choice
+              id={`${id}-scheme`}
+              label={t("schemes.defaultLabel")}
+              help={t("schemes.defaultHelp")}
+              value={settings.scheme}
+              options={[
+                ["system", t("schemes.system")],
+                ...schemes.map((scheme) => [scheme.id, scheme.colors.name] as const),
+                ...(settings.scheme !== "system" && !schemes.some((scheme) => scheme.id === settings.scheme)
+                  ? [[settings.scheme, t("schemes.notYours", { name: settings.scheme })] as const]
+                  : []),
+              ]}
+              onChange={(value) => change("scheme", value)}
+            />
             <TypedText
               id={`${id}-font`}
               label={t("settings.font")}
@@ -209,6 +273,20 @@ export function SettingsDialog({
               ]}
               onChange={(value) => change("renderer", value)}
             />
+            <Check
+              id={`${id}-environment-border`}
+              label={t("settings.environmentBorder")}
+              help={t("settings.environmentBorderHelp")}
+              checked={settings.environmentBorder}
+              onChange={(value) => change("environmentBorder", value)}
+            />
+            <Check
+              id={`${id}-environment-tint`}
+              label={t("settings.environmentTint")}
+              help={t("settings.environmentTintHelp")}
+              checked={settings.environmentTint}
+              onChange={(value) => change("environmentTint", value)}
+            />
             <TypedText
               id={`${id}-term`}
               label={t("settings.termType")}
@@ -281,6 +359,13 @@ export function SettingsDialog({
               onChange={(value) => change("closeOnCleanExit", value)}
             />
             <Check
+              id={`${id}-reopen-sessions`}
+              label={t("settings.reopenSessions")}
+              help={t("settings.reopenSessionsHelp")}
+              checked={settings.reopenSessions}
+              onChange={(value) => change("reopenSessions", value)}
+            />
+            <Check
               id={`${id}-remote-title`}
               label={t("settings.remoteTitle")}
               help={t("settings.remoteTitleHelp")}
@@ -312,6 +397,7 @@ export function SettingsDialog({
       case "connections":
         return (
           <>
+            <MoveConnections />
             <p className="settings-note">{t("settings.laterNote")}</p>
             <TypedNumber
               id={`${id}-keepalive`}
@@ -322,8 +408,135 @@ export function SettingsDialog({
               error={errorFor("keepaliveInterval")}
               onCommit={(value) => change("keepaliveInterval", value)}
             />
+            <h3 className="settings-subheading">{t("settings.sessionLog")}</h3>
+            <Check
+              id={`${id}-log-every-session`}
+              label={t("settings.logEverySession")}
+              help={t("settings.logEverySessionHelp")}
+              checked={settings.logEverySession}
+              onChange={(value) => change("logEverySession", value)}
+            />
+            <TypedText
+              id={`${id}-log-directory`}
+              label={t("settings.logDirectory")}
+              help={t("settings.logDirectoryHelp", { folder: limits?.defaultLogDirectory ?? "" })}
+              value={settings.logDirectory}
+              list={[]}
+              code
+              error={errorFor("logDirectory")}
+              onCommit={(text) => change("logDirectory", text)}
+            />
+            <TypedText
+              id={`${id}-log-file-name`}
+              label={t("settings.logFileName")}
+              help={t("settings.logFileNameHelp", { placeholders: (limits?.logFilePlaceholders ?? []).join(" ") })}
+              value={settings.logFileName}
+              list={[]}
+              code
+              error={errorFor("logFileName")}
+              onCommit={(text) => change("logFileName", text)}
+            />
+            <Choice
+              id={`${id}-log-format`}
+              label={t("settings.logFormat")}
+              value={settings.logFormat}
+              options={[
+                ["text", t("settings.logFormatText")],
+                ["raw", t("settings.logFormatRaw")],
+              ]}
+              onChange={(value) => change("logFormat", value)}
+            />
+            <TypedText
+              id={`${id}-x11-display`}
+              label={t("settings.x11Display")}
+              help={t("settings.x11DisplayHelp")}
+              value={settings.x11Display}
+              list={[]}
+              code
+              error={errorFor("x11Display")}
+              onCommit={(text) => change("x11Display", text.trim())}
+            />
+            <h3 className="settings-subheading">{t("settings.xServer")}</h3>
+            <TypedText
+              id={`${id}-x-server-program`}
+              label={t("settings.xServerProgram")}
+              help={t("settings.xServerProgramHelp")}
+              value={settings.xServerProgram}
+              list={[]}
+              code
+              error={errorFor("xServerProgram")}
+              onCommit={(text) => change("xServerProgram", text.trim())}
+            />
+            <TypedText
+              id={`${id}-x-server-args`}
+              label={t("settings.xServerArgs")}
+              help={t("settings.xServerArgsHelp")}
+              value={argumentsText(settings.xServerArgs)}
+              list={[]}
+              code
+              error={errorFor("xServerArgs")}
+              onCommit={(text) => change("xServerArgs", argumentsOf(text))}
+            />
+            <Choice
+              id={`${id}-x-server-start`}
+              label={t("settings.xServerStart")}
+              value={settings.xServerStart}
+              options={[
+                ["firstSession", t("settings.xServerStartFirstSession")],
+                ["withApp", t("settings.xServerStartWithApp")],
+                ["never", t("settings.xServerStartNever")],
+              ]}
+              onChange={(value) => change("xServerStart", value)}
+            />
+            <XServerControl settings={settings} />
           </>
         );
+      case "keys":
+        return (
+          <>
+            <UnlockedKeys />
+            <TypedNumber
+              id={`${id}-lock-unused-keys`}
+              label={t("settings.lockUnusedKeys")}
+              help={t("settings.lockUnusedKeysHelp")}
+              value={settings.lockUnusedKeysAfter}
+              range={limits ? numberRange("lockUnusedKeysAfter", limits) : null}
+              error={errorFor("lockUnusedKeysAfter")}
+              onCommit={(value) => change("lockUnusedKeysAfter", value)}
+            />
+            <KeysPage />
+          </>
+        );
+      case "values":
+        return <UserValues />;
+      case "knownHosts":
+      case "agents":
+        // Not settings of `ssh/settings.toml`: these pages are drawn on their own below.
+        return null;
+      case "shortcuts":
+        return <ShortcutsPage settings={settings} onSave={(next) => void save(next)} />;
+      case "updates":
+        return (
+          <>
+            <UpdateStatus update={update} onCheck={onCheckUpdate} onInstall={onInstallUpdate} />
+            <Check
+              id={`${id}-check-updates`}
+              label={t("settings.checkOnStart")}
+              help={t("settings.checkOnStartHelp")}
+              checked={settings.checkUpdatesOnStart}
+              onChange={(value) => change("checkUpdatesOnStart", value)}
+            />
+            <Check
+              id={`${id}-prereleases`}
+              label={t("settings.prereleases")}
+              help={t("settings.prereleasesHelp")}
+              checked={settings.offerPrereleases}
+              onChange={(value) => change("offerPrereleases", value)}
+            />
+          </>
+        );
+      case "schemes":
+        return <SchemeEditor schemes={schemes} onDraft={onSchemeDraft} onSaved={onSchemesChanged} />;
       default: {
         const unknown: never = category;
         return unknown;
@@ -338,7 +551,9 @@ export function SettingsDialog({
       closeLabel={t("settings.close")}
       onCancel={onClose}
       onKeyDown={(event) => {
-        if (matches(event.nativeEvent, SHORTCUTS.closeTab)) {
+        // The keys that close a tab close Settings, whatever they are now.
+        const keys = keysOf(event.nativeEvent);
+        if (keys !== null && keys === keysNow("close_tab")) {
           event.preventDefault();
           onClose();
         }
@@ -363,20 +578,29 @@ export function SettingsDialog({
           <h3 id={`${id}-category`} className="settings-heading">
             {categoryName(category)}
           </h3>
-          <p className="settings-intro">{t("settings.intro")}</p>
-          {problem !== null && (
-            <p className="settings-banner" role="alert">
-              <Icon name="error" />
-              <span>{t("settings.fileProblem", { detail: problem })}</span>
-            </p>
+          {category === "knownHosts" ? (
+            <KnownHostsPage query={knownHostsQuery} />
+          ) : category === "agents" ? (
+            <AgentsPage />
+          ) : (
+            <>
+              {/* A scheme is saved with its own button, not as it is changed. */}
+              {category !== "schemes" && <p className="settings-intro">{t("settings.intro")}</p>}
+              {problem !== null && (
+                <p className="settings-banner" role="alert">
+                  <Icon name="error" />
+                  <span>{t("settings.fileProblem", { detail: problem })}</span>
+                </p>
+              )}
+              {failure !== null && failure.field === null && (
+                <p className="settings-banner" role="alert">
+                  <Icon name="error" />
+                  <span>{failure.text}</span>
+                </p>
+              )}
+              <div className="form">{content()}</div>
+            </>
           )}
-          {failure !== null && failure.field === null && (
-            <p className="settings-banner" role="alert">
-              <Icon name="error" />
-              <span>{failure.text}</span>
-            </p>
-          )}
-          <div className="form">{content()}</div>
         </section>
       </div>
     </Dialog>
@@ -591,6 +815,148 @@ function TypedNumber({
       />
       {shown && <FieldError id={`${id}-error`} text={shown} />}
       {help && <Help id={`${id}-help`} text={help} />}
+    </div>
+  );
+}
+
+/** The X server's state, and its Start and Stop (SSH-133). The core decides what each does:
+ *  Stop stops only what the app started. */
+function XServerControl({ settings }: { settings: Settings }) {
+  const { t } = useTranslation("shell");
+  const [status, setStatus] = useState<XServerStatusItem | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const id = useId();
+
+  useEffect(() => {
+    void commands.xServerStatus().then((result) => {
+      if (result.status === "ok") setStatus(result.data);
+    });
+  }, [settings.xServerProgram, settings.x11Display]);
+
+  const start = async () => {
+    setBusy(true);
+    setFailure(null);
+    const result = await commands.startXServer();
+    setBusy(false);
+    if (result.status === "ok") setStatus(result.data);
+    else setFailure(errorText(t, "startXServer", result.error));
+  };
+  const stop = async () => {
+    setBusy(true);
+    setFailure(null);
+    const result = await commands.stopXServer();
+    setBusy(false);
+    if (result.status === "ok") setStatus(result.data);
+  };
+
+  const stateText = (): string => {
+    if (status === null) return "";
+    const display = status.display ?? "";
+    switch (status.state) {
+      case "notSet":
+        return t("settings.xServerNotSet");
+      case "off":
+        return t("settings.xServerOff", { display });
+      case "started":
+        return t("settings.xServerStarted", { display });
+      case "alreadyRunning":
+        return t("settings.xServerAlreadyRunning", { display });
+      default: {
+        const unknown: never = status.state;
+        return unknown;
+      }
+    }
+  };
+
+  return (
+    <div className="field">
+      <p id={id} className="field-help" role="status">
+        {busy ? t("settings.xServerStarting") : stateText()}
+      </p>
+      <div>
+        <button
+          type="button"
+          className="button"
+          aria-describedby={id}
+          disabled={busy || settings.xServerProgram === "" || status?.state === "started" || status?.state === "alreadyRunning"}
+          onClick={() => void start()}
+        >
+          {t("settings.xServerStartButton")}
+        </button>{" "}
+        <button type="button" className="button" aria-describedby={id} disabled={busy || status?.state !== "started"} onClick={() => void stop()}>
+          {t("settings.xServerStopButton")}
+        </button>
+      </div>
+      {failure !== null && (
+        <p className="field-error" role="alert">
+          {failure}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Keys unlocked until the app closes (SSH-134) and passwords typed for a server's other
+ *  connections (ADR-025): how many, by server for the passwords, and "Lock keys", which forgets
+ *  both at once. The core holds them; nothing of a key or a password reaches the page but these
+ *  counts. */
+function UnlockedKeys() {
+  const { t } = useTranslation("shell");
+  const [count, setCount] = useState<number | null>(null);
+  const [typed, setTyped] = useState<KeptPasswordsItem[]>([]);
+  const [locked, setLocked] = useState<LockedItem | null>(null);
+  const id = useId();
+
+  useEffect(() => {
+    void commands.unlockedKeys().then((result) => {
+      if (result.status === "ok") setCount(result.data);
+    });
+    void commands.typedPasswords().then((result) => {
+      if (result.status === "ok") setTyped(result.data);
+    });
+  }, []);
+
+  const lock = async () => {
+    const result = await commands.lockKeys();
+    if (result.status === "ok") {
+      setLocked(result.data);
+      setCount(0);
+      setTyped([]);
+    }
+  };
+
+  const passwords = typed.reduce((sum, server) => sum + server.passwords, 0);
+  return (
+    <div className="field">
+      <label htmlFor={id}>{t("settings.unlockedKeys")}</label>
+      <p className="field-help">{t("settings.unlockedKeysHelp", { count: count ?? 0 })}</p>
+      <p className="field-help">{t("settings.typedPasswordsHelp", { count: passwords })}</p>
+      {typed.length > 0 && (
+        <ul className="field-help" aria-label={t("settings.typedPasswordsServers")}>
+          {typed.map((server) => (
+            <li key={`${server.connection.folder ?? ""}/${server.connection.id}`}>
+              {t("settings.typedPasswordsServer", { name: server.name, count: server.passwords })}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div>
+        <button
+          id={id}
+          type="button"
+          className="button"
+          disabled={count === 0 && passwords === 0}
+          onClick={() => void lock()}
+        >
+          {t("settings.lockKeys")}
+        </button>
+      </div>
+      {locked !== null && (
+        <p className="field-help" role="status">
+          {t("settings.keysLocked", { keys: locked.keys, passwords: locked.passwords })}
+        </p>
+      )}
     </div>
   );
 }

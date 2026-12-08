@@ -2,28 +2,50 @@
 // servers' ids name, the filter and its terms, the rows on screen and where the keys move.
 // Filtering a tree of 2,000 servers must answer within one frame (PERF-7): each server's text is
 // lowercased once, when the tree is built, and a filter only compares strings.
-import type { ConnectionTree_Serialize, FolderItem } from "./bindings";
+import type { ConnectionTree_Serialize, FileProblemItem, FolderItem, TeamFolderItem } from "./bindings";
 import { type Connection, type ConnectionKey, displayName, keyText, sameKey } from "./connections.ts";
 
 export type Folder = {
-  /** Its directory under `servers/`, with `/` between folders. */
+  /** Its team folder's root; `null` for a personal folder. */
+  readonly team: string | null;
+  /** Its directory under `servers/`, with `/` between folders; `""` for `servers/` itself. */
   readonly path: string;
   readonly name: string;
   readonly description: string | null;
   /** Its `_folder.toml` does not load. */
-  readonly problem: string | null;
+  readonly problem: FileProblemItem | null;
   readonly folders: readonly Folder[];
   readonly servers: readonly Connection[];
 };
 
 export type Tree = {
-  /** `servers/` itself: the top level. */
+  /** The personal `servers/` itself: the top level. */
   readonly root: Folder;
-  /** Each server's text to search, by `keyText`. */
+  /** Each server's text to search, by `keyText`, of every layer. */
   readonly index: ReadonlyMap<string, SearchText>;
+  /** Every personal folder by path, the root as `""`. */
+  readonly folders: ReadonlyMap<string, Folder>;
+  /** The open team folders, in the order they were opened, each a group below the personal
+   *  connections. */
+  readonly teams: readonly Team[];
+  /** The list of open team folders does not load: why. */
+  readonly teamsProblem: FileProblemItem | null;
+};
+
+/** An open team folder: its `servers/` as a group of the tree, and where its trust stands. */
+export type Team = {
+  readonly item: TeamFolderItem;
+  /** Its `servers/` itself, the group's row. */
+  readonly root: Folder;
   /** Every folder by path, the root as `""`. */
   readonly folders: ReadonlyMap<string, Folder>;
 };
+
+/** What tells folders apart across layers, for the expanded set: a personal folder's path,
+ *  or its team folder's root and its path. A team's group is its root folder (`""`). */
+export function folderKey(team: string | null, path: string): string {
+  return team === null ? path : `${team}\u0000${path}`;
+}
 
 type SearchText = {
   readonly name: string;
@@ -46,16 +68,46 @@ function lastPart(path: string): string {
 }
 
 /** The tree of what the configuration listed: every directory a server's id names, and every
- *  named folder, sorted by name as `locale` sorts; servers after the folders. */
+ *  named folder, sorted by name as `locale` sorts; servers after the folders. The personal
+ *  layer at the top, then each open team folder as a group of its own. */
 export function buildTree(listing: ConnectionTree_Serialize, locale: string): Tree {
   const collator = new Intl.Collator(locale, { sensitivity: "base", numeric: true });
-  const named = new Map<string, FolderItem>(listing.folders.map((folder) => [folder.path, folder]));
+  const index = new Map<string, SearchText>();
+  const teamOf = (folder: FolderItem): string | null => folder.team ?? null;
+  const personal = buildLayer(
+    null,
+    listing.connections.filter((connection) => connection.key.folder === null),
+    listing.folders.filter((folder) => teamOf(folder) === null),
+    collator,
+    index,
+  );
+  const teams = (listing.teams ?? []).map((item): Team => {
+    const layer = buildLayer(
+      item.root,
+      listing.connections.filter((connection) => connection.key.folder === item.root),
+      listing.folders.filter((folder) => teamOf(folder) === item.root),
+      collator,
+      index,
+    );
+    return { item, root: { ...layer.root, name: item.name }, folders: layer.folders };
+  });
+  return { root: personal.root, index, folders: personal.folders, teams, teamsProblem: listing.teamsProblem ?? null };
+}
+
+function buildLayer(
+  team: string | null,
+  connections: readonly Connection[],
+  listed: readonly FolderItem[],
+  collator: Intl.Collator,
+  index: Map<string, SearchText>,
+): { root: Folder; folders: Map<string, Folder> } {
+  const named = new Map<string, FolderItem>(listed.map((folder) => [folder.path, folder]));
   const paths = new Set<string>([""]);
   const addWithParents = (path: string) => {
     for (let at = path; at !== "" && !paths.has(at); at = folderOf(at)) paths.add(at);
   };
-  for (const folder of listing.folders) addWithParents(folder.path);
-  for (const connection of listing.connections) addWithParents(folderOf(connection.key.id));
+  for (const folder of listed) addWithParents(folder.path);
+  for (const connection of connections) addWithParents(folderOf(connection.key.id));
 
   const children = new Map<string, string[]>();
   const servers = new Map<string, Connection[]>();
@@ -64,7 +116,7 @@ export function buildTree(listing: ConnectionTree_Serialize, locale: string): Tr
     const parent = folderOf(path);
     children.set(parent, [...(children.get(parent) ?? []), path]);
   }
-  for (const connection of listing.connections) {
+  for (const connection of connections) {
     const folder = folderOf(connection.key.id);
     servers.set(folder, [...(servers.get(folder) ?? []), connection]);
   }
@@ -78,6 +130,7 @@ export function buildTree(listing: ConnectionTree_Serialize, locale: string): Tr
     const own = [...(servers.get(path) ?? [])];
     own.sort((a, b) => collator.compare(displayName(a), displayName(b)) || collator.compare(a.key.id, b.key.id));
     const folder: Folder = {
+      team,
       path,
       name,
       description: item?.description ?? null,
@@ -90,19 +143,18 @@ export function buildTree(listing: ConnectionTree_Serialize, locale: string): Tr
   };
   const root = make("");
 
-  const index = new Map<string, SearchText>();
   const folderText = (path: string): string => {
     const names: string[] = [];
     for (let at = path; at !== ""; at = folderOf(at)) names.push(at, folders.get(at)?.name ?? "");
     return names.join("\n").toLowerCase();
   };
-  for (const connection of listing.connections) {
+  for (const connection of connections) {
     const listingOf = connection.listing;
     const folder = folderText(folderOf(connection.key.id));
-    if (listingOf.kind === "broken") {
+    if (listingOf.kind === "broken" || listingOf.kind === "unreachable") {
       index.set(keyText(connection.key), {
         name: connection.key.id.toLowerCase(),
-        host: "",
+        host: listingOf.kind === "unreachable" ? (listingOf.host ?? "").toLowerCase() : "",
         user: "",
         tags: [],
         description: "",
@@ -128,7 +180,7 @@ export function buildTree(listing: ConnectionTree_Serialize, locale: string): Tr
       folder,
     });
   }
-  return { root, index, folders };
+  return { root, folders };
 }
 
 /** One term of a filter: text anywhere (name, host, folder, tags, description), or in one
@@ -193,15 +245,18 @@ export function matches(tree: Tree, connection: Connection, terms: readonly Term
 /** A row on screen. */
 export type Row =
   | { readonly kind: "folder"; readonly folder: Folder; readonly depth: number; readonly expanded: boolean }
+  | { readonly kind: "team"; readonly team: Team; readonly depth: number; readonly expanded: boolean }
   | { readonly kind: "server"; readonly connection: Connection; readonly depth: number };
 
-/** What is selected: a folder by path, or a server by key. */
+/** What is selected: a folder by its layer and path (a team's group is its path `""`), or a
+ *  server by key. */
 export type Selection =
-  | { readonly kind: "folder"; readonly path: string }
+  | { readonly kind: "folder"; readonly team: string | null; readonly path: string }
   | { readonly kind: "server"; readonly key: ConnectionKey };
 
 /** The rows on screen. Without a filter, a folder's content shows when it is expanded; with
- *  one, only the servers that match show, inside every folder above them, open. */
+ *  one, only the servers that match show, inside every folder above them, open. A team folder's
+ *  group follows the personal connections, with its own below it. */
 export function visibleRows(tree: Tree, expanded: ReadonlySet<string>, terms: readonly Term[]): Row[] {
   const rows: Row[] = [];
   const filtering = terms.length > 0;
@@ -209,7 +264,7 @@ export function visibleRows(tree: Tree, expanded: ReadonlySet<string>, terms: re
     let any = false;
     for (const child of folder.folders) {
       const at = rows.length;
-      const open = filtering || expanded.has(child.path);
+      const open = filtering || expanded.has(folderKey(child.team, child.path));
       rows.push({ kind: "folder", folder: child, depth, expanded: open });
       const shown = open ? walk(child, depth + 1) : !filtering;
       if (filtering && !shown) rows.length = at;
@@ -223,6 +278,12 @@ export function visibleRows(tree: Tree, expanded: ReadonlySet<string>, terms: re
     return any;
   };
   walk(tree.root, 0);
+  for (const team of tree.teams) {
+    const at = rows.length;
+    const open = filtering || expanded.has(folderKey(team.item.root, ""));
+    rows.push({ kind: "team", team, depth: 0, expanded: open });
+    if (open && !walk(team.root, 1) && filtering) rows.length = at;
+  }
   return rows;
 }
 
@@ -231,14 +292,33 @@ export function serverCount(rows: readonly Row[]): number {
   return rows.reduce((count, row) => (row.kind === "server" ? count + 1 : count), 0);
 }
 
+/** The folder a folder or group row shows. */
+export function rowFolder(row: Row): Folder | null {
+  switch (row.kind) {
+    case "folder":
+      return row.folder;
+    case "team":
+      return row.team.root;
+    case "server":
+      return null;
+    default: {
+      const unknown: never = row;
+      return unknown;
+    }
+  }
+}
+
 export function isSelected(row: Row, selection: Selection | null): boolean {
   if (selection === null) return false;
-  if (row.kind === "folder") return selection.kind === "folder" && selection.path === row.folder.path;
-  return selection.kind === "server" && sameKey(selection.key, row.connection.key);
+  const folder = rowFolder(row);
+  if (folder !== null) return selection.kind === "folder" && selection.team === folder.team && selection.path === folder.path;
+  return row.kind === "server" && selection.kind === "server" && sameKey(selection.key, row.connection.key);
 }
 
 export function selectionOf(row: Row): Selection {
-  return row.kind === "folder" ? { kind: "folder", path: row.folder.path } : { kind: "server", key: row.connection.key };
+  const folder = rowFolder(row);
+  if (folder !== null) return { kind: "folder", team: folder.team, path: folder.path };
+  return row.kind === "server" ? { kind: "server", key: row.connection.key } : { kind: "folder", team: null, path: "" };
 }
 
 /** The row of the folder a row is in, or `-1` at the top. */
@@ -246,7 +326,7 @@ export function parentIndex(rows: readonly Row[], index: number): number {
   const depth = rows[index]?.depth ?? 0;
   for (let at = index - 1; at >= 0; at -= 1) {
     const row = rows[at];
-    if (row && row.kind === "folder" && row.depth < depth) return at;
+    if (row && row.kind !== "server" && row.depth < depth) return at;
   }
   return -1;
 }
@@ -258,7 +338,30 @@ export function foldersAbove(id: string): string[] {
   return above;
 }
 
+/** What must be expanded to show a server: its team's group, if it has one, and every folder
+ *  above it, as `folderKey`s. */
+export function keysToReveal(key: ConnectionKey): string[] {
+  const above = foldersAbove(key.id).map((path) => folderKey(key.folder, path));
+  return key.folder === null ? above : [folderKey(key.folder, ""), ...above];
+}
+
 /** Every folder a server can be moved to: the top (`""`) and each folder, by path. */
 export function moveTargets(tree: Tree): string[] {
   return [...tree.folders.keys()].sort();
+}
+
+/** A folder a server can be moved to, in any layer: its team folder's root (`null`:
+ *  personal) and name, and its path (`""` for the top). */
+export type MoveTarget = { readonly team: string | null; readonly teamName: string | null; readonly path: string };
+
+/** Every folder a server can be moved to: the personal ones, then those of each team folder
+ *  `writable` allows (trusted, not read-only), each by path. */
+export function moveTargetsAcross(tree: Tree, writable: (team: TeamFolderItem) => boolean): MoveTarget[] {
+  const personal = moveTargets(tree).map((path) => ({ team: null, teamName: null, path }));
+  const teams = tree.teams
+    .filter((team) => writable(team.item))
+    .flatMap((team) =>
+      [...team.folders.keys()].sort().map((path) => ({ team: team.item.root, teamName: team.item.name, path })),
+    );
+  return [...personal, ...teams];
 }

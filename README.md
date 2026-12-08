@@ -11,23 +11,33 @@ Part of the [Spelaion](https://spelaion.dev) family, with
 
 ## Status
 
-**v0.1, "First session": an early release, for trying it out.** There are no installers yet:
-build it from source (below). What v0.1 does:
+**v0.2, "Routes and teams": an early release, for trying it out.** It has installers for
+Windows, macOS and Linux, not yet signed by the operating systems ([`docs/releasing.md`](docs/releasing.md)
+says what you will see), and updates itself from signed GitHub releases when you choose to.
+What v0.2 adds to v0.1:
 
-- Personal servers in TOML files, with folders whose settings the servers inherit, per-person
-  variables, environment types and network profiles shared with SpelaionDB; passwords kept in
-  the system's keychain, never in a file.
-- SSH through chains of hops, SOCKS5 and HTTP proxies, a hop's own command (run without a
-  shell) and port knocking; keys in OpenSSH and PuTTY formats, passwords and agents (OpenSSH's
-  and Pageant); host keys checked against `known_hosts`, where a changed or revoked key blocks.
-  Telnet over the same routes.
-- The desktop app: a connection tree in the sidebar, sessions in tabs with a real terminal,
-  copy and paste, the host-key, passphrase and password questions in the window, reconnect on
-  request, settings in a floating dialog, in English and Spanish, light and dark.
+- Team folders: a team's connections in a Git repository, used only once trusted and unchanged,
+  with every change reviewed after a pull, shared host keys, legacy algorithms marked in the
+  review, several folders open at once, each value a connection needs asked once, and
+  `spelaionssh check` for the repository's CI. A guide and a template start a team's first
+  repository ([`docs/team-repository.md`](docs/team-repository.md)).
+- Routes: SOCKS4 proxies, keyboard-interactive logins and OpenSSH certificates, a tool of yours
+  run before a session connects, legacy algorithms turned on per server or for one quick
+  connection, and a connection log of what each hop did.
+- The window: a server editor in sections and a network profile editor that tests a route hop
+  by hop, quick connect, panes and more windows (move a tab without reconnecting), a command
+  palette with shortcuts you can change, the environment type on each tab and pane, a keys page
+  (make, convert, install and unlock keys) and a known hosts page, import from an OpenSSH
+  config, personal servers moved to another machine in a passphrase-encrypted file, a server's
+  files browsed beside its terminal or in a tab of their own, search in the scrollback, links
+  opened with Ctrl+click, and a color scheme of its own for a folder or a server.
+- Agents, through the MCP server, only on the servers each person turns on, with every call
+  audited before its result.
 
-Not in v0.1: team folders, the file explorer, port forwards, the MCP server and input groups;
-they come in the next releases. Measured on one Windows desktop only; macOS is built and
-tested on CI, but nobody has used it at a screen.
+Not in v0.2: the transfers panel and downloads from the file explorer, editing a server's
+file in your own editor, port forwards started from the window, input groups, and containers
+and pods as sessions in the window; they come in the next releases. Measured on one Windows
+desktop only; macOS is built and tested on CI, but nobody has used it at a screen.
 
 The design behind it:
 
@@ -37,12 +47,27 @@ The design behind it:
 - [`docs/configuration.md`](docs/configuration.md): the configuration files, with a complete
   example of a team folder and of the personal folder.
 - [`docs/contracts.md`](docs/contracts.md): what each crate gives the others, type by type.
+- [`docs/team-repository.md`](docs/team-repository.md): a team's first repository of
+  connections, from an empty repository to a second person connecting, with the template in
+  [`templates/team-repository/`](templates/team-repository/).
 - `testing/docker`: the servers the tests run against, in containers, with its README.
 - `crates/` and `apps/`: the crates the architecture names and the desktop app.
 
 Work is tracked in the team's Plane project (`SSH`); GitHub issues are for reports from people
 outside the team. The rules for whoever writes code here, agents and people, are in
 [`AGENTS.md`](AGENTS.md); how to contribute is in [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+## Install
+
+From v0.2 on, each [release](https://github.com/spelaion-dev/spelaionssh/releases) carries
+installers: for Windows 10 and 11 (`-setup.exe`, installed per user, no administrator needed),
+macOS 12 or later (a universal `.dmg`) and Linux (`.AppImage`, `.deb`, `.rpm`). They are not
+signed by Windows or Apple yet: Windows' SmartScreen asks to confirm (**More info** → **Run
+anyway**), and macOS asks once to allow the app in **System Settings → Privacy & Security**
+(**Open Anyway**), or with right-click → **Open** before macOS 15. Once installed, the app
+updates itself from the releases when you choose to, after checking each update's signature;
+pre-releases only if you ask for them in **Settings → Updates**.
+[`docs/releasing.md`](docs/releasing.md) says more, and how a release is made.
 
 ## Build and test
 

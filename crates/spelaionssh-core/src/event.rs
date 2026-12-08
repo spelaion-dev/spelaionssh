@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use spelaionssh_config::ConnectionKey;
 
+use crate::connection_log::LogLine;
 use crate::session::{GroupId, SessionId, SessionKind, SessionState};
 
 /// Something changed in the core. Events of one session arrive in order; an adapter that
@@ -28,6 +29,12 @@ pub enum CoreEvent {
     /// A password the person asked to remember was not saved in the system keychain
     /// (`message` says why, never the password). The session goes on.
     SecretNotSaved { session: SessionId, message: String },
+    /// The session's log could not be written (`message` names the file and why). The session
+    /// goes on; nothing more of this life is written.
+    SessionLogFailed { session: SessionId, message: String },
+    /// One more line of the session's connection log (TERM-12): what a hop did, what the core
+    /// did with the connection, or why the session stopped. Never a secret.
+    SessionLog { session: SessionId, line: LogLine },
     /// The session's channel is on connection `number` of its route: 1 for the first, 2 for
     /// a second one opened after asking the person (ADR-021).
     SessionOnConnection { session: SessionId, number: u32 },
@@ -39,11 +46,42 @@ pub enum CoreEvent {
         session: SessionId,
         algorithms: Vec<String>,
     },
+    /// What the session's options did that the person should know (SSH-71, TERM-7): announced
+    /// once, before the session is `Connected`, and never for a session that has nothing to say.
+    SessionNotices {
+        session: SessionId,
+        notices: Vec<SessionNotice>,
+    },
     /// The session is closed and gone; its id is never used again.
     SessionRemoved { session: SessionId },
     /// An input group's members, after any change. No members: the group is gone.
     GroupChanged {
         group: GroupId,
         members: Vec<SessionId>,
+    },
+}
+
+/// Something a session's options did, for the window to say (SSH-71).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "notice", rename_all = "snake_case")]
+pub enum SessionNotice {
+    /// The person's agent is forwarded to the server: while the connection is up, the server,
+    /// and anyone with root on it, can ask the agent to sign with its keys (never read them).
+    AgentForwarded,
+    /// The server refused to forward the agent: the session goes on without it.
+    AgentForwardingRefused,
+    /// The server did not set these environment variables (an OpenSSH server sets only the
+    /// names its `AcceptEnv` lists): the session goes on without them.
+    EnvRefused { names: Vec<String> },
+    /// X11 is forwarded to `display` (SSH-72): while the connection is up, a program on the
+    /// server can show windows on it, watch it and type into it.
+    X11Forwarded { display: String },
+    /// The server refused X11 forwarding: the session goes on without it.
+    X11Refused,
+    /// X11 is not forwarded because no X server answers here (`display`, `None` when none is
+    /// set), and why: the session goes on without it.
+    X11Unavailable {
+        display: Option<String>,
+        why: String,
     },
 }

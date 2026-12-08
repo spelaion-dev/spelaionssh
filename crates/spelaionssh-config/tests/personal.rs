@@ -90,15 +90,18 @@ fn every_server_file_is_listed_by_its_id_and_a_broken_one_beside_the_rest() {
             assert_eq!(server.protocol, Protocol::Ssh);
         }
         Listing::Broken(problem) => panic!("{problem}"),
+        Listing::Unreachable { .. } => panic!("a personal server is never unreachable"),
     }
     match &by_id("web").listing {
         // With no `name`, the file's name.
         Listing::Server(server) => assert_eq!(server.name, "web"),
         Listing::Broken(problem) => panic!("{problem}"),
+        Listing::Unreachable { .. } => panic!("a personal server is never unreachable"),
     }
     match &by_id("lab/switch").listing {
         Listing::Server(server) => assert_eq!(server.protocol, Protocol::Telnet),
         Listing::Broken(problem) => panic!("{problem}"),
+        Listing::Unreachable { .. } => panic!("a personal server is never unreachable"),
     }
     match &by_id("prod/broken").listing {
         Listing::Broken(problem) => {
@@ -106,14 +109,14 @@ fn every_server_file_is_listed_by_its_id_and_a_broken_one_beside_the_rest() {
             assert_eq!(problem.line, Some(3));
             assert_eq!(problem.kind, ProblemKind::Invalid);
         }
-        Listing::Server(_) => panic!("a broken file loaded"),
+        Listing::Server(_) | Listing::Unreachable { .. } => panic!("a broken file loaded"),
     }
     match &by_id("newer").listing {
         Listing::Broken(problem) => {
             assert_eq!(problem.file, newer);
             assert_eq!(problem.kind, ProblemKind::NewerVersion { found: 7 });
         }
-        Listing::Server(_) => panic!("a newer file loaded"),
+        Listing::Server(_) | Listing::Unreachable { .. } => panic!("a newer file loaded"),
     }
     let problems = config.problems();
     assert_eq!(problems.len(), 3, "{problems:?}");
@@ -153,6 +156,7 @@ fn the_smallest_ssh_server_resolves_with_every_default() {
                 identity_file: None,
                 password: None,
                 command: None,
+                certificate: None,
             }
         }
     );
@@ -210,6 +214,7 @@ x11 = true
                 identity_file: Some(PathBuf::from("/keys/deploy_ed25519")),
                 password: None,
                 command: None,
+                certificate: None,
             }
         }
     );
@@ -220,6 +225,7 @@ x11 = true
         TerminalOptions {
             term_type: "vt220".into(),
             encoding: "iso-8859-15".into(),
+            scheme: None,
         }
     );
     assert_eq!(
@@ -234,6 +240,7 @@ x11 = true
             ],
             agent_forwarding: true,
             x11: true,
+            x11_display: None,
         }
     );
     assert_eq!(
@@ -371,7 +378,7 @@ fn an_invalid_server_is_refused_with_every_reason() {
         ("no-user", "host = \"h\"\n", vec!["needs a `user`"]),
         (
             "empty",
-            "host = \" \"\nuser = \"\"\nport = 0\nauth = []\nconnect_timeout = 0\n[terminal]\ntype = \"\"\n",
+            "host = \" \"\nuser = \"\"\nport = 0\nauth = []\nconnect_timeout = 0\n[terminal]\ntype = \"\"\n[files]\nport = 0\nname_encoding = \" \"\n",
             vec![
                 "`host` is empty",
                 "`user` is empty",
@@ -379,16 +386,19 @@ fn an_invalid_server_is_refused_with_every_reason() {
                 "`auth` lists no way",
                 "`connect_timeout` is 0",
                 "`terminal.type` is empty",
+                "`files.port` is 0",
+                "`files.name_encoding` is empty",
             ],
         ),
         (
             "telnet",
-            "protocol = \"telnet\"\nhost = \"h\"\nuser = \"u\"\nauth = [\"agent\"]\npassword = { secret = \"prompt\" }\n[session]\ncommand = \"x\"\n",
+            "protocol = \"telnet\"\nhost = \"h\"\nuser = \"u\"\nauth = [\"agent\"]\npassword = { secret = \"prompt\" }\n[session]\ncommand = \"x\"\n[files]\nprotocol = \"scp\"\n",
             vec![
                 "`user` is not for a Telnet",
                 "`auth`",
                 "`password`",
                 "`[session]`",
+                "`[files]` is not for a Telnet",
             ],
         ),
     ];
@@ -461,5 +471,38 @@ fn the_settings_keepalive_applies_to_a_server_that_sets_none() {
     assert_eq!(
         interval(&untouched, "plain"),
         NetworkOptions::default().keepalive_interval
+    );
+}
+
+/// SSH-72: the X display comes from the person's settings, and only a server whose files turn
+/// X11 on gets it; a server's file can only turn forwarding on, never choose the display.
+#[test]
+fn the_x11_display_is_the_settings_and_only_for_a_server_with_x11() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "servers/with.toml",
+        "schema_version = 1\nhost = \"h\"\nuser = \"u\"\n[session]\nx11 = true\n",
+    );
+    write(
+        dir.path(),
+        "servers/without.toml",
+        "schema_version = 1\nhost = \"h\"\nuser = \"u\"\n",
+    );
+    let config = Config::load(dir.path(), &[]).with_x11_display(" :1 ");
+    let with = config.resolve(&personal("with")).unwrap();
+    assert!(with.session.x11);
+    assert_eq!(with.session.x11_display.as_deref(), Some(":1"));
+    let without = config.resolve(&personal("without")).unwrap();
+    assert_eq!(without.session.x11_display, None);
+    let unset = Config::load(dir.path(), &[]).with_x11_display("  ");
+    assert_eq!(
+        unset
+            .resolve(&personal("with"))
+            .unwrap()
+            .session
+            .x11_display,
+        None,
+        "empty: the app's DISPLAY"
     );
 }

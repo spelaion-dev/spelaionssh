@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use spelaionssh_config::ConnectionId;
+use spelaionssh_config::{ConnectionId, LogFormat, SessionLogSettings};
 use spelaionssh_core::{
     AnotherConnection, BATCH_MAX_BYTES, Config, ConnectStage, ConnectionKey, Core, CoreEvent,
     DisconnectReason, FailureKind, HIGH_WATER_BYTES, HostInfo, InputOrigin, Interaction,
@@ -643,9 +643,12 @@ fn announced(events: &[CoreEvent], session: SessionId) -> Vec<SessionState> {
             }
             CoreEvent::SessionOnConnection { .. }
             | CoreEvent::LegacyAlgorithms { .. }
+            | CoreEvent::SessionNotices { .. }
             | CoreEvent::SessionRemoved { .. }
             | CoreEvent::GroupChanged { .. }
-            | CoreEvent::SecretNotSaved { .. } => None,
+            | CoreEvent::SecretNotSaved { .. }
+            | CoreEvent::SessionLogFailed { .. }
+            | CoreEvent::SessionLog { .. } => None,
         })
         .collect()
 }
@@ -1294,7 +1297,11 @@ async fn a_second_terminal_on_a_full_server_asks_and_opens_a_second_connection_o
     let Some(SessionState::Failed { failure }) = refused_view.states().last().cloned() else {
         unreachable!()
     };
-    assert_eq!(failure.kind, FailureKind::SessionRefused);
+    assert!(
+        matches!(&failure.kind, FailureKind::SessionRefused { hop, open: 1 } if hop.number == 1),
+        "{:?}",
+        failure.kind
+    );
     assert!(
         failure.message.contains("refused one more session"),
         "{}",
@@ -1657,7 +1664,17 @@ async fn a_session_goes_through_every_state_of_its_lifecycle() {
             SessionState::Failed { failure },
             SessionState::Closed,
         ] => {
-            assert_eq!(failure.kind, FailureKind::Unreachable);
+            assert!(
+                matches!(
+                    &failure.kind,
+                    FailureKind::Unreachable {
+                        place: spelaionssh_core::FailedPlace::Hop { hop },
+                        ..
+                    } if hop.number == 1
+                ),
+                "{:?}",
+                failure.kind
+            );
             assert_eq!(failure.stage, ONE_HOP);
             assert!(failure.message.contains("hop 1"), "{}", failure.message);
         }
@@ -1705,7 +1722,11 @@ async fn a_refused_password_is_a_failure_and_appears_in_no_event() {
     let Some(SessionState::Failed { failure }) = announced(&seen, session).last().cloned() else {
         panic!("{seen:?}");
     };
-    assert_eq!(failure.kind, FailureKind::Authentication);
+    assert!(
+        matches!(&failure.kind, FailureKind::Authentication { hop, tried, .. } if hop.number == 1 && !tried.is_empty()),
+        "{:?}",
+        failure.kind
+    );
     for text in [
         format!("{seen:?}"),
         format!("{:?}", view.log),
@@ -1926,6 +1947,7 @@ async fn through_bastion1(bastion: &(String, u16), keys: &Path, port: u16) -> u1
             identity_file: Some(keys.join("id_ed25519")),
             password: None,
             command: None,
+            certificate: None,
         }],
         ..Default::default()
     };
@@ -2020,8 +2042,11 @@ async fn events_of(
             CoreEvent::SessionOpened { session: id, .. }
             | CoreEvent::SessionChanged { session: id, .. }
             | CoreEvent::LegacyAlgorithms { session: id, .. }
+            | CoreEvent::SessionNotices { session: id, .. }
             | CoreEvent::SessionOnConnection { session: id, .. }
             | CoreEvent::SecretNotSaved { session: id, .. }
+            | CoreEvent::SessionLogFailed { session: id, .. }
+            | CoreEvent::SessionLog { session: id, .. }
             | CoreEvent::SessionRemoved { session: id } => *id == session,
             CoreEvent::GroupChanged { .. } => false,
         })
@@ -2099,4 +2124,318 @@ async fn a_session_with_a_legacy_algorithm_names_it_and_one_that_uses_none_says_
     assert!(summary.legacy_algorithms.is_empty());
     core.close(legacy);
     core.close(modern);
+}
+
+/// What is typed at a hidden prompt, which the log must never hold.
+const TYPED_SECRET: &str = "typed-secret-8e2d71";
+
+/// A session log (TERM-8, SEC-2): the output is in the file, as text without its control
+/// sequences, and what was typed at a hidden prompt never is. A server named `../x` writes its
+/// log inside the log folder all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_log_holds_the_output_and_never_what_was_typed() {
+    let Some(servers) = servers() else { return };
+    let dir = tempfile::tempdir().expect("a temporary folder");
+    let root = dir.path();
+    let logs = root.join("logs");
+    let identity = servers.keys.join("id_ed25519");
+    let (host, port) = &servers.target;
+    let logged = format!(
+        "{}[session]\nlog = true\n",
+        server(host, *port, "[\"key\"]", Some(&identity))
+    );
+    write(root, "servers/target.toml", &logged);
+    write(
+        root,
+        "servers/escape.toml",
+        &format!("name = \"../x\"\n{logged}"),
+    );
+    let name = if *port == 22 {
+        host.clone()
+    } else {
+        format!("[{host}]:{port}")
+    };
+    let known_hosts = root.join("known_hosts");
+    std::fs::write(
+        &known_hosts,
+        format!("{name} {}\n", host_key(&servers.keys, "target")),
+    )
+    .expect("known_hosts written");
+    let config = Config::load(root, &[]).with_session_log(SessionLogSettings {
+        every_session: false,
+        directory: logs.display().to_string(),
+        file_name: "{name}.log".into(),
+        format: LogFormat::Text,
+    });
+    let core = Core::new(
+        config,
+        KnownHosts {
+            team_files: Vec::new(),
+            user_file: None,
+            app_file: known_hosts,
+        },
+    );
+
+    let session = core
+        .open(&key("target"), SIZE, Arc::new(NonInteractive))
+        .await
+        .expect("the target resolves");
+    let mut view = View::attach(&core, session, true);
+    view.until_connected().await;
+    view.type_line(session, "printf '\\033[1;32mgreen-%s\\033[0m\\n' $((40+2))");
+    view.until_text("green-42").await;
+    view.type_line(
+        session,
+        "read -rsp 'secret-please: ' SECRET; echo \"read-${#SECRET}-chars\"",
+    );
+    view.until_text("secret-please: ").await;
+    view.type_line(session, TYPED_SECRET);
+    view.until_text(&format!("read-{}-chars", TYPED_SECRET.len()))
+        .await;
+    core.close(session);
+    view.until_state("closed", |state| *state == SessionState::Closed)
+        .await;
+
+    let file = logs.join("target.log");
+    let text = written(&file, &format!("read-{}-chars", TYPED_SECRET.len())).await;
+    assert!(text.contains("green-42"), "{text}");
+    assert!(
+        !text.contains('\u{1b}'),
+        "control sequences in the text log: {text:?}"
+    );
+    assert!(
+        !text.contains(TYPED_SECRET),
+        "the typed secret is in the log: {text}"
+    );
+    // The view got the same output, and the secret never came back from the server either.
+    assert!(!view.text().contains(TYPED_SECRET));
+
+    let escape = core
+        .open(&key("escape"), SIZE, Arc::new(NonInteractive))
+        .await
+        .expect("the server named ../x resolves");
+    let mut view = View::attach(&core, escape, true);
+    view.until_connected().await;
+    view.type_line(escape, "echo escaped-$((40+2))");
+    view.until_text("escaped-42").await;
+    core.close(escape);
+    view.until_state("closed", |state| *state == SessionState::Closed)
+        .await;
+    let inside = logs.join(".._x.log");
+    written(&inside, "escaped-42").await;
+    assert!(!root.join("x.log").exists());
+    let files: Vec<String> = std::fs::read_dir(&logs)
+        .expect("the log folder")
+        .map(|entry| {
+            entry
+                .expect("an entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(files.len(), 2, "{files:?}");
+}
+
+/// The text of the log `file` once it holds `needle`: the file is written by a thread of its
+/// own, and flushed when the session's life ends.
+async fn written(file: &Path, needle: &str) -> String {
+    let waited = tokio::time::timeout(LIMIT, async {
+        loop {
+            let text = std::fs::read_to_string(file).unwrap_or_default();
+            if text.contains(needle) {
+                return text;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    waited.unwrap_or_else(|_| {
+        panic!(
+            "{} never held {needle}: {:?}",
+            file.display(),
+            std::fs::read_to_string(file)
+        )
+    })
+}
+
+/// What a flooding session's view got and when: its batches' sizes and arrival times. It
+/// acknowledges each at once, so only the pace of the session holds it back.
+struct Timed {
+    core: Core,
+    view: std::sync::OnceLock<ViewId>,
+    seen: mpsc::UnboundedSender<(std::time::Instant, usize)>,
+}
+
+impl ViewSink for Timed {
+    fn output(&self, batch: OutputBatch) -> Result<(), ViewGone> {
+        let at = std::time::Instant::now();
+        if let Some(view) = self.view.get() {
+            self.core.acknowledge(*view, batch.end());
+        }
+        self.seen
+            .send((at, batch.bytes.len()))
+            .map_err(|_| ViewGone)
+    }
+
+    fn state(&self, _: &SessionState) -> Result<(), ViewGone> {
+        Ok(())
+    }
+
+    fn screen(&self, _: Vec<u8>) -> Result<(), ViewGone> {
+        Ok(())
+    }
+}
+
+/// The batches that arrived while a key had been written less than `window` before, and how
+/// long that was, from `from` on: the time covered by `[key, key + window]` for each key.
+fn paced_while_typing(
+    keys: &[std::time::Instant],
+    batches: &[(std::time::Instant, usize)],
+    from: std::time::Instant,
+    window: Duration,
+) -> (usize, Duration) {
+    let counted = batches
+        .iter()
+        .filter(|(at, _)| {
+            *at >= from
+                && keys
+                    .iter()
+                    .any(|key| *key <= *at && at.duration_since(*key) < window)
+        })
+        .count();
+    let end = batches.last().map(|(at, _)| *at).unwrap_or(from);
+    let mut covered = Duration::ZERO;
+    let mut reached = from;
+    for key in keys {
+        let start = (*key).max(reached);
+        let stop = (*key + window).min(end);
+        if stop > start {
+            covered += stop - start;
+            reached = stop;
+        }
+    }
+    (counted, covered)
+}
+
+/// SSH-112: while the person types into one session, another that floods sends at most one
+/// batch of 128 KiB per frame, so the key does not wait behind its batches; the session typed
+/// into is not held back; and once typing stops, the flood goes back to full speed.
+#[tokio::test(flavor = "multi_thread")]
+async fn while_one_session_is_typed_into_another_floods_at_a_gentler_pace() {
+    let Some(servers) = servers() else { return };
+    let fixture = fixture(&servers);
+    let core = &fixture.core;
+    let flooding = core
+        .open(&key("target"), SIZE, Arc::new(NonInteractive))
+        .await
+        .expect("the target resolves");
+    let typed = core
+        .open(&key("target"), SIZE, Arc::new(NonInteractive))
+        .await
+        .expect("the target resolves");
+    let mut waiting = View::attach(core, flooding, true);
+    waiting.until_connected().await;
+    let mut typing = View::attach(core, typed, true);
+    typing.until_connected().await;
+
+    let (sender, mut batches) = mpsc::unbounded_channel();
+    let sink = Arc::new(Timed {
+        core: core.clone(),
+        view: std::sync::OnceLock::new(),
+        seen: sender,
+    });
+    let timed = core
+        .attach(flooding, sink.clone())
+        .expect("the session exists");
+    let _ = sink.view.set(timed);
+    core.detach(waiting.id);
+    command_bar(
+        core,
+        flooding,
+        "head -c 400000000 /dev/zero | tr '\0' x; echo",
+    );
+    let started = tokio::time::timeout(LIMIT, async {
+        let mut total = 0;
+        while total < 4 * BATCH_MAX_BYTES {
+            total += batches.recv().await.expect("the view is there").1;
+        }
+    })
+    .await;
+    assert!(started.is_ok(), "the flood did not start");
+
+    // A key every 40 ms into the other session, for two seconds.
+    let typing_started = std::time::Instant::now();
+    let mut keys = Vec::new();
+    let mut paced = Vec::new();
+    while typing_started.elapsed() < Duration::from_secs(2) {
+        core.write(typed, b"x".to_vec(), InputOrigin::View(typing.id));
+        keys.push(std::time::Instant::now());
+        let next = tokio::time::Instant::now() + Duration::from_millis(40);
+        while let Ok(Some(batch)) = tokio::time::timeout_at(next, batches.recv()).await {
+            // A batch already on its way when the first key came is not the new pace's.
+            if typing_started.elapsed() > Duration::from_millis(100) {
+                paced.push(batch);
+            }
+        }
+        typing.drain();
+    }
+    let largest = paced.iter().map(|(_, len)| *len).max().unwrap_or(0);
+    assert!(
+        largest <= 128 * 1024,
+        "a batch of {largest} bytes while another session was typed into"
+    );
+    // At most one batch a frame. Counted, not timed one gap at a time: on a loaded machine
+    // the test's own task can see a batch late and the next on time, which says nothing of
+    // the pace. Only the time a key had been written less than 200 ms before counts (inside
+    // the core's 250 ms window), so a stretch where this task could not type is left out.
+    let (counted, covered) = paced_while_typing(
+        &keys,
+        &paced,
+        typing_started + Duration::from_millis(100),
+        Duration::from_millis(200),
+    );
+    assert!(
+        covered >= Duration::from_millis(500),
+        "keys were written for only {covered:?} of the two seconds"
+    );
+    let frames = covered.as_secs_f64() / 0.016;
+    // With the pace turned off, 419 batches came in 1.9 s of typing, over twice this bound
+    // (185 there), each also over 128 KiB.
+    let bound = (frames * 1.5).ceil() as usize + 5;
+    assert!(
+        counted <= bound,
+        "{counted} batches in {covered:?} of typing ({frames:.0} frames) while another session was typed into"
+    );
+    assert!(counted >= 10, "{counted} batches in {covered:?} of typing");
+    // The session typed into echoed every key meanwhile.
+    typing
+        .until("the keys' echo", |view| {
+            view.text().matches('x').count() >= 40
+        })
+        .await;
+
+    // Typing stopped: past the window, batches come back to back again.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    while batches.try_recv().is_ok() {}
+    let mut free = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(1), async {
+        while let Some(batch) = batches.recv().await {
+            free.push(batch);
+        }
+    })
+    .await;
+    let fastest = free
+        .windows(2)
+        .map(|pair| pair[1].0.duration_since(pair[0].0))
+        .min()
+        .unwrap_or(Duration::MAX);
+    let biggest = free.iter().map(|(_, len)| *len).max().unwrap_or(0);
+    assert!(
+        fastest < Duration::from_millis(14) || biggest > 128 * 1024,
+        "the flood stayed slow once typing stopped: {} batches, {fastest:?} apart at the least, {biggest} bytes at the most",
+        free.len()
+    );
+    core.close(flooding);
+    core.close(typed);
 }

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDUxQkNFOTc0ODAwN0Q1MTEKUldRUjFRZUFkT204VVU2T1g4WnhzQ3FLbjNRSzMvVjZpTUNhSW9IZXRYMWgzRWpmT3Zya3RNYkgK",
+      "endpoints": [
+        "https://github.com/spelaion-dev/spelaionssh/releases/latest/download/latest.json"
+      ],
+      "requireSignedVersion": true,
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}

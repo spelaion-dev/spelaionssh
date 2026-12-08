@@ -1,0 +1,5 @@
+schema_version = 1
+
+[types.staging]
+name = "Staging"
+tone = "amber"

@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { SHORTCUTS, shortcutText } from "../shortcuts";
+import { shownKeys } from "../keymap";
 import type { SidePanel } from "../sidePanel";
 import { Icon } from "./Icons";
 
@@ -25,7 +25,7 @@ export function ActivityBar({
         type="button"
         className="activity-button"
         aria-label={label}
-        title={t("withShortcut", { label, shortcut: shortcutText(SHORTCUTS.toggleSidePanel) })}
+        title={shownKeys("toggle_side_panel") === "" ? label : t("withShortcut", { label, shortcut: shownKeys("toggle_side_panel") })}
         aria-pressed={panel.kind === "connections"}
         aria-controls="connections-panel"
         onClick={onToggle}
@@ -36,7 +36,7 @@ export function ActivityBar({
         type="button"
         className="activity-button activity-bottom"
         aria-label={settings}
-        title={t("withShortcut", { label: settings, shortcut: shortcutText(SHORTCUTS.openSettings) })}
+        title={shownKeys("open_settings") === "" ? settings : t("withShortcut", { label: settings, shortcut: shownKeys("open_settings") })}
         aria-pressed={settingsOpen}
         onClick={onSettings}
       >

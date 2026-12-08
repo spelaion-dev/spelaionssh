@@ -14,15 +14,60 @@ contract: `session` (identity and lifecycle),
 `view` (output and backpressure), `event`, `route` (a resolved connection as the
 transport takes it) and `prompt` (SSH-22: the questions a session asks, as data a window shows,
 and the check of each answer against its question; `tests/prompts.rs` tries to get around it
-against the containers). Reconnecting on request is there (SSH-37: `Core::reconnect`, the
-actor's loop of lives in `actor::run`). Input groups arrive with
+against the containers). Quick connections (SSH-38): `Core::open_quick` resolves a `QuickTarget` and starts a session
+like any other, with no `connection` in its summary; its entry keeps the target, which
+`reconnect` resolves again (`tests/quick.rs`). The connection log (SSH-156, TERM-12, `src/connection_log.rs`): each session's `Recorder` keeps
+its lines for its life (`Core::session_log`) and announces each (`CoreEvent::SessionLog`). A
+connection is opened with `connect_logged` (`routes.rs`, `Wanted::log`), or a Telnet stream with
+`open_stream_logged`; the session stops recording what its connection tells once its own
+channel is open, since the connection then serves other sessions too (ADR-021). A life that
+stops says why. `tests/connection_log.rs` finds no password, passphrase or wrong answer in a
+log. Reconnecting on request is there (SSH-37: `Core::reconnect`, the
+actor's loop of lives in `actor::run`). "Test connection" is `src/check.rs` (SSH-36, ROUTE-5):
+`Core::check_connection` and `Core::check_profile` read the route's secrets as a session does,
+connect on a connection of their own (never the shared one of `routes.rs`, so every hop and
+host key is checked again), and place a failure on the last part the transport said it started
+(`RouteStage`), or on the server when the error is `TransportError::Target`; nothing typed is
+remembered. `tests/profile_route.rs` tries a proxy and two hops, a failing second hop, and a
+Telnet device behind a profile. The known hosts page's changes are the core's (SSH-132:
+`Core::known_hosts`, `forget_host_key`, `trust_host_authority`, over the transport's
+`KnownHosts`; `tests/known_hosts_page.rs` removes a key and is asked again, unblocks a changed
+key only by removing its line, trusts a host authority, and tries to write the person's own
+file). Input groups arrive with
 SSH-42, the file client with SSH-51 and the transfer queue with SSH-52, forwards with
-SSH-67.
+SSH-67. A session's options (SSH-71): `start_shell` asks for each `[session] env` variable and
+agent forwarding before the terminal, the terminal of `[terminal] type`, then the command or
+the shell; what was refused, and a forwarded agent, are `SessionNotice`s announced once
+(`tests/session_options.rs`). X11 (SSH-72): `actor::x11` takes the display from
+`SessionOptions::x11_display` (the settings) or `DISPLAY`, checks it answers in 2 s, and only
+then asks for X11; otherwise the session opens with `X11Unavailable` (`tests/x11.rs`). The
+person's X server (SSH-133, `src/x_server.rs`): `XServer` holds the settings and the child it
+started (`kill_on_drop`) behind a tokio `Mutex`, so two sessions never start two; `actor::x11`
+calls `for_session` first. `tests/x_server.rs`'s X server is the test binary listening on a TCP
+display. External tools (SSH-127, `src/tools.rs`): `Core::start_tool`
+resolves the server, its tool and the tool's program (`find_program`, `PATHEXT` on Windows),
+and with a route opens `Route::connect_observed` to the jump servers, where each local
+connection is a `Route::stream` to the server's port. The forward goes in `Forwards` with
+`attach`, so stopping it stops the listener. The program starts from `tool_arguments`, and the
+forward closes when it ends (`tests/tools.rs`, whose stand-in program is the test binary run
+with an exact filter).
+Local sessions (SSH-92, `src/local.rs`): `LocalPty` wraps
+`portable-pty`. A reader thread feeds a bounded channel, so the slowest view holds the program
+back, and keeps reading after the session is gone. A waiter thread reports the child's exit,
+and `close` drops it all on a thread of its own. `actor::run_local` and `live_local` mirror
+the shell's loop, with `Command::Restart` for "reconnect"; `local_output` answers `ESC[6n`
+while `Views::is_empty`. `tests/local.rs` runs on every system with no testing/docker (the
+stand-in is the test binary; `stty size` or `mode con` for the size).
+Before connecting (SSH-129, `src/before_connect.rs`): `Actor::
+before_connect` runs first in `live`, while the state is `ConnectStage::BeforeConnect`. A team
+server's tool asks `Interaction::confirm_tool_before_connecting` unless
+`before_connect_allowed`, and keeps a yes with `allow_before_connect`. `before_connect::run`
+reads both pipes into 64 KiB, kills the child at `time_limit`, and its output goes through
+`emit_utf8`, past the log. `agent_check` refuses such a server (`tests/before_connect.rs`).
 
 Not there yet, and refused or skipped rather than half done: a password read from the
 keychain, 1Password or a command (the session fails saying so; the configuration does not
-resolve such a server yet anyway); a session's `env`, agent forwarding and X11 (the transport
-has no request for them yet: they are not asked for); the app's own work that ADR-021 says
+resolve such a server yet anyway); the app's own work that ADR-021 says
 never asks (container lists, following the folder) does not exist yet, so only the tests use
 `Asker::App`.
 
@@ -74,6 +119,14 @@ these: their `serde` names are the wire format.
 - A batch is at most `BATCH_MAX_BYTES` and leaves when it is full or when the view's frame
   ends, whichever comes first (ADR-005's evidence: taken literally, "one per frame" was not
   what was measured).
+- `pacing` (SSH-112): for `TYPING_WINDOW` (250 ms) after the person types into a session from
+  a view, every other session sends at most one batch per `FRAME` (16 ms), of at most
+  `TYPING_BATCH_MAX_BYTES` (128 KiB): a window's sessions share one way to the page, and a
+  flood's batches back to back are what that key waited behind (13 ms at p95 on Windows, 5.6
+  with the pace; ADR-005's evidence). The session typed into is never held back, and an
+  agent's input or the command bar's does not count. The shared `Typing` is one per core, not
+  per window: typing in one window also slows a flood in another, briefly. Tested against a
+  real server in `tests/sessions.rs` (`while_one_session_is_typed_into_another_...`).
 
 ## Views and moves: what phase 0 found (ADR-004's evidence)
 - **Moving a view does not touch the connection**: across 19 attaches and 18 detaches and
@@ -112,7 +165,9 @@ before joining.
 ## Secrets
 The core reads a `SecretRef` into a `Secret` when connecting and hands it to the transport in
 the route (`route::plan`). `Prompt` goes through the session's `Interaction`. Nothing else
-holds a secret, and it is dropped when the route is up. No log line, event, audit entry or
+holds a secret, and it is dropped when the route is up, but what the person typed and the core
+keeps in memory: a key's passphrase (`UnlockedKeys`) and a password for its hop's other
+connections (`TypedPasswords`), both below. No log line, event, audit entry or
 error message holds one: each of those places has a test that says so.
 
 `src/secrets.rs` (SSH-34): `read_secrets` reads the references (the keychain, `env:`) in the
@@ -127,10 +182,92 @@ Service over libdbus) in the brand's service `Spelaion`; tests use one in memory
 `Core::with_keychain` takes it. No keychain at all is `KeychainError::Unavailable`, whose
 message names a key, an agent and `prompt`.
 
+`src/agents.rs` (SSH-60, ADR-011): agent access and the audit. `agent_check` reads the
+access from the configuration (`Config::agent_access`, the person's `ssh/agents.toml` only):
+none is `AgentError::NotVisible`, worded the same as a connection that does not exist; the
+call's `Capability` off is `NotGranted`; then `Config::resolve` (trust, review, variables) and
+the resolved `agent_access` checked again. `agent_call` appends the entry to the `AuditLog`
+after the call and before returning it, refusals included; a log that fails drops the result.
+The config lock is held only inside `agent_check`, never across the call.
+
+`src/transfer/` (SSH-74, ADR-023): `sealed.rs` seals and opens the file (bytes only: Argon2id
+with the cost in the header, bounded on open before any work; AES-256-GCM with the header as
+associated data). `mod.rs` builds the JSON document from `Config::personal_items` and the
+keychain on export, and on import plans every item first (`plan`: the file checked as on
+disk, refused when it runs a program, reads `env:`/`op://`, names `${env:…}` or a named
+secret this machine keeps otherwise), then writes each whole (`write_whole`: secrets read
+back, then the file; undone on any failure). Entries are computed from the files, never taken
+from the document. A server is planned as it will be used (`spelaionssh_config::used_item`):
+with the folder files above it after the import, the document's where they are written
+(new, or named in `replace`) and this machine's elsewhere, so a folder file here never gives
+a server of the file a named secret, a program or `${env:…}`; a server below a refused or
+unwritten folder file is not imported. `PreviewItem` carries the server's host and whether
+it forwards the agent. `Core::export_personal`, `preview_import`, `import_personal`.
+
+`src/onboarding.rs` (SSH-85, TEAM-8): `Core::missing_values` is `Config::needs` (the
+`${user.*}` variables with no value and every `keychain:<name>` the server and its route name,
+behind the same trust gate as `resolve`) less the named secrets the keychain holds; none with
+no keychain. `Core::give_values` recomputes them and refuses the whole answer
+(`OnboardingError::NotAsked`) when a variable or an entry is not one of them, before writing
+anything: no window writes another connection's entry, a server's own, or a value already
+kept. Variables go to `user.toml`, secrets through `remember`. `named_secrets`,
+`set_named_secret` and `forget_named_secret` take only entries that `Config::named_secrets`
+lists (personal files and trusted, unchanged team folders): never a value read out.
+
 `op://` and `cmd:` (SSH-83) run through the `Programs` trait (`SystemPrograms`: `op read
 <reference>`, `sh -c` or `cmd /C`), on a blocking thread with the rest of the reading
 (`Actor::plan`). A failure says how the program ended and what it wrote on its error output,
 never its standard output (the password) nor the command line (`tests/references.rs`).
+
+`src/unlocked.rs` (SSH-134, AUTH-8): `UnlockedKeys`, the keys unlocked until the app closes,
+owned by `Prompts` (`Prompts::unlocked_keys`) and shared by every session's interaction. A key
+passphrase question offers it (`Question::KeyPassphrase::can_keep`; the window's default) and
+`Answer::SecretUntilClosed` takes it; the transport keeps the passphrase only once it unlocked
+the key (`remember_passphrase`), finds it for the next connection that names that key file
+(`remembered_passphrase`) and forgets it if it no longer unlocks it. "Lock keys" is
+`UnlockedKeys::lock_all`; `set_idle_limit` forgets keys unused for a time (the setting that
+drives it is `[connection] lock_unused_keys_after` in `ssh/settings.toml`, SSH-160, applied by
+the app at start and whenever the settings are saved). This process's memory alone: `spelaionssh mcp` never sees it.
+
+`src/typed.rs` (SSH-186, ADR-025): `TypedPasswords`, one per core (`Routes` owns it,
+`Core::typed_passwords`), the passwords typed at a hop's prompt and accepted, by entry, hop,
+user and host. The route actor wraps the person's interaction in `ServingTyped` when it connects
+for `Asker::Person` on an entry that is not quick (`serves_typed`); the transport asks it before
+the person (`typed_password`), tells it what the server accepted (`typed_password_accepted`)
+and what it refused (`forget_typed_password`). Each connect takes a `Login`; once the connection
+is up a task holds it until `Connection::when_ended` (which holds nothing of the connection),
+and dropping it forgets what no other live connection logged in with. "Lock keys" is
+`forget_all` (the desktop app calls it with `UnlockedKeys::lock_all`); the keys page reads
+`by_server`, names and counts. Its tests: `typed.rs`'s own, the route actor's in `routes.rs`
+(the files' port and a second connection asking nothing; an agent, the app's work and a quick
+connection asked and keeping nothing; another entry and another hop; a refused password; a lost
+connection), and `tests/typed_password.rs` through `Core` and `Prompts` (the item's "done
+when", "Lock keys", another entry, and the password in no event, log line or count).
+
+Key passphrases in the keychain (SSH-163, SpelaionDB's ADR-090): `Prompts::with_keychain` (the
+desktop app's; `Prompts::new` has none, for the MCP server and the command line) offers
+"remember in the keychain" (`Question::KeyPassphrase::can_remember`, answered with
+`Answer::SecretToRemember`). `Asking` reads the entry `key:<canonical path>`
+(`spelaionssh_config::key_passphrase_entry`) after the unlocked keys and before asking, writes
+it only once the passphrase unlocked the key (`secrets::remember`, written and read back), and
+deletes it when it no longer does, remembering for each key where its passphrase came from.
+`Prompts::passphrase_in_keychain` and `forget_passphrase_in_keychain` are the keys page's.
+
+The key files themselves (SSH-136, SSH-164) are the transport's, re-exported for the app:
+`generate_key`, `change_passphrase`, `save_as_openssh`, `public_line`, `KeyFileError`.
+`Core::install_public_key` (SSH-136): "Install on a server", through a channel of the server's
+connection. The command is the fixed `INSTALL_PUBLIC_KEY` and the key line goes on its standard
+input (ADR-022); it makes `~/.ssh` and `authorized_keys` owner-only when missing, ends a last
+line with no end, adds the key once, and keeps the file's other lines and permissions.
+`tests/install_key.rs` checks a new key, installed twice, an existing file, a changed passphrase
+and a converted `.ppk`, all logging in; testing/docker's sshd also reads `.ssh/authorized_keys`.
+
+`src/keys.rs` (SSH-135, AUTH-9): the keys page's list, `Core::keys`. Every key file a server
+names (each server resolved, so a variable is replaced and a team folder not trusted or changed
+names nothing) and the default ones, each with its public part (the transport's `key_file`,
+which reads no private key and asks nothing), the servers that name it and whether it is
+unlocked (`UnlockedKeys::is_unlocked`, which is not a use). Loading a key into an agent is the
+transport's `add_key_file`, asked through the window's interaction like any key passphrase.
 
 `tests/secrets.rs` tries every way out: `Debug`, serde, error messages, a keychain that fails,
 forgets or garbles, and every `log` record of a real login (russh logs through `log`).
@@ -164,6 +301,72 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   folder that is not empty is walking the tree ourselves. Times are whole seconds.
 - File contents never pass through the page. A cancelled upload leaves no partial file under
   the final name.
+- **Done in `src/files.rs`, without SFTP (SSH-57)**: when the `sftp` subsystem is refused and
+  `command -v scp` succeeds, `Files` has no explorer channel and every operation branches to
+  a command (`run_on`, one channel each, `quote` making a path one single-quoted word; a name
+  that is not UTF-8 cannot be written and is `Missing::NamesNotUtf8`) or to SCP
+  (`scp_download`, `scp_upload`, the protocol read with `ScpReader`). `tests/files_without_sftp.rs`
+  browses, changes, transfers (also through the queue) against testing/docker's target-nosftp,
+  and uses a name made to run a command.
+- **The shell is asked before a quoted path or a script is sent (SSH-168, ADR-022).** `quote`
+  is safe only in a POSIX shell: `fish` ends a single-quoted word at `\'`, and what follows
+  runs; `tcsh` replaces a `!` inside one. `without_sftp` and `Core::install_public_key` first
+  run the fixed `SHELL_PROBE` (nothing of the person's in it) and go on only when
+  `reads_quotes_as_posix` says the answer is a POSIX shell's; otherwise they refuse, saying
+  so. Any new command that carries a quoted path, or is a script, sends the probe first on its
+  connection. A command made of fixed words and a checked name (`sudo -u <user>`) needs none.
+  testing/docker's `spelaion-fish` and `spelaion-tcsh` are refused in
+  `tests/files_without_sftp.rs` and `tests/install_key.rs`.
+- **Done in `src/files.rs`, as another user (SSH-59)**: `Opener::how` is the `sftp`
+  subsystem or `sudo`; `sudo_channel` finds the program (`test -x` of `SFTP_SERVERS`), runs
+  `sudo -n`, and on "a password is required" asks the login user's password once and runs
+  `sudo -S -p ''`, waiting `SUDO_SETTLES` for it to fail ("try again" on its error output) before
+  handing the channel to SFTP. `tests/files_as_user.rs` reads `/root/secret.txt` in
+  testing/docker as `spelaion` (no password) and `spelaion-sudo` (its password, asked once),
+  and tries a wrong password and names that are not accounts.
+- **Done for `[files]` (SSH-123, FILE-9)**: `Core::files` moves the endpoint to `files.port`
+  before planning the route, so the files get a connection of their own in the same route
+  actor (`same_route` tells it apart; no "another connection?" question, since none of the
+  route's connections serves it), with the secrets read again, the unlocked keys, and the
+  password typed for the shell while one of its connections is up (ADR-025, SSH-186).
+  `Files::open` reads `files.protocol` (`scp` goes
+  to `without_sftp` at once; `sftp` never falls back) and `files.name_encoding`
+  (`name_text`/`name_bytes`, with `encoding_rs`; names stay bytes everywhere else, and a name
+  typed with a character the encoding lacks is refused). `tests/files_options.rs`: SCP forced
+  on the target, SFTP forced on target-nosftp, the shell on the one-session port with the files
+  on the normal one and one passphrase question in all, and a Latin-1 name shown right with the
+  encoding and downloaded and renamed without it.
+- **Done in `src/transfers.rs` (SSH-52)**: the queue, `Core::transfers`. A scheduler starts
+  queued jobs in order while their connection runs fewer than two; each running job is a task
+  with its own SFTP channel (`Files::queued_transfer_session`, `Asker::App`), a progress
+  reporter (twice a second, speed over the last second) and a stop flag for pause and cancel.
+  A refusal of the channel puts it back at the head, tried again every 2 s and whenever a
+  transfer ends (the route actor does not tell yet when a session closes). `tests/transfers.rs`:
+  a tree of 10,000 files up and back, at most two at once, a big file paused and resumed both
+  ways and compared byte for byte, a cancelled upload leaving nothing, and key echo in a shell
+  of the same connection during the upload (checked against 20 ms with
+  `SPELAION_TEST_TIMING=1`; 5 GB with `SPELAION_TEST_BIG_MB=5120`, by hand).
+- **Done in `src/files.rs` (SSH-51)**: `Core::open_files` and `Files`, on the route actor's
+  connection (`Routes::session`, `Asker::Person`). Every SFTP stream holds its channel's lease
+  (`KeepLease`), the explorer's too (SSH-186): a lease dropped before the SFTP session let go of
+  its channel found the channel still counted, and the connection never closed. The explorer's channel is a
+  `RawSftpSession` (listings in batches, `extended` for owner names); each download or upload
+  opens its own channel with an `SftpSession` whose writes are raised to 64 in flight, packets
+  left at 32 KiB: raising both (16 MB in flight) made a shell's keys on the same connection
+  echo in 31 ms instead of 10 during a 1 GB upload (SSH-52). A server that offers `@openssh.com` extensions gets `symlink`'s arguments
+  swapped. `tests/files.rs` covers every operation through both bastions beside a shell,
+  10,000 entries in batches and a FIFO; a request that times out (and the channel replaced)
+  is not tested against a server.
+
+## Forwards (`src/forwards.rs`, SSH-67)
+- `Core::open_forward` resolves the connection, reads its route's secrets, and asks the route
+  actor for a hold (`Routes::hold`, `Request::Hold`): the first connection of the route that is
+  up, or a new one, kept while held or while it has a session channel (`Pooled::holds`, released
+  by the hold's `Lease`).
+- Each forward is a task: a `127.0.0.1` listener (local, dynamic) or the transport's
+  `forward_remote` (remote), raced against `Connection::ended`. Stopping aborts the task, which
+  drops the listener and the hold. `tests/forwards.rs` reaches the target's loopback echo
+  through both bastions with each kind, the remote one through the SOCKS proxy.
 
 ## A server's connections (`src/routes.rs`, ADR-021)
 - One task per saved connection (a route actor), made on first use and kept for the run. It
@@ -171,6 +374,13 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   together share one login, and while the person is asked something (a password, a second
   connection) the route's other requests wait. Its requests are a channel for a session
   (`Routes::session`) and a channel released (`Lease`, dropped after the channel).
+- **A connection closes when the last lease goes** (`Pooled::channels` and `Pooled::holds`),
+  never by counting the channels the server still has open: a container session whose
+  program ended has its channel closed by the server, and asks the engine why on another
+  channel while it holds its lease (`container_reason`). Counting open channels closed the
+  connection under it whenever another session or command let go first (the logs test's
+  failures on CI, "the route is closed"). A lease names its connection by `Pooled::id`, never
+  by its number, which a later connection takes again.
 - A request whose requester went away (the session closed while connecting) is abandoned:
   the actor watches the reply's `closed()` while it connects or asks.
 - A connection is reused only for the same resolution of the connection (endpoint, route,
@@ -205,7 +415,86 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   anything (`tests/sessions.rs`, `Relay`), with keep-alives of 1 s × 2: about 3 s to `Lost`,
   portable to every runner, where stopping the container's network needs Docker on the host.
 
+## The session log (`src/session_log.rs`, SSH-50)
+- Each life of a session with `ResolvedConnection::log` starts a `LogFile`: its file's name
+  holds the local date and time (`jiff`) of the life's start, and a thread of its own
+  creates it on the first output and appends to it, flushing when output pauses. The actor
+  never waits on the disk. A failure is told once as `CoreEvent::SessionLogFailed`; the
+  session goes on. The life's end drops it (flushed); a reconnect starts a new file.
+- Only `emit` writes to it: the server's output, raw bytes or the text form (`vte`, the
+  parser vt100 uses: printed characters, tabs and line breaks, a backspace taking back a
+  character, no control sequence, a sequence cut between reads still whole). Input never
+  goes there, nor the core's own output (`emit_utf8`'s reset before a reconnect).
+- Tested against the target: a hidden `read -s` prompt answered, the output in the file and
+  the answer nowhere in it; a server named `../x` writes `.._x.log` inside the log folder.
+
+## A host's containers (`src/containers.rs`, SSH-93)
+- `Core::host_containers` tries `docker`, then `podman`: exit status 127 is "not on this
+  account's `PATH`"; another failure whose message says `permission denied` is `NotAllowed`.
+  `container_action` checks the name with `container_name` before building `<engine> <verb>
+  <name>`. Both run on a channel of the host's connection (`shell_connection_and_route`, which
+  is the files' `connection_and_route` without the files' own port).
+- Tested against testing/docker's `dockerhost` (`tests/containers.rs`): a real Docker daemon
+  (Docker in Docker) for the listing and every action; an account Docker refuses; one with no
+  engine; a stand-in Podman that answers with Podman's JSON and records its arguments, so
+  the test sees exactly what reached it and that a hostile name never did; and the real
+  Podman, rootless, on an account with no `docker` (SSH-177): listing, every action, its own
+  error for a missing container, and hostile names refused.
+- Container sessions (SSH-94): `Core::open_container` resolves the host and `in_container` makes
+  it the session's (`session.command` the engine's command, the host's session options
+  dropped, the name the container's). The directory's `Entry` keeps the `ContainerTarget` so
+  `reconnect` applies it again, and the actor keeps it to ask `container_reason` when the
+  program ends. Tested through both bastions (`tests/container_sessions.rs`): a shell in `app`
+  with a resize and its own exit status; `talker`'s logs followed; `talker` stopped under its
+  shell and its logs, both `ContainerEnded`; hostile names opening nothing.
+- What the logs test's failures found (2026-12-08): Docker answers `inspect` about a container
+  only once `docker stop` is over, which under load came up to 5 s after its program had
+  ended (and both sessions' channels with it). A question still unanswered is not "running":
+  `container_reason` waits for it `CONTAINER_ANSWER_GRACE` past the settle time. Its channel
+  is on the session's connection, which only the session's lease keeps (see "A server's connections"
+  above).
+
+## Kubernetes (`src/kube.rs`, SSH-99)
+- `Kubectl` holds the program found and the kubeconfig named; each listing builds its
+  arguments with `context_arg`, `namespace_arg` and `selector_arg`, which refuse a name before
+  anything runs, and reads `kubectl`'s JSON with `serde_json`. `classify` turns `kubectl`'s
+  standard error into a state.
+- Tested against testing/docker's k3s (`--profile kube`, `tests/kube.rs`), with a kubeconfig
+  each test writes: every listing; the reader account's `Forbidden`; a refused token; an
+  address nothing answers; hostile names; and the file unchanged after every call. A child
+  process started with a poisoned `KUBECONFIG` shows that the named file is the one read.
+  Never the person's own kubeconfig: its default holds real clusters.
+- `Kubectl::port_forward` (SSH-103) registers a `Forward::Kubernetes` in `Forwards`, owned by
+  `ForwardOwner::Cluster`, and runs `kubectl port-forward` in a task `attach`ed to it, so
+  stopping the forward drops the child (`kill_on_drop`). `listening_port` reads kubectl's
+  "Forwarding from 127.0.0.1:…" line; when the child exits, its standard error is the
+  `Failed` message. Tested against the fixtures' `spelaion-forward/echo`: it answers, and the
+  forward is down after its pod is deleted.
+- `Kubectl::on_host` (SSH-104) runs the same listings through `Core::run_on_host`
+  (containers.rs's channel of the host's connection); `bare` is the last check, on every
+  argument, before the command is joined. Tested against testing/docker's `kubehost` behind
+  both bastions (`tests/kube_host.rs`): its three accounts (administrator, reader, no
+  `kubectl`) and ADR-022's hostile names, with SFTP showing that nothing they say ran.
+- A pod's session on a host (SSH-104): `Core::open_pod_on_host` is `open_container`'s path with
+  `InContainer::Pod` in place of `InContainer::Engine` (`containers.rs`): the same
+  `in_container`, `Entry` and actor field, so reconnecting and `container_reason` work alike;
+  a pod's "still runs" is `PodTarget::running_command` printing `kube::POD_RUNS`. Both use
+  `containers::SHELL_SCRIPT`. Tested through both bastions: a shell in a `web` pod's sidecar
+  (the typed line, `exit 3` while the pod runs is `Ended`), the finished job's logs
+  (`ContainerEnded`), the reader's exec refused by the cluster, hostile names opening nothing.
+- Not here yet: a pod's session on this machine and a whole workload in panes (SSH-100), and a
+  team folder's cluster entries (CONT-11).
+
 ## How the actor works
+- Typing at a BusyBox prompt (SSH-184, `src/settle.rs`): BusyBox's `ash` asks the terminal
+  where the cursor is at every prompt (`ESC[6n`) and drops the keys that reach it in the
+  first moments after the answer. Measured with OpenSSH's own client against testing/docker's
+  BusyBox 1.37: keys sent up to 10 ms after the answer were lost, 50 ms after it never. So the
+  actor's write paths (SSH, Telnet, local) pass a view's input through `settle`: right after a
+  cursor position answer, the next input waits until 100 ms have passed since it. It is not
+  Docker's: `docker exec` only showed it because its containers run BusyBox.
+  `tests/busybox_prompt.rs` types into three prompts the moment each shows, with a view that
+  answers as xterm.js does; without the wait it loses each line's start.
 - One task per session; `Core` methods only send it a command on an unbounded channel, so
   none of them waits. Commands go first (`biased`): a flood does not delay input, a resize
   or an acknowledgement.

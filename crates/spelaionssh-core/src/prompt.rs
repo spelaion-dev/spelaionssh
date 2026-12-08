@@ -1,6 +1,7 @@
 //! The questions a session asks the person while it connects, as data a window can show
 //! (ADR-007): an unknown server's key, a key's passphrase, a password, a keyboard-interactive
-//! question, a second connection (ADR-021).
+//! question, a second connection (ADR-021), a team folder's first ask to run one of the
+//! person's tools before connecting (ADR-018).
 //!
 //! An adapter that has a person in front of it (the desktop app) does not implement
 //! [`Interaction`] itself: it asks [`Prompts::interaction`] for one, giving it an [`Asker`]
@@ -8,7 +9,8 @@
 //! [`Prompts::answer`], and it is here, not in the adapter, that it is checked against the
 //! question it answers:
 //!
-//! - only an unknown server's key or a second connection can be accepted, and only with
+//! - only an unknown server's key, a second connection or a tool to run before connecting can
+//!   be accepted, and only with
 //!   [`Answer::Accept`]; only a question for a secret takes a secret, and only as a [`Secret`];
 //!   an answer that does not fit its question cancels it;
 //! - only the owner of a question (the window that opened the session) can answer it;
@@ -21,15 +23,19 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use serde::Serialize;
 use spelaion_transport::{
-    AnotherConnection, HostInfo, Interaction, PasswordAnswer, Secret, SecretRequest,
+    AnotherConnection, HostInfo, Interaction, KeyPassphraseAnswer, PasswordAnswer, Secret,
+    SecretRequest, ToolBeforeConnecting,
 };
 use tokio::sync::oneshot;
+
+use crate::secrets::{Keychain, KeychainError, remember};
+use crate::unlocked::UnlockedKeys;
 
 /// A question of this run of the core. Never reused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
@@ -61,10 +67,16 @@ pub enum Question {
         fingerprint: String,
     },
     /// The passphrase of a private key file; `retry` when the one given before was wrong.
+    /// `can_keep`: the window may offer to keep the key unlocked until the app closes (the
+    /// default there); the answer is then [`Answer::SecretUntilClosed`]. `can_remember`: it may
+    /// also offer to remember it in the system keychain (unticked; SpelaionDB's ADR-090); the
+    /// answer is then [`Answer::SecretToRemember`].
     KeyPassphrase {
         hop: usize,
         key_file: PathBuf,
         retry: bool,
+        can_keep: bool,
+        can_remember: bool,
     },
     Password {
         hop: usize,
@@ -93,6 +105,13 @@ pub enum Question {
         user: String,
         limit: usize,
     },
+    /// A team folder asks, for the first time, for one of the person's own tools to run before
+    /// its server connects (ADR-018): accepting it lets that folder run that tool from then on.
+    ToolBeforeConnecting {
+        tool: String,
+        program: String,
+        folder: PathBuf,
+    },
 }
 
 impl Question {
@@ -109,11 +128,17 @@ impl Question {
     fn secret(request: &SecretRequest) -> Self {
         match request {
             SecretRequest::KeyPassphrase {
-                hop, path, retry, ..
+                hop,
+                path,
+                retry,
+                can_remember,
             } => Question::KeyPassphrase {
                 hop: *hop,
                 key_file: path.clone(),
                 retry: *retry,
+                can_keep: *can_remember,
+                // Only an interaction with a keychain offers it (`Asking::ask_key_passphrase`).
+                can_remember: false,
             },
             SecretRequest::Password {
                 hop,
@@ -155,14 +180,36 @@ impl Question {
         }
     }
 
+    fn tool_before_connecting(request: &ToolBeforeConnecting) -> Self {
+        Question::ToolBeforeConnecting {
+            tool: request.tool.clone(),
+            program: request.program.clone(),
+            folder: request.folder.clone(),
+        }
+    }
+
     /// What the question takes: a yes, or a secret, which may be to remember.
     fn takes(&self) -> Takes {
         match self {
-            Question::UnknownHost { .. } | Question::AnotherConnection { .. } => Takes::Accept,
+            Question::UnknownHost { .. }
+            | Question::AnotherConnection { .. }
+            | Question::ToolBeforeConnecting { .. } => Takes::Accept,
             Question::Password {
                 can_remember: true, ..
             } => Takes::SecretMayBeRemembered,
-            Question::KeyPassphrase { .. }
+            Question::KeyPassphrase {
+                can_keep: true,
+                can_remember: true,
+                ..
+            } => Takes::SecretMayBeKeptOrRemembered,
+            Question::KeyPassphrase {
+                can_keep: true,
+                can_remember: false,
+                ..
+            } => Takes::SecretMayBeKept,
+            Question::KeyPassphrase {
+                can_keep: false, ..
+            }
             | Question::Password {
                 can_remember: false,
                 ..
@@ -178,6 +225,9 @@ enum Takes {
     Accept,
     Secret,
     SecretMayBeRemembered,
+    SecretMayBeKept,
+    /// A key's passphrase, kept until the app closes or remembered in the keychain.
+    SecretMayBeKeptOrRemembered,
 }
 
 /// The person's answer. Not serializable: it may hold a secret.
@@ -191,6 +241,9 @@ pub enum Answer {
     /// The password asked for, to be remembered in the system keychain once the server accepts
     /// it: only for a question that offers it (`can_remember`).
     SecretToRemember(Secret),
+    /// A key's passphrase, the key to be kept unlocked until the app closes once it unlocked
+    /// it: only for a question that offers it (`can_keep`).
+    SecretUntilClosed(Secret),
 }
 
 impl fmt::Debug for Answer {
@@ -200,6 +253,7 @@ impl fmt::Debug for Answer {
             Answer::Accept => f.write_str("Accept"),
             Answer::Secret(_) => f.write_str("Secret(***)"),
             Answer::SecretToRemember(_) => f.write_str("SecretToRemember(***)"),
+            Answer::SecretUntilClosed(_) => f.write_str("SecretUntilClosed(***)"),
         }
     }
 }
@@ -236,6 +290,12 @@ pub trait Asker: Send + Sync {
 #[derive(Clone, Default)]
 pub struct Prompts {
     shared: Arc<Mutex<Waiting>>,
+    /// Keys unlocked until the app closes (SSH-134), for every session's interaction.
+    unlocked: UnlockedKeys,
+    /// Where a key's passphrase may be remembered (SSH-163, SpelaionDB's ADR-090): the desktop
+    /// app's system keychain. `None` for the MCP server and the command line, which never read
+    /// a remembered passphrase.
+    keychain: Option<Arc<dyn Keychain>>,
 }
 
 #[derive(Default)]
@@ -257,6 +317,45 @@ impl Prompts {
         Self::default()
     }
 
+    /// Questions whose key passphrases may be remembered in `keychain`: the desktop app's.
+    pub fn with_keychain(keychain: Arc<dyn Keychain>) -> Self {
+        Self {
+            keychain: Some(keychain),
+            ..Self::default()
+        }
+    }
+
+    fn keychain(&self) -> Option<&dyn Keychain> {
+        self.keychain
+            .as_deref()
+            .filter(|keychain| keychain.available())
+    }
+
+    /// Whether a passphrase is remembered in the keychain for the key file at `key` (as given;
+    /// its canonical path names the entry). Nothing of the passphrase leaves.
+    pub fn passphrase_in_keychain(&self, key: &Path) -> bool {
+        self.keychain().is_some_and(|keychain| {
+            matches!(
+                keychain.get(&key_passphrase_entry(&canonical(key))),
+                Ok(Some(_))
+            )
+        })
+    }
+
+    /// "Forget passphrase": deletes the key's entry from the keychain. The next connection that
+    /// needs the key asks for it.
+    pub fn forget_passphrase_in_keychain(&self, key: &Path) -> Result<(), KeychainError> {
+        match self.keychain() {
+            Some(keychain) => keychain.delete(&key_passphrase_entry(&canonical(key))),
+            None => Err(KeychainError::Unavailable),
+        }
+    }
+
+    /// The keys unlocked until the app closes: what "Lock keys" and its setting act on.
+    pub fn unlocked_keys(&self) -> &UnlockedKeys {
+        &self.unlocked
+    }
+
     /// An [`Interaction`] for one session: its questions name `connection`, go to `asker`, and
     /// only `owner` (the window that opens the session) may answer them.
     pub fn interaction(
@@ -270,6 +369,7 @@ impl Prompts {
             owner: owner.into(),
             connection: connection.into(),
             asker,
+            keys: Mutex::new(HashMap::new()),
         })
     }
 
@@ -294,6 +394,14 @@ impl Prompts {
                 | (
                     Takes::SecretMayBeRemembered,
                     Answer::Secret(_) | Answer::SecretToRemember(_)
+                )
+                | (
+                    Takes::SecretMayBeKept,
+                    Answer::Secret(_) | Answer::SecretUntilClosed(_)
+                )
+                | (
+                    Takes::SecretMayBeKeptOrRemembered,
+                    Answer::Secret(_) | Answer::SecretUntilClosed(_) | Answer::SecretToRemember(_)
                 )
         );
         let _ = waiting
@@ -411,6 +519,28 @@ struct Asking {
     owner: String,
     connection: String,
     asker: Arc<dyn Asker>,
+    /// For each key file (its canonical path) this interaction asked or found a passphrase for:
+    /// where it goes once it unlocked the key, or where it came from.
+    keys: Mutex<HashMap<PathBuf, KeptIn>>,
+}
+
+/// Where a key's passphrase is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeptIn {
+    /// Unlocked until the app closes (SSH-134).
+    Memory,
+    /// The system keychain, and until the app closes too (SSH-163).
+    Keychain,
+}
+
+/// A key passphrase's keychain entry: `key:<canonical path>`, SpelaionDB's (ADR-090).
+fn key_passphrase_entry(canonical: &Path) -> String {
+    spelaionssh_config::key_passphrase_entry(canonical)
+}
+
+/// The path the transport names a key by: its canonical one.
+fn canonical(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 impl Asking {
@@ -429,8 +559,107 @@ impl Interaction for Asking {
 
     async fn ask_secret(&self, request: &SecretRequest) -> Option<Secret> {
         match self.ask(Question::secret(request)).await {
-            Answer::Secret(secret) | Answer::SecretToRemember(secret) => Some(secret),
+            Answer::Secret(secret)
+            | Answer::SecretToRemember(secret)
+            | Answer::SecretUntilClosed(secret) => Some(secret),
             Answer::Cancel | Answer::Accept => None,
+        }
+    }
+
+    /// The person chose how long the key stays unlocked: until the app closes (the window's
+    /// default), remembered in the keychain too (where there is one; unticked), or for this
+    /// connection alone. Nothing is kept before the passphrase unlocked the key.
+    async fn ask_key_passphrase(&self, request: &SecretRequest) -> Option<KeyPassphraseAnswer> {
+        let mut question = Question::secret(request);
+        if let Question::KeyPassphrase {
+            can_keep: true,
+            can_remember,
+            ..
+        } = &mut question
+        {
+            *can_remember = self.prompts.keychain().is_some();
+        }
+        let path = match request {
+            SecretRequest::KeyPassphrase { path, .. } => canonical(path),
+            SecretRequest::Password { .. }
+            | SecretRequest::ProxyPassword { .. }
+            | SecretRequest::Challenge { .. } => PathBuf::new(),
+        };
+        let keep = |passphrase, kept_in| {
+            self.keys
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert(path.clone(), kept_in);
+            Some(KeyPassphraseAnswer {
+                passphrase,
+                remember: true,
+            })
+        };
+        match self.ask(question).await {
+            Answer::SecretUntilClosed(passphrase) => keep(passphrase, KeptIn::Memory),
+            Answer::SecretToRemember(passphrase) => keep(passphrase, KeptIn::Keychain),
+            Answer::Secret(passphrase) => Some(KeyPassphraseAnswer {
+                passphrase,
+                remember: false,
+            }),
+            Answer::Cancel | Answer::Accept => None,
+        }
+    }
+
+    /// Keys are kept unlocked in this process's memory (SSH-134).
+    fn passphrases_kept(&self) -> bool {
+        true
+    }
+
+    /// Unlocked until the app closes first, then the keychain's entry (read before asking).
+    async fn remembered_passphrase(&self, key: &Path) -> Option<Secret> {
+        let (passphrase, kept_in) = match self.prompts.unlocked.passphrase(key) {
+            Some(passphrase) => (passphrase, KeptIn::Memory),
+            None => {
+                let keychain = self.prompts.keychain()?;
+                let passphrase = keychain.get(&key_passphrase_entry(key)).ok().flatten()?;
+                (passphrase, KeptIn::Keychain)
+            }
+        };
+        self.keys
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(key.to_path_buf(), kept_in);
+        Some(passphrase)
+    }
+
+    /// Called once the passphrase unlocked the key, when the person chose to keep it: until the
+    /// app closes, and in the keychain when that was the choice (written and read back; a
+    /// keychain that fails keeps nothing there, and the key stays unlocked until the app
+    /// closes all the same).
+    async fn remember_passphrase(&self, key: &Path, passphrase: &Secret) {
+        self.prompts.unlocked.keep(key, passphrase);
+        let kept_in = self
+            .keys
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(key)
+            .copied();
+        if kept_in == Some(KeptIn::Keychain)
+            && let Some(keychain) = self.prompts.keychain()
+        {
+            let _ = remember(keychain, &key_passphrase_entry(key), passphrase);
+        }
+    }
+
+    /// The passphrase found no longer unlocks the key (it changed): forgotten where it came
+    /// from, the keychain's entry deleted, and the person is asked.
+    async fn forget_passphrase(&self, key: &Path) {
+        let kept_in = self
+            .keys
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(key);
+        self.prompts.unlocked.forget(key);
+        if kept_in == Some(KeptIn::Keychain)
+            && let Some(keychain) = self.prompts.keychain()
+        {
+            let _ = keychain.delete(&key_passphrase_entry(key));
         }
     }
 
@@ -444,6 +673,11 @@ impl Interaction for Asking {
                 password,
                 remember: true,
             }),
+            // Not offered for a password; taken as for this connection only.
+            Answer::SecretUntilClosed(password) => Some(PasswordAnswer {
+                password,
+                remember: false,
+            }),
             Answer::Cancel | Answer::Accept => None,
         }
     }
@@ -451,6 +685,13 @@ impl Interaction for Asking {
     async fn confirm_another_connection(&self, request: &AnotherConnection) -> bool {
         matches!(
             self.ask(Question::another_connection(request)).await,
+            Answer::Accept
+        )
+    }
+
+    async fn confirm_tool_before_connecting(&self, request: &ToolBeforeConnecting) -> bool {
+        matches!(
+            self.ask(Question::tool_before_connecting(request)).await,
             Answer::Accept
         )
     }
@@ -664,10 +905,94 @@ mod tests {
                 hop: 0,
                 key_file: PathBuf::from("/home/ops/.ssh/id_ed25519"),
                 retry: true,
+                can_keep: false,
+                can_remember: false,
             }
         );
         assert_eq!(prompts.answer("main", prompt.id, Answer::Cancel), Ok(()));
         assert!(asking.await.expect("no panic").is_none());
+    }
+
+    /// A key's passphrase answered "until the app closes" is kept by the core once it unlocked
+    /// the key, and every later session's interaction finds it without asking; "Lock keys"
+    /// forgets it, and the next one asks again. For this connection alone, nothing is kept.
+    #[tokio::test]
+    async fn a_key_unlocked_until_the_app_closes_serves_every_session_until_locked() {
+        let prompts = Prompts::new();
+        let (window, mut questions) = Window::new();
+        let first = prompts.interaction("main", "web-1", window.clone());
+        let second = prompts.interaction("main", "web-2", window);
+        let key = PathBuf::from("/home/ops/.ssh/id_ed25519");
+        let request = SecretRequest::KeyPassphrase {
+            hop: 0,
+            path: key.clone(),
+            retry: false,
+            can_remember: first.passphrases_kept(),
+        };
+        assert!(first.passphrases_kept(), "the window offers to keep keys");
+
+        // Asked once, answered "until the app closes".
+        let asking = tokio::spawn({
+            let first = first.clone();
+            let request = request.clone();
+            async move { first.ask_key_passphrase(&request).await }
+        });
+        let prompt = shown(&mut questions).await;
+        assert!(matches!(
+            prompt.question,
+            Question::KeyPassphrase { can_keep: true, .. }
+        ));
+        assert_eq!(
+            prompts.answer(
+                "main",
+                prompt.id,
+                Answer::SecretUntilClosed(Secret::new("open-sesame"))
+            ),
+            Ok(())
+        );
+        let answer = asking.await.expect("no panic").expect("answered");
+        assert!(answer.remember, "kept, once it unlocks the key");
+        // The transport keeps it only after it unlocked the key.
+        first.remember_passphrase(&key, &answer.passphrase).await;
+
+        // Another session finds it with no question.
+        assert_eq!(
+            second
+                .remembered_passphrase(&key)
+                .await
+                .expect("unlocked")
+                .expose(),
+            "open-sesame"
+        );
+        assert_eq!(prompts.unlocked_keys().count(), 1);
+
+        // "Lock keys": forgotten, for every session.
+        assert_eq!(prompts.unlocked_keys().lock_all(), 1);
+        assert!(second.remembered_passphrase(&key).await.is_none());
+        assert!(first.remembered_passphrase(&key).await.is_none());
+
+        // For this connection alone: not to be kept.
+        let asking = tokio::spawn({
+            let second = second.clone();
+            async move { second.ask_key_passphrase(&request).await }
+        });
+        let prompt = shown(&mut questions).await;
+        assert_eq!(
+            prompts.answer(
+                "main",
+                prompt.id,
+                Answer::Secret(Secret::new("open-sesame"))
+            ),
+            Ok(())
+        );
+        assert!(!asking.await.expect("no panic").expect("answered").remember);
+        assert_eq!(
+            format!(
+                "{:?}",
+                Answer::SecretUntilClosed(Secret::new("open-sesame"))
+            ),
+            "SecretUntilClosed(***)"
+        );
     }
 
     /// "Remember it" answers only a password question that offers it; anywhere else it does
@@ -846,5 +1171,155 @@ mod tests {
     fn an_answer_never_prints_its_secret() {
         let answer = Answer::Secret(Secret::new("hunter2"));
         assert_eq!(format!("{answer:?}"), "Secret(***)");
+    }
+
+    /// A keychain in memory, for the tests: its entries, and whether it is there at all.
+    #[derive(Default)]
+    struct MemoryKeychain {
+        entries: Mutex<HashMap<String, String>>,
+    }
+
+    impl Keychain for MemoryKeychain {
+        fn available(&self) -> bool {
+            true
+        }
+        fn get(&self, entry: &str) -> Result<Option<Secret>, KeychainError> {
+            Ok(self.entries.lock().unwrap().get(entry).map(Secret::new))
+        }
+        fn set(&self, entry: &str, secret: &Secret) -> Result<(), KeychainError> {
+            self.entries
+                .lock()
+                .unwrap()
+                .insert(entry.into(), secret.expose().into());
+            Ok(())
+        }
+        fn delete(&self, entry: &str) -> Result<(), KeychainError> {
+            self.entries.lock().unwrap().remove(entry);
+            Ok(())
+        }
+    }
+
+    /// SSH-163 (SpelaionDB's ADR-090): a key's passphrase answered "remember in the keychain"
+    /// is written to `key:<canonical path>` once it unlocked the key, found by the next start's
+    /// interactions with no question, and "Forget" deletes the entry. One that no longer
+    /// unlocks the key is deleted from the keychain. Without a keychain (the MCP server) the
+    /// question does not offer it, and nothing is read.
+    #[tokio::test]
+    async fn a_passphrase_remembered_in_the_keychain_serves_after_a_restart_until_forgotten() {
+        let keychain = Arc::new(MemoryKeychain::default());
+        let key =
+            std::env::temp_dir().join(format!("spelaion-keychain-key-{}", std::process::id()));
+        std::fs::write(&key, "a key").unwrap();
+        let canonical_key = canonical(&key);
+        let entry = format!("key:{}", canonical_key.display());
+        let request = SecretRequest::KeyPassphrase {
+            hop: 0,
+            path: key.clone(),
+            retry: false,
+            can_remember: true,
+        };
+
+        let prompts = Prompts::with_keychain(keychain.clone());
+        let (window, mut questions) = Window::new();
+        let first = prompts.interaction("main", "web-1", window);
+        let asking = tokio::spawn({
+            let first = first.clone();
+            let request = request.clone();
+            async move { first.ask_key_passphrase(&request).await }
+        });
+        let prompt = shown(&mut questions).await;
+        assert!(matches!(
+            prompt.question,
+            Question::KeyPassphrase {
+                can_keep: true,
+                can_remember: true,
+                ..
+            }
+        ));
+        prompts
+            .answer(
+                "main",
+                prompt.id,
+                Answer::SecretToRemember(Secret::new("open-sesame")),
+            )
+            .unwrap();
+        let answer = asking.await.unwrap().expect("answered");
+        assert!(answer.remember);
+        assert!(
+            keychain.entries.lock().unwrap().is_empty(),
+            "nothing before it unlocked the key"
+        );
+        first
+            .remember_passphrase(&canonical_key, &answer.passphrase)
+            .await;
+        assert_eq!(
+            keychain
+                .entries
+                .lock()
+                .unwrap()
+                .get(&entry)
+                .map(String::as_str),
+            Some("open-sesame")
+        );
+
+        // The next start: nothing unlocked in memory, the keychain answers, nobody is asked.
+        let restarted = Prompts::with_keychain(keychain.clone());
+        assert!(restarted.passphrase_in_keychain(&key));
+        let (window, _questions) = Window::new();
+        let second = restarted.interaction("main", "web-2", window);
+        assert_eq!(
+            second
+                .remembered_passphrase(&canonical_key)
+                .await
+                .expect("from the keychain")
+                .expose(),
+            "open-sesame"
+        );
+        // It no longer unlocks the key (the key changed): deleted from the keychain.
+        second.forget_passphrase(&canonical_key).await;
+        assert!(!restarted.passphrase_in_keychain(&key));
+
+        // "Forget passphrase" on the page.
+        keychain
+            .entries
+            .lock()
+            .unwrap()
+            .insert(entry.clone(), "open-sesame".into());
+        restarted.forget_passphrase_in_keychain(&key).unwrap();
+        assert!(keychain.entries.lock().unwrap().get(&entry).is_none());
+
+        // Without a keychain: not offered, never read.
+        keychain
+            .entries
+            .lock()
+            .unwrap()
+            .insert(entry.clone(), "open-sesame".into());
+        let bare = Prompts::new();
+        let (window, mut questions) = Window::new();
+        let third = bare.interaction("main", "web-3", window);
+        assert!(third.remembered_passphrase(&canonical_key).await.is_none());
+        let asking = tokio::spawn({
+            let third = third.clone();
+            async move { third.ask_key_passphrase(&request).await }
+        });
+        let prompt = shown(&mut questions).await;
+        assert!(matches!(
+            prompt.question,
+            Question::KeyPassphrase {
+                can_remember: false,
+                ..
+            }
+        ));
+        assert_eq!(
+            bare.answer(
+                "main",
+                prompt.id,
+                Answer::SecretToRemember(Secret::new("x"))
+            ),
+            Err(AnswerError::DoesNotFit),
+            "a keychain answer to a question that did not offer it is refused"
+        );
+        assert!(asking.await.unwrap().is_none());
+        let _ = std::fs::remove_file(&key);
     }
 }

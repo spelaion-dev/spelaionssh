@@ -1,7 +1,7 @@
 // Copy and paste's logic that needs no window (src/paste.ts, SSH-24).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asksBeforePasting, copiesOnKey, PREVIEW_LINE_MAX, PREVIEW_LINES, pastePreview, platformOf } from "../src/paste.ts";
+import { asksBeforePasting, copiesOnKey, PREVIEW_LINE_MAX, PREVIEW_LINES, pastePreview, platformOf, searchesOnKey } from "../src/paste.ts";
 
 test("a paste with a line break asks first, one line does not", () => {
   assert.equal(asksBeforePasting("ls -la"), false);
@@ -34,4 +34,13 @@ test("the keys that copy follow each system", () => {
   assert.equal(platformOf("Mozilla/5.0 (Windows NT 10.0; Win64; x64)"), "windows");
   assert.equal(platformOf("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)"), "macos");
   assert.equal(platformOf("Mozilla/5.0 (X11; Linux x86_64)"), "linux");
+});
+
+test("the search opens on Ctrl+Shift+F (⌘F on macOS); Ctrl+F alone stays the terminal's", () => {
+  const key = (k, mods = {}) => ({ key: k, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, ...mods });
+  assert.ok(searchesOnKey(key("F", { ctrlKey: true, shiftKey: true }), "windows"));
+  assert.ok(searchesOnKey(key("f", { ctrlKey: true, shiftKey: true }), "linux"));
+  assert.ok(!searchesOnKey(key("f", { ctrlKey: true }), "windows"), "Ctrl+F is the shell's");
+  assert.ok(searchesOnKey(key("f", { metaKey: true }), "macos"));
+  assert.ok(!searchesOnKey(key("f", { ctrlKey: true, shiftKey: true, altKey: true }), "windows"));
 });

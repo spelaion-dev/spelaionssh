@@ -55,6 +55,12 @@ pub enum QuestionItem {
         hop: u32,
         key_file: String,
         retry: bool,
+        /// The window offers to keep the key unlocked until the app closes (checked by
+        /// default); the answer is then `secretUntilClosed`.
+        can_keep: bool,
+        /// The window offers to remember it in the system keychain too (unticked); the answer
+        /// is then `secretToRemember`.
+        can_remember: bool,
     },
     Password {
         hop: u32,
@@ -82,6 +88,14 @@ pub enum QuestionItem {
         user: String,
         limit: u32,
     },
+    /// A team folder asks, for the first time, to run the person's own tool `tool` (which
+    /// starts `program`) before its server connects (ADR-018): accepting lets that folder run
+    /// that tool from then on.
+    ToolBeforeConnecting {
+        tool: String,
+        program: String,
+        folder: String,
+    },
 }
 
 impl From<&Question> for QuestionItem {
@@ -104,10 +118,14 @@ impl From<&Question> for QuestionItem {
                 hop,
                 key_file,
                 retry,
+                can_keep,
+                can_remember,
             } => Self::KeyPassphrase {
                 hop: small(*hop),
                 key_file: key_file.display().to_string(),
                 retry: *retry,
+                can_keep: *can_keep,
+                can_remember: *can_remember,
             },
             Question::Password {
                 hop,
@@ -147,6 +165,15 @@ impl From<&Question> for QuestionItem {
                 port: *port,
                 user: user.clone(),
                 limit: small(*limit),
+            },
+            Question::ToolBeforeConnecting {
+                tool,
+                program,
+                folder,
+            } => Self::ToolBeforeConnecting {
+                tool: tool.clone(),
+                program: program.clone(),
+                folder: folder.display().to_string(),
             },
         }
     }
@@ -190,6 +217,13 @@ pub enum PromptEvent {
 #[specta(transparent)]
 pub struct SecretText(#[specta(type = String)] Secret);
 
+impl SecretText {
+    /// The secret, for the core.
+    pub(crate) fn into_secret(self) -> Secret {
+        self.0
+    }
+}
+
 impl<'de> Deserialize<'de> for SecretText {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         String::deserialize(deserializer).map(|text| SecretText(Secret::new(text)))
@@ -218,6 +252,11 @@ pub enum AnswerItem {
     SecretToRemember {
         secret: SecretText,
     },
+    /// A key's passphrase, the key kept unlocked until the app closes once it unlocked it:
+    /// only for a question that offers it (`canKeep`).
+    SecretUntilClosed {
+        secret: SecretText,
+    },
 }
 
 impl From<AnswerItem> for Answer {
@@ -227,6 +266,7 @@ impl From<AnswerItem> for Answer {
             AnswerItem::Accept => Answer::Accept,
             AnswerItem::Secret { secret } => Answer::Secret(secret.0),
             AnswerItem::SecretToRemember { secret } => Answer::SecretToRemember(secret.0),
+            AnswerItem::SecretUntilClosed { secret } => Answer::SecretUntilClosed(secret.0),
         }
     }
 }
@@ -297,6 +337,60 @@ pub async fn answer_prompt(
             AnswerError::Gone => CommandError::PromptGone,
             AnswerError::DoesNotFit => CommandError::PromptCancelled,
         })
+}
+
+/// What "Lock keys" forgot: how many keys were unlocked, and how many typed passwords were kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub struct LockedItem {
+    pub keys: u32,
+    pub passwords: u32,
+}
+
+/// "Lock keys" (SSH-134, ADR-025): forgets every key unlocked until the app closes and every
+/// typed password kept for a server's other connections, at once. The next connection that
+/// needs one asks for it again.
+#[command]
+pub async fn lock_keys(state: State<'_, Option<Sessions>>) -> CmdResult<LockedItem> {
+    let keys = prompts(&state)?.unlocked_keys().lock_all();
+    let passwords = crate::sessions::core(&state)?
+        .typed_passwords()
+        .forget_all();
+    Ok(LockedItem {
+        keys: small(keys),
+        passwords: small(passwords),
+    })
+}
+
+/// How many typed passwords are kept for one server (ADR-025): its name, never a password.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct KeptPasswordsItem {
+    pub connection: crate::connections::ConnectionKeyItem,
+    pub name: String,
+    pub passwords: u32,
+}
+
+/// The typed passwords kept now, counted by server: each serves its server's other connections
+/// while a connection it logged in is up.
+#[command]
+pub async fn typed_passwords(
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<Vec<KeptPasswordsItem>> {
+    Ok(crate::sessions::core(&state)?
+        .typed_passwords()
+        .by_server()
+        .into_iter()
+        .map(|server| KeptPasswordsItem {
+            connection: (&server.connection).into(),
+            name: server.name,
+            passwords: small(server.passwords),
+        })
+        .collect())
+}
+
+/// How many keys are unlocked until the app closes now.
+#[command]
+pub async fn unlocked_keys(state: State<'_, Option<Sessions>>) -> CmdResult<u32> {
+    Ok(small(prompts(&state)?.unlocked_keys().count()))
 }
 
 /// The questions still waiting for this window, oldest first: for a page that starts again

@@ -204,6 +204,13 @@ the tab strip over the sessions.
   are always in the context menu.
 - **Badges.** Soft: the tone's `-soft` background and `-fg` text, `--text-xs` at 600,
   `--radius-sm`, 2px by 6px of padding, in sentence case.
+- **A session's environment type** (SSH-131, CONN-3): its name, as a badge of its tone, in its
+  tab and in its pane's header above the terminal, always as text: never told by color alone.
+  With the settings (Terminal), a border of the tone around the pane (`--edge`, drawn over its
+  edge; on by default) and a tint of it on the terminal's background (`TINT_SHARE` of the
+  tone mixed into `--terminal-bg`, off by default). The tint keeps the text's contrast at 7:1
+  or more in both themes, checked by `scripts/environment.test.mjs` against these tokens. A
+  guarded type looks like any other of its tone: what makes it guarded is that it asks.
 - **Forms.** Labels above their fields in `--text-sm`; help under the field in `--muted`; an
   error under the field in red with an icon, saying what is wrong and how to fix it, keeping
   what was typed. A compact technical control without a visible label has an accessible name.
@@ -235,13 +242,22 @@ in. A new action is added to this table in the same change.
 | Place | What goes there | Today |
 |---|---|---|
 | Activity bar | the side panel's views; Settings at the bottom, which opens its dialog | Connections, Settings |
-| Side panel header | the view itself | New connection…, Hide side panel |
+| The side panel, over the tree | quick connect (SSH-38) | the field: Enter opens a tab, Escape clears it |
+| A quick connection's tab | that connection | Save connection… (the connection editor, filled with what was typed) |
+| Side panel header | the view itself | New connection…, Network profiles…, Open team folder…, Import from OpenSSH… (SSH-167: a preview and the report before anything is written), Hide side panel |
+| A server's editor | the server, and what it goes through | Test connection (saves first), Network profiles… in its Route section |
+| A network profile's editor | that profile | Test connection (saves first), Delete… |
 | A connection's menu (right click, the menu key, Shift+F10, or its row's "…") | what acts on that connection | Open, Edit…, Duplicate, Move to…, Delete… |
 | A folder's menu in the tree | the folder | Expand or Collapse |
 | The tree itself | moving a server | drag a server onto a folder, or onto the tree's empty space for the top (the same as Move to…) |
-| Tab strip | sessions and their tabs: a middle click closes, dragging reorders | Close |
-| A tab's menu (right click, the menu key, Shift+F10) | what acts on that tab | Rename…, Duplicate, Close other tabs, Close |
+| Tab strip | sessions and their tabs: a middle click closes, dragging reorders, dropping a tab outside its window moves it to a new one (SSH-41) | Close |
+| A tab's menu (right click, the menu key, Shift+F10) | what acts on that tab | Rename…, Duplicate, Reconnect, Connection log (SSH-156), Split to the right, Split down, Tile panes (a split tab), Move to new window, Move to (each other window, by its title), Close other tabs, Close |
+| Settings' Known hosts | what the app trusts about servers (SSH-132) | Remove… a key or an authority of the app's own file, Add authority…; the person's and the team folders' files read-only |
+| A changed or revoked key's error, in its tab | the line that blocks | Open known hosts… (searching for its host; never accepting the new key) |
+| A split tab's panes (SSH-40) | the panes | drag a divider to resize; a click gives a pane the focus |
 | A terminal's menu (right click, unless Settings makes it paste) | what acts on that terminal's view | Copy, Paste, Select all, Search… (SSH-49), Clear |
+| A terminal's output | its links | Ctrl+click (⌘ on macOS) opens an http or https link in the system's browser |
+| Settings' Color schemes | the schemes | Duplicate, a scheme's colors, Save scheme, Undo changes, Delete… |
 
 - An option of one connection belongs in its form, one of one session in that session's tab,
   one of the whole app in Settings.
@@ -250,21 +266,37 @@ in. A new action is added to this table in the same change.
 
 - A shortcut goes to a frequent action, following VS Code for the shell and the tabs. A
   destructive shortcut opens the same confirmation as its menu item.
-- The keys live in `src/shortcuts.ts`, never in a translation: a text that mentions a key
-  interpolates it (`{{shortcut}}`), written for the reader's system (`Ctrl+B`, `⌘B` on macOS).
+- **Every command is in the command palette** (Ctrl+Shift+P, SSH-47), with its keys. The
+  commands and their default keys live in `src/keymap.ts`; the person changes them in Settings'
+  Shortcuts, saved in `[shortcuts]` of `ssh/settings.toml`, so they survive a restart. Two
+  commands never share keys, and the keys below that are not a command's (the panes', the
+  windows', a list's) cannot be given to one.
+- Keys are never in a translation: a text that mentions a key interpolates it (`{{shortcut}}`),
+  written for the reader's system (`Ctrl+B`, `⌘B` on macOS), and a tooltip names the keys in
+  force, not the defaults.
 - Handlers accept Ctrl or Cmd (`ctrlKey || metaKey`). Ctrl+Alt is AltGr on Windows: match
   `e.key`, so a key that AltGr turns into a character never fires the shortcut.
 - Written with modifiers in the order Ctrl, Shift, Alt and keys as printed on the keyboard.
   Buttons show it in the tooltip, `Label (Shortcut)`.
-- A focused terminal keeps its keys (see "What a terminal adds").
+- **A focused terminal keeps the keys a shell reads**: Ctrl and a letter, a digit or a sign a
+  shell reads, Ctrl with Home, End, PageUp, PageDown or an arrow, and Alt with a key. A command
+  with such keys acts only outside a terminal, as Settings' Shortcuts says; Ctrl+Shift keys,
+  function keys and Ctrl+, act in a terminal too (`isShellKey`). A shortcut always has Ctrl or
+  Alt, or is a function key: never what a person types.
 - A new shortcut is added to this map in the same change.
 
 | Where | Keys |
 |---|---|
-| Anywhere (except a focused terminal) | Ctrl+B hide the side panel, or bring it back; Ctrl+, open Settings |
-| The Settings dialog | Escape or Ctrl+W close it; the app's other shortcuts do nothing while it is open |
-| Anywhere but a focused terminal | Ctrl+W close the tab in front (asking first when its session is live); Ctrl+PageDown and Ctrl+PageUp the next and previous tab |
-| A focused terminal | every key is the terminal's, except Ctrl+Shift+C copy (Windows: also Ctrl+C while text is selected; macOS: ⌘C) and the system's paste, which asks first for several lines |
+| Anywhere, a terminal focused or not (the person can change them) | Ctrl+Shift+P the command palette; F11 full screen; Ctrl+, open Settings |
+| Anywhere but a focused terminal (the person can change them) | Ctrl+B hide the side panel, or bring it back; Ctrl+W close the tab in front (asking first when its session is live); Ctrl+PageDown and Ctrl+PageUp the next and previous tab |
+| Commands with no keys by default, in the palette | New connection, Quick connect, Open a team folder, Network profiles, Import from OpenSSH, Rename, Duplicate and Reconnect the tab, Tile the panes, Keys and agents, Known hosts, Show or hide the server's files (each can be given keys); Search the scrollback, with the terminal's own Ctrl+Shift+F (⌘F), which no command can take |
+| The command palette | type to filter by words; ↑ ↓ select; Enter runs; Escape closes |
+| Settings' Shortcuts | Change… then the new keys (Escape cancels); No shortcut; Default |
+| The Settings dialog | Escape, or the keys of "Close the tab", close it; the app's other shortcuts do nothing while it is open |
+| Windows (SSH-41, not changeable) | Ctrl+Shift+N a new window; Ctrl+Shift+M move the tab to a new window |
+| A split tab, a terminal focused or not (Windows Terminal's keys) | Alt+Shift+Plus split to the right, Alt+Shift+Minus split down; Alt+arrows move the focus; Alt+Shift+arrows resize; Ctrl+Alt+arrows swap with the pane on that side; Ctrl+Shift+Enter the focused pane fills the tab, or goes back; Ctrl+Shift+W closes the focused pane (asking first when its session is live) |
+| Anywhere, a terminal focused or not (SSH-41) | Ctrl+Shift+M moves the focused pane (the tab, when it is not split) to a new window, its session kept; Ctrl+Shift+N opens a new, empty window |
+| A focused terminal | every key is the terminal's, except the split panes' keys above, Ctrl+Shift+F (⌘F) search the scrollback, Ctrl+Shift+C copy (Windows: also Ctrl+C while text is selected; macOS: ⌘C) and the system's paste, which asks first for several lines |
 | The tab strip, focused | ← → the next and previous tab; Shift+← → move the tab; Home End the first and last |
 | The connection tree, focused | ↑ ↓ Home End select; → opens a folder, then goes into it; ← closes it, or goes to the folder above; Enter (or a double click) opens a server, or opens and closes a folder; F2 edit; Delete delete, after its confirmation; the menu key or Shift+F10 the row's menu; Escape cancels a drag |
 | The tree's filter | Enter opens the selected match, else the first; ↓ goes into the tree; Escape clears it |
@@ -301,6 +333,9 @@ Loading, empty, populated, disabled, success and error are all states to design.
 
 - **Wording:** "Could not *action*: *detail*" (`Could not connect to db-1: …`), the detail as the
   core gave it, naming the hop counted from 1 when there are several, never reworded or dropped.
+  The core's and the configuration's details come as types with their values, which the page
+  words in the interface's language (`src/problems.ts` for a file that does not load); only what
+  a server, the system or another program said stays in its own words.
   Then, when it is not obvious, what to do: "Reconnect: nothing you typed is sent again."
 - **Next to the cause:** under the field for validation; inside the dialog, above its buttons,
   for a dialog's action; in the session's tab for a session. A lost connection shows "Connection

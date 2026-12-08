@@ -18,7 +18,8 @@ use indexmap::IndexMap;
 
 use crate::AuthMethod;
 use crate::model::{
-    FolderFile, KnockStep, PasswordRef, Protocol, ServerFile, SessionSection, TerminalSection,
+    FilesSection, FolderFile, KnockStep, PasswordRef, Protocol, ServerFile, SessionSection,
+    TerminalSection, ToolUse,
 };
 
 /// One field of a server, as [`InheritedServer::origin`] names it. Written as in the file,
@@ -35,6 +36,7 @@ pub enum Field {
     User,
     Auth,
     IdentityFile,
+    Certificate,
     Password,
     Tunnel,
     KeepaliveInterval,
@@ -45,19 +47,69 @@ pub enum Field {
     LegacyAlgorithms,
     TerminalType,
     TerminalEncoding,
+    TerminalScheme,
     SessionCommand,
     /// One variable of `[session] env`, by name.
     SessionEnv(String),
     SessionAgentForwarding,
     SessionX11,
+    FilesProtocol,
+    FilesPort,
+    FilesNameEncoding,
+    SessionLog,
+    Tools,
+    BeforeConnect,
 }
 
 impl Field {
+    /// The field a server's or folder file's key names, as [`Display`](fmt::Display) writes
+    /// it (`legacy_algorithms`, `terminal.type`, `session.env.LANG`); `None` for any other.
+    pub fn named(name: &str) -> Option<Field> {
+        if let Some(variable) = name.strip_prefix("session.env.") {
+            return Some(Field::SessionEnv(variable.to_owned()));
+        }
+        let field = match name {
+            "name" => Field::Name,
+            "description" => Field::Description,
+            "tags" => Field::Tags,
+            "protocol" => Field::Protocol,
+            "env" => Field::Env,
+            "host" => Field::Host,
+            "port" => Field::Port,
+            "user" => Field::User,
+            "auth" => Field::Auth,
+            "identity_file" => Field::IdentityFile,
+            "certificate" => Field::Certificate,
+            "password" => Field::Password,
+            "tunnel" => Field::Tunnel,
+            "keepalive_interval" => Field::KeepaliveInterval,
+            "keepalive_count" => Field::KeepaliveCount,
+            "connect_timeout" => Field::ConnectTimeout,
+            "knock" => Field::Knock,
+            "knock_pause_ms" => Field::KnockPauseMs,
+            "legacy_algorithms" => Field::LegacyAlgorithms,
+            "terminal.type" => Field::TerminalType,
+            "terminal.encoding" => Field::TerminalEncoding,
+            "files.protocol" => Field::FilesProtocol,
+            "files.port" => Field::FilesPort,
+            "files.name_encoding" => Field::FilesNameEncoding,
+            "tools" => Field::Tools,
+            "before_connect" => Field::BeforeConnect,
+            "terminal.scheme" => Field::TerminalScheme,
+            "session.command" => Field::SessionCommand,
+            "session.agent_forwarding" => Field::SessionAgentForwarding,
+            "session.x11" => Field::SessionX11,
+            "session.log" => Field::SessionLog,
+            _ => return None,
+        };
+        Some(field)
+    }
+
     /// Whether a folder's value reaches the servers below it. `host`, `name` and
     /// `description` are each server's own.
     pub fn inherited(&self) -> bool {
         match self {
-            Field::Name | Field::Description | Field::Host => false,
+            Field::Name | Field::Description | Field::Host | Field::Certificate => false,
             Field::Tags
             | Field::Protocol
             | Field::Env
@@ -75,10 +127,17 @@ impl Field {
             | Field::LegacyAlgorithms
             | Field::TerminalType
             | Field::TerminalEncoding
+            | Field::TerminalScheme
             | Field::SessionCommand
             | Field::SessionEnv(_)
             | Field::SessionAgentForwarding
-            | Field::SessionX11 => true,
+            | Field::SessionX11
+            | Field::FilesProtocol
+            | Field::FilesPort
+            | Field::FilesNameEncoding
+            | Field::Tools
+            | Field::BeforeConnect => true,
+            Field::SessionLog => true,
         }
     }
 
@@ -89,12 +148,17 @@ impl Field {
             Field::User
             | Field::Auth
             | Field::IdentityFile
+            | Field::Certificate
             | Field::Password
             | Field::LegacyAlgorithms
             | Field::SessionCommand
             | Field::SessionEnv(_)
             | Field::SessionAgentForwarding
-            | Field::SessionX11 => true,
+            | Field::SessionX11
+            | Field::FilesProtocol
+            | Field::FilesPort
+            | Field::FilesNameEncoding => true,
+            Field::SessionLog => true,
             Field::Name
             | Field::Description
             | Field::Tags
@@ -109,7 +173,10 @@ impl Field {
             | Field::Knock
             | Field::KnockPauseMs
             | Field::TerminalType
-            | Field::TerminalEncoding => false,
+            | Field::TerminalEncoding
+            | Field::Tools
+            | Field::BeforeConnect
+            | Field::TerminalScheme => false,
         }
     }
 
@@ -128,6 +195,7 @@ impl Field {
             | Field::User
             | Field::Auth
             | Field::IdentityFile
+            | Field::Certificate
             | Field::Password
             | Field::Tunnel
             | Field::KeepaliveInterval
@@ -137,10 +205,17 @@ impl Field {
             | Field::KnockPauseMs
             | Field::TerminalType
             | Field::TerminalEncoding
+            | Field::TerminalScheme
             | Field::SessionCommand
             | Field::SessionEnv(_)
             | Field::SessionAgentForwarding
-            | Field::SessionX11 => false,
+            | Field::SessionX11
+            | Field::FilesProtocol
+            | Field::FilesPort
+            | Field::FilesNameEncoding
+            | Field::Tools
+            | Field::BeforeConnect => false,
+            Field::SessionLog => false,
         }
     }
 }
@@ -158,6 +233,7 @@ impl fmt::Display for Field {
             Field::User => "user",
             Field::Auth => "auth",
             Field::IdentityFile => "identity_file",
+            Field::Certificate => "certificate",
             Field::Password => "password",
             Field::Tunnel => "tunnel",
             Field::KeepaliveInterval => "keepalive_interval",
@@ -168,10 +244,17 @@ impl fmt::Display for Field {
             Field::LegacyAlgorithms => "legacy_algorithms",
             Field::TerminalType => "terminal.type",
             Field::TerminalEncoding => "terminal.encoding",
+            Field::TerminalScheme => "terminal.scheme",
             Field::SessionCommand => "session.command",
             Field::SessionEnv(variable) => return write!(f, "session.env.{variable}"),
             Field::SessionAgentForwarding => "session.agent_forwarding",
             Field::SessionX11 => "session.x11",
+            Field::FilesProtocol => "files.protocol",
+            Field::FilesPort => "files.port",
+            Field::FilesNameEncoding => "files.name_encoding",
+            Field::SessionLog => "session.log",
+            Field::Tools => "tools",
+            Field::BeforeConnect => "before_connect",
         };
         f.write_str(name)
     }
@@ -238,6 +321,7 @@ struct Layer<'a> {
     user: Option<&'a String>,
     auth: Option<&'a Vec<AuthMethod>>,
     identity_file: Option<&'a String>,
+    certificate: Option<&'a String>,
     password: Option<&'a PasswordRef>,
     tunnel: Option<&'a String>,
     keepalive_interval: Option<u32>,
@@ -248,6 +332,9 @@ struct Layer<'a> {
     legacy_algorithms: Option<bool>,
     terminal: Option<&'a TerminalSection>,
     session: Option<&'a SessionSection>,
+    files: Option<&'a FilesSection>,
+    tools: Option<&'a Vec<ToolUse>>,
+    before_connect: Option<&'a String>,
 }
 
 impl<'a> Layer<'a> {
@@ -261,6 +348,8 @@ impl<'a> Layer<'a> {
             user: folder.user.as_ref(),
             auth: folder.auth.as_ref(),
             identity_file: folder.identity_file.as_ref(),
+            // A folder never names a certificate: it is each server's own.
+            certificate: None,
             password: folder.password.as_ref(),
             tunnel: folder.tunnel.as_ref(),
             keepalive_interval: folder.keepalive_interval,
@@ -271,6 +360,9 @@ impl<'a> Layer<'a> {
             legacy_algorithms: folder.legacy_algorithms,
             terminal: folder.terminal.as_ref(),
             session: folder.session.as_ref(),
+            files: folder.files.as_ref(),
+            tools: folder.tools.as_ref(),
+            before_connect: folder.before_connect.as_ref(),
         }
     }
 
@@ -284,6 +376,7 @@ impl<'a> Layer<'a> {
             user: server.user.as_ref(),
             auth: server.auth.as_ref(),
             identity_file: server.identity_file.as_ref(),
+            certificate: server.certificate.as_ref(),
             password: server.password.as_ref(),
             tunnel: server.tunnel.as_ref(),
             keepalive_interval: server.keepalive_interval,
@@ -294,6 +387,9 @@ impl<'a> Layer<'a> {
             legacy_algorithms: server.legacy_algorithms,
             terminal: server.terminal.as_ref(),
             session: server.session.as_ref(),
+            files: server.files.as_ref(),
+            tools: server.tools.as_ref(),
+            before_connect: server.before_connect.as_ref(),
         }
     }
 
@@ -303,9 +399,11 @@ impl<'a> Layer<'a> {
             user: None,
             auth: None,
             identity_file: None,
+            certificate: None,
             password: None,
             legacy_algorithms: None,
             session: None,
+            files: None,
             ..self
         }
     }
@@ -376,6 +474,7 @@ pub(crate) fn inherit(
             Field::IdentityFile,
             layer.identity_file.cloned()
         );
+        replace!(certificate, Field::Certificate, layer.certificate.cloned());
         replace!(password, Field::Password, layer.password.cloned());
         replace!(tunnel, Field::Tunnel, layer.tunnel.cloned());
         replace!(
@@ -394,6 +493,12 @@ pub(crate) fn inherit(
             layer.connect_timeout
         );
         replace!(knock, Field::Knock, layer.knock.cloned());
+        replace!(tools, Field::Tools, layer.tools.cloned());
+        replace!(
+            before_connect,
+            Field::BeforeConnect,
+            layer.before_connect.cloned()
+        );
         replace!(knock_pause_ms, Field::KnockPauseMs, layer.knock_pause_ms);
         replace!(
             legacy_algorithms,
@@ -410,6 +515,25 @@ pub(crate) fn inherit(
             if let Some(encoding) = &terminal.encoding {
                 target.encoding = Some(encoding.clone());
                 set(Field::TerminalEncoding);
+            }
+            if let Some(scheme) = &terminal.scheme {
+                target.scheme = Some(scheme.clone());
+                set(Field::TerminalScheme);
+            }
+        }
+        if let Some(files) = layer.files {
+            let target = merged.files.get_or_insert_with(FilesSection::default);
+            if let Some(protocol) = files.protocol {
+                target.protocol = Some(protocol);
+                set(Field::FilesProtocol);
+            }
+            if let Some(port) = files.port {
+                target.port = Some(port);
+                set(Field::FilesPort);
+            }
+            if let Some(encoding) = &files.name_encoding {
+                target.name_encoding = Some(encoding.clone());
+                set(Field::FilesNameEncoding);
             }
         }
         if let Some(session) = layer.session {
@@ -433,6 +557,10 @@ pub(crate) fn inherit(
             if let Some(x11) = session.x11 {
                 target.x11 = Some(x11);
                 set(Field::SessionX11);
+            }
+            if let Some(log) = session.log {
+                target.log = Some(log);
+                set(Field::SessionLog);
             }
         }
     }

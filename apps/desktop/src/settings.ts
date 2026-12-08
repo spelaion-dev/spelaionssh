@@ -1,16 +1,28 @@
 // The settings' logic that needs no window (SSH-48): which control a refused setting belongs
 // to, and what a number typed in the page is. The configuration reads, checks and saves the
 // file; every window applies what it saved when it hears `settingsChanged`.
-import type { SettingsItem_Serialize, SettingsLimits } from "./bindings";
+import type { FileProblemItem, SettingsItem_Serialize, SettingsLimits } from "./bindings";
 
 export type Settings = SettingsItem_Serialize;
 
 /** The categories of the Settings dialog, in its list's order. */
-export const SETTINGS_CATEGORIES = ["appearance", "terminal", "scrolling", "mouse", "tabs", "connections"] as const;
+export const SETTINGS_CATEGORIES = ["appearance", "terminal", "scrolling", "mouse", "tabs", "connections", "keys", "values", "knownHosts", "schemes", "shortcuts", "updates", "agents"] as const;
 export type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number];
 
 /** The settings' fields a person types (the rest are chosen from a list or ticked). */
-export type TypedField = "fontFamily" | "fontSize" | "scrollback" | "termType" | "windowTitle" | "keepaliveInterval";
+export type TypedField =
+  | "fontFamily"
+  | "fontSize"
+  | "scrollback"
+  | "termType"
+  | "windowTitle"
+  | "keepaliveInterval"
+  | "lockUnusedKeysAfter"
+  | "logDirectory"
+  | "logFileName"
+  | "x11Display"
+  | "xServerProgram"
+  | "xServerArgs";
 
 /** The control of a setting the configuration refused, by its place in the file. */
 export function fieldOf(place: string): keyof Settings | null {
@@ -29,10 +41,24 @@ export function fieldOf(place: string): keyof Settings | null {
       return "scrollback";
     case "terminal.type":
       return "termType";
+    case "terminal.scheme":
+      return "scheme";
     case "tabs.window_title":
       return "windowTitle";
     case "connection.keepalive_interval":
       return "keepaliveInterval";
+    case "connection.lock_unused_keys_after":
+      return "lockUnusedKeysAfter";
+    case "session_log.directory":
+      return "logDirectory";
+    case "session_log.file_name":
+      return "logFileName"
+    case "connection.x11_display":
+      return "x11Display";
+    case "x_server.program":
+      return "xServerProgram";
+    case "x_server.args":
+      return "xServerArgs";
     default:
       return null;
   }
@@ -50,7 +76,10 @@ export function wholeNumber(text: string, min: number, max: number): { readonly 
 }
 
 /** The range of each typed number, from the configuration's limits. */
-export function numberRange(field: "fontSize" | "scrollback" | "keepaliveInterval", limits: SettingsLimits): { min: number; max: number } {
+export function numberRange(
+  field: "fontSize" | "scrollback" | "keepaliveInterval" | "lockUnusedKeysAfter",
+  limits: SettingsLimits,
+): { min: number; max: number } {
   switch (field) {
     case "fontSize":
       return { min: limits.fontSizeMin, max: limits.fontSizeMax };
@@ -58,6 +87,8 @@ export function numberRange(field: "fontSize" | "scrollback" | "keepaliveInterva
       return { min: 0, max: limits.maxScrollback };
     case "keepaliveInterval":
       return { min: 0, max: limits.maxKeepaliveInterval };
+    case "lockUnusedKeysAfter":
+      return { min: 0, max: limits.maxLockUnusedKeysAfter };
     default: {
       const unknown: never = field;
       return unknown;
@@ -68,4 +99,82 @@ export function numberRange(field: "fontSize" | "scrollback" | "keepaliveInterva
 /** `settings` with one field changed. */
 export function withField<K extends keyof Settings>(settings: Settings, field: K, value: Settings[K]): Settings {
   return { ...settings, [field]: value };
+}
+
+/** An X server's arguments as one line: each separated by a space, one with a space or a quote
+ *  written in double quotes (SSH-133). */
+export function argumentsText(args: readonly string[]): string {
+  return args.map((arg) => (arg === "" || /[\s"]/.test(arg) ? `"${arg.replaceAll('"', '\\"')}"` : arg)).join(" ");
+}
+
+/** The arguments of a line written as `argumentsText` writes it: split at spaces, except inside
+ *  double quotes, where `\"` is a quote. No shell ever reads them. */
+export function argumentsOf(text: string): string[] {
+  const args: string[] = [];
+  let current = "";
+  let quoted = false;
+  let started = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charAt(i);
+    if (quoted) {
+      if (c === "\\" && text[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else if (c === '"') {
+        quoted = false;
+      } else {
+        current += c;
+      }
+    } else if (c === '"') {
+      quoted = true;
+      started = true;
+    } else if (/\s/.test(c)) {
+      if (started) args.push(current);
+      current = "";
+      started = false;
+    } else {
+      current += c;
+      started = true;
+    }
+  }
+  if (started) args.push(current);
+  return args;
+}
+
+/** What a window's settings are now, and the problem of the file they were read from. */
+export type SettingsNow = { readonly settings: Settings; readonly problem: FileProblemItem | null };
+
+/**
+ * Keeps a window on the settings saved last. It read them before it listened (`main.tsx`), so a
+ * save in between would be missed: once `listen` has registered, they are read again. A save
+ * after that comes as an event, applied as it comes.
+ *
+ * The read is dropped when an event was heard while it was on its way. Its reply and the event
+ * travel apart (an event is script the core runs in the page, a command's reply comes back over
+ * the IPC protocol), so the reply of a read that took the file before a save can arrive after
+ * that save's event, and would put the old settings back for good.
+ *
+ * `listen` resolves to what stops it. Returns what stops following.
+ */
+export function followSettings(
+  listen: (heard: (now: SettingsNow) => void) => Promise<() => void>,
+  read: () => Promise<SettingsNow | null>,
+  apply: (now: SettingsNow) => void,
+): () => void {
+  let live = true;
+  let heard = 0;
+  const listening = listen((now) => {
+    if (!live) return;
+    heard += 1;
+    apply(now);
+  });
+  void listening.then(async () => {
+    const before = heard;
+    const now = await read();
+    if (live && now !== null && heard === before) apply(now);
+  });
+  return () => {
+    live = false;
+    void listening.then((stop) => stop());
+  };
 }

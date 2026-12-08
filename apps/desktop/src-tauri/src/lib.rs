@@ -6,16 +6,34 @@
 //! `#[tauri::command]`: it is typed for TypeScript and answers even when it panics (`panics`).
 //! `npm run check` fails on a command declared otherwise.
 
+mod agents;
 mod connections;
 mod error;
+mod files;
+mod keys;
+mod known_hosts;
+mod links;
 #[cfg(feature = "measure")]
 mod measure;
+mod onboarding;
+mod openssh;
 mod panics;
+mod problems;
+mod profiles;
 mod prompts;
+mod schemes;
 mod sessions;
 mod settings;
+mod startup;
+mod transfer;
+mod update;
+mod windows;
+mod workspace;
+mod x_server;
 
 pub use error::{CmdResult, CommandError};
+
+use tauri::Manager;
 
 /// The commands and events the page may use, typed for TypeScript by tauri-specta into
 /// `src/bindings.ts`. Types no command names yet but the page reads go in with `typ`.
@@ -24,13 +42,50 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .commands(tauri_specta::collect_commands![
             connections::list_connections,
             connections::connection_fields,
+            connections::connection_inherited,
             connections::add_connection,
             connections::edit_connection,
             connections::duplicate_connection,
             connections::delete_connection,
             connections::move_connection,
+            profiles::list_profiles,
+            profiles::profile_fields,
+            profiles::save_profile,
+            profiles::delete_profile,
+            profiles::test_connection,
+            profiles::test_profile,
+            profiles::cancel_test,
+            connections::open_team_folder,
+            connections::close_team_folder,
+            connections::trust_team_folder,
+            connections::team_folder_review,
+            connections::accept_team_changes,
+            connections::set_team_folder_read_only,
+            agents::agent_servers,
+            agents::set_agent_access,
+            agents::agent_audit,
+            agents::mcp_setup,
+            known_hosts::known_hosts,
+            known_hosts::forget_known_host,
+            known_hosts::trust_host_authority,
             sessions::list_sessions,
             sessions::open_session,
+            files::files_open,
+            files::files_close,
+            files::files_list,
+            files::files_is_folder,
+            files::files_make_folder,
+            files::files_rename,
+            files::files_delete,
+            files::files_set_permissions,
+            sessions::open_quick_session,
+            sessions::session_log,
+            sessions::save_session_log,
+            schemes::color_schemes,
+            links::open_link,
+            schemes::save_color_scheme,
+            schemes::delete_color_scheme,
+            schemes::connection_scheme,
             sessions::close_session,
             sessions::reconnect_session,
             sessions::detach_view,
@@ -39,16 +94,65 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             sessions::resize_view,
             prompts::answer_prompt,
             prompts::pending_prompts,
+            prompts::lock_keys,
+            prompts::unlocked_keys,
+            prompts::typed_passwords,
+            keys::keys_page,
+            keys::lock_key,
+            keys::load_key_into_agent,
+            keys::suggested_key_path,
+            keys::generate_key_file,
+            keys::key_public_line,
+            keys::change_key_passphrase,
+            keys::save_key_as_openssh,
+            keys::install_key_on_server,
+            openssh::openssh_import_preview,
+            openssh::openssh_import_write,
+            keys::add_key,
+            keys::remove_key,
+            keys::forget_key_passphrase,
             sessions::set_window_title,
+            sessions::toggle_full_screen,
+            onboarding::missing_values,
+            onboarding::give_values,
+            onboarding::user_values,
+            onboarding::set_variable,
+            onboarding::forget_variable,
+            onboarding::set_named_secret,
+            onboarding::forget_named_secret,
+            transfer::export_connections,
+            transfer::preview_import,
+            transfer::import_connections,
             settings::get_settings,
             settings::settings_limits,
             settings::save_settings,
+            x_server::x_server_status,
+            x_server::start_x_server,
+            x_server::stop_x_server,
             settings::system_fonts,
+            update::check_for_update,
+            update::live_session_count,
+            update::install_update,
+            startup::page_ready,
+            windows::open_window,
+            windows::move_tabs,
+            windows::take_arriving_tabs,
+            windows::other_windows,
+            windows::page_closes_window,
+            windows::close_window,
+            workspace::save_window_layout,
+            workspace::window_closing,
+            workspace::restore_workspace,
         ])
         .events(tauri_specta::collect_events![
             settings::SettingsChanged,
+            connections::ConnectionsChanged,
             sessions::SessionEvent,
-            prompts::PromptEvent
+            prompts::PromptEvent,
+            update::UpdateProgress,
+            windows::TabsArriving,
+            windows::WindowsChanged,
+            windows::WindowCloseRequested
         ])
         .typ::<CommandError>()
 }
@@ -62,27 +166,6 @@ pub fn export_bindings(path: &std::path::Path) -> Result<(), String> {
             path,
         )
         .map_err(|e| e.to_string())
-}
-
-/// The main window, as `tauri.conf.json` describes it (`"create": false` there, so it is built
-/// here): with access to the clipboard, so a paste from the terminal's menu or a mouse button
-/// reads it without the webview asking the person for permission each time (SSH-24), as
-/// SpelaionDB's windows do on Linux. The page that reads it is the app's own, under its Content
-/// Security Policy.
-fn open_main_window(app: &tauri::App) -> Result<tauri::WebviewWindow, Box<dyn std::error::Error>> {
-    let config = app
-        .config()
-        .app
-        .windows
-        .iter()
-        .find(|window| window.label == "main")
-        .ok_or("tauri.conf.json has no \"main\" window")?
-        .clone();
-    Ok(
-        tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
-            .enable_clipboard_access()
-            .build()?,
-    )
 }
 
 /// Starts the app and opens its main window, as `tauri.conf.json` describes it.
@@ -99,7 +182,15 @@ pub fn run() {
     }
 
     let typed = builder.invoke_handler();
-    let result = tauri::Builder::default()
+    let context = tauri::generate_context!();
+    // Only a release build can update itself (`update`).
+    let updates = update::Updates::new(&context);
+    let mut app = tauri::Builder::default();
+    if updates.configured() {
+        app = app.plugin(update::plugin());
+    }
+    let result = app
+        .manage(updates)
         // A sync command that panics is answered with an error instead of ending the app.
         .invoke_handler(move |invoke| {
             panics::catch_sync(invoke, |invoke| match invoke.message.command() {
@@ -109,24 +200,44 @@ pub fn run() {
                 _ => typed(invoke),
             })
         })
-        // A window that closes cancels the questions it was asked.
+        .manage(windows::Windows::default())
+        // A window that closes cancels the questions it was asked; its page closes its tabs
+        // before it goes (SSH-41).
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {
                 prompts::window_gone(window);
+                workspace::window_gone(window);
             }
+            windows::on_window_event(window, event);
         })
         .setup(move |app| {
             builder.mount_events(app);
             sessions::setup(app);
-            let window = open_main_window(app)?;
-            // The window opens at the interface size of the settings.
-            let size = settings::current().appearance.interface_size;
-            let _ = window.set_zoom(settings::interface_scale(size));
+            x_server::at_start(app);
+            // The workspace to restore (SSH-46), read before the first window asks for it.
+            app.manage(workspace::WorkspaceState::start());
+            connections::watch(app.handle().clone());
+            #[cfg(feature = "update-test")]
+            update::run_test(app.handle().clone());
+            // The first window, at the interface size of the settings, as every other.
+            windows::build_window(app.handle(), "main")?;
             Ok(())
         })
-        .run(tauri::generate_context!());
-    if let Err(e) = result {
-        eprintln!("could not start SpelaionSSH: {e}");
-        std::process::exit(1);
+        .build(context);
+    match result {
+        // When it ends: the last layout saved reaches the file (SSH-46), and the X server the
+        // app started stops with it (SSH-133).
+        Ok(app) => app.run(|handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                if let Some(workspace) = handle.try_state::<workspace::WorkspaceState>() {
+                    workspace.flush();
+                }
+                x_server::at_exit(handle);
+            }
+        }),
+        Err(e) => {
+            eprintln!("could not start SpelaionSSH: {e}");
+            std::process::exit(1);
+        }
     }
 }

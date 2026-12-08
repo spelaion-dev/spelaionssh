@@ -12,29 +12,35 @@ To change a decision the old ADR is not edited: a new one is written that supers
 the old one is marked **Superseded by ADR-XXX**. An agent may write an ADR; the owner accepts
 it by approving its pull request (ADR-016).
 
-ADR-001 to ADR-016 were accepted by the owner on 2026-12-01, and ADR-017 to ADR-021 on
-2026-12-02.
+ADR-001 to ADR-016 were accepted by the owner on 2026-12-01, ADR-017 to ADR-021 on
+2026-12-02, and ADR-022 and ADR-023 on 2026-12-03.
 
 | ADR | Decision | Status |
 |---|---|---|
 | [001](0001-core-boundary.md) | Core in Rust, independent of the shell; security lives in the core | Accepted |
-| [002](0002-desktop-shell.md) | Desktop shell: Tauri 2 + React, with SpelaionDB's interface rules; translated from the first screen | Accepted, conditional (phase 0: 1 and 3) |
+| [002](0002-desktop-shell.md) | Desktop shell: Tauri 2 + React, with SpelaionDB's interface rules; translated from the first screen | Accepted, conditional (phase 0: 3; 1 confirmed) |
 | [003](0003-in-process-ssh.md) | In-process SSH with `russh`, in a transport crate of our own started from SpelaionDB's (one connection per server up to its limit of sessions, amended by ADR-021) | Accepted (phase 0: 2, confirmed) |
 | [004](0004-sessions-and-views.md) | Sessions live in the core; windows, tabs and panes are views (what an attaching view receives superseded by ADR-020) | Accepted, conditional (phase 0: 3) |
-| [005](0005-terminal.md) | Terminal: xterm.js fed raw bytes with backpressure; replay buffer in the core ("the core never parses escape sequences" superseded by ADR-020) | Accepted, conditional (phase 0: 1) |
+| [005](0005-terminal.md) | Terminal: xterm.js fed raw bytes with backpressure; replay buffer in the core ("the core never parses escape sequences" superseded by ADR-020) | Accepted (phase 0: 1, confirmed) |
 | [006](0006-routes.md) | Routes: ordered hops, one proxy, an external command as escape hatch (how a connection names its route amended by ADR-017) | Accepted |
 | [007](0007-host-keys-and-prompts.md) | Host keys and prompts: `known_hosts`, first-use confirmation, a changed key blocks | Accepted |
 | [008](0008-configuration-and-secrets.md) | Configuration shared through git in SpelaionDB's `.spelaion/` folder: per-person variables, secrets by reference, nothing secret in a repository (its personal directory amended, and its schema given, by ADR-017) | Accepted |
-| [009](0009-multi-input.md) | Multi-input: input groups owned by the core | Accepted |
+| [009](0009-multi-input.md) | Multi-input: input groups owned by the core (what a group repeats amended by ADR-024) | Accepted |
 | [010](0010-file-transfer.md) | Built-in SFTP with an SCP fallback; transfers are jobs in the core (how many at once amended by ADR-021) | Accepted (phase 0: 2, confirmed) |
-| [011](0011-mcp.md) | MCP: standalone `spelaionssh mcp` over stdio, access per connection and capability, audit | Accepted, conditional (phase 0: 4) |
+| [011](0011-mcp.md) | MCP: standalone `spelaionssh mcp` over stdio, access per connection and capability, audit | Accepted (phase 0: 4, confirmed) |
 | [012](0012-telnet.md) | Telnet as a second session kind over the same routes | Accepted |
 | [013](0013-local-storage.md) | Local SQLite for the audit, the workspace and recents | Accepted |
 | [014](0014-team-folders.md) | Team folders: trust pinned to content, shared host keys, onboarding, `spelaionssh check` | Accepted |
-| [015](0015-containers-and-pods.md) | Containers and pods are sessions, reached with `docker`, `podman` and `kubectl`; a local shell too | Accepted, conditional (SSH-91) |
+| [015](0015-containers-and-pods.md) | Containers and pods are sessions, reached with `docker`, `podman` and `kubectl`; a local shell too | Accepted; experiment passed on Windows and Linux (SSH-91) |
 | [016](0016-license-repository-and-process.md) | Apache-2.0, public repository, CI as the reviewer, owner's approval for security files and ADRs, Plane | Accepted |
-| [017](0017-configuration-schema.md) | The schema of the configuration files, in the folders SpelaionDB already uses: `servers/`, shared network profiles, the brand's personal folder (amends ADR-006 and ADR-008) | Accepted |
+| [017](0017-configuration-schema.md) | The schema of the configuration files, in the folders SpelaionDB already uses: `servers/`, shared network profiles, the brand's personal folder (amends ADR-006 and ADR-008; how a built-in environment type is named amended by ADR-027) | Accepted |
 | [018](0018-external-tools.md) | External tools: a server opens in another program (RDP, VNC, a browser, the person's own), through its route; only the person chooses a program | Accepted |
 | [019](0019-legacy-algorithms.md) | Legacy algorithms: off by default, turned on per server, never used silently | Accepted, conditional (SSH-130) |
 | [020](0020-screen-copy-and-view-input.md) | The core keeps each session's screen and rebuilds a view from it; one view at a time speaks to the program (supersedes parts of ADR-004 and ADR-005) | Accepted |
-| [021](0021-session-limit.md) | When a server refuses one more session: ask the person before a second connection of the same route; two transfers at once per connection; agents are refused (amends ADR-003 and ADR-010) | Accepted |
+| [021](0021-session-limit.md) | When a server refuses one more session: ask the person before a second connection of the same route; two transfers at once per connection; agents are refused (amends ADR-003 and ADR-010; a typed password on the second connection amended by ADR-025) | Accepted |
+| [022](0022-commands-on-an-ssh-exec-channel.md) | A command for an SSH exec channel: a fixed program, names checked against an allowlist (no leading `-`), paths as single-quoted words after `--` once a fixed probe showed the server's shell reads them as POSIX, nothing else of the person's input, secrets on standard input; hostile-name tests for every item (clarifies AGENTS.md's "never part of a command line" over SSH) | Accepted |
+| [023](0023-encrypted-export.md) | Personal servers, their folders, profiles and passwords move between machines in a passphrase-encrypted file (Argon2id, AES-256-GCM), secrets back to the keychain | Accepted |
+| [024](0024-terminal-answers-and-input-groups.md) | An input group repeats what the person typed: the core keeps from the group the answers to queries the program is waiting for, noted by its copy's parser (amends ADR-009) | Accepted |
+| [025](0025-typed-password-for-a-servers-other-connections.md) | A password typed for a server is kept in memory while a connection it logged in is up, and answers the same hop of the same server's other connections the person opens (the files on another port, a second connection); never another server, never an agent; "Lock keys" forgets it (amends ADR-021) | Accepted |
+| [026](0026-no-winrm-sessions.md) | No WinRM session kind: Windows servers are reached by SSH (OpenSSH Server), or through the person's own external tools (ADR-018) for RDP and `Enter-PSSession`; agents get no WinRM | Accepted |
+| [027](0027-built-in-environment-type-names.md) | A built-in environment type's name (`dev`, `test`, `prod`) is worded in the interface's language when no file names it otherwise; a name a file writes is shown as written; the shared file does not change (amends ADR-017) | Accepted |

@@ -1,0 +1,7 @@
+schema_version = 1
+host = "api.${user.region}.internal"
+env = "staging"
+password = { secret = "prompt" }
+
+[session]
+agent_forwarding = true

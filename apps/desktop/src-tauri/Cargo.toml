@@ -37,6 +37,9 @@ bindings = []
 # The measurement build of PERF-5 and PERF-6 (src/measure.rs, scripts/measure.mjs): real key
 # presses timed to their bytes. Never in a release the app ships.
 measure = ["dep:enigo"]
+# The end-to-end test of updates (src/update.rs, scripts/update-e2e.mjs): at start the app checks
+# and installs what it finds, writing each step to a file. Never in a release the app ships.
+update-test = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -61,13 +64,28 @@ spelaionssh-desktop-macros = { path = "../macros" }
 specta = { version = "=2.0.0-rc.26", features = ["derive"] }
 specta-typescript = "0.0.13"
 tauri = { version = "2", features = [] }
+# Opens a link of a terminal's output in the system's browser (SSH-49), from Rust: the page never
+# opens anything itself, and only http and https links are opened. (tauri-plugin-opener brings
+# zbus on Linux, whose crates `cargo deny` reports as unmaintained.)
+open = "5"
 tauri-specta = { version = "=2.0.0-rc.26", features = ["derive", "typescript"] }
 thiserror = { workspace = true }
+# Signed updates (SSH-76, src/update.rs): checks, downloads, verifies against the public key of
+# tauri.update.conf.json and installs. Only a release build has that file's configuration.
+tauri-plugin-updater = "2"
+# The pre-release channel's list of releases (src/update.rs), with the TLS the updater uses.
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+semver = "1"
+# An update's publication date, as the page shows it.
+time = { version = "0.3", features = ["formatting"] }
+# Tauri's generated context names it once the configuration has a plugin's section (the
+# updater's, in a release build).
+serde_json = "1"
 
 # Tauri's mock runtime: the tests invoke commands that panic (src/panics.rs). They run on Linux
 # only, named (`cargo test -p spelaionssh-desktop --lib`), since `test = false` above.
 [dev-dependencies]
-serde_json = "1"
 tauri = { version = "2", features = ["test"] }
 
 [lints]

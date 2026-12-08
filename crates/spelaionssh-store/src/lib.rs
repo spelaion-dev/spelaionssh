@@ -12,10 +12,12 @@
 //! [`Store`] is a handle to an actor: one thread owns the SQLite connection and runs the
 //! calls of every clone in order, so the store can be shared across tasks without a lock.
 
+mod audit;
 mod database;
 mod error;
 mod migrations;
 mod recent;
+mod workspace;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
@@ -23,9 +25,14 @@ use std::time::SystemTime;
 
 use tokio::sync::oneshot;
 
+pub use crate::audit::{AuditAction, AuditEntry, AuditOutcome, AuditQuery, AuditRecord};
 use crate::database::Database;
 pub use crate::error::{DatabaseError, StoreError};
 pub use crate::recent::{ConnectionRef, RecentConnection};
+pub use crate::workspace::{
+    PreviousRun, SavedLayout, SavedPane, SavedTab, SavedWindow, SharedLayout, SplitDirection,
+    Workspace,
+};
 
 /// The name of the state file inside the personal `ssh` folder.
 pub const FILE_NAME: &str = "state.db";
@@ -119,6 +126,46 @@ impl Store {
     /// was not there.
     pub async fn forget_recent(&self, connection: ConnectionRef) -> Result<(), StoreError> {
         self.call(move |db| db.forget_recent(&connection)).await
+    }
+
+    /// Appends one call of an agent to the audit, committed before this returns; its sequence
+    /// number. There is no function that changes or deletes an entry, and the table refuses
+    /// both from any process.
+    pub async fn append_audit(&self, entry: AuditEntry) -> Result<u64, StoreError> {
+        self.call(move |db| db.append_audit(&entry)).await
+    }
+
+    /// The `limit` latest audit entries, the latest first.
+    pub async fn audit(&self, limit: usize) -> Result<Vec<AuditRecord>, StoreError> {
+        self.audit_query(AuditQuery::latest(limit)).await
+    }
+
+    /// The latest audit entries `query` keeps, the latest first: of one connection, one tool,
+    /// one outcome, or any of them.
+    pub async fn audit_query(&self, query: AuditQuery) -> Result<Vec<AuditRecord>, StoreError> {
+        self.call(move |db| db.audit(&query)).await
+    }
+
+    /// Replaces the saved workspace (SSH-46) with `workspace`, whole.
+    pub async fn save_workspace(&self, workspace: Workspace) -> Result<(), StoreError> {
+        self.call(move |db| db.save_workspace(&workspace)).await
+    }
+
+    /// The saved workspace; empty when none was saved. A tab whose layout cannot be read is
+    /// left out.
+    pub async fn workspace(&self) -> Result<Workspace, StoreError> {
+        self.call(|db| db.workspace()).await
+    }
+
+    /// The app starts: how its previous run ended (a run that never ended was cut short), and
+    /// this one is marked as running until [`Store::end_run`].
+    pub async fn begin_run(&self) -> Result<PreviousRun, StoreError> {
+        self.call(|db| db.begin_run()).await
+    }
+
+    /// The app ends as the person closed it.
+    pub async fn end_run(&self) -> Result<(), StoreError> {
+        self.call(|db| db.end_run()).await
     }
 
     /// The `limit` most recently opened connections, the latest first.

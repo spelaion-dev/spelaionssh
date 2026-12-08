@@ -62,6 +62,19 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   `server_password_entry` (`ssh~/<id>/password`), as `SecretRef::Keychain`; the core reads
   it (`spelaionssh_core::secrets`). Every other reference is refused without repeating what is
   written (a password typed there by mistake would be shown) until SSH-83.
+- `quick.rs` (SSH-38, CONN-5): `QuickTarget::parse` reads `user@host[:port]`, `ssh://…` and
+  `telnet://…` (IPv6 in brackets), refusing what is not one and saying why; `text` writes it
+  back; `key` is a `quick:` id, which no file's id can be (`:` is refused), one per target.
+  `Config::resolve_quick` makes it a connection with every default: the agent, then a password
+  or the server's questions; no profile, type or secret reference; every trusted folder's
+  `known_hosts` as for a personal server.
+- `schemes.rs` (SSH-49, TERM-4): the app's two color schemes (`builtin_schemes`, the
+  family's light and dark looks) and the person's, one file each in `ssh/schemes/`
+  (`load_schemes`, `save_scheme`, `delete_scheme`): colors only, `#rrggbb` or `#rrggbbaa`, with
+  `deny_unknown_fields`. `choose_scheme` picks a session's: its files' `[terminal] scheme`, else
+  the settings' `terminal.scheme` (`system` follows the app's theme); a name the person does
+  not have falls back and is reported. `[terminal] scheme` is inherited as the other
+  `[terminal]` fields (`Field::TerminalScheme`).
 - `profiles.rs` (SSH-33): `ProfileFile`, a mirror of SpelaionDB's `TunnelFile` (every field,
   its order, its defaults and what it leaves out when writing), checked as its
   `validate_tunnel` (with `check_ssm` and `check_kubernetes_profile`). `Config` loads every
@@ -71,7 +84,10 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   hop. The server's variables and its profile's go through one `Replacer`, so every missing
   one is asked together. `save_personal_profile` merges into the file with `toml_edit`
   (`[[hops]]` table by table when their number is unchanged); `delete_personal_profile`
-  refuses while `servers_naming_profile` names any.
+  refuses while `servers_naming_profile` names any. For the profile editor (SSH-36):
+  `personal_profiles` lists the personal folder's, read or not; `personal_profile` is one as
+  its file says it; `resolve_personal_profile` makes one a route on its own (its variables
+  replaced, all the missing ones together, then `route_of`), for its connection test.
 
 - `references.rs` (SSH-83): `secret_reference(text, &SecretOwner)` turns a reference's text
   into a `SecretRef` and names its entry: the owner's own (`SecretOwner::own_entry`: a
@@ -81,8 +97,115 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   from a team folder, `op://` and `cmd:` until trust (SSH-39). No message repeats the text.
   The core reads them (`spelaionssh_core::secrets`, `Programs` for `op` and `cmd:`).
 
-Still to come: SSH-39 (team folders and trust), SSH-60 (`ssh/agents.toml`) and SSH-87
-(`check`).
+- `added_keys.rs` (SSH-163): `ssh/keys.toml`, the key files the person added to the keys page
+  (`expand_home` reads a path's leading `~/` as the home folder, as the page's paths do)
+  (`added_keys`, `add_key_file`, `remove_key_file`); refused, and not written over, when it
+  does not load. `key_passphrase_entry` names a key passphrase's keychain entry,
+  `key:<canonical path>`, as SpelaionDB's ADR-090 does.
+- `trust.rs` (SSH-39): `ssh/trusted-folders.toml` (`TrustFile`: per folder root, snapshots of
+  servers, folder files and profiles as flattened `field = TOML value` pairs, the types'
+  safeguards, `known_hosts` entries). `Config::resolve_with` gates a team server: not in the
+  file is `Untrusted`; `Config::review` compares the server, every `_folder.toml` above it,
+  its profile in the folder, the types and the folder's `known_hosts` (entry by entry), and
+  any difference is `NeedsReview` before anything else is read. `trust_folder` and `accept_review` read the file again from disk,
+  refuse one that does not load, and write it atomically. A team profile is used by a
+  personal server only while trusted and unchanged. `trusted_known_hosts` (SSH-86) gives a
+  trusted folder's `known_hosts` as `TeamKnownHosts`: its text read once, every entry not
+  trusted left out as an empty line (lines keep their numbers). `resolve_with` puts them in
+  `ResolvedConnection::team_known_hosts`: a team server its own folder's, a personal server
+  every open trusted folder's. The core passes them to the transport as they are.
+  A team folder's file never chooses a program: `cmd:`, `op://` and a hop's `command` are
+  refused from one even trusted (AGENTS.md).
+  The whole folder (SSH-84): `Config::folder_trust` is `NotOpen`, `Untrusted` or `Trusted`
+  with every `ItemReview` (a server, a folder file, a profile, the types, `known_hosts`) as
+  `folder_review` finds it, the same comparisons a server's review makes. `accept_items`
+  takes the items as they were shown, compares them with the review against the trust file
+  on disk, and refuses them all (`TrustError::ChangedSinceShown`) when one differs: a file
+  changed again, an item accepted elsewhere, a forged list. A broken file is not an item.
+- `Config::needs` and `named_secrets` (SSH-85): what a connection needs that may be missing,
+  without reading a secret. Variables come from `resolve_with`'s `MissingVariables` (so the
+  same gate applies first); named secrets from the inherited server's `password` and its
+  route's hops and proxy, each as `NamedSecret { name, entry }` via `secret_reference`. A route
+  named by a missing variable is not known yet: its secrets come on the next ask.
+  `remove_user_variable` drops one key of `[vars]` with `toml_edit`, keeping the rest of the
+  file (SpelaionDB's too) and never rewriting one that does not load.
+- `tools.rs` (SSH-127, ADR-018): `ssh/tools.toml` in the personal folder only (`load_tools`,
+  `deny_unknown_fields`, names and placeholders checked, `{password}` and the like refused),
+  and `built_in()`: `rdp`, `vnc` and `browser` for each system. A person's tool of the same
+  name wins. A server's `[[tools]]` (`ToolUse`: a name, a port and `open`) is checked in
+  `check_server::tool_uses`; a server that opens in a tool needs no `user`. Its definitions
+  are looked up in `resolve_with`, never from a team folder's files. `Field::Tools` is a
+  list, replaced whole. A tool's `time_limit` (seconds, 1 to 3600, 60 by default) is for
+  running before connecting.
+- `before_connect.rs` (SSH-129): a server's `before_connect` (`Field::BeforeConnect`, a single
+  value; `""` is none) is checked in `config::before_connect`, and its definition is looked up
+  in `resolve_with` among the person's own tools only (`!built_in`). `ssh/before-connect.toml`
+  keeps the person's yes to a team folder (`before_connect_allowed`, `allow_before_connect`);
+  a file that does not load allows none and is never written over.
+- `agents.rs` (SSH-60): `ssh/agents.toml` in the personal folder, `deny_unknown_fields`;
+  a folder written in it is made canonical (`team_folder_root`) when it can be, so it matches
+  the root the app names a team folder by. A file that does not load turns access off for
+  every server and is a problem. `Config::agent_access` (off for a server that is not
+  there), `Config::agent_connections`, and `resolve_with` sets `ResolvedConnection::
+  agent_access`. Nothing in a team folder is read for it.
+- `transfer.rs` (SSH-74): `Config::personal_items` (the chosen personal servers' texts, the
+  personal folder files above them, the personal profiles they name), `check_item` (a text
+  checked as its file would load, at its place) and `write_item` (atomic). Paths go through
+  the id rules, so a name in a file cannot climb out of `servers/` or `tunnels/`.
+  `used_item` gives an imported server with the folder files above it applied by the same
+  `inherit` a file on disk gets: the texts the import writes, and for every other directory
+  the file on disk. It says whether a value names `${env:…}` and whether the password
+  reference comes from a folder file kept here. Any new inherited field that can carry a
+  secret, a program or the machine's environment must be looked at there and in the core's
+  `plan`.
+- Writing in any layer (SSH-88): `Config::save_server`, `delete_server` and `move_server`
+  take a `ConnectionKey`. In a team folder they need it open, not read-only
+  (`open_folders::is_read_only`, read from disk), reachable and trusted (the trust file on
+  disk), and the server as trusted (`unchanged`: a changed or never-reviewed server is
+  `LayerError::NeedsReview`); then they record that server's snapshot only (or remove it). A
+  move copies the file's bytes and deletes the source, never over another server; into a team
+  folder only a file that loads. `new_id_in` picks a free id per layer.
+- Unreachable team folders (SSH-88): an open folder whose `.spelaion/` is not a directory is
+  `FolderTrust::Unreachable`; its servers are `Listing::Unreachable` from the trust file's
+  snapshots (host as last trusted), and resolving one is `ResolveError::Unreachable`, before
+  the trust gate. `ssh/team-folders.toml` gains `read_only` per folder
+  (`set_team_folder_read_only`), SpelaionSSH's own file.
+- `open_folders.rs` (SSH-84): `ssh/team-folders.toml`, the open team folders by canonical
+  root (`team_folder_root`: a directory with a `.spelaion` directory, Windows' `\\?\` drive
+  prefix dropped). Opening trusts nothing, closing keeps the trust, a broken file opens none
+  and is not written over. `files_fingerprint` hashes names, sizes and times of every file
+  the configuration reads (the personal ones and each open folder's `.spelaion/`), never their
+  text: the app compares it every two seconds to notice a pull or a share's change.
+
+- `FieldChange::weakens_connection` (SSH-158): a change of a server's or folder file's key
+  that `Field::named` reads as a field whose `weakens_connection()` is true, turned on
+  (`after` is `true` and `before` was not). The review's mark and `check`'s warning come from
+  `Field`, never from a list of names.
+- `log.rs` (SSH-50): `[session_log]` of the settings (`SessionLogSettings`, checked by
+  `Settings::invalid`: an absolute folder or none, a name pattern with no folder and only its
+  placeholders) and `SessionLog`, what `resolve` gives when a connection's log is on.
+  `SessionLog::file` makes the server's name and host safe (separators, the characters Windows
+  refuses, control characters, device names, `.` and `..`) so the file is always directly in
+  the folder; its unit tests try to get out. `[session] log` is `Field::SessionLog`,
+  inherited and SSH only like the rest of `[session]`.
+- `check.rs`: `check_team_folder(root)` for `spelaionssh check` (SSH-87). It walks the team
+  folder with the same readers as `Config` (`find_servers`, `find_profiles`, `load_types`,
+  `inherit`), never `Config::load`, which reads the personal folder. Each server is checked by
+  `config::check_server`, the body of `resolve_server` that keeps each reason's `Field`, with a
+  stand-in for each variable; a profile is checked through `route_of` only when a server names
+  it (one that serves SpelaionDB alone is not an error). A finding points at the key's line
+  with `toml_edit::Document` spans, in the file the value came from.
+
+- `import_openssh.rs` (SSH-69, CONN-7): `import_openssh(text, folder)` parses an OpenSSH
+  `config` into blocks (global, `Host` patterns, `Match`) with `ssh`'s first-value rule per
+  host (`effective`), and gives `OpenSshImport { servers, profiles, notes }` without touching
+  the disk. `hops_of` turns a `ProxyJump` into `ProfileHop`s, recursively through each jump's
+  own options, with a circle refused. Profiles with the same hops are shared. `save_openssh_import`
+  writes profiles first, then servers, keeping any file already there, and skips a server
+  whose profile failed. Every text written to a field with variables goes through `literal`
+  (`$` → `$$`). Tested over `tests/fixtures/openssh/config`.
+
+Still to come: SSH-60 (`ssh/agents.toml`).
 
 ## Contract
 `docs/contracts.md`, "Configuration → core": `load`, `list`, `resolve`. `resolve` refuses in a
@@ -129,6 +252,11 @@ was written against commit `ae18589`; if a format has changed since, that is an 
   by mistake (`password = "…"`, or a misspelt `pasword = "…"`). Build a problem from the
   error's `message()` and `span()` only (`FileProblem::from_toml`), never its `Display`.
   `PasswordRef` reads through `toml::Value` so that every refusal of it is fixed text.
+- **A problem's reason is typed for the window to word it** (SSH-153): build one with
+  `FileProblem::unreadable`, `folder_unreadable`, `name_not_text` or `.because(ProblemReason::…)`;
+  `from_toml` types serde's "unknown field `x`" and "missing field `x`" and keeps the rest as the
+  reader's words. `new` alone gives `Other`, the English as written: what is not typed yet
+  (the validations of profiles, types and settings).
 - `toml` needs its `preserve_order` feature for a map to keep the file's order
   (`[session] env`); without it the variables come back sorted.
 - `toml::to_string` writes a nested struct as a `[table]`: a new file's deeper tables are made

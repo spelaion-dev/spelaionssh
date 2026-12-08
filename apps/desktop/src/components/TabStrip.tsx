@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { SessionStateItem } from "../bindings";
-import { sessionOf, type Tab, type Tabs } from "../connections";
-import { canReconnect, isTrouble, shortState, stateText } from "../sessionState";
+import type { SessionStateItem, WindowItem } from "../bindings";
+import { hasFiles, sessionOf, type Tab, type Tabs } from "../connections";
+import { canReconnect, isTrouble, sayText, shortState, stateText } from "../sessionState";
 import { tabLabel } from "../tabs";
+import { outsideWindow } from "../windows";
 import { Icon } from "./Icons";
 import { Menu, type MenuItem } from "./Menu";
 
@@ -16,7 +17,9 @@ type Drag = { readonly id: number; readonly x: number; readonly moving: boolean;
  *  for it, else the server's title when the settings allow it, else its connection's; the
  *  session's state written beside the name while it is not connected. A middle click closes a
  *  tab; dragging one reorders it; its menu (right click, the menu key or Shift+F10) renames,
- *  duplicates, reconnects a session that is disconnected or failed, and closes. The arrows move between tabs; with Shift they move the tab. It draws
+ *  duplicates, reconnects a session that is disconnected or failed, moves it to another window
+ *  or a new one (as dropping it outside the window does, SSH-41), shows or hides the server's
+ *  files beside the terminal (SSH-53), and closes. The arrows move between tabs; with Shift they move the tab. It draws
  *  no tablist while there is no tab: an empty one is a list of nothing to assistive technology. */
 export function TabStrip({
   tabs,
@@ -28,7 +31,14 @@ export function TabStrip({
   onRename,
   onDuplicate,
   onReconnect,
+  onToggleFiles,
   onMove,
+  onSplit,
+  onTile,
+  splitTabs,
+  windows,
+  onMoveToWindow,
+  onLog,
 }: {
   tabs: Tabs;
   /** Each session's state, as the core announced it. */
@@ -42,7 +52,21 @@ export function TabStrip({
   onDuplicate: (id: number) => void;
   /** Connects the tab's session again: offered only when it is disconnected or failed. */
   onReconnect: (id: number) => void;
+  /** Shows or hides the files panel beside the tab's terminal. */
+  onToggleFiles: (id: number) => void;
   onMove: (id: number, to: number) => void;
+  /** Splits the tab's focused pane beside it (`row`) or below it (`column`), SSH-40. */
+  onSplit: (id: number, direction: "row" | "column") => void;
+  /** Lays a split tab's panes out as an even grid. */
+  onTile: (id: number) => void;
+  /** The tabs that are split into panes. */
+  splitTabs: ReadonlySet<number>;
+  /** The app's other windows, which a tab can be moved to. */
+  windows: readonly WindowItem[];
+  /** Moves the tab, its session kept, to the window `to`, or to a new one (`null`). */
+  onMoveToWindow: (id: number, to: string | null) => void;
+  /** Opens or closes the session's connection log (SSH-156). */
+  onLog: (id: number) => void;
 }) {
   const { t } = useTranslation("shell");
   const [menu, setMenu] = useState<{ readonly tab: Tab; readonly x: number; readonly y: number } | null>(null);
@@ -64,8 +88,10 @@ export function TabStrip({
       }
       if (moving !== drag.moving || to !== drag.to) setDrag({ ...drag, moving, to });
     };
-    const onUp = () => {
-      if (drag.moving && drag.to !== null) {
+    const onUp = (event: PointerEvent) => {
+      if (drag.moving && outsideWindow(event.clientX, event.clientY, window.innerWidth, window.innerHeight)) {
+        onMoveToWindow(drag.id, null);
+      } else if (drag.moving && drag.to !== null) {
         const from = tabs.tabs.findIndex((tab) => tab.id === drag.id);
         onMove(drag.id, drag.to > from ? drag.to - 1 : drag.to);
       }
@@ -84,15 +110,34 @@ export function TabStrip({
   const menuItems = (tab: Tab): MenuItem[] => [
     { id: "rename", label: t("tabs.rename"), onSelect: () => onRename(tab.id) },
     { id: "duplicate", label: t("tabs.duplicate"), onSelect: () => onDuplicate(tab.id) },
+    { id: "splitRight", label: t("panes.splitRight"), onSelect: () => onSplit(tab.id, "row") },
+    { id: "splitDown", label: t("panes.splitDown"), onSelect: () => onSplit(tab.id, "column") },
+    { id: "tile", label: t("panes.tile"), disabled: !splitTabs.has(tab.id), onSelect: () => onTile(tab.id) },
     {
       id: "reconnect",
       label: t("tabs.reconnect"),
       disabled: !canReconnect(sessionStateOf(tab)),
       onSelect: () => onReconnect(tab.id),
     },
+    { id: "moveToNewWindow", label: t("tabs.moveToNewWindow"), disabled: !movable(tab), onSelect: () => onMoveToWindow(tab.id, null) },
+    ...windows.map((other) => ({
+      id: `moveTo:${other.label}`,
+      label: t("tabs.moveToWindow", { title: other.title }),
+      disabled: !movable(tab),
+      onSelect: () => onMoveToWindow(tab.id, other.label),
+    })),
+    { id: "log", label: t("log.menu"), disabled: sessionOf(tab) === null, onSelect: () => onLog(tab.id) },
+    {
+      id: "files",
+      label: tab.filesPanel ? t("tabs.hideFiles") : t("tabs.showFiles"),
+      disabled: !hasFiles(tab) || tab.session.kind === "noTerminal",
+      onSelect: () => onToggleFiles(tab.id),
+    },
     { id: "closeOthers", label: t("tabs.closeOthers"), disabled: tabs.tabs.length < 2, onSelect: () => onCloseOthers(tab.id) },
     { id: "close", label: t("tabs.closeTab"), onSelect: () => onClose(tab.id) },
   ];
+  /** Only an open session moves: one still opening, or refused, stays. */
+  const movable = (tab: Tab) => tab.session.kind === "open";
   const sessionStateOf = (tab: Tab): SessionStateItem | undefined => {
     const session = sessionOf(tab);
     return session === null ? undefined : states.get(session);
@@ -137,7 +182,7 @@ export function TabStrip({
         const state = session === null ? undefined : states.get(session);
         const stateLine = state ? stateText(state) : null;
         const short = state ? shortState(state) : tab.session.kind === "opening" ? { key: "session.short.opening" } : null;
-        const title = stateLine ? t("tabs.withState", { name, state: t(stateLine.key, { ...stateLine.values }) }) : name;
+        const title = stateLine ? t("tabs.withState", { name, state: sayText(t, stateLine) }) : name;
         const dropBefore = drag?.moving && drag.to === index;
         const dropAfter = drag?.moving && drag.to === index + 1 && index === tabs.tabs.length - 1;
         return (
@@ -170,8 +215,10 @@ export function TabStrip({
                 if (event.button === 1) onClose(tab.id);
               }}
             >
-              <Icon name={state && isTrouble(state) ? "error" : "session"} />
+              <Icon name={state && isTrouble(state) ? "error" : tab.session.kind === "noTerminal" ? "folder" : "session"} />
               <span className="tab-name">{name}</span>
+              {/* Its environment type, always as text (SSH-131): never by color alone. */}
+              {tab.environment && <span className={`badge tone-${tab.environment.tone}`}>{tab.environment.name}</span>}
               {short && <span className={state && isTrouble(state) ? "tab-state tab-state-trouble" : "tab-state"}>{t(short.key)}</span>}
             </button>
             <button

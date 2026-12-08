@@ -27,6 +27,31 @@ Not from SpelaionDB, so not in the table below: nothing to take back there.
   would help). Russh's `des` feature for `3des-cbc`. **`tests/legacy.rs`**: testing/docker's
   legacy-only listeners. The message for nothing in common changed for every hop: a fix to
   take to SpelaionDB's copy too, where russh's own words were shown.
+- **The connection log** (SSH-124, TERM-12): `src/log.rs` (`LogEvent` and the types it is
+  made of, its one-line `Display`), `connect_logged` (`connection.rs`), and where the events
+  are told: `route.rs` (each hop reached, the key exchange in `kex_done`, the hop up or failed),
+  `hostkeys.rs` (`verify`'s verdict with the file and line that trusted or blocked the key),
+  `auth.rs` (each method tried and how it ended, with what the server offers), `connection.rs`
+  (channels opened). **`tests/connection_log.rs`**: a failed login through two hops, and a
+  password, a passphrase and a keyboard-interactive answer (against a russh server of the
+  test's own) kept out of the log and its file.
+- **Certificates and keyboard-interactive** (SSH-31): `HopSpec::certificate` (the server
+  file's `certificate`), offered with the key in `auth.rs`'s `certificate_for` before the plain
+  key, else `<key>-cert.pub` beside the key as before; a named certificate that cannot be read
+  or is another key's is an error with its file. **`tests/kbdint_certificates.rs`**: a key in
+  no `authorized_keys` logging in with its certificate beside it and named (testing/docker's
+  `user_ca`), and a two-question keyboard-interactive exchange against a russh server of the
+  test's own.
+- **SOCKS4 and SOCKS4a** (SSH-126, ROUTE-8): `ProxyKind::Socks4` and `proxy.rs`'s `socks4`
+  (an IPv4 address as SOCKS4, a name as SOCKS4a; a user id, never a password, so nothing is
+  asked and a password given is refused). Not yet a network profile's value: SpelaionDB must
+  accept it first (SDB-568). **`tests/socks4.rs`**: testing/docker's SOCKS4 proxy alone, to a
+  name and to an address, and before one hop and two.
+- **A typed password for the hop's other connections** (SSH-186, ADR-025): `PasswordHop` and
+  `Interaction::typed_password`, `typed_password_accepted` and `forget_typed_password`
+  (`lib.rs`, default none and nothing kept; `route.rs`'s `Timed` forwards them), and
+  `auth.rs`'s `with_password`, which tries a kept one before asking and asks once after it is
+  refused. `Connection::when_ended` (`connection.rs`). The core keeps and serves the password.
 - **`src/knock.rs`** (SSH-121): port knocking, `RouteSpec::knock` (a field SpelaionDB's
   `TunnelSpec` does not have) and `knock`, called by `Route::connect_observed` through
   `knock_first_hop` before the first hop is connected to. **`tests/knock.rs`**: the order and

@@ -1,0 +1,12 @@
+#:schema https://spelaion.dev/schema/ssh/folder.schema.json
+# Defaults for every server below `servers/`. A server's own file, or a folder file deeper
+# down, says otherwise for its part.
+schema_version = 1
+name = "Example team"
+
+# Each person's own user name: they give it once, the first time a connection needs it.
+user = "${user.name}"
+# Keys first, from an agent or a file; the shared directory password only where a server
+# allows nothing else.
+auth = ["agent", "key"]
+identity_file = "${user.key}"
