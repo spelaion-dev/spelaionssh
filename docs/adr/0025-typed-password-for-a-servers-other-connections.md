@@ -1,7 +1,8 @@
 # ADR-025: A typed password serves the same server's other connections while it is logged in
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-03
+- **Accepted by the owner:** 2026-12-08, in chat
 - **Amends:** ADR-021 (that a second connection asks again for a password)
 - **Builds on:** ADR-007 (everything that needs a person goes through `Interaction`), ADR-008
   (secrets by reference, read when connecting, kept in memory only), ADR-011 (agents)

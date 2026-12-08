@@ -1,7 +1,8 @@
 # ADR-026: No WinRM sessions; Windows servers are reached by SSH, or in the person's own tools
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-03
+- **Accepted by the owner:** 2026-12-08, in chat
 - **Settles:** the non-goal in `docs/product-spec.md` that left WinRM to SSH-90
 - **Builds on:** ADR-003 (in-process SSH), ADR-012 (Telnet as a second kind of session),
   ADR-015 (the external programs allowed: `docker`, `podman`, `kubectl`), ADR-018 (external

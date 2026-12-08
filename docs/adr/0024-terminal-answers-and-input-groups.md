@@ -1,7 +1,8 @@
 # ADR-024: An input group repeats what the person typed, not a terminal's answers
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-03
+- **Accepted by the owner:** 2026-12-08, in chat
 - **Amends:** ADR-009 (what a group repeats)
 - **Builds on:** ADR-020 (the core's copy of each screen; one view at a time speaks to the
   program)
