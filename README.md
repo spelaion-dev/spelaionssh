@@ -11,23 +11,31 @@ Part of the [Spelaion](https://spelaion.dev) family, with
 
 ## Status
 
-**v0.1, "First session": an early release, for trying it out.** There are no installers yet:
-build it from source (below). What v0.1 does:
+**v0.2, "Routes and teams": an early release, for trying it out.** It has installers for
+Windows, macOS and Linux, not yet signed by the operating systems ([`docs/releasing.md`](docs/releasing.md)
+says what you will see), and updates itself from signed GitHub releases when you choose to.
+What v0.2 adds to v0.1:
 
-- Personal servers in TOML files, with folders whose settings the servers inherit, per-person
-  variables, environment types and network profiles shared with SpelaionDB; passwords kept in
-  the system's keychain, never in a file.
-- SSH through chains of hops, SOCKS5 and HTTP proxies, a hop's own command (run without a
-  shell) and port knocking; keys in OpenSSH and PuTTY formats, passwords and agents (OpenSSH's
-  and Pageant); host keys checked against `known_hosts`, where a changed or revoked key blocks.
-  Telnet over the same routes.
-- The desktop app: a connection tree in the sidebar, sessions in tabs with a real terminal,
-  copy and paste, the host-key, passphrase and password questions in the window, reconnect on
-  request, settings in a floating dialog, in English and Spanish, light and dark.
+- Team folders: a team's connections in a Git repository, used only once trusted and unchanged,
+  with every change reviewed after a pull, shared host keys, legacy algorithms marked in the
+  review, several folders open at once, each value a connection needs asked once, and
+  `spelaionssh check` for the repository's CI. A guide and a template start a team's first
+  repository ([`docs/team-repository.md`](docs/team-repository.md)).
+- Routes: SOCKS4 proxies, keyboard-interactive logins and OpenSSH certificates, a tool of yours
+  run before a session connects, legacy algorithms turned on per server or for one quick
+  connection, and a connection log of what each hop did.
+- The window: a server editor in sections and a network profile editor that tests a route hop
+  by hop, quick connect, panes and more windows (move a tab without reconnecting), a command
+  palette with shortcuts you can change, the environment type on each tab and pane, a keys page
+  (make, convert, install and unlock keys) and a known hosts page, import from an OpenSSH
+  config, and personal servers moved to another machine in a passphrase-encrypted file.
+- Agents, through the MCP server, only on the servers each person turns on, with every call
+  audited before its result.
 
-Not in v0.1: team folders, the file explorer, port forwards, the MCP server and input groups;
-they come in the next releases. Measured on one Windows desktop only; macOS is built and
-tested on CI, but nobody has used it at a screen.
+Not in v0.2: the file explorer and the transfers panel in the window, port forwards started
+from the window, input groups, and containers and pods as sessions; they come in the next
+releases. Measured on one Windows desktop only; macOS is built and tested on CI, but nobody has
+used it at a screen.
 
 The design behind it:
 
