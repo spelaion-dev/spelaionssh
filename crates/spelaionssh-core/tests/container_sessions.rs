@@ -3,6 +3,13 @@
 //! dockerhost, on exec channels of that one connection. Its containers: `app` (a `sleep`) and
 //! `talker` (a numbered line every second). Without the variables the tests say they were
 //! skipped.
+macro_rules! diag {
+    ($($t:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr(), $($t)*);
+    }};
+}
+
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -44,7 +51,7 @@ impl ViewSink for Sink {
         Ok(())
     }
     fn state(&self, state: &SessionState) -> Result<(), ViewGone> {
-        eprintln!("DIAG {:?} state {:?}", std::time::SystemTime::now(), state);
+        diag!("DIAG {:?} state {:?}", std::time::SystemTime::now(), state);
         self.0.states.lock().unwrap().push(state.clone());
         Ok(())
     }
@@ -257,6 +264,17 @@ async fn a_shell_in_a_container_through_two_hops_takes_a_resize_and_ends_as_its_
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_container_s_logs_follow_it_and_both_sessions_say_when_it_stops() {
+    let mut failed = 0;
+    for round in 0..6 {
+        diag!("DIAG round {round}");
+        let done = tokio::spawn(round_once()).await;
+        diag!("DIAG round {round} result ok={}", done.is_ok());
+        if done.is_err() { failed += 1; }
+    }
+    assert_eq!(failed, 0, "rounds failed");
+}
+
+async fn round_once() {
     let Some((core, _dir)) = fixture() else {
         return;
     };
@@ -311,7 +329,7 @@ async fn a_container_s_logs_follow_it_and_both_sessions_say_when_it_stops() {
         .collect();
     assert_eq!(numbers, [Some(1), Some(1)]);
 
-    eprintln!("DIAG {:?} stop begins", std::time::SystemTime::now());
+    diag!("DIAG {:?} stop begins", std::time::SystemTime::now());
     core.container_action(
         &host(),
         ContainerEngine::Docker,
@@ -321,7 +339,7 @@ async fn a_container_s_logs_follow_it_and_both_sessions_say_when_it_stops() {
     )
     .await
     .expect("stopped");
-    eprintln!("DIAG {:?} stop returned; logs state {:?}", std::time::SystemTime::now(), logs_view.last_state());
+    diag!("DIAG {:?} stop returned; logs state {:?}", std::time::SystemTime::now(), logs_view.last_state());
     for view in [&logs_view, &shell_view] {
         view.until("the container ended", |view| {
             matches!(
