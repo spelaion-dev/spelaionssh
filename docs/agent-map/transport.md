@@ -95,6 +95,14 @@ what was changed.
   `3des-cbc` needs russh's `des` feature). A handshake with nothing in common names both
   sides' lists and, when the server offers what the switch adds, says so.
   `Connection::algorithms()` is what the last key exchange agreed (a rekey updates it).
+- Which key exchanges are post-quantum is said in one place (AUTH-10): `POST_QUANTUM_KEX`
+  and `is_post_quantum` in `route.rs`, read through `Algorithms::post_quantum_key_exchange`.
+  It lists every hybrid name OpenSSH or russh knows, though `KEX_ORDER` offers only
+  `mlkem768x25519-sha256` today; a new one offered is added to both. Each hop is a
+  connection of its own: `Connection::hop_algorithms()` gives what every hop agreed, first
+  hop first, and the connection log's line for a key exchange says whether it is
+  post-quantum. It is about the key exchange only: no post-quantum host or user key exists
+  here.
 - A hop's command never runs through a shell (SSH-30): `command_words` splits it,
   `substitute` puts `%h`/`%p` into each argument on its own, a host beginning with `-` is
   refused, and `HopProcess` kills it with everything it started (process group / job object).

@@ -119,10 +119,13 @@ into several of them, and move files between their machines and the servers.
   loaded into the agent, made, given a new passphrase, and its public half installed on a
   server.
 - **AUTH-10** A session says which key exchange each hop of its route agreed, and whether it
-  is post-quantum. Where one is not, a notice says so without blocking; the person can silence
-  it for that server, or for every server. The app offers every post-quantum key exchange it
-  can speak before the classical ones. It never calls a connection safe against quantum
-  computers: host keys and user keys are still classical.
+  is post-quantum: a padlock beside its status, closed and green when every hop's exchange
+  is, closed and amber with an exclamation mark when one is not, open and red when the session
+  uses a legacy algorithm
+  (AUTH-6); pointed at, it says what was agreed and what it means. It never blocks and takes
+  no room from the terminal. The app offers every post-quantum key exchange it can speak
+  before the classical ones. It never calls a connection safe against quantum computers:
+  host keys and user keys are still classical.
 
 ### Terminal (TERM)
 - **TERM-1** A full terminal: 256 and true colour, mouse reporting, alternate screen, Unicode

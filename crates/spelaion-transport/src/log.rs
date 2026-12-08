@@ -153,6 +153,11 @@ impl fmt::Display for LogEvent {
                 if let Some(mac) = &algorithms.mac {
                     write!(f, ", MAC {mac}")?;
                 }
+                if algorithms.post_quantum_key_exchange() {
+                    write!(f, " (post-quantum key exchange)")?;
+                } else {
+                    write!(f, " (key exchange not post-quantum)")?;
+                }
                 let legacy = algorithms.legacy();
                 if !legacy.is_empty() {
                     write!(f, " (legacy: {})", legacy.join(", "))?;

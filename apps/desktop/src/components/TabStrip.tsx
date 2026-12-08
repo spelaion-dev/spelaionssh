@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { SessionStateItem, WindowItem } from "../bindings";
+import type { KeyExchangeItem, SessionStateItem, WindowItem } from "../bindings";
+import { exchangesLine } from "../keyExchange";
 import { hasFiles, sessionOf, type Tab, type Tabs } from "../connections";
 import { environmentName } from "../environment";
 import { canReconnect, isTrouble, sayText, shortState, stateText } from "../sessionState";
@@ -25,6 +26,7 @@ type Drag = { readonly id: number; readonly x: number; readonly moving: boolean;
 export function TabStrip({
   tabs,
   states,
+  exchanges,
   remoteTitles,
   onActivate,
   onClose,
@@ -46,6 +48,8 @@ export function TabStrip({
   /** Each session's state, as the core announced it. */
   states: ReadonlyMap<number, SessionStateItem>;
   /** The settings let a server's title name its tab. */
+  /** The key exchange each hop of each session agreed (AUTH-10). */
+  exchanges: ReadonlyMap<number, readonly KeyExchangeItem[]>;
   remoteTitles: boolean;
   onActivate: (id: number) => void;
   onClose: (id: number) => void;
@@ -187,7 +191,10 @@ export function TabStrip({
         const state = session === null ? undefined : states.get(session);
         const stateLine = state ? stateText(state) : null;
         const short = state ? shortState(state) : tab.session.kind === "opening" ? { key: "session.short.opening" } : null;
-        const title = stateLine ? t("tabs.withState", { name, state: sayText(t, stateLine) }) : name;
+        const stated = stateLine ? t("tabs.withState", { name, state: sayText(t, stateLine) }) : name;
+        // The key exchange of each hop, and whether it is post-quantum (AUTH-10).
+        const agreed = session === null ? null : exchangesLine(t, exchanges.get(session) ?? []);
+        const title = agreed === null ? stated : t("tabs.withKeyExchange", { title: stated, exchanges: agreed });
         const dropBefore = drag?.moving && drag.to === index;
         const dropAfter = drag?.moving && drag.to === index + 1 && index === tabs.tabs.length - 1;
         return (

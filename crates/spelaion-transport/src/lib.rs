@@ -110,6 +110,13 @@ pub struct Algorithms {
 }
 
 impl Algorithms {
+    /// Whether the key exchange is post-quantum (AUTH-10). Only the key exchange: the host's
+    /// key and the person's are classical, so this never means the connection is safe
+    /// against a quantum computer.
+    pub fn post_quantum_key_exchange(&self) -> bool {
+        route::is_post_quantum(&self.kex)
+    }
+
     /// The ones that only the `legacy_algorithms` switch offers (ADR-019), to name them to the
     /// person: a session using one says so. Empty for a modern connection.
     pub fn legacy(&self) -> Vec<String> {

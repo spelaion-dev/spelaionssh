@@ -1,7 +1,16 @@
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { FileProblemItem } from "./bindings";
+import type { FileProblemItem, KeyExchangeItem } from "./bindings";
+import { type ExchangeTone, exchangeIndicator } from "./keyExchange";
+import type { IconName } from "./components/Icons";
+
+/** The padlock of each thing a session can have agreed (AUTH-10). */
+const PADLOCKS: Record<ExchangeTone, IconName> = {
+  postQuantum: "locked",
+  classical: "lockedWarning",
+  legacy: "unlocked",
+};
 import { problemText } from "./problems";
 import {
   commands,
@@ -119,6 +128,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       if (result.status === "ok") setSchemes(result.data.schemes);
     });
   };
+  // The key exchange each hop of each session agreed (AUTH-10), as the core announced it: the
+  // indicator beside a session's status says whether it is post-quantum.
+  const [exchanges, setExchanges] = useState<ReadonlyMap<number, readonly KeyExchangeItem[]>>(new Map());
   // A password the person asked to remember that the keychain did not keep, per session, until
   // the person dismisses it (SSH-155): the session goes on, and the person must know.
   const [notSaved, setNotSaved] = useState<ReadonlyMap<number, string>>(new Map());
@@ -303,6 +315,10 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         setNotices((current) => new Map(current).set(payload.session, payload.notices));
         return;
       }
+      if (payload.event === "keyExchanges") {
+        setExchanges((current) => new Map(current).set(payload.session, payload.exchanges));
+        return;
+      }
       if (payload.event === "secretNotSaved") {
         setNotSaved((current) => new Map(current).set(payload.session, payload.message));
         return;
@@ -330,6 +346,12 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           return next;
         });
         setNotices((current) => {
+          if (!current.has(payload.session)) return current;
+          const next = new Map(current);
+          next.delete(payload.session);
+          return next;
+        });
+        setExchanges((current) => {
           if (!current.has(payload.session)) return current;
           const next = new Map(current);
           next.delete(payload.session);
@@ -390,6 +412,15 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           for (const session of result.data) {
             if (session.notices.length > 0 && !next.has(session.session)) {
               next.set(session.session, session.notices);
+            }
+          }
+          return next;
+        });
+        setExchanges((current) => {
+          const next = new Map(current);
+          for (const session of result.data) {
+            if (session.keyExchanges.length > 0 && !next.has(session.session)) {
+              next.set(session.session, session.keyExchanges);
             }
           }
           return next;
@@ -869,6 +900,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         <TabStrip
           tabs={{ ...tabs, tabs: strip }}
           states={states}
+          exchanges={exchanges}
           remoteTitles={remoteTitles}
           onActivate={(id) => setTabs((current) => ({ ...current, active: id }))}
           onClose={(id) => requestClose([id])}
@@ -919,6 +951,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                         states={states}
                         legacy={legacy}
                         notices={notices}
+                        exchanges={exchanges}
                         notSaved={notSaved}
                         onDismissNotSaved={dismissNotSaved}
                         logFailed={logFailed}
@@ -1179,6 +1212,7 @@ function TabContent({
   states,
   legacy,
   notices,
+  exchanges,
   notSaved,
   onDismissNotSaved,
   logFailed,
@@ -1203,6 +1237,8 @@ function TabContent({
   legacy: ReadonlyMap<number, readonly string[]>;
   /** What each session's options did (SSH-71). */
   notices: ReadonlyMap<number, readonly SessionNoticeItem[]>;
+  /** The key exchange each hop of each session agreed (AUTH-10). */
+  exchanges: ReadonlyMap<number, readonly KeyExchangeItem[]>;
   /** Why the keychain did not keep the password a session's person asked to remember. */
   notSaved: ReadonlyMap<number, string>;
   onDismissNotSaved: (session: number) => void;
@@ -1258,6 +1294,10 @@ function TabContent({
       const unsaved = notSaved.get(session.session) ?? null;
       const said = (notices.get(session.session) ?? []).map(noticeText);
       const unlogged = logFailed.get(session.session) ?? null;
+      // What the session agreed (AUTH-10): a padlock beside its status. Closed and green with a
+      // post-quantum key exchange, closed and amber with an exclamation mark without one, open
+      // and red on a legacy algorithm; pointed at, it says which and what it means.
+      const exchange = exchangeIndicator(t, exchanges.get(session.session) ?? [], weak);
       return (
         <>
           {tab.quick && (
@@ -1364,6 +1404,17 @@ function TabContent({
             <p className={isTrouble(state) ? "session-status session-trouble" : "session-status"} role="status">
               {isTrouble(state) && <Icon name="error" />}
               <span>{sayText(t, text)}</span>
+              {exchange !== null && !isTrouble(state) && (
+                <span
+                  className="session-exchange"
+                  role="img"
+                  data-tone={exchange.tone}
+                  aria-label={exchange.label}
+                  title={exchange.detail}
+                >
+                  <Icon name={PADLOCKS[exchange.tone]} />
+                </span>
+              )}
             </p>
           )}
         </>

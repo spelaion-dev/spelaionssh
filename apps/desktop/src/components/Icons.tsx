@@ -36,10 +36,23 @@ import {
   ShieldAlert,
   SquareTerminal,
   Trash2,
+  Lock,
+  LockOpen,
   TriangleAlert,
   Upload,
   X,
+  createLucideIcon,
 } from "lucide-react";
+
+/** A closed padlock with an exclamation mark in its body, which Lucide lacks: its `Lock`,
+ *  on the same 24px grid and with the same stroke, plus the mark (docs/ui-guidelines.md,
+ *  "Icons"). It tells the amber padlock from the green one without colour. */
+const LockAlert = createLucideIcon("lock-alert", [
+  ["rect", { width: "18", height: "11", x: "3", y: "11", rx: "2", ry: "2", key: "body" }],
+  ["path", { d: "M7 11V7a5 5 0 0 1 10 0v4", key: "shackle" }],
+  ["path", { d: "M12 14v2.5", key: "mark" }],
+  ["path", { d: "M12 19h.01", key: "dot" }],
+]);
 
 const ICONS = {
   add: Plus,
@@ -59,6 +72,8 @@ const ICONS = {
   info: Info,
   keyRefused: ShieldAlert,
   link: Link,
+  locked: Lock,
+  lockedWarning: LockAlert,
   more: Ellipsis,
   moveDown: ArrowDown,
   moveUp: ArrowUp,
@@ -76,6 +91,7 @@ const ICONS = {
   teamFolder: FolderGit2,
   transfers: ArrowDownUp,
   unencrypted: TriangleAlert,
+  unlocked: LockOpen,
   upload: Upload,
 } as const satisfies Record<string, LucideIcon>;
 

@@ -68,8 +68,9 @@ pub use groups::{GroupError, InputGroup, Joining};
 pub use prompt::{Answer, AnswerError, Asker, AskerGone, Prompt, PromptId, Prompts, Question};
 pub use session::{
     BeforeConnectProblem, ConnectStage, DisconnectReason, FailedHop, FailedPlace, Failure,
-    FailureKind, GroupId, LoginTried, ProxyProblem, SavedContainerBy, SavedContainerProblem,
-    SessionId, SessionKind, SessionState, SessionSummary, StoredKey, TerminalSize, ViewId,
+    FailureKind, GroupId, HopKeyExchange, LoginTried, ProxyProblem, SavedContainerBy,
+    SavedContainerProblem, SessionId, SessionKind, SessionState, SessionSummary, StoredKey,
+    TerminalSize, ViewId,
 };
 pub use typed::{KeptForServer, TypedPasswords};
 pub use unlocked::UnlockedKeys;

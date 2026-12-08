@@ -137,6 +137,12 @@ impl Connection {
         self.inner.route.algorithms()
     }
 
+    /// What each hop of the route agreed on, from the first hop to the server (AUTH-10). A hop
+    /// whose exchange is not known yet is `None`.
+    pub fn hop_algorithms(&self) -> Vec<Option<Algorithms>> {
+        self.inner.route.hop_algorithms()
+    }
+
     /// Where the connection is now.
     pub fn state(&self) -> ConnectionState {
         self.inner.route.state().borrow().clone()

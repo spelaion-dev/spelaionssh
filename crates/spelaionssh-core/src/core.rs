@@ -503,6 +503,7 @@ impl Core {
             connection_number: None,
             legacy_algorithms: Vec::new(),
             notices: Vec::new(),
+            key_exchanges: Vec::new(),
         };
         {
             let mut directory = self.shared.directory();
@@ -599,6 +600,7 @@ impl Core {
             connection_number: None,
             legacy_algorithms: Vec::new(),
             notices: Vec::new(),
+            key_exchanges: Vec::new(),
         };
         {
             let mut directory = self.shared.directory();
@@ -1603,6 +1605,11 @@ impl Shared {
             CoreEvent::SessionNotices { session, notices } => {
                 if let Some(entry) = directory.sessions.get_mut(session) {
                     entry.summary.notices.clone_from(notices);
+                }
+            }
+            CoreEvent::KeyExchanges { session, exchanges } => {
+                if let Some(entry) = directory.sessions.get_mut(session) {
+                    entry.summary.key_exchanges.clone_from(exchanges);
                 }
             }
             CoreEvent::SessionRemoved { session } => {
