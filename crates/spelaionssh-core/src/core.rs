@@ -4,8 +4,8 @@
 //! output and its views, spoken to through a channel. A server's connections belong to its
 //! route's actor ([`crate::routes`]), shared by its sessions. The `Core` keeps only a
 //! directory of the sessions, behind a lock that is never held across an `.await`: which
-//! exist, the state each announced last, which session each view belongs to, and who
-//! subscribed.
+//! exist, the state each announced last, which session each view belongs to, the input groups
+//! (ADR-009), and who subscribed.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -27,8 +27,11 @@ use crate::actor::{self, Again, Command, Start};
 use crate::connection_log::{Lines, LogLine};
 use crate::containers::InContainer;
 use crate::event::CoreEvent;
+use crate::groups::{GroupError, Groups, InputGroup, Joining};
 use crate::routes::Routes;
-use crate::session::{SessionId, SessionKind, SessionSummary, TerminalSize, ViewId};
+use crate::session::{
+    GroupId, SessionId, SessionKind, SessionState, SessionSummary, TerminalSize, ViewId,
+};
 use crate::view::{InputOrigin, RECENT_OUTPUT_DEFAULT_BYTES, ViewSink};
 
 /// What only the person can do when a connection failed (MCP-4), so an agent is told it
@@ -169,6 +172,9 @@ pub(crate) struct Shared {
 struct Directory {
     sessions: BTreeMap<SessionId, Entry>,
     views: HashMap<ViewId, SessionId>,
+    /// Who is in which input group. Changed and read only under this lock, which is what
+    /// gives every member a group's inputs in the same order.
+    groups: Groups,
     subscribers: Vec<mpsc::UnboundedSender<CoreEvent>>,
 }
 
@@ -183,6 +189,9 @@ struct Entry {
     /// A container or pod session's container (SSH-94, SSH-104): applied again to its host's
     /// connection to reconnect.
     container: Option<InContainer>,
+    /// Its connection asks before it joins an input group (`ResolvedConnection::guarded`), as
+    /// last resolved.
+    guarded: bool,
 }
 
 /// The command "Install on a server" runs (SSH-136): fixed, the key read from its standard
@@ -495,6 +504,7 @@ impl Core {
                     quick: None,
                     log: log.clone(),
                     container: None,
+                    guarded: false,
                 },
             );
         }
@@ -561,6 +571,7 @@ impl Core {
         let (commands, receiver) = mpsc::unbounded_channel();
         let log: Lines = Arc::default();
         let state = actor::first_state(&connection);
+        let guarded = connection.guarded();
         let summary = SessionSummary {
             session,
             kind,
@@ -588,6 +599,7 @@ impl Core {
                     quick,
                     log: log.clone(),
                     container: container.clone(),
+                    guarded,
                 },
             );
         }
@@ -772,6 +784,9 @@ impl Core {
             },
             None => connection,
         };
+        if let Some(entry) = self.shared.directory().sessions.get_mut(&session) {
+            entry.guarded = connection.guarded();
+        }
         self.shared.send(
             session,
             Command::Reconnect(Box::new(Again {
@@ -1399,8 +1414,70 @@ impl Core {
 
     /// Input for the session, in the order of these calls. A view's reaches the program only
     /// as ADR-020's rule of the speaking view allows; the rest is dropped, never sent later.
+    /// A view's input to a member of an input group goes to every member of the group, in the
+    /// same order to each (ADR-009); an agent's and the command bar's go to this session only
+    /// ([`InputOrigin::reaches_group`]).
     pub fn write(&self, session: SessionId, bytes: Vec<u8>, origin: InputOrigin) {
         self.shared.send(session, Command::Write { bytes, origin });
+    }
+
+    /// Puts `session` in the input group `group`, or in a new group of its own when `group` is
+    /// `None` (ADR-009). It leaves the group it was in first: a session is in at most one.
+    /// A session whose connection asks first (a production server) joins only with
+    /// [`Joining::PersonAgreed`], once the window asked and the person said yes. Every group
+    /// whose members changed is announced ([`CoreEvent::GroupChanged`]). A session that is not
+    /// connected may join: the group skips it while it is not.
+    pub fn join(
+        &self,
+        group: Option<GroupId>,
+        session: SessionId,
+        joining: Joining,
+    ) -> Result<GroupId, GroupError> {
+        let mut directory = self.shared.directory();
+        let entry = directory
+            .sessions
+            .get(&session)
+            .ok_or(GroupError::NoSession(session.0))?;
+        if let Some(group) = group
+            && directory.groups.already_in(Some(group), session)
+        {
+            return Ok(group);
+        }
+        match joining {
+            Joining::PersonAgreed => {}
+            Joining::NotAsked => {
+                if entry.guarded {
+                    return Err(GroupError::MustAsk {
+                        name: entry.summary.name.clone(),
+                    });
+                }
+            }
+        }
+        let (joined, changed) = directory.groups.join(group, session)?;
+        for group in changed {
+            directory.announce_group(group);
+        }
+        Ok(joined)
+    }
+
+    /// Takes `session` out of its input group, if it is in one: one action (WORK-4). A group
+    /// left with no members is gone.
+    pub fn leave(&self, session: SessionId) {
+        let mut directory = self.shared.directory();
+        if let Some(group) = directory.groups.leave(session) {
+            directory.announce_group(group);
+        }
+    }
+
+    /// Every input group, in the order they were made. Subscribe, then ask this, then follow
+    /// [`CoreEvent::GroupChanged`].
+    pub fn groups(&self) -> Vec<InputGroup> {
+        let directory = self.shared.directory();
+        directory
+            .groups
+            .all()
+            .map(|(group, _)| directory.group(group))
+            .collect()
     }
 }
 
@@ -1430,6 +1507,28 @@ impl Shared {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// A view's input that its session `from` let through (ADR-020) and that reaches its group
+    /// (ADR-009): when `from` is in a group, it is queued for every member, `from` included,
+    /// under the directory's lock, so every member gets the group's inputs in one order,
+    /// whoever typed them, and `None` is returned. Each member's actor writes it if it is
+    /// connected and drops it otherwise, never to send it later. When `from` is in no group,
+    /// the input comes back for `from` to write itself.
+    pub(crate) fn repeat(&self, from: SessionId, bytes: Vec<u8>) -> Option<Vec<u8>> {
+        let directory = self.directory();
+        let Some(group) = directory.groups.group_of(from) else {
+            return Some(bytes);
+        };
+        let bytes: Arc<[u8]> = bytes.into();
+        for member in directory.groups.members(group) {
+            if let Some(entry) = directory.sessions.get(member) {
+                let _ = entry.commands.send(Command::FromGroup {
+                    bytes: bytes.clone(),
+                });
+            }
+        }
+        None
+    }
+
     fn send(&self, session: SessionId, command: Command) {
         if let Some(entry) = self.directory().sessions.get(&session) {
             // An actor that has ended has removed its entry already, or is about to.
@@ -1451,10 +1550,17 @@ impl Shared {
     /// The session's state changed: every subscriber is told, and the list shows it.
     pub(crate) fn changed(&self, event: CoreEvent) {
         let mut directory = self.directory();
+        // A group whose member connected or stopped being connected says so after the session.
+        let mut group_changed = None;
         match &event {
             CoreEvent::SessionChanged { session, state } => {
                 if let Some(entry) = directory.sessions.get_mut(session) {
+                    let was = entry.summary.state == SessionState::Connected;
+                    let is = *state == SessionState::Connected;
                     entry.summary.state = state.clone();
+                    if was != is {
+                        group_changed = directory.groups.group_of(*session);
+                    }
                 }
             }
             CoreEvent::SessionOnConnection { session, number } => {
@@ -1478,6 +1584,7 @@ impl Shared {
             CoreEvent::SessionRemoved { session } => {
                 directory.sessions.remove(session);
                 directory.views.retain(|_, owner| owner != session);
+                group_changed = directory.groups.leave(*session);
             }
             CoreEvent::SessionOpened { .. }
             | CoreEvent::GroupChanged { .. }
@@ -1486,6 +1593,9 @@ impl Shared {
             | CoreEvent::SessionLog { .. } => {}
         }
         directory.announce(event);
+        if let Some(group) = group_changed {
+            directory.announce_group(group);
+        }
     }
 
     /// Views the session found gone, and detached.
@@ -1504,6 +1614,39 @@ impl Directory {
     fn announce(&mut self, event: CoreEvent) {
         self.subscribers
             .retain(|subscriber| subscriber.send(event.clone()).is_ok());
+    }
+
+    /// `group` as it is now: its members, and those not connected.
+    fn group(&self, group: GroupId) -> InputGroup {
+        let members = self.groups.members(group).to_vec();
+        let not_connected = members
+            .iter()
+            .copied()
+            .filter(|member| {
+                self.sessions
+                    .get(member)
+                    .is_none_or(|entry| entry.summary.state != SessionState::Connected)
+            })
+            .collect();
+        InputGroup {
+            group,
+            members,
+            not_connected,
+        }
+    }
+
+    /// Tells every subscriber what `group` is now (no members: it is gone).
+    fn announce_group(&mut self, group: GroupId) {
+        let InputGroup {
+            group,
+            members,
+            not_connected,
+        } = self.group(group);
+        self.announce(CoreEvent::GroupChanged {
+            group,
+            members,
+            not_connected,
+        });
     }
 }
 

@@ -621,7 +621,8 @@ impl From<CoreEvent> for SessionEvent {
             CoreEvent::SessionRemoved { session } => Self::Removed {
                 session: SessionIdItem(session.0),
             },
-            CoreEvent::GroupChanged { group, members } => Self::GroupChanged {
+            // Which members are not connected is the window's to show with SSH-43.
+            CoreEvent::GroupChanged { group, members, .. } => Self::GroupChanged {
                 group: u32::try_from(group.0).unwrap_or(u32::MAX),
                 members: members.into_iter().map(|m| SessionIdItem(m.0)).collect(),
             },

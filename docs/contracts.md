@@ -313,12 +313,19 @@ impl Core {
 
 Telnet sessions are there (SSH-25): `open` opens a Telnet connection like an SSH one, with
 the same lifecycle and views; its kind is `SessionKind::Telnet`. Reconnecting is there
-(SSH-37). To arrive: input groups (SSH-42), then each area with its first item.
+(SSH-37). Input groups are there (SSH-42, ADR-009):
 
 ```rust
 impl Core {
-    pub fn join(&self, group: Option<GroupId>, session: SessionId) -> GroupId;
+    /// Into `group`, or a new group of its own with `None`; it leaves the one it was in.
+    pub fn join(
+        &self,
+        group: Option<GroupId>,
+        session: SessionId,
+        joining: Joining, // NotAsked | PersonAgreed
+    ) -> Result<GroupId, GroupError>; // NoSession | NoGroup | MustAsk { name }
     pub fn leave(&self, session: SessionId);
+    pub fn groups(&self) -> Vec<InputGroup>; // { group, members, not_connected }
 }
 ```
 
@@ -404,6 +411,26 @@ Rules:
 - **Input** is bytes in the order `write` was called, per session. The core repeats it to the
   session's input group only when `InputOrigin::reaches_group` says so. The page never fans
   input out.
+- **Input groups** (ADR-009, SSH-42). A session is in at most one group; joining another
+  leaves the first, and a group with no members is gone, its id never used again.
+  - A view's input that its session lets through (the speaking view's, below) goes to every
+    member, that member included, queued for each under one lock: every member gets the
+    group's inputs in the same order, whoever typed them. A member's own copy goes round the
+    group too, so an agent's or the command bar's input written to it at the same moment may
+    land before it; each origin's inputs keep their order.
+  - An agent's input and the command bar's go to their session only. A view that is not its
+    session's speaking view reaches nobody.
+  - A member that is not connected (connecting, disconnected, failed) is skipped: it drops
+    the input and never gets it later. `CoreEvent::GroupChanged { group, members,
+    not_connected }` is announced on every change of the members and whenever a member
+    connects or stops being connected; no members means the group is gone. `Core::groups`
+    lists them for an adapter that subscribed late.
+  - A session whose connection asks first (`ResolvedConnection::guarded`) joins only with
+    `Joining::PersonAgreed`, which the window passes once it asked, naming the session, and the
+    person said yes; otherwise `GroupError::MustAsk`. Asking before a paste of several lines
+    is the window's (ADR-009).
+  - A member receiving a group's input keeps its full pace while it is typed into (SSH-112),
+    and waits after a cursor answer as a view's input does (SSH-184).
 - **One view speaks** (ADR-020). Input with `InputOrigin::View(v)` reaches the session only
   if `v` is its speaking view (the one attached last, then the one last given to `focus`;
   when the speaking view detaches, the one attached last among those still attached, until
@@ -411,7 +438,8 @@ Rules:
   starts, that is, has drawn its rebuilt screen. Anything else is dropped and never sent
   later: it is a terminal's answer to a query, or a focus report, meant for another view.
   The page sends every input of a terminal, marked with its view, and filters nothing. What
-  an answer means for input groups is not settled (SSH-145).
+  an answer means for input groups is not settled (SSH-145, ADR-024 Proposed): until it is,
+  a speaking view's answers reach its group like what is typed.
 - **After a cursor answer, a moment** (SSH-184). The first input of a session after a view's
   cursor position answer (`ESC [ row ; col R`, whole) goes once 100 ms have passed since the
   answer, over SSH, Telnet and a local pseudo-terminal alike: BusyBox's shell asks where the
