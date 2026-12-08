@@ -28,7 +28,10 @@ name: spelaionssh-testing
 
 x-server: &server
   build: ./server
-  mem_limit: 64m
+  # A ceiling, not a reservation. The transfers tests write a few hundred megabytes to the
+  # target while other tests use it; under 64m the page cache filled the container's memory
+  # on CI's runners and the kernel killed a connection's sshd mid-upload (SSH-189).
+  mem_limit: 512m
   depends_on:
     keys:
       condition: service_completed_successfully
