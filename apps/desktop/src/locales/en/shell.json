@@ -1218,6 +1218,8 @@
       "done": "Done · {{bytes}}",
       "doneFiles": "Done · {{files}} files · {{bytes}}",
       "failed": "Failed: {{message}}",
+      "connectionLost": "Failed: {{path}}: the connection to {{server}} was lost",
+      "channelClosed": "Failed: {{path}}: {{server}} closed the file channel",
       "cancelled": "Cancelled"
     }
   },

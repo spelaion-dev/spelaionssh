@@ -388,7 +388,9 @@ pub(crate) fn files_say(error: crate::files::FilesError) -> String {
         | FilesError::TimedOut { .. }
         | FilesError::Local { .. }
         | FilesError::UnknownNameEncoding(_)
-        | FilesError::NotInNameEncoding { .. } => error.to_string(),
+        | FilesError::NotInNameEncoding { .. }
+        | FilesError::ConnectionLost { .. }
+        | FilesError::ChannelClosed { .. } => error.to_string(),
     }
 }
 

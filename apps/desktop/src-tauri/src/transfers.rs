@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_core::files::RemotePath;
 use spelaionssh_core::transfers::{
-    Job, TransferEvent, TransferId, TransferState, TransferSummary, Waiting, WhenExists,
+    Job, TransferEvent, TransferFailure, TransferId, TransferState, TransferSummary, Waiting,
+    WhenExists,
 };
 use spelaionssh_desktop_macros::command;
 use tauri::{AppHandle, Manager, State};
@@ -64,9 +65,43 @@ pub enum TransferStateItem {
         files: u64,
     },
     Failed {
-        message: String,
+        failure: TransferFailureItem,
     },
     Cancelled,
+}
+
+/// Why a transfer failed (`TransferFailure`): a lost connection and a closed channel are said
+/// in the page's language; anything else is the core's words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum TransferFailureItem {
+    /// The connection to `server` ended while `path` was being transferred.
+    ConnectionLost {
+        path: String,
+        server: String,
+    },
+    /// `server` closed the file channel `path` was being transferred on.
+    ChannelClosed {
+        path: String,
+        server: String,
+    },
+    Other {
+        message: String,
+    },
+}
+
+impl From<TransferFailure> for TransferFailureItem {
+    fn from(failure: TransferFailure) -> Self {
+        match failure {
+            TransferFailure::ConnectionLost { path, server } => {
+                TransferFailureItem::ConnectionLost { path, server }
+            }
+            TransferFailure::ChannelClosed { path, server } => {
+                TransferFailureItem::ChannelClosed { path, server }
+            }
+            TransferFailure::Other { message } => TransferFailureItem::Other { message },
+        }
+    }
 }
 
 impl From<TransferState> for TransferStateItem {
@@ -89,7 +124,9 @@ impl From<TransferState> for TransferStateItem {
             },
             TransferState::Paused { done, total } => TransferStateItem::Paused { done, total },
             TransferState::Done { bytes, files } => TransferStateItem::Done { bytes, files },
-            TransferState::Failed { message } => TransferStateItem::Failed { message },
+            TransferState::Failed { failure } => TransferStateItem::Failed {
+                failure: failure.into(),
+            },
             TransferState::Cancelled => TransferStateItem::Cancelled,
         }
     }

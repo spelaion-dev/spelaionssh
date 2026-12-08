@@ -14,8 +14,10 @@ const STATES = [
   { kind: "paused", done: 1024, total: null },
   { kind: "done", bytes: 4096, files: 3 },
   { kind: "done", bytes: 4096, files: 1 },
-  { kind: "failed", message: "/srv/a: permission denied" },
+  { kind: "failed", failure: { kind: "other", message: "/srv/a: permission denied" } },
   { kind: "cancelled" },
+  { kind: "failed", failure: { kind: "connectionLost", path: "/srv/b.spelaion-part", server: "web" } },
+  { kind: "failed", failure: { kind: "channelClosed", path: "/srv/c", server: "web" } },
 ];
 
 const locale = (lang) => JSON.parse(readFileSync(new URL(`../src/locales/${lang}/shell.json`, import.meta.url), "utf8"));
@@ -33,6 +35,14 @@ test("every state is a sentence in English and Spanish, with every value it name
   }
   assert.equal(stateText(STATES[2], "en").values.speed, speedText(2048, "en"));
   assert.equal(stateText(STATES[8], "en").values.message, "/srv/a: permission denied", "the core's message as it is");
+  // A lost connection and a closed channel name the file and the server, in either language.
+  for (const lang of ["en", "es"]) {
+    for (const state of [STATES[10], STATES[11]]) {
+      const { key, values } = stateText(state, lang);
+      assert.notEqual(key, "transfers.state.failed", `${lang}: said in the page's language`);
+      assert.deepEqual(values, { path: state.failure.path, server: state.failure.server });
+    }
+  }
 });
 
 test("progress is what is known, never invented", () => {
@@ -49,7 +59,7 @@ test("each state offers only what the core can do to it", () => {
   assert.deepEqual(actions(STATES[8]), { pause: false, resume: false, retry: true, cancel: false });
   assert.deepEqual(actions(STATES[6]), { pause: false, resume: false, retry: false, cancel: false });
   assert.deepEqual(actions(STATES[9]), { pause: false, resume: false, retry: false, cancel: false });
-  assert.deepEqual(STATES.filter(isFinished).map((s) => s.kind), ["done", "done", "failed", "cancelled"]);
+  assert.deepEqual(STATES.filter(isFinished).map((s) => s.kind), ["done", "done", "failed", "cancelled", "failed", "failed"]);
 });
 
 test("the queue changes as the core says, and a transfer it does not know lists it again", () => {

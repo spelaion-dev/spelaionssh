@@ -190,6 +190,8 @@ impl Connection {
     pub fn state(&self) -> ConnectionState;
     /// Resolves when the state is no longer `Up`.
     pub async fn ended(&self) -> ConnectionState;
+    /// The state as it changes, without holding the connection.
+    pub fn state_changes(&self) -> watch::Receiver<ConnectionState>;
     /// A session channel: for a shell with a PTY, a command, or a subsystem (SFTP). One the
     /// server refuses is `SessionRefused { open, .. }`, `open` being `sessions_open()` then.
     pub async fn open_session(&self) -> Result<SessionChannel, TransportError>;

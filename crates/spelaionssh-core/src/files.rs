@@ -24,16 +24,21 @@ use std::sync::{Arc, Mutex};
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::client::{Config as SftpConfig, RawSftpSession, SftpSession};
 use russh_sftp::protocol::{FileAttributes, OpenFlags, Packet, StatusCode};
-use spelaion_transport::{Interaction, RouteSpec, Secret, TransportError};
+use spelaion_transport::{ConnectionState, Interaction, RouteSpec, Secret, TransportError};
 use spelaionssh_config::{FilesProtocol, ResolvedConnection, ResolvedEndpoint};
 use tokio::io::AsyncWriteExt;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::route::{self, Plan, RouteSecrets};
 use crate::routes::{Asker, Lease, Routes, Unavailable};
 
 /// Seconds an SFTP request may wait for its reply before its channel is replaced.
 const REQUEST_TIMEOUT_SECS: u64 = 15;
+
+/// How long a stopped SFTP session's connection is given to say it went down: the route learns
+/// it from the transport just after the connection's channels end.
+const CONNECTION_SETTLES: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// The most user or group ids asked in one `users-groups-by-id@openssh.com` request: 4 bytes
 /// each, far below OpenSSH's 256 KiB packet limit, whose excess closes the channel.
 pub const OWNER_IDS_PER_REQUEST: usize = 4096;
@@ -192,6 +197,14 @@ pub enum FilesError {
     TimedOut { path: String },
     #[error("{path}: {message}")]
     Local { path: String, message: String },
+    /// The connection to the server ended while `path` was being worked on; its SFTP channel
+    /// went with it. Nothing reconnects on its own.
+    #[error("{path}: the connection to {server} was lost")]
+    ConnectionLost { path: String, server: String },
+    /// The server closed the SFTP channel `path` was being worked on, and the connection
+    /// stayed (its SFTP program ended or was stopped).
+    #[error("{path}: {server} closed the file channel")]
+    ChannelClosed { path: String, server: String },
     /// `files.name_encoding` names no encoding `encoding_rs` knows (the WHATWG's labels).
     #[error("unknown character encoding \"{0}\" in files.name_encoding")]
     UnknownNameEncoding(String),
@@ -200,6 +213,81 @@ pub enum FilesError {
         "\"{name}\": a character of it has no place in {encoding}, the server's encoding of names"
     )]
     NotInNameEncoding { name: String, encoding: String },
+}
+
+/// Whether `error` says the SFTP session stopped: its channel ended, so the requests waiting
+/// lost their reply ("sender dropped") and later ones are refused ("session closed"). The
+/// `russh-sftp` crate says it only in these words.
+fn session_stopped(error: &SftpError) -> bool {
+    match error {
+        SftpError::UnexpectedBehavior(message) => {
+            message == "sender dropped" || message == "session closed"
+        }
+        SftpError::Status(_)
+        | SftpError::IO(_)
+        | SftpError::Timeout
+        | SftpError::Limited(_)
+        | SftpError::UnexpectedPacket => false,
+    }
+}
+
+/// [`session_stopped`] for an error of reading or writing a file of the session, which carries
+/// the session's error inside.
+fn io_session_stopped(error: &std::io::Error) -> bool {
+    error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<SftpError>())
+        .is_some_and(session_stopped)
+}
+
+/// What tells, once an SFTP session stopped, whether the connection it was on went with it:
+/// that connection's state, read without holding it, and the server's name as the person knows
+/// it.
+#[derive(Clone)]
+struct Ended {
+    server: String,
+    connection: watch::Receiver<ConnectionState>,
+}
+
+impl Ended {
+    /// The error for `path` once its SFTP session stopped: the connection was lost when it went
+    /// down, or goes down within [`CONNECTION_SETTLES`]; otherwise the server closed the
+    /// channel.
+    async fn error(&self, path: &RemotePath) -> FilesError {
+        let mut connection = self.connection.clone();
+        let down = tokio::time::timeout(
+            CONNECTION_SETTLES,
+            connection.wait_for(|state| !matches!(state, ConnectionState::Up)),
+        )
+        .await;
+        let (path, server) = (path.display(), self.server.clone());
+        match down {
+            // Down, closed, or gone with every handle of the connection: it ended.
+            Ok(_) => FilesError::ConnectionLost { path, server },
+            Err(_) => FilesError::ChannelClosed { path, server },
+        }
+    }
+
+    /// `error` of a request about `path`.
+    async fn sftp(&self, path: &RemotePath, error: SftpError) -> FilesError {
+        if session_stopped(&error) {
+            self.error(path).await
+        } else {
+            failure(path, error)
+        }
+    }
+
+    /// `error` of reading or writing the file `path`.
+    async fn io(&self, path: &RemotePath, error: &std::io::Error) -> FilesError {
+        if io_session_stopped(error) {
+            self.error(path).await
+        } else {
+            FilesError::Failed {
+                path: path.display(),
+                message: error.to_string(),
+            }
+        }
+    }
 }
 
 fn failure(path: &RemotePath, error: SftpError) -> FilesError {
@@ -283,6 +371,8 @@ struct Channel {
     stream: spelaion_transport::ByteStream,
     /// Which connection of the route it is on (1 for the first).
     number: u32,
+    /// What tells, once its SFTP session stopped, whether that connection went with it.
+    ended: Ended,
     /// Held, never read: dropped after the stream, it tells the route the channel is gone.
     _lease: Lease,
 }
@@ -302,6 +392,7 @@ impl Opener {
             return self.sudo_channel(route, asker, user, password).await;
         }
         let opened = self.session(route, asker).await?;
+        let ended = self.ended(&opened.connection);
         let mut channel = opened.channel;
         channel
             .subsystem("sftp")
@@ -313,8 +404,17 @@ impl Opener {
         Ok(Channel {
             stream,
             number: opened.number,
+            ended,
             _lease: opened.lease,
         })
+    }
+
+    /// What tells whether `connection` went down once a channel of it stopped.
+    fn ended(&self, connection: &spelaion_transport::Connection) -> Ended {
+        Ended {
+            server: self.connection.name.clone(),
+            connection: connection.state_changes(),
+        }
     }
 
     /// A session channel of the route, as `asker`'s work.
@@ -386,7 +486,8 @@ impl Opener {
         };
         let stderr = match started {
             Started::Running(channel) => {
-                return running(channel, opened.number, opened.lease);
+                let ended = self.ended(&opened.connection);
+                return running(channel, opened.number, ended, opened.lease);
             }
             Started::Ended(stderr) => stderr,
         };
@@ -422,7 +523,12 @@ impl Opener {
                 *password
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(asked);
-                running(channel, opened.number, opened.lease)
+                running(
+                    channel,
+                    opened.number,
+                    self.ended(&opened.connection),
+                    opened.lease,
+                )
             }
             Started::Ended(stderr) => Err(refused(sudo_said(&stderr))),
         }
@@ -462,6 +568,7 @@ impl Opener {
 fn running(
     channel: spelaion_transport::SessionChannel,
     number: u32,
+    ended: Ended,
     lease: Lease,
 ) -> Result<Channel, FilesError> {
     let stream = channel
@@ -470,6 +577,7 @@ fn running(
     Ok(Channel {
         stream,
         number,
+        ended,
         _lease: lease,
     })
 }
@@ -554,6 +662,7 @@ async fn start_sudo(
 /// the channel and stayed open, holding what logged it in).
 struct Explorer {
     raw: Arc<RawSftpSession>,
+    ended: Ended,
 }
 
 /// What the server's SFTP offers beyond version 3.
@@ -798,6 +907,11 @@ impl Files {
     }
 
     fn raw(&self) -> Result<Arc<RawSftpSession>, FilesError> {
+        Ok(self.explorer()?.raw.clone())
+    }
+
+    /// The explorer's channel now.
+    fn explorer(&self) -> Result<Arc<Explorer>, FilesError> {
         let explorer = self
             .explorer
             .as_ref()
@@ -805,7 +919,6 @@ impl Files {
         Ok(explorer
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .raw
             .clone())
     }
 
@@ -825,12 +938,16 @@ impl Files {
         }
     }
 
-    /// `error` for `path`, replacing the channel first when it timed out.
+    /// `error` for `path`, replacing the channel first when it timed out. When the channel
+    /// stopped, says whether the connection was lost or only the channel closed.
     async fn failed(&self, path: &RemotePath, error: SftpError) -> FilesError {
         if matches!(error, SftpError::Timeout) {
             self.replace().await;
         }
-        failure(path, error)
+        match self.explorer() {
+            Ok(explorer) => explorer.ended.sftp(path, error).await,
+            Err(_) => failure(path, error),
+        }
     }
 
     /// Lists the folder `path` in batches, as the server sends them, without `.` and `..`; the
@@ -839,8 +956,8 @@ impl Files {
     pub fn list(&self, path: &RemotePath) -> Listing {
         let (sender, receiver) = mpsc::channel(8);
         let path = path.clone();
-        let raw = match self.raw() {
-            Ok(raw) => raw,
+        let (raw, ended) = match self.explorer() {
+            Ok(explorer) => (explorer.raw.clone(), explorer.ended.clone()),
             Err(_) => {
                 // No SFTP: one batch, from a command.
                 let command = shell_list(&path);
@@ -863,7 +980,7 @@ impl Files {
             let handle = match raw.opendir(path.as_bytes()).await {
                 Ok(handle) => handle.handle,
                 Err(error) => {
-                    let _ = sender.send(Err(failure(&path, error))).await;
+                    let _ = sender.send(Err(ended.sftp(&path, error).await)).await;
                     return;
                 }
             };
@@ -891,7 +1008,7 @@ impl Files {
                         break;
                     }
                     Err(error) => {
-                        let _ = sender.send(Err(failure(&path, error))).await;
+                        let _ = sender.send(Err(ended.sftp(&path, error).await)).await;
                         break;
                     }
                 }
@@ -1228,27 +1345,28 @@ impl Files {
     /// russh-sftp's 32 KiB packets, as phase 0 found fast through hops; raising the packet size
     /// too (SSH-52 measured it) put 16 MB ahead of the shell's keys, which then echoed in 31 ms
     /// instead of 10.
-    async fn transfer_session(&self) -> Result<SftpSession, FilesError> {
+    async fn transfer_session(&self) -> Result<TransferSession, FilesError> {
         self.transfer_session_for(self.opener.asker).await
     }
 
     /// A transfer's session for the queue (SSH-52): asked as the app's work, so a full
     /// connection is a refusal (`FilesError::NoFreeSession`) and never a second login.
-    pub(crate) async fn queued_transfer_session(&self) -> Result<SftpSession, FilesError> {
+    pub(crate) async fn queued_transfer_session(&self) -> Result<TransferSession, FilesError> {
         self.transfer_session_for(Asker::App).await
     }
 
-    async fn transfer_session_for(&self, asker: Asker) -> Result<SftpSession, FilesError> {
+    async fn transfer_session_for(&self, asker: Asker) -> Result<TransferSession, FilesError> {
         let channel = self.opener.channel(self.opener.route()?, asker).await?;
+        let ended = channel.ended.clone();
         let config = SftpConfig {
             max_concurrent_writes: 64,
             request_timeout_secs: REQUEST_TIMEOUT_SECS,
             ..SftpConfig::default()
         };
-        let session = SftpSession::new_with_config(KeepLease(channel), config)
+        let sftp = SftpSession::new_with_config(KeepLease(channel), config)
             .await
             .map_err(|error| FilesError::NoSftp(error.to_string()))?;
-        Ok(session)
+        Ok(TransferSession { sftp, ended })
     }
 
     /// Downloads the regular file `remote` to `local` (created or replaced), on a channel of
@@ -1269,23 +1387,25 @@ impl Files {
             });
         }
         let session = self.transfer_session().await?;
-        let mut file = session
+        let mut file = match session
+            .sftp
             .open_with_flags(remote.as_bytes(), OpenFlags::READ)
             .await
-            .map_err(|error| failure(remote, error))?;
+        {
+            Ok(file) => file,
+            Err(error) => return Err(session.sftp_failed(remote, error).await),
+        };
         let mut out = tokio::fs::File::create(local)
             .await
             .map_err(|error| local_error(local, &error))?;
-        let copied = tokio::io::copy(&mut file, &mut out)
-            .await
-            .map_err(|error| FilesError::Failed {
-                path: remote.display(),
-                message: error.to_string(),
-            })?;
+        let copied = match tokio::io::copy(&mut file, &mut out).await {
+            Ok(copied) => copied,
+            Err(error) => return Err(session.io_failed(remote, &error).await),
+        };
         out.flush()
             .await
             .map_err(|error| local_error(local, &error))?;
-        let _ = session.close().await;
+        let _ = session.sftp.close().await;
         Ok(copied)
     }
 
@@ -1307,27 +1427,28 @@ impl Files {
         let partial = RemotePath(partial);
         let session = self.transfer_session().await?;
         let written = async {
-            let mut file = session
+            let mut file = match session
+                .sftp
                 .open_with_flags(
                     partial.as_bytes(),
                     OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE,
                 )
                 .await
-                .map_err(|error| failure(&partial, error))?;
-            let copied = tokio::io::copy(&mut input, &mut file)
-                .await
-                .map_err(|error| FilesError::Failed {
-                    path: partial.display(),
-                    message: error.to_string(),
-                })?;
-            file.shutdown().await.map_err(|error| FilesError::Failed {
-                path: partial.display(),
-                message: error.to_string(),
-            })?;
+            {
+                Ok(file) => file,
+                Err(error) => return Err(session.sftp_failed(&partial, error).await),
+            };
+            let copied = match tokio::io::copy(&mut input, &mut file).await {
+                Ok(copied) => copied,
+                Err(error) => return Err(session.io_failed(&partial, &error).await),
+            };
+            if let Err(error) = file.shutdown().await {
+                return Err(session.io_failed(&partial, &error).await);
+            }
             Ok::<u64, FilesError>(copied)
         }
         .await;
-        let _ = session.close().await;
+        let _ = session.sftp.close().await;
         match written {
             Ok(copied) => {
                 if let Err(error) = self.rename(&partial, remote, true).await {
@@ -1351,18 +1472,45 @@ fn local_error(path: &Path, error: &std::io::Error) -> FilesError {
     }
 }
 
+/// A transfer's SFTP session, on a channel of its own, and what tells, once it stopped, whether
+/// its connection went with it.
+pub(crate) struct TransferSession {
+    pub(crate) sftp: SftpSession,
+    ended: Ended,
+}
+
+impl TransferSession {
+    /// `error` of a request about `path`: when the session stopped, whether the connection to
+    /// the server was lost or the server closed the channel.
+    pub(crate) async fn sftp_failed(&self, path: &RemotePath, error: SftpError) -> FilesError {
+        self.ended.sftp(path, error).await
+    }
+
+    /// `error` of reading or writing the file `path`, told apart the same way.
+    pub(crate) async fn io_failed(&self, path: &RemotePath, error: &std::io::Error) -> FilesError {
+        self.ended.io(path, error).await
+    }
+}
+
 /// Starts SFTP on `channel`: its raw session, with the request timeout set.
 async fn start(channel: Channel) -> Result<(Explorer, russh_sftp::protocol::Version), FilesError> {
     let config = SftpConfig {
         request_timeout_secs: REQUEST_TIMEOUT_SECS,
         ..SftpConfig::default()
     };
+    let ended = channel.ended.clone();
     let raw = RawSftpSession::new_with_config(KeepLease(channel), config);
     let version = raw
         .init()
         .await
         .map_err(|error| FilesError::NoSftp(error.to_string()))?;
-    Ok((Explorer { raw: Arc::new(raw) }, version))
+    Ok((
+        Explorer {
+            raw: Arc::new(raw),
+            ended,
+        },
+        version,
+    ))
 }
 
 /// A transfer channel's stream that holds its session's lease as long as the SFTP session
