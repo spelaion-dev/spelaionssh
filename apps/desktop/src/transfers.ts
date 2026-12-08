@@ -41,7 +41,18 @@ export function stateText(state: TransferState, locale: string): Text {
         ? { key: "transfers.state.done", values: { bytes: sizeText(state.bytes, locale) } }
         : { key: "transfers.state.doneFiles", values: { bytes: sizeText(state.bytes, locale), files: state.files.toLocaleString(locale) } };
     case "failed":
-      return { key: "transfers.state.failed", values: { message: state.message } };
+      switch (state.failure.kind) {
+        case "connectionLost":
+          return { key: "transfers.state.connectionLost", values: { path: state.failure.path, server: state.failure.server } };
+        case "channelClosed":
+          return { key: "transfers.state.channelClosed", values: { path: state.failure.path, server: state.failure.server } };
+        case "other":
+          return { key: "transfers.state.failed", values: { message: state.failure.message } };
+        default: {
+          const unknown: never = state.failure;
+          return unknown;
+        }
+      }
     case "cancelled":
       return { key: "transfers.state.cancelled", values: {} };
     default: {

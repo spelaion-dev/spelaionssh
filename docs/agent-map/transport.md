@@ -70,7 +70,9 @@ what was changed.
   own password (`HopSpec::password`) and keyboard-interactive answers never reach those
   methods. Every wrapper forwards them (`Timed`); their defaults keep nothing.
 - `Connection::when_ended` is `ended` with no handle in the future: whoever waits on it does
-  not hold the connection open.
+  not hold the connection open. `Connection::state_changes` is the state's receiver, for whoever
+  must ask more than once without holding the connection (the core's SFTP sessions, to tell a
+  lost connection from a closed channel).
 - A key's passphrase is asked at most three times per key file (after a remembered one that
   no longer works, if any); a key is encrypted when `russh` says so, or when its header does
   (PuTTY's `Encryption`, PKCS#8's `BEGIN ENCRYPTED PRIVATE KEY`). A PEM cipher `russh` cannot

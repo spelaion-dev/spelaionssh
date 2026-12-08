@@ -2601,6 +2601,16 @@ export type TransferChanged_Serialize = {
 
 export type TransferDirectionItem = "download" | "upload";
 
+/**
+ *  Why a transfer failed (`TransferFailure`): a lost connection and a closed channel are said
+ *  in the page's language; anything else is the core's words.
+ */
+export type TransferFailureItem = 
+/**  The connection to `server` ended while `path` was being transferred. */
+{ kind: "connectionLost"; path: string; server: string } | 
+/**  `server` closed the file channel `path` was being transferred on. */
+{ kind: "channelClosed"; path: string; server: string } | { kind: "other"; message: string };
+
 /**  A transfer's id on the page. Exact up to 2^53, far past any run of the app. */
 export type TransferIdItem = number;
 
@@ -2641,13 +2651,13 @@ export type TransferStateItem = TransferStateItem_Serialize | TransferStateItem_
  *  A transfer's lifecycle, as the core has it (`TransferState`). Byte counts are exact up to
  *  2^53 (8 PiB).
  */
-export type TransferStateItem_Deserialize = { kind: "queued"; waiting: WaitingItem } | { kind: "running"; done: number; total?: number | null; bytesPerSecond: number } | { kind: "paused"; done: number; total?: number | null } | { kind: "done"; bytes: number; files: number } | { kind: "failed"; message: string } | { kind: "cancelled" };
+export type TransferStateItem_Deserialize = { kind: "queued"; waiting: WaitingItem } | { kind: "running"; done: number; total?: number | null; bytesPerSecond: number } | { kind: "paused"; done: number; total?: number | null } | { kind: "done"; bytes: number; files: number } | { kind: "failed"; failure: TransferFailureItem } | { kind: "cancelled" };
 
 /**
  *  A transfer's lifecycle, as the core has it (`TransferState`). Byte counts are exact up to
  *  2^53 (8 PiB).
  */
-export type TransferStateItem_Serialize = { kind: "queued"; waiting: WaitingItem } | { kind: "running"; done: number; total: number | null; bytesPerSecond: number } | { kind: "paused"; done: number; total: number | null } | { kind: "done"; bytes: number; files: number } | { kind: "failed"; message: string } | { kind: "cancelled" };
+export type TransferStateItem_Serialize = { kind: "queued"; waiting: WaitingItem } | { kind: "running"; done: number; total: number | null; bytesPerSecond: number } | { kind: "paused"; done: number; total: number | null } | { kind: "done"; bytes: number; files: number } | { kind: "failed"; failure: TransferFailureItem } | { kind: "cancelled" };
 
 /**  The finished transfers were cleared, told to every window: each lists the queue again. */
 export type TransfersCleared = null;

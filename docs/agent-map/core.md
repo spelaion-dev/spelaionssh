@@ -382,6 +382,18 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   ways and compared byte for byte, a cancelled upload leaving nothing, and key echo in a shell
   of the same connection during the upload (checked against 20 ms with
   `SPELAION_TEST_TIMING=1`; 5 GB with `SPELAION_TEST_BIG_MB=5120`, by hand).
+- **A stopped SFTP session says what ended (SSH-198)**: when a channel ends under it,
+  `russh-sftp` answers the waiting requests "sender dropped" and later ones "session closed"
+  (`UnexpectedBehavior`, also inside the `io::Error` of a file's read or write). Every SFTP
+  channel keeps an `Ended`: its server's name and its connection's
+  `Connection::state_changes`, which holds nothing open. `Ended::error` gives the connection
+  `CONNECTION_SETTLES` (2 s) to go down, since the route learns it just after the channels end:
+  then `FilesError::ConnectionLost`, else `ChannelClosed`. The explorer (`Files::failed`, the
+  listing) and each transfer (`TransferSession::sftp_failed`/`io_failed`) go through it; a
+  queued transfer's `TransferState::Failed` carries a `TransferFailure` that keeps the two
+  apart, so the window says them in its language. Nothing reconnects; resuming continues from
+  the partial file. `tests/transfer_lost.rs` kills the upload's own `sftp-server`, or its
+  `sshd-session`, from a connection of its own, once the partial file has grown.
 - **Done in `src/files.rs` (SSH-51)**: `Core::open_files` and `Files`, on the route actor's
   connection (`Routes::session`, `Asker::Person`). Every SFTP stream holds its channel's lease
   (`KeepLease`), the explorer's too (SSH-186): a lease dropped before the SFTP session let go of

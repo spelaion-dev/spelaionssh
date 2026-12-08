@@ -162,6 +162,13 @@ impl Connection {
         }
     }
 
+    /// The connection's state as it changes, without a handle: the receiver keeps nothing of
+    /// the connection alive. Once every handle is gone it keeps the last state, and waiting for
+    /// a change ends with an error.
+    pub fn state_changes(&self) -> tokio::sync::watch::Receiver<ConnectionState> {
+        self.inner.route.state()
+    }
+
     /// [`Connection::ended`] without a handle: the future keeps nothing of the connection alive,
     /// so whoever waits on it does not hold it open. A connection already dropped has ended
     /// as [`ConnectionState::Closed`], unless it went down first.

@@ -19,13 +19,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::OpenFlags;
 use spelaionssh_config::ConnectionKey;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 
-use crate::files::{EntryKind, Files, FilesError, RemotePath};
+use crate::files::{EntryKind, Files, FilesError, RemotePath, TransferSession};
 
 /// How many transfers run at once on one server's connection (ADR-021).
 pub const RUNNING_PER_CONNECTION: usize = 2;
@@ -90,10 +89,70 @@ pub enum TransferState {
         bytes: u64,
         files: u64,
     },
+    /// Nothing is tried again on its own; resuming continues from what arrived.
     Failed {
-        message: String,
+        failure: TransferFailure,
     },
     Cancelled,
+}
+
+/// Why a transfer failed: the two ways its server can go away mid-transfer, told apart for the
+/// window to say them in the person's language, and anything else as the core words it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TransferFailure {
+    /// The connection to `server` ended while `path` was being transferred.
+    ConnectionLost { path: String, server: String },
+    /// `server` closed the file channel `path` was being transferred on; the connection stayed.
+    ChannelClosed { path: String, server: String },
+    /// Anything else, in the person's terms.
+    Other { message: String },
+}
+
+impl From<FilesError> for TransferFailure {
+    fn from(error: FilesError) -> Self {
+        match error {
+            FilesError::ConnectionLost { path, server } => {
+                TransferFailure::ConnectionLost { path, server }
+            }
+            FilesError::ChannelClosed { path, server } => {
+                TransferFailure::ChannelClosed { path, server }
+            }
+            other @ (FilesError::NotSsh
+            | FilesError::Unavailable(_)
+            | FilesError::NeedsPerson { .. }
+            | FilesError::NoFreeSession(_)
+            | FilesError::NoSftp(_)
+            | FilesError::NoSuchFile { .. }
+            | FilesError::PermissionDenied { .. }
+            | FilesError::Failed { .. }
+            | FilesError::NotARegularFile { .. }
+            | FilesError::TimedOut { .. }
+            | FilesError::Local { .. }
+            | FilesError::UnknownNameEncoding(_)
+            | FilesError::NotInNameEncoding { .. }) => TransferFailure::Other {
+                message: other.to_string(),
+            },
+        }
+    }
+}
+
+impl std::fmt::Display for TransferFailure {
+    /// In English, as [`FilesError`] says the same.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TransferFailure::ConnectionLost { path, server } => FilesError::ConnectionLost {
+                path: path.clone(),
+                server: server.clone(),
+            }
+            .fmt(f),
+            TransferFailure::ChannelClosed { path, server } => FilesError::ChannelClosed {
+                path: path.clone(),
+                server: server.clone(),
+            }
+            .fmt(f),
+            TransferFailure::Other { message } => f.write_str(message),
+        }
+    }
 }
 
 impl TransferState {
@@ -389,7 +448,7 @@ impl Transfers {
                     }
                 }
                 Err(error) => TransferState::Failed {
-                    message: error.to_string(),
+                    failure: error.into(),
                 },
             };
             let waiting = matches!(state, TransferState::Queued { .. });
@@ -533,7 +592,7 @@ impl Work {
             Job::Upload { local, remote } => self.upload(session.as_ref(), local, remote).await,
         };
         if let Some(session) = session {
-            let _ = session.close().await;
+            let _ = session.sftp.close().await;
         }
         result
     }
@@ -587,7 +646,7 @@ impl Work {
 
     async fn download(
         &self,
-        session: Option<&SftpSession>,
+        session: Option<&TransferSession>,
         remote: &RemotePath,
         local: &Path,
     ) -> Result<Finished, FilesError> {
@@ -647,15 +706,18 @@ impl Work {
                 continue;
             };
             self.progress.done.fetch_add(start, Ordering::SeqCst);
-            let mut input = session
+            let mut input = match session
+                .sftp
                 .open_with_flags(path.as_bytes(), OpenFlags::READ)
                 .await
-                .map_err(|error| sftp_error(&path, &error))?;
-            if start > 0 {
-                input
-                    .seek(SeekFrom::Start(start))
-                    .await
-                    .map_err(|error| io_error(&path, &error))?;
+            {
+                Ok(input) => input,
+                Err(error) => return Err(session.sftp_failed(&path, error).await),
+            };
+            if start > 0
+                && let Err(error) = input.seek(SeekFrom::Start(start)).await
+            {
+                return Err(session.io_failed(&path, &error).await);
             }
             let mut output = if start > 0 {
                 tokio::fs::OpenOptions::new()
@@ -675,10 +737,10 @@ impl Work {
                         .map_err(|error| local_error(&target, &error))?;
                     return Ok(Finished::Stopped);
                 }
-                let read = input
-                    .read(&mut buffer)
-                    .await
-                    .map_err(|error| io_error(&path, &error))?;
+                let read = match input.read(&mut buffer).await {
+                    Ok(read) => read,
+                    Err(error) => return Err(session.io_failed(&path, &error).await),
+                };
                 if read == 0 {
                     break;
                 }
@@ -699,7 +761,7 @@ impl Work {
 
     async fn upload(
         &self,
-        session: Option<&SftpSession>,
+        session: Option<&TransferSession>,
         local: &Path,
         remote: &RemotePath,
     ) -> Result<Finished, FilesError> {
@@ -766,27 +828,29 @@ impl Work {
             } else {
                 OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE
             };
-            let mut output = session
+            let mut output = match session
+                .sftp
                 .open_with_flags(partial.as_bytes(), flags)
                 .await
-                .map_err(|error| sftp_error(&partial, &error))?;
+            {
+                Ok(output) => output,
+                Err(error) => return Err(session.sftp_failed(&partial, error).await),
+            };
             if start > 0 {
                 input
                     .seek(SeekFrom::Start(start))
                     .await
                     .map_err(|error| local_error(&path, &error))?;
-                output
-                    .seek(SeekFrom::Start(start))
-                    .await
-                    .map_err(|error| io_error(&partial, &error))?;
+                if let Err(error) = output.seek(SeekFrom::Start(start)).await {
+                    return Err(session.io_failed(&partial, &error).await);
+                }
             }
             let mut buffer = vec![0u8; CHUNK];
             loop {
                 if self.stopped() {
-                    output
-                        .shutdown()
-                        .await
-                        .map_err(|error| io_error(&partial, &error))?;
+                    if let Err(error) = output.shutdown().await {
+                        return Err(session.io_failed(&partial, &error).await);
+                    }
                     return Ok(Finished::Stopped);
                 }
                 let read = input
@@ -796,16 +860,14 @@ impl Work {
                 if read == 0 {
                     break;
                 }
-                output
-                    .write_all(&buffer[..read])
-                    .await
-                    .map_err(|error| io_error(&partial, &error))?;
+                if let Err(error) = output.write_all(&buffer[..read]).await {
+                    return Err(session.io_failed(&partial, &error).await);
+                }
                 self.progress.done.fetch_add(read as u64, Ordering::SeqCst);
             }
-            output
-                .shutdown()
-                .await
-                .map_err(|error| io_error(&partial, &error))?;
+            if let Err(error) = output.shutdown().await {
+                return Err(session.io_failed(&partial, &error).await);
+            }
             self.files.rename(&partial, &target, true).await?;
             self.progress.files.fetch_add(1, Ordering::SeqCst);
         }
@@ -858,20 +920,6 @@ async fn local_tree(local: &Path) -> Result<(Vec<PathBuf>, Vec<(PathBuf, u64)>),
 fn local_error(path: &Path, error: &std::io::Error) -> FilesError {
     FilesError::Local {
         path: path.display().to_string(),
-        message: error.to_string(),
-    }
-}
-
-fn io_error(path: &RemotePath, error: &std::io::Error) -> FilesError {
-    FilesError::Failed {
-        path: path.display(),
-        message: error.to_string(),
-    }
-}
-
-fn sftp_error(path: &RemotePath, error: &russh_sftp::client::error::Error) -> FilesError {
-    FilesError::Failed {
-        path: path.display(),
         message: error.to_string(),
     }
 }
