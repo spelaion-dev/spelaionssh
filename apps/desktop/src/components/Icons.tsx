@@ -6,6 +6,7 @@
 import {
   ArrowDown,
   ArrowDownUp,
+  AppWindow,
   ArrowUp,
   ChevronDown,
   ChevronRight,
@@ -93,6 +94,7 @@ const ICONS = {
   session: SquareTerminal,
   settings: Settings,
   teamFolder: FolderGit2,
+  tool: AppWindow,
   transfers: ArrowDownUp,
   unencrypted: TriangleAlert,
   unlocked: LockOpen,

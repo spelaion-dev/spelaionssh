@@ -809,10 +809,11 @@ the transport `Connection::forward_remote` and `RemoteForward`.
 
 ## External tools
 
-In code: `spelaionssh_config::{ToolDefinition, ToolUse, ResolvedTool}` and
-`ResolvedConnection::tools`. In the core, `spelaionssh_core::tools::{Tools, ToolId, ToolState,
-ToolEvent, ToolSummary}`, `Core::start_tool(key, name, interaction)` and `Core::tools()` (CONN-8,
-ADR-018, SSH-127).
+In code: `spelaionssh_config::{ToolDefinition, ToolUse, ToolScheme, ResolvedTool, OwnTool}`,
+`ResolvedConnection::tools`, `read_own_tools` and `save_own_tools`. In the core,
+`spelaionssh_core::tools::{Tools, ToolId, ToolState, ToolEvent, ToolSummary, ToolAvailability,
+tool_availability}`, `Core::start_tool(key, name, interaction)` and `Core::tools()` (CONN-8,
+ADR-018, SSH-127, SSH-128).
 
 - **Only the person starts a tool.** No agent, no MCP call and no reconnect reaches
   `start_tool`.
@@ -825,6 +826,15 @@ ADR-018, SSH-127).
 - **Arguments:** `tools::tool_arguments` fills the placeholders inside each argument. It refuses
   a value that would make an argument an option, and a value with a control character. The
   program starts from that list, with no shell.
+- **Whether it can start here:** `tools::tool_availability(definition)` is `Ready`, `NotSetUp`
+  (no tool of that name) or `ProgramMissing { program }`, the lookup `start_tool` makes: the
+  window shows it beside the tool and never hides one (SSH-128).
+- **A web page:** `ResolvedTool::scheme` (`http` unless the server says `https`) and `path`
+  (checked by `web_path_problem`, `/` when absent) fill `{scheme}` and `{path}`; over `https` a
+  tool whose own port is 80 takes 443.
+- **The person's own tools** are read and written with `read_own_tools` and `save_own_tools`
+  (`OwnTool`), in the personal folder only, checked as loading checks them; a file that does not
+  load is never overwritten.
 - **One lifecycle:** `Starting`, `Running { forward }`, `Ended { code }`, `Failed { message }`.
   With a route, the forward (`127.0.0.1`, a free port, a stream through the route's jump
   servers to the server's port) is listed in `Forwards` and closes when the program ends, or

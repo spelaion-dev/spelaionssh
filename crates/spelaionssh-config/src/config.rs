@@ -967,10 +967,7 @@ impl Config {
         for tool in &mut resolved.tools {
             tool.definition = self.tools.find(&tool.name);
             if tool.port.is_none() {
-                tool.port = tool
-                    .definition
-                    .as_ref()
-                    .and_then(|definition| definition.port);
+                tool.port = crate::tools::default_port(tool.definition.as_ref(), tool.scheme);
             }
         }
         Ok(resolved)
@@ -2876,10 +2873,17 @@ fn tool_uses(server: &ServerFile, problems: &mut Problems<'_>) -> Vec<crate::Res
             );
             continue;
         }
+        let path = tool.path.as_deref().map(str::trim).unwrap_or("/");
+        if let Some(problem) = crate::tools::web_path_problem(path) {
+            problems.push(Field::Tools, format!("the tool `{name}`: {problem}"));
+            continue;
+        }
         tools.push(crate::ResolvedTool {
             name: name.to_owned(),
             port: tool.port,
             opens: tool.open.unwrap_or(false),
+            scheme: tool.scheme.unwrap_or_default(),
+            path: path.to_owned(),
             definition: None,
         });
     }

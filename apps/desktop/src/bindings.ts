@@ -164,6 +164,29 @@ export const commands = {
 	forwardStop: (id: ForwardIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("forward_stop", { id })),
 	/**  Forgets the stopped and failed forwards, in every window. Returns how many. */
 	forwardsClearFinished: () => typedError<number, CommandError>(__TAURI_INVOKE("forwards_clear_finished")),
+	/**  Every started tool, oldest first. */
+	toolsList: () => typedError<ToolRunItem_Serialize[], CommandError>(__TAURI_INVOKE("tools_list")),
+	/**
+	 *  Opens a server in one of its tools, as the person asked from its menu, the palette or by
+	 *  opening it: the core reloads the files, refuses what it must (an untrusted or changed team
+	 *  server, a tool not set up, a program not on this machine) and starts it, its route's
+	 *  questions in this window. Returns at once, `Starting`.
+	 */
+	toolStart: (key: ConnectionKeyItem_Deserialize, tool: string) => typedError<ToolIdItem, CommandError>(__TAURI_INVOKE("tool_start", { key, tool })),
+	/**  Stops a started tool: its program is ended and its forward closed. */
+	toolStop: (id: ToolIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("tool_stop", { id })),
+	/**  Forgets the tools that ended or failed, in every window. Returns how many. */
+	toolsClearFinished: () => typedError<number, CommandError>(__TAURI_INVOKE("tools_clear_finished")),
+	/**
+	 *  Settings' Tools and the server editor's list: the person's own tools and every tool there
+	 *  is, read again from the files.
+	 */
+	toolsPage: () => typedError<ToolsPageItem_Serialize, CommandError>(__TAURI_INVOKE("tools_page")),
+	/**
+	 *  Saves the person's own tools in their `ssh/tools.toml`: the configuration checks them as it
+	 *  checks the file, keeps its comments, and never overwrites a file that does not load.
+	 */
+	saveTools: (tools: OwnToolItem_Deserialize[]) => typedError<null, CommandError>(__TAURI_INVOKE("save_tools", { tools })),
 	/**  Every transfer, oldest first. */
 	transfersList: () => typedError<TransferItem_Serialize[], CommandError>(__TAURI_INVOKE("transfers_list")),
 	transferCancel: (id: TransferIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("transfer_cancel", { id })),
@@ -450,6 +473,8 @@ export const events = {
 	sessionEvent: makeEvent<SessionEvent_Serialize, SessionEvent_Deserialize>("session-event"),
 	settingsChanged: makeEvent<SettingsChanged_Serialize, SettingsChanged_Deserialize>("settings-changed"),
 	tabsArriving: makeEvent<TabsArriving, TabsArriving>("tabs-arriving"),
+	toolChanged: makeEvent<ToolChanged_Serialize, ToolChanged_Deserialize>("tool-changed"),
+	toolsCleared: makeEvent<ToolsCleared, ToolsCleared>("tools-cleared"),
 	transferChanged: makeEvent<TransferChanged_Serialize, TransferChanged_Deserialize>("transfer-changed"),
 	transfersCleared: makeEvent<TransfersCleared, TransfersCleared>("transfers-cleared"),
 	updateProgress: makeEvent<UpdateProgress_Serialize, UpdateProgress_Deserialize>("update-progress"),
@@ -801,6 +826,8 @@ export type ConnectionFields_Deserialize = {
 	knockPauseMs?: number | null,
 	/**  The server's own `[[forwards]]` (SSH-68); `[]` is none whatever a folder says. */
 	forwards?: ForwardItem_Deserialize[] | null,
+	/**  The server's own `[[tools]]` (ADR-018, SSH-128); `[]` is none whatever a folder says. */
+	tools?: ToolUseItem_Deserialize[] | null,
 	connectTimeout?: number | null,
 	keepaliveInterval?: number | null,
 	keepaliveCount?: number | null,
@@ -860,6 +887,8 @@ export type ConnectionFields_Serialize = {
 	knockPauseMs: number | null,
 	/**  The server's own `[[forwards]]` (SSH-68); `[]` is none whatever a folder says. */
 	forwards: ForwardItem_Serialize[] | null,
+	/**  The server's own `[[tools]]` (ADR-018, SSH-128); `[]` is none whatever a folder says. */
+	tools: ToolUseItem_Serialize[] | null,
 	connectTimeout: number | null,
 	keepaliveInterval: number | null,
 	keepaliveCount: number | null,
@@ -936,7 +965,12 @@ export type ConnectionListing_Deserialize =
 /**  Its name (its file's when it has none); the rest with its folders' defaults applied. */
 { kind: "server"; name: string; description?: string | null; tags: string[]; protocol: ProtocolItem; host: string; 
 /**  As written: it may name a variable. `null` when neither it nor a folder says one. */
-user?: string | null; environment?: EnvironmentItem_Deserialize | null } | 
+user?: string | null; environment?: EnvironmentItem_Deserialize | null; 
+/**
+ *  The tools it opens in (ADR-018), as its files and folders name them; one may open
+ *  instead of a terminal.
+ */
+tools: ServerToolItem[] } | 
 /**  Its file does not load: why, with its file and line. */
 { kind: "broken"; problem: FileProblemItem_Deserialize } | 
 /**  Its team folder cannot be reached: its host as last trusted, if it was. */
@@ -946,7 +980,12 @@ export type ConnectionListing_Serialize =
 /**  Its name (its file's when it has none); the rest with its folders' defaults applied. */
 { kind: "server"; name: string; description: string | null; tags: string[]; protocol: ProtocolItem; host: string; 
 /**  As written: it may name a variable. `null` when neither it nor a folder says one. */
-user: string | null; environment: EnvironmentItem_Serialize | null } | 
+user: string | null; environment: EnvironmentItem_Serialize | null; 
+/**
+ *  The tools it opens in (ADR-018), as its files and folders name them; one may open
+ *  instead of a terminal.
+ */
+tools: ServerToolItem[] } | 
 /**  Its file does not load: why, with its file and line. */
 { kind: "broken"; problem: FileProblemItem_Serialize } | 
 /**  Its team folder cannot be reached: its host as last trusted, if it was. */
@@ -1856,6 +1895,33 @@ export type OffsetItem = number;
 
 export type OnOutputItem = "stay" | "end";
 
+/**  One of the person's own tools, as Settings' Tools edits it (`OwnTool`). */
+export type OwnToolItem = OwnToolItem_Serialize | OwnToolItem_Deserialize;
+
+/**  One of the person's own tools, as Settings' Tools edits it (`OwnTool`). */
+export type OwnToolItem_Deserialize = {
+	name: string,
+	/**  A program's path, or its name to find on the `PATH`. */
+	program: string,
+	/**  Each one argument, placeholders included. */
+	args: string[],
+	port?: number | null,
+	/**  Seconds it may run before a session connects; `null` for the default. */
+	timeLimit?: number | null,
+};
+
+/**  One of the person's own tools, as Settings' Tools edits it (`OwnTool`). */
+export type OwnToolItem_Serialize = {
+	name: string,
+	/**  A program's path, or its name to find on the `PATH`. */
+	program: string,
+	/**  Each one argument, placeholders included. */
+	args: string[],
+	port: number | null,
+	/**  Seconds it may run before a session connects; `null` for the default. */
+	timeLimit: number | null,
+};
+
 export type PreviewItemView = PreviewItemView_Serialize | PreviewItemView_Deserialize;
 
 export type PreviewItemView_Deserialize = {
@@ -2263,6 +2329,16 @@ export type SchemesItem = {
  *  and cannot be serialized, so it never goes back to the page, into an event or a log.
  */
 export type SecretText = string;
+
+/**  One tool a server names, for its menu, the palette and the tree. */
+export type ServerToolItem = {
+	name: string,
+	/**  It opens when the server is opened, instead of a terminal. */
+	opens: boolean,
+	/**  One the app brings (`rdp`, `vnc`, `browser`), which the page names in its language. */
+	builtIn: boolean,
+	setup: ToolSetupItem,
+};
 
 /**  What the core announced, told to every window. */
 export type SessionEvent = SessionEvent_Serialize | SessionEvent_Deserialize;
@@ -2729,6 +2805,163 @@ export type ThemeItem = "system" | "light" | "dark";
  *  (SSH-41).
  */
 export type ToneItem = "neutral" | "green" | "blue" | "amber" | "red";
+
+/**  A started tool changed, told to every window. */
+export type ToolChanged = ToolChanged_Serialize | ToolChanged_Deserialize;
+
+/**  A started tool changed, told to every window. */
+export type ToolChanged_Deserialize = {
+	id: ToolIdItem,
+	state: ToolStateItem_Deserialize,
+};
+
+/**  A started tool changed, told to every window. */
+export type ToolChanged_Serialize = {
+	id: ToolIdItem,
+	state: ToolStateItem_Serialize,
+};
+
+/**
+ *  A tool there is, for Settings' Tools and the server editor: what it starts and whether it
+ *  can start here.
+ */
+export type ToolDefinitionItem = ToolDefinitionItem_Serialize | ToolDefinitionItem_Deserialize;
+
+/**
+ *  A tool there is, for Settings' Tools and the server editor: what it starts and whether it
+ *  can start here.
+ */
+export type ToolDefinitionItem_Deserialize = {
+	name: string,
+	program: string,
+	args: string[],
+	/**  The server's port it reaches when a server names none. */
+	port?: number | null,
+	builtIn: boolean,
+	setup: ToolSetupItem,
+};
+
+/**
+ *  A tool there is, for Settings' Tools and the server editor: what it starts and whether it
+ *  can start here.
+ */
+export type ToolDefinitionItem_Serialize = {
+	name: string,
+	program: string,
+	args: string[],
+	/**  The server's port it reaches when a server names none. */
+	port: number | null,
+	builtIn: boolean,
+	setup: ToolSetupItem,
+};
+
+/**  A started tool's id on the page. */
+export type ToolIdItem = number;
+
+/**  A started tool, as the window lists it. */
+export type ToolRunItem = ToolRunItem_Serialize | ToolRunItem_Deserialize;
+
+/**  A started tool, as the window lists it. */
+export type ToolRunItem_Deserialize = {
+	id: ToolIdItem,
+	key: ConnectionKeyItem_Deserialize,
+	/**  The tool's name, as the server's file names it. */
+	tool: string,
+	state: ToolStateItem_Deserialize,
+};
+
+/**  A started tool, as the window lists it. */
+export type ToolRunItem_Serialize = {
+	id: ToolIdItem,
+	key: ConnectionKeyItem_Serialize,
+	/**  The tool's name, as the server's file names it. */
+	tool: string,
+	state: ToolStateItem_Serialize,
+};
+
+/**  `tools.scheme`: how a browser reaches the server. */
+export type ToolSchemeItem = "http" | "https";
+
+/**  Whether this machine can start a tool (`ToolAvailability`): never a reason to hide it. */
+export type ToolSetupItem = { kind: "ready" } | 
+/**  No tool of that name: neither the person's `ssh/tools.toml` nor the app has one. */
+{ kind: "notSetUp" } | 
+/**  Defined, but its program is not on this machine. */
+{ kind: "programMissing"; program: string };
+
+/**  A started tool's lifecycle, as the core has it (`ToolState`). */
+export type ToolStateItem = ToolStateItem_Serialize | ToolStateItem_Deserialize;
+
+/**  A started tool's lifecycle, as the core has it (`ToolState`). */
+export type ToolStateItem_Deserialize = 
+/**  Its route and its forward are being opened. */
+{ kind: "starting" } | 
+/**  Its program runs; `forward` is the forward that carries it, when there is one. */
+{ kind: "running"; forward?: ForwardIdItem | null } | 
+/**  Its program ended with this exit code (`null`: stopped, or a code the system has not). */
+{ kind: "ended"; code?: number | null } | { kind: "failed"; message: string };
+
+/**  A started tool's lifecycle, as the core has it (`ToolState`). */
+export type ToolStateItem_Serialize = 
+/**  Its route and its forward are being opened. */
+{ kind: "starting" } | 
+/**  Its program runs; `forward` is the forward that carries it, when there is one. */
+{ kind: "running"; forward: ForwardIdItem | null } | 
+/**  Its program ended with this exit code (`null`: stopped, or a code the system has not). */
+{ kind: "ended"; code: number | null } | { kind: "failed"; message: string };
+
+/**  One of a server's `[[tools]]` (ADR-018, SSH-128): a tool by its name, never a program. */
+export type ToolUseItem = ToolUseItem_Serialize | ToolUseItem_Deserialize;
+
+/**  One of a server's `[[tools]]` (ADR-018, SSH-128): a tool by its name, never a program. */
+export type ToolUseItem_Deserialize = {
+	name: string,
+	/**  The server's port it reaches; `null` for the tool's own. */
+	port?: number | null,
+	/**  It opens when the server is opened, instead of a terminal. */
+	open: boolean,
+	/**  For a tool whose arguments say `{scheme}`; `null` is `http`. */
+	scheme?: ToolSchemeItem | null,
+	/**  For a tool whose arguments say `{path}`; `null` is `/`. */
+	path?: string | null,
+};
+
+/**  One of a server's `[[tools]]` (ADR-018, SSH-128): a tool by its name, never a program. */
+export type ToolUseItem_Serialize = {
+	name: string,
+	/**  The server's port it reaches; `null` for the tool's own. */
+	port: number | null,
+	/**  It opens when the server is opened, instead of a terminal. */
+	open: boolean,
+	/**  For a tool whose arguments say `{scheme}`; `null` is `http`. */
+	scheme: ToolSchemeItem | null,
+	/**  For a tool whose arguments say `{path}`; `null` is `/`. */
+	path: string | null,
+};
+
+/**  The finished tools were cleared, told to every window: each lists them again. */
+export type ToolsCleared = null;
+
+/**  Settings' Tools: the person's own tools as their file writes them, and every tool there is. */
+export type ToolsPageItem = ToolsPageItem_Serialize | ToolsPageItem_Deserialize;
+
+/**  Settings' Tools: the person's own tools as their file writes them, and every tool there is. */
+export type ToolsPageItem_Deserialize = {
+	/**  `[]` while the file does not load: `problem` says why. */
+	own: OwnToolItem_Deserialize[],
+	/**  Every tool, the person's first, then the app's they do not redefine. */
+	all: ToolDefinitionItem_Deserialize[],
+	problem?: FileProblemItem_Deserialize | null,
+};
+
+/**  Settings' Tools: the person's own tools as their file writes them, and every tool there is. */
+export type ToolsPageItem_Serialize = {
+	/**  `[]` while the file does not load: `problem` says why. */
+	own: OwnToolItem_Serialize[],
+	/**  Every tool, the person's first, then the app's they do not redefine. */
+	all: ToolDefinitionItem_Serialize[],
+	problem: FileProblemItem_Serialize | null,
+};
 
 /**  A transfer changed, told to every window: the panel of each shows the same queue. */
 export type TransferChanged = TransferChanged_Serialize | TransferChanged_Deserialize;

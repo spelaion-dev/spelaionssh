@@ -48,6 +48,8 @@ pub(crate) fn values_of(connection: &ResolvedConnection) -> ToolValues {
         port: Some(port),
         user,
         tags: Vec::new(),
+        scheme: spelaionssh_config::ToolScheme::Http,
+        path: "/".into(),
     }
 }
 

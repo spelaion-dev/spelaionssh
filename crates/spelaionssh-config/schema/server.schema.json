@@ -594,6 +594,14 @@
       },
       "additionalProperties": false
     },
+    "ToolScheme": {
+      "description": "`tools.scheme`: how a browser reaches the server.",
+      "type": "string",
+      "enum": [
+        "http",
+        "https"
+      ]
+    },
     "ToolUse": {
       "description": "One tool a server opens in (ADR-018): a tool's name, never a program, which only the person\ndefines (`ssh/tools.toml`) or the app brings (`rdp`, `vnc`, `browser`).",
       "type": "object",
@@ -609,6 +617,14 @@
             "null"
           ]
         },
+        "path": {
+          "description": "The page's path, for a tool whose arguments say `{path}` (the browser): it starts with\n`/` and holds only what a web address may, with no space or quote. `/` when absent.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 2048
+        },
         "port": {
           "description": "The server's port the tool reaches; the tool's own when absent.",
           "type": [
@@ -618,6 +634,17 @@
           "format": "uint16",
           "maximum": 65535,
           "minimum": 1
+        },
+        "scheme": {
+          "description": "`http` or `https`, for a tool whose arguments say `{scheme}` (the browser): `http` when\nabsent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ToolScheme"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,

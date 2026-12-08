@@ -319,6 +319,24 @@ only for the personal folder and hides host, route, session, files and forwards 
   stopped and failed"; `ForwardChanged` and `ForwardsCleared` go to every window, kept with the
   transfers' `QueueKeeper`. The editor's Forwards section edits a server's own list.
   `src/forwards.ts` is the logic that needs no window (`scripts/forwards.test.mjs`).
+- `src-tauri/src/tools.rs` (SSH-128, CONN-8, ADR-018): external tools. `tool_start` carries the
+  person's choice (a server's menu in the tree, the palette, or opening a server whose tool says
+  `open = true`) to `Core::start_tool`, its route's questions in this window; `tool_stop`,
+  `tools_list`, `tools_clear_finished`, and `ToolChanged` / `ToolsCleared` to every window.
+  `list_connections` gives each server its tools (`ServerToolItem`, from its merged files) with
+  `tool_availability` looked up once per tool (`ToolLookup`): one not set up, or whose program
+  is not on this computer, is listed disabled with what is missing, never hidden. `tools_page`
+  and `save_tools` are Settings' Tools (`components/ToolsPage.tsx`), through the configuration's
+  `read_own_tools` / `save_own_tools`, which check the list and write only the personal folder.
+  The server editor's Tools section edits `[[tools]]` by name (port, a page's scheme and path
+  when the tool's arguments say `{scheme}` or `{path}`, which one opens). The tree marks a server
+  that opens in a tool with its tool's name and opens it with Enter; the palette lists the
+  servers' tools once something is typed (`paletteEntries`), and starts one through the
+  connections' panel (`SidebarRequest` `tool`), which says why when the core refuses. The
+  Forwards view lists the started tools above the forwards, with Stop, and a forward that carries
+  one says for which. `src/tools.ts` is the logic that needs no window
+  (`scripts/tools.test.mjs`). The smoke test writes a stand-in tool in Settings' Tools (this
+  Node, running a script that records its arguments) and opens a server in it with Enter.
 - `src-tauri/src/transfers.rs` (SSH-55): the queue's commands and its two events.
   `src/transfers.ts` is the panel's logic that needs no window (`scripts/transfers.test.mjs`);
   `components/TransfersPanel.tsx` the panel and `useTransfers`.

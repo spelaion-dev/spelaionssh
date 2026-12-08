@@ -147,7 +147,12 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   `check_server::tool_uses`; a server that opens in a tool needs no `user`. Its definitions
   are looked up in `resolve_with`, never from a team folder's files. `Field::Tools` is a
   list, replaced whole. A tool's `time_limit` (seconds, 1 to 3600, 60 by default) is for
-  running before connecting.
+  running before connecting. SSH-128 adds a web page's `scheme` (`http`/`https`) and `path`
+  (`web_path_problem`: `/` first, a web address's characters only, so nothing a program could
+  misread reaches its argument; `tests/tools.rs` tries a space, a quote, a backslash, a new
+  line and an option), `default_port` (443 over `https` for a tool whose own port is 80), and
+  `read_own_tools` / `save_own_tools` for Settings' Tools: one check (`own_tools_problem`) for
+  loading and saving, `toml_edit` keeping comments, a file that does not load never overwritten.
 - `before_connect.rs` (SSH-129): a server's `before_connect` (`Field::BeforeConnect`, a single
   value; `""` is none) is checked in `config::before_connect`, and its definition is looked up
   in `resolve_with` among the person's own tools only (`!built_in`). `ssh/before-connect.toml`

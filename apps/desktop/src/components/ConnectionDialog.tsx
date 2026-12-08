@@ -1,6 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { ConnectionKeyItem_Serialize, InheritedItem, SchemeItem } from "../bindings";
+import type { ConnectionKeyItem_Serialize, InheritedItem, SchemeItem, ToolDefinitionItem } from "../bindings";
 import { commands } from "../bindings";
 import {
   type AuthChoice,
@@ -14,8 +14,10 @@ import {
   SECTIONS,
   type Section,
   type Switch,
+  type ToolRow,
   type TunnelChoice,
 } from "../connections";
+import { setupText, takesWebPage, toolName } from "../tools";
 import { errorText } from "../errorText";
 import type { Place } from "../teams";
 import { CheckResults, useCheck } from "./CheckResults";
@@ -76,6 +78,13 @@ export function ConnectionDialog({
   useEffect(() => {
     void commands.colorSchemes().then((result) => {
       if (result.status === "ok") setSchemes(result.data.schemes);
+    });
+  }, []);
+  // The tools there are (the person's and the app's), for the Tools section (SSH-128).
+  const [toolList, setToolList] = useState<readonly ToolDefinitionItem[]>([]);
+  useEffect(() => {
+    void commands.toolsPage().then((result) => {
+      if (result.status === "ok") setToolList(result.data.all);
     });
   }, []);
   /** A scheme's name, or its id with a note when the person does not have it. */
@@ -139,7 +148,9 @@ export function ConnectionDialog({
               ? "files"
               : checked.problem.field === "forward"
                 ? "forwards"
-                : "route";
+                : checked.problem.field === "tool"
+                  ? "tools"
+                  : "route";
       setOpen((now) => new Set([...now, section]));
       return null;
     }
@@ -241,6 +252,7 @@ export function ConnectionDialog({
         return t("connectionDialog.portInvalid");
       case "knock":
       case "forward":
+      case "tool":
       case "sessionEnv":
         return null;
       default: {
@@ -249,7 +261,7 @@ export function ConnectionDialog({
       }
     }
   };
-  const rowProblem = (name: "knock" | "forward" | "sessionEnv", row: number) =>
+  const rowProblem = (name: "knock" | "forward" | "tool" | "sessionEnv", row: number) =>
     problem?.field === name && "row" in problem && problem.row === row;
 
   const setKnock = (rows: KnockRow[]) => {
@@ -260,6 +272,21 @@ export function ConnectionDialog({
     setForm((current) => ({ ...current, forwards: rows }));
     if (problem?.field === "forward") setProblem(null);
   };
+  const setTools = (rows: ToolRow[]) => {
+    setForm((current) => ({ ...current, tools: rows }));
+    if (problem?.field === "tool") setProblem(null);
+  };
+  /** A tool's name in the person's language, with why it cannot start here when it cannot. */
+  const toolLabel = (name: string) => {
+    const known = toolList.find((tool) => tool.name === name);
+    const named = toolName(name, known?.builtIn ?? false);
+    const shown = t(named.key, { ...named.values });
+    const missing = setupText(known?.setup ?? { kind: "notSetUp" });
+    return missing === null ? shown : t("tools.withProblem", { tool: shown, problem: t(missing.key, { ...missing.values }) });
+  };
+  const toolOptions = (current: string) =>
+    [...new Set([...toolList.map((tool) => tool.name), ...(current === "" ? [] : [current])])].map((name) => ({ value: name, label: toolLabel(name) }));
+  const opener = form.tools.findIndex((tool) => tool.open);
   const setEnv = (rows: EnvRow[]) => {
     setForm((current) => ({ ...current, sessionEnv: rows }));
     if (problem?.field === "sessionEnv") setProblem(null);
@@ -903,6 +930,102 @@ export function ConnectionDialog({
             </div>
           </EditorSection>
         )}
+
+        <EditorSection title={t("tools.title")} open={open.has("tools")} onToggle={() => toggle("tools")} closedNote={closedNote("tools")}>
+          <div className="row-list">
+            <p className="field-help">
+              {from("tools") && form.tools.length === 0
+                ? t("tools.inherited", { value: from("tools")?.value, file: from("tools")?.from })
+                : t("tools.help")}
+            </p>
+            {form.tools.map((row, index) => {
+              const definition = toolList.find((tool) => tool.name === row.name);
+              const web = definition !== undefined && takesWebPage(definition.args);
+              const change = (next: Partial<ToolRow>) => setTools(form.tools.map((r, i) => (i === index ? { ...r, ...next } : r)));
+              return (
+                // Rows have no identity but their place; they are edited in place.
+                <div key={index} className="list-row forward-row">
+                  <SelectField
+                    id={field(`tool-${index}`)}
+                    label={t("tools.tool")}
+                    value={row.name}
+                    options={toolOptions(row.name)}
+                    onChange={(value) => change({ name: value })}
+                  />
+                  <TextField
+                    className="field field-port"
+                    id={field(`tool-port-${index}`)}
+                    label={t("tools.port")}
+                    value={row.port}
+                    placeholder={definition?.port === null || definition === undefined ? undefined : String(row.scheme === "https" && definition.port === 80 ? 443 : definition.port)}
+                    onChange={(value) => change({ port: value })}
+                    error={rowProblem("tool", index) ? t("tools.invalid") : null}
+                    numeric
+                    code
+                  />
+                  {web && (
+                    <>
+                      <SelectField
+                        id={field(`tool-scheme-${index}`)}
+                        label={t("tools.scheme")}
+                        value={row.scheme === "" ? "http" : row.scheme}
+                        options={[
+                          { value: "http", label: "http" },
+                          { value: "https", label: "https" },
+                        ]}
+                        onChange={(value) => change({ scheme: value === "https" ? "https" : "" })}
+                      />
+                      <TextField
+                        className="field field-grow"
+                        id={field(`tool-path-${index}`)}
+                        label={t("tools.path")}
+                        value={row.path}
+                        placeholder="/"
+                        onChange={(value) => change({ path: value })}
+                        code
+                      />
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label={t("tools.remove", { number: index + 1 })}
+                    title={t("tools.remove", { number: index + 1 })}
+                    onClick={() => setTools(form.tools.filter((_, i) => i !== index))}
+                  >
+                    <Icon name="remove" />
+                  </button>
+                </div>
+              );
+            })}
+            <div>
+              <button
+                type="button"
+                className="button"
+                onClick={() => {
+                  const unused = toolList.find((tool) => !form.tools.some((row) => row.name === tool.name));
+                  setTools([...form.tools, { name: unused?.name ?? "rdp", port: "", open: false, scheme: "", path: "" }]);
+                }}
+              >
+                <Icon name="add" />
+                {t("tools.add")}
+              </button>
+            </div>
+            {form.tools.length > 0 && (
+              <SelectField
+                id={field("tool-opens")}
+                label={t("tools.opens")}
+                value={opener === -1 ? "" : String(opener)}
+                options={[
+                  { value: "", label: t("tools.opensTerminal") },
+                  ...form.tools.map((row, index) => ({ value: String(index), label: toolLabel(row.name) })),
+                ]}
+                onChange={(value) => setTools(form.tools.map((row, index) => ({ ...row, open: value !== "" && String(index) === value })))}
+                help={t("tools.opensHelp")}
+              />
+            )}
+          </div>
+        </EditorSection>
 
         </fieldset>
         <CheckResults state={check.state} onCancel={check.cancel} />

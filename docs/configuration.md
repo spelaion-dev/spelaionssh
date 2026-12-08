@@ -847,16 +847,24 @@ port = 8291                           # the server's port it reaches, unless the
 name = "rdp"
 port = 3389          # absent: the tool's own
 open = true          # it opens when the server is opened, instead of a terminal
+
+[[tools]]
+name = "browser"
+scheme = "https"     # http or https, for a tool whose arguments say {scheme}; http when absent
+path = "/ui/login"   # for a tool whose arguments say {path}; "/" when absent
 ```
 
 - **The app brings `rdp`, `vnc` and `browser`,** each starting what your system has for it:
   - Windows: `mstsc`, `vncviewer` and the default browser;
-  - macOS: `open` with `rdp://`, `vnc://` and `http://`;
+  - macOS: `open` with `rdp://`, `vnc://` and `http://` or `https://`;
   - Linux: `xfreerdp`, `vncviewer` and `xdg-open`.
-  Their ports are 3389, 5900 and 80. A tool of yours with the same name replaces the app's.
+  Their ports are 3389, 5900 and 80 (443 for the browser over `https`). The browser opens
+  `{scheme}://{host}:{port}{path}`. A tool of yours with the same name replaces the app's.
 - **Placeholders**, each inside the argument it is written in: `{name}`, `{host}`, `{port}`,
-  `{user}`, `{tags}` (comma-separated). There is none for a password or any secret: the program
-  asks for it, or uses its own store.
+  `{user}`, `{tags}` (comma-separated), and for a web page `{scheme}` and `{path}`. There is
+  none for a password or any secret: the program asks for it, or uses its own store.
+- **A page's `path`** starts with `/` and holds only what a web address may: letters, digits and
+  `-._~!$&'()*+,;=:@/?#%`, at most 2048 of them. A space or a quote is written encoded (`%20`).
 - **The program runs from its list of arguments, never a shell line.** A server's host, name or
   tags stay inside their argument whatever they hold (a space, a quote, `;`). A value that would
   make an argument start with `-`, so the program would read an option, is refused, and so is a
@@ -869,10 +877,17 @@ open = true          # it opens when the server is opened, instead of a terminal
 - **A server that opens in a tool needs no SSH on its target:** it has no `user`, and its
   terminal is never opened. At most one tool says `open = true`.
 - **A name your machine does not have** (in neither your `tools.toml` nor the app's) is shown as
-  not set up, with what to define; the server still opens otherwise.
+  not set up, with what to define, and a tool whose program is not on this computer says so;
+  neither is hidden, and the server still opens otherwise.
+- **In the window:** a server's tools are in its menu in the tree ("Open in Remote Desktop") and
+  in the palette, once something is typed. A server with `open = true` shows its tool beside its
+  name, and Enter or a double click opens it there instead of a terminal. A started tool is in
+  the Forwards view, with the forward that carries it and Stop. The server editor's Tools section
+  lists them (their port, a page's scheme and path, which one opens), and Settings → Tools writes
+  your `ssh/tools.toml`, checked as the app reads it, its comments kept.
 - `[[tools]]` is a list: a server's own replaces its folder's whole, and `tools = []` is none
-  whatever a folder says. From a team folder a tool's name and port are fields of the review of
-  its changes; a `tools.toml` in a repository is never read, and `spelaionssh check` refuses it.
+  whatever a folder says. From a team folder a tool's name, port, scheme and path are fields of
+  the review of its changes; a `tools.toml` in a repository is never read, and `spelaionssh check` refuses it.
 - You start a tool (from the menu, the palette, or by opening the server): never an agent, the
   MCP server or a reconnect.
 

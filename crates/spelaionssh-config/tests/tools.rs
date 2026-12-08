@@ -8,8 +8,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use spelaionssh_config::{
-    Config, ConnectionId, ConnectionKey, FolderTrust, ResolveError, ReviewItem, built_in_tools,
-    team_folder_root,
+    Config, ConnectionId, ConnectionKey, FolderTrust, OwnTool, ResolveError, ReviewItem,
+    ToolScheme, ToolsWriteError, built_in_tools, read_own_tools, save_own_tools, team_folder_root,
+    web_path_problem,
 };
 
 fn write(root: &Path, relative: &str, text: &str) -> PathBuf {
@@ -216,4 +217,228 @@ fn a_team_folder_names_tools_and_never_defines_one() {
     let resolved = config().resolve_with(&key, &|_| None).unwrap();
     assert_eq!(resolved.tools[0].name, "probe");
     assert_eq!(resolved.tools[0].definition, None);
+}
+
+/// A web page's scheme and path (SSH-128): `https` takes the web's port when the server names
+/// none, a path is checked so nothing but a web address's characters reaches a program, and
+/// the app's browser opens `{scheme}://{host}:{port}{path}`.
+#[test]
+fn a_browser_takes_a_scheme_and_a_checked_path() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "servers/appliance.toml",
+        "schema_version = 1\nhost = \"10.0.0.5\"\n\n[[tools]]\nname = \"browser\"\n\
+         scheme = \"https\"\npath = \"/ui/login?next=%2F\"\nopen = true\n",
+    );
+    write(
+        dir.path(),
+        "servers/plain.toml",
+        "schema_version = 1\nhost = \"h\"\n\n[[tools]]\nname = \"browser\"\nopen = true\n",
+    );
+    write(
+        dir.path(),
+        "servers/other-port.toml",
+        "schema_version = 1\nhost = \"h\"\n\n[[tools]]\nname = \"browser\"\nscheme = \"https\"\n\
+         port = 8443\nopen = true\n",
+    );
+    let config = Config::load(dir.path(), &[]);
+    let appliance = config.resolve(&personal("appliance")).unwrap();
+    let tool = appliance.opening_tool().unwrap();
+    assert_eq!(tool.scheme, ToolScheme::Https);
+    assert_eq!(tool.path, "/ui/login?next=%2F");
+    assert_eq!(tool.port, Some(443), "https takes the web's port");
+    let browser = tool.definition.as_ref().unwrap();
+    assert!(
+        browser
+            .args
+            .iter()
+            .any(|arg| arg == "{scheme}://{host}:{port}{path}"),
+        "{:?}",
+        browser.args
+    );
+    let plain = config.resolve(&personal("plain")).unwrap();
+    let tool = plain.opening_tool().unwrap();
+    assert_eq!(
+        (tool.scheme, tool.path.as_str(), tool.port),
+        (ToolScheme::Http, "/", Some(80))
+    );
+    let other = config.resolve(&personal("other-port")).unwrap();
+    assert_eq!(other.opening_tool().unwrap().port, Some(8443));
+
+    // What a file might try to slip into the program's argument through the path.
+    for (id, path, expected) in [
+        ("no-slash", "admin", "must start with `/`"),
+        ("space", "/a b", "a web address does not hold"),
+        ("quote", "/a\\\"b", "a web address does not hold"),
+        ("backslash", "/a\\\\b", "a web address does not hold"),
+        ("newline", "/a\\nb", "a web address does not hold"),
+        ("option", "-x", "must start with `/`"),
+    ] {
+        write(
+            dir.path(),
+            &format!("servers/{id}.toml"),
+            &format!(
+                "schema_version = 1\nhost = \"h\"\n\n[[tools]]\nname = \"browser\"\n\
+                 path = \"{path}\"\nopen = true\n"
+            ),
+        );
+        match Config::load(dir.path(), &[]).resolve(&personal(id)) {
+            Err(ResolveError::Invalid { message, .. }) => {
+                assert!(message.contains(expected), "{id}: {message}");
+            }
+            other => panic!("{id}: {other:?}"),
+        }
+    }
+    assert!(web_path_problem(&format!("/{}", "a".repeat(3000))).is_some());
+    assert_eq!(
+        web_path_problem("/a-b_c.d~e!$&'()*+,;=:@/?x=1#top%20"),
+        None
+    );
+}
+
+/// Settings' Tools (SSH-128): the person's own tools are read and saved as their file writes
+/// them, checked as loading checks them, comments kept, and a file that does not load is never
+/// overwritten.
+#[test]
+fn the_persons_tools_are_read_and_saved_in_their_own_file() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(read_own_tools(dir.path()).unwrap(), Vec::new());
+    let winbox = OwnTool {
+        name: "winbox".into(),
+        program: "C:/Tools/winbox.exe".into(),
+        args: vec![
+            "{host}:{port}".into(),
+            "--title".into(),
+            "{name} [{tags}]".into(),
+        ],
+        port: Some(8291),
+        time_limit: None,
+    };
+    save_own_tools(dir.path(), std::slice::from_ref(&winbox)).unwrap();
+    assert_eq!(read_own_tools(dir.path()).unwrap(), vec![winbox.clone()]);
+    let config = Config::load(dir.path(), &[]);
+    assert!(config.problems().is_empty(), "{:?}", config.problems());
+    assert_eq!(config.tools()[0].program, "C:/Tools/winbox.exe");
+
+    // A comment of the person's stays; the list is replaced whole.
+    let file = dir.path().join("ssh/tools.toml");
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(&file, format!("# my tools\n{text}")).unwrap();
+    let vpn = OwnTool {
+        name: "vpn-up".into(),
+        program: "vpn".into(),
+        args: vec!["up".into()],
+        port: None,
+        time_limit: Some(30),
+    };
+    save_own_tools(dir.path(), std::slice::from_ref(&vpn)).unwrap();
+    assert_eq!(read_own_tools(dir.path()).unwrap(), vec![vpn]);
+    assert!(
+        fs::read_to_string(&file)
+            .unwrap()
+            .starts_with("# my tools\n")
+    );
+    save_own_tools(dir.path(), &[]).unwrap();
+    assert_eq!(read_own_tools(dir.path()).unwrap(), Vec::new());
+
+    // Refused, and nothing written: what loading would refuse.
+    for (tool, expected) in [
+        (
+            OwnTool {
+                name: "Bad Name".into(),
+                program: "x".into(),
+                ..OwnTool::default()
+            },
+            "cannot name a tool",
+        ),
+        (
+            OwnTool {
+                name: "x".into(),
+                program: " ".into(),
+                ..OwnTool::default()
+            },
+            "names no program",
+        ),
+        (
+            OwnTool {
+                name: "x".into(),
+                program: "x".into(),
+                args: vec!["{password}".into()],
+                ..OwnTool::default()
+            },
+            "no secret",
+        ),
+        (
+            OwnTool {
+                name: "x".into(),
+                program: "x".into(),
+                time_limit: Some(0),
+                ..OwnTool::default()
+            },
+            "time_limit",
+        ),
+    ] {
+        let error = save_own_tools(dir.path(), &[tool]).unwrap_err();
+        assert!(matches!(error, ToolsWriteError::Invalid(_)), "{error:?}");
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+    let twice = OwnTool {
+        name: "x".into(),
+        program: "x".into(),
+        ..OwnTool::default()
+    };
+    assert!(save_own_tools(dir.path(), &[twice.clone(), twice]).is_err());
+
+    // A file that does not load is the person's to fix: never overwritten.
+    fs::write(
+        &file,
+        "schema_version = 1\n[[tool]]\nname = \"x\"\nprogram = \"x\"\nnope = 1\n",
+    )
+    .unwrap();
+    assert!(matches!(
+        save_own_tools(dir.path(), &[]),
+        Err(ToolsWriteError::Broken(_))
+    ));
+    assert!(fs::read_to_string(&file).unwrap().contains("nope = 1"));
+}
+
+/// A team server that changes its page's path or scheme is in the folder's review before the
+/// browser opens it there: the path is part of what a member's machine runs.
+#[test]
+fn a_team_servers_page_path_is_reviewed_before_it_opens() {
+    let personal_dir = tempfile::tempdir().unwrap();
+    let team = tempfile::tempdir().unwrap();
+    write(
+        team.path(),
+        ".spelaion/servers/ui.toml",
+        "schema_version = 1\nhost = \"ui.internal\"\n\n[[tools]]\nname = \"browser\"\nopen = true\n",
+    );
+    let root = team_folder_root(team.path()).unwrap();
+    let config = || Config::load(personal_dir.path(), std::slice::from_ref(&root));
+    config().trust_folder(&root).unwrap();
+    write(
+        team.path(),
+        ".spelaion/servers/ui.toml",
+        "schema_version = 1\nhost = \"ui.internal\"\n\n[[tools]]\nname = \"browser\"\nopen = true\n\
+         scheme = \"https\"\npath = \"/elsewhere\"\n",
+    );
+    let key = ConnectionKey::in_folder(root.clone(), ConnectionId::new("ui"));
+    match config().resolve_with(&key, &|_| None) {
+        Err(ResolveError::NeedsReview { changes, .. }) => {
+            for (field, after) in [
+                ("servers/ui.toml: tools.1.path", "\"/elsewhere\""),
+                ("servers/ui.toml: tools.1.scheme", "\"https\""),
+            ] {
+                assert!(
+                    changes
+                        .iter()
+                        .any(|change| change.field == field
+                            && change.after.as_deref() == Some(after)),
+                    "{field}: {changes:?}"
+                );
+            }
+        }
+        other => panic!("{other:?}"),
+    }
 }

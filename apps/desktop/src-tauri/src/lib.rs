@@ -28,6 +28,7 @@ mod schemes;
 mod sessions;
 mod settings;
 mod startup;
+mod tools;
 mod transfer;
 mod transfers;
 mod update;
@@ -90,6 +91,12 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             forwards::forwards_start,
             forwards::forward_stop,
             forwards::forwards_clear_finished,
+            tools::tools_list,
+            tools::tool_start,
+            tools::tool_stop,
+            tools::tools_clear_finished,
+            tools::tools_page,
+            tools::save_tools,
             transfers::transfers_list,
             transfers::transfer_cancel,
             transfers::transfer_pause,
@@ -185,7 +192,9 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             transfers::TransfersCleared,
             edits::EditChanged,
             forwards::ForwardChanged,
-            forwards::ForwardsCleared
+            forwards::ForwardsCleared,
+            tools::ToolChanged,
+            tools::ToolsCleared
         ])
         .typ::<CommandError>()
 }

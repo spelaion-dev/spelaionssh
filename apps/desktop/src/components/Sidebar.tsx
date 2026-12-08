@@ -17,6 +17,7 @@ import {
 } from "../connections";
 import { environmentName } from "../environment";
 import { errorText } from "../errorText";
+import { openerOf, setupText, toolName, toolsOf } from "../tools";
 import { shownKeys } from "../keymap";
 import { LIST_KEYS } from "../shortcuts";
 import { canWrite, savePlaces, teamNeed } from "../teams";
@@ -70,7 +71,10 @@ type MenuState = { readonly row: Row; readonly x: number; readonly y: number };
 
 /** A dialog of this panel a command of the palette asked for (SSH-47); `n` makes each ask a new
  *  one. */
-export type SidebarRequest = { readonly kind: "add" | "openFolder" | "profiles" | "import" | "quick"; readonly n: number };
+export type SidebarRequest =
+  | { readonly kind: "add" | "openFolder" | "profiles" | "import" | "quick"; readonly n: number }
+  /** The palette opens a server in one of its tools (SSH-128): here, so a refusal is said. */
+  | { readonly kind: "tool"; readonly key: ConnectionKeyItem_Serialize; readonly tool: string; readonly n: number };
 
 /** A server being dragged: where it was taken from and, once it moved far enough, the folder
  *  under the pointer (`""` for the top). */
@@ -146,11 +150,16 @@ export function Sidebar({
       case "quick":
         document.querySelector<HTMLInputElement>(".quick-connect input")?.focus();
         return;
+      case "tool":
+        setSelection({ kind: "server", key: request.key });
+        void startTool(request.key, request.tool);
+        return;
       default: {
-        const unknown: never = request.kind;
+        const unknown: never = request;
         return unknown;
       }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- each request runs once, when it comes
   }, [request]);
   const [notice, setNotice] = useState<string | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -292,9 +301,36 @@ export function Sidebar({
     else if (result.data.length === 0) setNotice(t("forwards.none", { name: displayName(connection) }));
     else setNotice(t("forwards.started", { name: displayName(connection), count: String(result.data.length) }));
   };
-  const open = (connection: Connection) => {
-    if (connection.listing.kind === "server") onOpen(connection);
+  /** Opens a server in one of its tools (SSH-128, ADR-018): the core refuses what it must,
+   *  saying why here; once started, the tool and its forward are in the Forwards view. */
+  const startTool = async (key: ConnectionKeyItem_Serialize, tool: string) => {
+    setNotice(null);
+    const result = await commands.toolStart(key, tool);
+    if (result.status === "error") setNotice(errorText(t, "startTool", result.error));
   };
+  /** Opens a server: in the tool that opens instead of a terminal, else in a terminal. */
+  const open = (connection: Connection) => {
+    if (connection.listing.kind !== "server") return;
+    const opener = openerOf(connection);
+    if (opener !== null) void startTool(connection.key, opener.name);
+    else onOpen(connection);
+  };
+  /** A server's tools in its menu: each "Open in …", the one that opens first. One that cannot
+   *  start here is there all the same, disabled, saying what is missing. */
+  const toolItems = (connection: Connection): MenuItem[] =>
+    [...toolsOf(connection)]
+      .sort((a, b) => Number(b.opens) - Number(a.opens))
+      .map((tool) => {
+        const named = toolName(tool.name, tool.builtIn);
+        const missing = setupText(tool.setup);
+        return {
+          id: `tool-${tool.name}`,
+          label: t("tools.openIn", { tool: t(named.key, { ...named.values }) }),
+          ...(missing === null ? {} : { detail: t(missing.key, { ...missing.values }) }),
+          disabled: missing !== null,
+          onSelect: () => void startTool(connection.key, tool.name),
+        };
+      });
   const edit = async (connection: Connection) => {
     setNotice(null);
     const result = await commands.connectionFields(connection.key);
@@ -356,6 +392,12 @@ export function Sidebar({
     }
     const connection = row.connection;
     const loads = connection.listing.kind === "server";
+    // A server that opens in a tool: its "Open" is that tool's, first among its tools.
+    const opensInTool = openerOf(connection) !== null;
+    const tools = toolItems(connection);
+    const openItems: MenuItem[] = opensInTool
+      ? tools
+      : [{ id: "open", label: t("connections.open"), disabled: !loads, onSelect: () => open(connection) }, ...tools];
     const files: MenuItem = {
       id: "files",
       label: t("connections.openFiles"),
@@ -373,18 +415,14 @@ export function Sidebar({
     // reach): opened from here, and a read-only one viewed in the editor.
     if (!changeable(connection)) {
       const team = teamOf(connection);
-      const items: MenuItem[] = [
-        { id: "open", label: t("connections.open"), disabled: !loads, onSelect: () => open(connection) },
-        files,
-        startForwards,
-      ];
+      const items: MenuItem[] = [...openItems, files, startForwards];
       if (team?.item.readOnly && team.item.trust.kind === "trusted") {
         items.push({ id: "view", label: t("connections.view"), disabled: !loads, onSelect: () => void view(connection) });
       }
       return items;
     }
     return [
-      { id: "open", label: t("connections.open"), disabled: !loads, onSelect: () => open(connection) },
+      ...openItems,
       files,
       startForwards,
       { id: "edit", label: t("connections.edit"), disabled: !loads, onSelect: () => void edit(connection) },
@@ -919,6 +957,9 @@ function TreeRow({
   }
   const connection = row.connection;
   const listing = connection.listing;
+  // A server that opens in a tool instead of a terminal says which (SSH-128).
+  const opener = openerOf(connection);
+  const openerName = opener === null ? null : toolName(opener.name, opener.builtIn);
   // In the tree, a file that does not load is named by its file, its folder being above it.
   const name = listing.kind === "server" ? displayName(connection) : connection.key.id.slice(folderOf(connection.key.id).length).replace(/^\//, "");
   return (
@@ -937,9 +978,14 @@ function TreeRow({
       }}
     >
       <span className="tree-spacer" aria-hidden="true" />
-      <Icon name={listing.kind === "server" ? "connection" : "broken"} />
+      <Icon name={listing.kind !== "server" ? "broken" : opener !== null ? "tool" : "connection"} />
       <span className="connection-text">
         <span className="connection-name">{name}</span>
+        {openerName !== null && (
+          <span className="badge tone-neutral" title={t("tools.opensIn", { tool: t(openerName.key, { ...openerName.values }) })}>
+            {t(openerName.key, { ...openerName.values })}
+          </span>
+        )}
         {listing.kind === "server" && listing.environment && <EnvironmentBadge environment={listing.environment} />}
         {listing.kind === "server" ? (
           <span className="connection-host">{listing.protocol === "local" ? t("protocols.local") : listing.host}</span>

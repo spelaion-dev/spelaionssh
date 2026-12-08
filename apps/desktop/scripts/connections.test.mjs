@@ -83,6 +83,7 @@ const NOTHING_SAID = {
   sessionLog: null,
   legacyAlgorithms: null,
   forwards: null,
+  tools: null,
 };
 
 test("a form saves what was typed, trimmed, and nothing for what was left empty", () => {
@@ -402,6 +403,31 @@ test("a server's color scheme is saved by its id, and empty leaves a folder's or
   assert.equal(fieldsOf({ ...EMPTY_FORM, host: "h" }).ok.terminalScheme, null);
   assert.equal(formOf({ ...NOTHING_SAID, terminalScheme: "prod-red" }).terminalScheme, "prod-red");
   assert.deepEqual([...sectionsSaid({ ...NOTHING_SAID, terminalScheme: "prod-red" })], ["general", "terminal"]);
+});
+
+test("a server's tools round-trip by name, are checked by row, open their section, and stay on a Telnet server", () => {
+  const tools = [
+    { name: "rdp", port: 3390, open: true, scheme: null, path: null },
+    { name: "browser", port: null, open: false, scheme: "https", path: "/ui?x=1" },
+  ];
+  const fields = { ...NOTHING_SAID, tools };
+  const form = formOf(fields);
+  assert.deepEqual(form.tools[1], { name: "browser", port: "", open: false, scheme: "https", path: "/ui?x=1" });
+  assert.deepEqual(fieldsOf({ ...form, host: "h" }).ok.tools, tools);
+  assert.ok(sectionsSaid(fields).has("tools"));
+  assert.ok(!sectionsSaid(NOTHING_SAID).has("tools"));
+  for (const bad of [
+    { name: "RDP", port: "", open: false, scheme: "", path: "" },
+    { name: "rdp", port: "0", open: false, scheme: "", path: "" },
+    { name: "browser", port: "", open: false, scheme: "", path: "ui" },
+    { name: "browser", port: "", open: false, scheme: "", path: "/a b" },
+    { name: "browser", port: "", open: false, scheme: "", path: '/a"b' },
+  ]) {
+    assert.deepEqual(fieldsOf({ ...form, host: "h", tools: [bad] }).problem, { field: "tool", row: 0 }, JSON.stringify(bad));
+  }
+  assert.deepEqual(fieldsOf({ ...form, host: "h", protocol: "telnet" }).ok.tools, tools, "a device's web page opens in the browser too");
+  assert.deepEqual(fieldsOf({ ...formOf({ ...NOTHING_SAID, tools: [] }), host: "h" }).ok.tools, [], "tools = [] is kept");
+  assert.equal(fieldsOf({ ...formOf(NOTHING_SAID), host: "h" }).ok.tools, null);
 });
 
 test("a server's forwards round-trip, are checked by row, open their section, and never go on a Telnet server", () => {

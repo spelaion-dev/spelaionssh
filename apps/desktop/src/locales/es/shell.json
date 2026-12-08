@@ -133,7 +133,11 @@
       "download": "descargar",
       "edit": "abrir el archivo para editarlo",
       "changeForward": "cambiar el reenvío",
-      "startForwards": "iniciar los reenvíos"
+      "startForwards": "iniciar los reenvíos",
+      "startTool": "abrir el servidor en la herramienta",
+      "changeTool": "cambiar la herramienta",
+      "readTools": "leer tus herramientas",
+      "saveTools": "guardar tus herramientas"
     },
     "internal": "un error interno en {{command}}. Vuelve a intentarlo; si se repite, avísanos.",
     "noPersonalFolder": "no se encontró la carpeta personal. Indica en SPELAION_USER_DIR qué carpeta usar.",
@@ -325,7 +329,8 @@
     "reopenSessions": "Conectar las pestañas restauradas al iniciar",
     "reopenSessionsHelp": "Las ventanas, pestañas y paneles vuelven siempre. Con esto activado, sus sesiones también se conectan, pero solo si la aplicación se cerró con normalidad: tras un fallo cada pestaña te espera.",
     "agents": "Agentes",
-    "schemes": "Esquemas de color"
+    "schemes": "Esquemas de color",
+    "tools": "Herramientas"
   },
   "tree": {
     "filter": "Filtrar las conexiones",
@@ -1321,5 +1326,70 @@
       "failed": "Falló: {{message}}",
       "stopped": "Detenido"
     }
+  },
+  "tools": {
+    "title": "Herramientas",
+    "help": "Abre este servidor en otro programa: Escritorio remoto, un visor VNC, el navegador o una herramienta tuya. Tras un perfil de red, la app abre antes una redirección hasta él.",
+    "inherited": "Según sus carpetas: {{value}} (de {{file}}). Añadir una sustituye toda la lista de la carpeta.",
+    "tool": "Herramienta",
+    "port": "Puerto",
+    "scheme": "Esquema",
+    "path": "Ruta",
+    "invalid": "Un puerto de 1 a 65535, y una ruta que empiece por /",
+    "add": "Añadir herramienta",
+    "remove": "Quitar la herramienta {{number}}",
+    "opens": "Al abrir el servidor",
+    "opensTerminal": "Una terminal",
+    "opensHelp": "Un servidor que se abre en una herramienta no necesita SSH en su destino.",
+    "withProblem": "{{tool}} ({{problem}})",
+    "builtIn": {
+      "rdp": "Escritorio remoto",
+      "vnc": "VNC",
+      "browser": "Navegador"
+    },
+    "setup": {
+      "notSetUp": "sin configurar: defínela en Ajustes, Herramientas",
+      "programMissing": "{{program}} no está en este equipo"
+    },
+    "state": {
+      "starting": "Iniciando…",
+      "running": "En marcha",
+      "runningThrough": "En marcha, a través de 127.0.0.1:{{port}}",
+      "ended": "Terminada",
+      "endedWith": "Terminó con el código {{code}}",
+      "failed": "Falló: {{message}}"
+    },
+    "openIn": "Abrir en {{tool}}",
+    "opensIn": "Se abre en {{tool}} en lugar de una terminal",
+    "paletteEntry": "Abrir {{server}} en {{tool}}",
+    "started": "Herramientas",
+    "runLabel": "{{server}} en {{tool}}",
+    "stop": "Detener {{name}}",
+    "forwardFor": "Para {{tool}}",
+    "loading": "Leyendo tus herramientas…",
+    "intro": "Tus propias herramientas: un programa y sus argumentos. Un servidor nombra una herramienta, con su puerto, y se abre en ella desde su menú, la paleta o al abrirlo.",
+    "boundary": "Solo tú eliges un programa: el archivo de un servidor, también el de una carpeta de equipo, nombra herramientas y nunca define una. Nunca se entrega una contraseña a una herramienta: el programa la pide o usa su propio almacén.",
+    "fileProblem": "Tu archivo de herramientas no se carga, así que solo están las de la app: {{detail}}",
+    "ownTitle": "Tus herramientas",
+    "own": "{{name}}",
+    "ownNumber": "Tu herramienta {{number}}",
+    "noneOwn": "Aún no tienes herramientas propias.",
+    "name": "Nombre",
+    "nameInvalid": "Minúsculas, dígitos, - y _",
+    "duplicate": "Otra herramienta tiene este nombre",
+    "program": "Programa",
+    "programHelp": "Una ruta, o un nombre que se busca en el PATH.",
+    "programRequired": "Indica qué programa inicia",
+    "timeLimit": "Tiempo límite (s)",
+    "timeLimitInvalid": "Segundos, de 1 a 3600",
+    "args": "Argumentos",
+    "argsHelp": "Uno por línea, cada uno se pasa al programa tal cual, nunca a través de un shell. Marcadores: {name}, {host}, {port}, {user}, {tags}, {scheme}, {path}.",
+    "addOwn": "Añadir una herramienta",
+    "removeOwn": "Quitar tu herramienta {{number}}",
+    "save": "Guardar herramientas",
+    "all": "Todas las herramientas",
+    "whoseApp": "{{tool}}, de la app",
+    "whoseOwn": "{{tool}}, tuya",
+    "ready": "En este equipo"
   }
 }

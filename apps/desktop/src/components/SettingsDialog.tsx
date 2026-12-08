@@ -27,6 +27,7 @@ import { SchemeEditor } from "./SchemeEditor";
 import { UserValues } from "./UserValues";
 import { KnownHostsPage } from "./KnownHostsPage";
 import { AgentsPage } from "./AgentsPage";
+import { ToolsPage } from "./ToolsPage";
 
 /** Settings, a floating dialog as in SpelaionDB (SSH-154): the categories on the left, the
  *  chosen one on the right. Every change is saved at once by the configuration in
@@ -124,6 +125,8 @@ export function SettingsDialog({
         return t("settings.updates");
       case "agents":
         return t("settings.agents");
+      case "tools":
+        return t("settings.tools");
       case "schemes":
         return t("settings.schemes");
       default: {
@@ -544,6 +547,7 @@ export function SettingsDialog({
         return <UserValues />;
       case "knownHosts":
       case "agents":
+      case "tools":
         // Not settings of `ssh/settings.toml`: these pages are drawn on their own below.
         return null;
       case "shortcuts":
@@ -615,6 +619,8 @@ export function SettingsDialog({
             <KnownHostsPage query={knownHostsQuery} />
           ) : category === "agents" ? (
             <AgentsPage />
+          ) : category === "tools" ? (
+            <ToolsPage />
           ) : (
             <>
               {/* A scheme is saved with its own button, not as it is changed. */}
