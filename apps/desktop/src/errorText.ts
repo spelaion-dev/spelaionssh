@@ -28,6 +28,8 @@ export type Action =
   | "openFolder"
   | "closeFolder"
   | "trust"
+  | "pin"
+  | "unpin"
   | "review"
   | "accept"
   | "saveValues"
@@ -155,6 +157,10 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.download");
     case "edit":
       return t("shell:errors.actions.edit");
+    case "pin":
+      return t("shell:errors.actions.pin");
+    case "unpin":
+      return t("shell:errors.actions.unpin");
     default: {
       const unknown: never = action;
       return unknown;

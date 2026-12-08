@@ -107,6 +107,8 @@
       "openFolder": "abrir la carpeta de equipo",
       "closeFolder": "cerrar la carpeta de equipo",
       "trust": "confiar en la carpeta de equipo",
+      "pin": "fijar el servidor",
+      "unpin": "dejar de fijar el servidor",
       "review": "leer los cambios",
       "accept": "aceptar los cambios",
       "saveValues": "guardar los valores",
@@ -1041,8 +1043,12 @@
       "import_openssh": "Importar de OpenSSH…",
       "local_containers": "Mostrar u ocultar los contenedores de este equipo",
       "new_local_shell": "Nueva shell local",
-      "local_shell_beside": "Shell local junto al panel"
-    }
+      "local_shell_beside": "Shell local junto al panel",
+      "servers_menu": "Menú de servidores"
+    },
+    "servers": "Servidores fijados y recientes",
+    "commandsGroup": "Comandos",
+    "openServer": "Abrir {{name}}"
   },
   "shortcuts": {
     "intro": "Las teclas de cada comando. Ctrl equivale a Cmd en macOS. En un terminal con el foco, Ctrl y una letra, y Alt y una tecla, van al programa que corre en él: un comando con esas teclas actúa fuera del terminal.",
@@ -1403,5 +1409,14 @@
     "whoseApp": "{{tool}}, de la app",
     "whoseOwn": "{{tool}}, tuya",
     "ready": "En este equipo"
+  },
+  "atHand": {
+    "list": "Servidores fijados y recientes",
+    "pinned": "Fijados",
+    "recent": "Recientes",
+    "pin": "Fijar",
+    "unpin": "Dejar de fijar",
+    "menu": "Servidores",
+    "menuEmpty": "Todavía no hay servidores"
   }
 }

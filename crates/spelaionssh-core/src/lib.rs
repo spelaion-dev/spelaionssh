@@ -24,6 +24,7 @@
 mod actor;
 pub mod agents;
 mod answers;
+pub mod at_hand;
 mod before_connect;
 mod charset;
 pub mod check;

@@ -101,6 +101,12 @@ export const commands = {
 	 *  it is there.
 	 */
 	mcpSetup: () => typedError<McpSetupItem, CommandError>(__TAURI_INVOKE("mcp_setup")),
+	/**  The servers at hand. */
+	atHand: () => typedError<AtHandItem_Serialize, CommandError>(__TAURI_INVOKE("at_hand")),
+	/**  Pins a server: it stays at hand, after the ones pinned before it. */
+	pinConnection: (key: ConnectionKeyItem_Deserialize) => typedError<null, CommandError>(__TAURI_INVOKE("pin_connection", { key })),
+	/**  Unpins a server. */
+	unpinConnection: (key: ConnectionKeyItem_Deserialize) => typedError<null, CommandError>(__TAURI_INVOKE("unpin_connection", { key })),
 	/**  Every `known_hosts`, line by line, read now. */
 	knownHosts: () => typedError<KnownHostsItem_Serialize, CommandError>(__TAURI_INVOKE("known_hosts")),
 	/**
@@ -471,6 +477,7 @@ export const commands = {
 
 /** Events */
 export const events = {
+	atHandChanged: makeEvent<AtHandChanged, AtHandChanged>("at-hand-changed"),
 	connectionsChanged: makeEvent<ConnectionsChanged, ConnectionsChanged>("connections-changed"),
 	editChanged: makeEvent<EditChanged, EditChanged>("edit-changed"),
 	forwardChanged: makeEvent<ForwardChanged, ForwardChanged>("forward-changed"),
@@ -578,6 +585,33 @@ export type AnswerItem = { kind: "cancel" } |
  *  only for a question that offers it (`canKeep`).
  */
 { kind: "secretUntilClosed"; secret: SecretText };
+
+/**  A server was pinned, unpinned, opened, moved or deleted: every window reads the list again. */
+export type AtHandChanged = null;
+
+/**
+ *  The pinned servers in the order they were pinned, then the recent ones that are not pinned,
+ *  the latest first. A key that no longer names a server is the page's to leave out.
+ */
+export type AtHandItem = AtHandItem_Serialize | AtHandItem_Deserialize;
+
+/**
+ *  The pinned servers in the order they were pinned, then the recent ones that are not pinned,
+ *  the latest first. A key that no longer names a server is the page's to leave out.
+ */
+export type AtHandItem_Deserialize = {
+	pinned: ConnectionKeyItem_Deserialize[],
+	recent: ConnectionKeyItem_Deserialize[],
+};
+
+/**
+ *  The pinned servers in the order they were pinned, then the recent ones that are not pinned,
+ *  the latest first. A key that no longer names a server is the page's to leave out.
+ */
+export type AtHandItem_Serialize = {
+	pinned: ConnectionKeyItem_Serialize[],
+	recent: ConnectionKeyItem_Serialize[],
+};
 
 /**  A connection, as an audit entry names it. */
 export type AuditConnectionItem = AuditConnectionItem_Serialize | AuditConnectionItem_Deserialize;

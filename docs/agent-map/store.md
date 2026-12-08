@@ -1,7 +1,7 @@
 # Store
 
 `crates/spelaionssh-store`: the local SQLite file (ADR-013), `ssh/state.db` in the personal
-folder. Audit entries, the windows to restore, recent servers.
+folder. Audit entries, the windows to restore, recent and pinned servers.
 
 ## State
 The file, its migrations and recent connections are in (SSH-45); the audit, migration 2
@@ -10,7 +10,10 @@ delete from any program, and `append_audit` / `audit` (latest first). The worksp
 migration 3 (SSH-46): `workspace_window`, `workspace_tab` and `workspace_node` (each tab's layout
 in preorder, a node naming its parent), saved whole every time; and `app_run`, whether the app
 is running, so the next start knows a crash from a close. A tab whose rows make no layout is
-left out when read, never an error. Each adds its tables as a new migration. Retention (ADR-013: a setting)
+left out when read, never an error. Pinned servers, migration 4 (SSH-137): `pinned_connection`,
+keyed as `recent_connection` is, in the order they were pinned; a server's move carries its pin
+and its recent row to its new key (`moved`, one transaction) and its deletion drops both
+(`forget`). Each adds its tables as a new migration. Retention (ADR-013: a setting)
 will need a migration that replaces the delete trigger with a rule of its own.
 
 ## How it is built

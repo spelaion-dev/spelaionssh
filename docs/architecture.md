@@ -35,7 +35,7 @@ on an experiment: see `adr/README.md`.
 | `spelaionssh-config` | The connections' files: model, folders and inheritance, team folders and the personal layer, trust and its snapshots, per-person variables, secret references, validation and `check`, imports and exports. No network. |
 | `spelaion-transport` | A chain of hops to a target: proxies, per-hop authentication, `known_hosts`. It yields an authenticated SSH connection to the target, or a byte stream to it (for Telnet). Started from SpelaionDB's `spelaion-ssh` and independent of the rest, so another product can use it (ADR-003). |
 | `spelaionssh-core` | Everything that happens with a connection: terminal sessions, input groups, the file client and the transfer queue, port forwards, agent access and the audit. It does not depend on Tauri. |
-| `spelaionssh-store` | The local SQLite file: audit entries, the workspace to restore, recent connections. |
+| `spelaionssh-store` | The local SQLite file: audit entries, the workspace to restore, recent and pinned connections. |
 | `spelaionssh-mcp` | The MCP server: tools over the core, with a non-interactive `Interaction`. |
 | `apps/cli` | The `spelaionssh` binary: `check` for a team repository's CI, and `mcp`. |
 | `apps/desktop` | The Tauri app and the React page: views over the core. |
@@ -143,7 +143,7 @@ can hold a connection open without a terminal.
 | Accepted host keys | The app's own `known_hosts`, beside the user's and the team folder's |
 | Live sessions, transfers, forwards, input groups | Actors in `spelaionssh-core` |
 | Screen contents and scrollback | The view (xterm.js); a view that attaches is rebuilt from the core's buffer (history) and its copy of the screen (ADR-020) |
-| Window layout, recents, audit | `spelaionssh-store` (SQLite) |
+| Window layout, recents and pins, audit | `spelaionssh-store` (SQLite) |
 | Preferences | A TOML file in the personal directory |
 
 ## What phase 0 must prove

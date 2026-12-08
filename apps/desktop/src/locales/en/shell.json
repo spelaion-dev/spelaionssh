@@ -107,6 +107,8 @@
       "openFolder": "open the team folder",
       "closeFolder": "close the team folder",
       "trust": "trust the team folder",
+      "pin": "pin the server",
+      "unpin": "unpin the server",
       "review": "read the changes",
       "accept": "accept the changes",
       "saveValues": "save the values",
@@ -1041,8 +1043,12 @@
       "import_openssh": "Import from OpenSSH…",
       "local_containers": "Show or hide this machine's containers",
       "new_local_shell": "New local shell",
-      "local_shell_beside": "Local shell beside the pane"
-    }
+      "local_shell_beside": "Local shell beside the pane",
+      "servers_menu": "Servers menu"
+    },
+    "servers": "Pinned and recent servers",
+    "commandsGroup": "Commands",
+    "openServer": "Open {{name}}"
   },
   "shortcuts": {
     "intro": "The keys of each command. Ctrl stands for Cmd on macOS. In a focused terminal, Ctrl and a letter, and Alt and a key, go to the program in it: a command with such keys acts outside the terminal.",
@@ -1403,5 +1409,14 @@
     "whoseApp": "{{tool}}, the app's",
     "whoseOwn": "{{tool}}, yours",
     "ready": "On this computer"
+  },
+  "atHand": {
+    "list": "Pinned and recent servers",
+    "pinned": "Pinned",
+    "recent": "Recent",
+    "pin": "Pin",
+    "unpin": "Unpin",
+    "menu": "Servers",
+    "menuEmpty": "No servers yet"
   }
 }

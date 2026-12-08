@@ -1,14 +1,18 @@
 import { type KeyboardEvent, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { AtHand } from "../atHand";
 import { type ConnectionItem_Serialize, type ConnectionKeyItem_Serialize, commands } from "../bindings";
-import { displayName } from "../connections";
+import { type Connection, displayName, keyText } from "../connections";
 import { type CommandId, filtered, needsTab, shownKeys } from "../keymap";
 import { paletteEntries, setupText, toolName } from "../tools";
 import { Dialog } from "./Dialog";
+import { Icon } from "./Icons";
 
-/** One line of the palette: a command, or a server opened in one of its tools. */
-type Item =
-  | { readonly kind: "command"; readonly id: CommandId; readonly title: string; readonly keys: string; readonly enabled: boolean }
+/** One line of the palette: a server at hand, a command, or a server opened in one of its
+ *  tools. */
+type Entry =
+  | { readonly kind: "server"; readonly id: string; readonly connection: Connection; readonly pinned: boolean }
+  | { readonly kind: "command"; readonly id: string; readonly command: CommandId }
   | {
       readonly kind: "tool";
       readonly id: string;
@@ -19,23 +23,30 @@ type Item =
     };
 
 /** The command palette (SSH-47, WORK-7): every command of the app this machine can run, found
- *  by the words typed, each with its keys. The arrows move, Enter runs the one selected, Escape
- *  closes. A command that needs a tab says so while there is none. Once something is typed, the
- *  servers' tools that match follow the commands (SSH-128): "Open web-1 in Remote Desktop". */
+ *  by the words typed, each with its keys. Before anything is typed, the pinned and recent
+ *  servers come first (SSH-137), each opened as from the side panel. Once something is typed,
+ *  the servers' tools that match follow the commands (SSH-128): "Open web-1 in Remote Desktop".
+ *  The arrows move, Enter runs the one selected, Escape closes. A command that needs a tab says
+ *  so while there is none. */
 export function CommandPalette({
   hasTab,
   hidden,
+  atHand,
   onCancel,
   onRun,
   onTool,
+  onOpenServer,
 }: {
   hasTab: boolean;
   /** Commands this machine has nothing for, left out (this machine's containers without an
    *  engine, SSH-183). */
   hidden: readonly CommandId[];
+  /** The pinned and recent servers, shown while nothing is typed. */
+  atHand: AtHand;
   onCancel: () => void;
   onRun: (id: CommandId) => void;
   onTool: (key: ConnectionKeyItem_Serialize, tool: string) => void;
+  onOpenServer: (connection: Connection) => void;
 }) {
   const { t } = useTranslation("shell");
   const id = useId();
@@ -52,18 +63,22 @@ export function CommandPalette({
     };
   }, []);
   const title = (command: CommandId) => t(`palette.commands.${command}`);
-  const usable = (command: CommandId) => hasTab || !needsTab(command);
   const shownTool = (name: string, builtIn: boolean) => {
     const named = toolName(name, builtIn);
     return t(named.key, { ...named.values });
   };
-  const items: Item[] = [
+  const servers: Entry[] =
+    query.trim() === ""
+      ? [
+          ...atHand.pinned.map((connection): Entry => ({ kind: "server", id: `pinned-${keyText(connection.key)}`, connection, pinned: true })),
+          ...atHand.recent.map((connection): Entry => ({ kind: "server", id: `recent-${keyText(connection.key)}`, connection, pinned: false })),
+        ]
+      : [];
+  const rest: Entry[] = [
     ...filtered(query, title)
       .filter((command) => !hidden.includes(command.id))
-      .map(
-      (command): Item => ({ kind: "command", id: command.id, title: title(command.id), keys: shownKeys(command.id), enabled: usable(command.id) }),
-    ),
-    ...paletteEntries(connections, query, displayName, (tool) => shownTool(tool.name, tool.builtIn)).map((entry): Item => {
+      .map((command): Entry => ({ kind: "command", id: command.id, command: command.id })),
+    ...paletteEntries(connections, query, displayName, (tool) => shownTool(tool.name, tool.builtIn)).map((entry): Entry => {
       const missing = setupText(entry.tool.setup);
       return {
         kind: "tool",
@@ -75,17 +90,37 @@ export function CommandPalette({
       };
     }),
   ];
-  const index = Math.min(selected, Math.max(items.length - 1, 0));
-  const run = (item: Item) => {
-    switch (item.kind) {
+  const found = [...servers, ...rest];
+  const index = Math.min(selected, Math.max(found.length - 1, 0));
+  const usable = (entry: Entry) => {
+    switch (entry.kind) {
+      case "server":
+        return true;
       case "command":
-        if (item.enabled) onRun(item.id);
+        return hasTab || !needsTab(entry.command);
+      case "tool":
+        return entry.missing === null;
+      default: {
+        const unknown: never = entry;
+        return unknown;
+      }
+    }
+  };
+  const optionId = (entry: Entry) => `${id}-${entry.kind}-${entry.id.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+  const run = (entry: Entry) => {
+    if (!usable(entry)) return;
+    switch (entry.kind) {
+      case "server":
+        onOpenServer(entry.connection);
+        return;
+      case "command":
+        onRun(entry.command);
         return;
       case "tool":
-        if (item.missing === null) onTool(item.key, item.tool);
+        onTool(entry.key, entry.tool);
         return;
       default: {
-        const unknown: never = item;
+        const unknown: never = entry;
         return unknown;
       }
     }
@@ -94,14 +129,55 @@ export function CommandPalette({
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;
-      setSelected((index + step + items.length) % Math.max(items.length, 1));
+      setSelected((index + step + found.length) % Math.max(found.length, 1));
     } else if (event.key === "Enter") {
       event.preventDefault();
-      const item = items[index];
-      if (item) run(item);
+      const entry = found[index];
+      if (entry) run(entry);
     }
   };
-  const optionId = (item: Item) => `${id}-${item.kind}-${item.id.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+  const line = (entry: Entry, at: number) => {
+    const enabled = usable(entry);
+    const common = {
+      id: optionId(entry),
+      role: "option",
+      "aria-selected": at === index,
+      "aria-disabled": enabled ? undefined : true,
+      className: at === index ? "palette-item palette-item-selected" : "palette-item",
+      onMouseMove: () => setSelected(at),
+      onClick: () => run(entry),
+    } as const;
+    switch (entry.kind) {
+      case "server": {
+        const listing = entry.connection.listing;
+        return (
+          <li key={`${entry.kind}-${entry.id}`} {...common}>
+            <Icon name={entry.pinned ? "pin" : "recent"} />
+            <span className="palette-title">{t("palette.openServer", { name: displayName(entry.connection) })}</span>
+            {listing.kind === "server" && <span className="palette-keys">{listing.host}</span>}
+          </li>
+        );
+      }
+      case "command":
+        return (
+          <li key={`${entry.kind}-${entry.id}`} {...common}>
+            <span className="palette-title">{title(entry.command)}</span>
+            <span className="palette-keys">{enabled ? shownKeys(entry.command) : t("palette.unavailable")}</span>
+          </li>
+        );
+      case "tool":
+        return (
+          <li key={`${entry.kind}-${entry.id}`} {...common}>
+            <span className="palette-title">{entry.title}</span>
+            <span className="palette-keys">{entry.missing ?? ""}</span>
+          </li>
+        );
+      default: {
+        const unknown: never = entry;
+        return unknown;
+      }
+    }
+  };
   return (
     <Dialog title={t("palette.title")} size="md" onCancel={onCancel}>
       <input
@@ -110,7 +186,7 @@ export function CommandPalette({
         role="combobox"
         aria-expanded="true"
         aria-controls={`${id}-list`}
-        aria-activedescendant={items[index] ? optionId(items[index]) : undefined}
+        aria-activedescendant={found[index] ? optionId(found[index]) : undefined}
         aria-label={t("palette.search")}
         placeholder={t("palette.search")}
         value={query}
@@ -121,29 +197,22 @@ export function CommandPalette({
         }}
         onKeyDown={onKey}
       />
-      {items.length === 0 ? (
+      {found.length === 0 ? (
         <p className="field-help">{t("palette.none")}</p>
       ) : (
         <ul id={`${id}-list`} className="palette-list" role="listbox" aria-label={t("palette.title")}>
-          {items.map((item, at) => {
-            const enabled = item.kind === "command" ? item.enabled : item.missing === null;
-            const side = item.kind === "command" ? (enabled ? item.keys : t("palette.unavailable")) : (item.missing ?? "");
-            return (
-              <li
-                key={`${item.kind}-${item.id}`}
-                id={optionId(item)}
-                role="option"
-                aria-selected={at === index}
-                aria-disabled={enabled ? undefined : true}
-                className={at === index ? "palette-item palette-item-selected" : "palette-item"}
-                onMouseMove={() => setSelected(at)}
-                onClick={() => run(item)}
-              >
-                <span className="palette-title">{item.title}</span>
-                <span className="palette-keys">{side}</span>
-              </li>
-            );
-          })}
+          {servers.length > 0 && (
+            <li role="presentation" className="palette-group">
+              {t("palette.servers")}
+            </li>
+          )}
+          {servers.map((entry, at) => line(entry, at))}
+          {servers.length > 0 && rest.length > 0 && (
+            <li role="presentation" className="palette-group">
+              {t("palette.commandsGroup")}
+            </li>
+          )}
+          {rest.map((entry, at) => line(entry, servers.length + at))}
         </ul>
       )}
     </Dialog>

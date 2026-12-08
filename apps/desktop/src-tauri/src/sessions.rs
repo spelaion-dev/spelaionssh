@@ -850,6 +850,7 @@ pub async fn open_session(
         .open(&key, size.into(), interaction)
         .await
         .map_err(not_opened)?;
+    crate::at_hand::record(window.app_handle(), crate::at_hand::Change::Opened(key)).await;
     Ok(SessionIdItem(session.0))
 }
 
