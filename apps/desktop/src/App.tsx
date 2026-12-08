@@ -38,7 +38,7 @@ import { Sidebar } from "./components/Sidebar";
 import { TabStrip } from "./components/TabStrip";
 import { ContainersPanel, type OpenIn } from "./components/ContainersPanel";
 import { TerminalView } from "./components/TerminalView";
-import { type ContainersOf, type ContainerTab, containerTab, localContainerTab } from "./containers";
+import { type ContainersOf, type ContainerTab, containerFilesTab, containerTab, localContainerTab } from "./containers";
 import { UpdateDialog, UpdateNotice } from "./components/Updates";
 import { TransfersPanel, useTransfers } from "./components/TransfersPanel";
 import { ForwardsPanel, useForwards, useTools } from "./components/ForwardsPanel";
@@ -553,6 +553,12 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     setTabs((now) => addedTab(now, tab));
     return null;
   };
+  /** Opens a container's files on their own (SSH-97): a pane or tab with no terminal, its
+   *  explorer reaching them through the host's engine. */
+  const openContainerFiles = (host: Tab, container: { readonly engine: ContainerTab["engine"]; readonly name: string }, where: OpenIn) => {
+    const tab = containerFilesTab(host, container, newTabId());
+    setTabs((now) => (where === "pane" ? splitTab(now, host.id, "row", tab) : addedTab(now, tab)));
+  };
 
   /** Opens a shell of this computer (SSH-108), the one the settings name or the system's own:
    *  in a tab of its own (`null`), or in a pane beside the focused pane of tab `beside.leader`.
@@ -584,7 +590,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       openLocalShell(null);
       return;
     }
-    if (tab.container) {
+    if (tab.container && tab.session.kind !== "noTerminal") {
       void openContainer(tab, tab.container, "tab");
       return;
     }
@@ -1065,6 +1071,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                       <ContainersPanel
                         of={{ kind: "host", tab: pane }}
                         onOpen={(container, where) => openContainer(pane, container, where)}
+                        onFiles={(container, where) => openContainerFiles(pane, container, where)}
                         onClose={() => setContainersFor(null)}
                       />
                     )}
@@ -1375,7 +1382,7 @@ function TabContent({
     case "opening":
       return <p className="session-status">{t("session.opening")}</p>;
     case "noTerminal":
-      return <FileExplorer connection={tab.key} name={tab.name} />;
+      return <FileExplorer connection={tab.key} name={tab.name} container={tab.container} />;
     case "refused":
       return (
         <p className="session-status session-trouble" role="alert">
@@ -1486,7 +1493,7 @@ function TabContent({
                 onTitle={(title) => onTitle(session.session, title)}
               />
               {/* Beside the terminal, on the session's connection when it can be (ADR-021). */}
-              {tab.filesPanel && <FileExplorer connection={tab.key} name={tab.name} />}
+              {tab.filesPanel && <FileExplorer connection={tab.key} name={tab.name} container={tab.container} />}
             </div>
           )}
           {logsOpen.has(session.session) && (

@@ -915,13 +915,19 @@ impl Files {
 
     /// The folder the explorer opens in (TERM-10, SSH-120): the server's `[session]
     /// start_directory` when it names a folder this account can open, else the home folder,
-    /// saying which directory it could not open and why. `/` when the server gives no home.
+    /// saying which directory it could not open and why. `/` when the server gives no home. A
+    /// container's files (SSH-97) start in its own `.`: the directory named is the host's.
     pub async fn start_folder(&self) -> StartFolder {
         let home = self
             .real_path(&RemotePath::from("."))
             .await
             .unwrap_or_else(|_| RemotePath::from("/"));
-        let Some(written) = self.opener.connection.session.start_directory.clone() else {
+        // The directory the connection's file names is its server's, never a container's.
+        let written = match self.opener.inside {
+            Some(_) => None,
+            None => self.opener.connection.session.start_directory.clone(),
+        };
+        let Some(written) = written else {
             return StartFolder {
                 path: home,
                 not_opened: None,

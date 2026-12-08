@@ -50,7 +50,7 @@ fn fixture() -> Option<(Core, tempfile::TempDir)> {
         "servers/dockerhost.toml",
         format!(
             "schema_version = 1\nhost = \"dockerhost\"\nuser = \"{}\"\nauth = [\"key\"]\n\
-             identity_file = '{}'\ntunnel = \"route\"\n",
+             identity_file = '{}'\ntunnel = \"route\"\n\n[session]\nstart_directory = \"/tmp\"\n",
             env::SSH_USER,
             key.display()
         ),
@@ -264,6 +264,13 @@ async fn a_container_s_files_through_two_hops_are_listed_and_copied_both_ways_ch
             .display(),
         "/",
         "the container's working folder"
+    );
+    // The host's start directory is the host's: the container's files start in its own `.`.
+    let start = files.start_folder().await;
+    assert_eq!(start.path.display(), "/");
+    assert!(
+        start.not_opened.is_none(),
+        "nothing to say about the host's directory"
     );
 
     // Listed: the image's own file, with its size and kind.

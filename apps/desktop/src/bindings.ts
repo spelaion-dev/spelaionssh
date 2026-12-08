@@ -124,6 +124,12 @@ export const commands = {
 	 *  one with its questions asked in this window.
 	 */
 	filesOpen: (key: ConnectionKeyItem_Deserialize) => typedError<ExplorerItem_Serialize, CommandError>(__TAURI_INVOKE("files_open", { key })),
+	/**
+	 *  Opens the files of the container `name` of a connection's host, run by its `engine`
+	 *  (SSH-97, CONT-5): through the host's engine on its connection, the core checking the name
+	 *  and what the image has.
+	 */
+	filesOpenContainer: (key: ConnectionKeyItem_Deserialize, engine: ContainerEngineItem, name: string) => typedError<ExplorerItem_Serialize, CommandError>(__TAURI_INVOKE("files_open_container", { key, engine, name })),
 	/**  Closes an explorer: its SFTP channel goes, and its connection with it if nothing else uses it. */
 	filesClose: (handle: number) => typedError<null, CommandError>(__TAURI_INVOKE("files_close", { handle })),
 	/**  Every entry of the folder `path`, its owners named where the server can say. */
@@ -753,6 +759,16 @@ command: string } |
 { kind: "transferNotDone"; detail: string } | 
 /**  A file operation did not happen (SSH-53): the core's message, naming the path. */
 { kind: "filesFailed"; detail: string } | 
+/**
+ *  The container's image has no shell, and its files are reached through one (SSH-97):
+ *  nothing of them can be done. The container's name.
+ */
+{ kind: "containerNoShell"; container: string } | 
+/**
+ *  The container's image lacks the program this needs (SSH-97): its name and the
+ *  container's.
+ */
+{ kind: "containerLacks"; container: string; program: string } | 
 /**  The question is no longer waiting: answered already, or its session was closed. */
 { kind: "promptGone" } | 
 /**  The key was not loaded into the agent: why, in the person's terms (never a passphrase). */
@@ -1197,6 +1213,10 @@ export type ExplorerItem_Deserialize = {
 	 *  not UTF-8, times and owner names cannot be shown or changed.
 	 */
 	withoutSftp: boolean,
+	/**  The container whose files these are (SSH-97), by its name; `null` for the server's. */
+	container?: string | null,
+	/**  What its image has no program for: turned off in the explorer, saying why. */
+	unavailable: UnavailableItem[],
 };
 
 /**  An explorer opened: its handle, and the folder it starts in. */
@@ -1216,6 +1236,10 @@ export type ExplorerItem_Serialize = {
 	 *  not UTF-8, times and owner names cannot be shown or changed.
 	 */
 	withoutSftp: boolean,
+	/**  The container whose files these are (SSH-97), by its name; `null` for the server's. */
+	container: string | null,
+	/**  What its image has no program for: turned off in the explorer, saying why. */
+	unavailable: UnavailableItem[],
 };
 
 /**  What an export carried. */
@@ -1310,6 +1334,12 @@ export type FieldChangeItem_Serialize = {
 	 */
 	weakensConnection: boolean,
 };
+
+/**
+ *  What the explorer does to a container's files that its image may lack a program for
+ *  (SSH-97).
+ */
+export type FileActionItem = "download" | "upload" | "makeFolder" | "rename" | "delete" | "permissions";
 
 /**  A file that does not load: the file, its line and column when known (from 1), and why. */
 export type FileProblemItem = FileProblemItem_Serialize | FileProblemItem_Deserialize;
@@ -3040,6 +3070,12 @@ export type TransferStateItem_Serialize = { kind: "queued"; waiting: WaitingItem
 
 /**  The finished transfers were cleared, told to every window: each lists the queue again. */
 export type TransfersCleared = null;
+
+/**  An action the container's image has no program for, and that program. */
+export type UnavailableItem = {
+	action: FileActionItem,
+	program: string,
+};
 
 /**  What a check found. */
 export type UpdateCheckItem = UpdateCheckItem_Serialize | UpdateCheckItem_Deserialize;

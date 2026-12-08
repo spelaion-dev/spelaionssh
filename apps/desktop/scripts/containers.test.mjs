@@ -1,7 +1,8 @@
 // A host's containers in the window, the logic that needs no window (src/containers.ts, SSH-95).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { confirmations, confirmationsOf, containerTab, filtered, localContainerTab, placeOf, stateKey, THIS_MACHINE } from "../src/containers.ts";
+import { hasFiles } from "../src/connections.ts";
+import { confirmations, confirmationsOf, containerFilesTab, containerTab, filtered, localContainerTab, placeOf, stateKey, THIS_MACHINE } from "../src/containers.ts";
 
 const container = (name, image, state) => ({ id: `id-${name}`, name, image, state: { state }, status: "", labels: {} });
 const LIST = [container("web", "nginx:1", "running"), container("db", "postgres:16", "exited"), container("job", "busybox", "created")];
@@ -55,4 +56,14 @@ test("a local container's session is a tab of no connection, named after the con
 test("no configuration id can be this machine's key", () => {
   assert.ok(THIS_MACHINE.id.includes(":"));
   assert.equal(THIS_MACHINE.folder, null);
+});
+
+test("a container's files are a tab of their own with no terminal, which shows files and splits into its shell", () => {
+  const host = { kind: "connection", id: 1, key: { folder: null, id: "docker" }, name: "Docker host", host: "h", protocol: "ssh", user: "u", guardedType: null, environment: null, session: { kind: "open", session: 5 }, customName: "mine", remoteTitle: "t", quick: null, container: null, filesPanel: true };
+  const tab = containerFilesTab(host, { engine: "podman", name: "web" }, 4);
+  assert.deepEqual(tab, { ...host, id: 4, name: "web", session: { kind: "noTerminal" }, customName: null, remoteTitle: null, container: { engine: "podman", name: "web", session: "shell", on: "host" }, filesPanel: false });
+  assert.equal(hasFiles(tab), true, "a container's tab shows the container's files");
+  assert.equal(hasFiles(containerTab(host, { engine: "docker", name: "web", session: "shell", on: "host" }, 9, 5)), true, "and so does its shell's, beside it");
+  const local = localContainerTab({ engine: "docker", name: "db", session: "shell", on: "local" }, 7, 6);
+  assert.equal(hasFiles(local), false, "this machine's containers have no files to show yet");
 });

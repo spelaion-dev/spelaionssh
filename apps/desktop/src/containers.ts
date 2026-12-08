@@ -123,3 +123,20 @@ export function localContainerTab(container: ContainerTab, session: number, id: 
     filesPanel: false,
   };
 }
+
+/** The tab of a container's files alone (SSH-97), as tab `id`: no terminal, its explorer
+ *  opening the container's files through its host's engine. A split of it opens the
+ *  container's shell. */
+export function containerFilesTab(host: Tab, container: { readonly engine: ContainerEngineItem; readonly name: string }, id: number): Tab {
+  return {
+    ...host,
+    id,
+    name: container.name,
+    session: { kind: "noTerminal" },
+    customName: null,
+    remoteTitle: null,
+    quick: null,
+    container: { ...container, session: "shell", on: "host" },
+    filesPanel: false,
+  };
+}

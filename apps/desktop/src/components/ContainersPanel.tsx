@@ -1,6 +1,6 @@
 import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { type ContainerActionItem, type ContainerItem, type ContainerSessionItem, type CommandError, commands, type HostContainersItem } from "../bindings";
+import { type ContainerActionItem, type ContainerEngineItem, type ContainerItem, type ContainerSessionItem, type CommandError, commands, type HostContainersItem } from "../bindings";
 import { type ContainersOf, type ContainerTab, confirmationsOf, filtered, placeOf, stateKey } from "../containers";
 import { errorText } from "../errorText";
 import { shownKeys } from "../keymap";
@@ -16,14 +16,15 @@ type Listing =
 /** Where a container's session opens. */
 export type OpenIn = "pane" | "tab";
 
-/** A host's containers beside its session's terminal (SSH-95, CONT-1 to CONT-4), or this
+/** A host's containers beside its session's terminal (SSH-95, CONT-1 to CONT-5), or this
  *  machine's own in the side panel (SSH-183, CONT-13): their state as text, a filter, and a
- *  shell, the logs, start, stop and restart. A change asks first, twice on a server whose
- *  environment type is guarded. The arrows move in the list, Enter opens the shell, Escape
- *  closes the panel. This machine's open in a tab of their own. */
+ *  shell, the logs, a host's container's files (SSH-97), start, stop and restart. A change asks
+ *  first, twice on a server whose environment type is guarded. The arrows move in the list,
+ *  Enter opens the shell, Escape closes the panel. This machine's open in a tab of their own. */
 export function ContainersPanel({
   of,
   onOpen,
+  onFiles,
   onClose,
 }: {
   /** Whose: a host's tab (its connection, its name and whether its type is guarded), or this
@@ -31,6 +32,8 @@ export function ContainersPanel({
   of: ContainersOf;
   /** Opens a container's session; says why it did not open, or `null`. */
   onOpen: (container: ContainerTab, where: OpenIn) => Promise<CommandError | null>;
+  /** A host's container's files, in the explorer (SSH-97); this machine's have none yet. */
+  onFiles?: (container: { readonly engine: ContainerEngineItem; readonly name: string }, where: OpenIn) => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation("shell");
@@ -229,6 +232,11 @@ export function ContainersPanel({
         <button type="button" className="button" disabled={disabled} onClick={() => open("logs")}>
           {t("containers.logs")}
         </button>
+        {of.kind === "host" && onFiles && (
+          <button type="button" className="button" disabled={disabled} onClick={() => engine && current && onFiles({ engine, name: current.name }, openIn)}>
+            {t("containers.files")}
+          </button>
+        )}
         {(["start", "stop", "restart"] as const).map((action) => (
           <button
             key={action}

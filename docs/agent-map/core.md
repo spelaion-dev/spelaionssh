@@ -523,6 +523,25 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   is on the session's connection, which only the session's lease keeps (see "A server's connections"
   above).
 
+- A container's files (SSH-97, CONT-5): `Core::open_container_files` checks the name
+  (`files::Inside::new`, `container_name`), takes the host's connection on its route and holds
+  it (`Routes::hold`, the `Lease` kept in `Files`), and opens a `Files` with no explorer
+  channel whose `Opener` has `inside`: every operation of SSH-57's commands then runs as
+  `<engine> exec [-i] NAME sh -c '<fixed script>' sh '<path>'…` (`command_line`, ADR-022): the
+  script a constant (`Script`, each one tested to hold no `'`, `\` or `!`), the paths after it
+  as the container's `$1`, `$2`, so no shell reads them again. The host's shell is probed
+  (`SHELL_PROBE`) first, as for any quoted path. Contents go by `cat` (`cat_download`,
+  `cat_upload` through a `.spelaion-part` file and `mv`), which `scp_download`/`scp_upload`
+  call in its place, so the transfer queue and edits work unchanged. The image is asked once,
+  at open, which of `PROGRAMS` it lacks (`LACKING`): no `sh` refuses with
+  `NoShellInContainer`, no `stat` with `ContainerLacks`, and any other makes the operations
+  that need it refuse before anything is sent (`Files::unavailable`, for the window). Docker
+  writes "executable file not found" on stdout, not stderr. A rename onto a name that exists
+  refuses (`MOVE_KEEPING`, status 17): `mv -n` alone moved the file into a folder of that
+  name, which SSH-57's servers did too. Tested through both bastions
+  (`tests/container_files.rs`): list, a 3 MiB file and a tree through the queue up and back,
+  the container's own `sha256sum` compared; every change; a name made to run a command, with
+  nothing created in the container or on its host; `bare`, `lean`, `idle` and hostile names.
 - A container saved as a connection (SSH-96): `actor::live_ssh`, once the channel is open and
   before the shell starts, calls `containers::find_saved` when the connection has a
   `SavedContainer`: the engine's fixed `list_command` on its own channel (`exec_to_end`, 20 s at

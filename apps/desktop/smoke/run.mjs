@@ -615,6 +615,22 @@ async function containersPanel(page) {
   await page.waitFor("the container's answer", `[...document.querySelectorAll('.tab-panel:not([hidden]) .pane[data-focused] .xterm-rows > div')].some((r) => r.textContent.trim() === 'in-container-42')`);
   await page.shot("18-container-shell");
   log("a container's shell opened from the panel, in a pane beside its host's");
+  step = "a container's files from the panel, in a tab of their own (SSH-97)";
+  // The "files" container's files (SSH-97), in a tab of their own: listed through the host's
+  // engine, a folder opened.
+  const filesRow = await page.mark("the files container's row", `[...document.querySelectorAll('.containers-row')].find((r) => r.querySelector('.containers-name')?.textContent === 'files')`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(filesRow)}).click(), true)`);
+  const inTab = await page.mark("Open in: a tab", `[...document.querySelectorAll('.containers-open-in [role=radio]')].find((b) => b.textContent.trim() === 'a tab')`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(inTab)}).click(), true)`);
+  const filesButton = await page.mark("the Files button", `[...document.querySelectorAll('.containers-actions button')].find((b) => !b.disabled && b.textContent.trim() === 'Files')`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(filesButton)}).click(), true)`);
+  await page.waitFor("the container's files in a tab", `[...document.querySelectorAll('.tab-panel:not([hidden]) .files-status')].some((s) => s.textContent.includes('in the container files')) && [...document.querySelectorAll('.tab-panel:not([hidden]) .files-name')].some((n) => n.textContent === 'data')`);
+  const dataRow = await page.mark("the data folder", `[...document.querySelectorAll('.tab-panel:not([hidden]) .files-row')].find((r) => r.querySelector('.files-name')?.textContent === 'data')`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(dataRow)}).dispatchEvent(new MouseEvent("dblclick", { bubbles: true })), true)`);
+  await page.waitFor("the container's /data", `[...document.querySelectorAll('.tab-panel:not([hidden]) .files-name')].some((n) => n.textContent === 'hello.txt')`);
+  await page.shot("18a-container-files");
+  log("a container's files listed from the panel, in a tab of their own");
+  await page.closeTab("files");
   // The tab shows its focused pane, the container's: closing it closes both panes, asking first.
   await page.closeTab("app", { asks: true });
 }
