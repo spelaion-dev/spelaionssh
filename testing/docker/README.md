@@ -138,6 +138,11 @@ and the Telnet server logs in.
   OpenSSH's defaults (9.8 and later) a few runs back to back made the servers refuse those
   addresses for minutes (`Disconnected` during the handshake). Everything else keeps OpenSSH's
   defaults.
+- Each server may use up to 512 MB (`mem_limit`). With 64 MB, the target's page cache filled
+  its memory during the transfers tests on CI, and the kernel killed the sshd of a test's
+  connection: the client saw its channels end mid-upload (russh-sftp says "sender dropped"),
+  and the server's log said only `mm_reap: preauth child terminated by signal 9`. That line
+  in a server's log means the kernel killed it for memory, not that the client closed it.
 - Proxies: user `proxyuser`, password `proxy-pass` on 24280 and 24281; 24282 and 24283 ask for nothing (their SOCKS5 offers only "no authentication", their HTTP proxy no `Proxy-Authorization`).
 - bastion1's three host keys: a client asking with the default order (ed25519 first, as
   OpenSSH's and `russh`'s do) is shown the ed25519 one; asking for ECDSA or RSA first shows
