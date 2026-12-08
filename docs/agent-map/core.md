@@ -374,6 +374,13 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   together share one login, and while the person is asked something (a password, a second
   connection) the route's other requests wait. Its requests are a channel for a session
   (`Routes::session`) and a channel released (`Lease`, dropped after the channel).
+- **A connection closes when the last lease goes** (`Pooled::channels` and `Pooled::holds`),
+  never by counting the channels the server still has open: a container session whose
+  program ended has its channel closed by the server, and asks the engine why on another
+  channel while it holds its lease (`container_reason`). Counting open channels closed the
+  connection under it whenever another session or command let go first (the logs test's
+  failures on CI, "the route is closed"). A lease names its connection by `Pooled::id`, never
+  by its number, which a later connection takes again.
 - A request whose requester went away (the session closed while connecting) is abandoned:
   the actor watches the reply's `closed()` while it connects or asks.
 - A connection is reused only for the same resolution of the connection (endpoint, route,
@@ -440,6 +447,12 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   program ends. Tested through both bastions (`tests/container_sessions.rs`): a shell in `app`
   with a resize and its own exit status; `talker`'s logs followed; `talker` stopped under its
   shell and its logs, both `ContainerEnded`; hostile names opening nothing.
+- What the logs test's failures found (2026-12-08): Docker answers `inspect` about a container
+  only once `docker stop` is over, which under load came up to 5 s after its program had
+  ended (and both sessions' channels with it). A question still unanswered is not "running":
+  `container_reason` waits for it `CONTAINER_ANSWER_GRACE` past the settle time. Its channel
+  is on the session's connection, which only the session's lease keeps (see "A server's connections"
+  above).
 
 ## Kubernetes (`src/kube.rs`, SSH-99)
 - `Kubectl` holds the program found and the kubeconfig named; each listing builds its

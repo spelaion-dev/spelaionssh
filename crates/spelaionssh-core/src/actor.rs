@@ -1532,6 +1532,12 @@ const LOGS_SETTLE: Duration = Duration::from_secs(20);
 /// The same for a shell, whose end is far more often the person's `exit` than a stop.
 const SHELL_SETTLE: Duration = Duration::from_secs(3);
 
+/// How long past [`LOGS_SETTLE`] or [`SHELL_SETTLE`] a question the engine has not answered yet
+/// is still waited for. An engine says nothing of a container while it finishes stopping it:
+/// Docker answers `inspect` only once `docker stop` is over, which under load is seconds after
+/// the container's program ended. An answer that has not come is not "running".
+const CONTAINER_ANSWER_GRACE: Duration = Duration::from_secs(15);
+
 /// The pause between two questions to the engine while it settles.
 const CONTAINER_ASK_AGAIN: Duration = Duration::from_millis(150);
 
@@ -1547,7 +1553,9 @@ enum ContainerAnswer {
 /// Why a container or pod session's program ended (SSH-94, SSH-104): its container stopped, if
 /// its engine (or the host's `kubectl`, for a pod) says
 /// it no longer runs (or no longer has it) within [`LOGS_SETTLE`] or [`SHELL_SETTLE`]; else the
-/// program itself ended. Asked on a channel of the same connection, with the checked name.
+/// program itself ended. A question asked within that time is waited for up to
+/// [`CONTAINER_ANSWER_GRACE`] longer. Asked on a channel of the same connection, with the
+/// checked name; the session's lease keeps that connection, though its own channel is closed.
 async fn container_reason(
     connection: &Connection,
     target: &crate::containers::InContainer,
@@ -1562,8 +1570,9 @@ async fn container_reason(
         crate::containers::ContainerSession::Shell => SHELL_SETTLE,
     };
     let deadline = Instant::now() + settle;
+    let last_answer = deadline + CONTAINER_ANSWER_GRACE;
     loop {
-        let left = deadline.saturating_duration_since(Instant::now());
+        let left = last_answer.saturating_duration_since(Instant::now());
         match ask_container(connection, &command, runs, left).await {
             ContainerAnswer::Stopped => return DisconnectReason::ContainerEnded { exit_status },
             ContainerAnswer::Running | ContainerAnswer::Unknown if Instant::now() < deadline => {
