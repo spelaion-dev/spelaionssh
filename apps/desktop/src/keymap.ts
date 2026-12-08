@@ -11,6 +11,8 @@ export type CommandId =
   | "forwards_panel"
   | "local_containers"
   | "full_screen"
+  | "new_window"
+  | "move_to_new_window"
   | "open_settings"
   | "new_connection"
   | "quick_connect"
@@ -45,6 +47,8 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: "forwards_panel", keys: "" },
   { id: "local_containers", keys: "" },
   { id: "full_screen", keys: "F11" },
+  { id: "new_window", keys: "Ctrl+Shift+N" },
+  { id: "move_to_new_window", keys: "Ctrl+Shift+M" },
   { id: "open_settings", keys: "Ctrl+," },
   { id: "new_connection", keys: "" },
   { id: "quick_connect", keys: "" },
@@ -89,7 +93,7 @@ export function fixedKeys(id: CommandId, mac: boolean): string {
 
 /** Keys taken by other parts of the app, which no command may have: the panes' (split, close,
  *  zoom, the containers beside one, and the arrows that focus, resize and swap) and the
- *  windows' (SSH-41). */
+ *  terminal's search. The windows' (SSH-41) are commands now, whose keys can be changed. */
 export const RESERVED: readonly string[] = [
   "Shift+Alt++",
   "Shift+Alt+=",
@@ -111,8 +115,6 @@ export const RESERVED: readonly string[] = [
   "Ctrl+Alt+ArrowUp",
   "Ctrl+Alt+ArrowDown",
   "Ctrl+Shift+F",
-  "Ctrl+Shift+M",
-  "Ctrl+Shift+N",
 ];
 
 const NAMED = new Set([
@@ -265,6 +267,7 @@ export function needsTab(id: CommandId): boolean {
     case "search_scrollback":
     case "toggle_files":
     case "containers":
+    case "move_to_new_window":
       return true;
     case "command_palette":
     case "toggle_side_panel":
@@ -272,6 +275,7 @@ export function needsTab(id: CommandId): boolean {
     case "forwards_panel":
     case "local_containers":
     case "full_screen":
+    case "new_window":
     case "open_settings":
     case "new_connection":
     case "quick_connect":

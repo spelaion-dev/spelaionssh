@@ -274,8 +274,8 @@ in. A new action is added to this table in the same change.
 - **Every command is in the command palette** (Ctrl+Shift+P, SSH-47), with its keys. The
   commands and their default keys live in `src/keymap.ts`; the person changes them in Settings'
   Shortcuts, saved in `[shortcuts]` of `ssh/settings.toml`, so they survive a restart. Two
-  commands never share keys, and the keys below that are not a command's (the panes', the
-  windows', a list's) cannot be given to one.
+  commands never share keys, and the keys below that are not a command's (the panes', a
+  list's) cannot be given to one.
 - Keys are never in a translation: a text that mentions a key interpolates it (`{{shortcut}}`),
   written for the reader's system (`Ctrl+B`, `⌘B` on macOS), and a tooltip names the keys in
   force, not the defaults.
@@ -292,15 +292,13 @@ in. A new action is added to this table in the same change.
 
 | Where | Keys |
 |---|---|
-| Anywhere, a terminal focused or not (the person can change them) | Ctrl+Shift+P the command palette; F11 full screen; Ctrl+, open Settings |
+| Anywhere, a terminal focused or not (the person can change them) | Ctrl+Shift+P the command palette; F11 full screen; Ctrl+, open Settings; Ctrl+Shift+N a new, empty window; Ctrl+Shift+M move the focused pane (the tab, when it is not split) to a new window, its session kept (SSH-41, SSH-179) |
 | Anywhere but a focused terminal (the person can change them) | Ctrl+B hide the side panel, or bring it back; Ctrl+W close the tab in front (asking first when its session is live); Ctrl+PageDown and Ctrl+PageUp the next and previous tab |
 | Commands with no keys by default, in the palette | New connection, Quick connect, Open a team folder, Network profiles, Import from OpenSSH, Rename, Duplicate and Reconnect the tab, Tile the panes, Keys and agents, Known hosts, Show or hide the server's files, Show or hide the transfers, Show or hide the forwards, Show or hide this machine's containers (only where it has an engine) (each can be given keys); Search the scrollback, with the terminal's own Ctrl+Shift+F (⌘F), which no command can take |
 | The command palette | type to filter by words; ↑ ↓ select; Enter runs; Escape closes |
 | Settings' Shortcuts | Change… then the new keys (Escape cancels); No shortcut; Default |
 | The Settings dialog | Escape, or the keys of "Close the tab", close it; the app's other shortcuts do nothing while it is open |
-| Windows (SSH-41, not changeable) | Ctrl+Shift+N a new window; Ctrl+Shift+M move the tab to a new window |
 | A split tab, a terminal focused or not (Windows Terminal's keys) | Alt+Shift+Plus split to the right, Alt+Shift+Minus split down; Alt+arrows move the focus; Alt+Shift+arrows resize; Ctrl+Alt+arrows swap with the pane on that side; Ctrl+Shift+Enter the focused pane fills the tab, or goes back; Ctrl+Shift+W closes the focused pane (asking first when its session is live); Ctrl+Shift+K shows the focused pane's host's containers beside it, or hides them |
-| Anywhere, a terminal focused or not (SSH-41) | Ctrl+Shift+M moves the focused pane (the tab, when it is not split) to a new window, its session kept; Ctrl+Shift+N opens a new, empty window |
 | The containers' panel, a host's or this machine's | ↑ ↓ Home End select; Enter opens the selected container's shell; ↓ from the filter goes into the list; Escape closes the panel |
 | A focused terminal | every key is the terminal's, except the split panes' keys above, Ctrl+Shift+F (⌘F) search the scrollback, Ctrl+Shift+C copy (Windows: also Ctrl+C while text is selected; macOS: ⌘C) and the system's paste, which asks first for several lines |
 | The tab strip, focused | ← → the next and previous tab; Shift+← → move the tab; Home End the first and last |

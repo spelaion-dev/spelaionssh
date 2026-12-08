@@ -47,6 +47,25 @@ test("two commands never share keys, and the panes' and windows' keys are taken"
   assert.ok(defaults.every((keys) => !RESERVED.includes(keys)));
 });
 
+test("a new window and moving to one are commands with their keys, which the person can change", () => {
+  const current = bindings({});
+  assert.equal(current.get("new_window"), "Ctrl+Shift+N");
+  assert.equal(current.get("move_to_new_window"), "Ctrl+Shift+M");
+  assert.equal(commandFor("Ctrl+Shift+N", current), "new_window");
+  assert.equal(commandFor("Ctrl+Shift+M", current), "move_to_new_window");
+  assert.ok(!needsTab("new_window"), "a window opens with no tab");
+  assert.ok(needsTab("move_to_new_window"), "it moves the tab in front");
+  assert.ok(!RESERVED.includes("Ctrl+Shift+N") && !RESERVED.includes("Ctrl+Shift+M"), "not reserved any more");
+  assert.ok(!isShellKey("Ctrl+Shift+N") && !isShellKey("Ctrl+Shift+M"), "they act in a focused terminal too");
+  // Changed, as `[shortcuts]` keeps them across a restart; the old keys then run nothing.
+  const changed = bindings({ new_window: "Ctrl+Alt+N", move_to_new_window: "" });
+  assert.equal(commandFor("Ctrl+Alt+N", changed), "new_window");
+  assert.equal(commandFor("Ctrl+Shift+N", changed), null);
+  assert.equal(changed.get("move_to_new_window"), "", "taken away");
+  assert.deepEqual(overridesWith(current, "new_window", "Ctrl+Alt+N"), { new_window: "Ctrl+Alt+N" });
+  assert.equal(conflictOf("full_screen", "Ctrl+Shift+N", current), "new_window");
+});
+
 test("the scrollback search is in the palette with the terminal's own keys, which no command takes", () => {
   assert.ok(COMMANDS.some((command) => command.id === "search_scrollback"));
   assert.ok(needsTab("search_scrollback"), "it searches the tab in front");
