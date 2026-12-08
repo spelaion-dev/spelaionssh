@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { contrast, environmentName, TINT_MIN_CONTRAST, TINT_SHARE, tinted } from "../src/environment.ts";
+import { badgeClass, contrast, environmentName, TINT_MIN_CONTRAST, TINT_SHARE, tinted } from "../src/environment.ts";
 import { translator } from "./texts.mjs";
 
 const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
@@ -53,4 +53,11 @@ test("a built-in type's name is worded in the interface's language; a written on
     assert.equal(environmentName(t, { kind: "written", text: "Test" }), "Test", locale);
     assert.equal(environmentName(t, { kind: "written", text: "Prod EU" }), "Prod EU", locale);
   }
+});
+
+test("Production's badge is the only solid one, by the core's built-in type and never by a written name", () => {
+  assert.equal(badgeClass({ name: { kind: "builtIn", id: "prod" }, tone: "red" }), "badge badge-solid tone-red");
+  assert.equal(badgeClass({ name: { kind: "builtIn", id: "dev" }, tone: "green" }), "badge tone-green");
+  assert.equal(badgeClass({ name: { kind: "builtIn", id: "test" }, tone: "amber" }), "badge tone-amber");
+  assert.equal(badgeClass({ name: { kind: "written", text: "prod" }, tone: "red" }), "badge tone-red");
 });

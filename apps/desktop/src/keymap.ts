@@ -16,6 +16,7 @@ export type CommandId =
   | "open_settings"
   | "new_connection"
   | "quick_connect"
+  | "filter_connections"
   | "open_team_folder"
   | "network_profiles"
   | "import_openssh"
@@ -54,6 +55,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: "open_settings", keys: "Ctrl+," },
   { id: "new_connection", keys: "" },
   { id: "quick_connect", keys: "" },
+  { id: "filter_connections", keys: "Ctrl+Shift+E" },
   { id: "open_team_folder", keys: "" },
   { id: "network_profiles", keys: "" },
   { id: "import_openssh", keys: "" },
@@ -284,6 +286,7 @@ export function needsTab(id: CommandId): boolean {
     case "open_settings":
     case "new_connection":
     case "quick_connect":
+    case "filter_connections":
     case "open_team_folder":
     case "network_profiles":
     case "import_openssh":

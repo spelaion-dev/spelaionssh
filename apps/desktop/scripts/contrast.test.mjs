@@ -121,3 +121,16 @@ test("no selection or active tab is an accent edge any more (SpelaionDB's ADR-09
     assert.ok(!css.includes(gone), `${gone} is back`);
   }
 });
+
+for (const [name, theme] of THEMES) {
+  test(`a session's dot reads at 3:1 on what it sits on, and Production's solid badge at 4.5:1 (${name})`, () => {
+    // The dot (SSH-196) sits in a ring of the side panel (the tree, an inactive tab) or of
+    // --panel (the active tab); on a selected row the ring parts it from the soft fill.
+    for (const dot of ["--success", "--warning"]) {
+      for (const surface of ["--sidebar", "--panel"]) atLeast(theme, dot, surface, 3, `${dot} dot on ${surface}`);
+    }
+    for (const tone of ["neutral", "green", "blue", "amber", "red"]) {
+      atLeast(theme, "--tone-solid-text", `--tone-${tone}-solid`, 4.5, `Production's badge in ${tone}`);
+    }
+  });
+}

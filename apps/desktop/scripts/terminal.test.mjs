@@ -5,7 +5,8 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 import { flatten, LOCALES } from "./check-i18n.mjs";
 import { Feed, parseBatch, SLICE_BYTES } from "../src/terminalFeed.ts";
-import { canReconnect, failureText, isTrouble, noticeText, refusedKey, sayText, stateText } from "../src/sessionState.ts";
+import { canReconnect, connectedKeys, failureText, isTrouble, noticeText, openSessionCount, refusedKey, sayText, sessionDot, stateText } from "../src/sessionState.ts";
+import { keyText } from "../src/connections.ts";
 
 function message(offset, bytes) {
   const out = new Uint8Array(8 + bytes.length);
@@ -304,4 +305,38 @@ test("the ways of logging in that were tried are each worded, in order", () => {
     es,
     "No se pudo iniciar sesión como ops en el salto 2 (web-1). Se probó: la clave /home/ops/.ssh/id_ed25519, ningún archivo de clave, el agente SSH, la contraseña, las preguntas del servidor.",
   );
+});
+
+test("only a connected session has a green dot, and a connecting one an amber dot (SSH-196)", () => {
+  assert.equal(sessionDot({ state: "connected" }, false), "connected");
+  assert.equal(sessionDot({ state: "connecting", stage: { kind: "proxy" } }, false), "connecting");
+  assert.equal(sessionDot(undefined, true), "connecting", "a tab still opening its session");
+  assert.equal(sessionDot(undefined, false), null);
+  assert.equal(sessionDot({ state: "closed" }, false), null);
+  assert.equal(sessionDot({ state: "disconnected", reason: { kind: "ended", status: 0 } }, false), null);
+  assert.equal(sessionDot({ state: "failed", failure: { kind: "other" } }, false), null);
+});
+
+test("the tree marks the connections whose sessions the core says are connected, in any window", () => {
+  const web = { folder: null, id: "web" };
+  const db = { folder: null, id: "db" };
+  const team = { folder: "C:/team", id: "web" };
+  const states = new Map([
+    [1, { state: "connected" }],
+    [2, { state: "connecting", stage: { kind: "proxy" } }],
+    [3, { state: "closed" }],
+    [4, { state: "connected" }],
+    [5, { state: "connected" }],
+  ]);
+  const connections = new Map([
+    [1, web],
+    [2, db],
+    [3, db],
+    [4, null],
+    [5, team],
+  ]);
+  const keys = connectedKeys(states, connections);
+  assert.deepEqual([...keys].sort(), [keyText(team), keyText(web)].sort(), "db is only connecting, or closed");
+  assert.equal(openSessionCount(states), 3, "a session with no saved connection counts too");
+  assert.equal(connectedKeys(states, new Map()).size, 0, "a session the core has not said the connection of");
 });
