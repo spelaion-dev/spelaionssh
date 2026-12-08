@@ -399,6 +399,11 @@ Rules:
   (`StartDirectoryProblem::{Missing { detail }, ShellNotPosix, NoAnswer, Unwritable}`).
   Nothing is typed into the shell. `Files::start_folder` is where an explorer opens: the
   directory when it is a folder, else the home folder with `not_opened`.
+- **A path from a terminal (SSH-58, FILE-7)**: `Files::locate(path) -> Located { path, kind }`,
+  the absolute form the server gives (a relative path from the home folder) and what it is, a
+  link followed. A missing path is `FilesError::NoSuchFile`. Through SFTP, or ADR-022's quoted
+  commands without it. The directory a shell reports (OSC 7) is read by the page's terminal,
+  not by the core (ADR-020).
 - **X11 forwarding (SSH-72)** goes to the display of the person's settings, else the app's
   `DISPLAY`, only once it answers. Otherwise the session opens without it, with
   `SessionNotice::X11Unavailable { display, why }`; else `X11Forwarded { display }` (a

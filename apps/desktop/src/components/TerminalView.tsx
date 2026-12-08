@@ -6,6 +6,7 @@ import { environmentName } from "../environment";
 import { pastePreview } from "../paste";
 import type { Settings } from "../settings";
 import { TerminalController } from "../terminal";
+import { textAsPath } from "../terminalPath";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
 import { Menu } from "./Menu";
@@ -25,6 +26,8 @@ export function TerminalView({
   tint,
   searchAsked,
   onTitle,
+  onDirectory,
+  onPath,
 }: {
   session: number;
   /** Its color scheme's colors (SSH-49); `null` for the app's own of its theme. */
@@ -44,6 +47,11 @@ export function TerminalView({
   searchAsked: number;
   /** The program set the terminal's title: text from the server, as it came. */
   onTitle: (title: string) => void;
+  /** The shell reported its directory (OSC 7, SSH-58). */
+  onDirectory: (directory: string) => void;
+  /** "Open in files" or "Download" chosen for the path selected (SSH-58, FILE-7); `null` when
+   *  the server has no files (Telnet), and the menu offers neither. */
+  onPath: ((action: PathAction, path: string) => void) | null;
 }) {
   const { t } = useTranslation("shell");
   const host = useRef<HTMLDivElement>(null);
@@ -51,7 +59,10 @@ export function TerminalView({
   const initial = useRef(settings);
   const titleHandler = useRef(onTitle);
   titleHandler.current = onTitle;
-  const [menu, setMenu] = useState<{ readonly x: number; readonly y: number; readonly selection: boolean } | null>(null);
+  const directoryHandler = useRef(onDirectory);
+  directoryHandler.current = onDirectory;
+  /** The menu, with the text selected when it opened. */
+  const [menu, setMenu] = useState<{ readonly x: number; readonly y: number; readonly selection: string } | null>(null);
   const [question, setQuestion] = useState<{ readonly text: string; readonly paste: () => void } | null>(null);
   // Search in the scrollback (SSH-49): open or not, what is looked for, and how it went.
   const [searching, setSearching] = useState(false);
@@ -86,11 +97,12 @@ export function TerminalView({
       onGone: () => undefined,
       onTitle: (title) => titleHandler.current(title),
       onPasteQuestion: (text, paste) => setQuestion({ text, paste }),
-      onMenu: (x, y) => setMenu({ x, y, selection: terminal.hasSelection() }),
+      onMenu: (x, y) => setMenu({ x, y, selection: terminal.selection() }),
       onSearch: () => {
         setSearching(true);
         searchField.current?.focus();
       },
+      onDirectory: (directory) => directoryHandler.current(directory),
     });
     controller.current = terminal;
     return () => {
@@ -180,9 +192,16 @@ export function TerminalView({
           y={menu.y}
           label={t("terminalMenu.label", { name: label })}
           items={[
-            { id: "copy", label: t("terminalMenu.copy"), disabled: !menu.selection, onSelect: () => void controller.current?.copy() },
+            { id: "copy", label: t("terminalMenu.copy"), disabled: menu.selection === "", onSelect: () => void controller.current?.copy() },
             { id: "paste", label: t("terminalMenu.paste"), onSelect: () => void controller.current?.pasteFromClipboard() },
             { id: "selectAll", label: t("terminalMenu.selectAll"), onSelect: () => controller.current?.selectAll() },
+            // The selection as a path, for the file client only (SSH-58): never typed or run.
+            ...(onPath
+              ? [
+                  { id: "openInFiles", label: t("terminalMenu.openInFiles"), disabled: textAsPath(menu.selection) === null, onSelect: () => onPath("open", menu.selection) },
+                  { id: "download", label: t("terminalMenu.download"), disabled: textAsPath(menu.selection) === null, onSelect: () => onPath("download", menu.selection) },
+                ]
+              : []),
             // Searching the scrollback arrives with SSH-49.
             { id: "search", label: t("terminalMenu.search"), onSelect: () => setSearching(true) },
             { id: "clear", label: t("terminalMenu.clear"), onSelect: () => controller.current?.clear() },
@@ -205,6 +224,9 @@ export function TerminalView({
     </>
   );
 }
+
+/** What the terminal's menu asks of the explorer for the path selected (SSH-58). */
+export type PathAction = "open" | "download";
 
 /** "Paste N lines?": the lines as they will be sent, and Cancel with the focus. On a guarded
  *  server it says so. */

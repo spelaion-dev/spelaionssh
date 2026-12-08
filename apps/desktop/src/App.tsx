@@ -28,6 +28,7 @@ import { ConnectionDialog } from "./components/ConnectionDialog";
 import { Dialog } from "./components/Dialog";
 import { EmptyState } from "./components/EmptyState";
 import { FileExplorer } from "./components/FileExplorer";
+import { TerminalWithFiles } from "./components/TerminalWithFiles";
 import { Icon } from "./components/Icons";
 import { MissingValues } from "./components/MissingValues";
 import { Panes } from "./components/Panes";
@@ -37,7 +38,6 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
 import { TabStrip } from "./components/TabStrip";
 import { ContainersPanel, type OpenIn } from "./components/ContainersPanel";
-import { TerminalView } from "./components/TerminalView";
 import { type ContainersOf, type ContainerTab, containerFilesTab, containerTab, localContainerTab } from "./containers";
 import { UpdateDialog, UpdateNotice } from "./components/Updates";
 import { TransfersPanel, useTransfers } from "./components/TransfersPanel";
@@ -1092,6 +1092,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                         onSaveQuick={(target) => setSavingQuick({ tab: paneId, target })}
                         onKnownHosts={openKnownHosts}
                         onConnect={() => connectWaiting(paneId)}
+                        onShowFiles={() => setTabs((current) => withFilesPanel(current, paneId, true))}
                       />
                     </div>
                     {containersFor === paneId && !pane.container && (
@@ -1359,6 +1360,7 @@ function TabContent({
   onSaveQuick,
   onKnownHosts,
   onConnect,
+  onShowFiles,
 }: {
   tab: Tab;
   visible: boolean;
@@ -1393,6 +1395,8 @@ function TabContent({
   onKnownHosts: (host: string) => void;
   /** Connects a pane restored from the last run. */
   onConnect: () => void;
+  /** Shows the files panel beside its terminal (SSH-58). */
+  onShowFiles: () => void;
 }) {
   const { t } = useTranslation("shell");
   const session = tab.session;
@@ -1506,22 +1510,19 @@ function TabContent({
           )}
           {/* A refused key never connected: there is no terminal to show under it. */}
           {settings && !refused && (
-            <div className="tab-split">
-              <TerminalView
-                session={session.session}
-                colors={scheme.scheme ? terminalColors(scheme.scheme.colors) : null}
-                visible={visible}
-                focused={focused}
-                settings={settings}
-                label={tab.name}
-                guardedType={tab.guardedType}
-                tint={settings.environmentTint ? (tab.environment?.tone ?? null) : null}
-                searchAsked={searchAsked}
-                onTitle={(title) => onTitle(session.session, title)}
-              />
-              {/* Beside the terminal, on the session's connection when it can be (ADR-021). */}
-              {tab.filesPanel && <FileExplorer connection={tab.key} name={tab.name} container={tab.container} />}
-            </div>
+            <TerminalWithFiles
+              session={session.session}
+              colors={scheme.scheme ? terminalColors(scheme.scheme.colors) : null}
+              visible={visible}
+              focused={focused}
+              settings={settings}
+              label={tab.name}
+              guardedType={tab.guardedType}
+              tint={settings.environmentTint ? (tab.environment?.tone ?? null) : null}
+              searchAsked={searchAsked}
+              onTitle={(title) => onTitle(session.session, title)}
+              files={hasFiles(tab) ? { connection: tab.key, name: tab.name, container: tab.container, shown: tab.filesPanel, onShow: onShowFiles } : null}
+            />
           )}
           {logsOpen.has(session.session) && (
             <LogPanel

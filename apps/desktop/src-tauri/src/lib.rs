@@ -80,6 +80,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             files::files_close,
             files::files_list,
             files::files_is_folder,
+            files::files_locate,
             files::files_make_folder,
             files::files_rename,
             files::files_delete,

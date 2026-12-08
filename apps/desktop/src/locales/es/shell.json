@@ -129,6 +129,7 @@
       "deleteScheme": "eliminar el esquema de color",
       "openFiles": "abrir los archivos del servidor",
       "listFiles": "leer la carpeta",
+      "findPath": "encontrar la ruta",
       "changeFiles": "cambiar los archivos",
       "changeTransfer": "cambiar la transferencia",
       "download": "descargar",
@@ -528,7 +529,9 @@
     "paste": "Pegar",
     "selectAll": "Seleccionar todo",
     "search": "Buscar…",
-    "clear": "Limpiar"
+    "clear": "Limpiar",
+    "openInFiles": "Abrir en archivos",
+    "download": "Descargar"
   },
   "pasteQuestion": {
     "title": "¿Pegar {{count}} líneas?",
@@ -1228,7 +1231,15 @@
     "conflictLater": "Decidir luego",
     "conflictTake": "Tomar la copia del servidor",
     "conflictOverwrite": "Subir el mío encima",
-    "startNotOpened": "No se pudo abrir el directorio de inicio {{directory}}: esta es la carpeta personal."
+    "startNotOpened": "No se pudo abrir el directorio de inicio {{directory}}: esta es la carpeta personal.",
+    "follow": "Seguir al terminal",
+    "followWaiting": "El shell no ha dicho en qué directorio está. Añade esto a su archivo de inicio y abre un shell nuevo:",
+    "snippetShell": "Shell",
+    "snippetLabel": "Lo que hay que añadir al archivo de inicio de {{shell}}",
+    "snippetCopy": "Copiar",
+    "snippetCopied": "Copiado.",
+    "finding": "Buscando {{path}}…",
+    "notDownloadable": "{{path}} no es un archivo ni una carpeta: no se descarga."
   },
   "transfers": {
     "clearFinished": "Quitar las terminadas",

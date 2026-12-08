@@ -20,9 +20,11 @@ import {
   validName,
   visible,
 } from "../explorer";
+import { resolvedPath, SNIPPET_SHELLS, type SnippetShell, snippet, textAsPath } from "../terminalPath";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
 import { Menu, type MenuItem } from "./Menu";
+import type { PathAction } from "./TerminalView";
 
 /** The height of a row, as `--row-h` draws it: the rows drawn are worked out from it. */
 const ROW_HEIGHT = 26;
@@ -47,7 +49,20 @@ type Ask =
   | { readonly kind: "delete"; readonly entry: Entry }
   | { readonly kind: "permissions"; readonly entry: Entry }
   /** Something is already where a download goes: replace it, continue it, or skip. */
-  | { readonly kind: "exists"; readonly entry: Entry; readonly local: string };
+  | { readonly kind: "exists"; readonly remote: string; readonly name: string; readonly local: string };
+
+/** What the terminal beside an explorer tells it (SSH-58, FILE-7). */
+export type BesideTerminal = {
+  /** The directory its shell last reported (OSC 7), `null` before it reports one. */
+  readonly directory: string | null;
+  /** The explorer follows that directory. */
+  readonly follow: boolean;
+  readonly onFollow: (follow: boolean) => void;
+  /** A path selected in the terminal, to open or download, with a number of its own. */
+  readonly asked: { readonly id: number; readonly action: PathAction; readonly text: string } | null;
+  /** The path numbered `id` was acted on: it is not acted on again. */
+  readonly onAnswered: (id: number) => void;
+};
 
 /** The questions that change files on the server. */
 type ChangeAsk = Exclude<Ask, { readonly kind: "exists" }>;
@@ -56,17 +71,20 @@ type ChangeAsk = Exclude<Ask, { readonly kind: "exists" }>;
  *  a selection moved by the keys, a context menu, new folder, rename, delete (asked) and
  *  permissions. It opens its own SFTP channel on the server's connection through the core, and
  *  closes it when it goes; a file's contents never pass through the page. Only the rows in view
- *  are drawn, so a folder of 50,000 entries scrolls as one of fifty. Given a `container`, the
+  *  are drawn, so a folder of 50,000 entries scrolls as one of fifty. Given a `container`, the
  *  files are that container's, reached through its host's engine (SSH-97, CONT-5): what its
  *  image has no program for is turned off, and the explorer says why. */
 export function FileExplorer({
   connection,
   name,
   container = null,
+  terminal = null,
 }: {
   connection: ConnectionKey;
   name: string;
   container?: { readonly engine: ContainerEngineItem; readonly name: string } | null;
+  /** The terminal it is beside, when it is beside one (SSH-58). */
+  terminal?: BesideTerminal | null;
 }) {
   const { t, i18n } = useTranslation("shell");
   const [opened, setOpened] = useState<Opened>({ kind: "opening" });
@@ -83,6 +101,13 @@ export function FileExplorer({
   /** The server's start directory, when it could not be opened (SSH-120): said in the status
    *  line until the person goes to another folder. */
   const [startNotOpened, setStartNotOpened] = useState<string | null>(null);
+  /** The folder it opened in: where the shell started, from which a relative path is taken
+   *  until the shell reports its directory (SSH-58). */
+  const [startFolder, setStartFolder] = useState("/");
+  /** The folder whose entries are listed. */
+  const [listed, setListed] = useState<string | null>(null);
+  /** A file to select once its folder is listed: a path opened from the terminal (SSH-58). */
+  const [toSelect, setToSelect] = useState<{ readonly folder: string; readonly name: string } | null>(null);
   /** The files this explorer opened in the person's editor (SSH-56), by edit. */
   const [edits, setEdits] = useState<ReadonlyMap<number, { readonly name: string; readonly state: EditStateItem }>>(new Map());
   /** The edit whose conflict is being asked about. */
@@ -147,6 +172,7 @@ export function FileExplorer({
         });
         setPath(result.data.home);
         setTyped(result.data.home);
+        setStartFolder(result.data.home);
         setStartNotOpened(result.data.startNotOpened);
       } else {
         setOpened({ kind: "failed", error: result.error });
@@ -174,6 +200,7 @@ export function FileExplorer({
       setListing(false);
       if (result.status === "ok") {
         setEntries(result.data);
+        setListed(folder);
         setProblem(null);
         setQueued(null);
       } else {
@@ -243,27 +270,92 @@ export function FileExplorer({
     setQueued(t("files.editOpened", { name: entry.name }));
   };
   const download = async (entry: Entry) => {
-    if (handle === null || !canDownload(entry) || lacking("download") !== null) return;
-    const remote = joined(path, entry.name);
+    if (!canDownload(entry)) return;
+    await downloadPath(joined(path, entry.name), entry.name);
+  };
+  const downloadPath = async (remote: string, name: string) => {
+    if (handle === null || lacking("download") !== null) return;
     const place = await commands.downloadPlace(remote);
     if (place.status === "error") {
       setProblem(errorText(t, "download", place.error));
       return;
     }
-    if (place.data.exists) setAsk({ kind: "exists", entry, local: place.data.local });
-    else await queue(entry, "replace", place.data.local);
+    if (place.data.exists) setAsk({ kind: "exists", remote, name, local: place.data.local });
+    else await queue(remote, name, "replace", place.data.local);
   };
-  const queue = async (entry: Entry, exists: WhenExistsItem, local: string) => {
+  const queue = async (remote: string, name: string, exists: WhenExistsItem, local: string) => {
     if (handle === null) return;
     setAsk(null);
-    const result = await commands.transferDownload(handle, joined(path, entry.name), exists);
+    const result = await commands.transferDownload(handle, remote, exists);
     if (result.status === "error") setProblem(errorText(t, "download", result.error));
     else {
       setProblem(null);
-      setQueued(t("files.queued", { name: entry.name, local }));
+      setQueued(t("files.queued", { name, local }));
     }
     list.current?.focus();
   };
+  /** A path selected in the terminal or pasted in the path bar (SSH-58, FILE-7), found through
+   *  the file client and nothing else: a relative one from the directory the shell last
+   *  reported. A folder opens; a file opens its folder, selected, or downloads through the
+   *  queue. One that does not exist says so. */
+  const reach = async (text: string, action: PathAction) => {
+    const written = textAsPath(text);
+    if (handle === null || written === null) return;
+    const target = resolvedPath(written, terminal?.directory ?? null, startFolder);
+    setQueued(t("files.finding", { path: target }));
+    const result = await commands.filesLocate(handle, target);
+    setQueued(null);
+    if (result.status === "error") {
+      setProblem(errorText(t, "findPath", result.error));
+      return;
+    }
+    setProblem(null);
+    const found = result.data;
+    const folder = found.kind === "folder" ? found.path : parent(found.path);
+    const fileName = found.path.slice(found.path.lastIndexOf("/") + 1);
+    switch (action) {
+      case "download":
+        if (found.kind !== "file" && found.kind !== "folder") setProblem(t("files.notDownloadable", { path: found.path }));
+        // A container whose image cannot copy files out says so, as its Download does.
+        else if (lacking("download") !== null) setProblem(t("files.lacks", { program: lacking("download") ?? "" }));
+        else await downloadPath(found.path, fileName);
+        return;
+      case "open":
+        if (found.kind !== "folder") {
+          if (fileName.startsWith(".")) setShowHidden(true);
+          setToSelect({ folder, name: fileName });
+        }
+        go(folder);
+        return;
+      default: {
+        const unknown: never = action;
+        return unknown;
+      }
+    }
+  };
+  // The shell's directory, followed when the person asks (FILE-7): each report moves it.
+  const following = terminal?.follow === true ? terminal.directory : null;
+  useEffect(() => {
+    if (handle !== null && following !== null) go(following);
+  }, [handle, following]);
+  // A path chosen in the terminal's menu, once the files are open: acted on once.
+  const asked = terminal?.asked ?? null;
+  const answered = terminal?.onAnswered;
+  const lastAsked = useRef(0);
+  useEffect(() => {
+    if (handle === null || asked === null || asked.id === lastAsked.current) return;
+    lastAsked.current = asked.id;
+    answered?.(asked.id);
+    void reach(asked.text, asked.action);
+  }, [handle, asked, answered]);
+  // The file opened from the terminal, selected once its folder is listed.
+  useEffect(() => {
+    if (toSelect === null || listing || listed !== toSelect.folder) return;
+    const index = rows.findIndex((entry) => entry.name === toSelect.name);
+    if (index >= 0) select(index);
+    setToSelect(null);
+  }, [toSelect, listing, listed, rows]);
+
   const sortBy = (column: SortColumn) =>
     setSort((now) => ({ column, descending: now.column === column ? !now.descending : false }));
 
@@ -354,7 +446,7 @@ export function FileExplorer({
         className="files-bar"
         onSubmit={(event: FormEvent) => {
           event.preventDefault();
-          go(typed.trim() === "" ? "/" : typed.trim());
+          void reach(typed.trim() === "" ? "/" : typed, "open");
         }}
       >
         <button type="button" className="icon-button" aria-label={t("files.up")} title={t("files.up")} onClick={() => go(parent(path))}>
@@ -366,11 +458,28 @@ export function FileExplorer({
           value={typed}
           spellCheck={false}
           onChange={(event) => setTyped(event.target.value)}
+          onPaste={(event) => {
+            // A path pasted over the whole field is gone to at once (SSH-58); pasted into part
+            // of it, it is only text.
+            const field = event.currentTarget;
+            const whole = field.selectionStart === 0 && field.selectionEnd === field.value.length;
+            const pasted = textAsPath(event.clipboardData.getData("text/plain"));
+            if (!whole || pasted === null) return;
+            event.preventDefault();
+            setTyped(pasted);
+            void reach(pasted, "open");
+          }}
         />
         <label className="check-field files-hidden">
           <input type="checkbox" className="checkbox" checked={showHidden} onChange={(event) => setShowHidden(event.target.checked)} />
           <span>{t("files.hidden")}</span>
         </label>
+        {terminal && (
+          <label className="check-field files-follow">
+            <input type="checkbox" className="checkbox" checked={terminal.follow} onChange={(event) => terminal.onFollow(event.target.checked)} />
+            <span>{t("files.follow")}</span>
+          </label>
+        )}
         <button
           type="button"
           className="icon-button"
@@ -388,6 +497,7 @@ export function FileExplorer({
           <span>{t("files.containerLacks", { programs: lackingPrograms.join(", ") })}</span>
         </p>
       )}
+      {terminal?.follow && terminal.directory === null && <FollowSnippet />}
       {problem !== null && (
         <div className="files-problem" role="alert">
           <Icon name="error" />
@@ -546,7 +656,7 @@ export function FileExplorer({
         </Dialog>
       )}
       {ask && handle !== null && ask.kind === "exists" && (
-        <ExistsDialog name={ask.entry.name} local={ask.local} onCancel={() => setAsk(null)} onChoose={(exists) => void queue(ask.entry, exists, ask.local)} />
+        <ExistsDialog name={ask.name} local={ask.local} onCancel={() => setAsk(null)} onChoose={(exists) => void queue(ask.remote, ask.name, exists, ask.local)} />
       )}
       {ask && handle !== null && ask.kind !== "exists" && <AskDialog ask={ask} path={path} handle={handle} onCancel={() => setAsk(null)} onDone={act} />}
     </section>
@@ -575,6 +685,56 @@ function editText(state: EditStateItem): { readonly key: string; readonly values
       return unknown;
     }
   }
+}
+
+/** Following the terminal, before its shell has said where it is: what to add to the shell's
+ *  startup file so that it does (OSC 7), for the shell the person picks, and a button that
+ *  copies it. Nothing is sent to the shell: the person adds it. */
+function FollowSnippet() {
+  const { t } = useTranslation("shell");
+  const id = useId();
+  const [shell, setShell] = useState<SnippetShell>("bash");
+  const [copied, setCopied] = useState(false);
+  const text = snippet(shell);
+  return (
+    <div className="files-snippet">
+      <p className="files-snippet-text">{t("files.followWaiting")}</p>
+      <div className="files-snippet-bar">
+        <label htmlFor={`${id}-shell`}>{t("files.snippetShell")}</label>
+        <select
+          id={`${id}-shell`}
+          className="input"
+          value={shell}
+          onChange={(event) => {
+            setShell(event.target.value as SnippetShell);
+            setCopied(false);
+          }}
+        >
+          {SNIPPET_SHELLS.map((each) => (
+            <option key={each} value={each}>
+              {each}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          className="button"
+          onClick={() => {
+            void navigator.clipboard.writeText(text).then(
+              () => setCopied(true),
+              () => setCopied(false),
+            );
+          }}
+        >
+          {t("files.snippetCopy")}
+        </button>
+        <span role="status">{copied ? t("files.snippetCopied") : ""}</span>
+      </div>
+      <pre className="files-snippet-code" aria-label={t("files.snippetLabel", { shell })}>
+        {text}
+      </pre>
+    </div>
+  );
 }
 
 /** Whether an entry can be downloaded: a file or a folder whose name the server's bytes spell

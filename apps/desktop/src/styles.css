@@ -2674,11 +2674,45 @@ button {
   flex: 1;
   min-width: 0;
 }
-.files-hidden {
+.files-hidden,
+.files-follow {
   flex: none;
   align-items: center;
   font-size: var(--text-sm);
   color: var(--muted);
+}
+/* Following the terminal before its shell reports a directory (SSH-58): what to add to it. */
+.files-snippet {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  border-bottom: var(--hairline) solid var(--line);
+  font-size: var(--text-sm);
+}
+.files-snippet-text {
+  margin: 0;
+  color: var(--muted);
+}
+.files-snippet-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+.files-snippet-code {
+  max-height: var(--paste-preview-h);
+  margin: 0;
+  padding: var(--space-sm) var(--space-md);
+  overflow: auto;
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+  color: var(--terminal-fg);
+  background: var(--terminal-bg);
+  font-family: var(--font-code);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  white-space: pre;
 }
 .files-problem {
   display: flex;
