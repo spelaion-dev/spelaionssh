@@ -14,7 +14,8 @@
 // variable is asked, and the connection says it needs a keychain, naming its hop). And saving
 // where the person chooses (SSH-88): a personal connection moved into the team folder is one new
 // file there and needs no review; a team folder opened read-only is not offered as a place to
-// save. And agents (SSH-64): a server's capability turned on in the settings is written to
+// save. A pinned server (SSH-137) is at the top of the side panel and first in the palette,
+// which opens it with the keyboard alone, its team folder's change reviewed first. And agents (SSH-64): a server's capability turned on in the settings is written to
 // the person's `ssh/agents.toml`, and the audit view is shown. And a local shell (SSH-108): the
 // system's own shell opens in a pane beside the remote session and in a tab, and answers. And a
 // terminal's paths (SSH-58): the explorer beside it follows its shell's `cd` once the shell has the
@@ -1152,6 +1153,50 @@ async function scenario(page) {
   await page.noSecretInPage(config.password);
   await page.shot("11-team-connected");
   await page.closeTab("Team web", { asks: true });
+
+  step = "a pinned server opens from the palette with the keyboard alone, its team folder's change reviewed first (SSH-137)";
+  {
+    const row = await page.mark(
+      'the tree row "Team web"',
+      `[...document.querySelectorAll('[role=treeitem]')].find((e) => e.textContent.startsWith('Team web'))`,
+    );
+    await driver.evaluate(
+      `(() => { const e = document.querySelector(${JSON.stringify(row)}); const b = e.getBoundingClientRect();
+                e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: b.left + 10, clientY: b.top + 5 })); })()`,
+    );
+    await page.clickButton("Pin");
+    // Pinned, it is at the top of the side panel, and no longer among the recent ones.
+    await page.waitFor(
+      "Team web among the pinned servers",
+      `(() => { const list = document.querySelector('.at-hand'); if (!list) return false;
+                const groups = [...list.querySelectorAll('[role=group]')].map((g) => g.innerText);
+                return groups.some((g) => g.startsWith('PINNED') && g.includes('Team web')) &&
+                       !groups.some((g) => g.startsWith('RECENT') && g.includes('Team web')); })()`,
+    );
+    await page.shot("11b-pinned");
+    // A pull changes the server again: opening it from the palette shows the review first.
+    writeFileSync(dirs.teamFile, teamServer(config.host));
+    await page.waitFor("the folder saying it has a change to review", groupSays("Changes to review: 1"));
+    await driver.evaluate(
+      `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'P', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`,
+    );
+    await page.waitForDialog("Show all commands");
+    const first = await driver.evaluate(`document.querySelector('dialog[open] .palette-item-selected')?.innerText ?? ''`);
+    if (!first.startsWith("Open Team web")) throw new Error(`the palette does not start with the pinned server: ${first}`);
+    await page.shot("11c-palette-pinned");
+    await driver.pressEnter("dialog[open] .palette-search");
+    // The dialog reads the review after it opens: wait for its item.
+    const reviewed = await page.waitForDialog("legacy_algorithms");
+    if (!reviewed.startsWith("Changes in smoke-team")) throw new Error(`the review is not the team folder's: ${reviewed}`);
+    await page.clickButton("Accept all (1)");
+    await page.waitForDialog("Nothing changed since you trusted this folder.");
+    await page.clickButton("Close");
+    // Accepted, it opens: the same as from the tree.
+    await page.waitForDialog("Password");
+    await page.answerSecret(config.password, "Log in");
+    await page.waitForStatus("Connected");
+    await page.closeTab("Team web", { asks: true });
+  }
 
   step = "a newcomer is asked every missing value once";
   await page.open("Team named");

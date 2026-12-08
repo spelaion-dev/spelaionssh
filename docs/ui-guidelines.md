@@ -181,6 +181,12 @@ the tab strip over the sessions.
 - **Side panel.** A header (`--bar-h`) with the view's name as an uppercase section label and
   its actions at the right, the last of them "Hide side panel"; the view's content below. No
   line divides it from the workspace: the change of surface (`--sidebar` against `--bg`) does.
+- **Menu bar.** One menu, "Servers" (SSH-137): the pinned servers, the recent ones, then the
+  whole tree, each group apart. It is native: the window's own bar on Windows and Linux, and on
+  macOS after the system's menus, set by the window in front.
+- **Side panel's servers at hand.** Above the tree, the pinned servers and the recent ones under
+  their section labels, in the tree's rows (SSH-137); hidden while the filter has words, and
+  absent while there is neither.
 - **Tab strip.** One tab per session or view (SSH-23). While a tab is open it is a panel
   (`--sidebar` inside a `--line` border, `--radius-panel`, 6px from the window's edges); while
   there is none it draws neither border nor surface, keeps its height so nothing moves when the
@@ -320,7 +326,9 @@ in. A new action is added to this table in the same change.
 | Side panel header | the view itself | Network profiles…, Open team folder…, New connection… (the primary action, a split button: its arrow's menu holds Import from OpenSSH…, SSH-167: a preview and the report before anything is written, and Quick connect), Hide side panel; under it the tree's filter, with its shortcut |
 | A server's editor | the server, and what it goes through | Test connection (saves first), Network profiles… in its Route section |
 | A network profile's editor | that profile | Test connection (saves first), Delete… |
-| A connection's menu (right click, the menu key, Shift+F10, or its row's "…") | what acts on that connection | Open, Open files (SSH-53), Start forwards (SSH-68), Edit…, Duplicate, Move to…, Delete… |
+| A connection's menu (right click, the menu key, Shift+F10, or its row's "…") | what acts on that connection | Open, Open files (SSH-53), Start forwards (SSH-68), Pin or Unpin (SSH-137), Edit…, Duplicate, Move to…, Delete… |
+| The side panel, above the tree (SSH-137) | the pinned and recent servers | Enter or a double click opens one (a team folder's server with changes to review shows the review first); its menu is the connection's |
+| The menu bar (SSH-137) | Servers | the pinned servers, the recent ones and the whole tree; picking one opens it as the side panel does |
 | A folder's menu in the tree | the folder | Expand or Collapse |
 | The tree itself | moving a server | drag a server onto a folder, or onto the tree's empty space for the top (the same as Move to…) |
 | Tab strip | sessions and their tabs: a middle click closes, dragging reorders, dropping a tab outside its window moves it to a new one (SSH-41) | Close |
@@ -362,8 +370,9 @@ in. A new action is added to this table in the same change.
 |---|---|
 | Anywhere, a terminal focused or not (the person can change them) | Ctrl+Shift+P the command palette; F11 full screen; Ctrl+, open Settings; Ctrl+Shift+N a new, empty window; Ctrl+Shift+M move the focused pane (the tab, when it is not split) to a new window, its session kept (SSH-41, SSH-179); Ctrl+Shift+E the connections' filter (the side panel shows them if it showed something else) |
 | Anywhere but a focused terminal (the person can change them) | Ctrl+B hide the side panel, or bring it back; Ctrl+W close the tab in front (asking first when its session is live); Ctrl+PageDown and Ctrl+PageUp the next and previous tab |
-| Commands with no keys by default, in the palette | New connection, Quick connect, Open a team folder, Network profiles, Import from OpenSSH, Rename, Duplicate and Reconnect the tab, Tile the panes, Keys and agents, Known hosts, Show or hide the server's files, Show or hide the transfers, Show or hide the forwards, Show or hide this machine's containers (only where it has an engine) (each can be given keys); Search the scrollback, with the terminal's own Ctrl+Shift+F (⌘F), which no command can take |
-| The command palette | type to filter by words; ↑ ↓ select; Enter runs; Escape closes |
+| Commands with no keys by default, in the palette | New connection, Quick connect, Servers menu (it pops the menu bar's Servers menu up), Open a team folder, Network profiles, Import from OpenSSH, Rename, Duplicate and Reconnect the tab, Tile the panes, Keys and agents, Known hosts, Show or hide the server's files, Show or hide the transfers, Show or hide the forwards, Show or hide this machine's containers (only where it has an engine) (each can be given keys); Search the scrollback, with the terminal's own Ctrl+Shift+F (⌘F), which no command can take |
+| The command palette | before anything is typed, the pinned and recent servers first (SSH-137); type to filter the commands by words; ↑ ↓ select; Enter runs or opens; Escape closes |
+| The pinned and recent servers, focused | ↑ ↓ Home End select; Enter (or a double click) opens; the menu key or Shift+F10 the server's menu |
 | Settings' Shortcuts | Change… then the new keys (Escape cancels); No shortcut; Default |
 | The Settings dialog | Escape, or the keys of "Close the tab", close it; the app's other shortcuts do nothing while it is open |
 | A split tab, a terminal focused or not (Windows Terminal's keys) | Alt+Shift+Plus split to the right, Alt+Shift+Minus split down; Alt+arrows move the focus; Alt+Shift+arrows resize; Ctrl+Alt+arrows swap with the pane on that side; Ctrl+Shift+Enter the focused pane fills the tab, or goes back; Ctrl+Shift+W closes the focused pane (asking first when its session is live); Ctrl+Shift+K shows the focused pane's host's containers beside it, or hides them |

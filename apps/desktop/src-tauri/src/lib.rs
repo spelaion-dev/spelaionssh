@@ -7,6 +7,7 @@
 //! `npm run check` fails on a command declared otherwise.
 
 mod agents;
+mod at_hand;
 mod connections;
 mod containers;
 mod edits;
@@ -70,6 +71,9 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             agents::set_agent_access,
             agents::agent_audit,
             agents::mcp_setup,
+            at_hand::at_hand,
+            at_hand::pin_connection,
+            at_hand::unpin_connection,
             known_hosts::known_hosts,
             known_hosts::forget_known_host,
             known_hosts::trust_host_authority,
@@ -183,6 +187,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         ])
         .events(tauri_specta::collect_events![
             settings::SettingsChanged,
+            at_hand::AtHandChanged,
             connections::ConnectionsChanged,
             sessions::SessionEvent,
             prompts::PromptEvent,
@@ -260,6 +265,8 @@ pub fn run() {
             x_server::at_start(app);
             // The workspace to restore (SSH-46), read before the first window asks for it.
             app.manage(workspace::WorkspaceState::start());
+            // The pinned and recent servers (SSH-137).
+            app.manage(at_hand::AtHandState::start());
             connections::watch(app.handle().clone());
             #[cfg(feature = "update-test")]
             update::run_test(app.handle().clone());

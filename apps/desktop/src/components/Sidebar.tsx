@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { type AtHand, isPinned } from "../atHand";
 import { problemText } from "../problems";
 import type { ConnectionKeyItem_Serialize, EnvironmentItem } from "../bindings";
 import { commands, events } from "../bindings";
@@ -39,6 +40,7 @@ import {
   type Tree,
   visibleRows,
 } from "../tree";
+import { AtHandList } from "./AtHand";
 import { ConnectionDialog } from "./ConnectionDialog";
 import { DeleteConnection } from "./DeleteConnection";
 import { EmptyState } from "./EmptyState";
@@ -110,6 +112,8 @@ export function Sidebar({
   request,
   connected,
   openSessions,
+  atHand,
+  onOpenAtHand,
 }: {
   onHide: () => void;
   onOpen: (connection: Connection) => void;
@@ -130,6 +134,10 @@ export function Sidebar({
   connected: ReadonlySet<string>;
   /** How many sessions are open, for the line at the bottom of the panel. */
   openSessions: number;
+  /** The pinned and recent servers, shown above the tree (SSH-137). */
+  atHand: AtHand;
+  /** Opens one of them: a team folder's server with changes to review shows the review first. */
+  onOpenAtHand: (connection: Connection) => void;
 }) {
   const { t, i18n } = useTranslation("shell");
   const [state, setState] = useState<TreeState>({ kind: "loading" });
@@ -358,6 +366,13 @@ export function Sidebar({
           onSelect: () => void startTool(connection.key, tool.name),
         };
       });
+  /** Pins or unpins a server (SSH-137): the person's own, kept in the local store, never in a
+   *  file of the server or of its team folder. */
+  const setPinned = async (connection: Connection, pinned: boolean) => {
+    setNotice(null);
+    const result = pinned ? await commands.pinConnection(connection.key) : await commands.unpinConnection(connection.key);
+    if (result.status === "error") setNotice(errorText(t, pinned ? "pin" : "unpin", result.error));
+  };
   const edit = async (connection: Connection) => {
     setNotice(null);
     const result = await commands.connectionFields(connection.key);
@@ -438,11 +453,16 @@ export function Sidebar({
       disabled: connection.listing.kind !== "server" || connection.listing.protocol !== "ssh",
       onSelect: () => void forwardsOf(connection),
     };
+    // Pinning is the person's, whoever may change the server's file.
+    const pinned = isPinned(atHand, connection.key);
+    const pin: MenuItem = pinned
+      ? { id: "unpin", label: t("atHand.unpin"), onSelect: () => void setPinned(connection, false) }
+      : { id: "pin", label: t("atHand.pin"), disabled: !loads, onSelect: () => void setPinned(connection, true) };
     // A team folder's connection the app may not change (not trusted, read-only, out of
     // reach): opened from here, and a read-only one viewed in the editor.
     if (!changeable(connection)) {
       const team = teamOf(connection);
-      const items: MenuItem[] = [...openItems, files, startForwards];
+      const items: MenuItem[] = [...openItems, files, startForwards, pin];
       if (team?.item.readOnly && team.item.trust.kind === "trusted") {
         items.push({ id: "view", label: t("connections.view"), disabled: !loads, onSelect: () => void view(connection) });
       }
@@ -452,6 +472,7 @@ export function Sidebar({
       ...openItems,
       files,
       startForwards,
+      pin,
       { id: "edit", label: t("connections.edit"), disabled: !loads, onSelect: () => void edit(connection) },
       { id: "duplicate", label: t("connections.duplicate"), disabled: !loads, onSelect: () => void duplicate(connection) },
       { id: "move", label: t("connections.move"), onSelect: () => setDialog({ kind: "move", connection }) },
@@ -666,6 +687,13 @@ export function Sidebar({
           </p>
         )}
       </div>
+      )}
+      {terms.length === 0 && (
+        <AtHandList
+          atHand={atHand}
+          onOpen={onOpenAtHand}
+          onMenu={(connection, x, y) => setMenu({ row: { kind: "server", connection, depth: 0 }, x, y })}
+        />
       )}
       {loaded && !empty && (
         <div className="tree-filter">

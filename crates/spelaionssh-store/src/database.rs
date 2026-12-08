@@ -167,6 +167,92 @@ impl Database {
         rows.map_err(|source| self.database_error(source))
     }
 
+    pub(crate) fn pin(
+        &mut self,
+        connection: &ConnectionRef,
+        at: SystemTime,
+    ) -> Result<(), StoreError> {
+        let folder = folder_text(connection)?;
+        let at = to_millis(at);
+        self.write(|tx| {
+            tx.execute(
+                "INSERT INTO pinned_connection (folder, id, pinned_ms) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (folder, id) DO NOTHING",
+                params![folder, connection.id, at],
+            )
+            .map(drop)
+        })
+    }
+
+    pub(crate) fn unpin(&mut self, connection: &ConnectionRef) -> Result<(), StoreError> {
+        let folder = folder_text(connection)?;
+        self.write(|tx| {
+            tx.execute(
+                "DELETE FROM pinned_connection WHERE folder = ?1 AND id = ?2",
+                params![folder, connection.id],
+            )
+            .map(drop)
+        })
+    }
+
+    pub(crate) fn pinned(&mut self) -> Result<Vec<ConnectionRef>, StoreError> {
+        let rows = self
+            .conn
+            .prepare("SELECT folder, id FROM pinned_connection ORDER BY pinned_ms, folder, id")
+            .and_then(|mut statement| {
+                statement
+                    .query_map([], |row| {
+                        let folder: String = row.get(0)?;
+                        let id: String = row.get(1)?;
+                        Ok(ConnectionRef {
+                            folder: (!folder.is_empty()).then(|| PathBuf::from(folder)),
+                            id,
+                        })
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            });
+        rows.map_err(|source| self.database_error(source))
+    }
+
+    /// `from` is now `to` (its file moved): its pin and its recent row follow it, in one
+    /// transaction. Whatever `to` had is replaced.
+    pub(crate) fn moved(
+        &mut self,
+        from: &ConnectionRef,
+        to: &ConnectionRef,
+    ) -> Result<(), StoreError> {
+        let (from_folder, to_folder) = (folder_text(from)?, folder_text(to)?);
+        self.write(|tx| {
+            for table in ["pinned_connection", "recent_connection"] {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE folder = ?1 AND id = ?2"),
+                    params![to_folder, to.id],
+                )?;
+                tx.execute(
+                    &format!(
+                        "UPDATE {table} SET folder = ?3, id = ?4 WHERE folder = ?1 AND id = ?2"
+                    ),
+                    params![from_folder, from.id, to_folder, to.id],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    /// `connection` is gone (its file deleted): neither pinned nor recent any more.
+    pub(crate) fn forget(&mut self, connection: &ConnectionRef) -> Result<(), StoreError> {
+        let folder = folder_text(connection)?;
+        self.write(|tx| {
+            for table in ["pinned_connection", "recent_connection"] {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE folder = ?1 AND id = ?2"),
+                    params![folder, connection.id],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
     /// Appends `entry` to the audit, in its own committed transaction; its sequence number.
     pub(crate) fn append_audit(&mut self, entry: &AuditEntry) -> Result<u64, StoreError> {
         let (folder, id) = match &entry.connection {
@@ -548,6 +634,43 @@ mod tests {
         db.record_opened(&web, late).unwrap();
         db.record_opened(&web, early).unwrap();
         assert_eq!(db.recent(1).unwrap()[0].last_opened, late);
+    }
+
+    #[test]
+    fn pins_keep_the_order_they_were_pinned_in_and_pinning_again_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("state.db")).unwrap();
+        let web = ConnectionRef::personal("web-1");
+        let db1 = ConnectionRef::in_folder("/teams/ops", "db-1");
+        let at = |s| SystemTime::UNIX_EPOCH + Duration::from_secs(s);
+        db.pin(&db1, at(1)).unwrap();
+        db.pin(&web, at(2)).unwrap();
+        db.pin(&db1, at(3)).unwrap();
+        assert_eq!(db.pinned().unwrap(), vec![db1.clone(), web.clone()]);
+        db.unpin(&db1).unwrap();
+        db.unpin(&db1).unwrap();
+        assert_eq!(db.pinned().unwrap(), vec![web]);
+    }
+
+    #[test]
+    fn a_moved_connection_keeps_its_pin_and_its_recent_row_and_a_deleted_one_loses_both() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("state.db")).unwrap();
+        let old = ConnectionRef::personal("web-1");
+        let new = ConnectionRef::personal("prod/web-1");
+        db.pin(&old, SystemTime::now()).unwrap();
+        db.record_opened(&old, SystemTime::now()).unwrap();
+        db.record_opened(&old, SystemTime::now()).unwrap();
+        db.moved(&old, &new).unwrap();
+        assert_eq!(db.pinned().unwrap(), vec![new.clone()]);
+        assert_eq!(
+            (db.times_opened(&old), db.times_opened(&new)),
+            (None, Some(2))
+        );
+
+        db.forget(&new).unwrap();
+        assert!(db.pinned().unwrap().is_empty());
+        assert_eq!(db.times_opened(&new), None);
     }
 
     #[test]

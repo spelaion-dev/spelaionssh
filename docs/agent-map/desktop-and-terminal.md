@@ -201,6 +201,20 @@ its own banner too (ADR-019: never silent). Every tab's tooltip says
 each hop's exchange too. `src/keyExchange.ts` (`scripts/keyExchange.test.mjs`) picks the
 tone and the words. No text may call a connection safe against quantum computers: host keys
 and user keys are classical, and the indicator's detail says so.
+The servers at hand (SSH-137, CONN-9): `src-tauri/src/at_hand.rs` carries the core's
+`AtHand` (`at_hand`, `pin_connection`, `unpin_connection`, `AtHandChanged`) and records a session
+the person opened (`open_session`), a move and a deletion. In the page, `useAtHand`
+(`components/AtHand.tsx`) reads the listing and the list again on `ConnectionsChanged` and
+`AtHandChanged`; `src/atHand.ts` (`scripts/atHand.test.mjs`) leaves out a key that names no
+server that loads, lays out the Servers menu and says what opening one asks first. The side
+panel shows them above the tree (`AtHandList`, hidden while the filter has words), the palette
+before anything is typed, and `src/serversMenu.ts` puts a native "Servers" menu in the window's
+menu bar (Windows, Linux) or after the system's menus (macOS, set by the window in front); the
+"Servers menu" command pops it up from the keyboard. All three open through App's `openAtHand`:
+a team folder's server with changes to review shows `ReviewChanges` first and opens once
+something was accepted; any other opens as from the tree. Not built: the taskbar's jump list and
+the dock's menu, which need `unsafe` code or a dependency nobody has reviewed (SSH-205 decides
+how), and with them the setting that keeps recent servers out of those places.
 
 Local shells (SSH-108): `open_local_shell` (the settings' shell, reloading the configuration
 first) and `local_shells` (the shells found, for Settings' list). A tab of the settings' shell

@@ -12,8 +12,10 @@ const PADLOCKS: Record<ExchangeTone, IconName> = {
   legacy: "unlocked",
 };
 import { problemText } from "./problems";
+import { openerOf } from "./tools";
 import {
   type CommandError,
+  type ConnectionKeyItem_Serialize,
   commands,
   events,
   type MissingValuesItem,
@@ -95,6 +97,11 @@ import { CONNECTIONS, HIDDEN, pressed, type SidePanel, toggled } from "./sidePan
 import { activeCount } from "./transfers";
 import { bindings, type CommandId, commandFor, isShellKey, keysOf, needsTab, setKeysInForce } from "./keymap";
 import { CommandPalette } from "./components/CommandPalette";
+import { useAtHand } from "./components/AtHand";
+import { ReviewChanges } from "./components/ReviewChanges";
+import { openingOf, serversMenu } from "./atHand";
+import { useServersMenu } from "./serversMenu";
+import type { Team } from "./tree";
 import type { SidebarRequest } from "./components/Sidebar";
 import { chooseTheme } from "./theme";
 import { checksOnStart, type Offer, offered, type UpdateState } from "./updates";
@@ -465,6 +472,42 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
    *  given is asked, together, once (TEAM-8). One the core refuses to look at (an untrusted or
    *  changed team folder) opens, and its tab says why. */
   const openConnection = (connection: Connection) => askValuesThen(connection, "session");
+  // The pinned and recent servers (SSH-137): the side panel, the palette and the Servers menu
+  // open them the same way, after the review of a team folder with changes waiting.
+  const { tree: serversTree, atHand } = useAtHand();
+  const [reviewing, setReviewing] = useState<{ readonly team: Team; readonly connection: Connection } | null>(null);
+  /** Starts a server's tool (SSH-128) in the connections' panel, which says why when the core
+   *  refuses it. */
+  const startToolOf = (key: ConnectionKeyItem_Serialize, tool: string) => {
+    setPanel(CONNECTIONS);
+    setSidebarRequest((current) => ({ kind: "tool", key, tool, n: (current?.n ?? 0) + 1 }));
+  };
+  /** Opens a server as the tree does: in the tool that opens instead of a terminal, else in a
+   *  terminal. */
+  const openServer = (connection: Connection) => {
+    const opener = openerOf(connection);
+    if (opener !== null) startToolOf(connection.key, opener.name);
+    else openConnection(connection);
+  };
+  const openAtHand = (connection: Connection) => {
+    const opening = openingOf(connection, serversTree?.teams ?? []);
+    switch (opening.kind) {
+      case "open":
+        openServer(connection);
+        return;
+      case "review":
+        setReviewing({ team: opening.team, connection });
+        return;
+      default: {
+        const unknown: never = opening;
+        return unknown;
+      }
+    }
+  };
+  const openAtHandRef = useRef(openAtHand);
+  openAtHandRef.current = openAtHand;
+  const menuNodes = useMemo(() => serversMenu(atHand, serversTree, t("atHand.menuEmpty")), [atHand, serversTree, t]);
+  const popUpServers = useServersMenu(menuNodes, t("atHand.menu"), (connection) => openAtHandRef.current(connection));
   /** Opens a server's files on their own (SSH-53): a tab with no terminal, its explorer on a
    *  connection of its own; its values asked first, as a session's are. */
   const openFiles = (connection: Connection) => askValuesThen(connection, "files");
@@ -832,6 +875,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       case "command_palette":
         setPaletteOpen(true);
         return;
+      case "servers_menu":
+        popUpServers();
+        return;
       case "toggle_side_panel":
         setPanel(toggled);
         return;
@@ -1006,6 +1052,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           request={sidebarRequest}
           connected={connected}
           openSessions={openSessions}
+          atHand={atHand}
+          onOpenAtHand={openAtHand}
         />
       )}
       {panel.kind === "transfers" && <TransfersPanel transfers={transfers} onHide={() => setPanel(HIDDEN)} />}
@@ -1140,7 +1188,12 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         <CommandPalette
           hasTab={tabs.active !== null}
           hidden={localEngine ? [] : ["local_containers"]}
+          atHand={atHand}
           onCancel={() => setPaletteOpen(false)}
+          onOpenServer={(connection) => {
+            setPaletteOpen(false);
+            requestAnimationFrame(() => openAtHandRef.current(connection));
+          }}
           onRun={(id) => {
             setPaletteOpen(false);
             // After the palette has closed, so what the command opens takes the focus.
@@ -1148,9 +1201,17 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           }}
           onTool={(key, tool) => {
             setPaletteOpen(false);
-            // In the connections' panel, which says why when the core refuses it.
-            setPanel(CONNECTIONS);
-            setSidebarRequest((current) => ({ kind: "tool", key, tool, n: (current?.n ?? 0) + 1 }));
+            startToolOf(key, tool);
+          }}
+        />
+      )}
+      {reviewing && (
+        <ReviewChanges
+          root={reviewing.team.item.root}
+          name={reviewing.team.item.name}
+          onClose={(accepted) => {
+            setReviewing(null);
+            if (accepted) openServer(reviewing.connection);
           }}
         />
       )}

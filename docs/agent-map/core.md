@@ -89,6 +89,12 @@ once per connection of the route (`BeforeRun` travels in `Wanted`; `Files` keeps
 `Opener`); `tools::run` runs it before a started tool's route or program. Each shows
 `Stopped::described()` where it shows its error (`tests/before_connect_routes.rs`).
 
+The servers at hand (SSH-137, `src/at_hand.rs`): `AtHand` opens the personal state file and
+keeps keys only, the pinned ones in the order they were pinned and at most `RECENT_SHOWN` recent
+ones that are not pinned (`AtHandList::of`). It decides nothing about a server: opening one goes
+through the configuration's gate like any other, so a pin of a team folder's server never lets it
+skip trust or review.
+
 Not there yet, and refused or skipped rather than half done: a password read from the
 keychain, 1Password or a command (the session fails saying so; the configuration does not
 resolve such a server yet anyway); the app's own work that ADR-021 says

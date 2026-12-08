@@ -1037,6 +1037,7 @@ pub async fn move_connection(
     key: ConnectionKeyItem,
     folder: String,
     team: Option<String>,
+    app: tauri::AppHandle,
 ) -> CmdResult<ConnectionKeyItem> {
     let config = load()?;
     let key = ConnectionKey::from(key);
@@ -1054,7 +1055,9 @@ pub async fn move_connection(
     config
         .move_server(&key, &to)
         .map_err(|error| layer_error(error, |detail| CommandError::NotMoved { detail }))?;
-    Ok(ConnectionKeyItem::from(&to))
+    let moved = ConnectionKeyItem::from(&to);
+    crate::at_hand::record(&app, crate::at_hand::Change::Moved(key, to)).await;
+    Ok(moved)
 }
 
 /// The values the dialog edits, from the connection's own file.
@@ -1148,12 +1151,14 @@ pub async fn duplicate_connection(
 
 /// Deletes a connection's file, in its layer, whether it loads or not.
 #[command]
-pub async fn delete_connection(key: ConnectionKeyItem) -> CmdResult<()> {
+pub async fn delete_connection(key: ConnectionKeyItem, app: tauri::AppHandle) -> CmdResult<()> {
     let config = load()?;
+    let key = ConnectionKey::from(key);
     config
-        .delete_server(&ConnectionKey::from(key))
-        .map(|_| ())
-        .map_err(|error| layer_error(error, |detail| CommandError::NotDeleted { detail }))
+        .delete_server(&key)
+        .map_err(|error| layer_error(error, |detail| CommandError::NotDeleted { detail }))?;
+    crate::at_hand::record(&app, crate::at_hand::Change::Deleted(key)).await;
+    Ok(())
 }
 
 /// Opens an open team folder read-only, or not: the person's choice for that folder. Read-only,

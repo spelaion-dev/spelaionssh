@@ -1,5 +1,5 @@
-//! The local SQLite file: audit entries, the workspace to restore, recent connections
-//! (ADR-013).
+//! The local SQLite file: audit entries, the workspace to restore, recent and pinned
+//! connections (ADR-013).
 //!
 //! - One file, `ssh/state.db` in the personal folder, in WAL mode: the desktop app and
 //!   `spelaionssh mcp` read and write it at the same time.
@@ -126,6 +126,32 @@ impl Store {
     /// was not there.
     pub async fn forget_recent(&self, connection: ConnectionRef) -> Result<(), StoreError> {
         self.call(move |db| db.forget_recent(&connection)).await
+    }
+
+    /// Pins `connection` (SSH-137): it stays at hand, after the ones pinned before it. Pinning
+    /// it again changes nothing.
+    pub async fn pin(&self, connection: ConnectionRef, at: SystemTime) -> Result<(), StoreError> {
+        self.call(move |db| db.pin(&connection, at)).await
+    }
+
+    /// Unpins `connection`. Nothing happens if it was not pinned.
+    pub async fn unpin(&self, connection: ConnectionRef) -> Result<(), StoreError> {
+        self.call(move |db| db.unpin(&connection)).await
+    }
+
+    /// The pinned connections, in the order they were pinned.
+    pub async fn pinned(&self) -> Result<Vec<ConnectionRef>, StoreError> {
+        self.call(|db| db.pinned()).await
+    }
+
+    /// `from` moved to `to`: its pin and its place among the recent ones follow it.
+    pub async fn moved(&self, from: ConnectionRef, to: ConnectionRef) -> Result<(), StoreError> {
+        self.call(move |db| db.moved(&from, &to)).await
+    }
+
+    /// `connection` was deleted: it is neither pinned nor recent any more.
+    pub async fn forget(&self, connection: ConnectionRef) -> Result<(), StoreError> {
+        self.call(move |db| db.forget(&connection)).await
     }
 
     /// Appends one call of an agent to the audit, committed before this returns; its sequence

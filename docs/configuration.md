@@ -250,7 +250,7 @@ spelaion/
     ├── keys.toml               key files you added to the keys page
     ├── settings.toml           your preferences
     ├── schemes/                your own color schemes, one file each
-    └── state.db                the audit, the windows to restore, recent servers
+    └── state.db                the audit, the windows to restore, recent and pinned servers
 ```
 
 ### `user.toml`

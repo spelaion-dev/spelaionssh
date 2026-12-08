@@ -920,7 +920,13 @@ previous run ended: `PreviousRun::{None, Ended, CutShort}`) and `Store::end_run`
 `SplitDirection`. The app reaches them only through `spelaionssh_core::workspace`:
 `Workspaces::{open, start, save, end}`, and the rule `reopen(previous, asked)`, which says
 `Reopen::Connect` only when the person asked for it (`tabs.reopen_sessions`) and the last run
-ended; after a crash every restored tab waits for the person.
+ended; after a crash every restored tab waits for the person. The servers at hand (SSH-137,
+CONN-9): `Store::{record_opened, recent, pin, unpin, pinned, moved, forget}`, reached by the app
+only through `spelaionssh_core::at_hand`: `AtHand::{open, list, opened, pin, unpin, moved,
+forget}`, whose `AtHandList` holds the pinned keys in the order they were pinned, then at most
+`RECENT_SHOWN` recent keys that are not pinned. Only keys: whether one still names a server,
+and whether a team folder's server may be used, is decided when it opens, as from the tree. The
+app records a session the person opened (`open_session`), and a server's move and deletion.
 
 - `spelaionssh-store` offers typed functions; no SQL leaves it. Audit entries are appended,
   never changed, and an agent's call is written before its result is returned.

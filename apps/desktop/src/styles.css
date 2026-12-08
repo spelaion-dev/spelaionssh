@@ -1049,6 +1049,25 @@ button {
 .connection-tree[data-dragging] {
   cursor: grabbing;
 }
+/* The pinned and recent servers above the tree (SSH-137): its rows are the tree's. */
+.at-hand {
+  flex: none;
+  padding: var(--space-xs) 0 var(--space-md);
+}
+.at-hand:focus-visible {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: calc(-1 * var(--focus-ring));
+}
+.at-hand-heading,
+.palette-group {
+  padding: var(--space-xs) var(--space-md);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: var(--leading-xs);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
 /* A row is inset from the panel's edges, so its hover and its selection (a soft fill with
    --radius-md, SpelaionDB's ADR-099) never touch them; the padding keeps its content where it
    was. */
