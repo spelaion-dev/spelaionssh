@@ -28,14 +28,16 @@ What v0.2 adds to v0.1:
   by hop, quick connect, panes and more windows (move a tab without reconnecting), a command
   palette with shortcuts you can change, the environment type on each tab and pane, a keys page
   (make, convert, install and unlock keys) and a known hosts page, import from an OpenSSH
-  config, and personal servers moved to another machine in a passphrase-encrypted file.
+  config, personal servers moved to another machine in a passphrase-encrypted file, a server's
+  files browsed beside its terminal or in a tab of their own, search in the scrollback, links
+  opened with Ctrl+click, and a color scheme of its own for a folder or a server.
 - Agents, through the MCP server, only on the servers each person turns on, with every call
   audited before its result.
 
-Not in v0.2: the file explorer and the transfers panel in the window, port forwards started
-from the window, input groups, and containers and pods as sessions; they come in the next
-releases. Measured on one Windows desktop only; macOS is built and tested on CI, but nobody has
-used it at a screen.
+Not in v0.2: the transfers panel and downloads from the file explorer, editing a server's
+file in your own editor, port forwards started from the window, input groups, and containers
+and pods as sessions in the window; they come in the next releases. Measured on one Windows
+desktop only; macOS is built and tested on CI, but nobody has used it at a screen.
 
 The design behind it:
 
