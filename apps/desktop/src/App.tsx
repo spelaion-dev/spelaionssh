@@ -61,7 +61,7 @@ import {
   windowTitle,
   withRemoteTitle,
 } from "./tabs";
-import type { Settings, SettingsCategory } from "./settings";
+import { followSettings, type Settings, type SettingsCategory } from "./settings";
 import { PANE_KEYS, paneKey } from "./shortcuts";
 import { type Direction, focusedOf, neighbour, panesOf, resized, swapped, tiled, withSizes } from "./panes";
 import { CONNECTIONS, HIDDEN, type SidePanel, toggled } from "./sidePanel";
@@ -212,26 +212,25 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
 
   // Every window hears what any of them saved, and applies it. The settings this window started
   // with were read before it listened: once it listens, they are read again, so a change saved
-  // in between (by another window, while this one opened) is not missed.
-  useEffect(() => {
-    let live = true;
-    const apply = (next: Settings, problem: string | null) => {
-      if (!live) return;
-      setSettings(next);
-      setSettingsProblem(problem);
-      chooseTheme(next.theme);
-      applyLanguage(next.language);
-    };
-    const listening = events.settingsChanged.listen((event) => apply(event.payload.settings, null));
-    void listening.then(async () => {
-      const result = await commands.getSettings();
-      if (result.status === "ok") apply(result.data.settings, result.data.problem);
-    });
-    return () => {
-      live = false;
-      void listening.then((unlisten) => unlisten());
-    };
-  }, []);
+  // in between (by another window, while this one opened) is not missed, and a read older than
+  // a change it heard meanwhile is dropped (`followSettings`).
+  useEffect(
+    () =>
+      followSettings(
+        (heard) => events.settingsChanged.listen((event) => heard({ settings: event.payload.settings, problem: null })),
+        async () => {
+          const result = await commands.getSettings();
+          return result.status === "ok" ? result.data : null;
+        },
+        ({ settings: next, problem }) => {
+          setSettings(next);
+          setSettingsProblem(problem);
+          chooseTheme(next.theme);
+          applyLanguage(next.language);
+        },
+      ),
+    [],
+  );
 
   // The core's sessions: the list once, then every change it announces.
   useEffect(() => {

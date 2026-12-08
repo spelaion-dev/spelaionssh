@@ -138,3 +138,41 @@ export function argumentsOf(text: string): string[] {
   if (started) args.push(current);
   return args;
 }
+
+/** What a window's settings are now, and the problem of the file they were read from. */
+export type SettingsNow = { readonly settings: Settings; readonly problem: string | null };
+
+/**
+ * Keeps a window on the settings saved last. It read them before it listened (`main.tsx`), so a
+ * save in between would be missed: once `listen` has registered, they are read again. A save
+ * after that comes as an event, applied as it comes.
+ *
+ * The read is dropped when an event was heard while it was on its way. Its reply and the event
+ * travel apart (an event is script the core runs in the page, a command's reply comes back over
+ * the IPC protocol), so the reply of a read that took the file before a save can arrive after
+ * that save's event, and would put the old settings back for good.
+ *
+ * `listen` resolves to what stops it. Returns what stops following.
+ */
+export function followSettings(
+  listen: (heard: (now: SettingsNow) => void) => Promise<() => void>,
+  read: () => Promise<SettingsNow | null>,
+  apply: (now: SettingsNow) => void,
+): () => void {
+  let live = true;
+  let heard = 0;
+  const listening = listen((now) => {
+    if (!live) return;
+    heard += 1;
+    apply(now);
+  });
+  void listening.then(async () => {
+    const before = heard;
+    const now = await read();
+    if (live && now !== null && heard === before) apply(now);
+  });
+  return () => {
+    live = false;
+    void listening.then((stop) => stop());
+  };
+}
