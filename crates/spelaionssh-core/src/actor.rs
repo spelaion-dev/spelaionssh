@@ -539,6 +539,7 @@ impl Actor {
         }
         self.set_state(SessionState::Connected);
         let stopped = self.connected(&shared, channel).await;
+        eprintln!("DIAG {:?} connected returned {:?} container {}", std::time::SystemTime::now(), stopped, self.container.is_some());
         let stopped = match (stopped, &self.container) {
             (
                 Some(SessionState::Disconnected {
@@ -1562,9 +1563,12 @@ async fn container_reason(
         crate::containers::ContainerSession::Shell => SHELL_SETTLE,
     };
     let deadline = Instant::now() + settle;
+    eprintln!("DIAG {:?} container_reason start {:?} exit {:?}", std::time::SystemTime::now(), target.session(), exit_status);
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
-        match ask_container(connection, &command, runs, left).await {
+        let answer = ask_container(connection, &command, runs, left).await;
+        eprintln!("DIAG {:?} answer {}", std::time::SystemTime::now(), match answer { ContainerAnswer::Stopped => "stopped", ContainerAnswer::Running => "running", ContainerAnswer::Unknown => "unknown" });
+        match answer {
             ContainerAnswer::Stopped => return DisconnectReason::ContainerEnded { exit_status },
             ContainerAnswer::Running | ContainerAnswer::Unknown if Instant::now() < deadline => {
                 tokio::time::sleep(CONTAINER_ASK_AGAIN).await;
@@ -1583,12 +1587,17 @@ async fn ask_container(
     runs: &str,
     limit: Duration,
 ) -> ContainerAnswer {
-    let Ok(mut channel) = connection.open_session().await else {
-        return ContainerAnswer::Unknown;
+    eprintln!("DIAG {:?} ask opening, limit {:?}", std::time::SystemTime::now(), limit);
+    let mut channel = match connection.open_session().await {
+        Ok(channel) => channel,
+        Err(e) => { eprintln!("DIAG {:?} open_session failed: {e}", std::time::SystemTime::now()); return ContainerAnswer::Unknown; }
     };
-    if channel.exec(command).await.is_err() {
+    eprintln!("DIAG {:?} ask opened", std::time::SystemTime::now());
+    if let Err(e) = channel.exec(command).await {
+        eprintln!("DIAG {:?} exec failed: {e}", std::time::SystemTime::now());
         return ContainerAnswer::Unknown;
     }
+    eprintln!("DIAG {:?} ask exec sent", std::time::SystemTime::now());
     let _ = channel.eof().await;
     let (mut out, mut status) = (Vec::new(), None);
     let asked = tokio::time::timeout(limit.max(Duration::from_secs(1)), async {
@@ -1604,6 +1613,7 @@ async fn ask_container(
     })
     .await;
     channel.close().await;
+    eprintln!("DIAG {:?} ask asked_ok={} status={:?} out={:?}", std::time::SystemTime::now(), asked.is_ok(), status, String::from_utf8_lossy(&out));
     let running = String::from_utf8_lossy(&out).trim() == runs;
     match (asked, status) {
         (Ok(()), Some(0)) if running => ContainerAnswer::Running,

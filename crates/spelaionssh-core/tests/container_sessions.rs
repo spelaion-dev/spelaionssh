@@ -44,6 +44,7 @@ impl ViewSink for Sink {
         Ok(())
     }
     fn state(&self, state: &SessionState) -> Result<(), ViewGone> {
+        eprintln!("DIAG {:?} state {:?}", std::time::SystemTime::now(), state);
         self.0.states.lock().unwrap().push(state.clone());
         Ok(())
     }
@@ -310,6 +311,7 @@ async fn a_container_s_logs_follow_it_and_both_sessions_say_when_it_stops() {
         .collect();
     assert_eq!(numbers, [Some(1), Some(1)]);
 
+    eprintln!("DIAG {:?} stop begins", std::time::SystemTime::now());
     core.container_action(
         &host(),
         ContainerEngine::Docker,
@@ -319,6 +321,7 @@ async fn a_container_s_logs_follow_it_and_both_sessions_say_when_it_stops() {
     )
     .await
     .expect("stopped");
+    eprintln!("DIAG {:?} stop returned; logs state {:?}", std::time::SystemTime::now(), logs_view.last_state());
     for view in [&logs_view, &shell_view] {
         view.until("the container ended", |view| {
             matches!(
