@@ -236,10 +236,14 @@ the tab strip over the sessions.
 - **Tabs** are chips (SpelaionDB's ADR-099): `--control-md` tall with `--radius-md`; the
   active one is `--panel` inside a `--line` border, the others have no surface (`--hover` under
   the pointer). Every tab keeps its border's width, so none moves when it becomes active. The
-  close button shows on the active tab and on hover or focus.
+  close button shows on the active tab and on hover or focus. A tab's icon carries the same
+  status dot as the tree's (see below): green while its session is connected, amber while it
+  connects, none otherwise; its state is still written beside its name ("Connecting…",
+  "Connection lost") and in its accessible name.
 - **Split buttons.** The main action and the arrow that opens the other ways are one control
   (SpelaionDB's ADR-106): their two parts touch, divided by a hairline (`.split-button`; on a
-  primary one the line is `--split-primary-line`). No view has one yet.
+  primary one the line is `--split-primary-line`). The side panel's New connection is one (SSH-196):
+  filled, `--control-sm` tall, its arrow's menu holding Import from OpenSSH… and Quick connect.
 - **Segmented controls.** A choice among a few short, exclusive options is the app's one
   segmented control, `Segmented` (`.segment-control`), as SpelaionDB's: a radio group on a
   `--bg` track whose arrows, Home and End move the choice, the chosen option on `--panel` with
@@ -251,8 +255,23 @@ the tab strip over the sessions.
   The name comes first: badges and metadata sit on the right and only take the room the name
   leaves, each shown whole or not at all. Row actions show on hover, focus and selection, and
   are always in the context menu.
+- **The connections are one tree** (SSH-196, SpelaionDB's ADR-099 and ADR-106). Under the
+  header comes the filter, a field with its shortcut (Ctrl+Shift+E by default) inside it while
+  it is empty; then personal folders, team folders and connections as rows of the same tree.
+  A connection with a connected session shows a dot on the corner of its icon (`.status-dot`:
+  `--status-dot` of `--success` in a `--status-dot-ring` of the surface under it); one with none
+  shows no dot at all, no muted ring. Whether it is connected is read from the core's sessions
+  (their state and the connection each was opened on, in any window), never rebuilt in the page,
+  and said in words: the icon's accessible name and the row's tooltip say "Connected" or "Not
+  connected". A team folder's state (not trusted, changes to review, out of reach: ADR-014) is
+  worded on its row and never wraps out of sight: the folder's name gives way to it. A line at
+  the bottom of the panel (`.tree-footer`) counts the open sessions. Quick connect's field shows
+  over the tree only once it is chosen (New connection's arrow, or the palette); Escape clears
+  it and then puts it away, and it goes once its session opens.
 - **Badges.** Soft: the tone's `-soft` background and `-fg` text, `--text-xs` at 600,
-  `--radius-sm`, 2px by 6px of padding, in sentence case.
+  `--radius-sm`, 2px by 6px of padding, in sentence case. Production's badge is the only solid
+  one (SpelaionDB's ADR-029): `--tone-*-solid` with `--tone-solid-text`, for the built-in type
+  the core names `prod` (`badgeClass`), never for a name a file writes.
 - **A session's environment type** (SSH-131, CONN-3): its name (a built-in type's in the
   interface's language, a file's own as written: ADR-027), as a badge of its tone, in its
   tab and in its pane's header above the terminal, always as text: never told by color alone.
@@ -296,9 +315,9 @@ in. A new action is added to this table in the same change.
 | The forwards view (SSH-68) | each forward | Stop; Clear stopped and failed in its header |
 | The transfers panel (SSH-55) | each job of the queue | Pause, Resume, Try again (a failed one), Cancel; Clear finished in its header |
 | A server's files (SSH-53), an entry or the folder | what acts on that entry, or on the folder | Open, Download, Rename…, Permissions…, New folder…, Refresh, Delete… |
-| The side panel, over the tree | quick connect (SSH-38) | the field: Enter opens a tab, Escape clears it |
+| The side panel, over the tree | quick connect (SSH-38) | the field, once chosen: Enter opens a tab, Escape clears it and then puts it away |
 | A quick connection's tab | that connection | Save connection… (the connection editor, filled with what was typed) |
-| Side panel header | the view itself | New connection…, Network profiles…, Open team folder…, Import from OpenSSH… (SSH-167: a preview and the report before anything is written), Hide side panel |
+| Side panel header | the view itself | Network profiles…, Open team folder…, New connection… (the primary action, a split button: its arrow's menu holds Import from OpenSSH…, SSH-167: a preview and the report before anything is written, and Quick connect), Hide side panel; under it the tree's filter, with its shortcut |
 | A server's editor | the server, and what it goes through | Test connection (saves first), Network profiles… in its Route section |
 | A network profile's editor | that profile | Test connection (saves first), Delete… |
 | A connection's menu (right click, the menu key, Shift+F10, or its row's "…") | what acts on that connection | Open, Open files (SSH-53), Start forwards (SSH-68), Edit…, Duplicate, Move to…, Delete… |
@@ -341,7 +360,7 @@ in. A new action is added to this table in the same change.
 
 | Where | Keys |
 |---|---|
-| Anywhere, a terminal focused or not (the person can change them) | Ctrl+Shift+P the command palette; F11 full screen; Ctrl+, open Settings; Ctrl+Shift+N a new, empty window; Ctrl+Shift+M move the focused pane (the tab, when it is not split) to a new window, its session kept (SSH-41, SSH-179) |
+| Anywhere, a terminal focused or not (the person can change them) | Ctrl+Shift+P the command palette; F11 full screen; Ctrl+, open Settings; Ctrl+Shift+N a new, empty window; Ctrl+Shift+M move the focused pane (the tab, when it is not split) to a new window, its session kept (SSH-41, SSH-179); Ctrl+Shift+E the connections' filter (the side panel shows them if it showed something else) |
 | Anywhere but a focused terminal (the person can change them) | Ctrl+B hide the side panel, or bring it back; Ctrl+W close the tab in front (asking first when its session is live); Ctrl+PageDown and Ctrl+PageUp the next and previous tab |
 | Commands with no keys by default, in the palette | New connection, Quick connect, Open a team folder, Network profiles, Import from OpenSSH, Rename, Duplicate and Reconnect the tab, Tile the panes, Keys and agents, Known hosts, Show or hide the server's files, Show or hide the transfers, Show or hide the forwards, Show or hide this machine's containers (only where it has an engine) (each can be given keys); Search the scrollback, with the terminal's own Ctrl+Shift+F (⌘F), which no command can take |
 | The command palette | type to filter by words; ↑ ↓ select; Enter runs; Escape closes |

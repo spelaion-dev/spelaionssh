@@ -47,7 +47,8 @@
     "broken": "No se carga",
     "move": "Mover a…",
     "view": "Ver…",
-    "openFiles": "Abrir archivos"
+    "openFiles": "Abrir archivos",
+    "moreWays": "Más formas de añadir una conexión"
   },
   "connectionDialog": {
     "addTitle": "Nueva conexión",
@@ -343,7 +344,11 @@
     "folderProblem": "El fichero de esta carpeta no se carga, así que ningún servidor suyo se abre hasta que se arregle: {{detail}}",
     "unknownType": "Ningún tipo de entorno se llama {{label}}: este servidor no se abre hasta que su env nombre uno.",
     "typesProblem": "Los tipos de entorno no se cargan: {{detail}}",
-    "matches": "Conexiones que coinciden: {{count}}"
+    "matches": "Conexiones que coinciden: {{count}}",
+    "connected": "Conectada",
+    "notConnected": "No conectada",
+    "serverTitle": "{{name}} ({{host}}): {{state}}",
+    "openSessions": "Sesiones abiertas: {{count}}"
   },
   "moveConnection": {
     "title": "Mover {{name}}",
@@ -1014,6 +1019,7 @@
       "open_settings": "Abrir los ajustes",
       "new_connection": "Nueva conexión…",
       "quick_connect": "Conexión rápida",
+      "filter_connections": "Filtrar las conexiones",
       "open_team_folder": "Abrir una carpeta de equipo…",
       "network_profiles": "Perfiles de red…",
       "close_tab": "Cerrar la pestaña",

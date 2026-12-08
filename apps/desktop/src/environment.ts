@@ -40,6 +40,13 @@ function builtInName(t: TFunction<"shell">, id: BuiltInTypeItem): string {
   }
 }
 
+/** The classes of an environment type's badge: soft in its tone, and solid for Production alone
+ *  (SpelaionDB's ADR-029), the built-in type the core names `prod`; never by its written name. */
+export function badgeClass(environment: Pick<Environment, "name" | "tone">): string {
+  const solid = environment.name.kind === "builtIn" && environment.name.id === "prod";
+  return solid ? `badge badge-solid tone-${environment.tone}` : `badge tone-${environment.tone}`;
+}
+
 /** How much of the tone a tinted terminal's background takes. */
 export const TINT_SHARE = 0.12;
 

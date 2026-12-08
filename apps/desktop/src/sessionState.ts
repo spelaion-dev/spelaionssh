@@ -10,6 +10,7 @@ import type {
   SessionStateItem,
   StoredKeyItem,
 } from "./bindings";
+import { type ConnectionKey, keyText } from "./connections.ts";
 
 /** A translation key and its values, in the `shell` namespace; a value that is a list of texts
  *  (`lists`) is translated item by item and joined (`sayText`). */
@@ -298,6 +299,51 @@ export function canReconnect(state: SessionStateItem | undefined): boolean {
       return never;
     }
   }
+}
+
+/** The dot a session shows on its icon (SpelaionDB's ADR-106): green while it is connected,
+ *  amber while it connects (or its tab is still opening it), and none otherwise: a session that
+ *  ended, failed or closed shows nothing, its state said in words beside it. */
+export type SessionDot = "connected" | "connecting" | null;
+
+export function sessionDot(state: SessionStateItem | undefined, opening: boolean): SessionDot {
+  if (state === undefined) return opening ? "connecting" : null;
+  switch (state.state) {
+    case "connected":
+      return "connected";
+    case "connecting":
+      return "connecting";
+    case "disconnected":
+    case "failed":
+    case "closed":
+      return null;
+    default: {
+      const unknown: never = state;
+      return unknown;
+    }
+  }
+}
+
+/** The connections with a connected session (`keyText` of each), as the core says them: each
+ *  session's state and the connection it was opened on, as the core listed or announced them,
+ *  in any window. A connection with none has no dot in the tree. */
+export function connectedKeys(
+  states: ReadonlyMap<number, SessionStateItem>,
+  connections: ReadonlyMap<number, ConnectionKey | null>,
+): ReadonlySet<string> {
+  const keys = new Set<string>();
+  for (const [session, state] of states) {
+    const key = connections.get(session);
+    if (key && sessionDot(state, false) === "connected") keys.add(keyText(key));
+  }
+  return keys;
+}
+
+/** How many sessions are open (connected) now, whatever they were opened on. */
+export function openSessionCount(states: ReadonlyMap<number, SessionStateItem>): number {
+  let count = 0;
+  for (const state of states.values()) if (sessionDot(state, false) === "connected") count += 1;
+  return count;
 }
 
 /** Whether the state is a problem to show as one (red), beside its text. */

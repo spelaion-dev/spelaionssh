@@ -497,6 +497,36 @@ async function settingsLive(page) {
   await page.waitFor("the second window closed", `window.__TAURI_INTERNALS__.invoke('other_windows').then((w) => w.length === 0)`);
 }
 
+/** SSH-196: the servers named have a dot on their icon (and the tab in front, connected, has its
+ *  green one), each says "Connected" in its icon's name and its tooltip, every other server has
+ *  no dot and says "Not connected", and the panel's last line counts the open sessions. */
+async function connectedDots(current, names, what) {
+  const read = `[...document.querySelectorAll('[role=treeitem]')].filter((row) => row.querySelector('.connection-icon')).map((row) => ({
+    name: row.querySelector('.connection-name').textContent,
+    dot: !!row.querySelector('.connection-icon .status-dot'),
+    said: row.querySelector('.connection-icon').getAttribute('aria-label'),
+    title: row.title,
+  }))`;
+  const wanted = JSON.stringify(names);
+  await current.waitFor(`the dots ${what}`, `(() => {
+    const rows = ${read};
+    const names = ${wanted};
+    return rows.length > 0 && rows.every((row) => row.dot === names.includes(row.name));
+  })()`);
+  const rows = await driver.evaluate(read);
+  for (const row of rows) {
+    const said = names.includes(row.name) ? "Connected" : "Not connected";
+    if (row.said !== said || !row.title.endsWith(`: ${said}`)) throw new Error(`${row.name} says something else ${what}: ${JSON.stringify(row)}`);
+  }
+  const footer = await driver.evaluate(`document.querySelector('.tree-footer')?.textContent ?? null`);
+  if (footer !== `Open sessions: ${names.length}`) throw new Error(`the panel's last line says ${JSON.stringify(footer)} ${what}`);
+  if (names.length > 0) {
+    const tabDot = await driver.evaluate(`document.querySelector('.tab[data-active=true] .session-icon .status-dot')?.dataset.dot ?? null`);
+    if (tabDot !== "connected") throw new Error(`the tab in front shows ${JSON.stringify(tabDot)} for its dot ${what}`);
+  }
+  log(`dots ${what}: ${rows.filter((row) => row.dot).map((row) => row.name).join(", ") || "none"}`);
+}
+
 /** Waits until the app has ended, or fails after `ms`. */
 async function ended(what, ms = 20_000) {
   const deadline = Date.now() + ms;
@@ -858,6 +888,10 @@ async function scenario(page) {
   await page.waitForTerminal(config.expect);
   await page.shot("05-command");
 
+  step = "a connected connection has a dot on its icon, said in words, and the others none";
+  // SSH-196 (SpelaionDB's ADR-106): the tree reads it from the core's sessions.
+  await connectedDots(page, ["Smoke password"], "while it is connected");
+
   step = "the session's status says whether its key exchange is post-quantum";
   // AUTH-10: the server's OpenSSH decides which. testing/docker's OpenSSH 10 agrees a
   // post-quantum exchange; the Windows runner's own agrees a classical one. Either way the
@@ -898,6 +932,7 @@ async function scenario(page) {
   await page.shot("05b-before-close");
   await page.closeTab("Smoke password", { asks: true });
   await page.waitFor("no tab left", `document.querySelectorAll('[role=tab]').length === 0`);
+  await connectedDots(page, [], "once its session is closed");
 
   step = "two environment types told apart by their text, and their settings change open sessions";
   await environments(page);
@@ -1125,7 +1160,10 @@ async function scenario(page) {
   await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
 
   step = "Import from OpenSSH previews a file before writing anything (SSH-167)";
-  await page.clickButton("Import from OpenSSH…", { label: true });
+  // It is one of the other ways to add a connection, in New connection's arrow (SSH-196).
+  await page.clickButton("More ways to add a connection", { label: true });
+  const importItem = await page.mark("the menu's Import from OpenSSH", `[...document.querySelectorAll('[role=menuitem]')].find((e) => e.textContent.trim() === 'Import from OpenSSH…')`);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(importItem)}).click()`);
   await page.waitForDialog("OpenSSH configuration");
   const importFile = await page.field("OpenSSH configuration");
   await driver.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(importFile)});

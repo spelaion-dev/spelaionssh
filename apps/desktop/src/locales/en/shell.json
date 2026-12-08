@@ -47,7 +47,8 @@
     "broken": "Does not load",
     "move": "Move to…",
     "view": "View…",
-    "openFiles": "Open files"
+    "openFiles": "Open files",
+    "moreWays": "More ways to add a connection"
   },
   "connectionDialog": {
     "addTitle": "New connection",
@@ -343,7 +344,11 @@
     "folderProblem": "This folder's file does not load, so no server in it opens until it is fixed: {{detail}}",
     "unknownType": "No environment type is called {{label}}: this server does not open until its env names one.",
     "typesProblem": "The environment types do not load: {{detail}}",
-    "matches": "Connections that match: {{count}}"
+    "matches": "Connections that match: {{count}}",
+    "connected": "Connected",
+    "notConnected": "Not connected",
+    "serverTitle": "{{name}} ({{host}}): {{state}}",
+    "openSessions": "Open sessions: {{count}}"
   },
   "moveConnection": {
     "title": "Move {{name}}",
@@ -1014,6 +1019,7 @@
       "open_settings": "Open the settings",
       "new_connection": "New connection…",
       "quick_connect": "Quick connect",
+      "filter_connections": "Filter the connections",
       "open_team_folder": "Open a team folder…",
       "network_profiles": "Network profiles…",
       "close_tab": "Close the tab",

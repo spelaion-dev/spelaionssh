@@ -3,8 +3,8 @@ import { useTranslation } from "react-i18next";
 import type { KeyExchangeItem, SessionStateItem, WindowItem } from "../bindings";
 import { exchangesLine } from "../keyExchange";
 import { hasFiles, sessionOf, type Tab, type Tabs } from "../connections";
-import { environmentName } from "../environment";
-import { canReconnect, isTrouble, sayText, shortState, stateText } from "../sessionState";
+import { badgeClass, environmentName } from "../environment";
+import { canReconnect, isTrouble, sayText, sessionDot, shortState, stateText } from "../sessionState";
 import { tabLabel } from "../tabs";
 import { outsideWindow } from "../windows";
 import { Icon } from "./Icons";
@@ -195,6 +195,7 @@ export function TabStrip({
         const state = session === null ? undefined : states.get(session);
         const stateLine = state ? stateText(state) : null;
         const short = state ? shortState(state) : tab.session.kind === "opening" ? { key: "session.short.opening" } : null;
+        const dot = tab.session.kind === "noTerminal" ? null : sessionDot(state, tab.session.kind === "opening");
         const stated = stateLine ? t("tabs.withState", { name, state: sayText(t, stateLine) }) : name;
         // The key exchange of each hop, and whether it is post-quantum (AUTH-10).
         const agreed = session === null ? null : exchangesLine(t, exchanges.get(session) ?? []);
@@ -231,10 +232,15 @@ export function TabStrip({
                 if (event.button === 1) onClose(tab.id);
               }}
             >
-              <Icon name={state && isTrouble(state) ? "error" : tab.session.kind === "noTerminal" ? "folder" : "session"} />
+              {/* A dot on its icon only while it is connected (green) or connecting (amber), as in
+                  the tree (SSH-196); its state is said in words beside it and in its name. */}
+              <span className="session-icon">
+                <Icon name={state && isTrouble(state) ? "error" : tab.session.kind === "noTerminal" ? "folder" : "session"} />
+                {dot !== null && <span className="status-dot" data-dot={dot} />}
+              </span>
               <span className="tab-name">{name}</span>
               {/* Its environment type, always as text (SSH-131): never by color alone. */}
-              {tab.environment && <span className={`badge tone-${tab.environment.tone}`}>{environmentName(t, tab.environment.name)}</span>}
+              {tab.environment && <span className={badgeClass(tab.environment)}>{environmentName(t, tab.environment.name)}</span>}
               {short && <span className={state && isTrouble(state) ? "tab-state tab-state-trouble" : "tab-state"}>{t(short.key)}</span>}
             </button>
             <button

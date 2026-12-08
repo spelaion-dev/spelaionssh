@@ -45,6 +45,7 @@ import { ForwardsPanel, useForwards, useTools } from "./components/ForwardsPanel
 import { runningCount } from "./forwards";
 import {
   type Connection,
+  type ConnectionKey,
   addedTab,
   closed,
   displayName,
@@ -69,12 +70,12 @@ import {
   isLocalShellTab,
   localShellTab,
 } from "./connections";
-import { environmentName } from "./environment";
+import { badgeClass, environmentName } from "./environment";
 import { errorText } from "./errorText";
 import { savePlaces } from "./teams";
 import { chooseScheme, type SchemeChoice, SYSTEM_SCHEME, terminalColors } from "./schemes";
 import { applyLanguage } from "./i18n";
-import { isTrouble, noticeText, refusedKey, sayText, stateText } from "./sessionState";
+import { connectedKeys, isTrouble, noticeText, openSessionCount, refusedKey, sayText, stateText } from "./sessionState";
 import {
   asksBeforeClosing,
   cycled,
@@ -123,6 +124,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const [settings, setSettings] = useState<Settings | null>(initial?.settings ?? null);
   const [settingsProblem, setSettingsProblem] = useState<FileProblemItem | null>(initial?.problem ?? null);
   const [states, setStates] = useState<ReadonlyMap<number, SessionStateItem>>(new Map());
+  // The connection each session was opened on, as the core listed or announced it (in any
+  // window): with `states`, which connections the tree marks as connected (SSH-196).
+  const [sessionConnections, setSessionConnections] = useState<ReadonlyMap<number, ConnectionKey | null>>(new Map());
   // The legacy algorithms each session is connected with, as the core named them (ADR-019).
   const [legacy, setLegacy] = useState<ReadonlyMap<number, readonly string[]>>(new Map());
   // What each session's options did (SSH-71): a forwarded agent, what the server refused.
@@ -341,7 +345,17 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         setLogs((current) => new Map(current).set(payload.session, [...(current.get(payload.session) ?? []), payload.line]));
         return;
       }
+      if (payload.event === "opened") {
+        const opened = payload.session;
+        setSessionConnections((current) => new Map(current).set(opened.session, opened.connection));
+      }
       if (payload.event === "removed") {
+        setSessionConnections((current) => {
+          if (!current.has(payload.session)) return current;
+          const next = new Map(current);
+          next.delete(payload.session);
+          return next;
+        });
         dismissNotSaved(payload.session);
         dismissLogFailed(payload.session);
         setLogs((current) => {
@@ -406,6 +420,11 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         setStates((current) => {
           const next = new Map(current);
           for (const session of result.data) if (!next.has(session.session)) next.set(session.session, session.state);
+          return next;
+        });
+        setSessionConnections((current) => {
+          const next = new Map(current);
+          for (const session of result.data) if (!next.has(session.session)) next.set(session.session, session.connection);
           return next;
         });
         setLegacy((current) => {
@@ -837,6 +856,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       case "quick_connect":
         askSidebar("quick");
         return;
+      case "filter_connections":
+        askSidebar("filter");
+        return;
       case "open_team_folder":
         askSidebar("openFolder");
         return;
@@ -952,6 +974,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const strip = stripTabs(tabs);
   const active = strip.find((tab) => tab.id === tabs.active);
   const remoteTitles = settings?.remoteTitle ?? false;
+  // What the tree marks as connected and its bottom line counts: the core's sessions (SSH-196).
+  const connected = useMemo(() => connectedKeys(states, sessionConnections), [states, sessionConnections]);
+  const openSessions = useMemo(() => openSessionCount(states), [states]);
 
   // The window's title follows the tab in front, by the settings' pattern (SSH-23).
   const title = windowTitle(settings?.windowTitle ?? "{name}", active, t("appName"));
@@ -979,6 +1004,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           onQuick={openQuick}
           reloadTo={treeReload}
           request={sidebarRequest}
+          connected={connected}
+          openSessions={openSessions}
         />
       )}
       {panel.kind === "transfers" && <TransfersPanel transfers={transfers} onHide={() => setPanel(HIDDEN)} />}
@@ -1037,7 +1064,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                   {/* The server's environment type, always written (SSH-131, CONN-3). */}
                   {pane.environment && (
                     <div className="pane-header">
-                      <span className={`badge tone-${pane.environment.tone}`}>{environmentName(t, pane.environment.name)}</span>
+                      <span className={badgeClass(pane.environment)}>{environmentName(t, pane.environment.name)}</span>
                     </div>
                   )}
                   <div className="pane-content">

@@ -15,7 +15,7 @@ import {
   type Section,
   sectionsSaid,
 } from "../connections";
-import { environmentName } from "../environment";
+import { badgeClass, environmentName } from "../environment";
 import { errorText } from "../errorText";
 import { openerOf, setupText, toolName, toolsOf } from "../tools";
 import { shownKeys } from "../keymap";
@@ -72,7 +72,7 @@ type MenuState = { readonly row: Row; readonly x: number; readonly y: number };
 /** A dialog of this panel a command of the palette asked for (SSH-47); `n` makes each ask a new
  *  one. */
 export type SidebarRequest =
-  | { readonly kind: "add" | "openFolder" | "profiles" | "import" | "quick"; readonly n: number }
+  | { readonly kind: "add" | "openFolder" | "profiles" | "import" | "quick" | "filter"; readonly n: number }
   /** The palette opens a server in one of its tools (SSH-128): here, so a refusal is said. */
   | { readonly kind: "tool"; readonly key: ConnectionKeyItem_Serialize; readonly tool: string; readonly n: number };
 
@@ -108,6 +108,8 @@ export function Sidebar({
   onQuick,
   reloadTo,
   request,
+  connected,
+  openSessions,
 }: {
   onHide: () => void;
   onOpen: (connection: Connection) => void;
@@ -123,6 +125,11 @@ export function Sidebar({
   /** A dialog a command asked for: New connection, Open a team folder, Network profiles, or the
    *  quick connect field. */
   request?: SidebarRequest | null;
+  /** The connections with a connected session (`keyText` of each), as the core says them: each
+   *  shows a dot on its icon (SSH-196). */
+  connected: ReadonlySet<string>;
+  /** How many sessions are open, for the line at the bottom of the panel. */
+  openSessions: number;
 }) {
   const { t, i18n } = useTranslation("shell");
   const [state, setState] = useState<TreeState>({ kind: "loading" });
@@ -131,6 +138,17 @@ export function Sidebar({
   const [selection, setSelection] = useState<Selection | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [dialog, setDialog] = useState<DialogState>({ kind: "none" });
+  // Quick connect (CONN-5) is one of the ways to add in New connection's arrow: its field shows
+  // when it is chosen there or from the palette, and goes once it opens a session or is left.
+  const [quickShown, setQuickShown] = useState(false);
+  const [quickFocus, setQuickFocus] = useState(0);
+  const quickRef = useRef<HTMLInputElement>(null);
+  const filterRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (quickFocus > 0) quickRef.current?.focus();
+  }, [quickFocus]);
+  // The menu of New connection's arrow: the other ways to add one.
+  const [addMenu, setAddMenu] = useState<{ readonly x: number; readonly y: number } | null>(null);
   // A command of the palette opens one of this panel's dialogs, or the quick connect field.
   useEffect(() => {
     if (!request) return;
@@ -148,7 +166,12 @@ export function Sidebar({
         setDialog({ kind: "import" });
         return;
       case "quick":
-        document.querySelector<HTMLInputElement>(".quick-connect input")?.focus();
+        setQuickShown(true);
+        setQuickFocus((n) => n + 1);
+        return;
+      case "filter":
+        filterRef.current?.focus();
+        filterRef.current?.select();
         return;
       case "tool":
         setSelection({ kind: "server", key: request.key });
@@ -167,6 +190,9 @@ export function Sidebar({
   const hide = t("sidePanel.hide");
   const add = t("connections.new");
   const openFolder = t("teams.openAction");
+  const moreWays = t("connections.moreWays");
+  const filterKeys = shownKeys("filter_connections");
+  const filterLabel = t("tree.filter");
 
   const reveal = useCallback((key: ConnectionKey) => {
     setExpanded((current) => new Set([...current, ...keysToReveal(key)]));
@@ -218,6 +244,7 @@ export function Sidebar({
     if (problem === null) {
       setQuick("");
       setQuickLegacy(false);
+      setQuickShown(false);
     }
   };
 
@@ -535,9 +562,6 @@ export function Sidebar({
         <h2 id="connections-title" className="sidebar-title">
           {t("views.connections")}
         </h2>
-        <button type="button" className="icon-button" aria-label={add} title={add} onClick={() => setDialog({ kind: "add" })}>
-          <Icon name="add" />
-        </button>
         <button
           type="button"
           className="icon-button"
@@ -556,15 +580,27 @@ export function Sidebar({
         >
           <Icon name="teamFolder" />
         </button>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label={t("import.menu")}
-          title={t("import.menu")}
-          onClick={() => setDialog({ kind: "import" })}
-        >
-          <Icon name="import" />
-        </button>
+        {/* New connection is the panel's one primary action; its arrow holds the other ways to
+            add one (SpelaionDB's ADR-099 and ADR-106): one control, not more buttons. */}
+        <div className="split-button add-connection">
+          <button type="button" className="button button-primary" aria-label={add} title={add} onClick={() => setDialog({ kind: "add" })}>
+            <Icon name="add" />
+          </button>
+          <button
+            type="button"
+            className="button button-primary"
+            aria-label={moreWays}
+            title={moreWays}
+            aria-haspopup="menu"
+            aria-expanded={addMenu !== null}
+            onClick={(event) => {
+              const box = event.currentTarget.getBoundingClientRect();
+              setAddMenu({ x: box.left, y: box.bottom });
+            }}
+          >
+            <Icon name="chevronOpen" />
+          </button>
+        </div>
         <button
           type="button"
           className="icon-button"
@@ -575,10 +611,12 @@ export function Sidebar({
           <Icon name="hideSidePanel" />
         </button>
       </div>
+      {quickShown && (
       <div className="quick-connect">
         <div className="tree-filter quick-connect-field">
           <Icon name="session" />
           <input
+            ref={quickRef}
             className="tree-filter-input input-code"
             aria-label={t("quick.label")}
             aria-describedby={quickProblem !== null ? "quick-connect-problem" : undefined}
@@ -597,6 +635,12 @@ export function Sidebar({
                 event.preventDefault();
                 void submitQuick();
               } else if (event.key === "Escape") {
+                // Escape clears what was typed, and then puts the field away.
+                if (quick === "" && quickProblem === null) {
+                  setQuickShown(false);
+                  setQuickLegacy(false);
+                  focusTree();
+                }
                 setQuick("");
                 setQuickProblem(null);
               }
@@ -622,13 +666,16 @@ export function Sidebar({
           </p>
         )}
       </div>
+      )}
       {loaded && !empty && (
         <div className="tree-filter">
           <Icon name="search" />
           <input
+            ref={filterRef}
             type="search"
             className="tree-filter-input"
-            aria-label={t("tree.filter")}
+            aria-label={filterLabel}
+            title={filterKeys === "" ? filterLabel : t("withShortcut", { label: filterLabel, shortcut: filterKeys })}
             placeholder={t("tree.filterPlaceholder")}
             spellCheck={false}
             autoComplete="off"
@@ -636,6 +683,11 @@ export function Sidebar({
             onChange={(event) => setFilter(event.target.value)}
             onKeyDown={onFilterKey}
           />
+          {filter === "" && filterKeys !== "" && (
+            <kbd className="tree-filter-key" aria-hidden="true">
+              {filterKeys}
+            </kbd>
+          )}
         </div>
       )}
       {state.kind === "loading" && <p className="sidebar-status">{t("connections.loading")}</p>}
@@ -678,6 +730,7 @@ export function Sidebar({
               key={rowId(row)}
               row={row}
               selected={isSelected(row, selection)}
+              connected={row.kind === "server" && connected.has(keyText(row.connection.key))}
               dropTarget={row.kind === "folder" && row.folder.team === null && drag?.target === row.folder.path}
               onSelect={() => setSelection(selectionOf(row))}
               onToggle={() => toggleRow(row)}
@@ -728,6 +781,28 @@ export function Sidebar({
           <Icon name="error" />
           <span>{notice}</span>
         </p>
+      )}
+      {loaded && (
+        <p className="tree-footer">{t("tree.openSessions", { count: String(openSessions) })}</p>
+      )}
+      {addMenu && (
+        <Menu
+          x={addMenu.x}
+          y={addMenu.y}
+          label={moreWays}
+          items={[
+            { id: "import", label: t("import.menu"), onSelect: () => setDialog({ kind: "import" }) },
+            {
+              id: "quick",
+              label: t("quick.label"),
+              onSelect: () => {
+                setQuickShown(true);
+                setQuickFocus((n) => n + 1);
+              },
+            },
+          ]}
+          onClose={() => setAddMenu(null)}
+        />
       )}
       {menu && (
         <Menu
@@ -872,6 +947,7 @@ function TeamBanner({ team, onTrust, onReview }: { team: Team; onTrust: () => vo
 function TreeRow({
   row,
   selected,
+  connected,
   dropTarget,
   onSelect,
   onToggle,
@@ -881,6 +957,8 @@ function TreeRow({
 }: {
   row: Row;
   selected: boolean;
+  /** A server with a connected session: a dot on its icon, and said in words (SSH-196). */
+  connected: boolean;
   dropTarget: boolean;
   onSelect: () => void;
   onToggle: () => void;
@@ -962,6 +1040,8 @@ function TreeRow({
   const openerName = opener === null ? null : toolName(opener.name, opener.builtIn);
   // In the tree, a file that does not load is named by its file, its folder being above it.
   const name = listing.kind === "server" ? displayName(connection) : connection.key.id.slice(folderOf(connection.key.id).length).replace(/^\//, "");
+  // Whether it is connected, in words: the icon's name and the row's tooltip, never the dot alone.
+  const state = connected ? t("tree.connected") : t("tree.notConnected");
   return (
     <li
       id={rowId(row)}
@@ -970,6 +1050,7 @@ function TreeRow({
       aria-level={row.depth + 1}
       aria-selected={selected}
       className="tree-row"
+      title={listing.kind === "server" ? t("tree.serverTitle", { name, host: listing.host, state }) : undefined}
       onContextMenu={onContextMenu}
       onClick={onSelect}
       onDoubleClick={onOpen}
@@ -978,7 +1059,14 @@ function TreeRow({
       }}
     >
       <span className="tree-spacer" aria-hidden="true" />
-      <Icon name={listing.kind !== "server" ? "broken" : opener !== null ? "tool" : "connection"} />
+      {listing.kind === "server" ? (
+        <span className="connection-icon" role="img" aria-label={state}>
+          <Icon name={opener !== null ? "tool" : "connection"} />
+          {connected && <span className="status-dot" />}
+        </span>
+      ) : (
+        <Icon name="broken" />
+      )}
       <span className="connection-text">
         <span className="connection-name">{name}</span>
         {openerName !== null && (
@@ -1017,7 +1105,7 @@ function EnvironmentBadge({ environment }: { environment: EnvironmentItem }) {
   const { t } = useTranslation("shell");
   switch (environment.kind) {
     case "type":
-      return <span className={`badge tone-${environment.tone}`}>{environmentName(t, environment.name)}</span>;
+      return <span className={badgeClass(environment)}>{environmentName(t, environment.name)}</span>;
     case "unknown":
       return (
         <span className="badge tone-neutral" title={t("tree.unknownType", { label: environment.label })}>

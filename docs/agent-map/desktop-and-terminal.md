@@ -248,6 +248,17 @@ only for the personal folder and hides host, route, session, files and forwards 
   is not a whole number of rows, so it is transparent and `terminal.ts` paints the host with the
   terminal's own background (a scheme's or a tint's too). At the default 1280×800 window and
   13px font a terminal beside the connections is 121 columns (123 before the panels).
+- The connections as one compact tree (SSH-196, SpelaionDB's ADR-099 point 7, ADR-106 point 1):
+  `App` keeps, beside each session's state, the connection the core says it was opened on
+  (`SessionItem::connection`, from `list_sessions` and the `opened` event, told to every window),
+  and `connectedKeys` in `sessionState.ts` turns both into the set the tree marks; never a tab's
+  own idea of its session. `sessionDot` is the one rule for the dot, in the tree and the tab.
+  The dot is drawn without text (`.status-dot`), so a row's `textContent` still starts with its
+  name, which the smoke test reads; the words are the icon's `aria-label` and the row's
+  `title`. Quick connect's field mounts only while shown: the palette's `quick` request shows it
+  and then focuses it (`quickFocus`). `filter_connections` (Ctrl+Shift+E) focuses the filter.
+  `badgeClass` in `environment.ts` is the one place a badge's classes are made: Production
+  (`BuiltInTypeItem` `prod`) is solid there, in the tree, the tab and the pane's header.
 - A session's environment type (SSH-131, CONN-3): `Tab::environment` (name and tone, from the
   listing's `EnvironmentItem::Type`), a badge in the tab strip and in `.pane-header` above the
   terminal. The name is an `EnvironmentNameItem` (ADR-027, SSH-187): every place that shows

@@ -56,6 +56,14 @@
   --tone-red: #d0342c;
   --tone-red-soft: #fce9e8;
   --tone-red-fg: #a8231d;
+  /* Production's badge, the only solid one (SpelaionDB's ADR-029): its tone's solid color, and
+     a text that reads on each. */
+  --tone-neutral-solid: var(--tone-neutral);
+  --tone-green-solid: var(--tone-green);
+  --tone-blue-solid: var(--tone-blue);
+  --tone-amber-solid: var(--tone-amber);
+  --tone-red-solid: var(--tone-red);
+  --tone-solid-text: #ffffff;
   /* The brand's lamp amber: the terminal's cursor and nothing else (ADR-002). */
   --terminal-cursor: #f29d1d;
   /* The terminal's surface, text and selection. */
@@ -159,6 +167,10 @@
   --disabled-opacity: 0.6;
   /* The connection tree: the indent of each level. */
   --tree-indent: 16px;
+  /* A connected session's dot on the corner of its icon (SpelaionDB's ADR-106), in a ring of
+     the surface under it that parts it from the icon. */
+  --status-dot: 8px;
+  --status-dot-ring: 2px;
   /* The Settings dialog (SSH-154): its height, its list of categories, and its fields. */
   --dialog-lg: 760px;
   --settings-dialog-h: 600px;
@@ -227,6 +239,12 @@
   --tone-red: #ff6b61;
   --tone-red-soft: #3f2020;
   --tone-red-fg: #ff928a;
+  --tone-neutral-solid: var(--tone-neutral-fg);
+  --tone-green-solid: var(--tone-green-fg);
+  --tone-blue-solid: var(--tone-blue-fg);
+  --tone-amber-solid: var(--tone-amber-fg);
+  --tone-red-solid: var(--tone-red-fg);
+  --tone-solid-text: #101418;
   --terminal-cursor: #ffb938;
   --terminal-bg: #111317;
   --terminal-fg: #dfe2e7;
@@ -873,6 +891,16 @@ button {
   line-height: var(--leading-sm);
 }
 
+/* New connection, the side panel's one primary action, and its arrow (SSH-196): a filled split
+   button of the header's height. */
+.add-connection > .button {
+  height: var(--control-sm);
+  padding: 0 var(--space-xs);
+}
+.add-connection > .button:last-child {
+  padding: 0 var(--space-2xs);
+}
+
 /* ---------------------------------------------------------------- connections */
 .connection-list {
   flex: 1;
@@ -1055,6 +1083,73 @@ button {
 .tree-spacer {
   flex: none;
   width: var(--icon-md);
+}
+/* A server's or a tab's icon, which holds its status dot. */
+.connection-icon,
+.session-icon {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--muted);
+}
+/* The dot (SSH-196, SpelaionDB's ADR-106): green on a connected server or tab, amber on a tab
+   that is connecting, and no dot at all otherwise. Never the only sign: the icon's name, the
+   row's tooltip and the tab's text say the state. */
+.status-dot {
+  position: absolute;
+  right: calc(-2 * var(--status-dot-ring));
+  bottom: calc(-2 * var(--status-dot-ring));
+  box-sizing: content-box;
+  width: var(--status-dot);
+  height: var(--status-dot);
+  border: var(--status-dot-ring) solid var(--status-dot-surface, var(--sidebar));
+  border-radius: var(--radius-round);
+  background: var(--success);
+}
+.status-dot[data-dot="connecting"] {
+  background: var(--warning);
+}
+.tab[data-active="true"] .status-dot {
+  --status-dot-surface: var(--panel);
+}
+/* A team folder's state (not trusted, changes to review, out of reach) is a security state
+   (ADR-014): it never wraps out of sight; the folder's name gives way to it. */
+.tree-team .connection-text {
+  flex-wrap: nowrap;
+}
+.tree-team .connection-name {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.tree-team .connection-broken,
+.tree-team .badge {
+  flex: none;
+}
+/* The filter's shortcut, inside the field while it is empty. */
+.tree-filter-key {
+  flex: none;
+  padding: 0 var(--space-xs);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  white-space: nowrap;
+}
+/* The line at the bottom of the panel that counts the open sessions. */
+.tree-footer {
+  flex: none;
+  margin: auto 0 0;
+  padding: var(--space-sm) var(--space-lg);
+  overflow: hidden;
+  border-top: var(--hairline) solid var(--line);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .tree-row:hover .row-action,
 .tree-row[aria-selected="true"] .row-action {
@@ -1313,6 +1408,25 @@ button {
 .tone-red {
   color: var(--tone-red-fg);
   background: var(--tone-red-soft);
+}
+/* Production's badge: solid in its tone, the only one that is (SpelaionDB's ADR-029). */
+.badge-solid {
+  color: var(--tone-solid-text);
+}
+.badge-solid.tone-neutral {
+  background: var(--tone-neutral-solid);
+}
+.badge-solid.tone-green {
+  background: var(--tone-green-solid);
+}
+.badge-solid.tone-blue {
+  background: var(--tone-blue-solid);
+}
+.badge-solid.tone-amber {
+  background: var(--tone-amber-solid);
+}
+.badge-solid.tone-red {
+  background: var(--tone-red-solid);
 }
 
 /* ---------------------------------------------------------------- tabs */
