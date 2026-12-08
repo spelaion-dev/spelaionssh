@@ -52,6 +52,35 @@ docker create --name idle --label tier=batch spelaion/app:test /bin/sleep 1 >/de
 # "talker" shares `team=ops` with "app": a label two containers carry (SSH-96).
 docker run -d --name talker --label team=ops spelaion/app:test /bin/talk >/dev/null
 
+# Three more for the files of a container (SSH-97): "files", of an image with every applet of
+# busybox installed (stat, cat, mv and the rest); "lean", whose image has only a shell, `stat`,
+# `cat` and `readlink` (browsed and downloaded from, nothing changed); and "bare", of one with
+# busybox alone and no shell, whose files cannot be reached. ("app" has a shell but no `stat`.)
+files_root=$(mktemp -d)
+mkdir -p "$files_root/bin" "$files_root/lib" "$files_root/data"
+install -d -m 1777 "$files_root/tmp"
+cp /bin/busybox "$files_root/bin/"
+cp /lib/ld-musl-*.so.1 "$files_root/lib/"
+/bin/busybox --install -s "$files_root/bin"
+echo "spelaion" > "$files_root/data/hello.txt"
+tar -C "$files_root" -c . | docker import - spelaion/files:test >/dev/null
+lean_root=$(mktemp -d)
+mkdir -p "$lean_root/bin" "$lean_root/lib" "$lean_root/data"
+cp /bin/busybox "$lean_root/bin/"
+cp /lib/ld-musl-*.so.1 "$lean_root/lib/"
+for applet in sh stat cat readlink sleep; do ln -s busybox "$lean_root/bin/$applet"; done
+echo "spelaion" > "$lean_root/data/hello.txt"
+tar -C "$lean_root" -c . | docker import - spelaion/lean:test >/dev/null
+bare_root=$(mktemp -d)
+mkdir -p "$bare_root/bin" "$bare_root/lib"
+cp /bin/busybox "$bare_root/bin/"
+cp /lib/ld-musl-*.so.1 "$bare_root/lib/"
+tar -C "$bare_root" -c . | docker import - spelaion/bare:test >/dev/null
+docker rm -f files lean bare >/dev/null 2>&1 || true
+docker run -d --name files spelaion/files:test /bin/sleep 2147483647 >/dev/null
+docker run -d --name lean spelaion/lean:test /bin/sleep 2147483647 >/dev/null
+docker run -d --name bare spelaion/bare:test /bin/busybox sleep 2147483647 >/dev/null
+
 # The same image and two containers for rootless Podman (SSH-177), as spelaion-rootless:
 # "web" running, "batch" created. Its runtime folder is the one sshd gives its sessions.
 install -d -o spelaion-rootless -g spelaion-rootless -m 700 /run/user/1100
