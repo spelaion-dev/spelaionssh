@@ -44,10 +44,12 @@ test("an open session moves with its names, title and files panel, and becomes t
 });
 
 test("a container's session moves with its container, so a split there opens it again", () => {
-  const container = { engine: "docker", name: "app", session: "shell" };
-  const moved = movedOf({ ...tab({ kind: "open", session: 9 }), container });
-  assert.deepEqual(moved.container, container);
-  assert.deepEqual(tabOfMoved(moved, 4).container, container);
+  for (const on of ["host", "local"]) {
+    const container = { engine: "docker", name: "app", session: "shell", on };
+    const moved = movedOf({ ...tab({ kind: "open", session: 9 }), container });
+    assert.deepEqual(moved.container, container);
+    assert.deepEqual(tabOfMoved(moved, 4).container, container);
+  }
 });
 
 test("a tab whose session is not open stays where it is", () => {

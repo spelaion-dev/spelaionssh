@@ -1073,6 +1073,16 @@ button {
   border-left: var(--hairline) solid var(--line);
   background: var(--panel);
 }
+/* This machine's containers, a view of the side panel (SSH-183): the panel's content under the
+   side panel's header. */
+.containers-side {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-sm);
+  min-height: 0;
+  padding: var(--space-md);
+}
 .containers-header {
   display: flex;
   align-items: center;

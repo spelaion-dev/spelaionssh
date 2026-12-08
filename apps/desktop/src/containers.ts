@@ -1,16 +1,26 @@
-// A host's containers in the window, the logic that needs no window (SSH-95, CONT-1 to CONT-4):
-// what a container's state says, which ones a filter keeps, how many times a change asks, and
-// the tab a container's session becomes. The core lists them and checks every name.
-import type { ContainerEngineItem, ContainerItem, ContainerSessionItem, ContainerStateItem } from "./bindings";
-import type { Tab } from "./connections";
+// A host's containers in the window, and this machine's own (SSH-95, SSH-183, CONT-1 to CONT-4,
+// CONT-13), the logic that needs no window: what a container's state says, which ones a filter
+// keeps, how many times a change asks, and the tab a container's session becomes. The core
+// lists them and checks every name.
+import type { ContainerEngineItem, ContainerItem, ContainerPlaceItem, ContainerSessionItem, ContainerStateItem } from "./bindings";
+import type { ConnectionKey, Tab } from "./connections";
 
 /** A container a session was opened in: kept with its tab, so a split or a duplicate opens
- *  the same container again. */
+ *  the same container again, on its tab's host or on this machine. */
 export type ContainerTab = {
   readonly engine: ContainerEngineItem;
   readonly name: string;
   readonly session: ContainerSessionItem;
+  readonly on: ContainerPlaceItem;
 };
+
+/** Whose containers a panel shows: a host's, beside its tab's session, or this machine's, in
+ *  the side panel. */
+export type ContainersOf = { readonly kind: "host"; readonly tab: Tab } | { readonly kind: "local" };
+
+/** The key of a tab of this machine's containers: no connection is behind it, and the
+ *  configuration's ids can never hold a `:`, so it never names a file. */
+export const THIS_MACHINE: ConnectionKey = { folder: null, id: "local:containers" };
 
 /** A container's state as a key of the interface's texts, and the engine's own word for one
  *  this version does not know. */
@@ -48,6 +58,35 @@ export function confirmations(guarded: boolean): 1 | 2 {
   return guarded ? 2 : 1;
 }
 
+/** How many times a change to one of `of`'s containers asks first: this machine has no
+ *  environment type, so once. */
+export function confirmationsOf(of: ContainersOf): 1 | 2 {
+  switch (of.kind) {
+    case "host":
+      return confirmations(of.tab.guardedType !== null);
+    case "local":
+      return 1;
+    default: {
+      const unknown: never = of;
+      return unknown;
+    }
+  }
+}
+
+/** Where a container of `of` runs. */
+export function placeOf(of: ContainersOf): ContainerPlaceItem {
+  switch (of.kind) {
+    case "host":
+      return "host";
+    case "local":
+      return "local";
+    default: {
+      const unknown: never = of;
+      return unknown;
+    }
+  }
+}
+
 /** The tab a container's session becomes, as tab `id`: its host's connection, the container's
  *  name, its session already open. */
 export function containerTab(host: Tab, container: ContainerTab, session: number, id: number): Tab {
@@ -60,5 +99,27 @@ export function containerTab(host: Tab, container: ContainerTab, session: number
     remoteTitle: null,
     quick: null,
     container,
+  };
+}
+
+/** The tab a session of one of this machine's containers becomes, as tab `id`: no connection,
+ *  no environment type, named after the container. */
+export function localContainerTab(container: ContainerTab, session: number, id: number): Tab {
+  return {
+    kind: "connection",
+    id,
+    key: THIS_MACHINE,
+    name: container.name,
+    host: "",
+    protocol: "ssh",
+    user: null,
+    guardedType: null,
+    environment: null,
+    session: { kind: "open", session },
+    customName: null,
+    remoteTitle: null,
+    quick: null,
+    container,
+    filesPanel: false,
   };
 }

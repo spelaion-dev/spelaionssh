@@ -68,6 +68,17 @@ pub struct LocalEngines {
     pub env: Vec<(String, String)>,
 }
 
+impl LocalEngines {
+    /// The engine [`Core::local_containers`] would try first, found on this `PATH` without
+    /// running anything: `None` where neither `docker` nor `podman` is (SSH-183). The window
+    /// shows nothing of this machine's containers then.
+    pub fn installed(&self) -> Option<ContainerEngine> {
+        ContainerEngine::ALL.into_iter().find(|engine| {
+            crate::tools::find_program_on(engine.program(), self.path.as_deref()).is_ok()
+        })
+    }
+}
+
 /// The script a shell session runs in the container: the first of `bash` and `sh` it has. On
 /// this machine it is one argument of `sh -c` (SSH-98); on a host, inside [`SHELL_SCRIPT`].
 const SHELL_BODY: &str = "if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi";
@@ -820,6 +831,38 @@ fn parse_list(engine: ContainerEngine, output: &[u8]) -> Result<Vec<Container>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_with_no_engine_has_none_installed() {
+        let empty = tempfile::tempdir().unwrap();
+        let engines = LocalEngines {
+            path: Some(empty.path().as_os_str().to_owned()),
+            env: Vec::new(),
+        };
+        assert_eq!(engines.installed(), None);
+    }
+
+    #[test]
+    fn podman_is_installed_where_docker_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = if cfg!(windows) {
+            "podman.exe"
+        } else {
+            "podman"
+        };
+        let program = dir.path().join(name);
+        std::fs::write(&program, b"").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let engines = LocalEngines {
+            path: Some(dir.path().as_os_str().to_owned()),
+            env: Vec::new(),
+        };
+        assert_eq!(engines.installed(), Some(ContainerEngine::Podman));
+    }
 
     #[test]
     fn a_name_is_checked_before_it_reaches_a_command() {

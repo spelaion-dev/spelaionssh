@@ -42,7 +42,11 @@
 //                         (default `echo smoke-$((40 + 2))`, smoke-42)
 //   SMOKE_SHELL           the server's shell, sh or cmd (default: cmd when SMOKE_COMMAND is
 //                         written for it, with `^`; else sh)
+//   SMOKE_LOCAL_CONTAINER this machine's container whose shell opens from the side panel
+//                         (default: testing/docker's target, of compose project
+//                         SMOKE_COMPOSE_PROJECT, spelaionssh-testing by default, when it runs)
 //   SMOKE_ARTIFACTS       where screenshots and the log go (default smoke/out)
+import { execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -543,6 +547,98 @@ async function containersPanel(page) {
   await page.closeTab("app", { asks: true });
 }
 
+/** Whether `program` is on this process's `PATH`, as the app looks for it (with `PATHEXT` on
+ *  Windows): the app inherits this environment. */
+function onPath(program) {
+  const extensions = windows ? (process.env.PATHEXT ?? ".COM;.EXE").split(";").filter((ext) => ext !== "") : [""];
+  return (process.env.PATH ?? "")
+    .split(windows ? ";" : ":")
+    .filter((dir) => dir !== "")
+    .some((dir) => extensions.some((ext) => existsSync(join(dir, `${program}${ext}`))));
+}
+
+/** The container of this machine whose shell the smoke test opens: SMOKE_LOCAL_CONTAINER, else
+ *  testing/docker's target when it runs here; `null` for none. */
+function localContainer(engine) {
+  if (process.env.SMOKE_LOCAL_CONTAINER) return process.env.SMOKE_LOCAL_CONTAINER;
+  const project = process.env.SMOKE_COMPOSE_PROJECT ?? "spelaionssh-testing";
+  try {
+    const names = execFileSync(
+      engine,
+      ["ps", "--filter", `label=com.docker.compose.project=${project}`, "--filter", "label=com.docker.compose.service=target", "--format", "{{.Names}}"],
+      { encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "ignore"] },
+    );
+    return names.split(/\r?\n/).find((name) => name.trim() !== "")?.trim() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** SSH-183: this machine's own containers. Where Docker or Podman is on the PATH, the activity
+ *  bar has their view, and a container's shell opens from it in a tab of its own (testing/
+ *  docker's target, or SMOKE_LOCAL_CONTAINER; without one running it says it was skipped).
+ *  Where neither is, neither the activity bar nor the palette offers anything of them. */
+async function localContainers(page) {
+  const engine = ["docker", "podman"].find(onPath);
+  const button = `document.querySelector('.activity-button[aria-controls="containers-panel"]')`;
+  // The palette offers them only where there is an engine, as the activity bar does.
+  await driver.evaluate(
+    `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'P', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`,
+  );
+  await page.waitForDialog("Show all commands");
+  const item = `[...document.querySelectorAll('dialog[open] .palette-item')].find((item) => item.textContent.startsWith("Show or hide this machine's containers"))`;
+  const offered = await driver.evaluate(`!!${item}`);
+  if (offered !== Boolean(engine)) throw new Error(`the palette ${offered ? "offers" : "does not offer"} this machine's containers, with ${engine ?? "no engine"} here`);
+  if (!engine) {
+    await driver.evaluate(`document.querySelector('dialog[open]').dispatchEvent(new Event('cancel', { cancelable: true }))`);
+    await page.waitFor("the palette closed", `!document.querySelector('dialog[open]')`);
+    // The page asked for the engine when it started, long before this step.
+    if (await driver.evaluate(`!!${button}`)) throw new Error("the activity bar offers this machine's containers where it has no engine");
+    log("no docker or podman here: nothing of this machine's containers is offered");
+    return;
+  }
+  // The palette's command shows the view; the activity bar has its button.
+  const command = await page.mark("the palette's Show or hide this machine's containers", item);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(command)}).click()`);
+  const opener = await page.mark("the button of this machine's containers, pressed", `(() => { const b = ${button}; return b?.getAttribute('aria-pressed') === 'true' ? b : null; })()`);
+  await page.waitFor(
+    "this machine's containers, or why there are none",
+    `!!document.querySelector('#containers-panel .containers-list, #containers-panel .containers-note:not(:first-child)') && !document.querySelector('#containers-panel')?.innerText.includes('Asking this machine')`,
+  );
+  await page.shot("19-local-containers");
+  const name = localContainer(engine);
+  if (name === null) {
+    log(`SKIPPED: ${engine} is here but runs no testing/docker target (SMOKE_LOCAL_CONTAINER)`);
+  } else {
+    const row = await page.mark(
+      `the container ${name}, running`,
+      `[...document.querySelectorAll('#containers-panel .containers-row')].find((r) => r.querySelector('.containers-name')?.textContent === ${JSON.stringify(name)} && r.textContent.includes('Running'))`,
+    );
+    await driver.evaluate(`document.querySelector(${JSON.stringify(row)}).click()`);
+    const shell = await page.mark("the panel's Shell", `[...document.querySelectorAll('#containers-panel button')].find((b) => !b.disabled && b.textContent.trim() === 'Shell')`);
+    await driver.evaluate(`document.querySelector(${JSON.stringify(shell)}).click()`);
+    await page.waitFor(
+      "a tab of the container's shell, in front",
+      `document.querySelector('[role=tab][aria-selected=true]')?.textContent.includes(${JSON.stringify(name)}) && !!document.querySelector('.tab-panel:not([hidden]) .terminal-host')`,
+    );
+    // What is typed before the container's shell prints its prompt is lost: wait for it.
+    await page.waitFor("the local container's prompt", `[...document.querySelectorAll('.tab-panel:not([hidden]) .pane[data-focused] .xterm-rows > div, .tab-panel:not([hidden]) .xterm-rows > div')].some((r) => /[#$] *$/.test(r.textContent.trimEnd()))`);
+    const input = await page.mark("the local container's input", `document.querySelector('.tab-panel:not([hidden]) .xterm-helper-textarea')`);
+    await driver.typeInto(input, "echo on-this-machine-$((6*7))");
+    await driver.pressEnter(input);
+    await page.waitFor("the local container's answer", `[...document.querySelectorAll('.tab-panel:not([hidden]) .xterm-rows > div')].some((r) => r.textContent.trim() === 'on-this-machine-42')`);
+    await page.shot("20-local-container-shell");
+    log(`a shell of this machine's container ${name} opened from the side panel, in a tab of its own`);
+    await page.closeTab(name, { asks: true });
+  }
+  // Pressed again, the view hides.
+  await driver.evaluate(`document.querySelector(${JSON.stringify(opener)}).click()`);
+  await page.waitFor("this machine's containers hidden", `!document.querySelector('#containers-panel')`);
+  // The connections again, as the steps after this one expect.
+  await page.clickButton("Connections", { label: true });
+  await page.waitFor("the connections", `!!document.querySelector('#connections-panel')`);
+}
+
 async function scenario(page) {
   step = "start";
   await page.waitFor("the connections", `document.querySelectorAll('[role=treeitem]').length === 2`);
@@ -943,6 +1039,9 @@ async function scenario(page) {
 
   step = "a container's shell from the panel, in a pane beside its host's";
   await containersPanel(page);
+
+  step = "this machine's containers in the side panel, and one's shell in a tab";
+  await localContainers(page);
 
   step = "the app is still running";
   if (!driver.alive()) throw new Error("the app ended on its own");

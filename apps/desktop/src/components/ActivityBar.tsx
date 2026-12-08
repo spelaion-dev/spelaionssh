@@ -4,13 +4,15 @@ import type { SidePanel, View } from "../sidePanel";
 import { Icon } from "./Icons";
 
 /** The views of the side panel, one button each; the active one is pressed. Pressing it again
- *  hides the panel. Transfers says how many still have work to do (SSH-55). Settings sits at
- *  the bottom and opens their tab. */
+ *  hides the panel. Transfers says how many still have work to do (SSH-55). This machine's
+ *  containers are there only where it has Docker or Podman (SSH-183). Settings sits at the
+ *  bottom and opens their tab. */
 export function ActivityBar({
   panel,
   settingsOpen,
   activeTransfers,
   runningForwards,
+  localEngine,
   onPress,
   onSettings,
 }: {
@@ -19,6 +21,8 @@ export function ActivityBar({
   activeTransfers: number;
   /** How many forwards are opening or listening (SSH-68). */
   runningForwards: number;
+  /** Whether this machine has a container engine: no button without one. */
+  localEngine: boolean;
   onPress: (view: View) => void;
   onSettings: () => void;
 }) {
@@ -32,6 +36,7 @@ export function ActivityBar({
     runningForwards > 0
       ? t("views.forwardsRunning", { count: runningForwards.toLocaleString(i18n.language) })
       : t("forwards.title");
+  const containers = t("views.localContainers");
   const settings = t("settings.title");
   return (
     <nav className="activity-bar" aria-label={t("activityBar")}>
@@ -78,6 +83,21 @@ export function ActivityBar({
           </span>
         )}
       </button>
+      {localEngine && (
+        <button
+          type="button"
+          className="activity-button"
+          aria-label={containers}
+          title={
+            shownKeys("local_containers") === "" ? containers : t("withShortcut", { label: containers, shortcut: shownKeys("local_containers") })
+          }
+          aria-pressed={panel.kind === "containers"}
+          aria-controls="containers-panel"
+          onClick={() => onPress("containers")}
+        >
+          <Icon name="containers" size="lg" />
+        </button>
+      )}
       <button
         type="button"
         className="activity-button activity-bottom"

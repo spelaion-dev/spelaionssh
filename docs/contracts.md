@@ -649,6 +649,8 @@ impl Core {
   own terminal would. The engine is found with `tools::find_program_on` (with `PATHEXT` on
   Windows) and run by its full path, each argument one, never a shell; on Windows with no
   console window of its own. A test gives its own daemon here and never reaches the machine's.
+  `LocalEngines::installed()` names the engine found on that `PATH` without running it, or
+  `None`: the window shows nothing of this machine's containers then (SSH-183).
 
 - **A container session** (`SessionKind::ContainerShell`, `ContainerLogs`) is the host's
   connection with its program made the engine's: `docker exec -it <name> sh -c '…'` (the first

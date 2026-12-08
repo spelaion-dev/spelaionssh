@@ -5,7 +5,8 @@
     "connections": "Conexiones",
     "transfers": "Transferencias",
     "transfersActive": "Transferencias ({{count}} en curso)",
-    "forwardsRunning": "Reenvíos ({{count}} activos)"
+    "forwardsRunning": "Reenvíos ({{count}} activos)",
+    "localContainers": "Contenedores de este equipo"
   },
   "sidePanel": {
     "hide": "Ocultar el panel lateral"
@@ -997,7 +998,8 @@
       "containers": "Mostrar u ocultar los contenedores del servidor",
       "keys_page": "Claves y agentes",
       "known_hosts": "Hosts conocidos",
-      "import_openssh": "Importar de OpenSSH…"
+      "import_openssh": "Importar de OpenSSH…",
+      "local_containers": "Mostrar u ocultar los contenedores de este equipo"
     }
   },
   "shortcuts": {
@@ -1242,6 +1244,13 @@
       "restart": "¿Reiniciar {{name}}?",
       "body": "El contenedor {{name}} de {{host}} cambia para todos los que lo usan.",
       "guarded": "{{name}} funciona en un servidor de {{type}}. ¿Hacerlo de todos modos?"
+    },
+    "local": {
+      "title": "Contenedores de este equipo",
+      "loading": "Preguntando a este equipo por sus contenedores…",
+      "noEngine": "Este equipo no tiene docker ni podman.",
+      "none": "Este equipo no tiene contenedores.",
+      "body": "El contenedor {{name}} de este equipo cambia para todos los que lo usan."
     }
   },
   "forwards": {
