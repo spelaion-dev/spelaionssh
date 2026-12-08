@@ -6,12 +6,14 @@
 //! clone of the screen switched back to it. It keeps no history: a view's history is the
 //! recent output replayed before the copy is drawn.
 
+use crate::answers::Queries;
 use crate::output::RecentOutput;
 use crate::session::TerminalSize;
 
-/// A session's screen as its output left it, at the session's size.
+/// A session's screen as its output left it, at the session's size. Its parser also notes the
+/// queries the program asks a terminal, to tell a view's answers from what is typed (ADR-024).
 pub(crate) struct ScreenCopy {
-    parser: vt100::Parser,
+    parser: vt100::Parser<Queries>,
     unfinished: Unfinished,
 }
 
@@ -27,7 +29,7 @@ impl std::fmt::Debug for ScreenCopy {
 impl ScreenCopy {
     pub(crate) fn new(size: TerminalSize) -> Self {
         Self {
-            parser: vt100::Parser::new(size.rows, size.cols, 0),
+            parser: vt100::Parser::new_with_callbacks(size.rows, size.cols, 0, Queries::default()),
             unfinished: Unfinished::default(),
         }
     }
@@ -71,6 +73,11 @@ impl ScreenCopy {
             out.extend_from_slice(&rest);
         }
         out
+    }
+
+    /// The queries the program asked and has not had answered (ADR-024).
+    pub(crate) fn queries(&mut self) -> &mut Queries {
+        self.parser.callbacks_mut()
     }
 
     /// Whether a program has the alternate screen.

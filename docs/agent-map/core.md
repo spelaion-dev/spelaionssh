@@ -111,8 +111,8 @@ these: their `serde` names are the wire format.
 - One view speaks: only the speaking view's input reaches the session (the one attached
   last, then the one given to `focus`; when it detaches, the one attached last among those
   still attached, until another is focused), and only once it has acknowledged the start of
-  its live stream. The rest is dropped, never sent later (SSH-144). An answer repeated to an
-  input group is not settled (SSH-145).
+  its live stream. The rest is dropped, never sent later (SSH-144). What a group does with
+  an answer is ADR-024's (below, "Input groups").
 - `over_high_water`: the slowest attached view holds the session back. The actor then stops
   reading from the network, which is what slows the server. A session with no view keeps
   reading and keeps only its most recent output.
@@ -170,9 +170,15 @@ before joining.
   ordering guarantee: no member writes a group's input any other way. `FromGroup` is
   crate-private, so no adapter can make one, and `without_a_program` drops it (skipped,
   never later).
-- ADR-024 (Proposed, SSH-145) would decide in `past_the_group`, in the typed-in member's
-  actor, which inputs are its terminal's answers to keep from the group: that actor holds the
-  copy of the screen that sees the program's queries. Not built until it is accepted.
+- ADR-024 (`src/answers.rs`): the copy of the screen's parser is a `vt100::Parser<Queries>`;
+  `Queries` (its `unhandled_csi`/`unhandled_osc` callbacks) counts the queries waiting, by
+  kind, up to 16 each, and the focus mode. `past_the_group` asks `take_answer` for every
+  view input that passed `may_speak`, grouped or not (so the count is right when it joins):
+  an answer is written here only. `about_views` forgets the counts when the speaking view
+  changes; `again`/`again_local` reset them; a local session's own answer to ConPTY's
+  `ESC[6n` (no view attached) is counted as the answer. vt100 handles `CSI 8 t` itself (a
+  resize), not a query; `CSI ? 1004 h` reaches `unhandled_csi` through `decset`. The
+  spike's real BusyBox captures are `tests/fixtures/terminal-answers/`.
 - `GroupChanged::not_connected` comes from the directory's states; it is re-announced from
   `Shared::changed` when a member's connectedness changes, and when a removed session leaves.
 - A member given a group's input keeps full pace for `TYPING_WINDOW` (`Actor::group_typed`),
@@ -180,7 +186,9 @@ before joining.
 - `tests/groups.rs`: membership and the production question with no server; against the
   target, 50 members with three typists at once (the same order in all, PERF-8 measured from
   when the core hands each view the echo), a member skipped and reconnected, and an agent's,
-  the command bar's and a silent view's input kept from the group.
+  the command bar's and a silent view's input kept from the group; each member's terminal
+  answering its own program's cursor query (the target's shell is BusyBox `ash`, whose
+  prompt asks too) with only its own answer reaching it and typed keys reaching all.
 
 ## Secrets
 The core reads a `SecretRef` into a `Secret` when connecting and hands it to the transport in

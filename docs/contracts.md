@@ -420,6 +420,17 @@ Rules:
     land before it; each origin's inputs keep their order.
   - An agent's input and the command bar's go to their session only. A view that is not its
     session's speaking view reaches nobody.
+  - A terminal's answers go to their own session only (ADR-024). The session's copy of the
+    screen notes each query its program asks a terminal and has not had answered (cursor
+    position, normal and extended; status; primary and secondary attributes; DECRQM; OSC 4,
+    10, 11 and 12 with `?`; the text area's size and the window's in pixels), at most 16 of
+    each kind, and whether focus reports (mode 1004) are on. A speaking view's input that,
+    whole, has the form xterm.js gives an answer of a kind the program waits for is that
+    answer, and counts as it; a focus report is an answer while reports are on. Everything
+    else is typed, and repeated. What is waited for is forgotten when the speaking view
+    changes (a view attaching included) and on a new life of the session. A key byte for byte
+    equal to the awaited answer, pressed in the instant before it, is taken for it: ADR-024
+    accepts that. The page filters nothing.
   - A member that is not connected (connecting, disconnected, failed) is skipped: it drops
     the input and never gets it later. `CoreEvent::GroupChanged { group, members,
     not_connected }` is announced on every change of the members and whenever a member
@@ -437,9 +448,8 @@ Rules:
   another is given to `focus`) and `v` has acknowledged the offset at which its live stream
   starts, that is, has drawn its rebuilt screen. Anything else is dropped and never sent
   later: it is a terminal's answer to a query, or a focus report, meant for another view.
-  The page sends every input of a terminal, marked with its view, and filters nothing. What
-  an answer means for input groups is not settled (SSH-145, ADR-024 Proposed): until it is,
-  a speaking view's answers reach its group like what is typed.
+  The page sends every input of a terminal, marked with its view, and filters nothing. A
+  speaking view's answers never reach its input group (ADR-024, below).
 - **After a cursor answer, a moment** (SSH-184). The first input of a session after a view's
   cursor position answer (`ESC [ row ; col R`, whole) goes once 100 ms have passed since the
   answer, over SSH, Telnet and a local pseudo-terminal alike: BusyBox's shell asks where the
