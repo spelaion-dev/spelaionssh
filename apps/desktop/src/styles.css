@@ -7,6 +7,7 @@
   --files-col-date: 132px;
   --files-col-size: 80px;
   --files-panel-w: 520px;
+  --files-local-w: 440px;
   --import-preview-max-h: 360px;
   --shadow-bell: inset 0 0 0 var(--edge) var(--accent);
   /* Surfaces */
@@ -84,6 +85,7 @@
   /* Where a dragged tab would land: a 2px accent edge, drawn as an inset shadow. */
   --shadow-drop-before: inset var(--edge) 0 var(--accent);
   --shadow-drop-after: inset calc(-1 * var(--edge)) 0 var(--accent);
+  --shadow-drop-into: inset 0 0 0 var(--edge) var(--accent);
   /* Scrollbars: a transparent track and a thumb inset in it that widens on hover. */
   --scrollbar-size: 10px;
   --scrollbar-thumb-inset: 3px;
@@ -152,6 +154,7 @@
   --palette-list-max-h: 360px;
   /* The file explorer (SSH-53): its width beside a terminal, and its columns. */
   --files-panel-w: 520px;
+  --files-local-w: 440px;
   --files-col-size: 80px;
   --files-col-date: 132px;
   --files-col-mode: 92px;
@@ -2660,6 +2663,54 @@ button {
   flex: none;
   width: var(--files-panel-w);
   border-left: var(--hairline) solid var(--line);
+}
+/* The local pane beside the server's files (SSH-54): this machine's on the left. */
+.files-sides {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.files-remote {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.files-sides > .files-local {
+  flex: none;
+  width: var(--files-local-w);
+  border-right: var(--hairline) solid var(--line);
+}
+/* Name, size and time: no permissions column (after `.files-header, .files-row`'s four). */
+.files-local .files-header-local,
+.files-local .files-row-local {
+  grid-template-columns: minmax(0, 1fr) var(--files-col-size) var(--files-col-date);
+}
+.icon-button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+/* Where a drag would drop: a folder row, or a side's list. */
+.files-list.files-drop-target,
+.files-row.files-drop-target {
+  box-shadow: var(--shadow-drop-into);
+}
+/* What is dragged, beside the pointer. */
+.files-drag {
+  position: fixed;
+  z-index: var(--z-popover);
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-md);
+  color: var(--fg);
+  background: var(--panel);
+  box-shadow: var(--shadow-popover);
+  font-size: var(--text-sm);
+  pointer-events: none;
+  transform: translate(var(--space-md), var(--space-md));
 }
 .files-bar {
   display: flex;

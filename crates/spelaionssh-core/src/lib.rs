@@ -38,6 +38,7 @@ pub mod groups;
 pub mod keys;
 pub mod kube;
 pub mod local;
+pub mod local_files;
 pub mod onboarding;
 mod output;
 mod pacing;

@@ -48,6 +48,7 @@ export type Action =
   | "changeFiles"
   | "changeTransfer"
   | "download"
+  | "upload"
   | "edit"
   | "changeForward"
   | "startForwards"
@@ -156,6 +157,8 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.saveTools");
     case "download":
       return t("shell:errors.actions.download");
+    case "upload":
+      return t("shell:errors.actions.upload");
     case "edit":
       return t("shell:errors.actions.edit");
     default: {

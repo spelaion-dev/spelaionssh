@@ -559,6 +559,11 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   `FailureKind::SavedContainer` (`SavedContainerProblem`, worded by the window). The
   configuration's side is `spelaionssh-config`'s `tests/saved_container.rs`, review included.
 
+- This machine's files (SSH-54, FILE-3): `local_files::list_local` lists a folder of the
+  explorer's local pane (each entry's kind, size and time of change, a link as a
+  link) and `local_parent` names the one above; nothing of a file is read. What moves between the
+  pane and a server goes through the transfer queue, as any upload or download.
+
 - This machine's Docker (SSH-98): `local_containers` and `local_container_action` run the
   engine found by `tools::find_program_on` from `ContainerEngine::list_arguments` and the verb,
   in `spawn_blocking`, with `LocalEngines`' variables; `open_local_container` opens a
