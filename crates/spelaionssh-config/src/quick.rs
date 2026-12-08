@@ -126,7 +126,21 @@ impl QuickTarget {
         } else {
             ""
         };
-        ConnectionKey::personal(ConnectionId::new(format!("quick:{legacy}{}", self.text())))
+        ConnectionKey::personal(ConnectionId::new(format!(
+            "{QUICK_PREFIX}{legacy}{}",
+            self.text()
+        )))
+    }
+}
+
+/// What every quick connection's key starts with: no saved connection's id can, since `:` is
+/// not allowed in one.
+const QUICK_PREFIX: &str = "quick:";
+
+impl ConnectionKey {
+    /// Whether this is a quick connection's key ([`QuickTarget::key`]), not a saved entry's.
+    pub fn is_quick(&self) -> bool {
+        self.folder.is_none() && self.id.as_str().starts_with(QUICK_PREFIX)
     }
 }
 
@@ -223,6 +237,23 @@ mod tests {
             port,
             legacy_algorithms: false,
         }
+    }
+
+    #[test]
+    fn a_quick_key_is_told_from_every_saved_one() {
+        let mut legacy = ssh("ana", "web-1", None);
+        legacy.legacy_algorithms = true;
+        assert!(ssh("ana", "web-1", None).key().is_quick());
+        assert!(legacy.key().is_quick());
+        // A saved id cannot hold `:`, so none looks like one.
+        assert!(crate::folder::invalid_id_reason("quick:ana@web-1").is_some());
+        assert!(!ConnectionKey::personal(ConnectionId::new("quick")).is_quick());
+        assert!(!ConnectionKey::personal(ConnectionId::new("web/quick")).is_quick());
+        let folder = ConnectionKey::in_folder(
+            crate::FolderRoot::new("/team"),
+            ConnectionId::new("quick:ana@web-1"),
+        );
+        assert!(!folder.is_quick(), "a team folder's entry is never quick");
     }
 
     #[test]

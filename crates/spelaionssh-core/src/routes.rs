@@ -8,16 +8,25 @@
 //! connection, the person who asked is asked before a second connection opens (the app's
 //! own work never asks, and gets the refusal). A connection closes when its last channel
 //! does; nothing reopens it.
+//!
+//! A password the person typed at a hop's prompt serves that hop on the entry's other
+//! connections the person opens, while a connection it logged in is up (ADR-025): the actor
+//! wraps the person's interaction with [`ServingTyped`] for a saved entry, never for a quick
+//! connection, the app's own work or an agent, and ties each login to its connection's end.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use async_trait::async_trait;
 use spelaion_transport::{
-    Connection, ConnectionState, Interaction, KnownHosts, RouteSpec, RouteStage, SessionChannel,
-    TransportError,
+    AnotherConnection, Connection, ConnectionState, HostInfo, Interaction, KeyPassphraseAnswer,
+    KnownHosts, PasswordAnswer, PasswordHop, RouteSpec, RouteStage, Secret, SecretRequest,
+    SessionChannel, ToolBeforeConnecting, TransportError,
 };
 use spelaionssh_config::{ConnectionKey, ResolvedConnection};
 use tokio::sync::{mpsc, oneshot};
+
+use crate::typed::TypedPasswords;
 
 /// Who wants a session channel. Only a person is asked before a second connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +104,8 @@ pub(crate) struct Held {
 #[derive(Clone)]
 pub(crate) struct Routes {
     known_hosts: KnownHosts,
+    /// Passwords typed at a hop's prompt, kept while a connection they logged in is up.
+    typed: TypedPasswords,
     actors: Arc<Mutex<HashMap<ConnectionKey, mpsc::UnboundedSender<Request>>>>,
 }
 
@@ -102,8 +113,14 @@ impl Routes {
     pub(crate) fn new(known_hosts: KnownHosts) -> Self {
         Self {
             known_hosts,
+            typed: TypedPasswords::new(),
             actors: Arc::default(),
         }
+    }
+
+    /// The passwords typed and kept for every route (ADR-025).
+    pub(crate) fn typed_passwords(&self) -> &TypedPasswords {
+        &self.typed
     }
 
     /// The `known_hosts` every connection's keys are checked against: also a Telnet stream's
@@ -193,6 +210,7 @@ impl Routes {
                 tokio::spawn(
                     RouteActor {
                         known_hosts: self.known_hosts.clone(),
+                        typed: self.typed.clone(),
                         connections: Vec::new(),
                         myself: sender.downgrade(),
                     }
@@ -282,6 +300,7 @@ fn same_route(one: &ResolvedConnection, other: &ResolvedConnection) -> bool {
 
 struct RouteActor {
     known_hosts: KnownHosts,
+    typed: TypedPasswords,
     connections: Vec<Pooled>,
     /// For the leases it hands out. Weak: the actor ends once the core drops its sender.
     myself: mpsc::WeakUnboundedSender<Request>,
@@ -403,8 +422,24 @@ impl RouteActor {
         }
     }
 
-    /// Opens a connection of the route. Every hop and every host key is checked again.
+    /// Opens a connection of the route. Every hop and every host key is checked again. For a
+    /// person's request on a saved entry, a password typed for another connection of the same
+    /// hop answers its prompt, and one typed now is kept while this connection is up.
     async fn connect(&self, wanted: &Wanted) -> Result<Connection, Unavailable> {
+        let (interaction, login) = match serves_typed(wanted) {
+            true => {
+                let login = self.typed.login();
+                let serving: Arc<dyn Interaction> = Arc::new(ServingTyped {
+                    inner: wanted.interaction.clone(),
+                    typed: self.typed.clone(),
+                    entry: wanted.connection.key.clone(),
+                    name: wanted.connection.name.clone(),
+                    login: login.id(),
+                });
+                (serving, Some(login))
+            }
+            false => (wanted.interaction.clone(), None),
+        };
         let stages = wanted.stages.clone();
         let observer = move |stage: RouteStage| {
             if let Some(stages) = &stages {
@@ -412,10 +447,12 @@ impl RouteActor {
             }
         };
         let log = wanted.log.clone();
-        spelaion_transport::connect_logged(
+        // A connection that does not open drops its login here, and with it whatever only
+        // it would have kept.
+        let connection = spelaion_transport::connect_logged(
             &wanted.route,
             &crate::route::known_hosts_for(&self.known_hosts, &wanted.connection),
-            wanted.interaction.clone(),
+            interaction,
             observer,
             move |event| {
                 if let Some(log) = &log {
@@ -424,7 +461,17 @@ impl RouteActor {
             },
         )
         .await
-        .map_err(Unavailable::Failed)
+        .map_err(Unavailable::Failed)?;
+        if let Some(login) = login {
+            // Kept while the connection is up, however it ends: closed with its last channel,
+            // lost, or closed when the core goes. The wait holds nothing of the connection.
+            let ended = connection.when_ended();
+            tokio::spawn(async move {
+                ended.await;
+                drop(login);
+            });
+        }
+        Ok(connection)
     }
 
     fn opened(&mut self, index: usize, channel: SessionChannel, asker: Asker) -> Opened {
@@ -555,6 +602,92 @@ impl RouteActor {
             let pooled = self.connections.remove(index);
             pooled.connection.close().await;
         }
+    }
+}
+
+/// Whether a typed password may serve, and be kept by, a connection opened for `wanted`: only
+/// what the person started, on a saved entry (ADR-025). Never a quick connection, the app's own
+/// work (which never asks and must not log in on its own) or an agent's call.
+fn serves_typed(wanted: &Wanted) -> bool {
+    match wanted.asker {
+        Asker::Person => !wanted.connection.key.is_quick(),
+        Asker::App | Asker::Agent { .. } => false,
+    }
+}
+
+/// The person's interaction for one login of a saved entry: a hop's password prompt is
+/// answered with the password typed for another connection of the same hop, if one is kept,
+/// and a password typed now, once accepted, is kept for `login`'s connection. Everything else
+/// goes to the person as before.
+struct ServingTyped {
+    inner: Arc<dyn Interaction>,
+    typed: TypedPasswords,
+    entry: ConnectionKey,
+    name: String,
+    login: u64,
+}
+
+#[async_trait]
+impl Interaction for ServingTyped {
+    async fn confirm_unknown_host(&self, host: &HostInfo) -> bool {
+        self.inner.confirm_unknown_host(host).await
+    }
+
+    async fn ask_secret(&self, request: &SecretRequest) -> Option<Secret> {
+        self.inner.ask_secret(request).await
+    }
+
+    async fn ask_key_passphrase(&self, request: &SecretRequest) -> Option<KeyPassphraseAnswer> {
+        self.inner.ask_key_passphrase(request).await
+    }
+
+    fn passphrases_kept(&self) -> bool {
+        self.inner.passphrases_kept()
+    }
+
+    async fn remembered_passphrase(&self, key: &std::path::Path) -> Option<Secret> {
+        self.inner.remembered_passphrase(key).await
+    }
+
+    async fn remember_passphrase(&self, key: &std::path::Path, passphrase: &Secret) {
+        self.inner.remember_passphrase(key, passphrase).await;
+    }
+
+    async fn forget_passphrase(&self, key: &std::path::Path) {
+        self.inner.forget_passphrase(key).await;
+    }
+
+    async fn confirm_another_connection(&self, request: &AnotherConnection) -> bool {
+        self.inner.confirm_another_connection(request).await
+    }
+
+    async fn confirm_tool_before_connecting(&self, request: &ToolBeforeConnecting) -> bool {
+        self.inner.confirm_tool_before_connecting(request).await
+    }
+
+    async fn ask_password(&self, request: &SecretRequest) -> Option<PasswordAnswer> {
+        self.inner.ask_password(request).await
+    }
+
+    fn password_kept(&self, hop: usize) -> bool {
+        self.inner.password_kept(hop)
+    }
+
+    async fn remember_password(&self, hop: usize, password: &Secret) {
+        self.inner.remember_password(hop, password).await;
+    }
+
+    async fn typed_password(&self, hop: &PasswordHop) -> Option<Secret> {
+        self.typed.password(&self.entry, hop)
+    }
+
+    async fn typed_password_accepted(&self, hop: &PasswordHop, password: &Secret) {
+        self.typed
+            .keep(&self.entry, &self.name, hop, password, self.login);
+    }
+
+    async fn forget_typed_password(&self, hop: &PasswordHop) {
+        self.typed.forget(&self.entry, hop);
     }
 }
 
@@ -778,5 +911,382 @@ mod tests {
         assert_eq!(third.connection.state(), ConnectionState::Up);
         release(third).await;
         release(first).await;
+    }
+    // ------------------------------------------------- a typed password (ADR-025, SSH-186)
+
+    /// Types `password` at every password prompt, counts the prompts, and says yes to a second
+    /// connection.
+    struct Typist {
+        password: &'static str,
+        prompts: Mutex<Vec<SecretRequest>>,
+    }
+
+    impl Typist {
+        fn typing(password: &'static str) -> Arc<Self> {
+            Arc::new(Self {
+                password,
+                prompts: Mutex::new(Vec::new()),
+            })
+        }
+
+        fn asked(&self) -> usize {
+            self.prompts.lock().unwrap().len()
+        }
+    }
+
+    #[async_trait]
+    impl Interaction for Typist {
+        async fn confirm_unknown_host(&self, _host: &HostInfo) -> bool {
+            false
+        }
+
+        async fn ask_secret(&self, request: &SecretRequest) -> Option<Secret> {
+            self.prompts.lock().unwrap().push(request.clone());
+            match request {
+                SecretRequest::Password { .. } => Some(Secret::new(self.password)),
+                _ => None,
+            }
+        }
+
+        async fn confirm_another_connection(&self, _request: &AnotherConnection) -> bool {
+            true
+        }
+    }
+
+    /// `server(variable)` whose entry `id` logs in with a typed password, and nothing else.
+    fn password_server(variable: &str, id: &str) -> Option<Server> {
+        let mut server = server(variable)?;
+        server.connection.key = ConnectionKey::personal(ConnectionId::new(id));
+        server.connection.name = id.to_owned();
+        let spelaionssh_config::ResolvedEndpoint::Ssh { server: hop } =
+            &mut server.connection.endpoint
+        else {
+            panic!("an SSH server");
+        };
+        hop.auth = vec![spelaionssh_config::AuthMethod::Password];
+        hop.identity_file = None;
+        // The target's other port has the same host key: known too, for the files' port.
+        let known_hosts = server._dir.path().join("known_hosts");
+        let mut lines = std::fs::read_to_string(&known_hosts).expect("known_hosts");
+        let target = env::address(env::SSH_TARGET)?;
+        let (host, port) = target.rsplit_once(':').expect("host:port");
+        lines.push_str(&format!(
+            "[{host}]:{port} {}
+",
+            host_key(&env::keys()?)
+        ));
+        std::fs::write(&known_hosts, lines).expect("known_hosts");
+        Some(server)
+    }
+
+    impl Server {
+        async fn typed(
+            &self,
+            connection: &ResolvedConnection,
+            asker: Asker,
+            typist: &Arc<Typist>,
+        ) -> Result<Opened, Unavailable> {
+            let interaction: Arc<dyn Interaction> = typist.clone();
+            let no_secrets = RouteSecrets {
+                proxy: None,
+                hops: Vec::new(),
+                server: None,
+            };
+            let Plan::Connection { route } = route::plan(connection, no_secrets) else {
+                panic!("an SSH server");
+            };
+            let request = self
+                .routes
+                .session(connection, route, asker, interaction, None, None);
+            tokio::time::timeout(LIMIT, request)
+                .await
+                .expect("an answer in time")
+        }
+
+        /// The same entry on another port of the same server: a connection of its own, as the
+        /// files on `[files] port` get.
+        fn on_port(&self, port: u16) -> ResolvedConnection {
+            let mut other = self.connection.clone();
+            let spelaionssh_config::ResolvedEndpoint::Ssh { server } = &mut other.endpoint else {
+                panic!("an SSH server");
+            };
+            server.port = port;
+            other
+        }
+
+        fn kept(&self) -> usize {
+            self.routes.typed_passwords().count()
+        }
+    }
+
+    fn port_of(variable: &str) -> u16 {
+        env::address(variable)
+            .and_then(|address| address.rsplit_once(':').map(|(_, port)| port.to_owned()))
+            .and_then(|port| port.parse().ok())
+            .expect("a port")
+    }
+
+    /// Waits until no typed password is kept: the last connection that logged in with it ended.
+    async fn forgotten(routes: &Routes) {
+        tokio::time::timeout(LIMIT, async {
+            while routes.typed_passwords().count() > 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("forgotten in time");
+    }
+
+    /// Typed once for a person's first connection, the password logs in the same entry's other
+    /// connection with no question, and only while a connection it logged in is up.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_typed_password_logs_in_the_entrys_other_connection_while_one_is_up() {
+        let Some(server) = password_server(env::SSH_ONE_SESSION, "split") else {
+            return;
+        };
+        let typist = Typist::typing(env::SSH_PASSWORD);
+        let shell = server
+            .typed(&server.connection, Asker::Person, &typist)
+            .await
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        assert_eq!(typist.asked(), 1);
+        assert_eq!(server.kept(), 1);
+
+        // The files' port: a connection of its own, logged in with nothing asked.
+        let files_port = server.on_port(port_of(env::SSH_TARGET));
+        let files = server
+            .typed(&files_port, Asker::Person, &typist)
+            .await
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        assert_eq!(files.number, 2);
+        assert_eq!(typist.asked(), 1, "{:?}", typist.prompts.lock().unwrap());
+
+        // ADR-021's second connection on the shell's port: asked whether to open it, not for
+        // the password.
+        let second = server
+            .typed(&server.connection, Asker::Person, &typist)
+            .await
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        assert_eq!(second.number, 3);
+        assert_eq!(typist.asked(), 1);
+
+        // It stays while any of them is up, and goes with the last.
+        let shell_connection = shell.connection.clone();
+        release(shell).await;
+        closes(&shell_connection).await;
+        let second_connection = second.connection.clone();
+        release(second).await;
+        closes(&second_connection).await;
+        assert_eq!(server.kept(), 1, "the files' connection is still up");
+        let files_connection = files.connection.clone();
+        release(files).await;
+        closes(&files_connection).await;
+        forgotten(&server.routes).await;
+
+        // Nothing is left: the next connection asks again.
+        let again = server
+            .typed(&server.connection, Asker::Person, &typist)
+            .await
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        assert_eq!(typist.asked(), 2);
+        release(again).await;
+    }
+
+    /// A connection that goes down (lost, not closed) forgets what only it logged in with.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_connection_that_goes_down_takes_its_password_with_it() {
+        let Some(server) = password_server(env::SSH_TARGET, "lost") else {
+            return;
+        };
+        let typist = Typist::typing(env::SSH_PASSWORD);
+        let shell = server
+            .typed(&server.connection, Asker::Person, &typist)
+            .await
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        assert_eq!(server.kept(), 1);
+        // Closed from under the route actor, which is not told: the password goes anyway.
+        shell.connection.close().await;
+        forgotten(&server.routes).await;
+        drop(shell);
+    }
+
+    /// The server refuses the kept password (it changed): it is forgotten, the person is asked,
+    /// and what they type now is what is kept.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_refused_password_is_forgotten_and_the_person_asked() {
+        let Some(server) = password_server(env::SSH_TARGET, "changed") else {
+            return;
+        };
+        let spelaionssh_config::ResolvedEndpoint::Ssh { server: hop } = &server.connection.endpoint
+        else {
+            panic!("an SSH server");
+        };
+        let at = PasswordHop {
+            hop: 0,
+            user: hop.user.clone(),
+            host: hop.host.clone(),
+        };
+        // A connection that is still up keeps an old password.
+        let typed = server.routes.typed_passwords().clone();
+        let elsewhere = typed.login();
+        typed.keep(
+            &server.connection.key,
+            "changed",
+            &at,
+            &Secret::new("the old password"),
+            elsewhere.id(),
+        );
+
+        let typist = Typist::typing(env::SSH_PASSWORD);
+        let opened = server
+            .typed(&server.connection, Asker::Person, &typist)
+            .await
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        assert_eq!(typist.asked(), 1, "asked once the old one was refused");
+        assert_eq!(
+            typed
+                .password(&server.connection.key, &at)
+                .expect("the new one is kept")
+                .expose(),
+            env::SSH_PASSWORD
+        );
+        // The old one's connection ends: the new one stays with its own.
+        drop(elsewhere);
+        assert_eq!(server.kept(), 1);
+        release(opened).await;
+        forgotten(&server.routes).await;
+    }
+
+    /// An agent's call, the app's own work and a quick connection never get a typed password,
+    /// and never keep one, though the person's connection to the same server is up.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn no_agent_app_or_quick_connection_gets_or_keeps_one() {
+        let Some(server) = password_server(env::SSH_ONE_SESSION, "kept") else {
+            return;
+        };
+        let person = Typist::typing(env::SSH_PASSWORD);
+        let shell = server
+            .typed(&server.connection, Asker::Person, &person)
+            .await
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        assert_eq!(server.kept(), 1);
+        let files_port = server.on_port(port_of(env::SSH_TARGET));
+
+        // An agent, on the files' port (a new connection, since the shell's is full): it is
+        // asked (an agent's interaction answers nothing) and the kept one is not given.
+        let agent = Typist::typing("not the password");
+        let refused = server
+            .typed(
+                &files_port,
+                Asker::Agent {
+                    keep: Duration::from_millis(1),
+                },
+                &agent,
+            )
+            .await;
+        assert!(refused.is_err(), "logged in with someone else's password");
+        assert_eq!(agent.asked(), 1);
+
+        // The app's own work: the same.
+        let app = Typist::typing("not the password");
+        assert!(
+            server.typed(&files_port, Asker::App, &app).await.is_err(),
+            "the app logged in on its own"
+        );
+        assert_eq!(app.asked(), 1);
+
+        // What an agent types and the server accepts is not kept either.
+        let agent = Typist::typing(env::SSH_PASSWORD);
+        let opened = server
+            .typed(
+                &files_port,
+                Asker::Agent {
+                    keep: Duration::from_millis(1),
+                },
+                &agent,
+            )
+            .await
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        assert_eq!(agent.asked(), 1);
+        assert_eq!(server.kept(), 1, "only the person's");
+        release(opened).await;
+
+        // A quick connection to the same server, as the same user: asked, and nothing kept.
+        let mut quick = server.on_port(port_of(env::SSH_TARGET));
+        quick.key = spelaionssh_config::QuickTarget::parse(&format!(
+            "{}@{}",
+            env::SSH_USER,
+            env::address(env::SSH_TARGET).expect("the target")
+        ))
+        .expect("a quick target")
+        .key();
+        assert!(quick.key.is_quick());
+        let quick_server = Server {
+            routes: server.routes.clone(),
+            connection: quick.clone(),
+            _dir: tempfile::tempdir().unwrap(),
+        };
+        let typist = Typist::typing(env::SSH_PASSWORD);
+        let opened = quick_server
+            .typed(&quick, Asker::Person, &typist)
+            .await
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        assert_eq!(typist.asked(), 1);
+        assert_eq!(server.kept(), 1, "only the saved entry's");
+        release(opened).await;
+        release(shell).await;
+    }
+
+    /// Another entry reaching the same server as the same user has a route actor of its own and
+    /// is asked; and an entry's password for one hop never answers another hop's prompt.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn another_entry_or_hop_is_asked() {
+        let Some(server) = password_server(env::SSH_TARGET, "one") else {
+            return;
+        };
+        let typist = Typist::typing(env::SSH_PASSWORD);
+        let first = server
+            .typed(&server.connection, Asker::Person, &typist)
+            .await
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        let mut two = server.connection.clone();
+        two.key = ConnectionKey::personal(ConnectionId::new("two"));
+        two.name = "two".into();
+        let second = server
+            .typed(&two, Asker::Person, &typist)
+            .await
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        assert_eq!(typist.asked(), 2, "another entry was answered");
+        assert_ne!(first.connection.sessions_open(), 2, "two connections");
+
+        // Another hop of the same entry, as the transport asks for it: nothing.
+        let spelaionssh_config::ResolvedEndpoint::Ssh { server: hop } = &server.connection.endpoint
+        else {
+            panic!("an SSH server");
+        };
+        let typed = server.routes.typed_passwords();
+        let at = |index: usize| PasswordHop {
+            hop: index,
+            user: hop.user.clone(),
+            host: hop.host.clone(),
+        };
+        assert!(typed.password(&server.connection.key, &at(0)).is_some());
+        assert!(typed.password(&server.connection.key, &at(1)).is_none());
+        let serving = ServingTyped {
+            inner: typist.clone(),
+            typed: typed.clone(),
+            entry: server.connection.key.clone(),
+            name: "one".into(),
+            login: u64::MAX,
+        };
+        assert!(serving.typed_password(&at(1)).await.is_none());
+        assert!(serving.typed_password(&at(0)).await.is_some());
+        // A login that is not up keeps nothing.
+        serving
+            .typed_password_accepted(&at(2), &Secret::new("late"))
+            .await;
+        assert!(typed.password(&server.connection.key, &at(2)).is_none());
+        release(first).await;
+        release(second).await;
     }
 }

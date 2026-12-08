@@ -339,11 +339,52 @@ pub async fn answer_prompt(
         })
 }
 
-/// "Lock keys" (SSH-134): forgets every key unlocked until the app closes, at once. The next
-/// connection that names one asks for its passphrase again. Returns how many were unlocked.
+/// What "Lock keys" forgot: how many keys were unlocked, and how many typed passwords were kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub struct LockedItem {
+    pub keys: u32,
+    pub passwords: u32,
+}
+
+/// "Lock keys" (SSH-134, ADR-025): forgets every key unlocked until the app closes and every
+/// typed password kept for a server's other connections, at once. The next connection that
+/// needs one asks for it again.
 #[command]
-pub async fn lock_keys(state: State<'_, Option<Sessions>>) -> CmdResult<u32> {
-    Ok(small(prompts(&state)?.unlocked_keys().lock_all()))
+pub async fn lock_keys(state: State<'_, Option<Sessions>>) -> CmdResult<LockedItem> {
+    let keys = prompts(&state)?.unlocked_keys().lock_all();
+    let passwords = crate::sessions::core(&state)?
+        .typed_passwords()
+        .forget_all();
+    Ok(LockedItem {
+        keys: small(keys),
+        passwords: small(passwords),
+    })
+}
+
+/// How many typed passwords are kept for one server (ADR-025): its name, never a password.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct KeptPasswordsItem {
+    pub connection: crate::connections::ConnectionKeyItem,
+    pub name: String,
+    pub passwords: u32,
+}
+
+/// The typed passwords kept now, counted by server: each serves its server's other connections
+/// while a connection it logged in is up.
+#[command]
+pub async fn typed_passwords(
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<Vec<KeptPasswordsItem>> {
+    Ok(crate::sessions::core(&state)?
+        .typed_passwords()
+        .by_server()
+        .into_iter()
+        .map(|server| KeptPasswordsItem {
+            connection: (&server.connection).into(),
+            name: server.name,
+            passwords: small(server.passwords),
+        })
+        .collect())
 }
 
 /// How many keys are unlocked until the app closes now.

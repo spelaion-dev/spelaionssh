@@ -376,6 +376,35 @@ pub trait Interaction: Send + Sync {
 
     /// Remembers `password` for hop `hop` (0-based), once the hop's server accepted it.
     async fn remember_password(&self, _hop: usize, _password: &Secret) {}
+
+    /// A password the person typed at hop `hop`'s prompt (0-based) for an earlier connection,
+    /// which this interaction keeps while a connection it logged in is up (ADR-025). It is
+    /// tried before asking; if the server refuses it,
+    /// [`Interaction::forget_typed_password`] is called and the person is asked. By default
+    /// there is none, so an interaction that does not override it (the MCP server's, the
+    /// command line's, an agent's) never answers a prompt with one.
+    async fn typed_password(&self, _hop: &PasswordHop) -> Option<Secret> {
+        None
+    }
+
+    /// Hop `hop`'s server accepted `password`, which the person typed at its prompt for this
+    /// connection, or which [`Interaction::typed_password`] gave. Never called for a password
+    /// the route carried (the keychain, a variable, a program) nor for a keyboard-interactive
+    /// answer, which may be a one-time code.
+    async fn typed_password_accepted(&self, _hop: &PasswordHop, _password: &Secret) {}
+
+    /// Hop `hop`'s server refused the password [`Interaction::typed_password`] gave: it is not
+    /// to be given again.
+    async fn forget_typed_password(&self, _hop: &PasswordHop) {}
+}
+
+/// The hop a typed password is for: its index (0-based) and the user and host it logs in as,
+/// as the route names them (ADR-025).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PasswordHop {
+    pub hop: usize,
+    pub user: String,
+    pub host: String,
 }
 
 /// Headless: rejects unknown hosts and answers no question.

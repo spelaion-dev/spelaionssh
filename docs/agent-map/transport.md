@@ -63,6 +63,14 @@ what was changed.
 - A password asked for (`ask_password`) may be remembered: only when `password_kept(hop)`
   says the interaction keeps that hop's, the person asked, and the server **accepted** it
   (`remember_password`, SSH-34). A wrong one is never handed back to be kept.
+- A password typed for another connection of the same hop (ADR-025): `with_password` asks
+  `Interaction::typed_password(&PasswordHop)` before the person, tells
+  `typed_password_accepted` what the server accepted (typed now or kept) and
+  `forget_typed_password` when it refused the kept one, and then asks the person once. A route's
+  own password (`HopSpec::password`) and keyboard-interactive answers never reach those
+  methods. Every wrapper forwards them (`Timed`); their defaults keep nothing.
+- `Connection::when_ended` is `ended` with no handle in the future: whoever waits on it does
+  not hold the connection open.
 - A key's passphrase is asked at most three times per key file (after a remembered one that
   no longer works, if any); a key is encrypted when `russh` says so, or when its header does
   (PuTTY's `Encryption`, PKCS#8's `BEGIN ENCRYPTED PRIVATE KEY`). A PEM cipher `russh` cannot

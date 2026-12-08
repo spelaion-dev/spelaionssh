@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { SettingsLimits, XServerStatusItem } from "../bindings";
+import type { KeptPasswordsItem, LockedItem, SettingsLimits, XServerStatusItem } from "../bindings";
 import { commands } from "../bindings";
 import { errorText } from "../errorText";
 import {
@@ -786,8 +786,6 @@ function TypedNumber({
   );
 }
 
-/** Keys unlocked until the app closes (SSH-134): how many, and "Lock keys", which forgets them
- *  all at once. The core holds them; nothing of a key reaches the page but this count. */
 /** The X server's state, and its Start and Stop (SSH-133). The core decides what each does:
  *  Stop stops only what the app started. */
 function XServerControl({ settings }: { settings: Settings }) {
@@ -866,15 +864,23 @@ function XServerControl({ settings }: { settings: Settings }) {
   );
 }
 
+/** Keys unlocked until the app closes (SSH-134) and passwords typed for a server's other
+ *  connections (ADR-025): how many, by server for the passwords, and "Lock keys", which forgets
+ *  both at once. The core holds them; nothing of a key or a password reaches the page but these
+ *  counts. */
 function UnlockedKeys() {
   const { t } = useTranslation("shell");
   const [count, setCount] = useState<number | null>(null);
-  const [locked, setLocked] = useState<number | null>(null);
+  const [typed, setTyped] = useState<KeptPasswordsItem[]>([]);
+  const [locked, setLocked] = useState<LockedItem | null>(null);
   const id = useId();
 
   useEffect(() => {
     void commands.unlockedKeys().then((result) => {
       if (result.status === "ok") setCount(result.data);
+    });
+    void commands.typedPasswords().then((result) => {
+      if (result.status === "ok") setTyped(result.data);
     });
   }, []);
 
@@ -883,21 +889,39 @@ function UnlockedKeys() {
     if (result.status === "ok") {
       setLocked(result.data);
       setCount(0);
+      setTyped([]);
     }
   };
 
+  const passwords = typed.reduce((sum, server) => sum + server.passwords, 0);
   return (
     <div className="field">
       <label htmlFor={id}>{t("settings.unlockedKeys")}</label>
       <p className="field-help">{t("settings.unlockedKeysHelp", { count: count ?? 0 })}</p>
+      <p className="field-help">{t("settings.typedPasswordsHelp", { count: passwords })}</p>
+      {typed.length > 0 && (
+        <ul className="field-help" aria-label={t("settings.typedPasswordsServers")}>
+          {typed.map((server) => (
+            <li key={`${server.connection.folder ?? ""}/${server.connection.id}`}>
+              {t("settings.typedPasswordsServer", { name: server.name, count: server.passwords })}
+            </li>
+          ))}
+        </ul>
+      )}
       <div>
-        <button id={id} type="button" className="button" disabled={count === 0} onClick={() => void lock()}>
+        <button
+          id={id}
+          type="button"
+          className="button"
+          disabled={count === 0 && passwords === 0}
+          onClick={() => void lock()}
+        >
           {t("settings.lockKeys")}
         </button>
       </div>
       {locked !== null && (
         <p className="field-help" role="status">
-          {t("settings.keysLocked", { count: locked })}
+          {t("settings.keysLocked", { keys: locked.keys, passwords: locked.passwords })}
         </p>
       )}
     </div>

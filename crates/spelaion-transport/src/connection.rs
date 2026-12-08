@@ -156,6 +156,29 @@ impl Connection {
         }
     }
 
+    /// [`Connection::ended`] without a handle: the future keeps nothing of the connection alive,
+    /// so whoever waits on it does not hold it open. A connection already dropped has ended
+    /// as [`ConnectionState::Closed`], unless it went down first.
+    pub fn when_ended(
+        &self,
+    ) -> impl std::future::Future<Output = ConnectionState> + Send + 'static {
+        let mut state = self.inner.route.state();
+        async move {
+            let ended = state
+                .wait_for(|state| !matches!(state, ConnectionState::Up))
+                .await
+                .map(|ended| ended.clone());
+            match ended {
+                Ok(ended) => ended,
+                // The route is gone with every handle: closed, unless it went down first.
+                Err(_) => match state.borrow().clone() {
+                    ConnectionState::Up => ConnectionState::Closed,
+                    other => other,
+                },
+            }
+        }
+    }
+
     /// A session channel: for a shell with a PTY, a command, or a subsystem (SFTP). A server
     /// that will not open one more (its `MaxSessions`) is [`TransportError::SessionRefused`],
     /// with how many were open, and the connection stays usable. The transport never opens

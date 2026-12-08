@@ -3,7 +3,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::Secret;
 use russh::client::{AuthResult, Handle, KeyboardInteractiveAuthResponse};
 use russh::keys::agent::AgentIdentity;
 use russh::keys::agent::client::{AgentClient, AgentStream};
@@ -11,7 +10,9 @@ use russh::keys::{PrivateKey, PrivateKeyWithHashAlg, PublicKey};
 
 use crate::log::Log;
 use crate::route::HopHandler;
-use crate::{AuthAttempt, AuthMethod, HopSpec, Interaction, SecretRequest, TransportError};
+use crate::{
+    AuthAttempt, AuthMethod, HopSpec, Interaction, PasswordHop, SecretRequest, TransportError,
+};
 use crate::{AuthOutcome, LogEvent};
 use russh::keys::HashAlg;
 
@@ -595,32 +596,58 @@ async fn with_password(
     ui: &Arc<dyn Interaction>,
     said: &Said<'_>,
 ) -> Result<bool, TransportError> {
-    // A password asked for may be remembered, and only once the server accepted it: a wrong
-    // one is never kept.
-    let can_remember = ui.password_kept(hop);
-    let (password, remember): (Secret, bool) = match &spec.password {
-        Some(p) => (p.clone(), false),
-        None => {
-            let answer = ui
-                .ask_password(&SecretRequest::Password {
-                    hop,
-                    user: spec.user.clone(),
-                    host: spec.host.clone(),
-                    can_remember,
-                })
-                .await
-                .ok_or(TransportError::Cancelled)?;
-            (answer.password, answer.remember && can_remember)
-        }
+    if let Some(password) = &spec.password {
+        // The route's own (the keychain, a variable, a program): never kept in memory.
+        let result = session
+            .authenticate_password(&spec.user, password.expose())
+            .await
+            .map_err(|e| hop_error(hop, spec, e))?;
+        said.result(|| "password".into(), &result);
+        return Ok(accepted(&result));
+    }
+    let typed = PasswordHop {
+        hop,
+        user: spec.user.clone(),
+        host: spec.host.clone(),
     };
+    // A password typed for another connection of the same hop, kept while that one is up
+    // (ADR-025). Refused, it is forgotten and the person is asked, as with none.
+    if let Some(kept) = ui.typed_password(&typed).await {
+        let result = session
+            .authenticate_password(&spec.user, kept.expose())
+            .await
+            .map_err(|e| hop_error(hop, spec, e))?;
+        said.result(|| "password (typed for another connection)".into(), &result);
+        if accepted(&result) {
+            ui.typed_password_accepted(&typed, &kept).await;
+            return Ok(true);
+        }
+        ui.forget_typed_password(&typed).await;
+    }
+    // A password asked for may be remembered, and only once the server accepted it: a wrong
+    // one is never kept, in the keychain or in memory.
+    let can_remember = ui.password_kept(hop);
+    let answer = ui
+        .ask_password(&SecretRequest::Password {
+            hop,
+            user: spec.user.clone(),
+            host: spec.host.clone(),
+            can_remember,
+        })
+        .await
+        .ok_or(TransportError::Cancelled)?;
+    let (password, remember) = (answer.password, answer.remember && can_remember);
     let result = session
         .authenticate_password(&spec.user, password.expose())
         .await
         .map_err(|e| hop_error(hop, spec, e))?;
     said.result(|| "password".into(), &result);
     let ok = accepted(&result);
-    if ok && remember {
-        ui.remember_password(hop, &password).await;
+    if ok {
+        if remember {
+            ui.remember_password(hop, &password).await;
+        }
+        ui.typed_password_accepted(&typed, &password).await;
     }
     Ok(ok)
 }
@@ -696,7 +723,7 @@ mod tests {
     use async_trait::async_trait;
 
     use super::*;
-    use crate::{HostInfo, KeyPassphraseAnswer};
+    use crate::{HostInfo, KeyPassphraseAnswer, Secret};
 
     /// PuTTY keys made with puttygen 0.82 (SDB-528): one RSA and one Ed25519 key, each as PPK
     /// version 2 and version 3 (Argon2id), without and with the passphrase `spelaion-test`, and

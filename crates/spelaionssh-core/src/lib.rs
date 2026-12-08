@@ -50,6 +50,7 @@ mod telnet;
 pub mod tools;
 pub mod transfer;
 pub mod transfers;
+pub mod typed;
 pub mod unlocked;
 pub mod view;
 mod views;
@@ -66,6 +67,7 @@ pub use session::{
     FailureKind, GroupId, LoginTried, ProxyProblem, SessionId, SessionKind, SessionState,
     SessionSummary, StoredKey, TerminalSize, ViewId,
 };
+pub use typed::{KeptForServer, TypedPasswords};
 pub use unlocked::UnlockedKeys;
 pub use view::{
     BATCH_MAX_BYTES, HIGH_WATER_BYTES, InputOrigin, OutputBatch, RECENT_OUTPUT_DEFAULT_BYTES,
@@ -76,8 +78,8 @@ pub use view::{
 pub use spelaion_transport::{
     AgentError, AgentKey, AgentKind, AgentState, AnotherConnection, HostInfo, HostPatterns,
     HostsFile, Interaction, KeyFile, KeyFileError, KeyPassphraseAnswer, KnownHostLine, KnownHosts,
-    KnownHostsError, KnownHostsListing, LineKind, NonInteractive, Secret, SecretRequest,
-    ToolBeforeConnecting, add_key_file, agent_state, change_passphrase, generate_key, public_line,
-    save_as_openssh,
+    KnownHostsError, KnownHostsListing, LineKind, NonInteractive, PasswordHop, Secret,
+    SecretRequest, ToolBeforeConnecting, add_key_file, agent_state, change_passphrase,
+    generate_key, public_line, save_as_openssh,
 };
 pub use spelaionssh_config::{Config, ConnectionKey, FieldChange, ResolveError};
