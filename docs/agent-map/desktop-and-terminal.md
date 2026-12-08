@@ -137,6 +137,12 @@ connection; a change asks first, twice on a guarded environment (`src/containers
 lost, so the smoke step waits for the prompt before typing.
 A container's tab moves to another window with its container (`MovedTab.container`), and is
 left out of the saved workspace like a quick connection: restored, it would be the host's.
+A container's files (SSH-97, CONT-5): the panel's "Files" opens a pane or tab with no terminal
+(`containerFilesTab`), and the files panel beside a container's shell shows the container's,
+not the host's; `FileExplorer` with a `container` calls `files_open_container`. What the
+image has no program for (`ExplorerItem.unavailable`) is turned off in the menu, its keys and
+the new-folder button, and a note above the list names the programs. An image with no shell,
+or no `stat`, fails to open saying so (`CommandError::ContainerNoShell`, `ContainerLacks`).
 The panel is also the palette's "containers" command, with Ctrl+Shift+K as its fixed keys.
 This machine's containers (SSH-183, CONT-13): the same panel (`ContainersOf` `{ kind: "local" }`)
 as a view of the side panel, "This machine's containers" in the activity bar and the palette's

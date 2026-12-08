@@ -738,11 +738,11 @@ export function withFilesPanel(tabs: Tabs, id: number, shown: boolean): Tabs {
   };
 }
 
-/** Whether a tab can show its server's files: an SSH server's, saved (a quick connection's key
- *  names no file the core can open files from), and not a container's session: those would be
- *  its host's files, not the container's. */
+/** Whether a tab can show files: an SSH server's, saved (a quick connection's key names no file
+ *  the core can open files from). A host's container's tab shows the container's files,
+ *  through its host's engine (SSH-97); one of this machine's containers has none to show yet. */
 export function hasFiles(tab: Tab): boolean {
-  return tab.protocol === "ssh" && tab.quick === null && tab.container === null;
+  return tab.protocol === "ssh" && tab.quick === null && (tab.container === null || tab.container.on === "host");
 }
 
 /** A quick connection's tab, its session already opened: after the others, and active. Its
@@ -907,6 +907,10 @@ export function errorDetail(
       return { key: "errors.updateRefused", values: { version: error.version, detail: error.detail } };
     case "updateFailed":
       return { key: "errors.updateFailed", values: { detail: error.detail } };
+    case "containerNoShell":
+      return { key: "errors.containerNoShell", values: { container: error.container } };
+    case "containerLacks":
+      return { key: "errors.containerLacks", values: { container: error.container, program: error.program } };
     case "keyNotLoaded":
     case "notSaved":
     case "notTested":

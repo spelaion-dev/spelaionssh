@@ -9,11 +9,12 @@ use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use specta::Type;
-use spelaionssh_core::files::{EntryKind, Files, FilesError, RemotePath};
+use spelaionssh_core::files::{EntryKind, FileAction, Files, FilesError, RemotePath};
 use spelaionssh_desktop_macros::command;
 use tauri::{State, WebviewWindow};
 
 use crate::connections::ConnectionKeyItem;
+use crate::containers::ContainerEngineItem;
 use crate::error::{CmdResult, CommandError};
 use crate::sessions::Sessions;
 
@@ -42,9 +43,65 @@ fn explorer(handle: u32) -> CmdResult<Arc<Files>> {
 }
 
 pub(crate) fn failed(error: FilesError) -> CommandError {
-    CommandError::FilesFailed {
-        detail: error.to_string(),
+    match error {
+        FilesError::NoShellInContainer { container } => {
+            CommandError::ContainerNoShell { container }
+        }
+        FilesError::ContainerLacks { container, program } => CommandError::ContainerLacks {
+            container,
+            program: program.to_owned(),
+        },
+        FilesError::NotSsh
+        | FilesError::Unavailable(_)
+        | FilesError::NeedsPerson { .. }
+        | FilesError::NoFreeSession(_)
+        | FilesError::NoSftp(_)
+        | FilesError::NoSuchFile { .. }
+        | FilesError::PermissionDenied { .. }
+        | FilesError::Failed { .. }
+        | FilesError::NotARegularFile { .. }
+        | FilesError::TimedOut { .. }
+        | FilesError::ConnectionLost { .. }
+        | FilesError::ChannelClosed { .. }
+        | FilesError::Local { .. }
+        | FilesError::UnknownNameEncoding(_)
+        | FilesError::NotInNameEncoding { .. } => CommandError::FilesFailed {
+            detail: error.to_string(),
+        },
     }
+}
+
+/// What the explorer does to a container's files that its image may lack a program for
+/// (SSH-97).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum FileActionItem {
+    Download,
+    Upload,
+    MakeFolder,
+    Rename,
+    Delete,
+    Permissions,
+}
+
+impl From<FileAction> for FileActionItem {
+    fn from(action: FileAction) -> Self {
+        match action {
+            FileAction::Download => Self::Download,
+            FileAction::Upload => Self::Upload,
+            FileAction::MakeFolder => Self::MakeFolder,
+            FileAction::Rename => Self::Rename,
+            FileAction::Delete => Self::Delete,
+            FileAction::Permissions => Self::Permissions,
+        }
+    }
+}
+
+/// An action the container's image has no program for, and that program.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct UnavailableItem {
+    pub action: FileActionItem,
+    pub program: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
@@ -91,6 +148,10 @@ pub struct ExplorerItem {
     /// The server has no SFTP: its files go by commands and SCP (SSH-57), and names that are
     /// not UTF-8, times and owner names cannot be shown or changed.
     pub without_sftp: bool,
+    /// The container whose files these are (SSH-97), by its name; `null` for the server's.
+    pub container: Option<String>,
+    /// What its image has no program for: turned off in the explorer, saying why.
+    pub unavailable: Vec<UnavailableItem>,
 }
 
 /// Opens the files of a connection's server, on its route's connection: a session's, or a new
@@ -106,12 +167,51 @@ pub async fn files_open(
     let key: spelaionssh_core::ConnectionKey = key.into();
     let interaction = crate::prompts::interaction(&sessions.prompts, &window, key.id.to_string());
     let files = core.open_files(&key, interaction).await.map_err(failed)?;
+    explorer_opened(key, files).await
+}
+
+/// Opens the files of the container `name` of a connection's host, run by its `engine`
+/// (SSH-97, CONT-5): through the host's engine on its connection, the core checking the name
+/// and what the image has.
+#[command]
+pub async fn files_open_container(
+    key: ConnectionKeyItem,
+    engine: ContainerEngineItem,
+    name: String,
+    window: WebviewWindow,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<ExplorerItem> {
+    let sessions = state.as_ref().ok_or(CommandError::NoPersonalFolder)?;
+    let core = sessions.reloaded_core()?;
+    let key: spelaionssh_core::ConnectionKey = key.into();
+    let interaction = crate::prompts::interaction(&sessions.prompts, &window, key.id.to_string());
+    let files = core
+        .open_container_files(&key, engine.into(), &name, interaction)
+        .await
+        .map_err(failed)?;
+    explorer_opened(key, files).await
+}
+
+/// Keeps `files` under a new handle, and says where they start.
+async fn explorer_opened(
+    key: spelaionssh_core::ConnectionKey,
+    files: Files,
+) -> CmdResult<ExplorerItem> {
     let start = files.start_folder().await;
     let home = start.path.display();
     let start_not_opened = start.not_opened.map(|not_opened| not_opened.directory);
     let handle = NEXT.fetch_add(1, Ordering::Relaxed);
     let connection = files.connection_number();
     let without_sftp = files.without_sftp_subsystem();
+    let container = files.container().map(str::to_owned);
+    let unavailable = files
+        .unavailable()
+        .into_iter()
+        .map(|(action, program)| UnavailableItem {
+            action: action.into(),
+            program: program.to_owned(),
+        })
+        .collect();
     OPEN.lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .get_or_insert_with(HashMap::new)
@@ -128,6 +228,8 @@ pub async fn files_open(
         start_not_opened,
         connection,
         without_sftp,
+        container,
+        unavailable,
     })
 }
 

@@ -1,6 +1,6 @@
 import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { CommandError, EditStateItem, WhenExistsItem } from "../bindings";
+import type { CommandError, ContainerEngineItem, EditStateItem, FileActionItem, UnavailableItem, WhenExistsItem } from "../bindings";
 import { commands, events } from "../bindings";
 import type { ConnectionKey } from "../connections";
 import { errorText } from "../errorText";
@@ -29,7 +29,16 @@ const ROW_HEIGHT = 26;
 
 type Opened =
   | { readonly kind: "opening" }
-  | { readonly kind: "open"; readonly handle: number; readonly connection: number; readonly withoutSftp: boolean }
+  | {
+      readonly kind: "open";
+      readonly handle: number;
+      readonly connection: number;
+      readonly withoutSftp: boolean;
+      /** The container whose files these are (SSH-97), `null` for the server's. */
+      readonly container: string | null;
+      /** What the container's image has no program for. */
+      readonly unavailable: readonly UnavailableItem[];
+    }
   | { readonly kind: "failed"; readonly error: CommandError };
 
 type Ask =
@@ -47,8 +56,18 @@ type ChangeAsk = Exclude<Ask, { readonly kind: "exists" }>;
  *  a selection moved by the keys, a context menu, new folder, rename, delete (asked) and
  *  permissions. It opens its own SFTP channel on the server's connection through the core, and
  *  closes it when it goes; a file's contents never pass through the page. Only the rows in view
- *  are drawn, so a folder of 50,000 entries scrolls as one of fifty. */
-export function FileExplorer({ connection, name }: { connection: ConnectionKey; name: string }) {
+ *  are drawn, so a folder of 50,000 entries scrolls as one of fifty. Given a `container`, the
+ *  files are that container's, reached through its host's engine (SSH-97, CONT-5): what its
+ *  image has no program for is turned off, and the explorer says why. */
+export function FileExplorer({
+  connection,
+  name,
+  container = null,
+}: {
+  connection: ConnectionKey;
+  name: string;
+  container?: { readonly engine: ContainerEngineItem; readonly name: string } | null;
+}) {
   const { t, i18n } = useTranslation("shell");
   const [opened, setOpened] = useState<Opened>({ kind: "opening" });
   const [path, setPath] = useState("/");
@@ -110,7 +129,8 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
     let gone = false;
     setOpened({ kind: "opening" });
     setProblem(null);
-    void commands.filesOpen(connection).then((result) => {
+    const opening = container === null ? commands.filesOpen(connection) : commands.filesOpenContainer(connection, container.engine, container.name);
+    void opening.then((result) => {
       if (result.status === "ok") {
         handle = result.data.handle;
         if (gone) {
@@ -122,6 +142,8 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
           handle: result.data.handle,
           connection: result.data.connection,
           withoutSftp: result.data.withoutSftp,
+          container: result.data.container,
+          unavailable: result.data.unavailable,
         });
         setPath(result.data.home);
         setTyped(result.data.home);
@@ -134,9 +156,16 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
       gone = true;
       if (handle !== null) void commands.filesClose(handle);
     };
-  }, [connection, attempt]);
+    // The container by its engine and name: a new object with the same ones is the same files.
+  }, [connection, container?.engine, container?.name, attempt]);
 
   const handle = opened.kind === "open" ? opened.handle : null;
+  /** The program the container's image lacks for `action`, or `null` when it can be done. */
+  const lacking = (action: FileActionItem): string | null =>
+    (opened.kind === "open" ? opened.unavailable.find((item) => item.action === action)?.program : undefined) ?? null;
+  /** Editing downloads the file, and uploads it on each save. */
+  const lackingForEdit = lacking("download") ?? lacking("upload");
+  const lackingPrograms = opened.kind === "open" ? [...new Set(opened.unavailable.map((item) => item.program))] : [];
   const reload = useCallback(
     async (folder: string) => {
       if (handle === null) return;
@@ -198,7 +227,7 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
    *  first when something is there already. */
   /** "Edit": the file in the person's own editor, uploaded on each save (SSH-56). */
   const edit = async (entry: Entry) => {
-    if (handle === null || !entry.readable || entry.kind !== "file") return;
+    if (handle === null || !entry.readable || entry.kind !== "file" || lackingForEdit !== null) return;
     setQueued(t("files.editOpening", { name: entry.name }));
     const result = await commands.editOpen(handle, joined(path, entry.name));
     if (result.status === "error") {
@@ -214,7 +243,7 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
     setQueued(t("files.editOpened", { name: entry.name }));
   };
   const download = async (entry: Entry) => {
-    if (handle === null || !canDownload(entry)) return;
+    if (handle === null || !canDownload(entry) || lacking("download") !== null) return;
     const remote = joined(path, entry.name);
     const place = await commands.downloadPlace(remote);
     if (place.status === "error") {
@@ -260,13 +289,13 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
     } else if (event.key === "Backspace") {
       event.preventDefault();
       go(parent(path));
-    } else if (event.key === "F2" && current?.readable) {
+    } else if (event.key === "F2" && current?.readable && lacking("rename") === null) {
       event.preventDefault();
       setAsk({ kind: "rename", entry: current });
-    } else if (event.key === "Delete" && current?.readable) {
+    } else if (event.key === "Delete" && current?.readable && lacking("delete") === null) {
       event.preventDefault();
       setAsk({ kind: "delete", entry: current });
-    } else if (event.key === "F4" && current?.kind === "file") {
+    } else if (event.key === "F4" && current?.kind === "file" && lackingForEdit === null) {
       event.preventDefault();
       void edit(current);
     } else if (event.key === "F5") {
@@ -276,7 +305,7 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
       event.preventDefault();
       const row = list.current?.querySelector(`[data-row="${selected}"]`)?.getBoundingClientRect();
       setMenu({ entry: current, x: row ? row.left + 24 : 0, y: row ? row.bottom : 0 });
-    } else if (event.key.toLowerCase() === "n" && (event.ctrlKey || event.metaKey) && event.shiftKey) {
+    } else if (event.key.toLowerCase() === "n" && (event.ctrlKey || event.metaKey) && event.shiftKey && lacking("makeFolder") === null) {
       event.preventDefault();
       setAsk({ kind: "newFolder" });
     } else if (event.key === "." && (event.ctrlKey || event.metaKey)) {
@@ -289,15 +318,22 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
     ...(entry
       ? [
           { id: "open", label: t("files.open"), disabled: !entry.readable || entry.kind === "file" || entry.kind === "other", onSelect: () => void open(entry) },
-          { id: "edit", label: t("files.edit"), disabled: !entry.readable || entry.kind !== "file", onSelect: () => void edit(entry) },
-          { id: "download", label: t("files.download"), disabled: !canDownload(entry), onSelect: () => void download(entry) },
-          { id: "rename", label: t("files.rename"), disabled: !entry.readable, onSelect: () => setAsk({ kind: "rename", entry }) },
-          { id: "permissions", label: t("files.permissions"), disabled: !entry.readable, onSelect: () => setAsk({ kind: "permissions", entry }) },
+          { id: "edit", label: t("files.edit"), disabled: !entry.readable || entry.kind !== "file" || lackingForEdit !== null, onSelect: () => void edit(entry) },
+          { id: "download", label: t("files.download"), disabled: !canDownload(entry) || lacking("download") !== null, onSelect: () => void download(entry) },
+          { id: "rename", label: t("files.rename"), disabled: !entry.readable || lacking("rename") !== null, onSelect: () => setAsk({ kind: "rename", entry }) },
+          {
+            id: "permissions",
+            label: t("files.permissions"),
+            disabled: !entry.readable || lacking("permissions") !== null,
+            onSelect: () => setAsk({ kind: "permissions", entry }),
+          },
         ]
       : []),
-    { id: "newFolder", label: t("files.newFolder"), onSelect: () => setAsk({ kind: "newFolder" }) },
+    { id: "newFolder", label: t("files.newFolder"), disabled: lacking("makeFolder") !== null, onSelect: () => setAsk({ kind: "newFolder" }) },
     { id: "refresh", label: t("files.refresh"), onSelect: () => void reload(path) },
-    ...(entry ? [{ id: "delete", label: t("files.delete"), danger: true, disabled: !entry.readable, onSelect: () => setAsk({ kind: "delete", entry }) }] : []),
+    ...(entry
+      ? [{ id: "delete", label: t("files.delete"), danger: true, disabled: !entry.readable || lacking("delete") !== null, onSelect: () => setAsk({ kind: "delete", entry }) }]
+      : []),
   ];
 
   const header = (column: SortColumn, label: string) => (
@@ -335,10 +371,23 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
           <input type="checkbox" className="checkbox" checked={showHidden} onChange={(event) => setShowHidden(event.target.checked)} />
           <span>{t("files.hidden")}</span>
         </label>
-        <button type="button" className="icon-button" aria-label={t("files.newFolder")} title={t("files.newFolder")} onClick={() => setAsk({ kind: "newFolder" })}>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label={t("files.newFolder")}
+          title={lacking("makeFolder") === null ? t("files.newFolder") : t("files.lacks", { program: lacking("makeFolder") ?? "" })}
+          disabled={lacking("makeFolder") !== null}
+          onClick={() => setAsk({ kind: "newFolder" })}
+        >
           <Icon name="add" />
         </button>
       </form>
+      {lackingPrograms.length > 0 && (
+        <p className="files-note" role="note">
+          <Icon name="info" />
+          <span>{t("files.containerLacks", { programs: lackingPrograms.join(", ") })}</span>
+        </p>
+      )}
       {problem !== null && (
         <div className="files-problem" role="alert">
           <Icon name="error" />
@@ -443,10 +492,16 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
                 ? queued
                 : startNotOpened !== null
                   ? t("files.startNotOpened", { directory: startNotOpened })
-                  : t(opened.withoutSftp ? "files.countWithoutSftp" : "files.count", {
-                  count: rows.length.toLocaleString(i18n.language),
-                  connection: String(opened.connection),
-                })}
+                  : opened.container !== null
+                    ? t("files.countInContainer", {
+                      count: rows.length.toLocaleString(i18n.language),
+                      container: opened.container,
+                      connection: String(opened.connection),
+                    })
+                    : t(opened.withoutSftp ? "files.countWithoutSftp" : "files.count", {
+                      count: rows.length.toLocaleString(i18n.language),
+                      connection: String(opened.connection),
+                    })}
         </p>
       )}
       {menu && (

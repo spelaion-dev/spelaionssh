@@ -75,6 +75,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             sessions::list_sessions,
             sessions::open_session,
             files::files_open,
+            files::files_open_container,
             files::files_close,
             files::files_list,
             files::files_is_folder,

@@ -85,6 +85,14 @@ pub enum CommandError {
     /// A file operation did not happen (SSH-53): the core's message, naming the path.
     #[error("{detail}")]
     FilesFailed { detail: String },
+    /// The container's image has no shell, and its files are reached through one (SSH-97):
+    /// nothing of them can be done. The container's name.
+    #[error("the container {container} has no shell")]
+    ContainerNoShell { container: String },
+    /// The container's image lacks the program this needs (SSH-97): its name and the
+    /// container's.
+    #[error("the container {container} has no {program}")]
+    ContainerLacks { container: String, program: String },
     /// The question is no longer waiting: answered already, or its session was closed.
     #[error("the question is no longer waiting")]
     PromptGone,

@@ -2539,6 +2539,18 @@ button {
   background: var(--danger-soft);
   font-size: var(--text-sm);
 }
+/* What a container's image cannot do, turned off in the explorer (SSH-97). */
+.files-note {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-sm);
+  margin: 0;
+  padding: var(--space-xs) var(--space-md);
+  color: var(--info-fg);
+  background: var(--info-soft);
+  font-size: var(--text-sm);
+}
 .files-header,
 .files-row {
   display: grid;
