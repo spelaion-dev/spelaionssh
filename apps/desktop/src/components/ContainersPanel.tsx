@@ -6,6 +6,7 @@ import { errorText } from "../errorText";
 import { shownKeys } from "../keymap";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
+import { Segmented } from "./Segmented";
 
 type Listing =
   | { readonly kind: "loading" }
@@ -240,13 +241,18 @@ export function ContainersPanel({
           </button>
         ))}
         {of.kind === "host" && (
-          <label className="containers-open-in">
-            <span>{t("containers.openIn")}</span>
-            <select className="field-input" value={openIn} onChange={(event) => setOpenIn(event.target.value === "tab" ? "tab" : "pane")}>
-              <option value="pane">{t("containers.inPane")}</option>
-              <option value="tab">{t("containers.inTab")}</option>
-            </select>
-          </label>
+          <div className="containers-open-in">
+            <span aria-hidden="true">{t("containers.openIn")}</span>
+            <Segmented<OpenIn>
+              label={t("containers.openIn")}
+              value={openIn}
+              options={[
+                ["pane", t("containers.inPane")],
+                ["tab", t("containers.inTab")],
+              ]}
+              onChange={setOpenIn}
+            />
+          </div>
         )}
       </div>
       {asking && (

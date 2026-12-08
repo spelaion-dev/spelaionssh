@@ -215,11 +215,25 @@ and user keys are classical, and the indicator's detail says so.
   `src/transfer.ts` (`scripts/transfer.test.mjs`) gives each item's and outcome's text. The
   preview lists each server's host and warns when it forwards the agent (both from the core).
 - The split panes' layout (SSH-173): `.panes`, `.pane-split-row|column`, `.pane-slot` (its
-  inline `flex-grow` is the layout's share), `.pane` (`--shadow-pane`, the focused one
-  `--shadow-pane-focused`; a zoomed one covers the tab, absolutely placed) and `.pane-divider`
-  (`--space-xs`, `--line`, `--accent` on hover). They shipped with SSH-40 without styles, so a
-  terminal filled half its tab. The smoke test measures a terminal against its tab, and each
-  pane of a split to the right and down against its half.
+  inline `flex-grow` is the layout's share), `.pane` (a zoomed one covers the tab, absolutely
+  placed) and `.pane-divider` (the 6px gap, `--space-sm`, transparent, `--accent` on hover).
+  They shipped with SSH-40 without styles, so a terminal filled half its tab. The smoke test
+  measures a terminal against its tab, and each pane of a split to the right and down against
+  its half.
+- The compact workspace (SSH-195, SpelaionDB's ADR-099, ADR-100, ADR-106): `.pane-body` is the
+  panel of every pane, split or not (`--radius-panel`, `overflow: hidden`), raised
+  (`--line-strong`, `--shadow-panel`) unless it holds a server's files in a tab of their own
+  (`data-files`); the focused pane of a split turns its border `--accent`. `.workspace` has the
+  6px around the panels, `.tab-strip` is a panel with `.tab-strip-empty` when no tab is open,
+  and a tab is a chip. Selection is `--accent-soft` inset from the region's edges, with the
+  row's `--muted` details turned `--fg` (`scripts/contrast.test.mjs` checks both themes).
+  `Segmented` (`components/Segmented.tsx`) is the one segmented control; `Choice` in Settings
+  draws one with `segmented`. The icon stroke is `--icon-stroke` on `.icon`, because a number
+  for `strokeWidth` in a component fails `check-ui-tokens.mjs`. Found while measuring: xterm.js's
+  viewport is black in its stylesheet and shows under the last row whenever the pane's height
+  is not a whole number of rows, so it is transparent and `terminal.ts` paints the host with the
+  terminal's own background (a scheme's or a tint's too). At the default 1280×800 window and
+  13px font a terminal beside the connections is 121 columns (123 before the panels).
 - A session's environment type (SSH-131, CONN-3): `Tab::environment` (name and tone, from the
   listing's `EnvironmentItem::Type`), a badge in the tab strip and in `.pane-header` above the
   terminal. The name is an `EnvironmentNameItem` (ADR-027, SSH-187): every place that shows

@@ -225,7 +225,11 @@ export class TerminalController {
 
   /** The scheme's colors, or the theme's, with the environment type's tint on its background. */
   private applyTheme(): void {
-    this.term.options.theme = this.scheme === null ? themeFromTokens(this.tint) : withTint(this.scheme, this.tint);
+    const theme = this.scheme === null ? themeFromTokens(this.tint) : withTint(this.scheme, this.tint);
+    this.term.options.theme = theme;
+    // The room around the rows (the host's padding, and what is left under the last row when
+    // the pane's height is not a whole number of rows) shows the rows' own background.
+    this.host.style.backgroundColor = theme.background ?? "";
   }
 
   setVisible(visible: boolean, focus = true): void {

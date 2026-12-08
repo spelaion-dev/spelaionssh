@@ -8,9 +8,7 @@
   --files-col-size: 80px;
   --files-panel-w: 520px;
   --import-preview-max-h: 360px;
-  --shadow-pane-focused: inset 0 0 0 var(--hairline) var(--accent);
   --shadow-bell: inset 0 0 0 var(--edge) var(--accent);
-  --shadow-pane: inset 0 0 0 var(--hairline) var(--line);
   /* Surfaces */
   --bg: #f6f7f9;
   --panel: #ffffff;
@@ -64,13 +62,19 @@
   --terminal-bg: #fbfbfc;
   --terminal-fg: #1f2328;
   --terminal-selection: rgba(59, 111, 216, 0.25);
-  /* Depth: only layers above the workspace cast a shadow. */
+  /* Depth: the layers above the workspace cast a shadow, and so does the raised panel. */
   --shadow-popover: 0 6px 20px rgba(0, 0, 0, 0.18);
   --shadow-dialog: 0 12px 40px rgba(0, 0, 0, 0.25);
   --backdrop: rgba(0, 0, 0, 0.35);
-  /* A 2px accent edge, drawn as an inset shadow. */
-  --shadow-active-tab: inset 0 calc(-1 * var(--edge)) var(--accent);
-  --shadow-active-side: inset var(--edge) 0 var(--accent);
+  /* The raised panel, a terminal's (SpelaionDB's ADR-099): the only shadow in the workspace
+     below the overlays. */
+  --shadow-panel: 0 1px 3px rgba(0, 0, 0, 0.06), 0 4px 12px rgba(0, 0, 0, 0.05);
+  /* The hairline between the two parts of a primary split button, on the accent's fill. */
+  --split-primary-line: color-mix(in srgb, var(--accent-text) 45%, transparent);
+  /* The chosen segment of a segmented control, lifted off its track. */
+  --shadow-segment: 0 1px 2px rgba(0, 0, 0, 0.1), 0 0 0 1px rgba(0, 0, 0, 0.04);
+  /* Where a dragged tab would land: a 2px accent edge, drawn as an inset shadow. */
+  --shadow-drop-before: inset var(--edge) 0 var(--accent);
   --shadow-drop-after: inset calc(-1 * var(--edge)) 0 var(--accent);
   /* Scrollbars: a transparent track and a thumb inset in it that widens on hover. */
   --scrollbar-size: 10px;
@@ -111,13 +115,16 @@
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 10px;
+  /* The workspace's panels: the tab strip and each terminal (SpelaionDB's ADR-099). */
+  --radius-panel: 8px;
   --radius-round: 50%;
   --control-sm: 24px;
   --control-md: 28px;
   --control-lg: 32px;
   --row-h: 26px;
   --bar-h: 36px;
-  /* Lines and edges: a hairline divider, the accent edge of an active item, the focus ring. */
+  /* Lines and edges: a hairline divider, a 2px edge (an environment's border, a drop mark),
+     the focus ring. */
   --hairline: 1px;
   --edge: 2px;
   --focus-ring: 2px;
@@ -125,6 +132,9 @@
   --icon-md: 16px;
   --icon-lg: 20px;
   --icon-xl: 24px;
+  /* Every icon's stroke, Lucide's or drawn on its grid (SpelaionDB's ADR-099): the one constant
+     `Icon` draws with. */
+  --icon-stroke: 1.6;
   /* The shell's regions. */
   --activity-w: 48px;
   --activity-button-h: 44px;
@@ -223,6 +233,8 @@
   --terminal-selection: rgba(108, 156, 255, 0.3);
   --shadow-popover: 0 6px 20px rgba(0, 0, 0, 0.45);
   --shadow-dialog: 0 12px 40px rgba(0, 0, 0, 0.55);
+  --shadow-panel: 0 1px 3px rgba(0, 0, 0, 0.3), 0 4px 12px rgba(0, 0, 0, 0.25);
+  --shadow-segment: 0 1px 2px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.06);
   --backdrop: rgba(0, 0, 0, 0.5);
   color-scheme: dark;
 }
@@ -274,10 +286,15 @@ button {
 [hidden] {
   display: none !important;
 }
+/* Every icon goes through `Icon`, which gives it this class: the stroke, with round caps and
+   joins, is set here once, over the attributes Lucide writes. */
 .icon {
   flex: none;
   width: var(--icon-md);
   height: var(--icon-md);
+  stroke-width: var(--icon-stroke);
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .icon-lg {
   width: var(--icon-lg);
@@ -331,17 +348,10 @@ button {
 .app[data-sidebar-side="right"] > .main {
   order: -1;
 }
-.app[data-sidebar-side="right"] > .sidebar {
-  border-right: 0;
-  border-left: var(--hairline) solid var(--line);
-}
 .app[data-sidebar-side="right"] > .activity-bar {
   order: 1;
   border-right: 0;
   border-left: var(--hairline) solid var(--line);
-}
-.app[data-sidebar-side="right"] .activity-button[aria-pressed="true"]::before {
-  inset: var(--space-sm) 0 var(--space-sm) auto;
 }
 .activity-bottom {
   margin-top: auto;
@@ -373,24 +383,29 @@ button {
 .activity-button[aria-pressed="true"] {
   color: var(--fg);
 }
+/* The open view: a soft fill inset from the bar's edges, not an edge. */
 .activity-button[aria-pressed="true"]::before {
   position: absolute;
-  inset: var(--space-sm) auto var(--space-sm) 0;
-  width: var(--edge);
+  inset: var(--space-xs) var(--space-sm);
   content: "";
-  background: var(--accent);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+}
+/* Positioned too, the icon is painted after the fill, over it. */
+.activity-button > .icon {
+  position: relative;
 }
 .activity-button:focus-visible {
   outline: var(--focus-ring) solid var(--accent);
   outline-offset: calc(-2 * var(--focus-ring));
 }
+/* No line beside the side panel: its surface, against the workspace's, sets it apart. */
 .sidebar {
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
   background: var(--sidebar);
-  border-right: var(--hairline) solid var(--line);
 }
 .sidebar-header {
   display: flex;
@@ -421,21 +436,33 @@ button {
   min-height: 0;
   background: var(--bg);
 }
-/* The tab strip: empty until sessions open in tabs (SSH-23). */
+/* The tab strip is a panel like the terminals under it (SpelaionDB's ADR-106): the same border,
+   corners and 6px around it; the workspace below brings its own gap. With no tab open it draws
+   neither border nor surface, and keeps its size so nothing moves when the first tab opens. */
 .tab-strip {
   display: flex;
   flex: none;
   align-items: center;
+  gap: var(--space-xs);
   min-width: 0;
   min-height: var(--bar-h);
+  margin: var(--space-sm) var(--space-sm) 0;
+  padding: 0 var(--space-xs);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-panel);
   background: var(--sidebar);
-  border-bottom: var(--hairline) solid var(--line);
 }
+.tab-strip-empty {
+  border-color: transparent;
+  background: transparent;
+}
+/* The tabs' panels, 6px from the window's edges and from the tab strip. */
 .workspace {
   display: flex;
   flex: 1;
   min-width: 0;
   min-height: 0;
+  padding: var(--space-sm);
 }
 
 /* ---------------------------------------------------------------- empty states */
@@ -521,6 +548,61 @@ button {
 }
 .button-lg {
   height: var(--control-lg);
+}
+/* A split button: the main action and the arrow beside it that opens the other ways, one
+   control whose two parts touch, divided by a hairline (SpelaionDB's ADR-106). */
+.split-button {
+  display: inline-flex;
+  flex: none;
+}
+.split-button > :first-child {
+  border-top-right-radius: initial;
+  border-bottom-right-radius: initial;
+}
+/* The arrow lies over the main part's right border, so one hairline divides them. */
+.split-button > :last-child {
+  margin-left: calc(-1 * var(--hairline));
+  border-top-left-radius: initial;
+  border-bottom-left-radius: initial;
+}
+.split-button > .button-primary:last-child {
+  border-left-color: var(--split-primary-line);
+}
+/* A choice among a few exclusive options (`Segmented`): a track on the window's surface, the
+   chosen option on --panel lifted by --shadow-segment (SpelaionDB's ADR-099). */
+.segment-control {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--space-2xs);
+  padding: var(--space-2xs);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+.segment {
+  min-height: var(--control-sm);
+  padding: 0 var(--space-lg);
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  background: transparent;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+.segment:hover {
+  color: var(--fg);
+}
+.segment[aria-checked="true"] {
+  color: var(--fg);
+  background: var(--panel);
+  box-shadow: var(--shadow-segment);
+}
+.segment:focus-visible {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: calc(-1 * var(--focus-ring));
 }
 .form {
   display: flex;
@@ -679,13 +761,15 @@ button {
   white-space: pre;
 }
 /* A newer version of the app, over the tabs until the person answers (SSH-76). */
+/* A banner among the workspace's panels matches them (SpelaionDB's ADR-100 and ADR-106): a
+   soft fill at --radius-panel, 6px from the window's edges and from the tab strip. */
 .update-notice {
   display: flex;
   align-items: center;
   gap: var(--space-md);
-  margin: 0;
+  margin: var(--space-sm) var(--space-sm) 0;
   padding: var(--space-sm) var(--space-lg);
-  border-bottom: var(--hairline) solid var(--line);
+  border-radius: var(--radius-panel);
   color: var(--info-fg);
   background: var(--info-soft);
   font-size: var(--text-sm);
@@ -923,12 +1007,17 @@ button {
 .connection-tree[data-dragging] {
   cursor: grabbing;
 }
+/* A row is inset from the panel's edges, so its hover and its selection (a soft fill with
+   --radius-md, SpelaionDB's ADR-099) never touch them; the padding keeps its content where it
+   was. */
 .tree-row {
   display: flex;
   align-items: center;
   gap: var(--space-sm);
   height: var(--row-h);
-  padding: 0 var(--space-xs) 0 calc(var(--space-sm) + var(--depth, 0) * var(--tree-indent));
+  margin: 0 var(--space-xs);
+  padding: 0 0 0 calc(var(--space-2xs) + var(--depth, 0) * var(--tree-indent));
+  border-radius: var(--radius-md);
   cursor: default;
   user-select: none;
 }
@@ -940,6 +1029,10 @@ button {
 }
 .tree-row[aria-selected="true"] {
   background: var(--accent-soft);
+}
+/* On the soft fill, --muted text would fall under 4.5:1: a selected row's details are --fg. */
+.tree-row[aria-selected="true"] .connection-host {
+  color: var(--fg);
 }
 .tree-row[data-drop-target] {
   outline: var(--focus-ring) solid var(--accent);
@@ -1001,10 +1094,11 @@ button {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  box-shadow: var(--shadow-pane);
 }
-.pane[data-focused] {
-  box-shadow: var(--shadow-pane-focused);
+/* The focused pane of a split: its panel's border in the accent. It marks where the keyboard
+   goes, not a selection, so it stays a line of the accent. */
+.pane[data-focused] > .pane-body {
+  border-color: var(--accent);
 }
 .pane[hidden] {
   display: none;
@@ -1013,21 +1107,24 @@ button {
   position: absolute;
   inset: 0;
   z-index: var(--z-sticky);
-  background: var(--terminal-bg);
+  background: var(--bg);
 }
+/* The 6px gap between two panes is the divider: transparent until the pointer is on it. */
 .pane-divider {
   flex: none;
-  background: var(--line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  transition: background-color var(--duration-fast) var(--ease-out);
 }
 .pane-divider:hover {
   background: var(--accent);
 }
 .pane-split-row > .pane-slot > .pane-divider {
-  width: var(--space-xs);
+  width: var(--space-sm);
   cursor: col-resize;
 }
 .pane-split-column > .pane-slot > .pane-divider {
-  height: var(--space-xs);
+  height: var(--space-sm);
   cursor: row-resize;
 }
 
@@ -1041,12 +1138,25 @@ button {
   padding: var(--space-xs) var(--space-sm);
   border-bottom: var(--hairline) solid var(--line);
 }
+/* Each pane is a panel (SpelaionDB's ADR-099): --panel inside a 1px border with
+   --radius-panel. A terminal is what people came for, so its panel is the raised one, with a
+   --line-strong border and the workspace's one shadow, as SpelaionDB's results are; a server's
+   files in a tab of their own are a --line panel without shadow. */
 .pane-body {
   display: flex;
   flex: 1;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+  box-shadow: var(--shadow-panel);
+}
+.pane-body[data-files] {
+  border-color: var(--line);
+  box-shadow: none;
 }
 /* A pane's session and, beside it, its host's containers (SSH-95). */
 .pane-content {
@@ -1107,11 +1217,14 @@ button {
   grid-template-columns: 1fr auto;
   gap: var(--space-2xs) var(--space-sm);
   padding: var(--space-xs) var(--space-sm);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   cursor: default;
 }
 .containers-row[aria-selected="true"] {
   background: var(--accent-soft);
+}
+.containers-row[aria-selected="true"] .containers-image {
+  color: var(--fg);
 }
 .containers-name {
   overflow: hidden;
@@ -1147,6 +1260,9 @@ button {
   gap: var(--space-xs);
   color: var(--muted);
   font-size: var(--text-sm);
+}
+.containers-open-in .segment-control {
+  align-self: center;
 }
 .pane-body[data-environment-border] {
   outline: var(--edge) solid var(--tone-neutral);
@@ -1189,20 +1305,31 @@ button {
 .tab-strip[role="tablist"] {
   overflow-x: auto;
 }
+/* A tab is a chip (SpelaionDB's ADR-099): the active one is the one with a surface, --panel
+   inside a --line border; the others have none. Every tab keeps a border's width, so none
+   moves when it becomes active. */
 .tab {
   display: flex;
   flex: none;
   align-items: center;
-  align-self: stretch;
+  height: var(--control-md);
   max-width: var(--tab-label-max);
-  padding-right: var(--space-xs);
-  border-right: var(--hairline) solid var(--line);
+  padding-right: var(--space-2xs);
+  border: var(--hairline) solid transparent;
+  border-radius: var(--radius-md);
   color: var(--muted);
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+.tab:hover {
+  color: var(--fg);
+  background: var(--hover);
 }
 .tab[data-active="true"] {
+  border-color: var(--line);
   color: var(--fg);
   background: var(--panel);
-  box-shadow: var(--shadow-active-tab);
 }
 .tab-label {
   display: flex;
@@ -1211,7 +1338,8 @@ button {
   align-self: stretch;
   gap: var(--space-sm);
   min-width: 0;
-  padding: 0 var(--space-sm) 0 var(--space-lg);
+  padding: 0 var(--space-xs) 0 var(--space-md);
+  border-radius: var(--radius-md);
   border: 0;
   background: transparent;
   cursor: pointer;
@@ -1238,7 +1366,7 @@ button {
 }
 /* Where a dragged tab would land. */
 .tab[data-drop="before"] {
-  box-shadow: var(--shadow-active-side);
+  box-shadow: var(--shadow-drop-before);
 }
 .tab[data-drop="after"] {
   box-shadow: var(--shadow-drop-after);
@@ -1271,6 +1399,12 @@ button {
 }
 .terminal-host .xterm {
   height: 100%;
+}
+/* xterm.js's viewport is black in its own stylesheet, and shows under the last row when the
+   pane's height is not a whole number of rows: see-through, it shows the host's background,
+   which is the terminal's (terminal.ts). */
+.terminal-host .xterm .xterm-viewport {
+  background-color: transparent;
 }
 /* The settings' scrollbar off (SSH-149): xterm.js's own, hidden; scrolling still works. */
 .terminal-host[data-scrollbar="hidden"] .xterm .xterm-scrollable-element > .scrollbar {
@@ -2128,11 +2262,15 @@ button {
   gap: var(--space-md);
   min-height: var(--row-h);
   padding: var(--space-xs) var(--space-md);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   cursor: default;
 }
 .palette-item-selected {
   background: var(--accent-soft);
+}
+/* On the soft fill, --muted would fall under 4.5:1. */
+.palette-item-selected .palette-keys {
+  color: var(--fg);
 }
 .palette-item[aria-disabled="true"] {
   color: var(--faint);
@@ -2451,11 +2589,13 @@ button {
   font-size: var(--text-sm);
   text-align: center;
 }
+/* Inset from the list's edges, like the tree's rows: the selection is a soft fill. */
 .files-row {
   position: absolute;
-  right: 0;
-  left: 0;
+  right: var(--space-xs);
+  left: var(--space-xs);
   height: var(--row-h);
+  border-radius: var(--radius-md);
   cursor: default;
   user-select: none;
 }
@@ -2465,6 +2605,11 @@ button {
 .files-row-selected,
 .files-row-selected:hover {
   background: var(--accent-soft);
+}
+.files-row-selected .files-size,
+.files-row-selected .files-date,
+.files-row-selected .files-mode {
+  color: var(--fg);
 }
 .files-name {
   display: flex;
