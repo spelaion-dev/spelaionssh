@@ -126,17 +126,14 @@ pub(crate) fn public_key_of(identity: &Path) -> Option<PublicKey> {
         })
 }
 
-/// Reads a private key as russh does, and an OpenSSH P-256 key with a short scalar, which the
-/// `ssh-key` under russh refuses though OpenSSH writes and reads it (`short_key`, SSH-162). The
-/// first error stands when the second way does not read it either.
+/// Reads a private key, as russh does: every read of one goes through here. An OpenSSH P-256
+/// key with a short private scalar (about one in 512) needed a reader of its own while the
+/// `ssh-key` under russh refused it (SSH-162); since `ssh-key` 0.7.0-rc.13 it reads them.
 pub(crate) fn decode_key(
     text: &str,
     passphrase: Option<&str>,
 ) -> Result<PrivateKey, russh::keys::Error> {
-    russh::keys::decode_secret_key(text, passphrase).or_else(|error| match error {
-        russh::keys::Error::KeyIsEncrypted => Err(error),
-        other => crate::short_key::short_p256(text, passphrase).ok_or(other),
-    })
+    russh::keys::decode_secret_key(text, passphrase)
 }
 
 /// The Windows OpenSSH agent's named pipe.
@@ -1151,10 +1148,20 @@ mod tests {
         let plain = openssh_fixture("ecdsa_short");
         let text = std::fs::read_to_string(&plain).unwrap();
         let expected = russh::keys::load_public_key(openssh_fixture("ecdsa_short.pub")).unwrap();
-        // Since `ssh-key` 0.7.0-rc.13 (russh 0.66) its own reader reads these keys too, as the
-        // same key: `short_key` is no longer needed, and can go.
-        let usual = russh::keys::decode_secret_key(&text, None).expect("ssh-key reads it now");
+        // russh's own reader reads it (`ssh-key` 0.7.0-rc.13), as the same key, with nothing
+        // of ours in between; the encrypted one with its passphrase, and with a wrong one or
+        // none it is the error that makes the loader ask again.
+        let usual = russh::keys::decode_secret_key(&text, None).expect("ssh-key reads it");
         assert_eq!(usual.public_key().key_data(), expected.key_data());
+        let encrypted_text = std::fs::read_to_string(openssh_fixture("ecdsa_short_pass")).unwrap();
+        let usual = russh::keys::decode_secret_key(&encrypted_text, Some("spelaion-test"))
+            .expect("ssh-key reads it with its passphrase");
+        assert_eq!(usual.public_key().key_data(), expected.key_data());
+        assert!(matches!(
+            russh::keys::decode_secret_key(&encrypted_text, None),
+            Err(russh::keys::Error::KeyIsEncrypted)
+        ));
+        assert!(russh::keys::decode_secret_key(&encrypted_text, Some("wrong")).is_err());
 
         let ui: Arc<dyn Interaction> = Answers::new(&[]);
         let key = load_key(&plain, 0, &spec(), &ui).await.expect("loads");
@@ -1184,19 +1191,12 @@ mod tests {
             .expect("verifies with the .pub");
     }
 
-    /// Only a short P-256 scalar is read the second way: a wrong passphrase, another key type
-    /// or a damaged file is the usual reader's error.
+    /// A damaged short key is refused, never read as another key.
     #[test]
-    fn only_a_short_p256_scalar_is_read_the_second_way() {
-        let text = std::fs::read_to_string(openssh_fixture("ecdsa_short_pass")).unwrap();
-        assert!(crate::short_key::short_p256(&text, Some("wrong")).is_none());
-        assert!(crate::short_key::short_p256(&text, None).is_none());
-        assert!(crate::short_key::short_p256(&text, Some("spelaion-test")).is_some());
-        let ed = std::fs::read_to_string(openssh_fixture("ed25519_pass")).unwrap();
-        assert!(crate::short_key::short_p256(&ed, Some("spelaion-test")).is_none());
+    fn a_damaged_short_key_is_refused() {
         let plain = std::fs::read_to_string(openssh_fixture("ecdsa_short")).unwrap();
         let damaged = plain.replacen('A', "B", 3);
-        assert!(crate::short_key::short_p256(&damaged, None).is_none());
+        assert!(decode_key(&damaged, None).is_err());
     }
 
     #[test]
