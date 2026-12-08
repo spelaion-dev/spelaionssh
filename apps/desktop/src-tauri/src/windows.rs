@@ -18,6 +18,7 @@ use tauri::{Manager, WebviewWindow};
 use tauri_specta::Event;
 
 use crate::connections::{ConnectionKeyItem, EnvironmentNameItem, ProtocolItem, ToneItem};
+use crate::containers::{ContainerEngineItem, ContainerSessionItem};
 use crate::error::{CmdResult, CommandError};
 use crate::sessions::{QuickItem, SessionIdItem};
 
@@ -43,9 +44,19 @@ pub struct MovedTab {
     pub custom_name: Option<String>,
     pub remote_title: Option<String>,
     pub quick: Option<QuickItem>,
+    /// A container's session (SSH-95): the container it opens again on a split or a duplicate.
+    pub container: Option<MovedContainer>,
     /// Its server's files were shown beside the terminal (SSH-53): the other window opens its
     /// own file channel for them.
     pub files_panel: bool,
+}
+
+/// A moved container tab's container, as the page keeps it with its tab.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct MovedContainer {
+    pub engine: ContainerEngineItem,
+    pub name: String,
+    pub session: ContainerSessionItem,
 }
 
 /// A moved tab's environment type: its name and tone.

@@ -980,6 +980,7 @@
       "tile_panes": "Organizar los paneles en mosaico",
       "search_scrollback": "Buscar en el historial",
       "toggle_files": "Mostrar u ocultar los archivos del servidor",
+      "containers": "Mostrar u ocultar los contenedores del servidor",
       "keys_page": "Claves y agentes",
       "known_hosts": "Hosts conocidos",
       "import_openssh": "Importar de OpenSSH…"

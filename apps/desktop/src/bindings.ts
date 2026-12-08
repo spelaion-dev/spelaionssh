@@ -1549,6 +1549,13 @@ export type MissingValuesItem = {
 	secrets: NamedSecretItem[],
 };
 
+/**  A moved container tab's container, as the page keeps it with its tab. */
+export type MovedContainer = {
+	engine: ContainerEngineItem,
+	name: string,
+	session: ContainerSessionItem,
+};
+
 /**  A moved tab's environment type: its name and tone. */
 export type MovedEnvironment = {
 	name: EnvironmentNameItem,
@@ -1580,6 +1587,8 @@ export type MovedTab_Deserialize = {
 	customName?: string | null,
 	remoteTitle?: string | null,
 	quick?: QuickItem_Deserialize | null,
+	/**  A container's session (SSH-95): the container it opens again on a split or a duplicate. */
+	container?: MovedContainer | null,
 	/**
 	 *  Its server's files were shown beside the terminal (SSH-53): the other window opens its
 	 *  own file channel for them.
@@ -1606,6 +1615,8 @@ export type MovedTab_Serialize = {
 	customName: string | null,
 	remoteTitle: string | null,
 	quick: QuickItem_Serialize | null,
+	/**  A container's session (SSH-95): the container it opens again on a split or a duplicate. */
+	container: MovedContainer | null,
 	/**
 	 *  Its server's files were shown beside the terminal (SSH-53): the other window opens its
 	 *  own file channel for them.

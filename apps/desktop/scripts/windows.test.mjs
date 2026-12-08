@@ -18,6 +18,7 @@ const tab = (session) => ({
   customName: "my web",
   remoteTitle: "vim notes.txt",
   quick: null,
+  container: null,
   filesPanel: true,
 });
 
@@ -35,10 +36,18 @@ test("an open session moves with its names, title and files panel, and becomes t
     customName: "my web",
     remoteTitle: "vim notes.txt",
     quick: null,
+    container: null,
     filesPanel: true,
   });
   // Under the other window's own id, its session already open: nothing reconnects.
   assert.deepEqual(tabOfMoved(moved, 3), { ...tab({ kind: "open", session: 42 }), id: 3 });
+});
+
+test("a container's session moves with its container, so a split there opens it again", () => {
+  const container = { engine: "docker", name: "app", session: "shell" };
+  const moved = movedOf({ ...tab({ kind: "open", session: 9 }), container });
+  assert.deepEqual(moved.container, container);
+  assert.deepEqual(tabOfMoved(moved, 4).container, container);
 });
 
 test("a tab whose session is not open stays where it is", () => {

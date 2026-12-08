@@ -43,6 +43,16 @@ test("a quick connection is not saved: its pane is left out, and a tab of only t
   assert.deepEqual(saved.tabs[0], { layout: { kind: "pane", key: { folder: null, id: "web" }, customName: null }, focused: 0, zoomed: false });
 });
 
+test("a container's session is not saved: its pane is left out, and a tab of only that pane too", () => {
+  const container = { engine: "docker", name: "app", session: "shell" };
+  let tabs = opened(NO_TABS, server("web"), 1);
+  tabs = { ...tabs, tabs: tabs.tabs.map((tab) => ({ ...tab, container })) };
+  assert.deepEqual(savedOf(tabs), { tabs: [], active: null });
+  tabs = opened(NO_TABS, server("web"), 2);
+  tabs = splitTab(tabs, 2, "row", { ...tabOf(3, server("web")), container });
+  assert.deepEqual(savedOf(tabs).tabs[0], { layout: { kind: "pane", key: { folder: null, id: "web" }, customName: null }, focused: 0, zoomed: false });
+});
+
 test("a saved window comes back with the same layout, every pane waiting to connect", () => {
   const saved = savedOf(window());
   let next = 100;
