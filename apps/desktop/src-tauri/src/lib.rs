@@ -17,6 +17,7 @@ mod forwards;
 mod keys;
 mod known_hosts;
 mod links;
+mod local_files;
 #[cfg(feature = "measure")]
 mod measure;
 mod onboarding;
@@ -110,6 +111,12 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             transfers::transfers_clear_finished,
             transfers::download_place,
             transfers::transfer_download,
+            transfers::upload_place,
+            transfers::transfer_upload,
+            local_files::local_home,
+            local_files::local_list,
+            local_files::local_join,
+            local_files::local_up,
             sessions::open_quick_session,
             sessions::open_local_shell,
             sessions::local_shells,

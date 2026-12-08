@@ -767,6 +767,40 @@ async function containersPanel(page) {
   await page.waitFor("the container's /data", `[...document.querySelectorAll('.tab-panel:not([hidden]) .files-name')].some((n) => n.textContent === 'hello.txt')`);
   await page.shot("18a-container-files");
   log("a container's files listed from the panel, in a tab of their own");
+  step = "this machine's files beside the container's, and a file dragged each way (SSH-54)";
+  // A folder of the smoke test's own, with a file to upload under a name no run used before.
+  const localDir = join(dirs.top, "local");
+  mkdirSync(localDir, { recursive: true });
+  const upName = `from-here-${Date.now()}.txt`;
+  writeFileSync(join(localDir, upName), "uploaded\n");
+  const panel = ".tab-panel:not([hidden])";
+  const localToggle = await page.mark("the local pane's button", `document.querySelector('${panel} .files-bar button[aria-pressed]')`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(localToggle)}).click(), true)`);
+  await page.waitFor("the local pane", `(document.querySelector('${panel} .files-local .files-path')?.value ?? '') !== ''`);
+  await driver.evaluate(`(() => { const e = document.querySelector('${panel} .files-local .files-path');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, ${JSON.stringify(localDir)});
+    e.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  await driver.evaluate(`(document.querySelector('${panel} .files-local .files-bar').requestSubmit(), true)`);
+  await page.waitFor("the local folder listed", `[...document.querySelectorAll('${panel} .files-local .files-name')].some((n) => n.textContent === ${JSON.stringify(upName)})`);
+  // A drag is the pointer's own: pressed on a row, moved onto the other side's list, let go.
+  const drag = (from, to) =>
+    driver.evaluate(`(() => { const row = document.querySelector(${JSON.stringify(from)}); const list = document.querySelector(${JSON.stringify(to)});
+      const a = row.getBoundingClientRect(); const b = list.getBoundingClientRect();
+      const x = b.left + b.width / 2; const y = b.bottom - 8;
+      row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: a.left + 20, clientY: a.top + a.height / 2 }));
+      window.dispatchEvent(new PointerEvent('pointermove', { clientX: x, clientY: y }));
+      window.dispatchEvent(new PointerEvent('pointerup', { clientX: x, clientY: y }));
+      return true; })()`);
+  const localRow = await page.mark("the file to upload", `[...document.querySelectorAll('${panel} .files-local .files-row')].find((r) => r.querySelector('.files-name')?.textContent === ${JSON.stringify(upName)})`);
+  await drag(localRow, `${panel} .files-remote .files-list`);
+  await page.waitFor("the file uploaded into the container's /data", `[...document.querySelectorAll('${panel} .files-remote .files-name')].some((n) => n.textContent === ${JSON.stringify(upName)})`);
+  const remoteRow = await page.mark("the container's hello.txt", `[...document.querySelectorAll('${panel} .files-remote .files-row')].find((r) => r.querySelector('.files-name')?.textContent === 'hello.txt')`);
+  await drag(remoteRow, `${panel} .files-local .files-list`);
+  await page.waitFor("hello.txt downloaded into the local folder", `[...document.querySelectorAll('${panel} .files-local .files-name')].some((n) => n.textContent === 'hello.txt')`);
+  const downloaded = readFileSync(join(localDir, "hello.txt"), "utf8");
+  if (downloaded !== "spelaion\n") throw new Error(`the downloaded hello.txt holds ${JSON.stringify(downloaded)}`);
+  await page.shot("18b-local-pane");
+  log("a file uploaded by dragging it from the local pane, and one downloaded by dragging it there");
   await page.closeTab("files");
   // The tab shows its focused pane, the container's: closing it closes both panes, asking first.
   await page.closeTab("app", { asks: true });

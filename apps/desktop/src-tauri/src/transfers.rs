@@ -1,13 +1,15 @@
 //! The transfers panel's commands (SSH-55, FILE-4): the core's queue (`Core::transfers`), shared
 //! by every window, listed, changed by id, and told to every window as it changes. A download
-//! started from an explorer goes to the system's Downloads folder, under the remote name, which
-//! is checked here: the page never names a local path. File contents never pass through it.
+//! started from an explorer goes to the system's Downloads folder, or to the folder the local
+//! pane shows (SSH-54), under the remote name, which is checked here: the page names at most
+//! the folder, never the file. An upload takes a local file or folder the person dragged, and
+//! goes into a server's folder under its own name. File contents never pass through the page.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use spelaionssh_core::files::RemotePath;
+use spelaionssh_core::files::{FilesError, RemotePath};
 use spelaionssh_core::transfers::{
     Job, TransferEvent, TransferFailure, TransferId, TransferState, TransferSummary, Waiting,
     WhenExists,
@@ -200,6 +202,13 @@ impl From<WhenExistsItem> for WhenExists {
     }
 }
 
+/// Where an upload would go on the server, and whether something is there already.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct UploadPlaceItem {
+    pub remote: String,
+    pub exists: bool,
+}
+
 /// Where a download would go, and whether something is there already.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct DownloadPlaceItem {
@@ -342,11 +351,27 @@ fn place(folder: &Path, remote: &RemotePath) -> CmdResult<PathBuf> {
     Ok(folder.join(name))
 }
 
-/// Where downloading `remote` would put it, and whether something is there already: the page
-/// asks what to do then, once.
+/// The folder a download goes into: `folder`, the local pane's (SSH-54), or the Downloads
+/// folder.
+fn destination(folder: Option<String>, app: &AppHandle) -> CmdResult<PathBuf> {
+    match folder {
+        Some(folder) => Ok(PathBuf::from(folder)),
+        None => download_dir(app),
+    }
+}
+
+/// Where downloading `remote` into `folder` (the Downloads folder when `null`) would put it,
+/// and whether something is there already: the page asks what to do then, once.
 #[command]
-pub async fn download_place(remote: String, app: AppHandle) -> CmdResult<DownloadPlaceItem> {
-    let local = place(&download_dir(&app)?, &RemotePath::from(remote.as_str()))?;
+pub async fn download_place(
+    remote: String,
+    folder: Option<String>,
+    app: AppHandle,
+) -> CmdResult<DownloadPlaceItem> {
+    let local = place(
+        &destination(folder, &app)?,
+        &RemotePath::from(remote.as_str()),
+    )?;
     Ok(DownloadPlaceItem {
         exists: local.symlink_metadata().is_ok(),
         local: local.to_string_lossy().into_owned(),
@@ -354,18 +379,19 @@ pub async fn download_place(remote: String, app: AppHandle) -> CmdResult<Downloa
 }
 
 /// Queues the download of `remote` (a file or a folder's tree), from explorer `handle`'s
-/// server, to the Downloads folder under its own name.
+/// server, into `folder` (the Downloads folder when `null`) under its own name.
 #[command]
 pub async fn transfer_download(
     handle: u32,
     remote: String,
     exists: WhenExistsItem,
+    folder: Option<String>,
     app: AppHandle,
     state: State<'_, Option<Sessions>>,
 ) -> CmdResult<TransferIdItem> {
     let opened = crate::files::opened(handle)?;
     let remote = RemotePath::from(remote.as_str());
-    let local = place(&download_dir(&app)?, &remote)?;
+    let local = place(&destination(folder, &app)?, &remote)?;
     let id = sessions(&state)?.core().transfers().add(
         opened.key,
         opened.files,
@@ -375,9 +401,86 @@ pub async fn transfer_download(
     Ok(TransferIdItem(id.0))
 }
 
+/// Where uploading the local `local` into the server's folder `folder` puts it: the folder
+/// and its own name, which must be text a server's path can hold.
+fn remote_place(local: &Path, folder: &str) -> CmdResult<RemotePath> {
+    let name = local
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty() && !name.contains('/'))
+        .ok_or_else(|| CommandError::FilesFailed {
+            detail: format!(
+                "{}: it has no name a server's file can take",
+                local.display()
+            ),
+        })?;
+    let joined = if folder.ends_with('/') {
+        format!("{folder}{name}")
+    } else {
+        format!("{folder}/{name}")
+    };
+    Ok(RemotePath::from(joined.as_str()))
+}
+
+/// Where uploading `local` into the server's `folder` would put it, and whether something is
+/// there already: the page asks what to do then, once.
+#[command]
+pub async fn upload_place(
+    handle: u32,
+    local: String,
+    folder: String,
+) -> CmdResult<UploadPlaceItem> {
+    let opened = crate::files::opened(handle)?;
+    let remote = remote_place(Path::new(&local), &folder)?;
+    let exists = match opened.files.lstat(&remote).await {
+        Ok(_) => true,
+        Err(FilesError::NoSuchFile { .. }) => false,
+        Err(error) => return Err(crate::files::failed(error)),
+    };
+    Ok(UploadPlaceItem {
+        remote: remote.display().to_string(),
+        exists,
+    })
+}
+
+/// Queues the upload of the local `local` (a file or a folder's tree) to explorer `handle`'s
+/// server, into its folder `folder` under its own name (SSH-54).
+#[command]
+pub async fn transfer_upload(
+    handle: u32,
+    local: String,
+    folder: String,
+    exists: WhenExistsItem,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<TransferIdItem> {
+    let opened = crate::files::opened(handle)?;
+    let local = PathBuf::from(local);
+    let remote = remote_place(&local, &folder)?;
+    let id = sessions(&state)?.core().transfers().add(
+        opened.key,
+        opened.files,
+        Job::Upload { local, remote },
+        exists.into(),
+    );
+    Ok(TransferIdItem(id.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_upload_goes_into_the_folder_under_its_own_name() {
+        let local = std::env::temp_dir().join("notes.txt");
+        let place = |folder: &str| remote_place(&local, folder).unwrap().display().to_string();
+        assert_eq!(place("/srv/site"), "/srv/site/notes.txt");
+        assert_eq!(place("/"), "/notes.txt");
+        assert_eq!(place("/srv/site/"), "/srv/site/notes.txt");
+        assert!(
+            remote_place(Path::new("/"), "/srv").is_err(),
+            "a root has no name to take"
+        );
+    }
 
     fn name(path: &[u8]) -> Option<String> {
         local_name(&RemotePath::new(path.to_vec()))

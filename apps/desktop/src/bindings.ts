@@ -215,15 +215,35 @@ export const commands = {
 	/**  Forgets the finished transfers, in every window. Returns how many. */
 	transfersClearFinished: () => typedError<number, CommandError>(__TAURI_INVOKE("transfers_clear_finished")),
 	/**
-	 *  Where downloading `remote` would put it, and whether something is there already: the page
-	 *  asks what to do then, once.
+	 *  Where downloading `remote` into `folder` (the Downloads folder when `null`) would put it,
+	 *  and whether something is there already: the page asks what to do then, once.
 	 */
-	downloadPlace: (remote: string) => typedError<DownloadPlaceItem, CommandError>(__TAURI_INVOKE("download_place", { remote })),
+	downloadPlace: (remote: string, folder: string | null) => typedError<DownloadPlaceItem, CommandError>(__TAURI_INVOKE("download_place", { remote, folder })),
 	/**
 	 *  Queues the download of `remote` (a file or a folder's tree), from explorer `handle`'s
-	 *  server, to the Downloads folder under its own name.
+	 *  server, into `folder` (the Downloads folder when `null`) under its own name.
 	 */
-	transferDownload: (handle: number, remote: string, exists: WhenExistsItem) => typedError<TransferIdItem, CommandError>(__TAURI_INVOKE("transfer_download", { handle, remote, exists })),
+	transferDownload: (handle: number, remote: string, exists: WhenExistsItem, folder: string | null) => typedError<TransferIdItem, CommandError>(__TAURI_INVOKE("transfer_download", { handle, remote, exists, folder })),
+	/**
+	 *  Where uploading `local` into the server's `folder` would put it, and whether something is
+	 *  there already: the page asks what to do then, once.
+	 */
+	uploadPlace: (handle: number, local: string, folder: string) => typedError<UploadPlaceItem, CommandError>(__TAURI_INVOKE("upload_place", { handle, local, folder })),
+	/**
+	 *  Queues the upload of the local `local` (a file or a folder's tree) to explorer `handle`'s
+	 *  server, into its folder `folder` under its own name (SSH-54).
+	 */
+	transferUpload: (handle: number, local: string, folder: string, exists: WhenExistsItem) => typedError<TransferIdItem, CommandError>(__TAURI_INVOKE("transfer_upload", { handle, local, folder, exists })),
+	/**  The folder the local pane starts in: the person's home. */
+	localHome: () => typedError<string, CommandError>(__TAURI_INVOKE("local_home")),
+	/**  Every entry of the local folder `path`. */
+	localList: (path: string) => typedError<EntryItem_Serialize[], CommandError>(__TAURI_INVOKE("local_list", { path })),
+	/**
+	 *  The local folder `name` inside `folder`, and the folder above `path`: joined and split by
+	 *  this system's rules, which the page does not know.
+	 */
+	localJoin: (folder: string, name: string) => typedError<string, CommandError>(__TAURI_INVOKE("local_join", { folder, name })),
+	localUp: (path: string) => typedError<string, CommandError>(__TAURI_INVOKE("local_up", { path })),
 	/**
 	 *  Opens a quick connection (CONN-5): `text` is `user@host:port`, `ssh://…` or `telnet://…`,
 	 *  read by the configuration. No file is saved. Its questions are asked in this window.
@@ -3170,6 +3190,12 @@ export type UpdateProgress_Serialize = {
 	received: number,
 	/**  The update's size, when the server says it. */
 	total: number | null,
+};
+
+/**  Where an upload would go on the server, and whether something is there already. */
+export type UploadPlaceItem = {
+	remote: string,
+	exists: boolean,
 };
 
 /**  This person's values: their variables and the named secrets their connections use. */

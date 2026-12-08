@@ -171,6 +171,19 @@ not the host's; `FileExplorer` with a `container` calls `files_open_container`. 
 image has no program for (`ExplorerItem.unavailable`) is turned off in the menu, its keys and
 the new-folder button, and a note above the list names the programs. An image with no shell,
 or no `stat`, fails to open saying so (`CommandError::ContainerNoShell`, `ContainerLacks`).
+The local pane and drag and drop (SSH-54, FILE-3): the explorer's "This computer's files"
+button shows `components/LocalPane.tsx` on its left, listed by the core (`local_files`, over
+`local_home`, `local_list`, `local_join` and `local_up`); nothing of a file is read in the page.
+A drag is the pointer's own (`src/fileDrag.ts`, `scripts/fileDrag.test.mjs`): a row pressed and
+moved past a few pixels, and let go on the other side's list or on a folder row there
+(`data-drop`, `data-folder`, `data-name`). A local entry dropped on the server's side is uploaded
+(`upload_place`, then `transfer_upload` into that folder), a server's entry dropped on the local
+pane is downloaded there (`download_place` and `transfer_download` with its `folder`); what is
+there already is asked once for the whole drop. Files from the system's file manager arrive by
+Tauri's own drop (`onDragDropEvent`, its position in physical pixels): the webview's drag and
+drop stays Tauri's, so HTML5 drag and drop is not used anywhere in the app. Dragging out to the
+file manager is not done. When an upload the explorer queued ends, the server's folder is listed
+again (what the status line says stays); when a download ends, the local pane's.
 The panel is also the palette's "containers" command, with Ctrl+Shift+K as its fixed keys.
 This machine's containers (SSH-183, CONT-13): the same panel (`ContainersOf` `{ kind: "local" }`)
 as a view of the side panel, "This machine's containers" in the activity bar and the palette's
