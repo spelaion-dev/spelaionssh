@@ -83,6 +83,14 @@ pub enum InputOrigin {
 }
 
 impl InputOrigin {
+    /// Whether it comes from a person's terminal.
+    pub fn is_view(self) -> bool {
+        match self {
+            InputOrigin::View(_) => true,
+            InputOrigin::CommandBar | InputOrigin::Agent => false,
+        }
+    }
+
     /// Whether the session's input group, if it is in one, receives this input too.
     pub fn reaches_group(self) -> bool {
         match self {

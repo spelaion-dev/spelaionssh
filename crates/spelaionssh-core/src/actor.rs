@@ -74,6 +74,12 @@ pub(crate) enum Command {
         bytes: Vec<u8>,
         origin: InputOrigin,
     },
+    /// What the person typed in a view of a member of this session's input group, that
+    /// member included (ADR-009): written if the session is connected, dropped otherwise.
+    /// Only the core makes one (`Shared::repeat`), after the member let it through.
+    FromGroup {
+        bytes: Arc<[u8]>,
+    },
     /// Connect again, as the person asked: only from disconnected or failed.
     Reconnect(Box<Again>),
     /// Start a local session's program again, as the person asked (SSH-92): only from
@@ -192,6 +198,7 @@ pub(crate) async fn run(start: Start) {
         last_sent: None,
         after_answer: crate::settle::AfterAnswer::default(),
         container,
+        group_typed: None,
     };
     let mut connection = connection;
     let mut interaction = interaction;
@@ -267,6 +274,7 @@ pub(crate) async fn run_local(start: StartLocal) {
         last_sent: None,
         after_answer: crate::settle::AfterAnswer::default(),
         container: None,
+        group_typed: None,
     };
     while let Some(stopped) = actor.live_local(&program, &args).await {
         actor.recorder.stopped(&stopped);
@@ -312,6 +320,9 @@ struct Actor {
     /// A container or pod session's container (SSH-94, SSH-104): asked about when its program
     /// ends.
     container: Option<crate::containers::InContainer>,
+    /// When its input group last gave it what the person typed: for a moment after, it is
+    /// typed into as much as the member typed in, and keeps its full pace (SSH-112).
+    group_typed: Option<Instant>,
 }
 
 impl Actor {
@@ -867,7 +878,16 @@ impl Actor {
                 {
                     self.take_telnet_size(size, link).await;
                 }
-                self.settle(&bytes, origin).await;
+                let Some(bytes) = self.past_the_group(bytes, origin) else {
+                    return;
+                };
+                self.settle(&bytes, origin.is_view()).await;
+                let encoded = self.charset.encode(&bytes);
+                let escaped = link.negotiation.send(&encoded);
+                let _ = link.writer.write_all(&escaped).await;
+            }
+            Command::FromGroup { bytes } => {
+                self.group_typed_in(&bytes).await;
                 let encoded = self.charset.encode(&bytes);
                 let escaped = link.negotiation.send(&encoded);
                 let _ = link.writer.write_all(&escaped).await;
@@ -981,7 +1001,14 @@ impl Actor {
                     self.set_size(size);
                     pty.resize(size);
                 }
-                self.settle(&bytes, origin).await;
+                let Some(bytes) = self.past_the_group(bytes, origin) else {
+                    return;
+                };
+                self.settle(&bytes, origin.is_view()).await;
+                pty.write(&bytes);
+            }
+            Command::FromGroup { bytes } => {
+                self.group_typed_in(&bytes).await;
                 pty.write(&bytes);
             }
             Command::Resize { view, size } => {
@@ -1054,7 +1081,8 @@ impl Actor {
     /// when there is one.
     fn without_a_program(&mut self, command: Command) {
         match command {
-            Command::Write { .. } => {}
+            // A member that is not connected is skipped: it never gets this later (ADR-009).
+            Command::Write { .. } | Command::FromGroup { .. } => {}
             Command::Resize { view, size } => {
                 if self.views.set_size(view, size) {
                     self.set_size(size);
@@ -1085,8 +1113,16 @@ impl Actor {
                 {
                     self.take_size(size, channel).await;
                 }
-                self.settle(&bytes, origin).await;
+                let Some(bytes) = self.past_the_group(bytes, origin) else {
+                    return;
+                };
+                self.settle(&bytes, origin.is_view()).await;
                 // A failed write is the connection ending, which the channel reports next.
+                let encoded = self.charset.encode(&bytes);
+                let _ = channel.write(&encoded).await;
+            }
+            Command::FromGroup { bytes } => {
+                self.group_typed_in(&bytes).await;
                 let encoded = self.charset.encode(&bytes);
                 let _ = channel.write(&encoded).await;
             }
@@ -1124,6 +1160,7 @@ impl Actor {
             // The callers handle these first.
             Command::Resize { .. }
             | Command::Write { .. }
+            | Command::FromGroup { .. }
             | Command::Reconnect(_)
             | Command::Restart
             | Command::Close => {}
@@ -1148,7 +1185,10 @@ impl Actor {
     /// batch (`None`: now). SSH-112.
     fn pace(&self) -> (bool, Option<Instant>) {
         let now = Instant::now();
-        let elsewhere = self.typing.elsewhere(self.session, now);
+        let typed_here = self
+            .group_typed
+            .is_some_and(|at| now.saturating_duration_since(at) < pacing::TYPING_WINDOW);
+        let elsewhere = !typed_here && self.typing.elsewhere(self.session, now);
         let wait = pacing::next_send(elsewhere, self.last_sent).filter(|at| *at > now);
         (elsewhere, wait)
     }
@@ -1157,16 +1197,37 @@ impl Actor {
     /// moment (SSH-112). An agent's input or the command bar's does not count.
     /// A view's input right after its terminal answered where the cursor is waits out the
     /// moment in which BusyBox's shell drops keys (SSH-184); any other goes at once.
-    async fn settle(&mut self, bytes: &[u8], origin: InputOrigin) {
-        match origin {
-            InputOrigin::View(_) => {
-                let wait = self.after_answer.wait_for(bytes, Instant::now());
-                if !wait.is_zero() {
-                    tokio::time::sleep(wait).await;
-                }
-            }
-            InputOrigin::CommandBar | InputOrigin::Agent => {}
+    /// `from_a_view` is input from a person's terminal: a view's own, or its group's.
+    async fn settle(&mut self, bytes: &[u8], from_a_view: bool) {
+        if !from_a_view {
+            return;
         }
+        let wait = self.after_answer.wait_for(bytes, Instant::now());
+        if !wait.is_zero() {
+            tokio::time::sleep(wait).await;
+        }
+    }
+
+    /// A view's input this session let through: handed to the core for its input group when
+    /// it reaches one (`None`: it comes back as [`Command::FromGroup`], in the group's order),
+    /// or back to be written here. ADR-024 (Proposed), if accepted, decides here which of a
+    /// view's inputs are its terminal's answers, kept from the group: this actor holds the
+    /// copy of the screen that knows what its program asked.
+    fn past_the_group(&self, bytes: Vec<u8>, origin: InputOrigin) -> Option<Vec<u8>> {
+        if !origin.reaches_group() {
+            return Some(bytes);
+        }
+        match self.core.upgrade() {
+            Some(core) => core.repeat(self.session, bytes),
+            None => Some(bytes),
+        }
+    }
+
+    /// What the person typed in a member of its group, about to be written here: it waits as
+    /// a view's input does after a cursor answer, and keeps this session at full pace.
+    async fn group_typed_in(&mut self, bytes: &[u8]) {
+        self.group_typed = Some(Instant::now());
+        self.settle(bytes, true).await;
     }
 
     fn typed(&self, origin: InputOrigin) {

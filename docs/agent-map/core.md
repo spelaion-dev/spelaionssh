@@ -33,8 +33,8 @@ Telnet device behind a profile. The known hosts page's changes are the core's (S
 `Core::known_hosts`, `forget_host_key`, `trust_host_authority`, over the transport's
 `KnownHosts`; `tests/known_hosts_page.rs` removes a key and is asked again, unblocks a changed
 key only by removing its line, trusts a host authority, and tries to write the person's own
-file). Input groups arrive with
-SSH-42, the file client with SSH-51 and the transfer queue with SSH-52, forwards with
+file). Input groups are there (SSH-42, `src/groups.rs`; see "Input groups" below). The file
+client with SSH-51 and the transfer queue with SSH-52, forwards with
 SSH-67. A session's options (SSH-71): `start_shell` asks for each `[session] env` variable and
 agent forwarding before the terminal, the terminal of `[terminal] type`, then the command or
 the shell; what was refused, and a forwarded agent, are `SessionNotice`s announced once
@@ -161,6 +161,26 @@ The core repeats input to a group; the page never does. The same order to every 
 member that is not connected is skipped and does not get it later; an agent's input and the
 command bar's never reach a group (`InputOrigin::reaches_group`). A guarded connection asks
 before joining.
+- `groups::Groups` is who is in which group, kept in the directory (`core.rs`) under its lock.
+  `Core::join`/`leave`/`groups`; `Joining::PersonAgreed` is how the window says it asked.
+- The path of a keystroke: `Command::Write` reaches the typed-in member's actor, which applies
+  ADR-020's speaking view (`Views::may_speak`) and takes the view's size, then
+  `Actor::past_the_group` hands it to `Shared::repeat`. Under the directory's lock that queues
+  `Command::FromGroup` (an `Arc<[u8]>`) for every member, itself included, which is the whole
+  ordering guarantee: no member writes a group's input any other way. `FromGroup` is
+  crate-private, so no adapter can make one, and `without_a_program` drops it (skipped,
+  never later).
+- ADR-024 (Proposed, SSH-145) would decide in `past_the_group`, in the typed-in member's
+  actor, which inputs are its terminal's answers to keep from the group: that actor holds the
+  copy of the screen that sees the program's queries. Not built until it is accepted.
+- `GroupChanged::not_connected` comes from the directory's states; it is re-announced from
+  `Shared::changed` when a member's connectedness changes, and when a removed session leaves.
+- A member given a group's input keeps full pace for `TYPING_WINDOW` (`Actor::group_typed`),
+  or `pacing` would hold its echo a frame as "another session" (SSH-112).
+- `tests/groups.rs`: membership and the production question with no server; against the
+  target, 50 members with three typists at once (the same order in all, PERF-8 measured from
+  when the core hands each view the echo), a member skipped and reconnected, and an agent's,
+  the command bar's and a silent view's input kept from the group.
 
 ## Secrets
 The core reads a `SecretRef` into a `Secret` when connecting and hands it to the transport in
@@ -557,8 +577,8 @@ output for a word after every batch of a flood is quadratic: search only what is
 
 The views are a trait: tests implement `ViewSink` in memory. Against the containers of
 `testing/docker`: a shell, a resize, a second view that gets the buffer first, every
-transition of the lifecycle, a flood with a slow view, a group of 50 sessions with the order
-checked in each.
+transition of the lifecycle, a flood with a slow view; `tests/groups.rs` a group of 50
+sessions with the order checked in each.
 
 A rebuilt view is checked by drawing what it got on a `vt100` of its own and comparing it,
 cell by cell, with one that watched from the start, at the same offset of the stream: both

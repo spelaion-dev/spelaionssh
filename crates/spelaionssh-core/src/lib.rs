@@ -9,8 +9,8 @@
 //! them. Around it, the crate's contract: a session's identity and lifecycle ([`session`]),
 //! how its output reaches a view and how a view holds it back ([`view`]), what the core
 //! announces ([`event`]), and the translation of a resolved route into what the transport
-//! takes ([`route`]). Telnet, reconnecting, input groups, files and forwards arrive with their
-//! own items.
+//! takes ([`route`]); input groups ([`groups`], ADR-009). Files, forwards and the rest arrive
+//! with their own items.
 //!
 //! # Rules this crate guarantees
 //!
@@ -32,6 +32,7 @@ mod core;
 pub mod event;
 pub mod files;
 pub mod forwards;
+pub mod groups;
 pub mod keys;
 pub mod kube;
 pub mod local;
@@ -61,6 +62,7 @@ pub use crate::core::{CheckError, Core, PersonAction, Subscription};
 pub use check::{CheckOutcome, CheckPart, CheckStep, ConnectionCheck};
 pub use connection_log::LogLine;
 pub use event::{CoreEvent, SessionNotice};
+pub use groups::{GroupError, InputGroup, Joining};
 pub use prompt::{Answer, AnswerError, Asker, AskerGone, Prompt, PromptId, Prompts, Question};
 pub use session::{
     BeforeConnectProblem, ConnectStage, DisconnectReason, FailedHop, FailedPlace, Failure,

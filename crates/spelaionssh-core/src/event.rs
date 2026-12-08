@@ -54,10 +54,14 @@ pub enum CoreEvent {
     },
     /// The session is closed and gone; its id is never used again.
     SessionRemoved { session: SessionId },
-    /// An input group's members, after any change. No members: the group is gone.
+    /// An input group, after its members changed or one of them connected or stopped being
+    /// connected (ADR-009). No members: the group is gone. `members` in the order they joined;
+    /// `not_connected` those the group skips now, which do not get later what was typed
+    /// meanwhile.
     GroupChanged {
         group: GroupId,
         members: Vec<SessionId>,
+        not_connected: Vec<SessionId>,
     },
 }
 
