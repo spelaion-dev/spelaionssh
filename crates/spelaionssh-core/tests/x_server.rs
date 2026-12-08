@@ -6,6 +6,14 @@
 //! X server on a TCP display. The session test needs testing/docker's target (it forwards X11);
 //! without its variables it says it was skipped, and skipped is not tested. The others need no
 //! server.
+//!
+//! Each test holds its display's port from the moment it chooses it: bound and not listening,
+//! so nothing else can bind it and nothing answers there until the test means it to. Tests run
+//! at once, and on Linux a child process another test is starting carries a copy of every
+//! socket the test binary has open until it runs its program: a port bound and let go of to
+//! "find a free one" can stay taken, or go on answering, for that moment. So the tests that
+//! start an X server, which let go of their port for the stand-in to listen on it, take
+//! [`STARTS`] first.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -62,11 +70,18 @@ fn stand_in_x_server() {
     }
 }
 
-/// A display where nothing listens now, from `from`.
-fn free_display(from: u16) -> (String, u16) {
+/// Held by each test that starts an X server, from before it lets go of its display's port
+/// until the stand-in listens there: no other test starts a child process in that time, which
+/// could carry a copy of the port and keep it.
+static STARTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// A display where nothing listens, from `from`, with its port: bound by the socket returned,
+/// which does not listen. The port stays the test's while it holds the socket.
+fn free_display(from: u16) -> (String, u16, tokio::net::TcpSocket) {
     for number in from..from + 50 {
-        if std::net::TcpListener::bind(("127.0.0.1", 6000 + number)).is_ok() {
-            return (format!("127.0.0.1:{number}"), 6000 + number);
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        if socket.bind(([127, 0, 0, 1], 6000 + number).into()).is_ok() {
+            return (format!("127.0.0.1:{number}"), 6000 + number, socket);
         }
     }
     panic!("no free display from {from}");
@@ -132,9 +147,10 @@ async fn the_first_x11_session_starts_it_and_the_app_stops_what_it_started() {
     let Some(keys) = env::keys() else {
         return;
     };
+    let starts = STARTS.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let (display, port) = free_display(140);
+    let (display, port, reserved) = free_display(140);
     let marker = root.join("started.txt");
     let (host, ssh_port) = target.rsplit_once(':').unwrap();
     std::fs::create_dir_all(root.join("servers")).unwrap();
@@ -174,6 +190,8 @@ async fn the_first_x11_session_starts_it_and_the_app_stops_what_it_started() {
         0,
         "nothing starts before a session needs it"
     );
+    // For the stand-in to listen on.
+    drop(reserved);
 
     for round in 0..2 {
         let mut events = core.subscribe();
@@ -214,6 +232,7 @@ async fn the_first_x11_session_starts_it_and_the_app_stops_what_it_started() {
     }
     assert_eq!(lines(&marker), 1, "started once, for the first session");
     assert_eq!(core.x_server().status().await.state, XServerState::Started);
+    drop(starts);
 
     assert!(core.x_server().stop().await);
     until("the X server it started is gone", || !answers(port)).await;
@@ -224,8 +243,9 @@ async fn the_first_x11_session_starts_it_and_the_app_stops_what_it_started() {
 #[tokio::test(flavor = "multi_thread")]
 async fn one_already_running_is_left_alone() {
     let dir = tempfile::tempdir().unwrap();
-    let (display, port) = free_display(200);
-    let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    let (display, port, reserved) = free_display(200);
+    // The X server that was there before: the port the test chose, never let go of.
+    let listener = reserved.listen(16).unwrap();
     let marker = dir.path().join("started.txt");
     let core = plain_core(dir.path());
     core.x_server()
@@ -247,7 +267,8 @@ async fn one_already_running_is_left_alone() {
 #[tokio::test(flavor = "multi_thread")]
 async fn one_that_does_not_answer_in_time_is_stopped() {
     let dir = tempfile::tempdir().unwrap();
-    let (display, port) = free_display(260);
+    // Held to the end: nothing answers at the display, whatever runs meanwhile.
+    let (display, port, _reserved) = free_display(260);
     let marker = dir.path().join("started.txt");
     let core = plain_core(dir.path());
     core.x_server()
@@ -256,6 +277,7 @@ async fn one_that_does_not_answer_in_time_is_stopped() {
             display.clone(),
         )
         .await;
+    let _starts = STARTS.lock().await;
     let why = core.x_server().start().await.unwrap_err();
     assert!(
         why.contains(&format!("did not answer at {display} within 10 s")),
@@ -275,7 +297,8 @@ async fn one_that_does_not_answer_in_time_is_stopped() {
 #[tokio::test(flavor = "multi_thread")]
 async fn with_the_app_starts_it_and_dropping_the_core_stops_it() {
     let dir = tempfile::tempdir().unwrap();
-    let (display, port) = free_display(320);
+    let starts = STARTS.lock().await;
+    let (display, port, reserved) = free_display(320);
     let marker = dir.path().join("started.txt");
     let core = plain_core(dir.path());
     for start in [XServerStart::Never, XServerStart::FirstSession] {
@@ -293,9 +316,12 @@ async fn with_the_app_starts_it_and_dropping_the_core_stops_it() {
             display.clone(),
         )
         .await;
+    // For the stand-in to listen on.
+    drop(reserved);
     let status = core.x_server().start_with_app().await.unwrap().unwrap();
     assert_eq!(status.state, XServerState::Started);
     assert!(answers(port));
+    drop(starts);
     drop(core);
     until("the X server is gone with the core", || !answers(port)).await;
 }
