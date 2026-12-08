@@ -247,7 +247,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       } else {
         // The panes' keys act in a focused terminal too: it lets them through (SSH-40).
         const action = paneKey(event);
-        if (action !== null && (tabsRef.current.active !== null || action.kind === "newWindow")) {
+        if (action !== null && tabsRef.current.active !== null) {
           event.preventDefault();
           paneAction(action);
         }
@@ -610,10 +610,6 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
 
   /** What a pane key does to the tab in front. */
   const paneAction = (action: (typeof PANE_KEYS)[number]["action"]) => {
-    if (action.kind === "newWindow") {
-      void commands.openWindow([]);
-      return;
-    }
     const current = tabsRef.current;
     const leader = current.active;
     if (leader === null) return;
@@ -647,9 +643,6 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         }
         return;
       }
-      case "moveToNewWindow":
-        void moveToWindow([focused], null);
-        return;
       default: {
         const unknown: never = action;
         return unknown;
@@ -865,6 +858,13 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         return;
       case "containers":
         paneAction({ kind: "containers" });
+        return;
+      case "new_window":
+        void commands.openWindow([]);
+        return;
+      case "move_to_new_window":
+        // The focused pane (the tab, when it is not split), its session kept (SSH-41).
+        if (active !== null) void moveToWindow([focusedOf(tabsRef.current.groups, active)], null);
         return;
       default: {
         const unknown: never = id;

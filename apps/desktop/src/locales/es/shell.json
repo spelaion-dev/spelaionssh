@@ -990,6 +990,8 @@
       "transfers_panel": "Mostrar u ocultar las transferencias",
       "forwards_panel": "Mostrar u ocultar los reenvíos",
       "full_screen": "Pantalla completa",
+      "new_window": "Nueva ventana",
+      "move_to_new_window": "Mover a una ventana nueva",
       "open_settings": "Abrir los ajustes",
       "new_connection": "Nueva conexión…",
       "quick_connect": "Conexión rápida",

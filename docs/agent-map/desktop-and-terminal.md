@@ -275,6 +275,9 @@ and user keys are classical, and the indicator's detail says so.
   (`setKeysInForce`, `isAppKeyInTerminal`, `shownKeys`). App runs every command in one
   `runCommand`; `components/CommandPalette.tsx` lists them and `components/ShortcutsPage.tsx`
   changes their keys. `toggle_full_screen` (in `sessions.rs`) is the window's full screen.
+  `new_window` and `move_to_new_window` (SSH-179) are commands, Ctrl+Shift+N and Ctrl+Shift+M
+  by default, no longer pane keys: a focused explorer still takes Ctrl+Shift+N for a new folder
+  (it prevents the default, which App's listener respects).
 - `src-tauri/src/openssh.rs` (SSH-167, CONN-7): "Import from OpenSSH…", a button of the
   connections' header. `openssh_import_preview` reads a file (`~/.ssh/config` when none is
   typed) through the configuration's `import_openssh` and writes nothing; `openssh_import_write`

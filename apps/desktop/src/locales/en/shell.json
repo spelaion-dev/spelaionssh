@@ -990,6 +990,8 @@
       "transfers_panel": "Show or hide the transfers",
       "forwards_panel": "Show or hide the forwards",
       "full_screen": "Full screen",
+      "new_window": "New window",
+      "move_to_new_window": "Move to a new window",
       "open_settings": "Open the settings",
       "new_connection": "New connection…",
       "quick_connect": "Quick connect",
