@@ -572,6 +572,21 @@ fn bare(arg: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "_./:@=,-".contains(c))
 }
 
+/// Why a workload's pods were not opened together (SSH-100).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum OpenAllError {
+    /// There was no pod to open.
+    #[error("the workload has no pods to open")]
+    NoPods,
+    /// A pod's session could not open; none of the others is left open.
+    #[error(transparent)]
+    Kube(#[from] KubeError),
+    /// The sessions could not be put in one input group (a production host the person was not
+    /// asked about); none is left open.
+    #[error(transparent)]
+    Group(#[from] crate::groups::GroupError),
+}
+
 /// A pod's container to open a session in, on a host that has `kubectl` (CONT-10, SSH-104):
 /// its shell or its followed logs, run by [`crate::Core::open_pod_on_host`]. The host's
 /// kubeconfig names the context.

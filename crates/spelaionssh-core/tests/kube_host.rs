@@ -13,15 +13,17 @@ use spelaionssh_config::{ConnectionId, ConnectionKey};
 use spelaionssh_core::containers::ContainerSession;
 use spelaionssh_core::files::RemotePath;
 use spelaionssh_core::kube::{
-    KubeError, Kubectl, NamespacePhase, PodPhase, PodTarget, WorkloadKind,
+    KubeError, Kubectl, NamespacePhase, OpenAllError, PodPhase, PodTarget, WorkloadKind,
 };
 use spelaionssh_core::{
-    Config, Core, DisconnectReason, InputOrigin, KnownHosts, NonInteractive, OutputBatch,
-    SessionId, SessionKind, SessionState, TerminalSize, ViewGone, ViewId, ViewSink,
+    Config, Core, DisconnectReason, GroupError, InputOrigin, Joining, KnownHosts, NonInteractive,
+    OutputBatch, SessionId, SessionKind, SessionState, TerminalSize, ViewGone, ViewId, ViewSink,
 };
 use spelaionssh_testing as env;
 
 const APPS: &str = "spelaion-apps";
+/// The namespace of the three-pod workload `trio` (SSH-100).
+const PANES: &str = "spelaion-panes";
 
 /// The names an attacker would try, as contexts and namespaces: each would leave
 /// `/tmp/pwned-<n>` if a shell read it.
@@ -57,17 +59,19 @@ fn core(root: &Path, keys: &Path, bastion: &str) -> Core {
             key = key.display(),
         ),
     );
-    for (id, user) in [
-        ("admin", "spelaion"),
-        ("reader", "spelaion-reader"),
-        ("nokubectl", "spelaion-nokubectl"),
+    for (id, user, env) in [
+        ("admin", "spelaion", ""),
+        ("reader", "spelaion-reader", ""),
+        ("nokubectl", "spelaion-nokubectl", ""),
+        // The admin's account as a production server, which asks before joining a group.
+        ("prodadmin", "spelaion", "env = \"prod\"\n"),
     ] {
         write(
             root,
             &format!("servers/{id}.toml"),
             &format!(
                 "schema_version = 1\nhost = \"{kubehost}\"\nport = {kube_port}\nuser = \"{user}\"\n\
-                 tunnel = \"route\"\nauth = [\"key\"]\nidentity_file = '{}'\n",
+                 tunnel = \"route\"\nauth = [\"key\"]\nidentity_file = '{}'\n{env}",
                 key.display()
             ),
         );
@@ -524,5 +528,101 @@ async fn a_pod_name_that_tries_to_become_a_command_opens_no_session() {
             files.stat(&RemotePath::from(path.as_str())).await.is_err(),
             "{path} exists"
         );
+    }
+}
+
+/// SSH-100's "done when", in the core: the three pods of a workload open together, each a
+/// session of the host's `kubectl`, all in one new input group, and one line typed in one of
+/// them reaches the three. A production host joins only once the person agreed: asked for
+/// nothing, none of its sessions is left open.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_workloads_pods_open_together_in_one_input_group() {
+    let Some(bastion) = env::address(env::SSH_BASTION) else {
+        return;
+    };
+    let Some(_) = env::address(env::SSH_KUBE) else {
+        return;
+    };
+    let Some(keys) = env::keys() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), &keys, &bastion);
+    let admin = ConnectionKey::personal(ConnectionId::new("admin"));
+    let kubectl = on(&core, "admin");
+    let workloads = kubectl.workloads("test", PANES).await.unwrap();
+    let trio = workloads.iter().find(|w| w.name == "trio").expect("trio");
+    let pods = kubectl.pods_of("test", PANES, trio).await.unwrap();
+    assert_eq!(pods.len(), 3, "{pods:?}");
+    let targets: Vec<PodTarget> = pods
+        .iter()
+        .map(|p| pod(PANES, &p.name, None, ContainerSession::Shell))
+        .collect();
+
+    // A production host, nobody asked: refused, and nothing is left open.
+    let prod = ConnectionKey::personal(ConnectionId::new("prodadmin"));
+    assert!(
+        matches!(
+            core.open_pods_grouped(
+                &prod,
+                targets.clone(),
+                SIZE,
+                Joining::NotAsked,
+                Arc::new(NonInteractive)
+            ),
+            Err(OpenAllError::Group(GroupError::MustAsk { .. }))
+        ),
+        "a production host asks first"
+    );
+    assert!(core.sessions().is_empty(), "no session was left open");
+    assert!(core.groups().is_empty(), "no group was left");
+    assert!(matches!(
+        core.open_pods_grouped(
+            &admin,
+            Vec::new(),
+            SIZE,
+            Joining::NotAsked,
+            Arc::new(NonInteractive)
+        ),
+        Err(OpenAllError::NoPods)
+    ));
+
+    let (group, sessions) = core
+        .open_pods_grouped(
+            &admin,
+            targets,
+            SIZE,
+            Joining::NotAsked,
+            Arc::new(NonInteractive),
+        )
+        .expect("opens");
+    assert_eq!(sessions.len(), 3);
+    let groups = core.groups();
+    assert_eq!(groups.len(), 1, "{groups:?}");
+    assert_eq!(groups[0].group, group);
+    assert_eq!(groups[0].members, sessions, "in the order of the pods");
+    let views: Vec<View> = sessions
+        .iter()
+        .map(|session| View::attach(&core, *session))
+        .collect();
+    for view in &views {
+        view.until("connected", |view| {
+            view.last_state() == Some(SessionState::Connected)
+        })
+        .await;
+        // What is typed before a shell prints its prompt may be lost (SSH-184).
+        view.until("a prompt", |view| view.text().contains('#'))
+            .await;
+    }
+    core.write(
+        sessions[0],
+        b"echo together-$((6*7)) $HOSTNAME\n".to_vec(),
+        InputOrigin::View(views[0].id),
+    );
+    for (view, pod) in views.iter().zip(&pods) {
+        view.until_text(&format!("together-42 {}", pod.name)).await;
+    }
+    for session in sessions {
+        core.close(session);
     }
 }
