@@ -1449,6 +1449,14 @@ export type KeptPasswordsItem_Serialize = {
 	passwords: number,
 };
 
+/**  What one hop agreed for its key exchange, and whether that is post-quantum (AUTH-10). */
+export type KeyExchangeItem = {
+	/**  The hop, counted from 1; the last one is the server. */
+	hop: number,
+	name: string,
+	postQuantum: boolean,
+};
+
 /**  A key file's public part, or why the page cannot show it. */
 export type KeyFileItem = { kind: "read"; algorithm: string; fingerprint: string } | { kind: "missing" } | { kind: "unreadable" };
 
@@ -2034,6 +2042,8 @@ export type SessionEvent_Deserialize = { event: "opened"; session: SessionItem_D
 { event: "onConnection"; session: SessionIdItem; number: number } | 
 /**  The session is connected with legacy algorithms, which it names (ADR-019). */
 { event: "legacyAlgorithms"; session: SessionIdItem; algorithms: string[] } | 
+/**  The key exchange each hop of the session's route agreed (AUTH-10). */
+{ event: "keyExchanges"; session: SessionIdItem; exchanges: KeyExchangeItem[] } | 
 /**  What the session's options did (SSH-71): agent forwarding on, or what the server refused. */
 { event: "notices"; session: SessionIdItem; notices: SessionNoticeItem_Deserialize[] } | { event: "removed"; session: SessionIdItem } | 
 /**  Input groups arrive with SSH-42; their changes are passed on as they are. */
@@ -2057,6 +2067,8 @@ export type SessionEvent_Serialize = { event: "opened"; session: SessionItem_Ser
 { event: "onConnection"; session: SessionIdItem; number: number } | 
 /**  The session is connected with legacy algorithms, which it names (ADR-019). */
 { event: "legacyAlgorithms"; session: SessionIdItem; algorithms: string[] } | 
+/**  The key exchange each hop of the session's route agreed (AUTH-10). */
+{ event: "keyExchanges"; session: SessionIdItem; exchanges: KeyExchangeItem[] } | 
 /**  What the session's options did (SSH-71): agent forwarding on, or what the server refused. */
 { event: "notices"; session: SessionIdItem; notices: SessionNoticeItem_Serialize[] } | { event: "removed"; session: SessionIdItem } | 
 /**  Input groups arrive with SSH-42; their changes are passed on as they are. */
@@ -2096,6 +2108,11 @@ export type SessionItem_Deserialize = {
 	legacyAlgorithms: string[],
 	/**  What its options did (SSH-71); empty when they said nothing. */
 	notices: SessionNoticeItem_Deserialize[],
+	/**
+	 *  The key exchange each hop of its route agreed (AUTH-10); empty until its connection is
+	 *  up, and for a session with no SSH connection.
+	 */
+	keyExchanges: KeyExchangeItem[],
 };
 
 /**  A session as the core lists it. */
@@ -2114,6 +2131,11 @@ export type SessionItem_Serialize = {
 	legacyAlgorithms: string[],
 	/**  What its options did (SSH-71); empty when they said nothing. */
 	notices: SessionNoticeItem_Serialize[],
+	/**
+	 *  The key exchange each hop of its route agreed (AUTH-10); empty until its connection is
+	 *  up, and for a session with no SSH connection.
+	 */
+	keyExchanges: KeyExchangeItem[],
 };
 
 export type SessionKindItem = "ssh" | "telnet" | 

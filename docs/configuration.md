@@ -549,6 +549,26 @@ knock_pause_ms = 200
   whatever a folder says. From a team folder, the sequence is one more field of the review of
   its changes.
 
+## Post-quantum key exchange
+
+The app offers a post-quantum key exchange first (`mlkem768x25519-sha256`, OpenSSH's default
+since 10.0), so a session with a current server cannot be recorded today and read later by
+breaking classical cryptography. Each hop of a route is a connection of its own, with its own
+key exchange. Beside a session's status ("Connected") a padlock says which it is:
+
+- closed and green: every hop's exchange is post-quantum;
+- closed and amber, with an exclamation mark: one is not (an older server, network
+  equipment);
+- open and red: the session uses an algorithm only `legacy_algorithms` offers (below), which
+  also keeps its own notice over the terminal.
+
+Pointing at it names what was agreed and says what it means; a tab's tooltip and the
+connection log say each hop's exchange too. Nothing is blocked and there is nothing to
+configure: no file can hide it.
+
+The green padlock is about the key exchange only. Host keys and your own keys are still
+classical: it does not mean a connection is safe against a quantum computer.
+
 ## Legacy algorithms
 
 Old equipment (switches, appliances, servers nobody updates) may speak only key exchanges

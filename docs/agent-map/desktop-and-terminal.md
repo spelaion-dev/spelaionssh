@@ -139,6 +139,19 @@ select-to-copy as the settings say, and a paste of several lines that waits for 
 saying so on a guarded environment. A session on legacy algorithms names them in an amber
 banner over its terminal while its tab is open (SSH-151, ADR-019), from
 `SessionEvent::LegacyAlgorithms` or the session's listing for a window that comes later.
+Beside a session's status a padlock says what it agreed (AUTH-10, the owner's design of
+2026-12-08), from `SessionEvent::KeyExchanges`, the legacy algorithms and the listing: closed
+and green when every hop's key exchange is post-quantum, closed and amber with an exclamation
+mark when one is not (`lockedWarning`, drawn in `Icons.tsx` over Lucide's lock, so the two
+closed padlocks differ in shape too), open and red when the session uses a legacy algorithm; its `title` names what was agreed and
+says what it means. It is the icon alone, as the owner asked: no text beside it; its name is
+its `aria-label`. It takes no room from the terminal: a banner per pane was
+tried first and failed the smoke test's pane sizes on the Windows runner, whose OpenSSH
+agrees a classical exchange. Nothing dismisses or configures it. A legacy algorithm keeps
+its own banner too (ADR-019: never silent). Every tab's tooltip says
+each hop's exchange too. `src/keyExchange.ts` (`scripts/keyExchange.test.mjs`) picks the
+tone and the words. No text may call a connection safe against quantum computers: host keys
+and user keys are classical, and the indicator's detail says so.
 
 ## Where things are
 - `src-tauri/`: the Tauri crate (`spelaionssh-desktop`). `lib.rs` builds the app and its

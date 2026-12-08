@@ -598,6 +598,29 @@ async function scenario(page) {
   await page.waitForTerminal(config.expect);
   await page.shot("05-command");
 
+  step = "the session's status says whether its key exchange is post-quantum";
+  // AUTH-10: the server's OpenSSH decides which. testing/docker's OpenSSH 10 agrees a
+  // post-quantum exchange; the Windows runner's own agrees a classical one. Either way the
+  // padlock is beside the status, with its tone, its name and what it means in its title.
+  await page.waitFor("the key exchange's indicator", "!!document.querySelector('.tab-panel:not([hidden]) .session-status .session-exchange')");
+  const exchange = await driver.evaluate(`(() => {
+    const indicator = document.querySelector('.tab-panel:not([hidden]) .session-status .session-exchange');
+    return {
+      tone: indicator.dataset.tone,
+      label: indicator.getAttribute('aria-label'),
+      title: indicator.title,
+      icon: [...indicator.querySelector('svg').classList].find((name) => name.startsWith('lucide-')),
+    };
+  })()`);
+  // The smoke test's server has no legacy algorithm on: the padlock is closed, green or amber.
+  const label = { postQuantum: "Post-quantum key exchange", classical: "Key exchange not post-quantum" }[exchange.tone];
+  const icon = { postQuantum: "lucide-lock", classical: "lucide-lock-alert" }[exchange.tone];
+  if (label === undefined || exchange.label !== label || !exchange.title.startsWith("Key exchange: ") || exchange.icon !== icon) {
+    throw new Error(`the key exchange's indicator says something else: ${JSON.stringify(exchange)}`);
+  }
+  log(`key exchange: ${exchange.tone} (${exchange.title.split(".")[0]})`);
+  await page.shot("05a-key-exchange");
+
   step = "the terminal fills its tab, and a split shows both panes filling their halves";
   await panesFill(page);
 
@@ -634,7 +657,7 @@ async function scenario(page) {
   const state = await page.waitFor(
     "connected, or the password",
     `(document.querySelector('dialog[open]')?.innerText.startsWith('Password') && 'password') ||
-     (document.querySelector('.tab-panel:not([hidden]) .session-status')?.innerText === 'Connected' && 'connected') || undefined`,
+     (document.querySelector('.tab-panel:not([hidden]) .session-status > span')?.innerText === 'Connected' && 'connected') || undefined`,
   );
   if (state === "password") {
     await page.answerSecret(config.password, "Log in");
@@ -745,7 +768,7 @@ async function scenario(page) {
       "connected, or the keychain's absence",
       `(document.querySelector('dialog[open]')?.innerText.startsWith('Values for') && 'values') ||
        (document.querySelector('dialog[open]')?.innerText.startsWith('Password') && 'password') ||
-       (document.querySelector('.tab-panel:not([hidden]) .session-status')?.innerText === 'Connected' && 'connected') ||
+       (document.querySelector('.tab-panel:not([hidden]) .session-status > span')?.innerText === 'Connected' && 'connected') ||
        (document.querySelector('.tab-panel:not([hidden]) .session-status')?.innerText.includes('no system keychain') && 'no-keychain') ||
        undefined`,
     );

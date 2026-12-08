@@ -214,6 +214,7 @@ async fn settled(core: &Core, session: SessionId) -> SessionState {
                 | CoreEvent::SessionOnConnection { .. }
                 | CoreEvent::SessionRemoved { .. }
                 | CoreEvent::LegacyAlgorithms { .. }
+                | CoreEvent::KeyExchanges { .. }
                 | CoreEvent::SessionNotices { .. }
                 | CoreEvent::GroupChanged { .. }
                 | CoreEvent::SecretNotSaved { .. }

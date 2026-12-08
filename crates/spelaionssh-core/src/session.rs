@@ -306,6 +306,24 @@ pub struct SessionSummary {
     /// What its options did, as [`crate::CoreEvent::SessionNotices`] announced it; empty when
     /// they said nothing (SSH-71).
     pub notices: Vec<crate::SessionNotice>,
+    /// The key exchange each hop of its route agreed, as [`crate::CoreEvent::KeyExchanges`]
+    /// announced them; empty until its connection is up, and for a session with no SSH
+    /// connection (Telnet, a local shell).
+    pub key_exchanges: Vec<HopKeyExchange>,
+}
+
+/// What one hop of a session's route agreed for its key exchange (AUTH-10). Each hop is an SSH
+/// connection of its own, so each has its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HopKeyExchange {
+    /// The hop, counted from 1; the last one is the server.
+    pub hop: u32,
+    /// The exchange, by the name SSH gives it (`mlkem768x25519-sha256`).
+    pub name: String,
+    /// Whether it is post-quantum: a recording of the session cannot be opened later by
+    /// breaking classical cryptography alone. It says nothing of the host's key or the
+    /// person's, which are classical: never show it as "safe against quantum computers".
+    pub post_quantum: bool,
 }
 
 /// The life of a session. One enum, owned by the core; the transitions are

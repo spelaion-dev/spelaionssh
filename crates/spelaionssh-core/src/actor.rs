@@ -528,6 +528,7 @@ impl Actor {
             "the session's channel is on connection {number} of its server"
         ));
         self.announce_legacy_algorithms(&shared);
+        self.announce_key_exchanges(&shared);
 
         self.set_state(SessionState::Connecting {
             stage: ConnectStage::Opening,
@@ -634,6 +635,32 @@ impl Actor {
             core.changed(CoreEvent::LegacyAlgorithms {
                 session: self.session,
                 algorithms,
+            });
+        }
+    }
+
+    /// What each hop's key exchange was, and whether it is post-quantum (AUTH-10): said of
+    /// every session over SSH, so the person can see it and be warned where one is classical.
+    fn announce_key_exchanges(&self, connection: &Connection) {
+        let exchanges: Vec<crate::HopKeyExchange> = connection
+            .hop_algorithms()
+            .into_iter()
+            .enumerate()
+            .filter_map(|(hop, agreed)| {
+                agreed.map(|agreed| crate::HopKeyExchange {
+                    hop: u32::try_from(hop + 1).unwrap_or(u32::MAX),
+                    post_quantum: agreed.post_quantum_key_exchange(),
+                    name: agreed.kex,
+                })
+            })
+            .collect();
+        if exchanges.is_empty() {
+            return;
+        }
+        if let Some(core) = self.core.upgrade() {
+            core.changed(CoreEvent::KeyExchanges {
+                session: self.session,
+                exchanges,
             });
         }
     }

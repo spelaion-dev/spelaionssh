@@ -578,6 +578,13 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   `Connection::algorithms()` and announces `CoreEvent::LegacyAlgorithms` when
   `Algorithms::legacy()` names any; the directory keeps them in the session's summary. It
   comes before the terminal is asked for, so a session that then fails still said it.
+- AUTH-10's key exchanges: at the same moment the actor reads `Connection::hop_algorithms()`
+  and announces `CoreEvent::KeyExchanges` with one `HopKeyExchange { hop, name,
+  post_quantum }` per hop (hops from 1), for every session over SSH, post-quantum or not; the
+  directory keeps them in `SessionSummary::key_exchanges`. Whether a name is post-quantum is
+  the transport's to say (`Algorithms::post_quantum_key_exchange`); the core adds no list of
+  its own. It is information: nothing is refused. `tests/sessions.rs` checks an old server
+  (not post-quantum) and a current one.
 - A channel that closes with no exit status waits up to a second for its connection to say
   it went down, to tell `Lost` from `Ended`. `kill -9 $PPID` in the test shell is how a lost
   connection is made against the container.

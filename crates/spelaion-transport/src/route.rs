@@ -586,6 +586,8 @@ pub struct Route {
     child: Mutex<Option<HopProcess>>,
     /// What the last hop's key exchange agreed on; `None` for a proxy alone.
     algorithms: Option<Arc<Mutex<Option<Algorithms>>>>,
+    /// What every hop's key exchange agreed on, from the first hop to the server (AUTH-10).
+    hop_algorithms: Vec<Arc<Mutex<Option<Algorithms>>>>,
     /// Where the channels of remote forwards go (SSH-67).
     forwarded: Forwarded,
     /// Whether the last hop may use the person's agent (SSH-71).
@@ -885,7 +887,8 @@ impl Route {
             },
             child,
         );
-        route.algorithms = negotiated.pop();
+        route.algorithms = negotiated.last().cloned();
+        route.hop_algorithms = negotiated;
         route.forwarded = forwarded;
         route.agent_forwarding = agent_forwarding;
         route.x11 = x11;
@@ -898,6 +901,7 @@ impl Route {
             shape,
             child: Mutex::new(child),
             algorithms: None,
+            hop_algorithms: Vec::new(),
             forwarded: Arc::new(Mutex::new(std::collections::HashMap::new())),
             agent_forwarding: AgentForwarding::default(),
             x11: X11Slot::default(),
@@ -937,6 +941,16 @@ impl Route {
         self.algorithms
             .as_ref()
             .and_then(|algorithms| algorithms.lock().expect("lock poisoned").clone())
+    }
+
+    /// What each hop's key exchange agreed on, from the first hop to the server: each hop is
+    /// its own SSH connection, with its own exchange (AUTH-10). Empty for a route that is only
+    /// a proxy.
+    pub fn hop_algorithms(&self) -> Vec<Option<Algorithms>> {
+        self.hop_algorithms
+            .iter()
+            .map(|algorithms| algorithms.lock().expect("lock poisoned").clone())
+            .collect()
     }
 
     /// A route that is only a proxy: its password is asked now (once), and the proxy is
@@ -1213,6 +1227,24 @@ const LEGACY_CIPHERS: &[cipher::Name] = &[
     cipher::AES_128_CBC,
     cipher::TRIPLE_DES_CBC,
 ];
+
+/// The key exchanges that are post-quantum (AUTH-10): each a hybrid of a post-quantum scheme
+/// and a classical one, so it holds while either does. Every such name OpenSSH or russh knows,
+/// whether or not this build offers it: `KEX_ORDER` offers the first.
+const POST_QUANTUM_KEX: &[&str] = &[
+    "mlkem768x25519-sha256",
+    "sntrup761x25519-sha512",
+    "sntrup761x25519-sha512@openssh.com",
+    "mlkem768nistp256-sha256",
+    "mlkem1024nistp384-sha384",
+];
+
+/// Whether the key exchange `name` is post-quantum: what was recorded of a session that used
+/// it cannot be opened later by breaking the classical half alone. It says nothing of the
+/// host's key or the person's, which are classical in every case.
+pub(crate) fn is_post_quantum(name: &str) -> bool {
+    POST_QUANTUM_KEX.contains(&name)
+}
 
 /// Whether `name` is an algorithm only the switch offers.
 pub(crate) fn is_legacy(name: &str) -> bool {
@@ -1866,6 +1898,54 @@ mod tests {
     /// With the server's switch on (ADR-019), the legacy key exchanges and ciphers come after
     /// every modern one, and everything else is as without it: a server that offers anything
     /// modern is never given a legacy one. Each name exists in russh as built here.
+    #[test]
+    fn only_the_hybrid_key_exchanges_are_post_quantum() {
+        // The first one offered is, and every other one offered is not.
+        assert_eq!(KEX_ORDER[0].as_ref(), "mlkem768x25519-sha256");
+        for (at, name) in KEX_ORDER.iter().enumerate() {
+            assert_eq!(is_post_quantum(name.as_ref()), at == 0, "{}", name.as_ref());
+        }
+        for name in LEGACY_KEX {
+            assert!(!is_post_quantum(name.as_ref()), "{}", name.as_ref());
+        }
+        // The ones OpenSSH and newer russh know, though this build does not offer them.
+        for name in [
+            "sntrup761x25519-sha512",
+            "sntrup761x25519-sha512@openssh.com",
+            "mlkem768nistp256-sha256",
+            "mlkem1024nistp384-sha384",
+        ] {
+            assert!(is_post_quantum(name), "{name}");
+        }
+        for name in ["curve25519-sha256", "ecdh-sha2-nistp256", "ext-info-c", ""] {
+            assert!(!is_post_quantum(name), "{name}");
+        }
+        // The connection log says it of each hop.
+        let said = |kex: &str| {
+            crate::log::LogEvent::Negotiated {
+                hop: 0,
+                server: "SSH-2.0-OpenSSH_10.0".into(),
+                algorithms: Algorithms {
+                    kex: kex.into(),
+                    host_key: "ssh-ed25519".into(),
+                    cipher: "chacha20-poly1305@openssh.com".into(),
+                    mac: None,
+                },
+            }
+            .to_string()
+        };
+        assert!(
+            said("mlkem768x25519-sha256").ends_with("(post-quantum key exchange)"),
+            "{}",
+            said("mlkem768x25519-sha256")
+        );
+        assert!(
+            said("curve25519-sha256").ends_with("(key exchange not post-quantum)"),
+            "{}",
+            said("curve25519-sha256")
+        );
+    }
+
     #[test]
     fn the_switch_adds_the_legacy_algorithms_after_the_modern_ones() {
         let off = preferred(&HostKeyTypes::default(), false);

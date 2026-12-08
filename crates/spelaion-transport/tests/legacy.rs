@@ -126,6 +126,17 @@ async fn a_legacy_only_server_needs_the_switch_and_says_what_it_used() {
         ["diffie-hellman-group14-sha1", "aes256-cbc"],
         "the first legacy ones in this app's order: {used:?}"
     );
+    // Each hop is a connection of its own and says its own key exchange (AUTH-10): bastion1's
+    // is post-quantum, the old server's is not.
+    let hops = connection.hop_algorithms();
+    assert_eq!(hops.len(), 2, "{hops:?}");
+    let first = hops[0].as_ref().expect("hop 1 exchanged keys");
+    assert_eq!(first.kex, "mlkem768x25519-sha256");
+    assert!(first.post_quantum_key_exchange());
+    let last = hops[1].as_ref().expect("hop 2 exchanged keys");
+    assert_eq!(last.kex, "diffie-hellman-group14-sha1");
+    assert!(!last.post_quantum_key_exchange());
+    assert_eq!(hops[1], Some(used), "the last hop's is the server's");
     connection.close().await;
 }
 

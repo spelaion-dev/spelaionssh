@@ -90,6 +90,7 @@ async fn settled(
                 | CoreEvent::SessionOnConnection { .. }
                 | CoreEvent::SessionRemoved { .. }
                 | CoreEvent::LegacyAlgorithms { .. }
+                | CoreEvent::KeyExchanges { .. }
                 | CoreEvent::SessionNotices { .. }
                 | CoreEvent::GroupChanged { .. }
                 | CoreEvent::SecretNotSaved { .. }

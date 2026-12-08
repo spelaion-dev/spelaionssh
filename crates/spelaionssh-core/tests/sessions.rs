@@ -19,10 +19,10 @@ use async_trait::async_trait;
 use spelaionssh_config::{ConnectionId, LogFormat, SessionLogSettings};
 use spelaionssh_core::{
     AnotherConnection, BATCH_MAX_BYTES, Config, ConnectStage, ConnectionKey, Core, CoreEvent,
-    DisconnectReason, FailureKind, HIGH_WATER_BYTES, HostInfo, InputOrigin, Interaction,
-    KnownHosts, NonInteractive, OutputBatch, RECENT_OUTPUT_DEFAULT_BYTES, ResolveError, Secret,
-    SecretRequest, SessionId, SessionKind, SessionState, Subscription, TerminalSize, ViewGone,
-    ViewId, ViewSink,
+    DisconnectReason, FailureKind, HIGH_WATER_BYTES, HopKeyExchange, HostInfo, InputOrigin,
+    Interaction, KnownHosts, NonInteractive, OutputBatch, RECENT_OUTPUT_DEFAULT_BYTES,
+    ResolveError, Secret, SecretRequest, SessionId, SessionKind, SessionState, Subscription,
+    TerminalSize, ViewGone, ViewId, ViewSink,
 };
 use spelaionssh_testing as env;
 use tokio::sync::{Notify, mpsc};
@@ -643,6 +643,7 @@ fn announced(events: &[CoreEvent], session: SessionId) -> Vec<SessionState> {
             }
             CoreEvent::SessionOnConnection { .. }
             | CoreEvent::LegacyAlgorithms { .. }
+            | CoreEvent::KeyExchanges { .. }
             | CoreEvent::SessionNotices { .. }
             | CoreEvent::SessionRemoved { .. }
             | CoreEvent::GroupChanged { .. }
@@ -2042,6 +2043,7 @@ async fn events_of(
             CoreEvent::SessionOpened { session: id, .. }
             | CoreEvent::SessionChanged { session: id, .. }
             | CoreEvent::LegacyAlgorithms { session: id, .. }
+            | CoreEvent::KeyExchanges { session: id, .. }
             | CoreEvent::SessionNotices { session: id, .. }
             | CoreEvent::SessionOnConnection { session: id, .. }
             | CoreEvent::SecretNotSaved { session: id, .. }
@@ -2107,6 +2109,15 @@ async fn a_session_with_a_legacy_algorithm_names_it_and_one_that_uses_none_says_
         summary.legacy_algorithms, expected,
         "a window that comes later learns it"
     );
+    // Every session over SSH says its key exchange and whether it is post-quantum (AUTH-10),
+    // once, before its terminal: the old server's is not.
+    let old = vec![HopKeyExchange {
+        hop: 1,
+        name: "diffie-hellman-group14-sha1".into(),
+        post_quantum: false,
+    }];
+    assert_eq!(key_exchanges(&seen), vec![(old.clone(), true)], "{seen:?}");
+    assert_eq!(summary.key_exchanges, old);
 
     // The switch on and a server that offers better: nothing legacy is used, nothing is said.
     let (modern, seen) = events_of(core, "modern", &mut events).await;
@@ -2122,8 +2133,42 @@ async fn a_session_with_a_legacy_algorithm_names_it_and_one_that_uses_none_says_
         .find(|summary| summary.session == modern)
         .expect("listed");
     assert!(summary.legacy_algorithms.is_empty());
+    // A server that offers better: the exchange is post-quantum, and said all the same.
+    let new = vec![HopKeyExchange {
+        hop: 1,
+        name: "mlkem768x25519-sha256".into(),
+        post_quantum: true,
+    }];
+    assert_eq!(key_exchanges(&seen), vec![(new.clone(), true)], "{seen:?}");
+    assert_eq!(summary.key_exchanges, new);
     core.close(legacy);
     core.close(modern);
+}
+
+/// Each announcement of a session's key exchanges among `seen`, and whether it came before
+/// the session's terminal was asked for.
+fn key_exchanges(seen: &[CoreEvent]) -> Vec<(Vec<HopKeyExchange>, bool)> {
+    let opening = seen.iter().position(|event| {
+        matches!(
+            event,
+            CoreEvent::SessionChanged {
+                state: SessionState::Connecting {
+                    stage: ConnectStage::Opening
+                },
+                ..
+            }
+        )
+    });
+    seen.iter()
+        .enumerate()
+        .filter_map(|(at, event)| match event {
+            CoreEvent::KeyExchanges { exchanges, .. } => Some((
+                exchanges.clone(),
+                opening.is_some_and(|opening| at < opening),
+            )),
+            _ => None,
+        })
+        .collect()
 }
 
 /// What is typed at a hidden prompt, which the log must never hold.

@@ -1302,6 +1302,23 @@ button {
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
 }
+/* What the session agreed (AUTH-10): a padlock beside the status. Closed and green with a
+   post-quantum key exchange, closed and amber without one, open and red on a legacy
+   algorithm; what it means is in its title. */
+.session-exchange {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+.session-exchange[data-tone="postQuantum"] {
+  color: var(--success-fg);
+}
+.session-exchange[data-tone="classical"] {
+  color: var(--warning-fg);
+}
+.session-exchange[data-tone="legacy"] {
+  color: var(--danger-fg);
+}
 .session-trouble {
   color: var(--danger-fg);
   background: var(--danger-soft);

@@ -550,6 +550,29 @@ pub struct SessionItem {
     pub legacy_algorithms: Vec<String>,
     /// What its options did (SSH-71); empty when they said nothing.
     pub notices: Vec<SessionNoticeItem>,
+    /// The key exchange each hop of its route agreed (AUTH-10); empty until its connection is
+    /// up, and for a session with no SSH connection.
+    pub key_exchanges: Vec<KeyExchangeItem>,
+}
+
+/// What one hop agreed for its key exchange, and whether that is post-quantum (AUTH-10).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyExchangeItem {
+    /// The hop, counted from 1; the last one is the server.
+    pub hop: u32,
+    pub name: String,
+    pub post_quantum: bool,
+}
+
+impl From<spelaionssh_core::HopKeyExchange> for KeyExchangeItem {
+    fn from(exchange: spelaionssh_core::HopKeyExchange) -> Self {
+        Self {
+            hop: exchange.hop,
+            name: exchange.name,
+            post_quantum: exchange.post_quantum,
+        }
+    }
 }
 
 /// Something a session's options did, for the window to say (SSH-71).
@@ -599,6 +622,7 @@ impl From<SessionSummary> for SessionItem {
             connection_number: summary.connection_number,
             legacy_algorithms: summary.legacy_algorithms,
             notices: summary.notices.into_iter().map(Into::into).collect(),
+            key_exchanges: summary.key_exchanges.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -623,6 +647,11 @@ pub enum SessionEvent {
     LegacyAlgorithms {
         session: SessionIdItem,
         algorithms: Vec<String>,
+    },
+    /// The key exchange each hop of the session's route agreed (AUTH-10).
+    KeyExchanges {
+        session: SessionIdItem,
+        exchanges: Vec<KeyExchangeItem>,
     },
     /// What the session's options did (SSH-71): agent forwarding on, or what the server refused.
     Notices {
@@ -675,6 +704,7 @@ impl From<CoreEvent> for SessionEvent {
                     connection_number: None,
                     legacy_algorithms: Vec::new(),
                     notices: Vec::new(),
+                    key_exchanges: Vec::new(),
                 },
             },
             CoreEvent::SessionChanged { session, state } => Self::Changed {
@@ -691,6 +721,10 @@ impl From<CoreEvent> for SessionEvent {
             } => Self::LegacyAlgorithms {
                 session: SessionIdItem(session.0),
                 algorithms,
+            },
+            CoreEvent::KeyExchanges { session, exchanges } => Self::KeyExchanges {
+                session: SessionIdItem(session.0),
+                exchanges: exchanges.into_iter().map(Into::into).collect(),
             },
             CoreEvent::SessionNotices { session, notices } => Self::Notices {
                 session: SessionIdItem(session.0),
