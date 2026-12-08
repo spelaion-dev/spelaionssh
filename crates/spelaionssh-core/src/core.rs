@@ -949,6 +949,35 @@ impl Core {
         self.files(key, interaction, Some(user)).await
     }
 
+    /// Opens the files of the container `name` of `key`'s host, run by its `engine` (CONT-5,
+    /// SSH-97): the same explorer and queue, every operation one of the fixed scripts of files
+    /// reached by commands, run by the container's `sh` through the host's engine on channels
+    /// of the host's connection (the one its sessions and its containers' use, never the
+    /// files' own port), held while the files are open. The host's login shell is probed
+    /// first (ADR-022), and the container asked which programs its image lacks: with no `sh`
+    /// or no `stat` nothing opens, saying why; with no other, what needs it is refused.
+    /// `name` is checked before anything is sent.
+    pub async fn open_container_files(
+        &self,
+        key: &ConnectionKey,
+        engine: crate::containers::ContainerEngine,
+        name: &str,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<crate::files::Files, crate::files::FilesError> {
+        let inside = crate::files::Inside::new(engine, name)?;
+        let (connection, route) = self.shell_connection_and_route(key).await?;
+        crate::files::Files::open_in(
+            self.shared.routes.clone(),
+            connection,
+            route,
+            interaction,
+            None,
+            crate::routes::Asker::Person,
+            Some(inside),
+        )
+        .await
+    }
+
     async fn files(
         &self,
         key: &ConnectionKey,

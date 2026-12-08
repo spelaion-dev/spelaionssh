@@ -66,6 +66,9 @@ log = { version = "0.4", features = ["std"] }
 serde.workspace = true
 # The addresses of testing/docker, or a loud skip.
 spelaionssh-testing.workspace = true
+# tests/container_files.rs: a file's checksum here, compared with the one the container's own
+# `sha256sum` gives (already in the build through russh).
+sha2 = "0.10"
 tempfile.workspace = true
 # The tests' views keep a screen too, to compare a rebuilt view with one that watched.
 vt100.workspace = true

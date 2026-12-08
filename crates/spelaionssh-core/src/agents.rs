@@ -390,7 +390,9 @@ pub(crate) fn files_say(error: crate::files::FilesError) -> String {
         | FilesError::UnknownNameEncoding(_)
         | FilesError::NotInNameEncoding { .. }
         | FilesError::ConnectionLost { .. }
-        | FilesError::ChannelClosed { .. } => error.to_string(),
+        | FilesError::ChannelClosed { .. }
+        | FilesError::NoShellInContainer { .. }
+        | FilesError::ContainerLacks { .. } => error.to_string(),
     }
 }
 

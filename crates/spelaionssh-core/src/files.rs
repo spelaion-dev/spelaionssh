@@ -32,6 +32,10 @@ use tokio::sync::{mpsc, watch};
 use crate::route::{self, Plan, RouteSecrets};
 use crate::routes::{Asker, Lease, Routes, Unavailable};
 
+mod in_container;
+
+pub use in_container::{FileAction, Inside};
+
 /// Seconds an SFTP request may wait for its reply before its channel is replaced.
 const REQUEST_TIMEOUT_SECS: u64 = 15;
 
@@ -213,6 +217,17 @@ pub enum FilesError {
         "\"{name}\": a character of it has no place in {encoding}, the server's encoding of names"
     )]
     NotInNameEncoding { name: String, encoding: String },
+    /// The container's image has no shell (`sh`): its files are reached only through one
+    /// (CONT-5, SSH-97), so nothing of them can be done.
+    #[error("the container {container} has no shell (sh), and its files are reached through one")]
+    NoShellInContainer { container: String },
+    /// The container's image has no `program`, which this needs: listing its folders needs
+    /// `stat`, a transfer `cat`, a rename `mv`.
+    #[error("the container {container} has no {program}, which this needs")]
+    ContainerLacks {
+        container: String,
+        program: &'static str,
+    },
 }
 
 /// Whether `error` says the SFTP session stopped: its channel ended, so the requests waiting
@@ -321,6 +336,9 @@ struct Opener {
     /// Whose files these are: every channel they open is that one's work, except a queued
     /// transfer's, which is the app's.
     asker: Asker,
+    /// The container of the host whose files these are (CONT-5, SSH-97): every command runs in
+    /// it through the host's engine. `None`: the server's own.
+    inside: Option<Inside>,
 }
 
 /// How SFTP starts on a channel.
@@ -687,6 +705,12 @@ pub struct Files {
     names: Mutex<Names>,
     /// `files.name_encoding`: how names are shown and typed, never what they are.
     name_encoding: &'static encoding_rs::Encoding,
+    /// In a container: the programs of [`in_container::PROGRAMS`] its image has not, so what
+    /// needs one is refused saying so (SSH-97).
+    lacks: Vec<&'static str>,
+    /// In a container: the host's connection, held while these files are open, since no
+    /// channel of theirs stays open between commands. Held, never read.
+    _held: Option<Lease>,
 }
 
 #[derive(Default)]
@@ -705,6 +729,20 @@ impl Files {
         interaction: Arc<dyn Interaction>,
         as_user: Option<&str>,
         asker: Asker,
+    ) -> Result<Files, FilesError> {
+        Files::open_in(routes, connection, route, interaction, as_user, asker, None).await
+    }
+
+    /// [`Files::open`], or with `inside`, the files of that container of the host (CONT-5,
+    /// SSH-97): no SFTP is tried, and every command runs in the container.
+    pub(crate) async fn open_in(
+        routes: Routes,
+        connection: ResolvedConnection,
+        route: RouteSpec,
+        interaction: Arc<dyn Interaction>,
+        as_user: Option<&str>,
+        asker: Asker,
+        inside: Option<Inside>,
     ) -> Result<Files, FilesError> {
         if matches!(connection.endpoint, ResolvedEndpoint::Telnet { .. }) {
             return Err(FilesError::NotSsh);
@@ -726,13 +764,18 @@ impl Files {
                 });
             }
         };
+        let in_container = inside.is_some();
         let opener = Opener {
             routes,
             connection,
             interaction,
             how,
             asker,
+            inside,
         };
+        if in_container {
+            return Files::in_container(opener, route, name_encoding).await;
+        }
         if forced == Some(FilesProtocol::Scp) {
             return match &opener.how {
                 How::Subsystem => {
@@ -780,6 +823,8 @@ impl Files {
             number,
             names: Mutex::new(Names::default()),
             name_encoding,
+            lacks: Vec::new(),
+            _held: None,
         })
     }
 
@@ -812,6 +857,8 @@ impl Files {
             number,
             names: Mutex::new(Names::default()),
             name_encoding,
+            lacks: Vec::new(),
+            _held: None,
         })
     }
 
@@ -960,7 +1007,10 @@ impl Files {
             Ok(explorer) => (explorer.raw.clone(), explorer.ended.clone()),
             Err(_) => {
                 // No SFTP: one batch, from a command.
-                let command = shell_list(&path);
+                let command = self
+                    .needs("stat")
+                    .and_then(|()| Script::new(LIST).path(&path))
+                    .map(|script| self.opener.command(&script, false));
                 let opener = self.opener.clone_handle();
                 tokio::spawn(async move {
                     let result = match command {
@@ -1053,7 +1103,8 @@ impl Files {
     /// The absolute form of `path` (`.` is the home folder).
     pub async fn real_path(&self, path: &RemotePath) -> Result<RemotePath, FilesError> {
         if self.explorer.is_none() {
-            return self.shell_path(path, "readlink -f --", &[]).await;
+            self.needs("readlink")?;
+            return self.path_of(path, REAL_PATH).await;
         }
         match self.raw()?.realpath(path.as_bytes()).await {
             Ok(name) => name
@@ -1071,7 +1122,8 @@ impl Files {
 
     pub async fn make_folder(&self, path: &RemotePath) -> Result<(), FilesError> {
         if self.explorer.is_none() {
-            return self.shell_do(path, "mkdir --", &[]).await;
+            self.needs("mkdir")?;
+            return self.run_on_path(path, MAKE_FOLDER).await;
         }
         match self
             .raw()?
@@ -1085,7 +1137,8 @@ impl Files {
 
     pub async fn remove_file(&self, path: &RemotePath) -> Result<(), FilesError> {
         if self.explorer.is_none() {
-            return self.shell_do(path, "rm --", &[]).await;
+            self.needs("rm")?;
+            return self.run_on_path(path, REMOVE_FILE).await;
         }
         match self.raw()?.remove(path.as_bytes()).await {
             Ok(_) => Ok(()),
@@ -1096,7 +1149,8 @@ impl Files {
     /// Removes an empty folder.
     pub async fn remove_folder(&self, path: &RemotePath) -> Result<(), FilesError> {
         if self.explorer.is_none() {
-            return self.shell_do(path, "rmdir --", &[]).await;
+            self.needs("rmdir")?;
+            return self.run_on_path(path, REMOVE_FOLDER).await;
         }
         match self.raw()?.rmdir(path.as_bytes()).await {
             Ok(_) => Ok(()),
@@ -1108,7 +1162,8 @@ impl Files {
     /// that is not empty, so the tree is walked. A link is removed, never followed.
     pub async fn remove_tree(&self, path: &RemotePath) -> Result<(), FilesError> {
         if self.explorer.is_none() {
-            return self.shell_do(path, "rm -rf --", &[]).await;
+            self.needs("rm")?;
+            return self.run_on_path(path, REMOVE_TREE).await;
         }
         if self.lstat(path).await?.kind != EntryKind::Folder {
             return self.remove_file(path).await;
@@ -1143,16 +1198,21 @@ impl Files {
     ) -> Result<(), FilesError> {
         if self.explorer.is_none() {
             // Without replace, an existing `to` is an error, as with SFTP.
-            let command = if replace { "mv -f --" } else { "mv -n --" };
-            let to_quoted = quote(to)?;
-            self.shell_do(from, command, &[to_quoted.as_str()]).await?;
-            if !replace && self.shell_stat(from, false).await.is_ok() {
-                return Err(FilesError::Failed {
+            self.needs("mv")?;
+            let body = if replace {
+                MOVE_REPLACING
+            } else {
+                MOVE_KEEPING
+            };
+            let script = Script::new(body).path(from)?.path(to)?;
+            return match run_on(&self.opener, &self.opener.command(&script, false)).await? {
+                (0, _, _, _) => Ok(()),
+                (EXISTS, _, _, _) if !replace => Err(FilesError::Failed {
                     path: to.display(),
                     message: "it exists already".into(),
-                });
-            }
-            return Ok(());
+                }),
+                (_, _, err, _) => Err(shell_failure(from, &err)),
+            };
         }
         let raw = self.raw()?;
         let renamed = if replace && self.features.posix_rename {
@@ -1169,8 +1229,9 @@ impl Files {
     /// Sets the permission bits of `path` (setuid, setgid and sticky included).
     pub async fn set_permissions(&self, path: &RemotePath, mode: u32) -> Result<(), FilesError> {
         if self.explorer.is_none() {
-            let mode = format!("{:o}", mode & 0o7777);
-            return self.shell_before(path, "chmod", &[mode.as_str()]).await;
+            self.needs("chmod")?;
+            let script = Script::new(CHANGE_MODE).number(mode & 0o7777).path(path)?;
+            return self.run_checked(path, &script).await.map(|_| ());
         }
         let attrs = FileAttributes {
             permissions: Some(mode & 0o7777),
@@ -1206,7 +1267,8 @@ impl Files {
     /// Where the link `path` points, as written in it.
     pub async fn read_link(&self, path: &RemotePath) -> Result<RemotePath, FilesError> {
         if self.explorer.is_none() {
-            return self.shell_path(path, "readlink --", &[]).await;
+            self.needs("readlink")?;
+            return self.path_of(path, READ_LINK).await;
         }
         match self.raw()?.readlink(path.as_bytes()).await {
             Ok(name) => name
@@ -1229,8 +1291,9 @@ impl Files {
         target: &RemotePath,
     ) -> Result<(), FilesError> {
         if self.explorer.is_none() {
-            let target = quote(target)?;
-            return self.shell_after(link, "ln -s --", &[target.as_str()]).await;
+            self.needs("ln")?;
+            let script = Script::new(MAKE_SYMLINK).path(target)?.path(link)?;
+            return self.run_checked(link, &script).await.map(|_| ());
         }
         let raw = self.raw()?;
         // OpenSSH's server reads the request's arguments the other way round.
@@ -1252,10 +1315,9 @@ impl Files {
         link: &RemotePath,
     ) -> Result<(), FilesError> {
         if self.explorer.is_none() {
-            let link_quoted = quote(link)?;
-            return self
-                .shell_do(existing, "ln --", &[link_quoted.as_str()])
-                .await;
+            self.needs("ln")?;
+            let script = Script::new(MAKE_HARDLINK).path(existing)?.path(link)?;
+            return self.run_checked(link, &script).await.map(|_| ());
         }
         if !self.features.hardlink {
             return Err(FilesError::Failed {
@@ -1641,15 +1703,83 @@ pub(crate) fn quote(path: &RemotePath) -> Result<String, FilesError> {
     Ok(format!("'{}'", text.replace('\'', "'\\''")))
 }
 
-/// The command that lists `folder` without SFTP: each entry's `stat` (not followed), one line
-/// each: hex mode, size, modified, accessed, uid, gid, name.
-fn shell_list(folder: &RemotePath) -> Result<String, FilesError> {
-    Ok(format!(
-        "cd -- {} && for f in .* *; do case $f in .|..) continue;; esac; \
-         [ -e \"$f\" ] || [ -L \"$f\" ] || continue; stat -c '%f %s %Y %X %u %g %n' -- \"$f\"; done",
-        quote(folder)?
-    ))
+/// A command of files reached by commands (SSH-57, SSH-97): a fixed script of POSIX `sh`, one
+/// of the constants below, and its arguments, `"$1"`, `"$2"`… in the script, each a path
+/// quoted by [`quote`] or a number the core wrote. [`Opener::command`] writes it for the
+/// server's login shell or for a container's `sh`, as ADR-022 says.
+struct Script {
+    body: &'static str,
+    args: Vec<String>,
 }
+
+impl Script {
+    fn new(body: &'static str) -> Script {
+        Script {
+            body,
+            args: Vec::new(),
+        }
+    }
+
+    /// `path` as the next argument: one single-quoted word.
+    fn path(mut self, path: &RemotePath) -> Result<Script, FilesError> {
+        self.args.push(quote(path)?);
+        Ok(self)
+    }
+
+    /// A permission mode as the next argument, written in octal by the core from a number.
+    fn number(mut self, mode: u32) -> Script {
+        self.args.push(format!("{mode:o}"));
+        self
+    }
+}
+
+// The scripts of files reached by commands. Each is a constant with no single quote, no
+// backslash and no `!` (a test checks it), so it can stand between single quotes and every
+// shell reads it alike (ADR-022, part 1); what it works on comes as its arguments.
+
+/// Lists the folder `$1`: each entry's `stat`, not followed, one line each: hex mode, size,
+/// modified, accessed, uid, gid, name.
+const LIST: &str = "cd -- \"$1\" && for f in .* *; do case $f in .|..) continue;; esac; \
+     [ -e \"$f\" ] || [ -L \"$f\" ] || continue; stat -c \"%f %s %Y %X %u %g %n\" -- \"$f\"; done";
+const STAT: &str = "stat -c \"%f %s %Y %X %u %g\" -- \"$1\"";
+const STAT_FOLLOWED: &str = "stat -L -c \"%f %s %Y %X %u %g\" -- \"$1\"";
+const REAL_PATH: &str = "readlink -f -- \"$1\"";
+const READ_LINK: &str = "readlink -- \"$1\"";
+const MAKE_FOLDER: &str = "mkdir -- \"$1\"";
+const REMOVE_FILE: &str = "rm -- \"$1\"";
+const REMOVE_FOLDER: &str = "rmdir -- \"$1\"";
+const REMOVE_TREE: &str = "rm -rf -- \"$1\"";
+const MOVE_REPLACING: &str = "mv -f -- \"$1\" \"$2\"";
+/// Refuses, with [`EXISTS`], when `$2` is there: `mv` would move `$1` into a folder `$2`.
+const MOVE_KEEPING: &str =
+    "if [ -e \"$2\" ] || [ -L \"$2\" ]; then exit 17; fi; mv -n -- \"$1\" \"$2\"";
+/// The exit status of [`MOVE_KEEPING`] when what it would move onto is there.
+const EXISTS: u32 = 17;
+/// `$1` the mode, `$2` the path.
+const CHANGE_MODE: &str = "chmod \"$1\" -- \"$2\"";
+/// `$1` the target, `$2` the link.
+const MAKE_SYMLINK: &str = "ln -s -- \"$1\" \"$2\"";
+/// `$1` the existing file, `$2` the link.
+const MAKE_HARDLINK: &str = "ln -- \"$1\" \"$2\"";
+
+/// Every script, for the test that checks what they hold.
+#[cfg(test)]
+const SCRIPTS: [&str; 14] = [
+    LIST,
+    STAT,
+    STAT_FOLLOWED,
+    REAL_PATH,
+    READ_LINK,
+    MAKE_FOLDER,
+    REMOVE_FILE,
+    REMOVE_FOLDER,
+    REMOVE_TREE,
+    MOVE_REPLACING,
+    MOVE_KEEPING,
+    CHANGE_MODE,
+    MAKE_SYMLINK,
+    MAKE_HARDLINK,
+];
 
 /// One line of `stat -c '%f %s %Y %X %u %g …'`: the metadata, and what follows (the name).
 fn parse_stat(line: &[u8]) -> Option<(Metadata, Vec<u8>)> {
@@ -1702,7 +1832,17 @@ fn shell_failure(path: &RemotePath, stderr: &str) -> FilesError {
 /// Runs `command` on a channel of its own: its exit status, output, error output, and which
 /// connection of the route it ran on.
 async fn run_on(opener: &Opener, command: &str) -> Result<(u32, Vec<u8>, String, u32), FilesError> {
-    let opened = opener.session(opener.route()?, opener.asker).await?;
+    run_on_route(opener, opener.route()?, command).await
+}
+
+/// [`run_on`] with `route`: the one with its secrets read, for a first command that may have
+/// to connect.
+async fn run_on_route(
+    opener: &Opener,
+    route: RouteSpec,
+    command: &str,
+) -> Result<(u32, Vec<u8>, String, u32), FilesError> {
+    let opened = opener.session(route, opener.asker).await?;
     let mut channel = opened.channel;
     channel
         .exec(command)
@@ -1738,6 +1878,43 @@ impl Opener {
             interaction: self.interaction.clone(),
             how: How::Subsystem,
             asker: self.asker,
+            inside: self.inside.clone(),
+        }
+    }
+
+    /// The command line that runs `script` where these files are, as ADR-022 builds one:
+    /// - on the server: `set -- <args>; <script>`, the arguments as single-quoted words after
+    ///   `--`, for its login shell, which answered [`SHELL_PROBE`] as a POSIX shell does;
+    /// - in a container: `<engine> exec [-i] <name> sh -c '<script>' sh <args>`, the engine a
+    ///   fixed program, the name checked ([`crate::containers::container_name`]) and written
+    ///   bare, the script a constant between single quotes, and the arguments single-quoted
+    ///   words that the login shell hands to the container's `sh` as `$1`, `$2`…: neither the
+    ///   engine (nothing after the container's name is its option) nor `sh` (nothing after
+    ///   the script is its option) reads them as options, and no shell reads them again.
+    ///   `input`: the script reads what the channel sends (`-i`).
+    fn command(&self, script: &Script, input: bool) -> String {
+        command_line(self.inside.as_ref(), script, input)
+    }
+}
+
+/// [`Opener::command`], for files in `inside` or on the server.
+fn command_line(inside: Option<&Inside>, script: &Script, input: bool) -> String {
+    let args = script.args.join(" ");
+    match inside {
+        None if script.args.is_empty() => script.body.to_owned(),
+        None => format!("set -- {args}; {}", script.body),
+        Some(inside) => {
+            let program = inside.engine.program();
+            let input = if input { " -i" } else { "" };
+            let tail = if args.is_empty() {
+                String::new()
+            } else {
+                format!(" {args}")
+            };
+            format!(
+                "{program} exec{input} {} sh -c '{}' sh{tail}",
+                inside.name, script.body
+            )
         }
     }
 }
@@ -1804,63 +1981,39 @@ impl ScpReader {
 }
 
 impl Files {
-    /// Runs `<command> <path> <after…>`, every word quoted, and checks it succeeded.
-    async fn shell_do(
-        &self,
-        path: &RemotePath,
-        command: &str,
-        after: &[&str],
-    ) -> Result<(), FilesError> {
-        let line = format!("{command} {} {}", quote(path)?, after.join(" "));
-        self.shell_checked(path, &line).await.map(|_| ())
-    }
-
-    /// Runs `<command> <before…> -- <path>`.
-    async fn shell_before(
-        &self,
-        path: &RemotePath,
-        command: &str,
-        before: &[&str],
-    ) -> Result<(), FilesError> {
-        let line = format!("{command} {} -- {}", before.join(" "), quote(path)?);
-        self.shell_checked(path, &line).await.map(|_| ())
-    }
-
-    /// Runs `<command> <after…> <path>`: for `ln -s -- target link`.
-    async fn shell_after(
-        &self,
-        path: &RemotePath,
-        command: &str,
-        before_path: &[&str],
-    ) -> Result<(), FilesError> {
-        let line = format!("{command} {} {}", before_path.join(" "), quote(path)?);
-        self.shell_checked(path, &line).await.map(|_| ())
-    }
-
-    /// Runs `<command> <path>` and gives its output as a path.
-    async fn shell_path(
-        &self,
-        path: &RemotePath,
-        command: &str,
-        after: &[&str],
-    ) -> Result<RemotePath, FilesError> {
-        let line = format!("{command} {} {}", quote(path)?, after.join(" "));
-        let out = self.shell_checked(path, &line).await?;
-        let trimmed = out.strip_suffix(b"\n").unwrap_or(&out);
-        Ok(RemotePath::new(trimmed.to_vec()))
-    }
-
-    async fn shell_checked(&self, path: &RemotePath, line: &str) -> Result<Vec<u8>, FilesError> {
-        match run_on(&self.opener, line).await? {
+    /// Runs `script` and checks it succeeded: its output.
+    async fn run_checked(&self, path: &RemotePath, script: &Script) -> Result<Vec<u8>, FilesError> {
+        match run_on(&self.opener, &self.opener.command(script, false)).await? {
             (0, out, _, _) => Ok(out),
             (_, _, err, _) => Err(shell_failure(path, &err)),
         }
     }
 
+    /// Runs `body` on `path` (`"$1"`) and checks it succeeded.
+    async fn run_on_path(&self, path: &RemotePath, body: &'static str) -> Result<(), FilesError> {
+        let script = Script::new(body).path(path)?;
+        self.run_checked(path, &script).await.map(|_| ())
+    }
+
+    /// Runs `body` on `path` and gives its output as a path.
+    async fn path_of(
+        &self,
+        path: &RemotePath,
+        body: &'static str,
+    ) -> Result<RemotePath, FilesError> {
+        let out = self
+            .run_checked(path, &Script::new(body).path(path)?)
+            .await?;
+        let trimmed = out.strip_suffix(b"\n").unwrap_or(&out);
+        Ok(RemotePath::new(trimmed.to_vec()))
+    }
+
     async fn shell_stat(&self, path: &RemotePath, follow: bool) -> Result<Metadata, FilesError> {
-        let flag = if follow { "-L " } else { "" };
-        let line = format!("stat {flag}-c '%f %s %Y %X %u %g' -- {}", quote(path)?);
-        let out = self.shell_checked(path, &line).await?;
+        self.needs("stat")?;
+        let body = if follow { STAT_FOLLOWED } else { STAT };
+        let out = self
+            .run_checked(path, &Script::new(body).path(path)?)
+            .await?;
         parse_stat(out.strip_suffix(b"\n").unwrap_or(&out))
             .map(|(metadata, _)| metadata)
             .ok_or_else(|| FilesError::Failed {
@@ -1869,9 +2022,21 @@ impl Files {
             })
     }
 
-    /// Downloads the regular file `remote` by SCP (`scp -f` on the server). `progress` hears
-    /// each run of bytes; `stopped` is asked between them. The bytes written, and whether it
-    /// was stopped before the end.
+    /// Whether `program` can be run where these files are: always on a server reached by
+    /// commands (`command -v scp` was asked), and in a container only when its image has it.
+    fn needs(&self, program: &'static str) -> Result<(), FilesError> {
+        match &self.opener.inside {
+            Some(inside) if self.lacks.contains(&program) => Err(FilesError::ContainerLacks {
+                container: inside.name.clone(),
+                program,
+            }),
+            Some(_) | None => Ok(()),
+        }
+    }
+
+    /// Downloads the regular file `remote` by SCP (`scp -f` on the server), or in a container
+    /// with its `cat` (SSH-97). `progress` hears each run of bytes; `stopped` is asked between
+    /// them. The bytes written, and whether it was stopped before the end.
     pub(crate) async fn scp_download(
         &self,
         asker: Asker,
@@ -1880,6 +2045,11 @@ impl Files {
         progress: &(dyn Fn(u64) + Sync),
         stopped: &(dyn Fn() -> bool + Sync),
     ) -> Result<(u64, bool), FilesError> {
+        if self.opener.inside.is_some() {
+            return self
+                .cat_download(asker, remote, local, progress, stopped)
+                .await;
+        }
         let kind = self.shell_stat(remote, false).await?.kind;
         if kind != EntryKind::File {
             return Err(FilesError::NotARegularFile {
@@ -1962,9 +2132,9 @@ impl Files {
         Ok((size, false))
     }
 
-    /// Uploads `local` by SCP (`scp -t` on the server), under a temporary name beside
-    /// `remote`, renamed over it once whole: a stopped or failed upload leaves no partial file
-    /// under the final name. The bytes sent, and whether it was stopped before the end.
+    /// Uploads `local` by SCP (`scp -t` on the server), or in a container with its `cat`
+    /// (SSH-97), under a temporary name beside `remote`, renamed over it once whole: a stopped
+    /// or failed upload leaves no partial file under the final name. The bytes sent, and whether it was stopped before the end.
     pub(crate) async fn scp_upload(
         &self,
         asker: Asker,
@@ -1973,6 +2143,11 @@ impl Files {
         progress: &(dyn Fn(u64) + Sync),
         stopped: &(dyn Fn() -> bool + Sync),
     ) -> Result<(u64, bool), FilesError> {
+        if self.opener.inside.is_some() {
+            return self
+                .cat_upload(asker, local, remote, progress, stopped)
+                .await;
+        }
         let mut input = tokio::fs::File::open(local)
             .await
             .map_err(|error| local_error(local, &error))?;
@@ -2075,6 +2250,50 @@ mod tests {
             ..FileAttributes::empty()
         });
         assert_eq!(metadata.permissions, Some(0o4755), "setuid kept");
+    }
+
+    #[test]
+    fn every_script_holds_nothing_a_shell_reads_inside_single_quotes() {
+        for script in SCRIPTS {
+            assert!(
+                !script.contains(['\'', '\\', '!']),
+                "{script:?} can stand between single quotes"
+            );
+        }
+    }
+
+    #[test]
+    fn a_command_is_a_fixed_script_and_its_quoted_paths() {
+        let hostile = RemotePath::from("a'b; touch pwned-$(id -u) #");
+        let script = Script::new(MOVE_REPLACING)
+            .path(&hostile)
+            .unwrap()
+            .path(&RemotePath::from("/tmp/x y"))
+            .unwrap();
+        assert_eq!(
+            command_line(None, &script, false),
+            r#"set -- 'a'\''b; touch pwned-$(id -u) #' '/tmp/x y'; mv -f -- "$1" "$2""#
+        );
+        let inside = Inside::new(crate::containers::ContainerEngine::Docker, "app").unwrap();
+        assert_eq!(
+            command_line(Some(&inside), &script, false),
+            r#"docker exec app sh -c 'mv -f -- "$1" "$2"' sh 'a'\''b; touch pwned-$(id -u) #' '/tmp/x y'"#
+        );
+        let mode = Script::new(CHANGE_MODE)
+            .number(0o4755)
+            .path(&RemotePath::from("-f"))
+            .unwrap();
+        let podman = Inside::new(crate::containers::ContainerEngine::Podman, "web").unwrap();
+        assert_eq!(
+            command_line(Some(&podman), &mode, true),
+            r#"podman exec -i web sh -c 'chmod "$1" -- "$2"' sh 4755 '-f'"#
+        );
+        assert_eq!(command_line(None, &Script::new(STAT), false), STAT);
+        assert!(
+            Script::new(STAT)
+                .path(&RemotePath::new(b"a\xff".to_vec()))
+                .is_err()
+        );
     }
 
     #[test]

@@ -4923,6 +4923,7 @@ dependencies = [
  "russh-sftp",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "spelaion-transport",
  "spelaionssh-config",
  "spelaionssh-store",

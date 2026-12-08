@@ -127,6 +127,8 @@ impl From<FilesError> for TransferFailure {
             | FilesError::Failed { .. }
             | FilesError::NotARegularFile { .. }
             | FilesError::TimedOut { .. }
+            | FilesError::NoShellInContainer { .. }
+            | FilesError::ContainerLacks { .. }
             | FilesError::Local { .. }
             | FilesError::UnknownNameEncoding(_)
             | FilesError::NotInNameEncoding { .. }) => TransferFailure::Other {
