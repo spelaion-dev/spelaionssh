@@ -113,7 +113,7 @@ export function TabStrip({
     };
   });
 
-  if (tabs.tabs.length === 0) return <div className="tab-strip" />;
+  if (tabs.tabs.length === 0) return <div className="tab-strip tab-strip-empty" />;
 
   const menuItems = (tab: Tab): MenuItem[] => [
     { id: "rename", label: t("tabs.rename"), onSelect: () => onRename(tab.id) },

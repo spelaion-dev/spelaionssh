@@ -18,6 +18,7 @@ import { keysNow, keysOf } from "../keymap";
 import { ShortcutsPage } from "./ShortcutsPage";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
+import { Segmented } from "./Segmented";
 import { MoveConnections } from "./MoveConnections";
 import { KeysPage } from "./KeysPage";
 import type { Offer, UpdateState } from "../updates";
@@ -144,6 +145,7 @@ export function SettingsDialog({
             />
             <Choice
               id={`${id}-theme`}
+              segmented
               label={t("settings.theme")}
               value={settings.theme}
               options={[
@@ -165,6 +167,7 @@ export function SettingsDialog({
             />
             <Choice
               id={`${id}-sidebar`}
+              segmented
               label={t("settings.sidebar")}
               value={settings.sidebar}
               options={[
@@ -236,6 +239,7 @@ export function SettingsDialog({
             />
             <Choice
               id={`${id}-cursor`}
+              segmented
               label={t("settings.cursorShape")}
               value={settings.cursorShape}
               options={[
@@ -624,7 +628,7 @@ function FieldError({ id, text }: { id: string; text: string }) {
   );
 }
 
-/** A setting chosen from a list. */
+/** A setting chosen from a list; one of a few short options, from a segmented control. */
 function Choice<V extends string>({
   id,
   label,
@@ -632,6 +636,7 @@ function Choice<V extends string>({
   value,
   options,
   onChange,
+  segmented = false,
 }: {
   id: string;
   label: string;
@@ -639,7 +644,19 @@ function Choice<V extends string>({
   value: V;
   options: readonly (readonly [V, string])[];
   onChange: (value: V) => void;
+  segmented?: boolean;
 }) {
+  if (segmented) {
+    return (
+      <div className="field settings-field">
+        <span className="field-label" aria-hidden="true">
+          {label}
+        </span>
+        <Segmented label={label} value={value} options={options} onChange={onChange} describedBy={help ? `${id}-help` : undefined} />
+        {help && <Help id={`${id}-help`} text={help} />}
+      </div>
+    );
+  }
   return (
     <div className="field settings-field">
       <label htmlFor={id}>{label}</label>

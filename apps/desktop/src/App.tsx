@@ -983,6 +983,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                 // The pane the pointer goes down in takes the focus.
                 <div
                   className="pane-body"
+                  data-files={pane.session.kind === "noTerminal" || undefined}
                   data-environment={pane.environment?.tone}
                   data-environment-border={(pane.environment && settings?.environmentBorder) || undefined}
                   onPointerDownCapture={() => paneId !== focused && setTabs((now) => focusedPane(now, paneId))}

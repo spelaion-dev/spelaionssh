@@ -17,17 +17,23 @@ host names and paths. The goal is an interface that is calm, clear, compact and 
 each of those words is a rule:
 
 - **Calm.** Neutral surfaces and one accent. Color only carries meaning: selection, focus, the
-  primary action and status. No decorative gradients, shadows, cards or tinted panels.
+  primary action and status. The workspace is a few compact panels on the window's surface
+  (the tab strip and the terminals, as SpelaionDB's ADR-099 and ADR-106 draw its editor and
+  results); nothing else is a card, one shadow lifts the terminal, and there are no decorative
+  gradients or tinted panels.
 - **Clear.** Hierarchy comes from size, weight and space, in that order, not from boxes, lines
   or color. Each surface has one obvious primary action. State is written as text, never shown
   by color alone: a session reads "Connected", "Connecting…" or "Connection lost".
 - **Compact.** The connections, the tabs and a terminal of 120 columns fit together at
-  1280×800. Density comes from consistent heights and spacing, not from text smaller than 11px.
+  1280×800, after the panels' gaps and borders (121 columns at the default 13px font, with the
+  side panel open). Density comes from consistent heights and spacing, not from text smaller
+  than 11px.
 - **Quiet until needed.** Secondary actions appear on hover, focus or selection and are always
   reachable from the keyboard and the context menu. Advanced options start collapsed. Say
   things once.
-- **Current.** The system font, one icon set, 6px corners, thin themed scrollbars, short
-  motion, and a dark theme designed on its own terms rather than inverted.
+- **Current.** The system font, one icon set with a light stroke, 6px corners on controls and
+  8px on panels, thin themed scrollbars, short motion, and a dark theme designed on its own
+  terms rather than inverted.
 
 Start every change from the user's task and its consequences. Which host a terminal is
 connected to, through which hops, whether its input goes to one session or to a group, and
@@ -88,7 +94,7 @@ Each role is defined for both themes:
 | Surfaces | `--bg`, `--panel`, `--sidebar`, `--activity-bg` | flat; separate regions with a hairline or a change of surface, never both |
 | Text | `--fg`, `--muted`, `--faint` | `--fg` and `--muted` reach 4.5:1 on every surface they appear on; `--faint` is for placeholders and disabled text, never for information |
 | Lines | `--line`, `--line-strong` | `--line` for dividers; `--line-strong` for the borders of inputs, selects and secondary buttons, so a control is visible without hovering it |
-| Interaction | `--hover`, `--accent`, `--accent-soft`, `--accent-text` | hover is a neutral tint; a selected row or item is `--accent-soft` with `--fg` text; only the primary button is filled with the accent |
+| Interaction | `--hover`, `--accent`, `--accent-soft`, `--accent-text` | hover is a neutral tint; a selected row or item is `--accent-soft` with `--fg` text, its secondary text too (`--muted` falls under 4.5:1 on the fill); only the primary button is filled with the accent |
 | Status | `--success`, `--warning`, `--danger`, `--info`, each with `-soft` and `-fg` | always beside text or an icon; `-fg` text reaches 4.5:1 on `-soft` |
 | Tones | `--tone-{neutral,green,blue,amber,red}`, each with `-soft` and `-fg` | SpelaionDB's fixed palette, for the kinds of things the app marks (a connection's environment type, shared with SpelaionDB): no free colors, no stripes |
 | Terminal cursor | `--terminal-cursor` | the brand's lamp amber (ADR-002): the terminal's cursor and nothing else |
@@ -102,14 +108,32 @@ Each role is defined for both themes:
 
 ### Shape, depth and size
 
-- Radius: `--radius-sm` 4px (badges, chips, checkboxes), `--radius-md` 6px (buttons, inputs,
-  tabs, list and menu items) and `--radius-lg` 10px (menus, popovers, dialogs); dots and
-  spinners are round (`--radius-round`). A control that sits flush in a list or bar has no
-  radius (`border-radius: initial`).
-- The workspace is flat. Only layers above it cast a shadow: `--shadow-popover` for menus,
-  popovers and tooltips, and `--shadow-dialog` for dialogs, with `--backdrop` behind modal
-  ones. Panels, cards and buttons have no shadow. A 2px accent edge (`--edge`) is drawn as an
-  inset shadow (`--shadow-active-tab`, `--shadow-active-side`) or a pseudo-element.
+- Radius: `--radius-sm` 4px (badges, checkboxes, a segment), `--radius-md` 6px (buttons,
+  inputs, tabs, list and menu items, a selected row), `--radius-panel` 8px (the workspace's
+  panels) and `--radius-lg` 10px (menus, popovers, dialogs); dots and spinners are round
+  (`--radius-round`). A control that sits flush in a list or bar has no radius
+  (`border-radius: initial`).
+- **The workspace is panels** (SpelaionDB's ADR-099 and ADR-106): the tab strip and each pane
+  of a tab are panels on the window's `--bg`, `--space-sm` (6px) from the window's edges and
+  from each other. A panel is `--panel` inside a `--hairline` border with `--radius-panel`.
+  **The terminal is the raised panel**: it is what people came for, as SpelaionDB's results
+  are, so a pane that holds a session has a `--line-strong` border and `--shadow-panel`, the
+  only shadow in the workspace below the overlays; a server's files in a tab of their own are a
+  `--line` panel without shadow. Every pane of a split is raised alike. The terminal's own
+  colors, font and amber cursor do not change inside its panel, and the room around its rows
+  shows the terminal's background, never xterm.js's own.
+- Layers above the workspace cast a shadow: `--shadow-popover` for menus, popovers and
+  tooltips, and `--shadow-dialog` for dialogs, with `--backdrop` behind modal ones. Inside a
+  bar, the one other shadow is `--shadow-segment`, which lifts the chosen segment of a
+  segmented control off its track. Cards and buttons have no shadow.
+- **Selection is a soft fill**, never an accent edge: a selected row or item (the connections,
+  the activity bar's open view, a server's files, the containers, the command palette,
+  Settings' categories) is `--accent-soft` with `--radius-md`, inset 2–6px from its region's
+  edges so the fill never touches them, and its text, secondary text included, is `--fg`.
+  Hover is `--hover`, never the selection's fill. Keyboard focus stays the accent outline: it
+  is not selection. Two accent lines are left, and neither is a selection: the focused pane of
+  a split has its panel's border in `--accent` (where the keyboard goes), and a dragged tab's
+  landing place is a 2px edge (`--edge`, as `--shadow-drop-before` and `--shadow-drop-after`).
 - Lines are `--hairline` (1px); the focus ring is `--focus-ring` (2px).
 - Heights: `--control-sm` 24px (icon buttons in toolbars, inline controls), `--control-md`
   28px (buttons, inputs and selects) and `--control-lg` 32px (welcome and empty-state
@@ -123,10 +147,12 @@ Each role is defined for both themes:
 
 ### Icons
 
-- One outline set for the whole app: Lucide (`lucide-react`, ISC license) at 16px with its
-  default stroke, 20px in the activity bar and 24px in an empty state, in `currentColor`,
-  centered in a square target of at least 24px. An icon Lucide lacks is drawn on the same 24px
-  grid with the same stroke.
+- One outline set for the whole app: Lucide (`lucide-react`, ISC license) at 16px, 20px in the
+  activity bar and 24px in an empty state, in `currentColor`, centered in a square target of at
+  least 24px. Its stroke is 1.6 with round caps and joins (SpelaionDB's ADR-099): one constant,
+  `--icon-stroke`, which the `.icon` class that `Icon` gives every icon applies over Lucide's
+  own attributes (a number written in a component fails the build). An icon Lucide lacks is
+  drawn on the same 24px grid and gets the same stroke.
 - No text characters as icons (`+`, `×`, `⋯`, `▸`, `▾`): their size and weight change with
   the font and the system.
 - Nothing in the interface is multicolored.
@@ -150,12 +176,23 @@ the tab strip over the sessions.
 
 - **Activity bar.** One button per view of the side panel, a 20px icon with its name as
   accessible name and tooltip; the active view's button is pressed (`aria-pressed`) and marked
-  by a 2px accent edge on its left. Pressing the active one hides the side panel. Settings sits
-  at the bottom and opens the Settings dialog.
+  by the soft fill, inset 4px from the bar's ends and 6px from its sides. Pressing the active
+  one hides the side panel. Settings sits at the bottom and opens the Settings dialog.
 - **Side panel.** A header (`--bar-h`) with the view's name as an uppercase section label and
-  its actions at the right, the last of them "Hide side panel"; the view's content below.
-- **Tab strip.** One tab per session or view (SSH-23); while there is none it draws an empty bar
-  and no tablist (an empty tablist is a list of nothing to a screen reader).
+  its actions at the right, the last of them "Hide side panel"; the view's content below. No
+  line divides it from the workspace: the change of surface (`--sidebar` against `--bg`) does.
+- **Tab strip.** One tab per session or view (SSH-23). While a tab is open it is a panel
+  (`--sidebar` inside a `--line` border, `--radius-panel`, 6px from the window's edges); while
+  there is none it draws neither border nor surface, keeps its height so nothing moves when the
+  first tab opens, and has no tablist (an empty tablist is a list of nothing to a screen
+  reader). A banner over it (a newer version, SSH-76) is a soft fill at `--radius-panel` with
+  the same 6px.
+- **The workspace** holds the tab in front: each of its panes a panel (see "Shape, depth and
+  size"), with 6px between two panes. That gap is the divider: transparent, the accent under
+  the pointer, dragged to resize, and Alt+Shift+arrows resize the focused pane from the
+  keyboard. What sits beside a session inside its pane (its server's files, its host's
+  containers, its log) is part of that panel, set apart by a `--line`, not a panel of its own.
+  With no tab open the workspace draws no border: the empty state stands on the window.
 - **Empty regions** say what will be there and how to get it (see "Empty states").
 
 ## What a terminal adds
@@ -196,9 +233,21 @@ the tab strip over the sessions.
 - **Toolbars.** Ghost icon buttons grouped by task, groups separated by 12px or a single
   divider, never boxed. Text buttons only for the main action or where an icon would be
   ambiguous.
-- **Tabs.** One active indicator: the `--panel` surface and a 2px accent edge. The close button
-  shows on the active tab and on hover or focus.
-- **Lists and trees** (the connections). 26px rows, a 16px icon and the name in `--text-md`.
+- **Tabs** are chips (SpelaionDB's ADR-099): `--control-md` tall with `--radius-md`; the
+  active one is `--panel` inside a `--line` border, the others have no surface (`--hover` under
+  the pointer). Every tab keeps its border's width, so none moves when it becomes active. The
+  close button shows on the active tab and on hover or focus.
+- **Split buttons.** The main action and the arrow that opens the other ways are one control
+  (SpelaionDB's ADR-106): their two parts touch, divided by a hairline (`.split-button`; on a
+  primary one the line is `--split-primary-line`). No view has one yet.
+- **Segmented controls.** A choice among a few short, exclusive options is the app's one
+  segmented control, `Segmented` (`.segment-control`), as SpelaionDB's: a radio group on a
+  `--bg` track whose arrows, Home and End move the choice, the chosen option on `--panel` with
+  `--shadow-segment`, the others in `--muted`. It replaces a select of two or three options
+  (Settings' theme, side and cursor shape; the containers' Open in); a longer list stays a
+  select.
+- **Lists and trees** (the connections). 26px rows inset from the panel's edges, a 16px icon
+  and the name in `--text-md`.
   The name comes first: badges and metadata sit on the right and only take the room the name
   leaves, each shown whole or not at all. Row actions show on hover, focus and selection, and
   are always in the context menu.
@@ -396,7 +445,11 @@ Connecting through hops, transfers and listing a remote folder follow the same r
 - `scripts/check-ui-tokens.mjs`: no color, length, radius, shadow, z-index, duration, weight other
   than 400 and 600, or `!important` outside the token blocks, and no color, length, numeric size
   or literal inline style in a component.
-- `node --test`: the checks' own tests and the page's logic that needs no window.
+- `node --test`: the checks' own tests and the page's logic that needs no window. Among them
+  `scripts/contrast.test.mjs` reads the tokens of both themes and checks the soft selection over
+  every surface it sits on (`--fg` and `--danger-fg` at 4.5:1, a `--muted` icon at 3:1), the
+  tabs' and segments' text, and the focused pane's border; and that no accent-edge selection
+  token comes back.
 
 ## App icon
 
