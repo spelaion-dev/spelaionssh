@@ -67,6 +67,11 @@ case "${ROLE:-}" in
     # The same server allowing one session per connection, on 2222: a second shell, SFTP
     # channel or command on a connection is refused (ADR-021).
     /usr/sbin/sshd -p 2222 -o PidFile=/run/sshd-2222.pid -o MaxSessions=1
+    # The same server offering one key exchange each (AUTH-10): 2230 only the post-quantum
+    # sntrup761x25519-sha512, as OpenSSH 9.0 to 9.8 have it and no ML-KEM; 2231 only the
+    # classical curve25519-sha256, as a server with no post-quantum exchange at all.
+    /usr/sbin/sshd -p 2230 -o PidFile=/run/sshd-2230.pid -o KexAlgorithms=sntrup761x25519-sha512
+    /usr/sbin/sshd -p 2231 -o PidFile=/run/sshd-2231.pid -o KexAlgorithms=curve25519-sha256
     ;;
   target-nosftp)
     ssh_server sshd_target.conf

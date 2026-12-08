@@ -104,7 +104,11 @@ pub struct RouteSpec {
 pub struct Algorithms {
     pub kex: String,
     pub host_key: String,
+    /// The cipher of what this app sends.
     pub cipher: String,
+    /// The cipher of what the server sends: each direction is agreed on its own, and a server
+    /// that lists other ciphers for it can end on another one. Usually the same as `cipher`.
+    pub server_cipher: String,
     /// `None` with a cipher that authenticates itself (AES-GCM, ChaCha20-Poly1305).
     pub mac: Option<String>,
 }
@@ -118,13 +122,16 @@ impl Algorithms {
     }
 
     /// The ones that only the `legacy_algorithms` switch offers (ADR-019), to name them to the
-    /// person: a session using one says so. Empty for a modern connection.
+    /// person: a session using one says so, in either direction. Empty for a modern
+    /// connection.
     pub fn legacy(&self) -> Vec<String> {
-        [&self.kex, &self.cipher]
-            .into_iter()
-            .filter(|name| route::is_legacy(name))
-            .cloned()
-            .collect()
+        let mut legacy: Vec<String> = Vec::new();
+        for name in [&self.kex, &self.cipher, &self.server_cipher] {
+            if route::is_legacy(name) && !legacy.contains(name) {
+                legacy.push(name.clone());
+            }
+        }
+        legacy
     }
 }
 

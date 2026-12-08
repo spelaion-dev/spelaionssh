@@ -2171,6 +2171,95 @@ fn key_exchanges(seen: &[CoreEvent]) -> Vec<(Vec<HopKeyExchange>, bool)> {
         .collect()
 }
 
+/// The notice of a session's key exchange (AUTH-10) for the exchanges this app now offers: a
+/// server whose only post-quantum exchange is sntrup761 (OpenSSH 9.0 to 9.8) is said to be
+/// post-quantum, and one with none (curve25519 alone) is said not to be, both before the
+/// session's terminal and in its summary.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_notice_says_post_quantum_for_sntrup761_and_not_for_curve25519_alone() {
+    let (Some(sntrup), Some(classical), Some(keys)) = (
+        env::address(env::SSH_SNTRUP),
+        env::address(env::SSH_CLASSICAL_KEX),
+        env::keys(),
+    ) else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a temporary folder");
+    let root = dir.path();
+    let identity = keys.join("id_ed25519");
+    let target = host_key(&keys, "target");
+    let mut lines = String::new();
+    for (id, addr) in [("sntrup", &sntrup), ("classical", &classical)] {
+        let (host, port) = split(addr);
+        write(
+            root,
+            &format!("servers/{id}.toml"),
+            &server(&host, port, "[\"key\"]", Some(&identity)),
+        );
+        lines.push_str(&format!(
+            "[{host}]:{port} {target}
+"
+        ));
+    }
+    let known_hosts = root.join("known_hosts");
+    std::fs::write(&known_hosts, lines).expect("known_hosts written");
+    let core = Core::new(
+        Config::load(root, &[]),
+        KnownHosts {
+            team_files: Vec::new(),
+            user_file: None,
+            app_file: known_hosts,
+        },
+    );
+    let mut events = core.subscribe();
+    for (id, kex, post_quantum) in [
+        ("sntrup", "sntrup761x25519-sha512", true),
+        ("classical", "curve25519-sha256", false),
+    ] {
+        let session = core
+            .open(&key(id), SIZE, Arc::new(NonInteractive))
+            .await
+            .expect("the server resolves");
+        let mut seen = Vec::new();
+        events_until(&mut events, &mut seen, "connected", |event| {
+            matches!(
+                event,
+                CoreEvent::SessionChanged {
+                    session: changed,
+                    state: SessionState::Connected,
+                } if *changed == session
+            )
+        })
+        .await;
+        let mine: Vec<CoreEvent> = seen
+            .into_iter()
+            .filter(|event| match event {
+                CoreEvent::KeyExchanges { session: id, .. }
+                | CoreEvent::SessionChanged { session: id, .. } => *id == session,
+                _ => false,
+            })
+            .collect();
+        let expected = vec![HopKeyExchange {
+            hop: 1,
+            name: kex.into(),
+            post_quantum,
+        }];
+        assert_eq!(
+            key_exchanges(&mine),
+            vec![(expected.clone(), true)],
+            "{id}: {mine:?}"
+        );
+        let listed = core.sessions();
+        let summary = listed
+            .iter()
+            .find(|summary| summary.session == session)
+            .expect("listed");
+        assert_eq!(summary.key_exchanges, expected, "{id}");
+        assert!(summary.legacy_algorithms.is_empty(), "{id}");
+        core.close(session);
+    }
+}
+
 /// What is typed at a hidden prompt, which the log must never hold.
 const TYPED_SECRET: &str = "typed-secret-8e2d71";
 

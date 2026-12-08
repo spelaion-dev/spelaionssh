@@ -37,6 +37,21 @@ what was changed.
 
 ## Rules
 - `russh` on the `ring` backend: `aws-lc-rs`, its default, needs CMake and NASM on Windows.
+- Since russh 0.66 every algorithm past Ed25519, Curve25519 and ChaCha20-Poly1305 is a crate
+  feature (`kex-mlkem`, `kex-sntrup`, `cipher-3des`, `key-rsa`…): `Cargo.toml` names each one
+  `route.rs` offers. One left out stops the build (russh then has no constant for its name),
+  and `a_hop_offers_exactly_these_names` pins every name offered, in order.
+- What a hop offers (`route.rs`, `KEX_ORDER`): every post-quantum key exchange russh has,
+  first and never behind a switch (AUTH-10), `mlkem768x25519-sha256`,
+  `sntrup761x25519-sha512`, `sntrup761x25519-sha512@openssh.com`, `mlkem768nistp256-sha256`,
+  `mlkem1024nistp384-sha384`; then the classical ones, unchanged. `is_post_quantum` is the one
+  place that says whether a name is post-quantum. `tests/key_exchange.rs`: testing/docker's
+  target agrees ML-KEM, its sntrup-only listener sntrup761 and its classical-only listener
+  `curve25519-sha256`; the names OpenSSH lacks (the NIST hybrids, sntrup's older name) against
+  a russh server of the test's own that offers only that one.
+- Each direction's cipher is agreed on its own (russh 0.66): `Algorithms::cipher` is what this
+  app sends, `server_cipher` what the server sends, and `legacy()` names a legacy one in
+  either.
 - Only `direct-tcpip` is asked of a hop that is not the last, never a shell.
 - `open_stream_logged` is `open_stream` telling the connection log, as `connect_logged` does
   (SSH-156).
@@ -92,8 +107,9 @@ what was changed.
 - The `legacy_algorithms` switch (ADR-019) offers the route's **last hop alone** the legacy
   key exchanges and ciphers (`route.rs`, `LEGACY_KEX`, `LEGACY_CIPHERS`), after every modern
   one; a jump server never gets them. All seven work on `ring` (SSH-130, ADR-019's evidence;
-  `3des-cbc` needs russh's `des` feature). A handshake with nothing in common names both
-  sides' lists and, when the server offers what the switch adds, says so.
+  `3des-cbc` needs russh's `cipher-3des` feature, `des` before 0.66). A handshake with
+  nothing in common names both sides' lists and, when the server offers what the switch adds,
+  says so.
   `Connection::algorithms()` is what the last key exchange agreed (a rekey updates it).
 - Which key exchanges are post-quantum is said in one place (AUTH-10): `POST_QUANTUM_KEX`
   and `is_post_quantum` in `route.rs`, read through `Algorithms::post_quantum_key_exchange`.
@@ -147,14 +163,15 @@ what was changed.
   with a test for each of these. **Done** (SSH-117): SpelaionDB's parser came with SSH-107;
   SSH-117 added what it lacked (`@revoked` across files, host certificates, its own writer)
   and the tests.
-- **About one P-256 key in 512 does not load in `ssh-key` 0.7.0-rc.12** (SSH-162): OpenSSH
+- **About one P-256 key in 512 did not load in `ssh-key` 0.7.0-rc.12** (SSH-162): OpenSSH
   writes the private scalar as the shortest `mpint`, 31 bytes or fewer for those keys, and
   `ssh-key` refuses any P-256 scalar under 32 bytes (`SshKey: length invalid`; `MIN_SIZE` in
   its `private/ecdsa.rs`). `src/short_key.rs` reads them: the OpenSSH container (decrypted
   with `ssh-key`'s own KDF and cipher when it has a passphrase), the scalar padded, and the key
   built only if the scalar gives the file's public point. Every read of a private key goes
-  through `auth::decode_key`. Keys with a GCM cipher are not read that way. When russh's
-  `ssh-key` accepts them, `a_p256_key_with_a_short_scalar_loads` says so and the module can go.
+  through `auth::decode_key`. Keys with a GCM cipher are not read that way. `ssh-key`
+  0.7.0-rc.13 (russh 0.66) reads them itself, as `a_p256_key_with_a_short_scalar_loads` now
+  checks: the module can go.
 
 ## Tests
 Against the containers of `testing/docker` (its README has the servers, ports, users and

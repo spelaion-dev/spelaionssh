@@ -54,6 +54,8 @@ turns a missing variable into a failure.
 | `SPELAION_TEST_SSH_TARGET` | `127.0.0.1:24222` | the target, directly (no hops) |
 | `SPELAION_TEST_SSH_NOSFTP` | `127.0.0.1:24223` | the target without the SFTP subsystem (it has `scp`, for the SCP fallback) |
 | `SPELAION_TEST_SSH_ONE_SESSION` | `127.0.0.1:24224` | the target's server allowing one session per connection |
+| `SPELAION_TEST_SSH_SNTRUP` | `127.0.0.1:24225` | the target's server offering only the post-quantum key exchange `sntrup761x25519-sha512` |
+| `SPELAION_TEST_SSH_CLASSICAL_KEX` | `127.0.0.1:24226` | the target's server offering only the classical key exchange `curve25519-sha256` |
 | `SPELAION_TEST_TELNET` | `127.0.0.1:24230` | the Telnet server |
 | `SPELAION_TEST_SSH_KNOCK` | `127.0.0.1:24240` | the knock host: SSH only after the knock sequence |
 | `SPELAION_TEST_SOCKS` | `127.0.0.1:24280` | the SOCKS5 proxy |
@@ -106,6 +108,7 @@ and the Telnet server logs in.
 | `bastion2`, old MACs | `bastion2:2200` and `bastion2:2201`, from bastion1 or a proxy | the same server shaped like an old one: AES-CTR ciphers only, so a MAC must be agreed; 2200 offers only `hmac-sha1` and `hmac-md5`, 2201 only `hmac-md5` (no client of ours should agree one) |
 | `target` | `127.0.0.1:24222`; `target:22` from bastion2 or a proxy | OpenSSH with a shell and a PTY, SFTP, keys and a password, `MaxSessions` 10 (OpenSSH's default); a host certificate for its ed25519 key, shown only to a client that asks for certificates |
 | `target`, one session | `127.0.0.1:24224`; `target:2222` behind | the target's server (same host key, users and password) with `MaxSessions 1`: a second shell, SFTP channel or command on one connection is refused |
+| `target`, one key exchange | `127.0.0.1:24225` (`target:2230` behind) and `127.0.0.1:24226` (`target:2231`) | the target's server (same host key, users and password) offering one key exchange (AUTH-10): 2230 only the post-quantum `sntrup761x25519-sha512`, as OpenSSH 9.0 to 9.8, which have no ML-KEM; 2231 only the classical `curve25519-sha256` |
 | `target-nosftp` | `127.0.0.1:24223`; `target-nosftp:22` behind | the target without the SFTP subsystem; its health check fails if sshd offers one |
 | `telnet` | `127.0.0.1:24230`; `telnet:23` behind | BusyBox `telnetd`, with option negotiation and a login prompt |
 | `knock` | `127.0.0.1:24240`, knocked at `127.0.0.1:24241`/tcp, `:24242`/udp, `:24243`/tcp | the target's sshd (same host key, password and key) behind a gate: port 22 lets one connection through after the three knocks in that order, the last less than 30 s before, and closes any other before sshd sees it. `KNOCK_SEQUENCE` in `spelaionssh-testing` |
@@ -181,7 +184,7 @@ the next `up` makes new ones.
 | `id_cert`, `id_cert-cert.pub` | a key that is in no `authorized_keys`, and its certificate from `user_ca` for `spelaion`: it logs in to the targets only with the certificate |
 | `host_ca`, `host_ca.pub` | the authority of target's host certificate; no `known_hosts` line names it |
 | `hostkeys/target/ssh_host_ed25519_key-cert.pub` | target's host certificate, from `host_ca` |
-| `known_hosts` | every one of those host keys under the names a test reaches them by: `[127.0.0.1]:24221` (its three types), `bastion2`, `[bastion2]:2200`, `[bastion2]:2201`, `[bastion2]:2210` to `[bastion2]:2217`, `target`, `[127.0.0.1]:24222`, `target-nosftp`, `[127.0.0.1]:24223` |
+| `known_hosts` | every one of those host keys under the names a test reaches them by: `[127.0.0.1]:24221` (its three types), `bastion2`, `[bastion2]:2200`, `[bastion2]:2201`, `[bastion2]:2210` to `[bastion2]:2217`, `target`, `[127.0.0.1]:24222`, `[127.0.0.1]:24225`, `[127.0.0.1]:24226`, `target-nosftp`, `[127.0.0.1]:24223` |
 
 `known_hosts` holds every key every server can show, so it is complete whatever type a client
 asks for. A test of a changed host key writes its own `known_hosts` with another key for the

@@ -15,9 +15,32 @@ data-encoding = "2"
 # tree through russh.
 p256 = "0.14"
 ring = "0.17"
-# ring instead of aws-lc-rs (the default), which needs CMake and NASM on Windows. `des` for
-# 3des-cbc, which a server's `legacy_algorithms` switch may offer (ADR-019).
-russh = { version = "0.65", default-features = false, features = ["ring", "flate2", "rsa", "des"] }
+# ring instead of aws-lc-rs (the default), which needs CMake and NASM on Windows. Since 0.66
+# every algorithm past Ed25519, Curve25519 and ChaCha20-Poly1305 is a feature of its own, so
+# each one route.rs offers is named here; one left out stops the build, since russh then has
+# no constant for its name. The post-quantum key exchanges (AUTH-10): `kex-mlkem`
+# (mlkem768x25519-sha256), `kex-sntrup` (sntrup761x25519-sha512, both names) and
+# `kex-mlkem-nistp` (mlkem768nistp256-sha256, mlkem1024nistp384-sha384). The classical ones:
+# `kex-ecdh`, `kex-dh`. AES-GCM and AES-CTR; HMAC-SHA1 and the SHA-1 exchanges (`hash-sha1`).
+# Keys: RSA, ECDSA, and keys with a passphrase (`key-encryption`, OpenSSH, PKCS#8 and PuTTY's).
+# For the server's `legacy_algorithms` switch (ADR-019): AES-CBC and 3des-cbc.
+russh = { version = "0.66", default-features = false, features = [
+    "ring",
+    "flate2",
+    "kex-mlkem",
+    "kex-sntrup",
+    "kex-mlkem-nistp",
+    "kex-ecdh",
+    "kex-dh",
+    "hash-sha1",
+    "cipher-aes-gcm",
+    "cipher-aes-ctr",
+    "cipher-aes-cbc",
+    "cipher-3des",
+    "key-rsa",
+    "key-ecdsa",
+    "key-encryption",
+] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "process", "io-util", "time", "sync", "rt", "macros"] }
 
