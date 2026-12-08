@@ -482,8 +482,14 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   `containers::SHELL_SCRIPT`. Tested through both bastions: a shell in a `web` pod's sidecar
   (the typed line, `exit 3` while the pod runs is `Ended`), the finished job's logs
   (`ContainerEnded`), the reader's exec refused by the cluster, hostile names opening nothing.
-- Not here yet: a pod's session on this machine and a whole workload in panes (SSH-100), and a
-  team folder's cluster entries (CONT-11).
+- Cluster entries (SSH-102, CONT-11): `Core::resolve_cluster` reads the configuration's
+  `ResolvedCluster`; `Kubectl::for_cluster` picks the entry's server's `kubectl` (`on_host`) or
+  the person's settings, never anything from the file; `cluster_pods` lists its pods (all, a
+  selector's, or a workload found by kind and name, else `KubeError::NoWorkload`). Tested in
+  `tests/kube_clusters.rs` (two people, two kubeconfigs naming the same cluster with
+  different contexts, one shared entry; a pulled namespace change runs nothing) and
+  `tests/kube_host.rs` (an entry through `kubehost`, with a `kubectl` this machine has not).
+- Not here yet: a pod's session on this machine and a whole workload in panes (SSH-100).
 
 ## How the actor works
 - Typing at a BusyBox prompt (SSH-184, `src/settle.rs`): BusyBox's `ash` asks the terminal

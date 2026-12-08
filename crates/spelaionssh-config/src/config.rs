@@ -5,6 +5,10 @@ use std::path::{Path, PathBuf};
 
 use crate::agents::{AgentsState, load_agents};
 use crate::atomic;
+use crate::clusters::{
+    CLUSTERS_DIR, ClusterEntry, ClusterKey, ClusterState, cluster_label, find_clusters,
+    snapshot_of_cluster,
+};
 use crate::folder::{self, SERVERS_DIR, TEAM_DIR, invalid_id_reason};
 use crate::inherit::{Field, InheritedServer, inherit};
 use crate::model::PasswordRef;
@@ -64,6 +68,8 @@ pub struct Config {
     agents: AgentsState,
     /// `ssh/tools.toml` and the app's own tools (ADR-018).
     tools: ToolsState,
+    /// Every cluster entry of every layer, sorted by key (SSH-102).
+    clusters: Vec<ClusterEntry>,
 }
 
 /// A network profile of `tunnels/`, read or not.
@@ -245,6 +251,8 @@ pub enum ReviewItem {
     FolderFile(String),
     /// A network profile of `tunnels/`, by name.
     Profile(String),
+    /// A cluster entry of `clusters/`, by id (SSH-102).
+    Cluster(String),
     /// The safeguards of `connection-types.toml`.
     ConnectionTypes,
     /// The reviewed `known_hosts`.
@@ -259,6 +267,7 @@ impl ReviewItem {
             ReviewItem::FolderFile(path) if path.is_empty() => "servers/_folder.toml".to_owned(),
             ReviewItem::FolderFile(path) => format!("servers/{path}/_folder.toml"),
             ReviewItem::Profile(name) => format!("tunnels/{name}.toml"),
+            ReviewItem::Cluster(id) => cluster_label(id),
             ReviewItem::ConnectionTypes => "connection-types.toml".to_owned(),
             ReviewItem::KnownHosts => "known_hosts".to_owned(),
         }
@@ -286,9 +295,11 @@ impl Config {
             unreachable: Vec::new(),
             agents: load_agents(personal),
             tools: load_tools(personal),
+            clusters: Vec::new(),
         };
         config.load_layer(None, &personal.join(SERVERS_DIR));
         config.load_profiles(None, &personal.join(TUNNELS_DIR));
+        config.load_clusters(None, &personal.join(CLUSTERS_DIR));
         for root in folders {
             let team = root.as_path().join(TEAM_DIR);
             if !team.is_dir() {
@@ -297,6 +308,7 @@ impl Config {
             }
             config.load_layer(Some(root.clone()), &team.join(SERVERS_DIR));
             config.load_profiles(Some(root.clone()), &team.join(TUNNELS_DIR));
+            config.load_clusters(Some(root.clone()), &team.join(CLUSTERS_DIR));
             config
                 .team_types
                 .push((root.clone(), load_types(&team, true)));
@@ -305,6 +317,7 @@ impl Config {
             .profiles
             .sort_by(|a, b| (&a.layer, &a.name).cmp(&(&b.layer, &b.name)));
         config.servers.sort_by(|a, b| a.key.cmp(&b.key));
+        config.clusters.sort_by(|a, b| a.key.cmp(&b.key));
         config
             .folders
             .sort_by(|a, b| (&a.layer, &a.path).cmp(&(&b.layer, &b.path)));
@@ -336,6 +349,46 @@ impl Config {
                 },
             });
         }
+        let clusters = root.as_path().join(TEAM_DIR).join(CLUSTERS_DIR);
+        let snapshots = self
+            .trust
+            .folder(root)
+            .map(|trusted| trusted.clusters.clone())
+            .unwrap_or_default();
+        for id in snapshots.into_keys() {
+            self.clusters.push(ClusterEntry {
+                file: crate::folder::server_path(&clusters, &ConnectionId::new(id.clone())),
+                key: ClusterKey::in_folder(root.clone(), id),
+                state: ClusterState::Unreachable,
+            });
+        }
+    }
+
+    fn load_clusters(&mut self, layer: Option<FolderRoot>, clusters: &Path) {
+        let (found, problems) = find_clusters(layer.as_ref(), clusters);
+        self.problems.extend(problems);
+        self.clusters.extend(found);
+    }
+
+    /// Every cluster entry, sorted by key.
+    pub(crate) fn cluster_entries(&self) -> &[ClusterEntry] {
+        &self.clusters
+    }
+
+    /// `ssh/trusted-folders.toml`, as loaded.
+    pub(crate) fn trust_state(&self) -> &TrustState {
+        &self.trust
+    }
+
+    /// The `[vars]` of the personal `user.toml`, as loaded.
+    pub(crate) fn user_state(&self) -> &UserVariables {
+        &self.user
+    }
+
+    /// Whether there is a server of `key`, its file loaded or not.
+    pub(crate) fn has_server(&self, key: &ConnectionKey) -> bool {
+        self.entry(key)
+            .is_some_and(|entry| !matches!(entry.state, EntryState::Unreachable { .. }))
     }
 
     /// Whether the open team folder `root` could not be reached when the files were loaded.
@@ -488,8 +541,13 @@ impl Config {
             AgentsState::Loaded(_) => None,
         };
         let tools = self.tools.problem().cloned();
+        let clusters = self.clusters.iter().filter_map(|entry| match &entry.state {
+            ClusterState::Broken(problem) => Some(problem.clone()),
+            ClusterState::Loaded(_) | ClusterState::Unreachable => None,
+        });
         servers
             .chain(folders)
+            .chain(clusters)
             .chain(profiles)
             .chain(team_types)
             .chain(trust)
@@ -886,7 +944,7 @@ impl Config {
         }
     }
 
-    fn team_types(&self, folder: &FolderRoot) -> Option<&TypesLayer> {
+    pub(crate) fn team_types(&self, folder: &FolderRoot) -> Option<&TypesLayer> {
         self.team_types
             .iter()
             .find(|(root, _)| root == folder)
@@ -1018,6 +1076,7 @@ impl Config {
                     .insert(entry.name.clone(), snapshot_of_profile(profile));
             }
         }
+        folder.clusters = self.cluster_snapshots(root);
         folder.connection_types = self.team_types(root).and_then(safeguards_snapshot);
         folder.known_hosts = team_known_hosts_entries(root);
         trust.folders.retain(|trusted| trusted.root != folder.root);
@@ -1176,6 +1235,23 @@ impl Config {
             );
             push_review(&mut review, item, found);
         }
+        let mut ids: Vec<String> = trusted.clusters.keys().cloned().collect();
+        let cluster_now = self.cluster_snapshots(root);
+        ids.extend(cluster_now.keys().cloned());
+        // A file that does not load is shown with its problem, not reviewed (as a server).
+        let broken = self.broken_cluster_ids(root);
+        ids.retain(|id| !broken.contains(id));
+        ids.sort();
+        ids.dedup();
+        for id in ids {
+            let item = ReviewItem::Cluster(id.clone());
+            let found = changes(
+                &item.label(),
+                trusted.clusters.get(&id),
+                cluster_now.get(&id),
+            );
+            push_review(&mut review, item, found);
+        }
         let types_now = self.team_types(root).and_then(safeguards_snapshot);
         let item = ReviewItem::ConnectionTypes;
         let found = changes(
@@ -1262,6 +1338,19 @@ impl Config {
                         .and_then(|p| p.state.as_ref().ok())
                         .map(snapshot_of_profile);
                     set_snapshot(&mut folder.profiles, name.clone(), now);
+                }
+                ReviewItem::Cluster(id) => {
+                    let now = self
+                        .cluster_entries()
+                        .iter()
+                        .find(|entry| {
+                            entry.key.folder.as_ref() == Some(root) && entry.key.id == *id
+                        })
+                        .and_then(|entry| match &entry.state {
+                            ClusterState::Loaded(cluster) => Some(snapshot_of_cluster(cluster)),
+                            ClusterState::Broken(_) | ClusterState::Unreachable => None,
+                        });
+                    set_snapshot(&mut folder.clusters, id.clone(), now);
                 }
                 ReviewItem::ConnectionTypes => {
                     folder.connection_types = self.team_types(root).and_then(safeguards_snapshot);
@@ -1974,19 +2063,31 @@ struct FoundRoute<'a> {
 
 /// Replaces the variables of one text value after another, gathering the missing `${user.…}`
 /// (in order, each once) and every other problem, so they are all given together.
-struct Replacer<'a> {
+pub(crate) struct Replacer<'a> {
     user: &'a UserVariables,
     environment: &'a dyn Fn(&str) -> Option<String>,
     /// `user.<name>`.
-    missing: Vec<String>,
-    problems: Vec<String>,
+    pub(crate) missing: Vec<String>,
+    pub(crate) problems: Vec<String>,
 }
 
-impl Replacer<'_> {
+impl<'a> Replacer<'a> {
+    pub(crate) fn new(
+        user: &'a UserVariables,
+        environment: &'a dyn Fn(&str) -> Option<String>,
+    ) -> Self {
+        Replacer {
+            user,
+            environment,
+            missing: Vec::new(),
+            problems: Vec::new(),
+        }
+    }
+
     /// `text` with its variables replaced, once: a value is never read again as a variable.
     /// `None` when one is missing or the text is malformed (said in `missing` or `problems`).
     /// `label` names the field; `from` is appended to a problem (the folder file).
-    fn replace(&mut self, label: &str, from: &str, text: &str) -> Option<String> {
+    pub(crate) fn replace(&mut self, label: &str, from: &str, text: &str) -> Option<String> {
         let pieces = match vars::parse(text) {
             Ok(pieces) => pieces,
             Err(error) => {

@@ -414,6 +414,20 @@ impl Core {
         ))
     }
 
+    /// A cluster entry ready to use (SSH-102): its team folder trusted and the entry as it was
+    /// then, this person's variables replaced and every name checked. What runs `kubectl` for
+    /// it is [`crate::kube::Kubectl::for_cluster`].
+    pub fn resolve_cluster(
+        &self,
+        key: &spelaionssh_config::ClusterKey,
+    ) -> Result<spelaionssh_config::ResolvedCluster, spelaionssh_config::ClusterError> {
+        self.shared
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .resolve_cluster(key)
+    }
+
     /// Opens a session in a pod's container through the `kubectl` of `key`'s host (SSH-104,
     /// CONT-10): its shell or its followed logs, on an exec channel with a PTY of the host's
     /// connection, as a container's are, through the host's whole route. The host's kubeconfig

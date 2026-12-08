@@ -14,6 +14,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::atomic;
+use crate::clusters::CLUSTERS_DIR;
 use crate::folder::{SERVERS_DIR, TEAM_DIR};
 use crate::model::SCHEMA_VERSION;
 use crate::problem::FileProblem;
@@ -224,7 +225,7 @@ fn save(personal: &Path, open: &OpenFoldersFile) -> Result<(), OpenFolderError> 
 /// names, sizes and times are read, never a file's text.
 pub fn files_fingerprint(personal: &Path, folders: &[FolderRoot]) -> u64 {
     let mut hasher = DefaultHasher::new();
-    for dir in [SERVERS_DIR, TUNNELS_DIR] {
+    for dir in [SERVERS_DIR, TUNNELS_DIR, CLUSTERS_DIR] {
         walk(&personal.join(dir), &mut hasher);
     }
     for file in [

@@ -1773,7 +1773,7 @@ export type RestoredWindowItem_Serialize = {
 };
 
 /**  What of a team folder an item of the review is. */
-export type ReviewItemKind = { kind: "server"; id: string } | { kind: "folderFile"; path: string } | { kind: "profile"; name: string } | { kind: "connectionTypes" } | { kind: "knownHosts" };
+export type ReviewItemKind = { kind: "server"; id: string } | { kind: "folderFile"; path: string } | { kind: "profile"; name: string } | { kind: "cluster"; id: string } | { kind: "connectionTypes" } | { kind: "knownHosts" };
 
 /**
  *  An item of a team folder that is not as it was when trusted, field by field. The page

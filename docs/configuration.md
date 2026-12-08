@@ -39,6 +39,8 @@ infra/                          a git repository
     │       └── core-switch.toml
     ├── tunnels/                network profiles: bastions and proxies (shared with SpelaionDB)
     │   └── bastion-eu.toml
+    ├── clusters/               Kubernetes entries: a context, a namespace, which pods
+    │   └── payments.toml
     ├── known_hosts             the team's reviewed server keys (shared)
     ├── connection-types.toml   the team's environment types (shared)
     └── connections/            SpelaionDB's database connections; SpelaionSSH does not read them
@@ -202,6 +204,25 @@ A server's `env` is read as SpelaionDB reads it: case does not matter, and `prod
 safeguard only adds up, so `confirm_data_changes = false` never makes `prod` unguarded. A type
 no file defines is an error that names it, and while a `connection-types.toml` does not load,
 no server with an `env` is used. A team folder's types count once you trust the folder.
+
+### `clusters/payments.toml`
+
+A Kubernetes entry (CONT-11, ADR-015): which context, which namespace and which of its pods.
+The context is a variable, since each person's kubeconfig names the same cluster its own way;
+nothing in the file is a credential, and nothing in it names a program or a kubeconfig: those
+are only yours (`[kubernetes]` of `ssh/settings.toml`). See [Clusters](#clusters).
+
+```toml
+#:schema https://spelaion.dev/schema/ssh/cluster.schema.json
+schema_version = 1
+name = "Payments"
+env = "prod"
+context = "${user.kube_context}"
+namespace = "payments"
+
+[selector]
+app = "payments-api"
+```
 
 ### `known_hosts`
 
@@ -457,19 +478,21 @@ and the command line never do.
 ### `ssh/trusted-folders.toml`
 
 Written by the app. For each team folder you trust, a snapshot of every server and folder
-file (every field but the display name and the description), every network profile, of
-`known_hosts` entry by entry and of the environment types' safeguards (not their names or
+file (every field but the display name and the description), every network profile, every
+cluster (the same), of `known_hosts` entry by entry and of the environment types' safeguards (not their names or
 tones). After a `git pull`, a server whose file, a `_folder.toml` above it, its network
 profile in the folder, the environment types or the folder's `known_hosts` differ from their
 snapshots is not used: what changed is shown to you field by field (`servers/prod/web.toml:
 host`, before and after, as written: no variable replaced; `known_hosts: bastion` for each
 entry gone or new), and accepting it records the new snapshots of that server's items only
-(and of the folder's `known_hosts`). A new server, folder file or profile is a change too. A repository cannot write
+(and of the folder's `known_hosts`). A cluster is held back the same way when its own file or
+the environment types differ. A new server, folder file, profile or cluster is a change too. A
+repository cannot write
 this file, and a folder trusted in SpelaionDB is asked about again here. A file of the folder
 that does not load is not recorded: once it loads, it is new.
 
-The app also reviews a whole folder at once (SSH-84): every server, folder file and profile
-that changed, is new or is gone, the environment types' safeguards and `known_hosts`, each an
+The app also reviews a whole folder at once (SSH-84): every server, folder file, profile and
+cluster that changed, is new or is gone, the environment types' safeguards and `known_hosts`, each an
 item you accept on its own or all together. Accepting an item records that item's snapshot
 and nothing else, and only as you were shown it: if its file changed again while you read
 it, nothing is accepted and you read it again. A file that does not load is not an item: it
@@ -729,6 +752,52 @@ time_limit = 60            # seconds it may run before connecting; 60 when absen
   The file explorer, transfers, forwards and tools that open the server's route without a
   session do not run it yet.
 
+## Clusters
+
+A file under `clusters/`, in your personal folder or in a team folder, is a Kubernetes entry
+(CONT-11, ADR-015): one context, one namespace, and which of its pods it means. Its id is its
+path there without `.toml`, as a server's.
+
+```toml
+schema_version = 1
+name = "Payments"                 # the file's name when absent
+description = "The payments API"
+env = "prod"                      # an environment type, as a server's
+context = "${user.kube_context}"  # the context of your kubeconfig; usually a variable
+namespace = "payments"
+server = "kubehost"               # optional: a server of this same folder whose kubectl
+                                  # reaches the cluster (CONT-10); absent: your own kubectl
+
+[selector]                        # optional: the pods with all these labels
+app = "payments-api"
+
+# or, instead of [selector]: one workload's pods
+# [workload]
+# kind = "deployment"             # deployment, statefulset, daemonset or job
+# name = "payments-api"
+```
+
+- **Each person, their own context.** Kubeconfigs name contexts as each person set them up, so
+  a team writes `${user.kube_context}` (or any variable) and each member gives theirs once.
+  Every call names the context; the kubeconfig's current one is never used or changed.
+- **No credentials, no programs.** The file has no field for a token, a password, a `kubectl`
+  or a kubeconfig: the credentials stay in each person's kubeconfig, and the program and the
+  kubeconfig are only `[kubernetes]` of your `ssh/settings.toml`. A cluster that names one is
+  refused, saying so, and so is any field the file does not know.
+- **Names are checked once variables are replaced**: a context that is empty, starts with `-`
+  or holds a control character; a namespace that is not a DNS label; a label key or value, or a
+  workload's name, that is not one. Nothing that fails reaches `kubectl`, which also receives
+  each as one argument (ADR-022).
+- **`server`** names a server of the same folder, by id: a team's cluster a server of that
+  team folder, never one of yours. That server's own `kubectl` and kubeconfig are used, on its
+  connection, under the server's own trust and review.
+- **In a team folder** a cluster is trusted and reviewed like a server (ADR-014): nothing of it
+  is used until the folder is trusted, and a pulled change (its namespace, its context, its
+  labels, its server, its type) waits for your review, field by field
+  (`clusters/payments.toml: namespace`). Its display name and description are not reviewed.
+- At most one of `[selector]` and `[workload]`; with neither, the entry means every pod of the
+  namespace.
+
 ## Variables
 
 | Form | Value |
@@ -823,7 +892,10 @@ cannot turn agent access on), a server whose profile does not exist in the team 
 cannot be used (`[ssm]`, `[kubernetes]`), a malformed variable, an invalid secret reference, a
 password written in a file or inside a `cmd:`, a private key anywhere in the folder (or named
 by an `identity_file` inside the repository), and an `agents.toml` or a `tools.toml` in it (a
-server that tries to name a program fails as an unknown field). It warns about a
+server that tries to name a program fails as an unknown field), and a cluster that names a
+`kubectl`, a kubeconfig or anything else it does not know, a context or a namespace `kubectl`
+would not take, a label or a workload that is not one, a type no file defines, or a server
+that is not in the folder. It warns about a
 `known_hosts` line SSH would not read, a guarded server with agent forwarding, and
 `legacy_algorithms` turned on; `--strict` makes warnings fail too. Run it in the repository's CI and before a commit:
 
