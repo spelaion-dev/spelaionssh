@@ -43,7 +43,6 @@ mod log;
 mod proxy;
 mod route;
 mod secret;
-mod short_key;
 mod stream;
 mod x11;
 
