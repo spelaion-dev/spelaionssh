@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chosenLanguage, systemLanguage } from "../src/language.ts";
-import { CONNECTIONS, HIDDEN, toggled } from "../src/sidePanel.ts";
+import { CONNECTIONS, CONTAINERS, HIDDEN, pressed, toggled } from "../src/sidePanel.ts";
 
 test("the interface takes the first of the system's languages that it has", () => {
   assert.equal(systemLanguage(["es-ES", "en-US"]), "es");
@@ -22,6 +22,13 @@ test("a system in neither language gets English", () => {
 test("Ctrl+B hides the side panel and brings it back", () => {
   assert.equal(toggled(CONNECTIONS), HIDDEN);
   assert.equal(toggled(HIDDEN), CONNECTIONS);
+  assert.equal(toggled(CONTAINERS), HIDDEN);
+});
+
+test("this machine's containers are a view of the side panel, hidden when pressed again", () => {
+  assert.equal(pressed(CONNECTIONS, "containers"), CONTAINERS);
+  assert.equal(pressed(CONTAINERS, "containers"), HIDDEN);
+  assert.equal(pressed(CONTAINERS, "connections"), CONNECTIONS);
 });
 
 test("the settings choose the language, or leave it to the system", () => {

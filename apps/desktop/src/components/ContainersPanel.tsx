@@ -1,9 +1,9 @@
 import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { type ContainerActionItem, type ContainerItem, type ContainerSessionItem, commands, type HostContainersItem } from "../bindings";
-import type { Tab } from "../connections";
-import { type ContainerTab, confirmations, filtered, stateKey } from "../containers";
+import { type ContainerActionItem, type ContainerItem, type ContainerSessionItem, type CommandError, commands, type HostContainersItem } from "../bindings";
+import { type ContainersOf, type ContainerTab, confirmationsOf, filtered, placeOf, stateKey } from "../containers";
 import { errorText } from "../errorText";
+import { shownKeys } from "../keymap";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
 
@@ -15,18 +15,21 @@ type Listing =
 /** Where a container's session opens. */
 export type OpenIn = "pane" | "tab";
 
-/** A host's containers beside its session's terminal (SSH-95, CONT-1 to CONT-4): their state as
- *  text, a filter, and a shell, the logs, start, stop and restart. A change asks first, twice on
- *  a server whose environment type is guarded. The arrows move in the list, Enter opens the
- *  shell, Escape closes the panel. */
+/** A host's containers beside its session's terminal (SSH-95, CONT-1 to CONT-4), or this
+ *  machine's own in the side panel (SSH-183, CONT-13): their state as text, a filter, and a
+ *  shell, the logs, start, stop and restart. A change asks first, twice on a server whose
+ *  environment type is guarded. The arrows move in the list, Enter opens the shell, Escape
+ *  closes the panel. This machine's open in a tab of their own. */
 export function ContainersPanel({
-  host,
+  of,
   onOpen,
   onClose,
 }: {
-  /** The host's tab: its connection, its name and whether its type is guarded. */
-  host: Tab;
-  onOpen: (container: ContainerTab, where: OpenIn) => void;
+  /** Whose: a host's tab (its connection, its name and whether its type is guarded), or this
+   *  machine. */
+  of: ContainersOf;
+  /** Opens a container's session; says why it did not open, or `null`. */
+  onOpen: (container: ContainerTab, where: OpenIn) => Promise<CommandError | null>;
   onClose: () => void;
 }) {
   const { t } = useTranslation("shell");
@@ -39,12 +42,13 @@ export function ContainersPanel({
   const [asking, setAsking] = useState<{ readonly action: ContainerActionItem; readonly name: string; readonly step: 1 | 2 } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const hostKey = of.kind === "host" ? of.tab.key : null;
   const load = useCallback(async () => {
-    const result = await commands.hostContainers(host.key);
+    const result = hostKey === null ? await commands.localContainers() : await commands.hostContainers(hostKey);
     setListing(
       result.status === "ok" ? { kind: "loaded", host: result.data } : { kind: "failed", message: errorText(t, "open", result.error) },
     );
-  }, [host.key, t]);
+  }, [hostKey, t]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -56,19 +60,27 @@ export function ContainersPanel({
   const shown = listing.kind === "loaded" && listing.host.kind === "listed" ? filtered(listing.host.containers, filter) : [];
   const current: ContainerItem | undefined = shown[Math.min(selected, shown.length - 1)];
 
+  // This machine's containers are in the side panel, beside no session: they open in a tab.
+  const where: OpenIn = of.kind === "host" ? openIn : "tab";
+  const openNamed = async (name: string, session: ContainerSessionItem) => {
+    if (!engine) return;
+    setNotice(null);
+    const error = await onOpen({ engine, name, session, on: placeOf(of) }, where);
+    if (error !== null) setNotice(errorText(t, "open", error));
+  };
   const open = (session: ContainerSessionItem) => {
-    if (engine && current) onOpen({ engine, name: current.name, session }, openIn);
+    if (current) void openNamed(current.name, session);
   };
   const act = async (action: ContainerActionItem, name: string) => {
     if (!engine) return;
     setNotice(null);
-    const result = await commands.containerAction(host.key, engine, name, action);
+    const result = hostKey === null ? await commands.localContainerAction(engine, name, action) : await commands.containerAction(hostKey, engine, name, action);
     if (result.status === "error") setNotice(errorText(t, "open", result.error));
     await load();
   };
   const confirm = () => {
     if (!asking) return;
-    if (asking.step < confirmations(host.guardedType !== null)) {
+    if (asking.step < confirmationsOf(of)) {
       setAsking({ ...asking, step: 2 });
       return;
     }
@@ -106,7 +118,7 @@ export function ContainersPanel({
   const body = () => {
     switch (listing.kind) {
       case "loading":
-        return <p className="containers-note">{t("containers.loading")}</p>;
+        return <p className="containers-note">{t(of.kind === "host" ? "containers.loading" : "containers.local.loading")}</p>;
       case "failed":
         return (
           <p className="containers-note containers-trouble" role="alert">
@@ -117,7 +129,7 @@ export function ContainersPanel({
       case "loaded":
         switch (listing.host.kind) {
           case "noEngine":
-            return <p className="containers-note">{t("containers.noEngine")}</p>;
+            return <p className="containers-note">{t(of.kind === "host" ? "containers.noEngine" : "containers.local.noEngine")}</p>;
           case "notAllowed":
             return (
               <p className="containers-note" role="status">
@@ -126,7 +138,7 @@ export function ContainersPanel({
             );
           case "listed":
             return shown.length === 0 ? (
-              <p className="containers-note">{t(filter === "" ? "containers.none" : "containers.noMatch")}</p>
+              <p className="containers-note">{t(filter !== "" ? "containers.noMatch" : of.kind === "host" ? "containers.none" : "containers.local.none")}</p>
             ) : (
               <ul
                 ref={list}
@@ -147,7 +159,7 @@ export function ContainersPanel({
                       aria-selected={container === current}
                       className="containers-row"
                       onClick={() => setSelected(index)}
-                      onDoubleClick={() => engine && onOpen({ engine, name: container.name, session: "shell" }, openIn)}
+                      onDoubleClick={() => void openNamed(container.name, "shell")}
                     >
                       <span className="containers-name">{container.name}</span>
                       <span className={container.state.state === "running" ? "badge tone-green" : "badge tone-neutral"}>
@@ -172,26 +184,19 @@ export function ContainersPanel({
   };
 
   const disabled = !engine || !current;
-  return (
-    <aside
-      className="containers-panel"
-      aria-label={t("containers.title", { name: host.name })}
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && !asking) {
-          event.preventDefault();
-          onClose();
-        }
-      }}
-    >
-      <div className="containers-header">
-        <h3 className="containers-heading">{t("containers.heading")}</h3>
-        <button type="button" className="icon-button" aria-label={t("containers.refresh")} title={t("containers.refresh")} onClick={() => void load()}>
-          <Icon name="reached" />
-        </button>
-        <button type="button" className="icon-button" aria-label={t("containers.close")} title={t("containers.close")} onClick={onClose}>
-          <Icon name="close" />
-        </button>
-      </div>
+  const refresh = (
+    <button type="button" className="icon-button" aria-label={t("containers.refresh")} title={t("containers.refresh")} onClick={() => void load()}>
+      <Icon name="reached" />
+    </button>
+  );
+  const onPanelKey = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key === "Escape" && !asking) {
+      event.preventDefault();
+      onClose();
+    }
+  };
+  const content = (
+    <>
       <input
         className="field-input containers-filter"
         type="search"
@@ -234,20 +239,24 @@ export function ContainersPanel({
             {t(`containers.${action}`)}
           </button>
         ))}
-        <label className="containers-open-in">
-          <span>{t("containers.openIn")}</span>
-          <select className="field-input" value={openIn} onChange={(event) => setOpenIn(event.target.value === "tab" ? "tab" : "pane")}>
-            <option value="pane">{t("containers.inPane")}</option>
-            <option value="tab">{t("containers.inTab")}</option>
-          </select>
-        </label>
+        {of.kind === "host" && (
+          <label className="containers-open-in">
+            <span>{t("containers.openIn")}</span>
+            <select className="field-input" value={openIn} onChange={(event) => setOpenIn(event.target.value === "tab" ? "tab" : "pane")}>
+              <option value="pane">{t("containers.inPane")}</option>
+              <option value="tab">{t("containers.inTab")}</option>
+            </select>
+          </label>
+        )}
       </div>
       {asking && (
         <Dialog title={t(`containers.ask.${asking.action}`, { name: asking.name })} size="sm" onCancel={() => setAsking(null)}>
           <p className="dialog-text">
-            {asking.step === 1
-              ? t("containers.ask.body", { name: asking.name, host: host.name })
-              : t("containers.ask.guarded", { name: asking.name, type: host.guardedType ?? "" })}
+            {asking.step === 2 && of.kind === "host"
+              ? t("containers.ask.guarded", { name: asking.name, type: of.tab.guardedType ?? "" })
+              : of.kind === "host"
+                ? t("containers.ask.body", { name: asking.name, host: of.tab.name })
+                : t("containers.local.body", { name: asking.name })}
           </p>
           <div className="dialog-actions">
             <button type="button" className="button" data-autofocus onClick={() => setAsking(null)}>
@@ -259,6 +268,47 @@ export function ContainersPanel({
           </div>
         </Dialog>
       )}
-    </aside>
+    </>
   );
+  switch (of.kind) {
+    case "host":
+      return (
+        <aside className="containers-panel" aria-label={t("containers.title", { name: of.tab.name })} onKeyDown={onPanelKey}>
+          <div className="containers-header">
+            <h3 className="containers-heading">{t("containers.heading")}</h3>
+            {refresh}
+            <button type="button" className="icon-button" aria-label={t("containers.close")} title={t("containers.close")} onClick={onClose}>
+              <Icon name="close" />
+            </button>
+          </div>
+          {content}
+        </aside>
+      );
+    case "local":
+      // A view of the side panel, as the transfers and the forwards are.
+      return (
+        <aside id="containers-panel" className="sidebar" aria-labelledby={`${id}-title`} onKeyDown={onPanelKey}>
+          <div className="sidebar-header">
+            <h2 id={`${id}-title`} className="sidebar-title">
+              {t("views.localContainers")}
+            </h2>
+            {refresh}
+            <button
+              type="button"
+              className="icon-button"
+              aria-label={t("sidePanel.hide")}
+              title={shownKeys("toggle_side_panel") === "" ? t("sidePanel.hide") : t("withShortcut", { label: t("sidePanel.hide"), shortcut: shownKeys("toggle_side_panel") })}
+              onClick={onClose}
+            >
+              <Icon name="hideSidePanel" />
+            </button>
+          </div>
+          <div className="containers-side">{content}</div>
+        </aside>
+      );
+    default: {
+      const unknown: never = of;
+      return unknown;
+    }
+  }
 }

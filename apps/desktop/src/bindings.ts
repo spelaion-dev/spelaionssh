@@ -351,6 +351,26 @@ export const commands = {
 	containerAction: (key: ConnectionKeyItem_Deserialize, engine: ContainerEngineItem, name: string, action: ContainerActionItem) => typedError<null, CommandError>(__TAURI_INVOKE("container_action", { key, engine, name, action })),
 	/**  Opens a container's shell or its followed logs as a session (CONT-2, CONT-3). */
 	openContainerSession: (key: ConnectionKeyItem_Deserialize, engine: ContainerEngineItem, name: string, session: ContainerSessionItem, size: TerminalSizeItem) => typedError<SessionIdItem, CommandError>(__TAURI_INVOKE("open_container_session", { key, engine, name, session, size })),
+	/**
+	 *  This machine's engine (SSH-183, CONT-13), found on the person's own `PATH` without running
+	 *  it; `None` where neither `docker` nor `podman` is, and the window shows nothing of it then.
+	 */
+	localEngine: () => typedError<ContainerEngineItem | null, CommandError>(__TAURI_INVOKE("local_engine")),
+	/**
+	 *  This machine's own containers (SSH-183, CONT-13): its Docker, else its Podman, with the
+	 *  person's own context. The core runs the engine from a list of arguments, never a shell.
+	 */
+	localContainers: () => typedError<HostContainersItem, CommandError>(__TAURI_INVOKE("local_containers")),
+	/**
+	 *  Starts, stops or restarts one of this machine's containers (SSH-183); the page has asked the
+	 *  person first, and the core checks the name.
+	 */
+	localContainerAction: (engine: ContainerEngineItem, name: string, action: ContainerActionItem) => typedError<null, CommandError>(__TAURI_INVOKE("local_container_action", { engine, name, action })),
+	/**
+	 *  Opens a shell in one of this machine's containers, or its followed logs, as a session on
+	 *  this machine (SSH-183).
+	 */
+	openLocalContainerSession: (engine: ContainerEngineItem, name: string, session: ContainerSessionItem, size: TerminalSizeItem) => typedError<SessionIdItem, CommandError>(__TAURI_INVOKE("open_local_container_session", { engine, name, session, size })),
 	getSettings: () => typedError<SettingsState_Serialize, CommandError>(__TAURI_INVOKE("get_settings")),
 	settingsLimits: () => typedError<SettingsLimits, CommandError>(__TAURI_INVOKE("settings_limits")),
 	/**
@@ -967,6 +987,12 @@ export type ContainerItem = {
 	status: string,
 	labels: { [key in string]: string },
 };
+
+/**
+ *  Where a container of a tab runs: on its tab's host, over its connection, or on this machine
+ *  (SSH-183). A split, a duplicate or a moved tab opens it again in the same place.
+ */
+export type ContainerPlaceItem = "host" | "local";
 
 export type ContainerSessionItem = "shell" | "logs";
 
@@ -1677,6 +1703,8 @@ export type MovedContainer = {
 	engine: ContainerEngineItem,
 	name: string,
 	session: ContainerSessionItem,
+	/**  On its tab's host or on this machine (SSH-183). */
+	on: ContainerPlaceItem,
 };
 
 /**  A moved tab's environment type: its name and tone. */

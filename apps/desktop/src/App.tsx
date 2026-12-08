@@ -13,6 +13,7 @@ const PADLOCKS: Record<ExchangeTone, IconName> = {
 };
 import { problemText } from "./problems";
 import {
+  type CommandError,
   commands,
   events,
   type MissingValuesItem,
@@ -37,7 +38,7 @@ import { Sidebar } from "./components/Sidebar";
 import { TabStrip } from "./components/TabStrip";
 import { ContainersPanel, type OpenIn } from "./components/ContainersPanel";
 import { TerminalView } from "./components/TerminalView";
-import { type ContainerTab, containerTab } from "./containers";
+import { type ContainersOf, type ContainerTab, containerTab, localContainerTab } from "./containers";
 import { UpdateDialog, UpdateNotice } from "./components/Updates";
 import { TransfersPanel, useTransfers } from "./components/TransfersPanel";
 import { ForwardsPanel, useForwards } from "./components/ForwardsPanel";
@@ -103,6 +104,9 @@ const LAYOUT_SAVE_DELAY_MS = 400;
 
 /** The size a session opens at, before its terminal has fitted its pane and said its own. */
 const OPENING_SIZE = { cols: 120, rows: 32 };
+
+/** The side panel's containers are this machine's (SSH-183). */
+const THIS_MACHINE_PANEL: ContainersOf = { kind: "local" };
 
 /** The window: the activity bar, the side panel, and the tab strip over the sessions. The
  *  settings it applies are what the configuration last saved, from any window (SSH-48); the
@@ -505,14 +509,46 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   /** The pane whose host's containers are shown beside it (SSH-95), if any. */
   const [containersFor, setContainersFor] = useState<number | null>(null);
 
+  /** Whether this machine has Docker or Podman (SSH-183): asked once, without running it. Its
+   *  containers are shown nowhere without one. */
+  const [localEngine, setLocalEngine] = useState(false);
+  useEffect(() => {
+    void commands.localEngine().then((result) => setLocalEngine(result.status === "ok" && result.data !== null));
+  }, []);
+
+  /** Opens `container`'s session where it runs: on the host of `of`'s connection, or on this
+   *  machine (SSH-183). */
+  const containerSession = (of: Tab, container: ContainerTab) => {
+    switch (container.on) {
+      case "host":
+        return commands.openContainerSession(of.key, container.engine, container.name, container.session, OPENING_SIZE);
+      case "local":
+        return commands.openLocalContainerSession(container.engine, container.name, container.session, OPENING_SIZE);
+      default: {
+        const unknown: never = container.on;
+        return unknown;
+      }
+    }
+  };
+
   /** Opens a container's session of `host`'s server, in a pane beside it or in a tab of its own
-   *  (SSH-95): its shell or its logs, on the host's connection. */
-  const openContainer = async (host: Tab, container: ContainerTab, where: OpenIn) => {
-    const result = await commands.openContainerSession(host.key, container.engine, container.name, container.session, OPENING_SIZE);
-    if (result.status === "error") return;
+   *  (SSH-95): its shell or its logs, on the host's connection. Says why it did not open. */
+  const openContainer = async (host: Tab, container: ContainerTab, where: OpenIn): Promise<CommandError | null> => {
+    const result = await containerSession(host, container);
+    if (result.status === "error") return result.error;
     const id = newTabId();
     const tab = containerTab(host, container, result.data, id);
     setTabs((now) => (where === "pane" ? splitTab(now, host.id, "row", tab) : addedTab(now, tab)));
+    return null;
+  };
+
+  /** Opens a session of one of this machine's containers in a tab of its own (SSH-183). */
+  const openLocalContainer = async (container: ContainerTab): Promise<CommandError | null> => {
+    const result = await commands.openLocalContainerSession(container.engine, container.name, container.session, OPENING_SIZE);
+    if (result.status === "error") return result.error;
+    const tab = localContainerTab(container, result.data, newTabId());
+    setTabs((now) => addedTab(now, tab));
+    return null;
   };
 
   const duplicateTab = (id: number) => {
@@ -544,7 +580,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     if (of.container) {
       // A container's pane opens the same container again.
       const container = of.container;
-      void commands.openContainerSession(of.key, container.engine, container.name, container.session, OPENING_SIZE).then((result) => {
+      void containerSession(of, container).then((result) => {
         if (result.status !== "ok") return;
         const id = newTabId();
         setTabs((now) => splitTab(now, focused, direction, containerTab(of, container, result.data, id)));
@@ -754,6 +790,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       case "forwards_panel":
         setPanel((current) => pressed(current, "forwards"));
         return;
+      case "local_containers":
+        if (localEngine) setPanel((current) => pressed(current, "containers"));
+        return;
       case "full_screen":
         void commands.toggleFullScreen();
         return;
@@ -881,6 +920,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         settingsOpen={settingsOpen !== null}
         activeTransfers={activeCount(transfers)}
         runningForwards={runningCount(forwards)}
+        localEngine={localEngine}
         onPress={(view) => setPanel((current) => pressed(current, view))}
         onSettings={() => openSettings()}
       />
@@ -898,6 +938,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       )}
       {panel.kind === "transfers" && <TransfersPanel transfers={transfers} onHide={() => setPanel(HIDDEN)} />}
       {panel.kind === "forwards" && <ForwardsPanel forwards={forwards} onHide={() => setPanel(HIDDEN)} />}
+      {panel.kind === "containers" && localEngine && (
+        <ContainersPanel of={THIS_MACHINE_PANEL} onOpen={(container) => openLocalContainer(container)} onClose={() => setPanel(HIDDEN)} />
+      )}
       <main className="main" aria-label={t("sessions.label")}>
         {(() => {
           const offer = offered(update);
@@ -979,10 +1022,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                     </div>
                     {containersFor === paneId && !pane.container && (
                       <ContainersPanel
-                        host={pane}
-                        onOpen={(container, where) => {
-                          void openContainer(pane, container, where);
-                        }}
+                        of={{ kind: "host", tab: pane }}
+                        onOpen={(container, where) => openContainer(pane, container, where)}
                         onClose={() => setContainersFor(null)}
                       />
                     )}
@@ -1022,6 +1063,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       {paletteOpen && (
         <CommandPalette
           hasTab={tabs.active !== null}
+          hidden={localEngine ? [] : ["local_containers"]}
           onCancel={() => setPaletteOpen(false)}
           onRun={(id) => {
             setPaletteOpen(false);

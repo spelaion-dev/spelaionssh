@@ -5,7 +5,8 @@
     "connections": "Connections",
     "transfers": "Transfers",
     "transfersActive": "Transfers ({{count}} in progress)",
-    "forwardsRunning": "Forwards ({{count}} running)"
+    "forwardsRunning": "Forwards ({{count}} running)",
+    "localContainers": "This machine's containers"
   },
   "sidePanel": {
     "hide": "Hide side panel"
@@ -997,7 +998,8 @@
       "containers": "Show or hide the server's containers",
       "keys_page": "Keys and agents",
       "known_hosts": "Known hosts",
-      "import_openssh": "Import from OpenSSH…"
+      "import_openssh": "Import from OpenSSH…",
+      "local_containers": "Show or hide this machine's containers"
     }
   },
   "shortcuts": {
@@ -1242,6 +1244,13 @@
       "restart": "Restart {{name}}?",
       "body": "The container {{name}} on {{host}} changes for everyone who uses it.",
       "guarded": "{{name}} runs on a {{type}} server. Do it anyway?"
+    },
+    "local": {
+      "title": "Containers of this machine",
+      "loading": "Asking this machine for its containers…",
+      "noEngine": "This machine has neither docker nor podman.",
+      "none": "This machine has no containers.",
+      "body": "The container {{name}} on this machine changes for everyone who uses it."
     }
   },
   "forwards": {

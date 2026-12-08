@@ -18,7 +18,7 @@ use tauri::{Manager, WebviewWindow};
 use tauri_specta::Event;
 
 use crate::connections::{ConnectionKeyItem, EnvironmentNameItem, ProtocolItem, ToneItem};
-use crate::containers::{ContainerEngineItem, ContainerSessionItem};
+use crate::containers::{ContainerEngineItem, ContainerPlaceItem, ContainerSessionItem};
 use crate::error::{CmdResult, CommandError};
 use crate::sessions::{QuickItem, SessionIdItem};
 
@@ -57,6 +57,8 @@ pub struct MovedContainer {
     pub engine: ContainerEngineItem,
     pub name: String,
     pub session: ContainerSessionItem,
+    /// On its tab's host or on this machine (SSH-183).
+    pub on: ContainerPlaceItem,
 }
 
 /// A moved tab's environment type: its name and tone.

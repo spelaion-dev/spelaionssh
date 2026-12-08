@@ -134,6 +134,17 @@ lost, so the smoke step waits for the prompt before typing.
 A container's tab moves to another window with its container (`MovedTab.container`), and is
 left out of the saved workspace like a quick connection: restored, it would be the host's.
 The panel is also the palette's "containers" command, with Ctrl+Shift+K as its fixed keys.
+This machine's containers (SSH-183, CONT-13): the same panel (`ContainersOf` `{ kind: "local" }`)
+as a view of the side panel, "This machine's containers" in the activity bar and the palette's
+`local_containers`, over `local_engine`, `local_containers`, `local_container_action` and
+`open_local_container_session`, which use `LocalEngines::default()` (the person's own `PATH` and
+environment). Both are there only when `local_engine` (the engine found on the `PATH`, nothing
+run) names one; the page asks once when the window starts. A change asks once (this machine has
+no environment type). A shell or the logs open in a tab of their own, a `Tab` with the key
+`THIS_MACHINE` (`local:containers`, which no configuration id can be) and `container.on` set to
+`"local"`, so a split, a duplicate or a moved tab opens it again on this machine. The smoke step
+opens testing/docker's target (`SMOKE_LOCAL_CONTAINER`, `SMOKE_COMPOSE_PROJECT`) where the runner
+has an engine, and checks that neither the activity bar nor the palette offers it where none is.
 Copy and paste (SSH-24): each system's keys, the terminal's menu, the mouse's buttons and
 select-to-copy as the settings say, and a paste of several lines that waits for the person,
 saying so on a guarded environment. A session on legacy algorithms names them in an amber
