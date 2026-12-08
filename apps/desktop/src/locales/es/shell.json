@@ -13,6 +13,11 @@
     "ssh": "SSH",
     "telnet": "Telnet"
   },
+  "environmentTypes": {
+    "dev": "Desarrollo",
+    "test": "Pruebas",
+    "prod": "Producción"
+  },
   "connections": {
     "emptyTitle": "Aún no hay conexiones",
     "emptyText": "Añade un servidor al que conectarte y ábrelo desde aquí en una pestaña.",

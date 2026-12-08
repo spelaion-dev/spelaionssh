@@ -17,7 +17,7 @@ use spelaionssh_desktop_macros::command;
 use tauri::{Manager, WebviewWindow};
 use tauri_specta::Event;
 
-use crate::connections::{ConnectionKeyItem, ProtocolItem, ToneItem};
+use crate::connections::{ConnectionKeyItem, EnvironmentNameItem, ProtocolItem, ToneItem};
 use crate::error::{CmdResult, CommandError};
 use crate::sessions::{QuickItem, SessionIdItem};
 
@@ -36,7 +36,8 @@ pub struct MovedTab {
     pub user: Option<String>,
     /// SSH or Telnet: only an SSH server has files to show (SSH-53).
     pub protocol: ProtocolItem,
-    pub guarded_type: Option<String>,
+    /// Its environment type's name when that type is guarded (asks before a paste).
+    pub guarded_type: Option<EnvironmentNameItem>,
     /// Its environment type as it shows (SSH-131).
     pub environment: Option<MovedEnvironment>,
     pub custom_name: Option<String>,
@@ -50,7 +51,7 @@ pub struct MovedTab {
 /// A moved tab's environment type: its name and tone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct MovedEnvironment {
-    pub name: String,
+    pub name: EnvironmentNameItem,
     pub tone: ToneItem,
 }
 

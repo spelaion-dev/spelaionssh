@@ -247,6 +247,22 @@ async function environments(page) {
   if (!tabs.some((t) => t.includes("Smoke key") && t.includes("Production"))) throw new Error(`no "Production" in its tab: ${tabs}`);
   const header = await driver.evaluate(`document.querySelector('.tab-panel:not([hidden]) .pane-header')?.textContent ?? ''`);
   if (!header.includes("Production")) throw new Error(`the pane's header does not name its type: "${header}"`);
+
+  // ADR-027: in Spanish a built-in type is worded in Spanish, in the tree, the tab and the header.
+  const TABS = `[...document.querySelectorAll('[role=tab]')].map((t) => t.textContent)`;
+  const HEADER = `(document.querySelector('.tab-panel:not([hidden]) .pane-header')?.textContent ?? '')`;
+  const TREE_BADGE = `[...document.querySelectorAll('[role=tree] .connection-text')]
+    .find((row) => row.querySelector('.connection-name')?.textContent === 'Smoke key')?.querySelector('.badge')?.textContent`;
+  await saveSettings({ language: "es" });
+  await page.waitFor("the tree's badge in Spanish", `${TREE_BADGE} === 'Producción'`);
+  await page.waitFor(
+    "the tabs in Spanish",
+    `${TABS}.some((t) => t.includes('Smoke key') && t.includes('Producción')) && ${TABS}.some((t) => t.includes('Smoke changed') && t.includes('Pruebas'))`,
+  );
+  await page.waitFor("the header in Spanish", `${HEADER}.includes('Producción')`);
+  await page.shot("05e-environments-es");
+  await saveSettings({ language: "en" });
+  await page.waitFor("the tree's badge in English again", `${TREE_BADGE} === 'Production' && ${HEADER}.includes('Production')`);
   const PANE = `document.querySelector('.tab-panel:not([hidden]) .pane-body')`;
   await page.waitFor("the border, on by default", `${PANE}?.hasAttribute('data-environment-border') && ${PANE}.dataset.environment === 'red'`);
   await page.shot("05e-environments");

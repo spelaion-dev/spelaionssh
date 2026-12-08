@@ -2,11 +2,43 @@
 // text, in the tab and the pane's header; with the settings, a border of its tone around the
 // pane and a tint of it on the terminal's background. The tones are the interface's tokens
 // (`--tone-*`, `--terminal-*` in `styles.css`): this only mixes what they say.
-import type { ToneItem } from "./bindings";
+import type { TFunction } from "i18next";
+import type { BuiltInTypeItem, EnvironmentNameItem, ToneItem } from "./bindings";
 
 /** A tab's environment type, as it shows: its name, and the tone of its badge. Only a color: a
  *  guarded type looks like any other of its tone; what makes it guarded is that it asks. */
-export type Environment = { readonly name: string; readonly tone: ToneItem };
+export type Environment = { readonly name: EnvironmentNameItem; readonly tone: ToneItem };
+
+/** An environment type's name as the interface shows it (ADR-027): a built-in type's from the
+ *  texts, in the interface's language; one a file writes as written, in every language. The core
+ *  says which it is: this never reads a server's `env` nor compares names. */
+export function environmentName(t: TFunction<"shell">, name: EnvironmentNameItem): string {
+  switch (name.kind) {
+    case "builtIn":
+      return builtInName(t, name.id);
+    case "written":
+      return name.text;
+    default: {
+      const unknown: never = name;
+      return unknown;
+    }
+  }
+}
+
+function builtInName(t: TFunction<"shell">, id: BuiltInTypeItem): string {
+  switch (id) {
+    case "dev":
+      return t("shell:environmentTypes.dev");
+    case "test":
+      return t("shell:environmentTypes.test");
+    case "prod":
+      return t("shell:environmentTypes.prod");
+    default: {
+      const unknown: never = id;
+      return unknown;
+    }
+  }
+}
 
 /** How much of the tone a tinted terminal's background takes. */
 export const TINT_SHARE = 0.12;

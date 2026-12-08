@@ -25,6 +25,7 @@ import {
   snippet,
   withCapability,
 } from "../agents";
+import { environmentName } from "../environment";
 import { errorText } from "../errorText";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
@@ -102,7 +103,7 @@ export function AgentsPage() {
     );
   }
   const { listing } = state;
-  const shown = matching(listing.servers, query);
+  const shown = matching(listing.servers, query, (name) => environmentName(t, name));
 
   return (
     <div className="agents">
@@ -154,9 +155,9 @@ export function AgentsPage() {
                       <span className="host-hosts">{serverName(server)}</span>
                       {server.guarded && (
                         <span className="host-where">
-                          {server.environment === null
+                          {server.environment == null
                             ? t("agents.guardedUnknown")
-                            : t("agents.guarded", { environment: server.environment })}
+                            : t("agents.guarded", { environment: environmentName(t, server.environment) })}
                         </span>
                       )}
                     </div>
@@ -199,7 +200,7 @@ export function AgentsPage() {
           <p className="dialog-text">
             {t(confirming.step === "first" ? "agents.confirmBody" : "agents.confirmAgainBody", {
               server: serverName(confirming.server),
-              environment: confirming.server.environment ?? t("agents.unknownType"),
+              environment: confirming.server.environment == null ? t("agents.unknownType") : environmentName(t, confirming.server.environment),
               capabilities: capabilitiesOf(confirming.next).map(capabilityName).join(", "),
             })}
           </p>

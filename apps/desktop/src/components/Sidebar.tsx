@@ -15,6 +15,7 @@ import {
   type Section,
   sectionsSaid,
 } from "../connections";
+import { environmentName } from "../environment";
 import { errorText } from "../errorText";
 import { shownKeys } from "../keymap";
 import { LIST_KEYS } from "../shortcuts";
@@ -167,7 +168,7 @@ export function Sidebar({
     async (select?: ConnectionKey) => {
       const result = await commands.listConnections();
       if (result.status === "ok") {
-        setState({ kind: "loaded", tree: buildTree(result.data, i18n.language), count: result.data.connections.length });
+        setState({ kind: "loaded", tree: buildTree(result.data, i18n.language, (name) => environmentName(t, name)), count: result.data.connections.length });
         if (select) reveal(select);
       } else {
         setState({ kind: "failed", message: errorText(t, "list", result.error) });
@@ -953,7 +954,7 @@ function EnvironmentBadge({ environment }: { environment: EnvironmentItem }) {
   const { t } = useTranslation("shell");
   switch (environment.kind) {
     case "type":
-      return <span className={`badge tone-${environment.tone}`}>{environment.name}</span>;
+      return <span className={`badge tone-${environment.tone}`}>{environmentName(t, environment.name)}</span>;
     case "unknown":
       return (
         <span className="badge tone-neutral" title={t("tree.unknownType", { label: environment.label })}>

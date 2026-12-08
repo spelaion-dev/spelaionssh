@@ -51,7 +51,11 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   off. Waivers are SpelaionDB's editor's only and never loosen `guarded`. The personal layer
   is loaded; team layers are not, because no folder is trusted yet: SSH-39 loads them and
   passes the trusted ones to `resolve_type`, and a trusted folder's broken file then holds
-  back the typed servers it touches.
+  back the typed servers it touches. A type's name is an `EnvironmentName` (ADR-027, SSH-187):
+  `BuiltIn { id: BuiltInType }` when no layer names a built-in type or the name a layer gives
+  is exactly its English one (`BuiltInType::english_name`, trimmed), else `Written { text }`
+  (a type of the files' own with no name is written as its id). Each interface words a
+  built-in name from its own texts; `english()` and `Display` are the CLI's and MCP's.
 
 - Port knocking (SSH-121): `knock` (a list of `KnockStep`) and `knock_pause_ms` in a server's
   file or a folder's, inherited like any field; `port_knock` in `config.rs` makes the

@@ -245,8 +245,9 @@ export const TREE_FILTERS = ["srv-1", "tag:web env:prod", "number 19", "host:10.
 
 async function tree(out) {
   const { buildTree, parseFilter, visibleRows } = await import("../src/tree.ts");
-  const prod = { kind: "type", id: "prod", name: "Production", tone: "red", guarded: true };
-  const built = buildTree(bigListing(prod), "en");
+  const { PROD_NAME, typeNameIn } = await import("./texts.mjs");
+  const prod = { kind: "type", id: "prod", name: PROD_NAME, tone: "red", guarded: true };
+  const built = buildTree(bigListing(prod), "en", typeNameIn("en"));
   const times = [];
   for (const filter of TREE_FILTERS) {
     for (let run = 0; run < 20; run += 1) {

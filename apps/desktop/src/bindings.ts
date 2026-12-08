@@ -434,7 +434,7 @@ export type AgentServerItem_Deserialize = {
 	/**  Turning a capability on is asked twice (MCP-8). */
 	guarded: boolean,
 	/**  Its environment type's name, when it resolves to one. */
-	environment?: string | null,
+	environment?: EnvironmentNameItem | null,
 };
 
 /**  A server, as the page lists it. */
@@ -446,7 +446,7 @@ export type AgentServerItem_Serialize = {
 	/**  Turning a capability on is asked twice (MCP-8). */
 	guarded: boolean,
 	/**  Its environment type's name, when it resolves to one. */
-	environment: string | null,
+	environment: EnvironmentNameItem | null,
 };
 
 /**  Every server, and why the person's file does not load, when it does not. */
@@ -573,6 +573,9 @@ export type BeforeConnectProblemItem =
 { kind: "answersUnreadable"; detail: string };
 
 export type BellItem = "visual" | "sound" | "none";
+
+/**  A built-in environment type, whose name the page words in its language (ADR-027). */
+export type BuiltInTypeItem = "dev" | "test" | "prod";
 
 export type CheckOutcomeItem = { kind: "reached" } | 
 /**  Why, as the core said it. */
@@ -987,7 +990,7 @@ export type EnvVarItem = {
 export type EnvironmentItem = EnvironmentItem_Serialize | EnvironmentItem_Deserialize;
 
 /**  A server's environment type as its badge: always its name as text. */
-export type EnvironmentItem_Deserialize = { kind: "type"; id: string; name: string; tone: ToneItem; 
+export type EnvironmentItem_Deserialize = { kind: "type"; id: string; name: EnvironmentNameItem; tone: ToneItem; 
 /**  It asks first before what reaches several sessions or agents. */
 guarded: boolean } | 
 /**  No type has this id. */
@@ -996,13 +999,20 @@ guarded: boolean } |
 { kind: "broken"; label: string; problem: FileProblemItem_Deserialize };
 
 /**  A server's environment type as its badge: always its name as text. */
-export type EnvironmentItem_Serialize = { kind: "type"; id: string; name: string; tone: ToneItem; 
+export type EnvironmentItem_Serialize = { kind: "type"; id: string; name: EnvironmentNameItem; tone: ToneItem; 
 /**  It asks first before what reaches several sessions or agents. */
 guarded: boolean } | 
 /**  No type has this id. */
 { kind: "unknown"; label: string } | 
 /**  A file of types does not load. */
 { kind: "broken"; label: string; problem: FileProblemItem_Serialize };
+
+/**
+ *  An environment type's name as the core gives it (ADR-027): a built-in type's, worded from
+ *  the page's texts, or one a file writes, shown as written in every language. It moves with a
+ *  tab to another window.
+ */
+export type EnvironmentNameItem = { kind: "builtIn"; id: BuiltInTypeItem } | { kind: "written"; text: string };
 
 /**  An explorer opened: its handle, and the folder it starts in. */
 export type ExplorerItem = {
@@ -1474,7 +1484,7 @@ export type MissingValuesItem = {
 
 /**  A moved tab's environment type: its name and tone. */
 export type MovedEnvironment = {
-	name: string,
+	name: EnvironmentNameItem,
 	tone: ToneItem,
 };
 
@@ -1496,7 +1506,8 @@ export type MovedTab_Deserialize = {
 	user?: string | null,
 	/**  SSH or Telnet: only an SSH server has files to show (SSH-53). */
 	protocol: ProtocolItem,
-	guardedType?: string | null,
+	/**  Its environment type's name when that type is guarded (asks before a paste). */
+	guardedType?: EnvironmentNameItem | null,
 	/**  Its environment type as it shows (SSH-131). */
 	environment?: MovedEnvironment | null,
 	customName?: string | null,
@@ -1521,7 +1532,8 @@ export type MovedTab_Serialize = {
 	user: string | null,
 	/**  SSH or Telnet: only an SSH server has files to show (SSH-53). */
 	protocol: ProtocolItem,
-	guardedType: string | null,
+	/**  Its environment type's name when that type is guarded (asks before a paste). */
+	guardedType: EnvironmentNameItem | null,
 	/**  Its environment type as it shows (SSH-131). */
 	environment: MovedEnvironment | null,
 	customName: string | null,

@@ -1,7 +1,7 @@
 // The agents page's logic (SSH-64, MCP-2, MCP-6, MCP-8): which changes ask twice, and how an
 // MCP client starts SpelaionSSH's server. Whether a guarded server may be turned on is the
 // core's to refuse; this only decides when the page asks.
-import type { AgentAccessItem, AgentServerItem, McpSetupItem } from "./bindings";
+import type { AgentAccessItem, AgentServerItem, EnvironmentNameItem, McpSetupItem } from "./bindings";
 
 /** One thing agents may be allowed to do on a server, turned on alone. */
 export type Capability = "runCommands" | "readFiles" | "writeFiles";
@@ -70,12 +70,19 @@ export function folderName(folder: string): string {
   return parts[parts.length - 1] ?? folder;
 }
 
-/** The servers whose id, folder or environment type contains `query`, ignoring case. */
-export function matching(servers: readonly AgentServerItem[], query: string): AgentServerItem[] {
+/** The servers whose id, folder or environment type contains `query`, ignoring case; a type
+ *  by its name as `typeName` words it, in the interface's language. */
+export function matching(
+  servers: readonly AgentServerItem[],
+  query: string,
+  typeName: (name: EnvironmentNameItem) => string,
+): AgentServerItem[] {
   const wanted = query.trim().toLowerCase();
   if (wanted === "") return [...servers];
   return servers.filter((server) =>
-    [server.id, server.folder ?? "", server.environment ?? ""].some((text) => text.toLowerCase().includes(wanted)),
+    [server.id, server.folder ?? "", server.environment == null ? "" : typeName(server.environment)].some((text) =>
+      text.toLowerCase().includes(wanted),
+    ),
   );
 }
 

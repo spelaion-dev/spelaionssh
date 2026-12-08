@@ -2,12 +2,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { asksTwice, capabilitiesOf, folderName, matching, serverKey, snippet, turnsOn, withCapability } from "../src/agents.ts";
+import { PROD_NAME, typeNameIn } from "./texts.mjs";
 
 const none = { runCommands: false, readFiles: false, writeFiles: false };
 const server = (id, guarded, access = none, folder = null, environment = null) => ({ folder, id, access, guarded, environment });
 
 test("a guarded server asks twice to turn a capability on, never to turn one off", () => {
-  const prod = server("prod/db", true, { ...none, runCommands: true }, null, "Production");
+  const prod = server("prod/db", true, { ...none, runCommands: true }, null, PROD_NAME);
   assert.equal(asksTwice(prod, withCapability(prod.access, "readFiles", true)), true);
   assert.equal(asksTwice(prod, withCapability(prod.access, "runCommands", false)), false);
   assert.equal(asksTwice(prod, prod.access), false, "saving what it has asks nothing");
@@ -27,10 +28,15 @@ test("servers are told apart by folder and id, and found by id, folder or type",
   assert.notEqual(serverKey(personal), serverKey(team));
   assert.equal(folderName("C:\\Users\\ana\\infra\\"), "infra");
   assert.equal(folderName("/work/infra"), "infra");
-  const prod = server("db", true, none, null, "Production");
-  assert.deepEqual(matching([personal, team, prod], "PROD").map((s) => s.id), ["db"]);
-  assert.deepEqual(matching([personal, team, prod], "infra").map((s) => s.folder), ["/work/infra"]);
-  assert.equal(matching([personal, team, prod], " ").length, 3);
+  const prod = server("db", true, none, null, PROD_NAME);
+  const english = typeNameIn("en");
+  assert.deepEqual(matching([personal, team, prod], "PRODUCTION", english).map((s) => s.id), ["db"]);
+  assert.deepEqual(matching([personal, team, prod], "infra", english).map((s) => s.folder), ["/work/infra"]);
+  assert.equal(matching([personal, team, prod], " ", english).length, 3);
+  // A built-in type by its name in the interface's language (ADR-027); a written one as written.
+  assert.deepEqual(matching([personal, team, prod], "producción", typeNameIn("es")).map((s) => s.id), ["db"]);
+  const live = server("live", true, none, null, { kind: "written", text: "Live EU" });
+  assert.deepEqual(matching([prod, live], "live eu", typeNameIn("es")).map((s) => s.id), ["live"]);
 });
 
 test("each client's snippet starts `spelaionssh mcp`, quoted as its format wants", () => {

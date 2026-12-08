@@ -164,7 +164,7 @@ fn a_guarded_server_is_refused_without_the_second_confirmation() {
         .unwrap_err();
     assert!(
         matches!(&refused, AgentAccessError::NeedsSecondConfirmation { environment, .. }
-            if environment.as_deref() == Some("Production")),
+            if environment.as_ref().map(|name| name.english()) == Some("Production")),
         "{refused}"
     );
     assert!(

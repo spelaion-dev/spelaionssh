@@ -2,7 +2,7 @@
 // servers' ids name, the filter and its terms, the rows on screen and where the keys move.
 // Filtering a tree of 2,000 servers must answer within one frame (PERF-7): each server's text is
 // lowercased once, when the tree is built, and a filter only compares strings.
-import type { ConnectionTree_Serialize, FileProblemItem, FolderItem, TeamFolderItem } from "./bindings";
+import type { ConnectionTree_Serialize, EnvironmentNameItem, FileProblemItem, FolderItem, TeamFolderItem } from "./bindings";
 import { type Connection, type ConnectionKey, displayName, keyText, sameKey } from "./connections.ts";
 
 export type Folder = {
@@ -70,7 +70,11 @@ function lastPart(path: string): string {
 /** The tree of what the configuration listed: every directory a server's id names, and every
  *  named folder, sorted by name as `locale` sorts; servers after the folders. The personal
  *  layer at the top, then each open team folder as a group of its own. */
-export function buildTree(listing: ConnectionTree_Serialize, locale: string): Tree {
+export function buildTree(
+  listing: ConnectionTree_Serialize,
+  locale: string,
+  typeName: (name: EnvironmentNameItem) => string,
+): Tree {
   const collator = new Intl.Collator(locale, { sensitivity: "base", numeric: true });
   const index = new Map<string, SearchText>();
   const teamOf = (folder: FolderItem): string | null => folder.team ?? null;
@@ -80,6 +84,7 @@ export function buildTree(listing: ConnectionTree_Serialize, locale: string): Tr
     listing.folders.filter((folder) => teamOf(folder) === null),
     collator,
     index,
+    typeName,
   );
   const teams = (listing.teams ?? []).map((item): Team => {
     const layer = buildLayer(
@@ -88,6 +93,7 @@ export function buildTree(listing: ConnectionTree_Serialize, locale: string): Tr
       listing.folders.filter((folder) => teamOf(folder) === item.root),
       collator,
       index,
+      typeName,
     );
     return { item, root: { ...layer.root, name: item.name }, folders: layer.folders };
   });
@@ -100,6 +106,7 @@ function buildLayer(
   listed: readonly FolderItem[],
   collator: Intl.Collator,
   index: Map<string, SearchText>,
+  typeName: (name: EnvironmentNameItem) => string,
 ): { root: Folder; folders: Map<string, Folder> } {
   const named = new Map<string, FolderItem>(listed.map((folder) => [folder.path, folder]));
   const paths = new Set<string>([""]);
@@ -168,7 +175,7 @@ function buildLayer(
       environment === null
         ? []
         : environment.kind === "type"
-          ? [environment.id.toLowerCase(), environment.name.toLowerCase()]
+          ? [environment.id.toLowerCase(), typeName(environment.name).toLowerCase()]
           : [environment.label.toLowerCase()];
     index.set(keyText(connection.key), {
       name: listingOf.name.toLowerCase(),
