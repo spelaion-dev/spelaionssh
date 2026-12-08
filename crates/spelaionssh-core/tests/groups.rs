@@ -741,3 +741,87 @@ async fn an_agent_s_input_the_command_bar_s_and_a_silent_view_s_never_reach_the_
         core.close(view.session);
     }
 }
+
+/// How often `needle` is in `text`.
+fn count(text: &str, needle: &str) -> usize {
+    text.matches(needle).count()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_member_gets_its_own_terminal_s_answer_and_the_group_only_what_is_typed() {
+    let Some(fixture) = target_fixture() else {
+        return;
+    };
+    let core = &fixture.core;
+    let views = connected(core, 3).await;
+    let group = core
+        .join(None, views[0].session, Joining::NotAsked)
+        .expect("a group");
+    for view in &views[1..] {
+        core.join(Some(group), view.session, Joining::NotAsked)
+            .expect("joined");
+    }
+
+    // The target's shell is BusyBox's `ash`, which asks where the cursor is at every prompt:
+    // each view answers its prompt's question first, as xterm.js does, and the shell takes the
+    // keys that follow only a moment later (SSH-184).
+    for (index, view) in views.iter().enumerate() {
+        view.until_text("$ \x1b[6n").await;
+        view.type_text(&format!("\x1b[{};20R", index + 1));
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    // Each member's program asks again, then writes back each byte it reads, as it reads it (no echo, no
+    // line editing).
+    for view in &views {
+        command_bar(
+            core,
+            view.session,
+            "stty -echo -icanon; printf 'G''O\\33[6n'; exec dd bs=1 2>/dev/null",
+        );
+    }
+    for view in &views {
+        view.until_text("GO\x1b[6n").await;
+    }
+    // Each view's terminal answers, as xterm.js does, through its own input.
+    for (index, view) in views.iter().enumerate() {
+        view.type_text(&format!("\x1b[{};9R", index + 1));
+    }
+    // Then a person types in the first member, and a key that has an answer's form while no
+    // query waits (Shift+F3) in the second.
+    views[0].type_text("typed-1");
+    views[1].type_text("\x1b[1;2R");
+    for view in &views {
+        view.until_text("typed-1").await;
+        view.until_text("\x1b[1;2R").await;
+    }
+    for (index, view) in views.iter().enumerate() {
+        let text = view.text();
+        let (_, shown) = text.split_once("GO\x1b[6n").expect("asked");
+        assert_eq!(
+            count(shown, &format!("\x1b[{};9R", index + 1)),
+            1,
+            "member {index} got its own answer once: {shown:?}"
+        );
+        for (other, _) in views
+            .iter()
+            .enumerate()
+            .filter(|(other, _)| *other != index)
+        {
+            assert_eq!(
+                count(shown, &format!("\x1b[{};9R", other + 1)),
+                0,
+                "member {index} got member {other}'s answer: {shown:?}"
+            );
+        }
+        assert_eq!(count(shown, "typed-1"), 1, "member {index}: {shown:?}");
+        assert_eq!(
+            count(shown, "\x1b[1;2R"),
+            1,
+            "a key no query waits for is typed, and repeated: member {index}: {shown:?}"
+        );
+    }
+    for view in &views {
+        core.close(view.session);
+    }
+}

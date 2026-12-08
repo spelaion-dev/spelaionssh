@@ -133,6 +133,11 @@ impl Views {
             .and_then(|view| view.size)
     }
 
+    /// The speaking view of ADR-020, if any view is attached.
+    pub(crate) fn speaking(&self) -> Option<ViewId> {
+        self.speaking
+    }
+
     /// Whether input from `origin` reaches the program, by ADR-020's rule of the speaking
     /// view. The command bar's and an agent's always do.
     pub(crate) fn may_speak(&self, origin: InputOrigin) -> bool {

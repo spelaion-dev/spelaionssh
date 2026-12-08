@@ -944,7 +944,10 @@ impl Actor {
         self.emit(bytes);
         if self.views.is_empty() && crate::local::asks_for_the_cursor(bytes) {
             let (row, col) = self.screen.cursor();
-            pty.write(format!("\x1b[{};{}R", row + 1, col + 1).as_bytes());
+            let answer = format!("\x1b[{};{}R", row + 1, col + 1);
+            // Answered here, so no view's answer is waited for (ADR-024).
+            self.screen.queries().take_answer(answer.as_bytes());
+            pty.write(answer.as_bytes());
         }
     }
 
@@ -1009,6 +1012,7 @@ impl Actor {
         }
         reset.extend_from_slice(AGAIN);
         self.emit_utf8(&reset);
+        self.screen.queries().reset();
         self.set_state(SessionState::Connecting {
             stage: ConnectStage::Opening,
         });
@@ -1036,6 +1040,7 @@ impl Actor {
         }
         reset.extend_from_slice(AGAIN);
         self.emit_utf8(&reset);
+        self.screen.queries().reset();
         self.set_state(first_state(connection));
     }
 
@@ -1103,8 +1108,18 @@ impl Actor {
         }
     }
 
-    /// Attaching, detaching, acknowledging and focusing: the same in every state.
+    /// Attaching, detaching, acknowledging and focusing: the same in every state. When the
+    /// speaking view changes (a view attached, the person moved, the speaking view left), what
+    /// the program waits for is forgotten: the new view did not see those queries (ADR-024).
     fn about_views(&mut self, command: Command) {
+        let speaking = self.views.speaking();
+        self.views_changed(command);
+        if self.views.speaking() != speaking {
+            self.screen.queries().forget();
+        }
+    }
+
+    fn views_changed(&mut self, command: Command) {
         match command {
             Command::Attach { view, sink } => {
                 if !self
@@ -1172,11 +1187,14 @@ impl Actor {
 
     /// A view's input this session let through: handed to the core for its input group when
     /// it reaches one (`None`: it comes back as [`Command::FromGroup`], in the group's order),
-    /// or back to be written here. ADR-024 (Proposed), if accepted, decides here which of a
-    /// view's inputs are its terminal's answers, kept from the group: this actor holds the
-    /// copy of the screen that knows what its program asked.
-    fn past_the_group(&self, bytes: Vec<u8>, origin: InputOrigin) -> Option<Vec<u8>> {
-        if !origin.reaches_group() {
+    /// or back to be written here. A terminal's answer to a query its program is waiting for
+    /// is written here only, never repeated (ADR-024): this actor's copy of the screen saw the
+    /// query.
+    fn past_the_group(&mut self, bytes: Vec<u8>, origin: InputOrigin) -> Option<Vec<u8>> {
+        // Counted whether or not the session is in a group, so that what its program waits
+        // for is right when it joins one.
+        let answer = origin.is_view() && self.screen.queries().take_answer(&bytes);
+        if answer || !origin.reaches_group() {
             return Some(bytes);
         }
         match self.core.upgrade() {
