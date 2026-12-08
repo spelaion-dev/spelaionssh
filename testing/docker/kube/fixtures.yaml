@@ -4,6 +4,8 @@
 # - spelaion-apps: a deployment of two pods with two containers each, a stateful set, a daemon
 #   set and a job that has run to its end.
 # - spelaion-secret: a deployment the reader account may not see.
+# - spelaion-panes: a deployment of three pods, each opened in a pane of one tab, in one input
+#   group (SSH-100).
 # - The user spelaion-reader (a static token of tokens.csv) may read spelaion-apps only.
 apiVersion: v1
 kind: Namespace
@@ -188,3 +190,28 @@ metadata:
 spec:
   selector: { app: echo }
   ports: [{ port: 80, targetPort: 8080 }]
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: spelaion-panes
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trio
+  namespace: spelaion-panes
+spec:
+  replicas: 3
+  selector:
+    matchLabels: { app: trio }
+  template:
+    metadata:
+      labels: { app: trio }
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: main
+          image: alpine:3.20
+          imagePullPolicy: IfNotPresent
+          command: ["sleep", "infinity"]

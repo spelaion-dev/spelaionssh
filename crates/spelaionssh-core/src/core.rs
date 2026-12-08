@@ -494,6 +494,72 @@ impl Core {
         ))
     }
 
+    /// Opens a session in each of `targets` through the `kubectl` of `key`'s host, and puts them
+    /// all in one new input group (SSH-100, CONT-8, ADR-009): a workload's pods, so that what is
+    /// typed in one reaches every one. The sessions are returned in the order of `targets`. A
+    /// production host joins only with [`Joining::PersonAgreed`], once the window asked. When
+    /// one does not open or the group refuses them, none is left open. A pod that ends later
+    /// says so in its session and is not replaced.
+    pub fn open_pods_grouped(
+        &self,
+        key: &ConnectionKey,
+        targets: Vec<crate::kube::PodTarget>,
+        size: TerminalSize,
+        joining: Joining,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<(GroupId, Vec<SessionId>), crate::kube::OpenAllError> {
+        use crate::kube::OpenAllError;
+        if targets.is_empty() {
+            return Err(OpenAllError::NoPods);
+        }
+        // Every name is checked, and a production host asked about, before any session opens.
+        for target in &targets {
+            target.host_command()?;
+        }
+        let connection = self
+            .shared
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .resolve(key)
+            .map_err(|error| crate::kube::KubeError::HostUnavailable {
+                message: error.to_string(),
+            })?;
+        match joining {
+            Joining::PersonAgreed => {}
+            Joining::NotAsked => {
+                if connection.guarded() {
+                    return Err(OpenAllError::Group(GroupError::MustAsk {
+                        name: connection.name.clone(),
+                    }));
+                }
+            }
+        }
+        let mut sessions = Vec::with_capacity(targets.len());
+        let mut group = None;
+        for target in targets {
+            let opened = self
+                .open_pod_on_host(key, target, size, interaction.clone())
+                .map_err(OpenAllError::from)
+                .and_then(|session| {
+                    sessions.push(session);
+                    self.join(group, session, joining)
+                        .map_err(OpenAllError::from)
+                });
+            match opened {
+                Ok(joined) => group = Some(joined),
+                Err(error) => {
+                    for session in sessions {
+                        self.close(session);
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        let group = group.ok_or(OpenAllError::NoPods)?;
+        Ok((group, sessions))
+    }
+
     /// Opens a session of a program on this machine, behind a pseudo-terminal (SSH-92, ADR-015):
     /// the same lifecycle, views, copy of the screen and backpressure as a server's. The
     /// program is found here first (on Windows by its full `.exe`, with `PATHEXT`), and refused

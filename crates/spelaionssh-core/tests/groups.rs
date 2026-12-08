@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use spelaionssh_config::ConnectionId;
+use spelaionssh_core::containers::ContainerSession;
+use spelaionssh_core::kube::{OpenAllError, PodTarget};
 use spelaionssh_core::{
     AnotherConnection, Config, ConnectionKey, Core, CoreEvent, GroupError, HostInfo, InputGroup,
     InputOrigin, Interaction, Joining, KnownHosts, NonInteractive, OutputBatch, Secret,
@@ -824,4 +826,64 @@ async fn each_member_gets_its_own_terminal_s_answer_and_the_group_only_what_is_t
     for view in &views {
         core.close(view.session);
     }
+}
+
+fn pods(names: &[&str]) -> Vec<PodTarget> {
+    names
+        .iter()
+        .map(|name| PodTarget {
+            context: "test".into(),
+            namespace: "spelaion-panes".into(),
+            pod: (*name).into(),
+            container: None,
+            session: ContainerSession::Shell,
+        })
+        .collect()
+}
+
+/// SSH-100: a workload's pods open together in one group, and a production host, a hostile
+/// name or no pod at all opens nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_workloads_pods_open_in_one_group_or_not_at_all() {
+    let fixture = fixture(None);
+    let core = &fixture.core;
+    let open = |id: &str, targets, joining| {
+        core.open_pods_grouped(&key(id), targets, SIZE, joining, Arc::new(NonInteractive))
+    };
+
+    assert_eq!(
+        open("prod-nowhere", pods(&["a", "b"]), Joining::NotAsked),
+        Err(OpenAllError::Group(GroupError::MustAsk {
+            name: "prod-nowhere".into()
+        })),
+        "a production host asks first"
+    );
+    assert_eq!(
+        open("nowhere", Vec::new(), Joining::NotAsked),
+        Err(OpenAllError::NoPods)
+    );
+    assert!(
+        matches!(
+            open(
+                "nowhere",
+                pods(&["a", "b; touch /tmp/pwned"]),
+                Joining::NotAsked
+            ),
+            Err(OpenAllError::Kube(_))
+        ),
+        "a hostile name is refused before anything opens"
+    );
+    assert!(core.sessions().is_empty(), "nothing was opened");
+    assert!(core.groups().is_empty());
+
+    let (group, sessions) =
+        open("nowhere", pods(&["a", "b", "c"]), Joining::NotAsked).expect("opened");
+    assert_eq!(sessions.len(), 3);
+    let groups = core.groups();
+    assert_eq!(groups.len(), 1);
+    assert_eq!((groups[0].group, &groups[0].members), (group, &sessions));
+    let (agreed, others) =
+        open("prod-nowhere", pods(&["a", "b"]), Joining::PersonAgreed).expect("opened");
+    assert_ne!(agreed, group, "each workload gets a group of its own");
+    assert_eq!(others.len(), 2);
 }
