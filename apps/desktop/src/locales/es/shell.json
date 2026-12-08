@@ -380,6 +380,18 @@
         "notStarted": "No conectada: {{tool}}, que se ejecuta antes de conectar, no pudo arrancar: {{detail}}",
         "answerNotKept": "No conectada: permitiste {{tool}} para esta carpeta de equipo y no se pudo guardar la respuesta: {{detail}}",
         "answersUnreadable": "No conectada: no se sabe si esta carpeta de equipo puede ejecutar {{tool}}, porque tus respuestas no cargan: {{detail}}"
+      },
+      "savedContainer": {
+        "noAnswer": "No conectado: {{engine}} no respondió en el host de este servidor.",
+        "noEngine": "No conectado: el host de este servidor no tiene {{engine}}.",
+        "noEngines": "No conectado: el host de este servidor no tiene ni docker ni podman.",
+        "engineSaid": "No conectado: {{engine}} dijo: {{detail}}",
+        "notFoundName": "No conectado: {{engine}} no tiene ningún contenedor llamado {{name}}. Sus contenedores: {{containers}}.",
+        "notFoundNameEmpty": "No conectado: {{engine}} no tiene ningún contenedor llamado {{name}}: no tiene contenedores.",
+        "notFoundLabel": "No conectado: {{engine}} no tiene ningún contenedor con la etiqueta {{label}}. Sus contenedores: {{containers}}.",
+        "notFoundLabelEmpty": "No conectado: {{engine}} no tiene ningún contenedor con la etiqueta {{label}}: no tiene contenedores.",
+        "severalName": "No conectado: {{number}} contenedores tienen el nombre {{name}}: {{containers}}. Indica cuál abrir en [container] name.",
+        "severalLabel": "No conectado: {{number}} contenedores tienen la etiqueta {{label}}: {{containers}}. Indica cuál abrir en [container] name."
       }
     },
     "failed": "No se pudo conectar: {{detail}}",

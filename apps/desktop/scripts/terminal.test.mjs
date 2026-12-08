@@ -235,6 +235,15 @@ const FAILURES = [
   { kind: "other", detail: "unknown encoding klingon-8" },
   { kind: "hostKeyChanged", stored },
   { kind: "hostKeyRevoked", stored },
+  // SSH-96: a container saved as a connection, not opened.
+  ...["noAnswer", "noEngine"].map((kind) => ({ kind: "savedContainer", problem: { kind, engine: "podman" } })),
+  { kind: "savedContainer", problem: { kind: "noEngines" } },
+  { kind: "savedContainer", problem: { kind: "engineSaid", engine: "docker", detail: "permission denied while trying to connect" } },
+  ...[{ kind: "name", name: "gone" }, { kind: "label", label: "tier=web" }].flatMap((by) => [
+    { kind: "savedContainer", problem: { kind: "notFound", engine: "docker", by, containers: ["app", "idle"] } },
+    { kind: "savedContainer", problem: { kind: "notFound", engine: "docker", by, containers: [] } },
+    { kind: "savedContainer", problem: { kind: "several", by, containers: ["app", "talker"] } },
+  ]),
 ];
 
 /** A `t` over a locale's texts that fails on a key it lacks and leaves no placeholder. */
@@ -266,6 +275,20 @@ test("every kind of failure reads in English and Spanish, with its values", () =
     const line = sayText(es, failureText(kind));
     for (const english of ["Could not", "hop ", "Tried", "the key", "did not", "proxy did", "Not connected"]) {
       assert.ok(!line.includes(english), `es ${kind.kind}: ${line}`);
+    }
+  }
+});
+
+test("a saved container that was not opened names what it looked for and the containers there are", () => {
+  for (const locale of LOCALES) {
+    const t = translator(locale);
+    for (const kind of FAILURES.filter((failure) => failure.kind === "savedContainer")) {
+      const line = sayText(t, failureText(kind));
+      const problem = kind.problem;
+      if (problem.engine) assert.ok(line.includes(problem.engine), `${locale}: ${line}`);
+      if (problem.detail) assert.ok(line.includes(problem.detail), `${locale}: ${line}`);
+      if (problem.by) assert.ok(line.includes(problem.by.name ?? problem.by.label), `${locale}: ${line}`);
+      if (problem.containers?.length) assert.ok(line.includes(problem.containers.join(", ")), `${locale}: ${line}`);
     }
   }
 });

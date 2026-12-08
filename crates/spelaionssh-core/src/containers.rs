@@ -17,6 +17,7 @@ use spelaionssh_config::ConnectionKey;
 use crate::core::Core;
 use crate::files::FilesError;
 use crate::routes::{Asker, Lease, Unavailable};
+use crate::session::{SavedContainerBy, SavedContainerProblem};
 
 /// The container engines a host may have, tried in this order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -449,39 +450,43 @@ async fn exec_to_end(connection: &spelaion_transport::Connection, command: &str)
 
 /// The container a saved container names (SSH-96, CONT-6), found among its host's with the
 /// fixed listing (no name or label ever reaches a command line: they are compared here). None,
-/// or more than one, is a message that says so and names what there is.
+/// or more than one, is a problem that says so and names what there is.
 pub(crate) async fn find_saved(
     connection: &spelaion_transport::Connection,
     saved: &spelaionssh_config::SavedContainer,
-) -> Result<ContainerTarget, String> {
+) -> Result<ContainerTarget, SavedContainerProblem> {
     let engines: Vec<ContainerEngine> = match saved.engine {
         Some(engine) => vec![engine.into()],
         None => ContainerEngine::ALL.to_vec(),
     };
     for engine in engines {
+        let program = engine.program().to_owned();
         let ran = exec_to_end(connection, engine.list_command())
             .await
-            .ok_or_else(|| format!("{} did not answer on this server's host", engine.program()))?;
+            .ok_or_else(|| SavedContainerProblem::NoAnswer {
+                engine: program.clone(),
+            })?;
         match ran.status {
             Some(0) => {
-                let containers =
-                    parse_list(engine, &ran.stdout).map_err(|error| error.to_string())?;
+                let containers = parse_list(engine, &ran.stdout).map_err(|error| {
+                    SavedContainerProblem::EngineSaid {
+                        engine: program.clone(),
+                        detail: error.to_string(),
+                    }
+                })?;
                 return pick(engine, &containers, saved);
             }
             Some(NOT_FOUND) if saved.engine.is_none() => continue,
-            Some(NOT_FOUND) => {
-                return Err(format!("this server's host has no {}", engine.program()));
-            }
+            Some(NOT_FOUND) => return Err(SavedContainerProblem::NoEngine { engine: program }),
             Some(_) | None => {
-                return Err(format!(
-                    "{} said: {}",
-                    engine.program(),
-                    first_line(&ran.stderr)
-                ));
+                return Err(SavedContainerProblem::EngineSaid {
+                    engine: program,
+                    detail: first_line(&ran.stderr),
+                });
             }
         }
     }
-    Err("this server's host has neither docker nor podman".into())
+    Err(SavedContainerProblem::NoEngines)
 }
 
 /// The one container of `containers` that `saved` names, as a session's target.
@@ -489,52 +494,39 @@ fn pick(
     engine: ContainerEngine,
     containers: &[Container],
     saved: &spelaionssh_config::SavedContainer,
-) -> Result<ContainerTarget, String> {
+) -> Result<ContainerTarget, SavedContainerProblem> {
     use spelaionssh_config::ContainerFind;
-    let (matches, missing, many): (Vec<&Container>, String, String) = match &saved.find {
+    let (matches, by): (Vec<&Container>, SavedContainerBy) = match &saved.find {
         ContainerFind::Name(name) => (
             containers.iter().filter(|c| &c.name == name).collect(),
-            format!("no container named {name}"),
-            format!("the name {name}"),
+            SavedContainerBy::Name { name: name.clone() },
         ),
         ContainerFind::Label { key, value } => (
             containers
                 .iter()
                 .filter(|c| c.labels.get(key) == Some(value))
                 .collect(),
-            format!("no container with the label {key}={value}"),
-            format!("the label {key}={value}"),
+            SavedContainerBy::Label {
+                label: format!("{key}={value}"),
+            },
         ),
     };
-    let names = |list: &[&Container]| {
-        list.iter()
-            .map(|c| c.name.as_str())
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
+    let names = |list: &[&Container]| list.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
     match matches.as_slice() {
         [one] => Ok(ContainerTarget {
             engine,
             name: one.name.clone(),
             session: saved.session.into(),
         }),
-        [] => {
-            let all: Vec<&Container> = containers.iter().collect();
-            Err(if all.is_empty() {
-                format!("{} has {missing}: it has no containers", engine.program())
-            } else {
-                format!(
-                    "{} has {missing}; its containers: {}",
-                    engine.program(),
-                    names(&all)
-                )
-            })
-        }
-        several => Err(format!(
-            "{} containers have {many}: {}. Name the one to open in `[container] name`",
-            several.len(),
-            names(several)
-        )),
+        [] => Err(SavedContainerProblem::NotFound {
+            engine: engine.program().to_owned(),
+            by,
+            containers: containers.iter().map(|c| c.name.clone()).collect(),
+        }),
+        several => Err(SavedContainerProblem::Several {
+            by,
+            containers: names(several),
+        }),
     }
 }
 

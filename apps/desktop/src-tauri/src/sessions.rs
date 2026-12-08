@@ -16,8 +16,8 @@ use spelaionssh_config::personal_folder;
 use spelaionssh_core::{
     BeforeConnectProblem, ConnectStage, Core, CoreEvent, DisconnectReason, FailedHop, FailedPlace,
     Failure, FailureKind, InputOrigin, KnownHosts, LoginTried, OutputBatch, Prompts, ProxyProblem,
-    ResolveError, SessionId, SessionKind, SessionNotice, SessionState, SessionSummary, StoredKey,
-    TerminalSize, ViewGone, ViewId, ViewSink,
+    ResolveError, SavedContainerBy, SavedContainerProblem, SessionId, SessionKind, SessionNotice,
+    SessionState, SessionSummary, StoredKey, TerminalSize, ViewGone, ViewId, ViewSink,
 };
 use spelaionssh_desktop_macros::command;
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody};
@@ -252,6 +252,10 @@ pub enum FailureKindItem {
         tool: String,
         problem: BeforeConnectProblemItem,
     },
+    /// A container saved as a connection was not opened on its host (SSH-96).
+    SavedContainer {
+        problem: SavedContainerProblemItem,
+    },
     Other {
         /// What failed, in the transport's or the system's words.
         detail: String,
@@ -283,6 +287,77 @@ pub enum BeforeConnectProblemItem {
     AnswersUnreadable {
         detail: String,
     },
+}
+
+/// Why a container saved as a connection was not opened. `engine` is `docker` or `podman`;
+/// `containers` the names of those its host has, or of those that matched.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SavedContainerProblemItem {
+    NoAnswer {
+        engine: String,
+    },
+    NoEngine {
+        engine: String,
+    },
+    NoEngines,
+    EngineSaid {
+        engine: String,
+        /// What the engine said, as it said it.
+        detail: String,
+    },
+    NotFound {
+        engine: String,
+        by: SavedContainerByItem,
+        containers: Vec<String>,
+    },
+    Several {
+        by: SavedContainerByItem,
+        containers: Vec<String>,
+    },
+}
+
+/// How a saved container is found: by its name, or by a label `key=value`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SavedContainerByItem {
+    Name { name: String },
+    Label { label: String },
+}
+
+impl From<SavedContainerBy> for SavedContainerByItem {
+    fn from(by: SavedContainerBy) -> Self {
+        match by {
+            SavedContainerBy::Name { name } => Self::Name { name },
+            SavedContainerBy::Label { label } => Self::Label { label },
+        }
+    }
+}
+
+impl From<SavedContainerProblem> for SavedContainerProblemItem {
+    fn from(problem: SavedContainerProblem) -> Self {
+        match problem {
+            SavedContainerProblem::NoAnswer { engine } => Self::NoAnswer { engine },
+            SavedContainerProblem::NoEngine { engine } => Self::NoEngine { engine },
+            SavedContainerProblem::NoEngines => Self::NoEngines,
+            SavedContainerProblem::EngineSaid { engine, detail } => {
+                Self::EngineSaid { engine, detail }
+            }
+            SavedContainerProblem::NotFound {
+                engine,
+                by,
+                containers,
+            } => Self::NotFound {
+                engine,
+                by: by.into(),
+                containers,
+            },
+            SavedContainerProblem::Several { by, containers } => Self::Several {
+                by: by.into(),
+                containers,
+            },
+        }
+    }
 }
 
 impl From<BeforeConnectProblem> for BeforeConnectProblemItem {
@@ -402,6 +477,9 @@ impl From<FailureKind> for FailureKindItem {
             FailureKind::Cancelled => Self::Cancelled,
             FailureKind::BeforeConnect { tool, problem } => Self::BeforeConnect {
                 tool,
+                problem: problem.into(),
+            },
+            FailureKind::SavedContainer { problem } => Self::SavedContainer {
                 problem: problem.into(),
             },
             FailureKind::Other { detail } => Self::Other { detail },

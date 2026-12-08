@@ -10,8 +10,9 @@ use std::time::Duration;
 
 use spelaionssh_config::ConnectionId;
 use spelaionssh_core::{
-    Config, ConnectionKey, Core, InputOrigin, KnownHosts, NonInteractive, OutputBatch, SessionId,
-    SessionKind, SessionState, TerminalSize, ViewGone, ViewId, ViewSink,
+    Config, ConnectionKey, Core, FailureKind, InputOrigin, KnownHosts, NonInteractive, OutputBatch,
+    SavedContainerBy, SavedContainerProblem, SessionId, SessionKind, SessionState, TerminalSize,
+    ViewGone, ViewId, ViewSink,
 };
 use spelaionssh_testing as env;
 
@@ -86,12 +87,17 @@ impl View {
 
     /// The message the session failed with.
     async fn failure(&self) -> String {
+        self.failed().await.message
+    }
+
+    /// The failure the session ended in.
+    async fn failed(&self) -> spelaionssh_core::Failure {
         self.until("the session to fail", |view| {
             matches!(view.last_state(), Some(SessionState::Failed { .. }))
         })
         .await;
         match self.last_state() {
-            Some(SessionState::Failed { failure }) => failure.message,
+            Some(SessionState::Failed { failure }) => failure,
             other => panic!("not failed: {other:?}"),
         }
     }
@@ -278,6 +284,27 @@ async fn more_than_one_match_or_none_fails_and_names_what_there_is() {
         "the containers there are named: {none}"
     );
     let (_, view) = open(&core, "gone").await;
-    let gone = view.failure().await;
-    assert!(gone.contains("spelaion-no-such-container"), "{gone}");
+    let gone = view.failed().await;
+    assert!(
+        gone.message.contains("spelaion-no-such-container"),
+        "{}",
+        gone.message
+    );
+    // The window words it from its kind and values, in the interface's language.
+    match gone.kind {
+        FailureKind::SavedContainer {
+            problem:
+                SavedContainerProblem::NotFound {
+                    engine,
+                    by: SavedContainerBy::Name { name },
+                    containers,
+                },
+        } => {
+            assert_eq!(engine, "docker");
+            assert_eq!(name, "spelaion-no-such-container");
+            // `idle`: the test beside this one renames `app` for a moment.
+            assert!(containers.iter().any(|c| c == "idle"), "{containers:?}");
+        }
+        other => panic!("not a saved container's failure: {other:?}"),
+    }
 }

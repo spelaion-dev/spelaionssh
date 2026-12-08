@@ -943,7 +943,9 @@ detail: string } | { kind: "sessionRefused"; hop: FailedHopItem; open: number } 
  *  The person's tool that runs before connecting stopped the connection: its output is in
  *  the terminal.
  */
-{ kind: "beforeConnect"; tool: string; problem: BeforeConnectProblemItem } | { kind: "other"; 
+{ kind: "beforeConnect"; tool: string; problem: BeforeConnectProblemItem } | 
+/**  A container saved as a connection was not opened on its host (SSH-96). */
+{ kind: "savedContainer"; problem: SavedContainerProblemItem } | { kind: "other"; 
 /**  What failed, in the transport's or the system's words. */
 detail: string };
 
@@ -958,7 +960,9 @@ detail: string } | { kind: "sessionRefused"; hop: FailedHopItem; open: number } 
  *  The person's tool that runs before connecting stopped the connection: its output is in
  *  the terminal.
  */
-{ kind: "beforeConnect"; tool: string; problem: BeforeConnectProblemItem } | { kind: "other"; 
+{ kind: "beforeConnect"; tool: string; problem: BeforeConnectProblemItem } | 
+/**  A container saved as a connection was not opened on its host (SSH-96). */
+{ kind: "savedContainer"; problem: SavedContainerProblemItem } | { kind: "other"; 
 /**  What failed, in the transport's or the system's words. */
 detail: string };
 
@@ -1698,6 +1702,17 @@ export type ReviewItemView_Serialize = {
 };
 
 export type RightButtonItem = "menu" | "paste";
+
+/**  How a saved container is found: by its name, or by a label `key=value`. */
+export type SavedContainerByItem = { kind: "name"; name: string } | { kind: "label"; label: string };
+
+/**
+ *  Why a container saved as a connection was not opened. `engine` is `docker` or `podman`;
+ *  `containers` the names of those its host has, or of those that matched.
+ */
+export type SavedContainerProblemItem = { kind: "noAnswer"; engine: string } | { kind: "noEngine"; engine: string } | { kind: "noEngines" } | { kind: "engineSaid"; engine: string; 
+/**  What the engine said, as it said it. */
+detail: string } | { kind: "notFound"; engine: string; by: SavedContainerByItem; containers: string[] } | { kind: "several"; by: SavedContainerByItem; containers: string[] };
 
 /**  A tab's panes, as the page lays them out (`panes.ts`), each pane by its connection. */
 export type SavedLayoutItem = SavedLayoutItem_Serialize | SavedLayoutItem_Deserialize;
