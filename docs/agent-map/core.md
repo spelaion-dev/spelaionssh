@@ -393,6 +393,12 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   on the target, SFTP forced on target-nosftp, the shell on the one-session port with the files
   on the normal one and one passphrase question in all, and a Latin-1 name shown right with the
   encoding and downloaded and renamed without it.
+- **Done for a path from a terminal (SSH-58, FILE-7)**: `Files::locate`: `real_path`, then
+  `stat`, so a link is followed and the path is the server's own absolute form. Without SFTP,
+  BusyBox's `readlink -f` fails silently when a folder before the last part is missing, so a
+  failed `real_path` asks `lstat` whether the path is there, and a missing one is
+  `NoSuchFile`. `tests/locate.rs` (target and target-nosftp): names with spaces, a quote and a
+  command that never runs, a relative path, `..`, a link, and two missing paths.
 - **Done in `src/transfers.rs` (SSH-52)**: the queue, `Core::transfers`. A scheduler starts
   queued jobs in order while their connection runs fewer than two; each running job is a task
   with its own SFTP channel (`Files::queued_transfer_session`, `Asker::App`), a progress

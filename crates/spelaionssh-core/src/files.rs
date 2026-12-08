@@ -128,6 +128,13 @@ impl EntryKind {
     }
 }
 
+/// A path found on the server ([`Files::locate`]): absolute, and what it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Located {
+    pub path: RemotePath,
+    pub kind: EntryKind,
+}
+
 /// What the server says of a file. Times are whole seconds, as SFTP version 3 has them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Metadata {
@@ -957,6 +964,30 @@ impl Files {
                 }),
             },
         }
+    }
+
+    /// Where `path` is and what it is (FILE-7, SSH-58): its absolute form as the server gives
+    /// it (a relative path is taken from the home folder, `.` is the home folder), and its kind,
+    /// a link followed. A path that does not exist is [`FilesError::NoSuchFile`]. What the
+    /// explorer opens for a path the person selected in a terminal or pasted: it is only ever a
+    /// path given to the file client, never part of a command line but as ADR-022 quotes one.
+    pub async fn locate(&self, path: &RemotePath) -> Result<Located, FilesError> {
+        let absolute = match self.real_path(path).await {
+            Ok(absolute) => absolute,
+            // BusyBox's `readlink -f` (a server without SFTP) fails without a word when a folder
+            // before the last part is missing: whether the path is there says which it was.
+            Err(error) => {
+                return Err(match self.lstat(path).await {
+                    Err(missing @ FilesError::NoSuchFile { .. }) => missing,
+                    Ok(_) | Err(_) => error,
+                });
+            }
+        };
+        let meta = self.stat(&absolute).await?;
+        Ok(Located {
+            path: absolute,
+            kind: meta.kind,
+        })
     }
 
     fn raw(&self) -> Result<Arc<RawSftpSession>, FilesError> {

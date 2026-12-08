@@ -277,16 +277,7 @@ pub async fn files_list(handle: u32, path: String) -> CmdResult<Vec<EntryItem>> 
             EntryItem {
                 name: String::from_utf8_lossy(&entry.name).into_owned(),
                 readable,
-                kind: match meta.kind {
-                    EntryKind::File => EntryKindItem::File,
-                    EntryKind::Folder => EntryKindItem::Folder,
-                    EntryKind::Link => EntryKindItem::Link,
-                    EntryKind::Fifo
-                    | EntryKind::Socket
-                    | EntryKind::CharDevice
-                    | EntryKind::BlockDevice
-                    | EntryKind::Unknown => EntryKindItem::Other,
-                },
+                kind: kind_item(meta.kind),
                 size: meta.size,
                 modified: meta.modified,
                 permissions: meta.permissions,
@@ -310,6 +301,43 @@ pub async fn files_is_folder(handle: u32, path: String) -> CmdResult<bool> {
         .await
         .map_err(failed)?;
     Ok(meta.kind == EntryKind::Folder)
+}
+
+/// A path found on the server (SSH-58): absolute, and what it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct LocatedItem {
+    pub path: String,
+    pub kind: EntryKindItem,
+}
+
+/// Where `path` is and what it is, a link followed (SSH-58, FILE-7): a path selected in a
+/// terminal or pasted in the path bar, opened or downloaded through the file client and never
+/// run. A relative path is taken from the home folder; the page resolves one from the
+/// directory the shell reported before it asks.
+#[command]
+pub async fn files_locate(handle: u32, path: String) -> CmdResult<LocatedItem> {
+    let files = explorer(handle)?;
+    let located = files
+        .locate(&RemotePath::from(path.as_str()))
+        .await
+        .map_err(failed)?;
+    Ok(LocatedItem {
+        path: located.path.display(),
+        kind: kind_item(located.kind),
+    })
+}
+
+fn kind_item(kind: EntryKind) -> EntryKindItem {
+    match kind {
+        EntryKind::File => EntryKindItem::File,
+        EntryKind::Folder => EntryKindItem::Folder,
+        EntryKind::Link => EntryKindItem::Link,
+        EntryKind::Fifo
+        | EntryKind::Socket
+        | EntryKind::CharDevice
+        | EntryKind::BlockDevice
+        | EntryKind::Unknown => EntryKindItem::Other,
+    }
 }
 
 #[command]

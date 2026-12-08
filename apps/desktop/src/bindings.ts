@@ -136,6 +136,13 @@ export const commands = {
 	filesList: (handle: number, path: string) => typedError<EntryItem_Serialize[], CommandError>(__TAURI_INVOKE("files_list", { handle, path })),
 	/**  What `path` is, following a link: whether it is a folder, for opening a link. */
 	filesIsFolder: (handle: number, path: string) => typedError<boolean, CommandError>(__TAURI_INVOKE("files_is_folder", { handle, path })),
+	/**
+	 *  Where `path` is and what it is, a link followed (SSH-58, FILE-7): a path selected in a
+	 *  terminal or pasted in the path bar, opened or downloaded through the file client and never
+	 *  run. A relative path is taken from the home folder; the page resolves one from the
+	 *  directory the shell reported before it asks.
+	 */
+	filesLocate: (handle: number, path: string) => typedError<LocatedItem, CommandError>(__TAURI_INVOKE("files_locate", { handle, path })),
 	filesMakeFolder: (handle: number, path: string) => typedError<null, CommandError>(__TAURI_INVOKE("files_make_folder", { handle, path })),
 	/**  Renames `from` to `to`; an existing `to` is an error, never replaced. */
 	filesRename: (handle: number, from: string, to: string) => typedError<null, CommandError>(__TAURI_INVOKE("files_rename", { handle, from, to })),
@@ -1788,6 +1795,12 @@ export type LocalShells = {
 	found: FoundShellItem[],
 	/**  What runs when the settings name no program. */
 	defaultProgram: string,
+};
+
+/**  A path found on the server (SSH-58): absolute, and what it is. */
+export type LocatedItem = {
+	path: string,
+	kind: EntryKindItem,
 };
 
 /**  What "Lock keys" forgot: how many keys were unlocked, and how many typed passwords were kept. */

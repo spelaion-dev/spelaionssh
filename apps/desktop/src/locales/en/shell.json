@@ -128,6 +128,7 @@
       "deleteScheme": "delete the color scheme",
       "openFiles": "open the server's files",
       "listFiles": "read the folder",
+      "findPath": "find the path",
       "changeFiles": "change the files",
       "changeTransfer": "change the transfer",
       "download": "download",
@@ -523,7 +524,9 @@
     "paste": "Paste",
     "selectAll": "Select all",
     "search": "Search…",
-    "clear": "Clear"
+    "clear": "Clear",
+    "openInFiles": "Open in files",
+    "download": "Download"
   },
   "pasteQuestion": {
     "title": "Paste {{count}} lines?",
@@ -1222,7 +1225,15 @@
     "conflictLater": "Decide later",
     "conflictTake": "Take the server's copy",
     "conflictOverwrite": "Upload mine over it",
-    "startNotOpened": "The start directory {{directory}} could not be opened: this is the home folder."
+    "startNotOpened": "The start directory {{directory}} could not be opened: this is the home folder.",
+    "follow": "Follow the terminal",
+    "followWaiting": "The shell has not said which directory it is in. Add this to its startup file, then open a new shell:",
+    "snippetShell": "Shell",
+    "snippetLabel": "What to add to the startup file of {{shell}}",
+    "snippetCopy": "Copy",
+    "snippetCopied": "Copied.",
+    "finding": "Looking for {{path}}…",
+    "notDownloadable": "{{path}} is not a file or a folder: it is not downloaded."
   },
   "transfers": {
     "clearFinished": "Clear finished",

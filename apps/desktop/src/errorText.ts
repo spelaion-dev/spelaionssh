@@ -44,6 +44,7 @@ export type Action =
   | "readAudit"
   | "openFiles"
   | "listFiles"
+  | "findPath"
   | "changeFiles"
   | "changeTransfer"
   | "download"
@@ -135,6 +136,8 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.openFiles");
     case "listFiles":
       return t("shell:errors.actions.listFiles");
+    case "findPath":
+      return t("shell:errors.actions.findPath");
     case "changeFiles":
       return t("shell:errors.actions.changeFiles");
     case "changeTransfer":

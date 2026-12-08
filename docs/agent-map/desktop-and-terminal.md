@@ -117,6 +117,34 @@ It opens in the server's start directory (SSH-120: `ExplorerItem::home` is
 `Files::start_folder`), or in the home folder, saying in the status line which directory it
 could not open (`startNotOpened`) until the person goes elsewhere. A shell that did not start
 there says why as one of its session notices (`noticeText`).
+A terminal and its explorer (SSH-58, FILE-7): `components/TerminalWithFiles.tsx` keeps, for the
+tab, the directory its shell last reported, whether the explorer follows it, and a path asked
+for from the terminal's menu; states of the page only, kept while the explorer is hidden.
+- **The shell's directory** is OSC 7 (`file://host/path`), read by xterm.js in the page
+  (`terminal.parser.registerOscHandler(7, …)` in `terminal.ts`), not by the core: ADR-020 keeps
+  the core's parser for the screen's copy and nothing else. `reportedDirectory` in
+  `src/terminalPath.ts` decodes `%XX` as UTF-8 and leaves a report that is not an absolute
+  path, is not UTF-8 or holds a control character. The host is not checked. A view rebuilt
+  from the core's buffer reads the reports it replays, so it ends on the latest one.
+- **Following** is a checkbox in the explorer's bar. Each report moves the explorer while it
+  is on. Before the shell has reported, the explorer shows a snippet to add to its startup
+  file (`snippet` for bash, zsh and sh), checked in bash 5, zsh 5 and BusyBox ash. Nothing is
+  ever typed into the shell for it.
+- **"Open in files" and "Download"** are in the terminal's menu when the server has files
+  (`hasFiles`); they show the explorer if it is hidden. The selection is a path when it is one
+  line (`textAsPath`), and is resolved by `resolvedPath`:
+  - `~` is the home folder;
+  - a relative path is taken from the reported directory, else from where the explorer opened
+    (where the shell started).
+
+  It is then found through the file client only (`files_locate`, `Files::locate`), never typed
+  or run. A folder opens; a file opens its folder, selected; "Download" queues a file or a folder
+  as the explorer's own does. A missing path says "Could not find the path: …".
+- **The path bar** goes to a path pasted over the whole field at once. A typed path goes the
+  same way, so a file's path opens its folder.
+
+The smoke test follows a `cd` with the sh snippet in testing/docker's target, opens a name it
+printed and downloads it.
 The transfers panel (SSH-55, FILE-4): a view of the side panel, "Transfers" in the activity bar
 with the count of jobs that still have work. It lists the core's queue (`transfers_list`) and
 keeps it from `TransferChanged`, which every window receives; `QueueKeeper` in
@@ -347,10 +375,11 @@ only for the personal folder and hides host, route, session, files and forwards 
   `src/transfers.ts` is the panel's logic that needs no window (`scripts/transfers.test.mjs`);
   `components/TransfersPanel.tsx` the panel and `useTransfers`.
 - `src-tauri/src/files.rs` (SSH-53): the explorer's commands, by a handle the page holds
-  (`files_open`, `files_list`, `files_make_folder`, `files_rename` (never replacing),
+  (`files_open`, `files_list`, `files_locate` (SSH-58), `files_make_folder`, `files_rename` (never replacing),
   `files_delete`, `files_set_permissions`, `files_close`). A name that is not UTF-8 is listed
   with `readable: false` and nothing is done to it. `src/explorer.ts` is the logic that needs no
-  window (`scripts/explorer.test.mjs`); `components/FileExplorer.tsx` the panel.
+  window (`scripts/explorer.test.mjs`), `src/terminalPath.ts` that of a terminal's paths
+  (`scripts/terminalPath.test.mjs`); `components/FileExplorer.tsx` the panel.
 - `src-tauri/src/profiles.rs` (SSH-36): the network profiles' commands and the connection
   test's (`ProfileFields`, `CheckStepItem`). A test runs as the window's one test, abortable
   (`futures_util::future::abortable`): cancelling drops it, which closes what it opened. Its

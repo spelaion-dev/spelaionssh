@@ -16,7 +16,10 @@
 // file there and needs no review; a team folder opened read-only is not offered as a place to
 // save. And agents (SSH-64): a server's capability turned on in the settings is written to
 // the person's `ssh/agents.toml`, and the audit view is shown. And a local shell (SSH-108): the
-// system's own shell opens in a pane beside the remote session and in a tab, and answers.
+// system's own shell opens in a pane beside the remote session and in a tab, and answers. And a
+// terminal's paths (SSH-58): the explorer beside it follows its shell's `cd` once the shell has the
+// snippet the explorer shows, and a name selected in it opens in the explorer and downloads to the
+// Downloads folder (a file of its own name, removed once it arrived).
 //
 //   node smoke/run.mjs
 //
@@ -351,6 +354,100 @@ async function moveTopAndBack(page) {
   await page.typeInTerminal(SHELL.echoMark);
   await page.waitFor("the mark set before the moves", `${rows()}.some((r) => r.trim() === 'mark-41')`);
   log("the same shell after both moves: its mark is still set");
+}
+
+/** Clicks the item `text` of the tab named `name`'s menu, opened as a right click does. */
+async function tabMenu(page, name, text) {
+  const tab = await page.mark(`the tab "${name}"`, `[...document.querySelectorAll('[role=tab]')].find((t) => t.textContent.includes(${JSON.stringify(name)}))`);
+  await driver.evaluate(`(() => { const b = document.querySelector(${JSON.stringify(tab)}).getBoundingClientRect();
+    document.querySelector(${JSON.stringify(tab)}).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: b.left + 5, clientY: b.top + 5 })); })()`);
+  const item = await page.mark(`the tab's menu's "${text}"`, `[...document.querySelectorAll('[role=menuitem]')].find((e) => e.textContent.trim() === ${JSON.stringify(text)})`);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(item)}).click()`);
+}
+
+/** The active tab's explorer, as an expression. */
+function explorer() {
+  return `document.querySelector('.tab-panel:not([hidden]) .files')`;
+}
+
+/** SSH-58 (FILE-7): beside a terminal, the explorer follows the directory its shell reports
+ *  once the shell has the snippet the explorer shows; a name the shell printed, selected (a
+ *  double click) and opened from the terminal's menu, opens in the explorer, taken from that
+ *  directory, its file selected; and "Download" queues it to the Downloads folder, where it
+ *  arrives. Only where the server's shell is sh: cmd has no snippet. */
+async function terminalPaths(page) {
+  const folder = `/tmp/smoke paths ${process.pid}`;
+  const file = `spelaion-smoke-${process.pid}.log`;
+  await tabMenu(page, "Smoke password", "Show files");
+  await page.waitFor("the explorer beside the terminal", `${explorer()}?.querySelector('.files-status')?.textContent.includes('entries')`);
+  const follow = await page.mark("Follow the terminal", `${explorer()}?.querySelector('.files-follow input')`);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(follow)}).click()`);
+  // The shell has said nothing yet: the explorer shows what to add to it, for the shell chosen.
+  const shell = await page.mark("the snippet's shell", `${explorer()}?.querySelector('.files-snippet select')`);
+  await driver.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(shell)});
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, 'sh');
+    e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  const snippet = await page.waitFor("the sh snippet", `(() => { const t = ${explorer()}?.querySelector('.files-snippet-code')?.textContent ?? ''; return t.startsWith('__spelaion_cwd') && t.includes('PS1=') && t; })()`);
+  await page.shot("05b-follow-snippet");
+  for (const line of snippet.split("\n")) await page.typeInTerminal(line);
+  // The person's own cd, into a folder with a space in its name.
+  await page.typeInTerminal(`mkdir -p "${folder}" && echo smoke-log > "${folder}/${file}" && cd "${folder}"`);
+  await page.waitFor("the explorer following the cd", `${explorer()}?.querySelector('.files-path')?.value === ${JSON.stringify(folder)}`);
+  await page.waitFor("the file in the folder followed", `[...${explorer()}.querySelectorAll('.files-row')].some((r) => r.textContent.includes(${JSON.stringify(file)}))`);
+  if (await driver.evaluate(`!!${explorer()}.querySelector('.files-snippet')`)) throw new Error("the snippet stayed once the shell reported its directory");
+  log(`the explorer followed the shell's cd to ${folder}`);
+  await page.shot("05c-followed");
+
+  // Not following any more, the explorer elsewhere: the path bar takes "/".
+  await driver.evaluate(`document.querySelector(${JSON.stringify(follow)}).click()`);
+  const bar = await page.mark("the path bar", `${explorer()}.querySelector('.files-path')`);
+  await driver.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(bar)});
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, '/');
+    e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await driver.pressEnter(bar);
+  await page.waitFor("the root in the explorer", `${explorer()}.querySelector('.files-path').value === '/' && [...${explorer()}.querySelectorAll('.files-row')].some((r) => r.textContent.trim().startsWith('tmp'))`);
+
+  // The file's name as the shell prints it, selected with a double click, from the menu.
+  await page.typeInTerminal(`echo ${file}`);
+  await page.waitForTerminal(file);
+  const chooseFromTerminal = async (text) => {
+    await driver.evaluate(`(() => {
+      const row = [...document.querySelectorAll('.tab-panel:not([hidden]) .xterm-rows > div')].filter((r) => r.textContent.trim() === ${JSON.stringify(file)}).at(-1);
+      const b = row.getBoundingClientRect();
+      const at = { bubbles: true, cancelable: true, button: 0, clientX: b.left + 4, clientY: b.top + b.height / 2 };
+      row.dispatchEvent(new MouseEvent('mousedown', { ...at, detail: 1 }));
+      row.dispatchEvent(new MouseEvent('mouseup', { ...at, detail: 1 }));
+      row.dispatchEvent(new MouseEvent('mousedown', { ...at, detail: 2 }));
+      row.dispatchEvent(new MouseEvent('mouseup', { ...at, detail: 2 }));
+      row.dispatchEvent(new MouseEvent('contextmenu', { ...at, button: 2 }));
+    })()`);
+    const item = await page.mark(`the terminal's menu's "${text}"`, `[...document.querySelectorAll('[role=menuitem]')].find((e) => e.textContent.trim() === ${JSON.stringify(text)} && e.getAttribute('aria-disabled') !== 'true' && !e.disabled)`);
+    await driver.evaluate(`document.querySelector(${JSON.stringify(item)}).click()`);
+  };
+  await chooseFromTerminal("Open in files");
+  await page.waitFor("the shell's folder opened from the terminal", `${explorer()}.querySelector('.files-path').value === ${JSON.stringify(folder)}`);
+  await page.waitFor("the file selected in it", `[...${explorer()}.querySelectorAll('.files-row[aria-selected=true]')].some((r) => r.textContent.includes(${JSON.stringify(file)}))`);
+  log(`"${file}" selected in the terminal opened in the explorer, taken from the shell's directory`);
+  await page.shot("05d-opened-from-terminal");
+
+  await chooseFromTerminal("Download");
+  const queued = await page.waitFor("the download queued", `(() => { const t = ${explorer()}.querySelector('.files-status')?.textContent ?? ''; return t.startsWith(${JSON.stringify(`${file} is queued to `)}) && t; })()`);
+  const local = queued.slice(`${file} is queued to `.length, queued.lastIndexOf(": Transfers shows it."));
+  const deadline = Date.now() + 30_000;
+  while (!(existsSync(local) && readFileSync(local, "utf8") === "smoke-log\n")) {
+    if (Date.now() > deadline) throw new Error(`the download did not arrive at ${local}`);
+    await new Promise((done) => setTimeout(done, 200));
+  }
+  rmSync(local);
+  log(`"${file}" selected in the terminal downloaded through the queue to ${local}`);
+  // A finished job keeps its server's files, and so its connection, until it is cleared: as
+  // the transfers panel's "Clear finished" does, so that the server's next session asks again.
+  await page.waitFor("the download done in the queue", `window.__TAURI_INTERNALS__.invoke('transfers_list').then((jobs) => jobs.length > 0 && jobs.every((job) => job.state.kind === 'done'))`);
+  await driver.evaluate(`window.__TAURI_INTERNALS__.invoke('transfers_clear_finished')`);
+
+  await page.typeInTerminal(`cd / && rm -rf "${folder}"`);
+  await tabMenu(page, "Smoke password", "Hide files");
+  await page.waitFor("the explorer hidden", `!${explorer()}`);
 }
 
 /** The rectangles of the tab in front and of its terminals, `[panel, ...terminals]`. */
@@ -880,6 +977,13 @@ async function scenario(page) {
   }
   log(`key exchange: ${exchange.tone} (${exchange.title.split(".")[0]})`);
   await page.shot("05a-key-exchange");
+
+  if (config.shell === "sh") {
+    step = "the explorer follows the shell's directory, and opens and downloads a path selected in the terminal";
+    await terminalPaths(page);
+  } else {
+    log("SSH-58's step skipped: the server's shell is cmd, which has no snippet");
+  }
 
   step = "the terminal fills its tab, and a split shows both panes filling their halves";
   await panesFill(page);
