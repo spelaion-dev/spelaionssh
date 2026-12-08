@@ -143,6 +143,9 @@ pub struct SettingsItem {
     pub kubectl: String,
     /// The kubeconfig it reads; empty for kubectl's own default.
     pub kubeconfig: String,
+    /// The program a server's file is edited in (SSH-170): a path or a name on the `PATH`;
+    /// empty for the system's editor for the file's kind.
+    pub editor: String,
     /// The person's own keys for the app's commands, by command id (SSH-47); `""` takes a
     /// command's key away.
     pub shortcuts: std::collections::BTreeMap<String, String>,
@@ -191,6 +194,7 @@ impl From<&config::Settings> for SettingsItem {
             x_server_start: s.x_server.start.into(),
             kubectl: s.kubernetes.kubectl.clone(),
             kubeconfig: s.kubernetes.kubeconfig.clone(),
+            editor: s.files.editor.clone(),
             shortcuts: s.shortcuts.clone(),
         }
     }
@@ -267,6 +271,9 @@ impl From<SettingsItem> for config::Settings {
             kubernetes: config::KubernetesSettings {
                 kubectl: s.kubectl.trim().to_owned(),
                 kubeconfig: s.kubeconfig.trim().to_owned(),
+            },
+            files: config::FileSettings {
+                editor: s.editor.trim().to_owned(),
             },
             shortcuts: s.shortcuts,
         }

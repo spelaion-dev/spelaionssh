@@ -267,8 +267,9 @@ and user keys are classical, and the indicator's detail says so.
   there. `components/ImportOpenSsh.tsx` shows the servers, profiles and the report line by line;
   `src/importOpenssh.ts` is its logic (`scripts/importOpenssh.test.mjs`).
 - `src-tauri/src/edits.rs` (SSH-56): "Edit" in the explorer (F4): `edit_open` opens the core's
-  local copy with the system's editor for its kind of file (the `open` crate, the path as one
-  argument), `edit_resolve` answers a conflict, `edit_close` stops; `EditChanged` goes to every
+  local copy in the editor of Settings → Files (`[files] editor`, SSH-170, through the core's
+  `edits::open_in_program`), else with the system's editor for its kind of file (the `open`
+  crate); the path is one argument either way. `edit_resolve` answers a conflict, `edit_close` stops; `EditChanged` goes to every
   window. Closing an explorer closes its edits (`files_close`), and the app's exit all of them.
   The explorer lists its edits over its columns, says each upload, and asks about a conflict.
 - `src-tauri/src/forwards.rs` (SSH-68, FWD-2): "Start forwards" in a server's menu in the tree

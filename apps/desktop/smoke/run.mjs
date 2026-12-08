@@ -835,6 +835,32 @@ async function scenario(page) {
   await page.clickButton("Close settings", { label: true });
   await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
 
+  step = "the editor a server's file opens in is chosen in Settings' Files (SSH-170)";
+  await page.clickButton("Settings", { label: true });
+  await page.clickButton("Files");
+  await page.select("Editor", "program");
+  const EDITOR = join(dirs.top, "my editor", "edit.exe");
+  await page.fill("Program", EDITOR);
+  const editorField = await page.field("Program");
+  await driver.evaluate(`document.querySelector(${JSON.stringify(editorField)}).blur()`);
+  const settingsFile = join(dirs.personal, "ssh", "settings.toml");
+  const savedEditor = async (expected, what) => {
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      const text = readFileSync(settingsFile, "utf8");
+      if (expected(text)) return;
+      await new Promise((done) => setTimeout(done, 200));
+    }
+    throw new Error(`settings.toml does not say ${what}: ${readFileSync(settingsFile, "utf8")}`);
+  };
+  // The path as TOML writes it (backslashes escaped, or a literal string), under [files].
+  await savedEditor((text) => /\[files\]\r?\neditor = /.test(text) && text.includes("edit.exe"), "the program");
+  await page.shot("14a-editor-program");
+  await page.select("Editor", "system");
+  await savedEditor((text) => !text.includes("edit.exe"), "the system's editor");
+  await page.clickButton("Close settings", { label: true });
+  await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
+
   step = "Import from OpenSSH previews a file before writing anything (SSH-167)";
   await page.clickButton("Import from OpenSSH…", { label: true });
   await page.waitForDialog("OpenSSH configuration");

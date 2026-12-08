@@ -29,6 +29,13 @@
         "x11_display": ""
       }
     },
+    "files": {
+      "description": "The file explorer's: the editor a server's file is edited in (SSH-170, FILE-5).",
+      "$ref": "#/$defs/FileSettings",
+      "default": {
+        "editor": ""
+      }
+    },
     "kubernetes": {
       "description": "The person's `kubectl` and kubeconfig (SSH-99, ADR-015): only these settings name them.",
       "$ref": "#/$defs/KubernetesSettings",
@@ -242,6 +249,18 @@
         "underline",
         "bar"
       ]
+    },
+    "FileSettings": {
+      "description": "`[files]`: what the file explorer does on this computer (SSH-170, FILE-5). Only the person's\nsettings name the editor, never a team folder: a server's own `[files]` (FILE-9) has no such\nfield and refuses it.",
+      "type": "object",
+      "properties": {
+        "editor": {
+          "description": "The program a server's file is edited in: a path, or a name found on the `PATH` (on\nWindows, with an extension of `PATHEXT`), run with the local copy's path as its one\nargument, never through a shell. Empty: the system's editor for the file's kind.",
+          "type": "string",
+          "default": ""
+        }
+      },
+      "additionalProperties": false
     },
     "KubernetesSettings": {
       "description": "`[kubernetes]`: the person's `kubectl` and the kubeconfig it reads (SSH-99, ADR-015). Only\nthe personal layer names them, never a team folder.",
