@@ -509,6 +509,13 @@
             "null"
           ]
         },
+        "start_directory": {
+          "description": "The directory the shell starts in, and the file explorer opens in (TERM-10): absolute,\nor relative to the home directory; `~` is the home directory, and `~/` at its start stands\nfor it. Not used by `command`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "x11": {
           "description": "Forward X11. Off when absent.",
           "type": [

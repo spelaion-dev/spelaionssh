@@ -17,7 +17,8 @@ use spelaionssh_core::{
     BeforeConnectProblem, ConnectStage, Core, CoreEvent, DisconnectReason, FailedHop, FailedPlace,
     Failure, FailureKind, InputOrigin, KnownHosts, LoginTried, OutputBatch, Prompts, ProxyProblem,
     ResolveError, SavedContainerBy, SavedContainerProblem, SessionId, SessionKind, SessionNotice,
-    SessionState, SessionSummary, StoredKey, TerminalSize, ViewGone, ViewId, ViewSink,
+    SessionState, SessionSummary, StartDirectoryProblem, StoredKey, TerminalSize, ViewGone, ViewId,
+    ViewSink,
 };
 use spelaionssh_desktop_macros::command;
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody};
@@ -596,6 +597,38 @@ pub enum SessionNoticeItem {
         display: Option<String>,
         why: String,
     },
+    /// The shell did not start in the server's start directory (SSH-120), as its file writes
+    /// it, and why: it started in the home directory.
+    StartDirectoryNotUsed {
+        directory: String,
+        problem: StartDirectoryProblemItem,
+    },
+}
+
+/// Why a shell did not start in its start directory (SSH-120).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum StartDirectoryProblemItem {
+    /// `cd` could not enter it, with the first line of what the server said.
+    Missing { detail: String },
+    /// The account's login shell does not read a quoted path as a POSIX shell does: nothing
+    /// with the directory was sent.
+    ShellNotPosix,
+    /// The server did not answer the questions asked before the shell.
+    NoAnswer,
+    /// The directory cannot be written as a command's word.
+    Unwritable,
+}
+
+impl From<StartDirectoryProblem> for StartDirectoryProblemItem {
+    fn from(problem: StartDirectoryProblem) -> Self {
+        match problem {
+            StartDirectoryProblem::Missing { detail } => Self::Missing { detail },
+            StartDirectoryProblem::ShellNotPosix => Self::ShellNotPosix,
+            StartDirectoryProblem::NoAnswer => Self::NoAnswer,
+            StartDirectoryProblem::Unwritable => Self::Unwritable,
+        }
+    }
 }
 
 impl From<SessionNotice> for SessionNoticeItem {
@@ -607,6 +640,12 @@ impl From<SessionNotice> for SessionNoticeItem {
             SessionNotice::X11Forwarded { display } => Self::X11Forwarded { display },
             SessionNotice::X11Refused => Self::X11Refused,
             SessionNotice::X11Unavailable { display, why } => Self::X11Unavailable { display, why },
+            SessionNotice::StartDirectoryNotUsed { directory, problem } => {
+                Self::StartDirectoryNotUsed {
+                    directory,
+                    problem: problem.into(),
+                }
+            }
         }
     }
 }

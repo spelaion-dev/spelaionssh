@@ -95,4 +95,27 @@ pub enum SessionNotice {
         display: Option<String>,
         why: String,
     },
+    /// The shell did not start in the server's `[session] start_directory` (TERM-10, SSH-120),
+    /// written as the file writes it, and why: it started in the home directory.
+    StartDirectoryNotUsed {
+        directory: String,
+        problem: StartDirectoryProblem,
+    },
+}
+
+/// Why a session's shell did not start in its start directory (SSH-120).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StartDirectoryProblem {
+    /// `cd` could not enter it (it does not exist, is not a directory, or the account may not
+    /// enter it), with the first line of what the server said.
+    Missing { detail: String },
+    /// The account's login shell does not read a quoted path as a POSIX shell does (ADR-022):
+    /// nothing with the directory in it was sent.
+    ShellNotPosix,
+    /// The server did not answer the questions asked before the shell (no channel for them, or
+    /// no answer in time).
+    NoAnswer,
+    /// The directory cannot be written as a command's word (it holds a NUL).
+    Unwritable,
 }

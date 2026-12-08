@@ -391,6 +391,10 @@ impl ResolvedConnection {
 pub struct SessionOptions {
     /// A command to run instead of the shell.
     pub command: Option<String>,
+    /// The directory the shell starts in and the file explorer opens in (TERM-10, SSH-120), as
+    /// written: absolute, or relative to the home directory (`~` is the home directory, and `~/`
+    /// at its start stands for it). `None`: the home directory. Not used by `command`.
+    pub start_directory: Option<String>,
     /// Environment variables to ask the server to set, in the files' order.
     pub env: Vec<(String, String)>,
     pub agent_forwarding: bool,

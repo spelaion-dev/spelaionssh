@@ -573,7 +573,7 @@ impl Actor {
         };
         let requested = self.size;
         let x_server = self.core.upgrade().map(|core| core.x_server());
-        let starting = start_shell(channel, connection, requested, x_server);
+        let starting = start_shell(channel, &shared, connection, requested, x_server);
         // A channel that does not start is dropped here, and then its lease: the connection
         // closes if it was its last.
         let channel = match self.while_connecting(starting, None, total).await {
@@ -1494,14 +1494,30 @@ async fn next_stage(
 /// On `channel`, a PTY of `size`, and the shell or `command`.
 /// Opens the session's terminal with its options (TERM-7, SSH-71): its environment variables
 /// and agent forwarding are asked first, each refusal said in the notices and none of them
-/// failing the session; then the terminal of its type, then the command or the shell.
+/// failing the session; then the terminal of its type, then the command or the shell. A shell
+/// with a start directory (TERM-10, SSH-120) is started there by a fixed script, once channels
+/// of its own on `shared` have checked that it can be (`start_directory::shell_in`); else it
+/// starts as usual, saying why.
 async fn start_shell(
     mut channel: SessionChannel,
+    shared: &Connection,
     connection: &ResolvedConnection,
     size: TerminalSize,
     x_server: Option<crate::x_server::XServer>,
 ) -> Result<(SessionChannel, Vec<SessionNotice>), TransportError> {
     let mut notices = Vec::new();
+    let mut shell_in = None;
+    if connection.session.command.is_none()
+        && let Some(directory) = &connection.session.start_directory
+    {
+        match crate::start_directory::shell_in(shared, directory).await {
+            Ok(script) => shell_in = Some(script),
+            Err(problem) => notices.push(SessionNotice::StartDirectoryNotUsed {
+                directory: directory.clone(),
+                problem,
+            }),
+        }
+    }
     let mut refused = Vec::new();
     for (name, value) in &connection.session.env {
         if !channel.set_env(name, value).await? {
@@ -1528,9 +1544,10 @@ async fn start_shell(
             size.rows.into(),
         )
         .await?;
-    match connection.session.command.as_deref() {
-        Some(command) => channel.exec(command).await?,
-        None => channel.shell().await?,
+    match (connection.session.command.as_deref(), shell_in.as_deref()) {
+        (Some(command), _) => channel.exec(command).await?,
+        (None, Some(script)) => channel.exec(script).await?,
+        (None, None) => channel.shell().await?,
     }
     Ok((channel, notices))
 }

@@ -61,6 +61,9 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
   const setProblem = (text: string | null, reconnect = false) => setProblemState(text === null ? null : { text, reconnect });
   /** What was just queued, said in the status line until the next listing. */
   const [queued, setQueued] = useState<string | null>(null);
+  /** The server's start directory, when it could not be opened (SSH-120): said in the status
+   *  line until the person goes to another folder. */
+  const [startNotOpened, setStartNotOpened] = useState<string | null>(null);
   /** The files this explorer opened in the person's editor (SSH-56), by edit. */
   const [edits, setEdits] = useState<ReadonlyMap<number, { readonly name: string; readonly state: EditStateItem }>>(new Map());
   /** The edit whose conflict is being asked about. */
@@ -122,6 +125,7 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
         });
         setPath(result.data.home);
         setTyped(result.data.home);
+        setStartNotOpened(result.data.startNotOpened);
       } else {
         setOpened({ kind: "failed", error: result.error });
       }
@@ -169,6 +173,7 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
   const current = rows[selected];
 
   const go = (folder: string) => {
+    setStartNotOpened(null);
     setPath(folder);
     setTyped(folder);
   };
@@ -436,7 +441,9 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
               ? t("files.listing", { path })
               : queued !== null
                 ? queued
-                : t(opened.withoutSftp ? "files.countWithoutSftp" : "files.count", {
+                : startNotOpened !== null
+                  ? t("files.startNotOpened", { directory: startNotOpened })
+                  : t(opened.withoutSftp ? "files.countWithoutSftp" : "files.count", {
                   count: rows.length.toLocaleString(i18n.language),
                   connection: String(opened.connection),
                 })}

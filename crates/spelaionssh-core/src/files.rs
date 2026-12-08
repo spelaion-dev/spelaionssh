@@ -38,6 +38,22 @@ const REQUEST_TIMEOUT_SECS: u64 = 15;
 /// each, far below OpenSSH's 256 KiB packet limit, whose excess closes the channel.
 pub const OWNER_IDS_PER_REQUEST: usize = 4096;
 
+/// Where an explorer opens (TERM-10, SSH-120), from [`Files::start_folder`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartFolder {
+    pub path: RemotePath,
+    /// The server's start directory, when there is one and it could not be opened: the
+    /// explorer then opens in the home folder.
+    pub not_opened: Option<StartFolderNotOpened>,
+}
+
+/// A start directory the explorer could not open, as the server's file writes it, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartFolderNotOpened {
+    pub directory: String,
+    pub why: String,
+}
+
 /// A path on the server, as its bytes: a name need not be UTF-8 (FILE-2).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RemotePath(Vec<u8>);
@@ -741,6 +757,46 @@ impl Files {
         self.number
     }
 
+    /// The folder the explorer opens in (TERM-10, SSH-120): the server's `[session]
+    /// start_directory` when it names a folder this account can open, else the home folder,
+    /// saying which directory it could not open and why. `/` when the server gives no home.
+    pub async fn start_folder(&self) -> StartFolder {
+        let home = self
+            .real_path(&RemotePath::from("."))
+            .await
+            .unwrap_or_else(|_| RemotePath::from("/"));
+        let Some(written) = self.opener.connection.session.start_directory.clone() else {
+            return StartFolder {
+                path: home,
+                not_opened: None,
+            };
+        };
+        let found = match self
+            .real_path(&crate::start_directory::path_of(&written))
+            .await
+        {
+            Ok(path) => match self.stat(&path).await {
+                Ok(meta) if meta.kind == EntryKind::Folder => Ok(path),
+                Ok(_) => Err("it is not a folder".to_owned()),
+                Err(error) => Err(error.to_string()),
+            },
+            Err(error) => Err(error.to_string()),
+        };
+        match found {
+            Ok(path) => StartFolder {
+                path,
+                not_opened: None,
+            },
+            Err(why) => StartFolder {
+                path: home,
+                not_opened: Some(StartFolderNotOpened {
+                    directory: written,
+                    why,
+                }),
+            },
+        }
+    }
+
     fn raw(&self) -> Result<Arc<RawSftpSession>, FilesError> {
         let explorer = self
             .explorer
@@ -1428,7 +1484,7 @@ pub(crate) fn reads_quotes_as_posix(status: u32, out: &[u8]) -> bool {
 /// `path` as one word of a POSIX shell's command line: in single quotes, a quote written as
 /// `'\''`. Only UTF-8 with no NUL can be written; nothing in it is ever run. Sent only to a
 /// shell that answered [`SHELL_PROBE`] as a POSIX shell does.
-fn quote(path: &RemotePath) -> Result<String, FilesError> {
+pub(crate) fn quote(path: &RemotePath) -> Result<String, FilesError> {
     let text =
         std::str::from_utf8(path.as_bytes()).map_err(|_| missing(path, Missing::NamesNotUtf8))?;
     if text.contains('\0') {

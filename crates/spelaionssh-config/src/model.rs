@@ -381,6 +381,11 @@ pub struct SessionSection {
     /// A command to run instead of the shell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    /// The directory the shell starts in, and the file explorer opens in (TERM-10): absolute,
+    /// or relative to the home directory; `~` is the home directory, and `~/` at its start stands
+    /// for it. Not used by `command`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_directory: Option<String>,
     /// Environment variables to ask the server to set, in this order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<IndexMap<String, String>>,

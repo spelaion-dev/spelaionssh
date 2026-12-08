@@ -73,6 +73,7 @@ const NOTHING_SAID = {
   terminalEncoding: null,
   terminalScheme: null,
   sessionCommand: null,
+  sessionStartDirectory: null,
   sessionEnv: null,
   agentForwarding: null,
   x11: null,
@@ -156,6 +157,7 @@ test("a Telnet server saves no user, authentication, key or session options", ()
     identityFile: "k",
     password: "prompt",
     sessionCommand: "top",
+    sessionStartDirectory: "/srv",
     agentForwarding: "on",
     terminalEncoding: "iso-8859-1",
     filesProtocol: "scp",
@@ -170,6 +172,7 @@ test("a Telnet server saves no user, authentication, key or session options", ()
     "identityFile",
     "password",
     "sessionCommand",
+    "sessionStartDirectory",
     "agentForwarding",
     "filesProtocol",
     "filesPort",
@@ -178,6 +181,15 @@ test("a Telnet server saves no user, authentication, key or session options", ()
     assert.equal(ok[field], null, field);
   }
   assert.equal(ok.terminalEncoding, "iso-8859-1", "a Telnet server has a terminal");
+});
+
+test("the start directory round-trips and opens the session section", () => {
+  const fields = { ...NOTHING_SAID, sessionStartDirectory: "~/projects/it's here" };
+  const form = formOf(fields);
+  assert.equal(form.sessionStartDirectory, "~/projects/it's here");
+  assert.deepEqual(fieldsOf(form).ok, fields);
+  assert.ok(sectionsSaid(fields).has("session"));
+  assert.equal(fieldsOf({ ...form, sessionStartDirectory: "  " }).ok.sessionStartDirectory, null);
 });
 
 test("the files' protocol, port and name encoding round-trip, and open their section", () => {

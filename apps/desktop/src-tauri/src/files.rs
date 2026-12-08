@@ -81,7 +81,11 @@ pub struct EntryItem {
 #[serde(rename_all = "camelCase")]
 pub struct ExplorerItem {
     pub handle: u32,
+    /// The server's start directory (SSH-120) when it could be opened, else the home folder.
     pub home: String,
+    /// The server's start directory, as its file writes it, when it could not be opened: the
+    /// explorer starts in the home folder instead.
+    pub start_not_opened: Option<String>,
     /// Which connection of its server it is on (ADR-021).
     pub connection: u32,
     /// The server has no SFTP: its files go by commands and SCP (SSH-57), and names that are
@@ -102,11 +106,9 @@ pub async fn files_open(
     let key: spelaionssh_core::ConnectionKey = key.into();
     let interaction = crate::prompts::interaction(&sessions.prompts, &window, key.id.to_string());
     let files = core.open_files(&key, interaction).await.map_err(failed)?;
-    let home = files
-        .real_path(&RemotePath::from("."))
-        .await
-        .map(|path| path.display())
-        .unwrap_or_else(|_| "/".into());
+    let start = files.start_folder().await;
+    let home = start.path.display();
+    let start_not_opened = start.not_opened.map(|not_opened| not_opened.directory);
     let handle = NEXT.fetch_add(1, Ordering::Relaxed);
     let connection = files.connection_number();
     let without_sftp = files.without_sftp_subsystem();
@@ -123,6 +125,7 @@ pub async fn files_open(
     Ok(ExplorerItem {
         handle,
         home,
+        start_not_opened,
         connection,
         without_sftp,
     })

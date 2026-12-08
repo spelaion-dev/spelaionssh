@@ -550,6 +550,17 @@ const LOOKUP_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
 /// Runs `command`, built by this module, to its end on its own channel of `connection`, no
 /// PTY, no input; `None` when the channel could not be had or it did not end in time.
 async fn exec_to_end(connection: &spelaion_transport::Connection, command: &str) -> Option<Ran> {
+    exec_within(connection, command, LOOKUP_LIMIT).await
+}
+
+/// Runs `command` (built as ADR-022 says) to its end on its own channel of `connection`, no PTY,
+/// no input, within `limit`; `None` when the channel could not be had or it did not end in time.
+/// The channel is not leased: it is for a caller whose own channel holds the connection.
+pub(crate) async fn exec_within(
+    connection: &spelaion_transport::Connection,
+    command: &str,
+    limit: std::time::Duration,
+) -> Option<Ran> {
     let mut channel = connection.open_session().await.ok()?;
     channel.exec(command).await.ok()?;
     let _ = channel.eof().await;
@@ -558,7 +569,7 @@ async fn exec_to_end(connection: &spelaion_transport::Connection, command: &str)
         stderr: Vec::new(),
         status: None,
     };
-    let done = tokio::time::timeout(LOOKUP_LIMIT, async {
+    let done = tokio::time::timeout(limit, async {
         while let Some(event) = channel.next().await {
             match event {
                 ChannelEvent::Data(bytes) => ran.stdout.extend(bytes),
@@ -711,7 +722,7 @@ fn no_console_window(command: &mut std::process::Command) {
 #[cfg(not(windows))]
 fn no_console_window(_command: &mut std::process::Command) {}
 
-fn first_line(bytes: &[u8]) -> String {
+pub(crate) fn first_line(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes)
         .lines()
         .map(str::trim)

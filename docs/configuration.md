@@ -690,6 +690,33 @@ name_encoding = "iso-8859-1"  # absent: utf-8
 - SSH only: a Telnet server cannot have it, and a folder's does not reach one. No external
   program is ever started (ADR-010).
 
+## Start directory
+
+Where a server's shell starts and its file explorer opens (TERM-10), as WinSSHTerm's "Login
+Dir":
+
+```toml
+[session]
+start_directory = "/srv/app"   # or "~/projects/app"; "~" is the home directory
+```
+
+- Absolute, or relative to the home directory; `~/` at its start stands for the home
+  directory, and `~` alone is it. Empty is an error: a server that must start at home when a
+  folder above says otherwise writes `~`. Variables are replaced in it, and a folder's value is
+  inherited like the rest of `[session]`.
+- SSH has no way to ask for a starting directory. The app asks the server's login shell, with
+  a fixed probe, whether it reads a quoted path as a POSIX shell does, then checks with `cd`
+  that the directory can be entered, each on a channel of its own; the session's channel then
+  runs a fixed command that changes to the directory, written as one quoted word, and starts
+  the account's login shell (`$SHELL -l`) in its place (ADR-022). Nothing is typed into the
+  shell. As with any command, the server shows no message of the day for it.
+- A directory that cannot be entered, a login shell that is not a POSIX one (`fish`, `tcsh`),
+  or a server that allows only one channel per connection does not stop the session: it starts
+  in the home directory and says why. The explorer opens in the home folder in the same way.
+- A `[session] command` runs where the server starts it, in the home directory: the start
+  directory is the shell's. The explorer still opens there.
+- SSH only.
+
 ## Session log
 
 A session can write what its server sends to a file (TERM-8):
@@ -889,8 +916,8 @@ app = "payments-api"
 | `$$` | A `$` |
 
 In any text value of a server, a folder file or a network profile that the connection uses:
-`host`, `name`, `env`, `user`, `identity_file`, `tunnel`, `[terminal]`, `[session] command` and
-the values of `[session] env`. Not in `password`: a secret reference is read as written, so a
+`host`, `name`, `env`, `user`, `identity_file`, `tunnel`, `[terminal]`, `[session] command`,
+`[session] start_directory` and the values of `[session] env`. Not in `password`: a secret reference is read as written, so a
 variable never chooses what it names. `description` and `tags` are shown as written.
 
 - A name is letters, digits, `_`, `-` and `.`. Anything else after `${`, or a `${` without its

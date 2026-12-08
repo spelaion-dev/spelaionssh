@@ -78,6 +78,7 @@ encoding = "${user.charset}"
 
 [session]
 command = "sudo -iu ${user.app}"
+start_directory = "/srv/${user.app}"
 env = { LANG = "${user.lang}", COST = "$$5" }
 "#,
     );
@@ -94,6 +95,10 @@ env = { LANG = "${user.lang}", COST = "$$5" }
     assert_eq!(resolved.terminal.term_type, "vt220");
     assert_eq!(resolved.terminal.encoding, "iso-8859-1");
     assert_eq!(resolved.session.command.as_deref(), Some("sudo -iu app"));
+    assert_eq!(
+        resolved.session.start_directory.as_deref(),
+        Some("/srv/app")
+    );
     assert_eq!(
         resolved.session.env,
         [("LANG", "C.UTF-8"), ("COST", "$5")].map(|(k, v)| (k.to_owned(), v.to_owned()))

@@ -155,6 +155,8 @@ export type Form = {
   /** A color scheme's id; empty for a folder's, else the person's default (SSH-49). */
   readonly terminalScheme: string;
   readonly sessionCommand: string;
+  /** `[session] start_directory` (SSH-120); empty for a folder's, else the home directory. */
+  readonly sessionStartDirectory: string;
   readonly sessionEnv: readonly EnvRow[];
   readonly agentForwarding: Switch;
   readonly x11: Switch;
@@ -197,6 +199,7 @@ export const EMPTY_FORM: Form = {
   terminalEncoding: "",
   terminalScheme: "",
   sessionCommand: "",
+  sessionStartDirectory: "",
   sessionEnv: [],
   agentForwarding: "default",
   x11: "default",
@@ -270,6 +273,7 @@ export function formOf(fields: ConnectionFields_Serialize): Form {
     terminalEncoding: text(fields.terminalEncoding),
     terminalScheme: text(fields.terminalScheme),
     sessionCommand: text(fields.sessionCommand),
+    sessionStartDirectory: text(fields.sessionStartDirectory),
     sessionEnv: (fields.sessionEnv ?? []).map((variable) => ({ name: variable.name, value: variable.value })),
     agentForwarding: switchOf(fields.agentForwarding),
     x11: switchOf(fields.x11),
@@ -377,6 +381,7 @@ export function fieldsOf(form: Form): { readonly ok: ConnectionFields_Deserializ
       terminalEncoding: said(form.terminalEncoding),
       terminalScheme: said(form.terminalScheme),
       sessionCommand: ssh ? said(form.sessionCommand) : null,
+      sessionStartDirectory: ssh ? said(form.sessionStartDirectory) : null,
       sessionEnv: ssh && env.length > 0 ? env.map((v) => ({ name: v.name.trim(), value: v.value })) : null,
       agentForwarding: ssh ? flagOf(form.agentForwarding) : null,
       x11: ssh ? flagOf(form.x11) : null,
@@ -470,6 +475,7 @@ export function sectionsSaid(fields: ConnectionFields_Serialize): Set<Section> {
   }
   if (
     fields.sessionCommand !== null ||
+    (fields.sessionStartDirectory ?? null) !== null ||
     fields.sessionEnv !== null ||
     fields.agentForwarding !== null ||
     fields.x11 !== null ||

@@ -232,6 +232,7 @@ x11 = true
         resolved.session,
         SessionOptions {
             command: Some("sudo -iu app".into()),
+            start_directory: None,
             // In the file's order.
             env: vec![
                 ("LANG".into(), "C.UTF-8".into()),

@@ -49,6 +49,8 @@ pub enum Field {
     TerminalEncoding,
     TerminalScheme,
     SessionCommand,
+    /// `[session] start_directory` (SSH-120).
+    SessionStartDirectory,
     /// One variable of `[session] env`, by name.
     SessionEnv(String),
     SessionAgentForwarding,
@@ -99,6 +101,7 @@ impl Field {
             "forwards" => Field::Forwards,
             "terminal.scheme" => Field::TerminalScheme,
             "session.command" => Field::SessionCommand,
+            "session.start_directory" => Field::SessionStartDirectory,
             "session.agent_forwarding" => Field::SessionAgentForwarding,
             "session.x11" => Field::SessionX11,
             "session.log" => Field::SessionLog,
@@ -131,6 +134,7 @@ impl Field {
             | Field::TerminalEncoding
             | Field::TerminalScheme
             | Field::SessionCommand
+            | Field::SessionStartDirectory
             | Field::SessionEnv(_)
             | Field::SessionAgentForwarding
             | Field::SessionX11
@@ -155,6 +159,7 @@ impl Field {
             | Field::Password
             | Field::LegacyAlgorithms
             | Field::SessionCommand
+            | Field::SessionStartDirectory
             | Field::SessionEnv(_)
             | Field::SessionAgentForwarding
             | Field::SessionX11
@@ -211,6 +216,7 @@ impl Field {
             | Field::TerminalEncoding
             | Field::TerminalScheme
             | Field::SessionCommand
+            | Field::SessionStartDirectory
             | Field::SessionEnv(_)
             | Field::SessionAgentForwarding
             | Field::SessionX11
@@ -251,6 +257,7 @@ impl fmt::Display for Field {
             Field::TerminalEncoding => "terminal.encoding",
             Field::TerminalScheme => "terminal.scheme",
             Field::SessionCommand => "session.command",
+            Field::SessionStartDirectory => "session.start_directory",
             Field::SessionEnv(variable) => return write!(f, "session.env.{variable}"),
             Field::SessionAgentForwarding => "session.agent_forwarding",
             Field::SessionX11 => "session.x11",
@@ -554,6 +561,10 @@ pub(crate) fn inherit(
             if let Some(command) = &session.command {
                 target.command = Some(command.clone());
                 set(Field::SessionCommand);
+            }
+            if let Some(directory) = &session.start_directory {
+                target.start_directory = Some(directory.clone());
+                set(Field::SessionStartDirectory);
             }
             if let Some(env) = &session.env {
                 // A variable keeps the place where it first appeared, going down.

@@ -428,7 +428,11 @@
     },
     "failed": "Could not connect: {{detail}}",
     "waiting": "Not connected: this tab comes back from your last session. Nothing was sent to the server.",
-    "connect": "Connect"
+    "connect": "Connect",
+    "startDirectoryMissing": "The shell started in the home directory: {{directory}} could not be entered ({{detail}}).",
+    "startDirectoryShellNotPosix": "The shell started in the home directory: the account's login shell does not read a quoted path as a POSIX shell does, so {{directory}} was not sent to it.",
+    "startDirectoryNoAnswer": "The shell started in the home directory: the server did not answer when asked about {{directory}}.",
+    "startDirectoryUnwritable": "The shell started in the home directory: {{directory}} cannot be written as a path."
   },
   "prompts": {
     "unknownHost": {
@@ -576,7 +580,9 @@
     "filesNameEncoding": "Encoding of file names",
     "filesNameEncodingHelp": "For old servers whose names are not UTF-8, such as iso-8859-1. Only how names are shown and typed: a file keeps its name. Empty, UTF-8.",
     "moveUp": "Move {{item}} up",
-    "moveDown": "Move {{item}} down"
+    "moveDown": "Move {{item}} down",
+    "startDirectory": "Start directory",
+    "startDirectoryHelp": "Where the shell starts and the file explorer opens: absolute, or under the home directory (~/projects). Empty, the home directory. A command runs where the server starts it."
   },
   "check": {
     "test": "Test connection",
@@ -1180,7 +1186,8 @@
     "conflictBody": "{{name}} changed on the server since you opened it, so your save was not uploaded. Upload yours over it, take the server's copy (your changes are lost), or decide later?",
     "conflictLater": "Decide later",
     "conflictTake": "Take the server's copy",
-    "conflictOverwrite": "Upload mine over it"
+    "conflictOverwrite": "Upload mine over it",
+    "startNotOpened": "The start directory {{directory}} could not be opened: this is the home folder."
   },
   "transfers": {
     "clearFinished": "Clear finished",
