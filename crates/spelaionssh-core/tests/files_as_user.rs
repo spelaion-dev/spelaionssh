@@ -54,6 +54,7 @@ fn core(user: &str) -> Option<(Core, ConnectionKey, tempfile::TempDir)> {
 
 /// Answers the login user's password for `sudo` with `answer`, counting the questions.
 struct SudoPassword {
+    login: &'static str,
     answer: &'static str,
     asked: AtomicUsize,
 }
@@ -67,7 +68,7 @@ impl Interaction for SudoPassword {
     async fn ask_secret(&self, request: &SecretRequest) -> Option<Secret> {
         match request {
             SecretRequest::Password { user, .. } => {
-                assert_eq!(user, "spelaion-sudo", "the login user's own password");
+                assert_eq!(user, self.login, "the login user's own password");
                 self.asked.fetch_add(1, Ordering::SeqCst);
                 Some(Secret::new(self.answer))
             }
@@ -124,6 +125,7 @@ async fn sudo_s_password_is_asked_once_and_a_wrong_one_opens_nothing() {
         return;
     };
     let right = Arc::new(SudoPassword {
+        login: "spelaion-sudo",
         answer: env::SSH_PASSWORD,
         asked: AtomicUsize::new(0),
     });
@@ -142,6 +144,7 @@ async fn sudo_s_password_is_asked_once_and_a_wrong_one_opens_nothing() {
     );
 
     let wrong = Arc::new(SudoPassword {
+        login: "spelaion-sudo",
         answer: "not-the-password",
         asked: AtomicUsize::new(0),
     });
@@ -157,6 +160,98 @@ async fn sudo_s_password_is_asked_once_and_a_wrong_one_opens_nothing() {
             .await
             .is_err()
     );
+}
+
+/// Runs `command` as `spelaion-cached` on the target, through an agent's call (the only way the
+/// core runs a command of the test's choosing), and checks it ended well.
+async fn as_cached_login(core: &Core, store: &spelaionssh_store::Store, command: &str) {
+    use spelaionssh_core::agents::{CommandExit, CommandLimits};
+    let output = core
+        .agent_run_command(
+            store,
+            "files-as-user-test",
+            ConnectionKey::personal(ConnectionId::new("target")),
+            command,
+            CommandLimits::default(),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{command}: {error}"));
+    assert_eq!(
+        output.exit,
+        CommandExit::Status(0),
+        "{command}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// A password is written only where `sudo` reads it (SSH-225). `spelaion-cached`'s `sudo`
+/// remembers a password for every channel: had the app written the password to a `sudo` that
+/// needs none, the SFTP program would have read it as its first message and the channel broken.
+/// Fresh, the password is asked once and read by `sudo` on both channels, and nothing is left
+/// remembered (`-k`); remembered (by the account's own `sudo -v`), nothing is asked or written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_password_reaches_sudo_only_where_it_asks_for_one() {
+    let Some((core, key, dir)) = core("spelaion-cached") else {
+        return;
+    };
+    write(
+        dir.path(),
+        spelaionssh_config::AGENTS_FILE,
+        "schema_version = 1\n\n[[access]]\nserver = \"target\"\nrun_commands = true\n",
+    );
+    core.reload(Config::load(dir.path(), &[]));
+    let store =
+        spelaionssh_store::Store::open(dir.path().join("ssh").join(spelaionssh_store::FILE_NAME))
+            .await
+            .unwrap();
+
+    // Fresh: nothing remembered.
+    as_cached_login(&core, &store, "sudo -K").await;
+    let right = Arc::new(SudoPassword {
+        login: "spelaion-cached",
+        answer: env::SSH_PASSWORD,
+        asked: AtomicUsize::new(0),
+    });
+    let as_root = core
+        .open_files_as(&key, "root", right.clone())
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+    // The explorer's channel lists, a transfer's channel downloads: the second `sudo` reads the
+    // password kept from the first.
+    assert!(
+        as_root
+            .list_all(&RemotePath::from("/root"))
+            .await
+            .expect("listed as root")
+            .iter()
+            .any(|entry| entry.name == b"secret.txt")
+    );
+    assert_eq!(
+        read_secret(&as_root).await.expect("read as root"),
+        b"secret\n"
+    );
+    assert_eq!(right.asked.load(Ordering::SeqCst), 1, "asked once");
+    drop(as_root);
+    // `-k`: what the app gave `sudo` is not remembered on the server for anyone else.
+    as_cached_login(&core, &store, "! sudo -n -v 2>/dev/null").await;
+
+    // Remembered: `sudo` needs no password, so none is asked and none is written.
+    as_cached_login(
+        &core,
+        &store,
+        &format!("printf '%s\\n' '{}' | sudo -S -p '' -v", env::SSH_PASSWORD),
+    )
+    .await;
+    let remembered = core
+        .open_files_as(&key, "root", Arc::new(NonInteractive))
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(
+        read_secret(&remembered).await.expect("read as root"),
+        b"secret\n"
+    );
+    drop(remembered);
+    as_cached_login(&core, &store, "sudo -K").await;
 }
 
 /// A name that is not a plain account name never reaches the server's command line.

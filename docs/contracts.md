@@ -627,10 +627,11 @@ impl Files {
   - Links, FIFOs, sockets and devices in a tree are left, never opened.
 - **As another user** (FILE-8, SSH-59): `Core::open_files_as(key, user, interaction)` starts
   the server's SFTP program through `sudo -u <user>` for the explorer and every transfer of
-  those files. The program's fixed path is found first (`test -x`); `sudo -n` is tried, and
-  where `sudo` wants a password the login user's own is asked once
-  (`SecretRequest::Password`) and given on its input, kept in memory for those files' later
-  channels. `user` must be a plain account name (letters, digits, `_`, `-`, `.`), refused
+  those files. The program's fixed path is found first (`test -x`); `sudo -n` is tried on
+  every channel, and only where `sudo` says it wants a password is the login user's own given
+  on its input (`sudo -k -S`, so it is read whatever `sudo` remembers): asked once
+  (`SecretRequest::Password`), kept in memory for those files' later channels. A password is
+  never written where `sudo` would not read it, which would hand it to the SFTP program. `user` must be a plain account name (letters, digits, `_`, `-`, `.`), refused
   before the server is asked otherwise; no other name reaches the command line.
 - **A server without SFTP** (FILE-6, SSH-57): `open_files` gives `Files` all the same, where the
   server has `scp`; `without_sftp_subsystem()` says so and `missing()` lists what cannot be

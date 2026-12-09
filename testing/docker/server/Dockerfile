@@ -17,8 +17,15 @@ RUN apk add --no-cache openssh-server openssh-keygen openssh-sftp-server busybox
  # neither may run anything else through sudo. root's own file is what neither reads as itself.
  && adduser -D -s /bin/sh spelaion-sudo \
  && echo 'spelaion-sudo:spelaion-test' | chpasswd \
+ # "spelaion-cached" is "spelaion-sudo" whose sudo remembers a password for every channel and
+ # login (timestamp_type=global; by default it is per terminal or parent process): where sudo
+ # needs no password, the app must not write one, which would reach the SFTP program (SSH-225).
+ && adduser -D -s /bin/sh spelaion-cached \
+ && echo 'spelaion-cached:spelaion-test' | chpasswd \
  && printf '%s\n' 'spelaion ALL=(root) NOPASSWD: /usr/lib/ssh/sftp-server' \
-      'spelaion-sudo ALL=(root) /usr/lib/ssh/sftp-server' > /etc/sudoers.d/sftp \
+      'spelaion-sudo ALL=(root) /usr/lib/ssh/sftp-server' \
+      'Defaults:spelaion-cached timestamp_type=global' \
+      'spelaion-cached ALL=(root) /usr/lib/ssh/sftp-server' > /etc/sudoers.d/sftp \
  && chmod 0440 /etc/sudoers.d/sftp \
  && echo secret > /root/secret.txt && chmod 600 /root/secret.txt && chmod 700 /root \
  # Logins whose shell is not a POSIX one (ADR-022, SSH-168), with the same keys: fish ends a

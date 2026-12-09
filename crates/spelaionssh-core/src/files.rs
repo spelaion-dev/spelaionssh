@@ -478,9 +478,13 @@ impl Opener {
     }
 
     /// The server's SFTP program through `sudo`, as `user`. Which fixed path the program is at
-    /// is found first (`test -x`, as the login user); then `sudo -n`, and where `sudo` wants a
-    /// password, the login user's own is asked (once, through the interaction) and given on its
-    /// input. A password `sudo` took serves the later channels of these files.
+    /// is found first (`test -x`, as the login user); then `sudo -n`, on every channel, so a
+    /// password is never written where `sudo` would not read it (it may need none: a rule
+    /// without one, or credentials it remembers) and pass it on to the SFTP program. Only where
+    /// `sudo -n` says a password is required is the login user's own given on `sudo -k -S`'s
+    /// input: asked once (through the interaction), then the one `sudo` took, for the later
+    /// channels of these files. `-k` makes `sudo` read it whatever it remembers, and leaves
+    /// nothing remembered on the server.
     async fn sudo_channel(
         &self,
         route: RouteSpec,
@@ -493,29 +497,13 @@ impl Opener {
             message,
         };
         let program = self.sftp_program(route.clone(), asker).await?;
-        let known = password
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone();
         let opened = self.session(route.clone(), asker).await?;
-        let started = match &known {
-            None => {
-                start_sudo(
-                    opened.channel,
-                    &format!("sudo -n -u {user} -- {program}"),
-                    None,
-                )
-                .await?
-            }
-            Some(secret) => {
-                start_sudo(
-                    opened.channel,
-                    &format!("sudo -S -p '' -u {user} -- {program}"),
-                    Some(secret),
-                )
-                .await?
-            }
-        };
+        let started = start_sudo(
+            opened.channel,
+            &format!("sudo -n -u {user} -- {program}"),
+            None,
+        )
+        .await?;
         let stderr = match started {
             Started::Running(channel) => {
                 let ended = self.ended(&opened.connection);
@@ -524,37 +512,49 @@ impl Opener {
             Started::Ended(stderr) => stderr,
         };
         drop(opened.lease);
-        if known.is_some() || !stderr.contains("password is required") {
+        if !stderr.contains("password is required") {
             return Err(refused(sudo_said(&stderr)));
         }
-        // `sudo` wants the login user's password: asked once.
-        let hop = self.connection.route.hops.len();
-        let (login, host) = match &self.connection.endpoint {
-            ResolvedEndpoint::Ssh { server } => (server.user.clone(), server.host.clone()),
-            ResolvedEndpoint::Telnet { .. } => return Err(FilesError::NotSsh),
+        let known = password
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let (secret, asked) = match known {
+            Some(secret) => (secret, false),
+            // `sudo` wants the login user's password: asked once.
+            None => {
+                let hop = self.connection.route.hops.len();
+                let (login, host) = match &self.connection.endpoint {
+                    ResolvedEndpoint::Ssh { server } => (server.user.clone(), server.host.clone()),
+                    ResolvedEndpoint::Telnet { .. } => return Err(FilesError::NotSsh),
+                };
+                let asked = self
+                    .interaction
+                    .ask_secret(&spelaion_transport::SecretRequest::Password {
+                        hop,
+                        user: login,
+                        host,
+                        can_remember: false,
+                    })
+                    .await
+                    .ok_or_else(|| refused("the password for sudo was not given".into()))?;
+                (asked, true)
+            }
         };
-        let asked = self
-            .interaction
-            .ask_secret(&spelaion_transport::SecretRequest::Password {
-                hop,
-                user: login,
-                host,
-                can_remember: false,
-            })
-            .await
-            .ok_or_else(|| refused("the password for sudo was not given".into()))?;
         let opened = self.session(route, asker).await?;
         let started = start_sudo(
             opened.channel,
-            &format!("sudo -S -p '' -u {user} -- {program}"),
-            Some(&asked),
+            &format!("sudo -k -S -p '' -u {user} -- {program}"),
+            Some(&secret),
         )
         .await?;
         match started {
             Started::Running(channel) => {
-                *password
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(asked);
+                if asked {
+                    *password
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(secret);
+                }
                 running(
                     channel,
                     opened.number,
