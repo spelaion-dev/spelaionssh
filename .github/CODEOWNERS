@@ -19,20 +19,32 @@
 
 # Authentication of each hop: keys, agent, passwords (ADR-003, ADR-007).
 /crates/spelaion-transport/src/**/auth*     @petilolz
+# The SSH agent client (Pageant, OpenSSH's agent): it hands out signatures with the person's keys.
+/crates/spelaion-transport/src/agents.rs    @petilolz
 
 # Secrets and their redaction (ADR-008): `Secret`, secret references, the keychain.
 /crates/**/*secret*                         @petilolz
 /crates/**/*redact*                         @petilolz
 /crates/**/*keychain*                       @petilolz
+# The connection log, which must never hold a password or a passphrase.
+/crates/spelaion-transport/src/log.rs       @petilolz
 
 # The trust of team folders and its snapshots (ADR-014).
 /crates/**/*trust*                          @petilolz
 /crates/spelaionssh-core/src/transfer/      @petilolz
 /crates/spelaionssh-config/src/transfer.rs  @petilolz
+# Which program runs before a session connects, and the person's tools: a repository's file can
+# never choose a program to run.
+/crates/**/*before_connect*                 @petilolz
+/crates/spelaionssh-config/src/tools.rs     @petilolz
 
 # Agent access, the audit and the MCP server (ADR-011).
 /crates/spelaionssh-mcp/                    @petilolz
 /crates/**/*agent_access*                   @petilolz
+/crates/spelaionssh-config/src/agents.rs    @petilolz
+/crates/spelaionssh-core/src/agents.rs      @petilolz
+/apps/desktop/src-tauri/src/agents.rs       @petilolz
+/docs/mcp-security.md                       @petilolz
 /crates/**/*audit*                          @petilolz
 /apps/cli/src/**/*mcp*                      @petilolz
 
@@ -42,6 +54,13 @@
 
 # What may get into the binaries: licenses, advisories, sources.
 /deny.toml                                  @petilolz
+
+# What the app's pages may do: the Tauri capabilities and the content security policy.
+/apps/desktop/src-tauri/capabilities/       @petilolz
+/apps/desktop/src-tauri/tauri.conf.json     @petilolz
+
+# How to report a vulnerability, and what is promised.
+/SECURITY.md                                @petilolz
 
 # CI is the reviewer: the workflows, branch protection and this file. Weakening any of them
 # needs a person.
