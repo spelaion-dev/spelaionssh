@@ -14,6 +14,7 @@ import {
   keysProblem,
   lineProblem,
   matching,
+  refusedSnippetText,
   sessionsFor,
   valueRefusalText,
 } from "../src/snippets.ts";
@@ -109,16 +110,22 @@ function translator(locale) {
   };
 }
 
-test("a value someone else wrote that cannot go into a line names the server, the variable and why, in each language (SSH-238)", () => {
+test("a value someone else wrote that cannot go into a line names the server, the variable and why, in each language (SSH-238, SSH-245)", () => {
   for (const locale of ["en", "es"]) {
     const t = translator(locale);
     const said = valueRefusalText(t, "x; id", "name", { kind: "character", codePoint: 0x3b });
     assert.ok(said.includes("x; id") && said.includes("${server.name}") && said.includes("U+003B"), said);
-    for (const reason of [{ kind: "empty" }, { kind: "leadingDash" }, { kind: "character", codePoint: 0x435 }]) {
+    for (const reason of [{ kind: "empty" }, { kind: "leadingDash" }, { kind: "leadingAt" }, { kind: "onlyDots" }, { kind: "character", codePoint: 0x435 }]) {
       const text = valueRefusalText(t, "web-1", "tags", reason);
       assert.ok(text.includes("web-1") && text.includes("${server.tags}"), text);
     }
     assert.ok(valueRefusalText(t, "w", "host", { kind: "character", codePoint: 0x435 }).includes("U+0435"));
+    // A send with a refused value goes to no session, and names every refused one.
+    const whole = refusedSnippetText(t, [
+      { session: 1, name: "x; id", field: "name", reason: { kind: "character", codePoint: 0x3b } },
+      { session: 2, name: "web-2", field: "host", reason: { kind: "onlyDots" } },
+    ]);
+    assert.ok(whole.includes("x; id") && whole.includes("web-2") && whole.includes("${server.host}"), whole);
   }
   assert.notEqual(
     valueRefusalText(translator("en"), "w", "name", { kind: "empty" }),

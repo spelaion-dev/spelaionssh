@@ -8,8 +8,8 @@ use spelaionssh_config::{
     SCHEMA_VERSION, SNIPPETS_DIR, ServerField, SnippetFile, SnippetFileError, SnippetImport,
     ValueRefusal, personal_folder,
 };
-use spelaionssh_core::snippets::{SnippetFor, SnippetSendError, SnippetSent};
-use spelaionssh_core::{Sending, SessionId};
+use spelaionssh_core::snippets::{RefusedValue, SnippetSendError};
+use spelaionssh_core::{LineSent, Sending, SessionId};
 use spelaionssh_desktop_macros::command;
 use tauri::State;
 
@@ -91,7 +91,10 @@ pub enum ValueRefusalItem {
     Empty,
     /// It would be read as an option.
     LeadingDash,
-    /// It holds a character that is not an ASCII letter or digit nor one of `. _ - : @ /`: the
+    LeadingAt,
+    /// `.` or `..`: a folder itself or its parent in a path.
+    OnlyDots,
+    /// It holds a character that is not an ASCII letter or digit nor one of `. _ - : @`: the
     /// first one, by its code point.
     Character {
         code_point: u32,
@@ -103,29 +106,13 @@ impl From<ValueRefusal> for ValueRefusalItem {
         match reason {
             ValueRefusal::Empty => ValueRefusalItem::Empty,
             ValueRefusal::LeadingDash => ValueRefusalItem::LeadingDash,
+            ValueRefusal::LeadingAt => ValueRefusalItem::LeadingAt,
+            ValueRefusal::OnlyDots => ValueRefusalItem::OnlyDots,
             ValueRefusal::Character(c) => ValueRefusalItem::Character {
                 code_point: u32::from(c),
             },
         }
     }
-}
-
-/// What one chosen session would get.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
-#[serde(
-    tag = "kind",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum SnippetGetsItem {
-    Line {
-        line: String,
-    },
-    /// Nothing: this value of its server cannot go into a line.
-    Refused {
-        field: ServerFieldItem,
-        reason: ValueRefusalItem,
-    },
 }
 
 /// The line one chosen session would get.
@@ -134,12 +121,12 @@ pub enum SnippetGetsItem {
 pub struct SnippetLineItem {
     pub session: SessionIdItem,
     pub name: String,
-    pub gets: SnippetGetsItem,
+    pub line: String,
     /// It is not connected: it would be skipped.
     pub connected: bool,
 }
 
-/// A chosen session that got no line: a value of its server cannot go into one.
+/// A chosen session whose server's value cannot go into a line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RefusedValueItem {
@@ -166,6 +153,8 @@ pub enum SnippetRefusal {
     },
     /// A chosen session is not there any more.
     NoSession { session: SessionIdItem },
+    /// Values someone else wrote cannot go into a line (SSH-245): every such session.
+    Refused { refused: Vec<RefusedValueItem> },
 }
 
 /// The lines a snippet would send, or why it cannot be sent.
@@ -188,15 +177,24 @@ pub enum SnippetPreview {
     rename_all_fields = "camelCase"
 )]
 pub enum SnippetOutcome {
-    /// As the command bar's line: sent, or the names of the sessions that ask first; and the
-    /// chosen sessions that get no line (SSH-238), sent or not.
+    /// As the command bar's line: sent, or the names of the sessions that ask first.
     Line {
         outcome: LineOutcome,
-        refused: Vec<RefusedValueItem>,
     },
     Refused {
         refusal: SnippetRefusal,
     },
+}
+
+impl From<RefusedValue> for RefusedValueItem {
+    fn from(one: RefusedValue) -> Self {
+        RefusedValueItem {
+            session: SessionIdItem(one.session.0),
+            name: one.name,
+            field: one.field.into(),
+            reason: one.reason.into(),
+        }
+    }
 }
 
 fn sessions_of(sessions: &[SessionIdItem]) -> Vec<SessionId> {
@@ -222,6 +220,9 @@ fn refusal(error: SnippetSendError) -> Result<SnippetRefusal, Vec<String>> {
         }),
         SnippetSendError::NoSession(session) => Ok(SnippetRefusal::NoSession {
             session: SessionIdItem(session),
+        }),
+        SnippetSendError::Refused { refused } => Ok(SnippetRefusal::Refused {
+            refused: refused.into_iter().map(RefusedValueItem::from).collect(),
         }),
         SnippetSendError::MustAsk { names } => Err(names),
     }
@@ -304,13 +305,7 @@ pub async fn preview_snippet(
                     .map(|one| SnippetLineItem {
                         session: SessionIdItem(one.session.0),
                         name: one.name,
-                        gets: match one.line {
-                            SnippetFor::Line(line) => SnippetGetsItem::Line { line },
-                            SnippetFor::Refused { field, reason } => SnippetGetsItem::Refused {
-                                field: field.into(),
-                                reason: reason.into(),
-                            },
-                        },
+                        line: one.line,
                         connected: one.connected,
                     })
                     .collect(),
@@ -341,30 +336,19 @@ pub async fn send_snippet(
     };
     Ok(
         match core(&state)?.send_snippet(&sessions_of(&sessions), &line, sending) {
-            Ok(SnippetSent {
+            Ok(LineSent {
                 sent,
                 not_connected,
-                refused,
             }) => SnippetOutcome::Line {
                 outcome: LineOutcome::Sent {
                     sent: items(sent),
                     not_connected: items(not_connected),
                 },
-                refused: refused
-                    .into_iter()
-                    .map(|one| RefusedValueItem {
-                        session: SessionIdItem(one.session.0),
-                        name: one.name,
-                        field: one.field.into(),
-                        reason: one.reason.into(),
-                    })
-                    .collect(),
             },
             Err(error) => match refusal(error) {
                 Ok(refusal) => SnippetOutcome::Refused { refusal },
                 Err(names) => SnippetOutcome::Line {
                     outcome: LineOutcome::MustAsk { names },
-                    refused: Vec::new(),
                 },
             },
         },

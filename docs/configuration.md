@@ -807,20 +807,23 @@ button = true                 # optional: a button above the terminal
   shell's `${PATH}` is written `$${PATH}`; a `$` before anything else is written as it is. A
   local shell or a container's session has its name and tags only: a snippet that uses another
   value is refused for it, naming it, and goes to no session.
-- **A value someone else wrote puts nothing but itself into a line** (SSH-238, ADR-022's
-  allowlist). A team folder's server's name, host, user and tags, and the name of a container
-  or a pod, go in only when the value is not empty, does not start with `-`, and holds only
-  ASCII letters, digits and `. _ - : @ /`; each tag is checked alone, so the `,` that joins them
-  still separates them. Otherwise that session gets no line: nothing is sent to it, now or
-  later, and the window names the session, the variable and why (the first character found, as
-  `U+003B`). The other sessions of the same send get theirs, and the preview shows the refusal
-  for that one. No value is changed, trimmed or quoted to make it pass. A team server's name is
-  not pinned by trust, so a renamed server is caught here, not by a review. A personal server's
-  values, a quick connection's and a local shell's own name are the person's, and go as
-  written. The command runner builds each server's line the same way: a refused server is
-  listed in its review and never connects nor runs. `crates/spelaionssh-config` (unit tests on
-  every character listed) and `crates/spelaionssh-core/tests/command_bar.rs` and
-  `tests/runner.rs` (a trusted team folder, a server renamed after trust) try to get around it.
+- **A value someone else wrote puts nothing but itself into a line** (SSH-238, SSH-245, the
+  owner's decision of 2026-12-09, ADR-022's allowlist). A team folder's server's name, host,
+  user and tags, and the name of a container or a pod, go in only when the value is not empty,
+  does not start with `-` or `@`, is not only dots (`.`, `..`: with `rm -rf /srv/apps/${server.name}`
+  a name of `..` would remove `/srv`), and holds only ASCII letters, digits and `. _ - : @`.
+  Each tag is checked alone, so the `,` that joins them still separates them. When any chosen
+  session's value fails, **the line goes to none of them**: before anything is sent, the window
+  names every such session, the variable and why (the first character found, as `U+003B`), and
+  nothing is sent later. No value is changed, trimmed or quoted to make it pass. A team server's
+  name is not pinned by trust, so a renamed server is caught here, not by a review. Where the
+  server lives decides it, not whose snippet it is: a personal server's values, a quick
+  connection's and the person's own local shell's name go as written, spaces and slashes
+  included. The command runner builds each server's line the same way: one refused server and
+  the command runs on none. `crates/spelaionssh-config` (unit tests on every character listed)
+  and `crates/spelaionssh-core/tests/command_bar.rs` and `tests/runner.rs` (a trusted team
+  folder, a hostile value among clean sessions, a server renamed after trust) try to get around
+  it.
 - No variable gives a secret, and none is ever added.
 - `keys` are written as `[shortcuts]` writes them. Keys a command, a pane or the terminal's
   search has are not a snippet's: the command keeps them, and Settings says so.

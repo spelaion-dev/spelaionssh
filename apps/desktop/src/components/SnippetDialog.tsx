@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { commands, type SnippetLineItem, type SnippetRefusal } from "../bindings";
 import { chosenInOrder, labelsOf, stillChosen, type Target, targetsOf } from "../commandBar";
 import { errorText } from "../errorText";
-import { type Destination, type Snippet, sessionsFor, valueRefusalText } from "../snippets";
+import { type Destination, refusedSnippetText, type Snippet, sessionsFor } from "../snippets";
 import { Dialog } from "./Dialog";
 import { Segmented } from "./Segmented";
 
@@ -26,6 +26,8 @@ export function refusalText(t: TFunction<"shell">, refusal: SnippetRefusal): str
       return t("snippets.noValue", { session: refusal.session, variable: `\${server.${refusal.field}}` });
     case "noSession":
       return t("snippets.gone");
+    case "refused":
+      return refusedSnippetText(t, refusal.refused);
     default: {
       const unknown: never = refusal;
       return unknown;
@@ -111,24 +113,18 @@ export function SnippetDialog({
         return;
       case "line": {
         const line = outcome.outcome;
-        const refused = outcome.refused.map((one) =>
-          valueRefusalText(t, labelsOf([one.session], targets)[0] ?? one.name, one.field, one.reason),
-        );
         switch (line.kind) {
           case "sent":
-            if (line.notConnected.length === 0 && refused.length === 0) {
+            if (line.notConnected.length === 0) {
               onClose();
             } else {
-              const skipped =
-                line.notConnected.length === 0
-                  ? []
-                  : [
-                      t("commandBar.sentSkipped", {
-                        sent: labelsOf(line.sent, targets).join(", ") || "—",
-                        skipped: labelsOf(line.notConnected, targets).join(", "),
-                      }),
-                    ];
-              setStatus({ kind: "said", text: [...skipped, ...refused].join(" ") });
+              setStatus({
+                kind: "said",
+                text: t("commandBar.sentSkipped", {
+                  sent: labelsOf(line.sent, targets).join(", ") || "—",
+                  skipped: labelsOf(line.notConnected, targets).join(", "),
+                }),
+              });
             }
             return;
           case "mustAsk":
@@ -158,7 +154,7 @@ export function SnippetDialog({
     ...(group.length > 0 ? [["group", t("snippets.toGroup", { count: group.length })] as const] : []),
     ["chosen", t("snippets.toChosen")],
   ];
-  const ready = to.length > 0 && preview.kind === "lines" && preview.lines.some((line) => line.gets.kind === "line");
+  const ready = to.length > 0 && preview.kind === "lines";
 
   return (
     <Dialog title={t("snippets.sendTitle", { name: snippet.name })} size="md" onCancel={onClose}>
@@ -207,24 +203,15 @@ export function SnippetDialog({
       )}
       {preview.kind === "lines" && (
         <ul className="snippet-preview" aria-labelledby={`${id}-preview`}>
-          {preview.lines.map((line) => {
-            const label = labelsOf([line.session], targets)[0] ?? line.name;
-            return (
-              <li key={line.session} className="snippet-preview-item">
-                <span className="snippet-preview-session">
-                  {label}
-                  {!line.connected && <span className="command-bar-state">{t("snippets.skipped")}</span>}
-                </span>
-                {line.gets.kind === "line" ? (
-                  <pre className="paste-preview snippet-preview-line">{line.gets.line}</pre>
-                ) : (
-                  <p className="field-error" data-refused>
-                    {valueRefusalText(t, label, line.gets.field, line.gets.reason)}
-                  </p>
-                )}
-              </li>
-            );
-          })}
+          {preview.lines.map((line) => (
+            <li key={line.session} className="snippet-preview-item">
+              <span className="snippet-preview-session">
+                {labelsOf([line.session], targets)[0] ?? line.name}
+                {!line.connected && <span className="command-bar-state">{t("snippets.skipped")}</span>}
+              </span>
+              <pre className="paste-preview snippet-preview-line">{line.line}</pre>
+            </li>
+          ))}
         </ul>
       )}
       {status.kind === "said" && (

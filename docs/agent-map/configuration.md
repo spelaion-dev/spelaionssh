@@ -146,11 +146,11 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   `deny_unknown_fields`; `parse_snippet` checks the line (one line, only `${server.*}` and
   `$$`) and the keys (`settings::shortcut_problem`). `expand_snippet` replaces the variables for
   one session's `ServerValues` and refuses a value that would add a control character. A
-  security barrier (SSH-238): `ServerValues::name_from` and `server_from` (`ValuesFrom`, default
-  `Elsewhere`) say who wrote the values, and a value not the person's goes in only when
-  `value_refusal` (the allowlist: not empty, no leading `-`, ASCII letters, digits and
-  `. _ - : @ /`) finds nothing, each tag alone; otherwise `SnippetError::Refused { session,
-  field, reason }`. Checked per value before it goes in, never on the finished line, and never
+  security barrier (SSH-238, SSH-245): `ServerValues::name_from` and `server_from` (`ValuesFrom`,
+  default `Elsewhere`) say who wrote the values, and a value not the person's goes in only when
+  `value_refusal` (the allowlist: not empty, no leading `-` or `@`, not only dots, ASCII letters,
+  digits and `. _ - : @`) finds nothing, each tag alone; otherwise `SnippetError::Refused {
+  session, field, reason }`. Checked per value before it goes in, never on the finished line, and never
   changed to pass. Its unit tests try every character the item lists in each variable.
   `save_snippet`, `delete_snippet`, `export_snippets` and `import_snippets` (free ids only) write
   whole files atomically. Schemas: `snippet.schema.json`, `snippets-export.schema.json`.

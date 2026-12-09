@@ -10,9 +10,10 @@
 //! session gets the snippet.
 //!
 //! A value someone else wrote (a team folder's server's, a container's or a pod's name) goes in
-//! only as [`spelaionssh_config::value_refusal`] allows (SSH-238). A session whose value is
-//! refused gets no line, and is named with the variable and why; the others of the same send
-//! still get theirs. A personal server's values, and a local shell's own name, are the person's.
+//! only as [`spelaionssh_config::value_refusal`] allows (SSH-238, SSH-245). When any chosen
+//! session's value is refused, no session gets the snippet: every refused one is named, with the
+//! variable and why, before anything is sent. A personal server's values, a quick connection's
+//! and a local shell's own name are the person's.
 
 use spelaionssh_config::{
     Config, ConnectionKey, Listing, ResolvedConnection, ResolvedEndpoint, ServerField,
@@ -21,12 +22,12 @@ use spelaionssh_config::{
 
 use crate::session::SessionId;
 
-/// What one session would get of a snippet.
+/// What one session's server makes of a snippet's line.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SnippetFor {
-    /// The line, its variables replaced; Enter follows it.
+pub(crate) enum SnippetFor {
+    /// The line, its variables replaced.
     Line(String),
-    /// Nothing: a value of its server that someone else wrote cannot go into a line.
+    /// None: a value of its server that someone else wrote cannot go into a line.
     Refused {
         field: ServerField,
         reason: ValueRefusal,
@@ -39,28 +40,19 @@ pub struct SnippetLine {
     pub session: SessionId,
     /// The session's name, as the window shows it.
     pub name: String,
-    pub line: SnippetFor,
+    /// The line, its variables replaced; Enter follows it.
+    pub line: String,
     /// It is not connected: it would be skipped.
     pub connected: bool,
 }
 
-/// A session that got no line: a value of its server cannot go into one.
+/// A chosen session whose server's value cannot go into a line (SSH-238, SSH-245).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefusedValue {
     pub session: SessionId,
     pub name: String,
     pub field: ServerField,
     pub reason: ValueRefusal,
-}
-
-/// What became of a snippet: the sessions it was written to, those skipped because they were
-/// not connected (they never get it later), and those that got no line. Each in the order they
-/// were chosen.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SnippetSent {
-    pub sent: Vec<SessionId>,
-    pub not_connected: Vec<SessionId>,
-    pub refused: Vec<RefusedValue>,
 }
 
 /// Why a snippet was sent to none of the chosen sessions.
@@ -74,6 +66,17 @@ pub enum SnippetSendError {
     NoValue { session: String, field: ServerField },
     #[error("there is no session {0}")]
     NoSession(u64),
+    /// Values someone else wrote cannot go into a line: every chosen session whose value is
+    /// refused, in the order chosen. No session gets the snippet.
+    #[error(
+        "{}: the snippet goes to no session",
+        refused
+            .iter()
+            .map(|one| format!("the `{}` of {} cannot go into a line ({})", one.field, one.name, one.reason))
+            .collect::<Vec<_>>()
+            .join("; ")
+    )]
+    Refused { refused: Vec<RefusedValue> },
     /// Sessions whose connections ask first were chosen, and the call did not say the person
     /// agreed: their names, in the order they were chosen.
     #[error("{} ask before a line is sent to them: the person must agree first", names.join(", "))]
