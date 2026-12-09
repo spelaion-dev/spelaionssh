@@ -64,6 +64,11 @@
 //   SMOKE_KUBE            a host with kubectl whose workload trio's three pods open in panes
 //                         (testing/docker's kubehost, 127.0.0.1:24261 by default, with
 //                         `--profile kube`; where none answers, that step says it was skipped)
+//   SMOKE_KUBECTL         the kubectl the settings name for the person's own clusters (default
+//                         empty: kubectl on the PATH; where there is none, that step says so)
+//   SMOKE_K3S             the cluster the person's kubeconfig, written by the smoke, reaches
+//                         (testing/docker's k3s, 127.0.0.1:24260 by default, with
+//                         `--profile kube`; where none answers, that step says it was skipped)
 //   SMOKE_ARTIFACTS       where screenshots and the log go (default smoke/out)
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
@@ -193,11 +198,20 @@ function folders() {
   const personal = join(top, "personal");
   const data = join(top, "data");
   for (const dir of [join(personal, "ssh"), join(personal, "servers"), data]) mkdirSync(dir, { recursive: true });
+  const quote = (path) => `'${path}'`;
+  // The person's own clusters (SSH-101): a kubeconfig of the smoke's, never the person's.
+  const kubeconfig = join(top, "kubeconfig.yaml");
+  writeFileSync(
+    kubeconfig,
+    `apiVersion: v1\nkind: Config\nclusters:\n- name: k3s\n  cluster:\n    server: https://${process.env.SMOKE_K3S ?? "127.0.0.1:24260"}\n` +
+      `    insecure-skip-tls-verify: true\nusers:\n- name: admin\n  user:\n    token: spelaion-admin-token\n` +
+      `contexts:\n- name: admin\n  context:\n    cluster: k3s\n    user: admin\ncurrent-context: admin\n`,
+  );
   writeFileSync(
     join(personal, "ssh", "settings.toml"),
-    'schema_version = 1\n\n[appearance]\nlanguage = "en"\n\n[terminal]\nrenderer = "dom"\n',
+    'schema_version = 1\n\n[appearance]\nlanguage = "en"\n\n[terminal]\nrenderer = "dom"\n\n' +
+      `[kubernetes]\nkubectl = ${quote(process.env.SMOKE_KUBECTL ?? "")}\nkubeconfig = ${quote(kubeconfig)}\n`,
   );
-  const quote = (path) => `'${path}'`;
   writeFileSync(
     join(personal, "servers", "keyed.toml"),
     `schema_version = 1\nname = "Smoke key"\nhost = "${config.host}"\nport = ${config.port}\nuser = "${config.user}"\n` +
@@ -1699,6 +1713,90 @@ async function start(page) {
   await page.accessible("the welcome screen");
 }
 
+/** SSH-101: the person's own clusters, a view of the side panel through the settings' kubectl,
+ *  driven from the keyboard. The palette shows it; trio's pods are filtered down to one, the
+ *  arrow goes from the filter to the pods and Enter opens that pod's shell in a tab of its own,
+ *  where a typed line reaches the pod; Enter on the workload opens all three in one input group;
+ *  Escape hides the view. Against testing/docker's k3s (SMOKE_K3S, with `--profile kube`) through
+ *  SMOKE_KUBECTL or kubectl on the PATH; without either it says it was skipped. */
+async function localKubernetes(page) {
+  const button = `document.querySelector('.activity-button[aria-controls="kubernetes-panel"]')`;
+  if (!(await driver.evaluate(`!!${button}`))) {
+    log("SKIPPED: no kubectl here (SMOKE_KUBECTL, or kubectl on the PATH): the person's clusters are not offered");
+    return;
+  }
+  const [host, port] = (process.env.SMOKE_K3S ?? "127.0.0.1:24260").split(":");
+  if (!(await listening(host, port))) {
+    log(`SKIPPED: no cluster answers at ${host}:${port} (SMOKE_K3S, testing/docker's --profile kube)`);
+    return;
+  }
+  const panel = "#kubernetes-panel";
+  const keydown = (selector, key) =>
+    driver.evaluate(
+      `(() => { const e = document.querySelector(${JSON.stringify(selector)}); e.focus();
+                e.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, bubbles: true, cancelable: true })); })()`,
+    );
+  await driver.evaluate(
+    `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'P', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`,
+  );
+  await page.waitForDialog("Show all commands");
+  const command = await page.mark(
+    "the palette's Show or hide your Kubernetes clusters",
+    `[...document.querySelectorAll('dialog[open] .palette-item')].find((item) => item.textContent.startsWith("Show or hide your Kubernetes clusters"))`,
+  );
+  await driver.evaluate(`document.querySelector(${JSON.stringify(command)}).click()`);
+  await page.waitFor("the kubeconfig's context", `document.querySelector('${panel} select[aria-label="Context"]')?.value === 'admin'`);
+  await page.waitFor("the namespace spelaion-panes offered", `[...(document.querySelector('${panel} select[aria-label="Namespace"]')?.options ?? [])].some((o) => o.value === 'spelaion-panes')`);
+  await driver.evaluate(
+    `(() => { const e = document.querySelector('${panel} select[aria-label="Namespace"]');
+              Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, 'spelaion-panes');
+              e.dispatchEvent(new Event('change', { bubbles: true })); })()`,
+  );
+  const names = await page.waitFor(
+    "trio's three pods, running",
+    `(() => { const rows = [...document.querySelectorAll('${panel} .pods-list[aria-label="Pods"] .containers-row')];
+              return rows.length === 3 && rows.every((r) => r.textContent.includes('Running')) && rows.map((r) => r.querySelector('.containers-name').textContent).join(' '); })()`,
+  );
+  await page.shot("23-local-kubernetes");
+  const pod = names.split(" ")[1];
+  const filter = await page.mark("the pods' filter", `document.querySelector('${panel} input[type=search]')`);
+  await driver.typeInto(filter, pod.slice(-5));
+  await page.waitFor(
+    `the filter keeping ${pod} alone`,
+    `(() => { const rows = [...document.querySelectorAll('${panel} .pods-list[aria-label="Pods"] .containers-row')];
+              return rows.length === 1 && rows[0].querySelector('.containers-name').textContent === ${JSON.stringify(pod)}; })()`,
+  );
+  // The arrow goes from the filter to the pods; Enter opens the shell.
+  await keydown(filter, "ArrowDown");
+  await page.waitFor("the pods' list focused", `document.activeElement?.getAttribute('aria-label') === 'Pods'`);
+  await keydown(`${panel} .pods-list[aria-label="Pods"]`, "Enter");
+  await page.waitFor(
+    `a tab of ${pod}'s shell, in front`,
+    `document.querySelector('[role=tab][aria-selected=true]')?.textContent.includes(${JSON.stringify(pod)}) && !!document.querySelector('.tab-panel:not([hidden]) .terminal-host')`,
+  );
+  await page.waitFor("the pod's prompt", `[...document.querySelectorAll('.tab-panel:not([hidden]) .xterm-rows > div')].some((r) => /[#$] *$/.test(r.textContent.trimEnd()))`);
+  await page.typeInTerminal("echo kube-local-$((6*7)) $HOSTNAME");
+  await page.waitForTerminal(`kube-local-42 ${pod}`);
+  await page.shot("24-local-pod-shell");
+  log(`a shell of ${pod} opened from the keyboard through this machine's kubectl`);
+  await page.closeTab(pod, { asks: true });
+  // Enter on the workload opens all of it, each pod in a pane, in one input group.
+  await keydown(`${panel} .pods-list[aria-label="Workloads"]`, "Enter");
+  const panes = `document.querySelectorAll('.tab-panel:not([hidden]) .pane')`;
+  await page.waitFor(
+    "three panes in one tab, each marked as one of an input group of three",
+    `${panes}.length === 3 && [...${panes}].every((p) => /^Input group \\d+ · 3 sessions$/.test(p.querySelector('.group-mark')?.textContent ?? ''))`,
+  );
+  const leader = await driver.evaluate(`document.querySelector('[role=tab][aria-selected=true]')?.textContent.trim().match(/trio-[a-z0-9-]+/)?.[0] ?? ''`);
+  if (!leader) throw new Error("the workload's tab is not named after a pod");
+  await page.closeTab(leader, { asks: true });
+  // Escape hides the view.
+  await keydown(`${panel} .pods-list[aria-label="Workloads"]`, "Escape");
+  await page.waitFor("the person's clusters hidden", `!document.querySelector('${panel}')`);
+  await page.clickButton("Connections", { label: true });
+  await page.waitFor("the connections", `!!document.querySelector('#connections-panel')`);
+}
+
 /** SSH-128: a tool of the person's, written in Settings' Tools, opens a server whose file says it
  *  opens in it, with Enter in the tree, instead of a terminal. The stand-in is this Node, running
  *  a script that writes the arguments it was given: the server's values arrive each as one
@@ -2504,6 +2602,12 @@ function steps() {
       name: "a workload's three pods in three panes of one input group, one line reaching all three",
       run: async (page) => {
         await workloadPanes(page);
+      },
+    },
+    {
+      name: "the person's own clusters in the side panel: a filtered pod's shell, then its workload in one group",
+      run: async (page) => {
+        await localKubernetes(page);
       },
     },
     {

@@ -491,22 +491,37 @@ export const commands = {
 	 *  this machine (SSH-183).
 	 */
 	openLocalContainerSession: (engine: ContainerEngineItem, name: string, session: ContainerSessionItem, size: TerminalSizeItem) => typedError<SessionIdItem, CommandError_Serialize>(__TAURI_INVOKE("open_local_container_session", { engine, name, session, size })),
-	/**  The contexts of the host's kubeconfig. */
-	hostKubeContexts: (key: ConnectionKeyItem_Deserialize) => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("host_kube_contexts", { key })),
+	/**  The contexts of the host's kubeconfig, or of the person's. */
+	hostKubeContexts: (key: ConnectionKeyItem_Deserialize | null) => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("host_kube_contexts", { key })),
 	/**  The namespaces of `context`, by name. */
-	hostKubeNamespaces: (key: ConnectionKeyItem_Deserialize, context: string) => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("host_kube_namespaces", { key, context })),
+	hostKubeNamespaces: (key: ConnectionKeyItem_Deserialize | null, context: string) => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("host_kube_namespaces", { key, context })),
 	/**  The workloads of `namespace`. */
-	hostKubeWorkloads: (key: ConnectionKeyItem_Deserialize, context: string, namespace: string) => typedError<WorkloadItem[], CommandError_Serialize>(__TAURI_INVOKE("host_kube_workloads", { key, context, namespace })),
+	hostKubeWorkloads: (key: ConnectionKeyItem_Deserialize | null, context: string, namespace: string) => typedError<WorkloadItem[], CommandError_Serialize>(__TAURI_INVOKE("host_kube_workloads", { key, context, namespace })),
 	/**  The pods `selector` selects in `namespace`: a workload's. An empty selector selects none. */
-	hostKubePods: (key: ConnectionKeyItem_Deserialize, context: string, namespace: string, selector: { [key in string]: string }) => typedError<PodItem[], CommandError_Serialize>(__TAURI_INVOKE("host_kube_pods", { key, context, namespace, selector })),
-	/**  Opens a pod's shell or its followed logs as a session, through the host's `kubectl`. */
-	openPodSession: (key: ConnectionKeyItem_Deserialize, target: PodTargetItem_Deserialize, size: TerminalSizeItem) => typedError<SessionIdItem, CommandError_Serialize>(__TAURI_INVOKE("open_pod_session", { key, target, size })),
+	hostKubePods: (key: ConnectionKeyItem_Deserialize | null, context: string, namespace: string, selector: { [key in string]: string }) => typedError<PodItem[], CommandError_Serialize>(__TAURI_INVOKE("host_kube_pods", { key, context, namespace, selector })),
+	/**
+	 *  Opens a pod's shell or its followed logs as a session, through the host's `kubectl` or, with
+	 *  no key, the person's own (a session on this machine).
+	 */
+	openPodSession: (key: ConnectionKeyItem_Deserialize | null, target: PodTargetItem_Deserialize, size: TerminalSizeItem) => typedError<SessionIdItem, CommandError_Serialize>(__TAURI_INVOKE("open_pod_session", { key, target, size })),
 	/**
 	 *  Opens a shell in every running pod `selector` selects, all in one new input group (SSH-100):
 	 *  what is typed in one reaches every one. `agreed`: the page asked the person first, as a
-	 *  production host needs; without it such a host opens nothing.
+	 *  production host needs; without it such a host opens nothing. With no key, through the
+	 *  person's own `kubectl`, as sessions on this machine.
 	 */
-	openWorkload: (key: ConnectionKeyItem_Deserialize, context: string, namespace: string, selector: { [key in string]: string }, agreed: boolean, size: TerminalSizeItem) => typedError<OpenedWorkloadItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("open_workload", { key, context, namespace, selector, agreed, size })),
+	openWorkload: (key: ConnectionKeyItem_Deserialize | null, context: string, namespace: string, selector: { [key in string]: string }, agreed: boolean, size: TerminalSizeItem) => typedError<OpenedWorkloadItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("open_workload", { key, context, namespace, selector, agreed, size })),
+	/**
+	 *  Forwards `port` of this machine (0: a free one) to `to_port` of a pod, through the person's
+	 *  own `kubectl` (CONT-9, SSH-101): listed with the other forwards, where it is stopped. A
+	 *  host's `kubectl` would listen on the host, not here, so there is none for it.
+	 */
+	forwardPodPort: (context: string, namespace: string, pod: string, toPort: number, port: number) => typedError<ForwardIdItem, CommandError_Serialize>(__TAURI_INVOKE("forward_pod_port", { context, namespace, pod, toPort, port })),
+	/**
+	 *  Whether the settings' `kubectl` is on this machine (SSH-101): found, not run. The window
+	 *  offers the person's clusters only then.
+	 */
+	localKubectl: () => typedError<boolean, CommandError_Serialize>(__TAURI_INVOKE("local_kubectl")),
 	/**
 	 *  The input groups the core has now (ADR-009): the page reads them again at each change, and
 	 *  marks every member's pane.

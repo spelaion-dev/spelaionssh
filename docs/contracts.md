@@ -773,8 +773,9 @@ impl Core {
 
 In code: `spelaionssh_core::kube::{Kubectl, KubeError, Namespace, NamespacePhase, Workload,
 WorkloadKind, Pod, PodPhase, Container, ContainerState, PodTarget, OpenAllError}`,
-`Core::open_pod_on_host`, `Core::open_pods_grouped` and the settings'
-`spelaionssh_config::KubernetesSettings` (CONT-7, SSH-99, ADR-015).
+`Core::open_pod_on_host`, `Core::open_pods_grouped`, `Core::open_local_pod`,
+`Core::open_local_pods_grouped` and the settings' `spelaionssh_config::KubernetesSettings`
+(CONT-7, SSH-99, SSH-101, ADR-015).
 
 ```rust
 impl Kubectl {
@@ -788,6 +789,9 @@ impl Kubectl {
         selector: Option<&BTreeMap<String, String>>) -> Result<Vec<Pod>, KubeError>;
     pub async fn pods_of(&self, context: &str, namespace: &str, workload: &Workload)
         -> Result<Vec<Pod>, KubeError>;
+    /// The program of a pod's session through the person's own kubectl (SSH-101); `Failed`
+    /// for a host's.
+    pub fn local_program(&self, target: &PodTarget) -> Result<LocalProgram, KubeError>;
 }
 
 impl Core {
@@ -800,6 +804,11 @@ impl Core {
     pub fn open_pods_grouped(&self, key: &ConnectionKey, targets: Vec<PodTarget>,
         size: TerminalSize, joining: Joining, interaction: Arc<dyn Interaction>)
         -> Result<(GroupId, Vec<SessionId>), OpenAllError>;
+    /// The same two through the person's own kubectl, as sessions on this machine (SSH-101).
+    pub fn open_local_pod(&self, kubectl: &Kubectl, target: PodTarget, size: TerminalSize)
+        -> Result<SessionId, KubeError>;
+    pub fn open_local_pods_grouped(&self, kubectl: &Kubectl, targets: Vec<PodTarget>,
+        size: TerminalSize) -> Result<(GroupId, Vec<SessionId>), OpenAllError>;
 }
 ```
 
@@ -836,6 +845,14 @@ impl Core {
   already opened is closed and nothing is left in a group. A pod that ends shows it in its own
   session (`ContainerEnded`), stays in the group (skipped while not connected) and is never
   replaced.
+- **A pod session through the person's own `kubectl`** (`open_local_pod`,
+  `open_local_pods_grouped`, SSH-101) is a session of a program on this machine
+  (`open_local`): the settings' program run from a list of arguments, `exec -it --context=…
+  --namespace=… [--container=…] <pod> -- sh -c '…'` (the same script) or `logs --follow
+  --tail=500 …`, with the settings' kubeconfig as `--kubeconfig=` and `KUBECONFIG`. Every name
+  is checked as above before anything runs (`BadName`), for every target before any session
+  opens; a program that cannot start is `NotInstalled`. A local group is never guarded: no
+  connection has an environment type.
 - **A cluster entry** (SSH-102, CONT-11): `Core::resolve_cluster(key)` gives the configuration's
   `ResolvedCluster` (below); `Kubectl::for_cluster(core, cluster, settings, interaction)` is
   the `kubectl` of the server it names (`on_host`), else the person's (`from_settings`), never

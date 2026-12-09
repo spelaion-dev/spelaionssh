@@ -341,9 +341,10 @@ in. A new action is added to this table in the same change.
 
 | Place | What goes there | Today |
 |---|---|---|
-| Activity bar | the side panel's views; Settings at the bottom, which opens its dialog | Connections, Transfers (with the count of jobs still working), Forwards (with the count of forwards working), This machine's containers (only where Docker or Podman is on the PATH, SSH-183), Settings |
+| Activity bar | the side panel's views; Settings at the bottom, which opens its dialog | Connections, Transfers (with the count of jobs still working), Forwards (with the count of forwards working), This machine's containers (only where Docker or Podman is on the PATH, SSH-183), Kubernetes (only where the settings' `kubectl` is found, SSH-101), Settings |
 | This machine's containers (SSH-183) | each container of this machine's engine | Shell, Logs (each in a tab of its own), Start, Stop, Restart (each asked once); Ask again and Hide side panel in its header |
 | A host's Kubernetes (SSH-100), beside a pane | a context and a namespace of the host's `kubectl`; each workload; each pod of the chosen workload | Open all (each running pod in a pane of one tab, one input group; asked first on a guarded server); Shell, Logs (in a pane beside or a tab); Ask again and Close in its header. Opened from the tab's menu ("Kubernetes") or the palette |
+| Kubernetes, the person's clusters (SSH-101), a view of the side panel | a context and a namespace of the settings' `kubectl`; each workload; each pod of the chosen workload, which a filter narrows | Open all (each running pod in a pane of one tab, one input group); Shell, Logs (each in a tab of its own); Forward a port… (listed in Forwards, stopped there); Ask again and Hide side panel in its header. The arrows move in a list, Enter opens (a pod's shell, a workload's pods), the arrow down goes from the filter to the pods, Escape hides the view. It shows and opens: nothing edits, deletes or deploys |
 | A pane's header | its environment type, and its input group's marker on every member (ADR-009) | the group's size, and how many are not connected; nothing to press |
 | The forwards view (SSH-68) | each forward | Stop; Clear stopped and failed in its header |
 | The transfers panel (SSH-55) | each job of the queue | Pause, Resume, Try again (a failed one), Cancel; Clear finished in its header |

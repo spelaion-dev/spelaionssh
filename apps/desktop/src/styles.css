@@ -3253,8 +3253,9 @@ button {
 .forward-row {
   flex-wrap: wrap;
 }
-/* A host's Kubernetes beside a pane (SSH-100): the containers panel's look, with a context and
-   a namespace to choose and two lists, its workloads and their pods. */
+/* A Kubernetes browser, beside a host's pane (SSH-100) or in the side panel (SSH-101): the
+   containers panel's look, with a context and a namespace to choose and two lists, its
+   workloads and their pods. */
 .pods-choice {
   justify-content: space-between;
 }
@@ -3270,6 +3271,12 @@ button {
 }
 .pods-list {
   flex: 1 1 0;
+}
+/* A namespace may hold thousands of pods (SSH-101): rows out of sight are neither laid out nor
+   painted, so filtering redraws only what shows. Two rows' height until a row is seen. */
+.pods-row {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto calc(var(--row-h) * 2);
 }
 /* An input group's marker on every member's pane (ADR-009): its icon and how many sessions. */
 .group-mark {

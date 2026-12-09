@@ -6,7 +6,8 @@
     "transfers": "Transferencias",
     "transfersActive": "Transferencias ({{count}} en curso)",
     "forwardsRunning": "Reenvíos ({{count}} activos)",
-    "localContainers": "Contenedores de este equipo"
+    "localContainers": "Contenedores de este equipo",
+    "kubernetes": "Kubernetes"
   },
   "sidePanel": {
     "hide": "Ocultar el panel lateral"
@@ -1316,7 +1317,8 @@
       "pods": "Mostrar u ocultar el Kubernetes del servidor",
       "command_bar": "Mostrar u ocultar la barra de comandos",
       "gather_tabs": "Reunir todas las pestañas en una cuadrícula",
-      "spread_panes": "Repartir la cuadrícula en pestañas"
+      "spread_panes": "Repartir la cuadrícula en pestañas",
+      "kubernetes_panel": "Mostrar u ocultar tus clústeres de Kubernetes"
     },
     "servers": "Servidores fijados y recientes",
     "commandsGroup": "Comandos",
@@ -1633,6 +1635,19 @@
       "body": "Cada uno se abre en un panel de una pestaña, y lo que se escribe en uno llega a los {{count}}.",
       "guarded": "{{host}} es un servidor de {{type}}: cada línea llega a todos a la vez.",
       "confirm": "Abrir {{count}} pods"
+    },
+    "loadingLocal": "Preguntando a kubectl…",
+    "noContextsLocal": "Tu kubeconfig no tiene contextos.",
+    "filter": "Filtrar pods",
+    "noMatch": "Nada coincide con el filtro.",
+    "forward": {
+      "action": "Reenviar un puerto…",
+      "title": "Reenviar un puerto de {{pod}}",
+      "toPort": "Puerto del pod",
+      "port": "Puerto en este equipo",
+      "portHelp": "Vacío o 0: uno libre. Reenvíos lo muestra, y lo detiene.",
+      "confirm": "Reenviar",
+      "started": "Se está reenviando el puerto {{port}} de {{pod}}: Reenvíos muestra dónde."
     }
   },
   "groups": {
