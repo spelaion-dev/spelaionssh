@@ -99,9 +99,9 @@ test("PERF-4, PERF-5 and PERF-6 measured by the release are this run's figures",
 });
 
 test("PERF-4 missed on the runner fails the release; PERF-5 and PERF-6 over budget only say so", () => {
-  const rows = budgetRows({ app: measured({ perExtraMb: 15, idle: keys(6, 9, 30), longestGap: 450, during: keys(10, 25, 40) }) });
+  const rows = budgetRows({ app: measured({ perExtraMb: 18, idle: keys(6, 9, 30), longestGap: 450, during: keys(10, 25, 40) }) });
   assert.equal(row(rows, "PERF-4").verdict, "missed");
-  assert.deepEqual(row(rows, "PERF-4").failing, ["Linux"], "15 MB is not under 15 MB");
+  assert.deepEqual(row(rows, "PERF-4").failing, ["Linux"], "18 MB is not under 18 MB");
   for (const id of ["PERF-5", "PERF-6"]) {
     assert.equal(row(rows, id).verdict, "over it on the runner; shown, not held");
     assert.deepEqual(row(rows, id).failing, [], `${id} is a runner's timing: it never fails the release`);
@@ -111,7 +111,7 @@ test("PERF-4 missed on the runner fails the release; PERF-5 and PERF-6 over budg
 
 test("PERF-4 missed and known to the owner does not fail", () => {
   const known = [{ budget: "PERF-4", where: "Linux", item: "SSH-999", why: "deciding" }];
-  const rows = budgetRows({ app: measured({ perExtraMb: 16 }), known });
+  const rows = budgetRows({ app: measured({ perExtraMb: 19 }), known });
   assert.equal(row(rows, "PERF-4").verdict, "missed: known, owner deciding (SSH-999)");
   assert.deepEqual(row(rows, "PERF-4").failing, []);
 });

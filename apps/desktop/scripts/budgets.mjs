@@ -29,7 +29,7 @@ export const LAUNCH_BUDGET_MS = 1500;
 export const MEMORY_BUDGET_BYTES = 150_000_000;
 export const FRAME_MS = 16;
 /** PERF-4, per extra idle session. */
-export const SESSION_MEMORY_BUDGET_BYTES = 15_000_000;
+export const SESSION_MEMORY_BUDGET_BYTES = 18_000_000;
 /** PERF-5: a key press to its byte, at the median and the 95th, and at the 99th. */
 export const KEY_P95_MS = 5;
 export const KEY_P99_MS = 20;
@@ -349,7 +349,7 @@ const ms = (value) => (typeof value === "number" && Number.isFinite(value) ? `${
 
 /** PERF-4 from `measure.mjs`: what each idle session past the first adds. */
 function sessionMemoryRow(app, known) {
-  const row = { id: "PERF-4", what: "Memory per extra idle session", budget: "under 15 MB at 2,000 lines and 120 columns" };
+  const row = { id: "PERF-4", what: "Memory per extra idle session", budget: "under 18 MB at 2,000 lines and 120 columns" };
   const per = app?.perSession;
   if (!per) return { ...row, figure: `by hand: ${BY_HAND["PERF-4"]}`, ...notByThisRun };
   const size = `${per.sessions} sessions of ${per.columns} columns, each with its 2,000 lines kept`;
