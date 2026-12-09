@@ -129,6 +129,17 @@ what was changed.
   hop first, and the connection log's line for a key exchange says whether it is
   post-quantum. It is about the key exchange only: no post-quantum host or user key exists
   here.
+- **A `known_hosts` line of a key type this build does not read** (SSH-240): an OpenSSH 10.6
+  client writes a server's `ssh-mldsa44-ed25519` key beside its classical one on its own,
+  and russh 0.66 without `key-mldsa` cannot parse it. `Entry::of_unread_type` tells such a
+  line, written well, from a broken one: the type it names is none `Algorithm` knows, and
+  its key decodes to that name followed by SSH strings that end with it. As a pin it pins
+  the host and never trusts the key presented (no server can present a type this build
+  does not read), so beside the pinned classical key the host connects, and alone it is a
+  changed key. As `@revoked` or `@cert-authority` it checks nothing. Every other line that
+  does not parse still refuses. The tests use ssh-key's fixture
+  `tests/fixtures/openssh/mldsa44_ed25519_1.pub`. When ADR-029 is accepted and this build
+  reads hybrid keys, these lines are read as keys instead.
 - A hop's command never runs through a shell (SSH-30): `command_words` splits it,
   `substitute` puts `%h`/`%p` into each argument on its own, a host beginning with `-` is
   refused, and `HopProcess` kills it with everything it started (process group / job object).
