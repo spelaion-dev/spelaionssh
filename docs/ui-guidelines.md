@@ -177,7 +177,10 @@ the tab strip over the sessions.
 - **Activity bar.** One button per view of the side panel, a 20px icon with its name as
   accessible name and tooltip; the active view's button is pressed (`aria-pressed`) and marked
   by the soft fill, inset 4px from the bar's ends and 6px from its sides. Pressing the active
-  one hides the side panel. Settings sits at the bottom and opens the Settings dialog.
+  one hides the side panel. Settings sits at the bottom and opens the Settings dialog. The bar
+  is a vertical toolbar (`role="toolbar"`) with one tab stop (SSH-210): the button last
+  focused, else the open view's, else the first; ↑ ↓ Home End move within it, and Tab leaves it
+  for the side panel.
 - **Side panel.** A header (`--bar-h`) with the view's name as an uppercase section label and
   its actions at the right, the last of them "Hide side panel"; the view's content below. No
   line divides it from the workspace: the change of surface (`--sidebar` against `--bg`) does.
@@ -398,6 +401,8 @@ in. A new action is added to this table in the same change.
 | The command palette | before anything is typed, the pinned and recent servers first (SSH-137); type to filter the commands by words; ↑ ↓ select; Enter runs or opens; Escape closes |
 | The pinned and recent servers, focused | ↑ ↓ Home End select; Enter (or a double click) opens; the menu key or Shift+F10 the server's menu |
 | Settings' Shortcuts | Change… then the new keys (Escape cancels); No shortcut; Default |
+| The activity bar, focused (SSH-210) | ↑ ↓ the next and previous button, around the ends; Home End the first and last; Enter or Space presses it; Tab goes on to the side panel |
+| Settings' categories, focused (SSH-210) | ↑ ↓ choose the next and previous category, around the ends; Home End the first and last; Tab goes on to the category's first field |
 | The Settings dialog | Escape, or the keys of "Close the tab", close it; the app's other shortcuts do nothing while it is open |
 | A split tab, a terminal focused or not (Windows Terminal's keys) | Alt+Shift+Plus split to the right, Alt+Shift+Minus split down; Alt+arrows move the focus; Alt+Shift+arrows resize; Ctrl+Alt+arrows swap with the pane on that side; Ctrl+Shift+Enter the focused pane fills the tab, or goes back; Ctrl+Shift+W closes the focused pane (asking first when its session is live); Ctrl+Shift+K shows the focused pane's host's containers beside it, or hides them |
 | The containers' panel, a host's or this machine's | ↑ ↓ Home End select; Enter opens the selected container's shell; ↓ from the filter goes into the list; Escape closes the panel |
@@ -476,6 +481,11 @@ Connecting through hops, transfers and listing a remote folder follow the same r
   closed, gives it back to what had it before (the terminal the person was typing in, the
   button that opened it), unless a command it ran focused something on purpose. `Dialog` does
   it for every dialog; a menu gives it back to its row or button.
+- **One tab stop per group of controls** (SSH-210): a toolbar, a tablist, a list or a tree is
+  entered and left with one Tab, and its own keys move within it. The activity bar, Settings'
+  categories, the tab strip, the connection tree, the containers' list and the segmented
+  control are such groups; a new toolbar or tablist takes the arrows, Home and End from
+  `src/roving.ts`.
 - **A focused terminal keeps Tab** for the shell. The keyboard leaves it through a command's
   keys: Ctrl+Shift+E (the connections' filter, from which Tab goes on to the tree, the tab
   strip and the pane), Ctrl+Shift+P or Ctrl+,.

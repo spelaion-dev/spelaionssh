@@ -1128,6 +1128,62 @@ identity_file = '${key}'
   await page.closeTab("Smoke kube", { asks: true });
 }
 
+/** SSH-210: the activity bar is a toolbar and Settings' categories a tablist, each one tab stop:
+ *  ↑ ↓ Home End move within it, as a person presses them, and Tab leaves it in one step for the
+ *  side panel, or for the category's first field. */
+async function oneTabStop(page) {
+  /** Presses `key` where the focus is, and returns what then has it: `probe` of the focused element. */
+  const press = async (key, probe, options = {}) => {
+    const at = await page.mark("the focused element", "document.activeElement !== document.body ? document.activeElement : null");
+    await driver.pressKey(at, key, options);
+    return driver.evaluate(`(() => { const e = document.activeElement; return ${probe}; })()`);
+  };
+  const item = "e.dataset.item ?? null";
+  const first = await page.mark("the activity bar's Connections button", `document.querySelector('.activity-bar [data-item="connections"]')`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(first)}).focus(), true)`);
+  const stops = await driver.evaluate(`[...document.querySelectorAll('.activity-bar button')].filter((b) => b.tabIndex === 0).length`);
+  if (stops !== 1) throw new Error(`the activity bar has ${stops} tab stops, not one`);
+  const moves = [
+    ["ArrowDown", "transfers"],
+    ["ArrowUp", "connections"],
+    ["End", "settings"],
+    ["ArrowDown", "connections"],
+    ["Home", "connections"],
+  ];
+  for (const [key, expected] of moves) {
+    const now = await press(key, item);
+    if (now !== expected) throw new Error(`${key} in the activity bar went to ${now}, not ${expected}`);
+  }
+  const after = await press("Tab", `e.closest('.activity-bar') ? 'activity bar' : e.closest('#connections-panel') ? 'side panel' : e.className`);
+  if (after !== "side panel") throw new Error(`Tab from the activity bar went to ${after}, not the side panel`);
+  const back = await press("Tab", item, { shift: true });
+  if (back !== "connections") throw new Error(`Shift+Tab from the side panel went to ${back}, not the activity bar's Connections`);
+  log("the activity bar is one tab stop: the arrows move in it, Tab leaves it for the side panel");
+
+  await page.clickButton("Settings", { label: true });
+  await page.waitFor("Settings' categories, the chosen one focused", `document.activeElement?.getAttribute('role') === 'tab' && document.activeElement.getAttribute('aria-selected') === 'true'`);
+  const tabs = await driver.evaluate(`[...document.querySelectorAll('dialog[open] [role=tablist] [role=tab]')].filter((b) => b.tabIndex === 0).length`);
+  if (tabs !== 1) throw new Error(`Settings' categories have ${tabs} tab stops, not one`);
+  const chosen = `e.getAttribute('aria-selected') === 'true' ? e.textContent.trim() + ' / ' + document.querySelector('dialog[open] [role=tabpanel] h3').textContent.trim() : 'not chosen: ' + e.textContent.trim()`;
+  // Settings opens on the category chosen last: Home starts from the first.
+  const categories = [
+    ["Home", "Appearance / Appearance"],
+    ["ArrowDown", "Terminal / Terminal"],
+    ["ArrowUp", "Appearance / Appearance"],
+    ["End", "Agents / Agents"],
+    ["Home", "Appearance / Appearance"],
+  ];
+  for (const [key, expected] of categories) {
+    const now = await press(key, chosen);
+    if (now !== expected) throw new Error(`${key} in Settings' categories gave ${now}, not ${expected}`);
+  }
+  const field = await press("Tab", `e.closest('[role=tabpanel]') ? 'panel' : e.getAttribute('role') ?? e.tagName`);
+  if (field !== "panel") throw new Error(`Tab from Settings' categories went to ${field}, not the category's first field`);
+  await page.clickButton("Close settings", { label: true });
+  await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
+  log("Settings' categories are one tab stop: the arrows choose one, Tab goes to its first field");
+}
+
 /** SSH-128: a tool of the person's, written in Settings' Tools, opens a server whose file says it
  *  opens in it, with Enter in the tree, instead of a terminal. The stand-in is this Node, running
  *  a script that writes the arguments it was given: the server's values arrive each as one
@@ -1278,6 +1334,9 @@ async function scenario(page) {
   await page.waitForDialog("Show all commands");
   await driver.evaluate(`document.querySelector('dialog[open]').dispatchEvent(new Event('cancel', { cancelable: true }))`);
   await page.waitFor("the palette closed, the focus back in the terminal", `!document.querySelector('dialog[open]') && !!document.activeElement?.closest('.tab-panel:not([hidden]) .xterm')`);
+
+  step = "the activity bar and Settings' categories are one tab stop each, moved with the arrows";
+  await oneTabStop(page);
 
   step = "a connected connection has a dot on its icon, said in words, and the others none";
   // SSH-196 (SpelaionDB's ADR-106): the tree reads it from the core's sessions.

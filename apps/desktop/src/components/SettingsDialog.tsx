@@ -15,6 +15,7 @@ import {
   withField,
 } from "../settings";
 import { keysNow, keysOf } from "../keymap";
+import { rovingTarget } from "../roving";
 import { ShortcutsPage } from "./ShortcutsPage";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
@@ -594,21 +595,41 @@ export function SettingsDialog({
       }}
     >
       <div className="settings-body">
-        <nav className="settings-nav" aria-label={t("settings.categories")}>
+        {/* The categories are a vertical tablist with one tab stop (SSH-210): ↑ ↓ Home End choose
+            one, and Tab goes on to its first field. */}
+        <div
+          className="settings-nav"
+          role="tablist"
+          aria-orientation="vertical"
+          aria-label={t("settings.categories")}
+          onKeyDown={(event) => {
+            const at = SETTINGS_CATEGORIES.indexOf(category);
+            const to = rovingTarget(event.key, at, SETTINGS_CATEGORIES.length, "vertical");
+            const which = to === null ? undefined : SETTINGS_CATEGORIES[to];
+            if (which === undefined) return;
+            event.preventDefault();
+            document.getElementById(`${id}-tab-${which}`)?.focus();
+            onCategory(which);
+          }}
+        >
           {SETTINGS_CATEGORIES.map((which) => (
             <button
               key={which}
+              id={`${id}-tab-${which}`}
               type="button"
+              role="tab"
               className="settings-nav-item"
-              aria-current={which === category ? "page" : undefined}
+              aria-selected={which === category}
+              aria-controls={`${id}-panel`}
+              tabIndex={which === category ? 0 : -1}
               data-autofocus={which === category ? true : undefined}
               onClick={() => onCategory(which)}
             >
               {categoryName(which)}
             </button>
           ))}
-        </nav>
-        <section className="settings-content" aria-labelledby={`${id}-category`}>
+        </div>
+        <section id={`${id}-panel`} className="settings-content" role="tabpanel" aria-labelledby={`${id}-tab-${category}`}>
           <h3 id={`${id}-category`} className="settings-heading">
             {categoryName(category)}
           </h3>
