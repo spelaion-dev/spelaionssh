@@ -1,5 +1,5 @@
-//! Saving a server: its file written whole and atomically, keeping its comments and order, so
-//! a change made in the app is a small diff (ADR-008, TEAM-10).
+//! Saving a server or a cluster: its file written whole and atomically, keeping its comments and
+//! order, so a change made in the app is a small diff (ADR-008, TEAM-10).
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -8,17 +8,18 @@ use toml_edit::{DocumentMut, Item, TableLike, Value};
 
 use crate::ConnectionId;
 use crate::atomic;
+use crate::clusters::{CLUSTER_SCHEMA_URL, ClusterFile, parse_cluster};
 use crate::folder::{IdProblem, SERVERS_DIR, invalid_id, server_path};
 use crate::model::{SCHEMA_VERSION, SERVER_SCHEMA_URL, ServerFile, parse_server};
 use crate::problem::FileProblem;
 
-/// Why a server was not saved. Its file, if it had one, is as it was.
+/// Why a server or a cluster was not saved. Its file, if it had one, is as it was.
 #[derive(Debug, thiserror::Error)]
 pub enum SaveError {
-    #[error("`{id}` cannot be a server's id: {reason}")]
+    #[error("`{id}` cannot be an id: {reason}")]
     InvalidId { id: String, reason: IdProblem },
 
-    #[error("a server is saved with schema_version {SCHEMA_VERSION}, not {found}")]
+    #[error("a file is saved with schema_version {SCHEMA_VERSION}, not {found}")]
     WrongVersion { found: u32 },
 
     /// The file on disk does not load (a newer version wrote it, or it is broken): it is never
@@ -29,7 +30,7 @@ pub enum SaveError {
     #[error("{}: {source}", file.display())]
     Io { file: PathBuf, source: io::Error },
 
-    /// What would be written does not read back as the server given: a fault of this
+    /// What would be written does not read back as what was given: a fault of this
     /// program, refused rather than written.
     #[error("{}: not saved, the new file would not read back as saved: {detail}", file.display())]
     WouldNotReadBack { file: PathBuf, detail: String },
@@ -52,26 +53,72 @@ pub(crate) fn save_server(
     id: &ConnectionId,
     server: &ServerFile,
 ) -> Result<PathBuf, SaveError> {
-    if let Some(reason) = invalid_id(id.as_str()) {
-        return Err(SaveError::InvalidId {
-            id: id.as_str().to_owned(),
-            reason,
-        });
-    }
-    if server.schema_version != SCHEMA_VERSION {
-        return Err(SaveError::WrongVersion {
-            found: server.schema_version,
-        });
-    }
+    check_id_and_version(id.as_str(), server.schema_version)?;
     let file = server_path(servers, id);
-    let io_error = |source| SaveError::Io {
-        file: file.clone(),
-        source,
-    };
     let fresh = fresh_document(server).map_err(|detail| SaveError::WouldNotReadBack {
         file: file.clone(),
         detail,
     })?;
+    save_document(file, server, fresh, parse_server)
+}
+
+/// Saves `cluster` as `id` under `clusters` (a layer's `clusters/`), as
+/// [`save_server`] saves a server: a new file starts with its `#:schema` comment, an existing
+/// one keeps its comments and order, and one that does not load is never written over.
+pub(crate) fn save_cluster(
+    clusters: &Path,
+    id: &str,
+    cluster: &ClusterFile,
+) -> Result<PathBuf, SaveError> {
+    check_id_and_version(id, cluster.schema_version)?;
+    let file = server_path(clusters, &ConnectionId::new(id));
+    let fresh = toml::to_string(cluster)
+        .map_err(|error| error.to_string())
+        .and_then(|body| {
+            let mut document: DocumentMut = format!(
+                "#:schema {CLUSTER_SCHEMA_URL}
+{body}"
+            )
+            .parse()
+            .map_err(|error: toml_edit::TomlError| error.message().to_owned())?;
+            inline_below(document.as_table_mut(), &[]);
+            Ok(document)
+        })
+        .map_err(|detail| SaveError::WouldNotReadBack {
+            file: file.clone(),
+            detail,
+        })?;
+    save_document(file, cluster, fresh, parse_cluster)
+}
+
+fn check_id_and_version(id: &str, schema_version: u32) -> Result<(), SaveError> {
+    if let Some(reason) = invalid_id(id) {
+        return Err(SaveError::InvalidId {
+            id: id.to_owned(),
+            reason,
+        });
+    }
+    if schema_version != SCHEMA_VERSION {
+        return Err(SaveError::WrongVersion {
+            found: schema_version,
+        });
+    }
+    Ok(())
+}
+
+/// Writes `fresh`, the document of `value`, as `file`: merged into the file there (which must
+/// load, by `parse`) so its comments and order stay, read back as `value` before anything is
+/// written, then replaced atomically. Nothing is written when nothing changed.
+fn save_document<T: PartialEq>(
+    file: PathBuf,
+    value: &T,
+    fresh: DocumentMut,
+    parse: fn(&Path, &str) -> Result<T, FileProblem>,
+) -> Result<PathBuf, SaveError> {
+    let io_error = |source| SaveError::Io {
+        file: file.clone(),
+        source,
+    };
     let existing = match std::fs::read_to_string(&file) {
         Ok(text) => Some(text),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
@@ -79,7 +126,7 @@ pub(crate) fn save_server(
     };
     let text = match &existing {
         Some(old) => {
-            parse_server(&file, old).map_err(SaveError::Refused)?;
+            parse(&file, old).map_err(SaveError::Refused)?;
             let mut document: DocumentMut =
                 old.parse()
                     .map_err(|error: toml_edit::TomlError| SaveError::WouldNotReadBack {
@@ -91,8 +138,8 @@ pub(crate) fn save_server(
         }
         None => fresh.to_string(),
     };
-    match parse_server(&file, &text) {
-        Ok(read_back) if read_back == *server => {}
+    match parse(&file, &text) {
+        Ok(read_back) if read_back == *value => {}
         Ok(_) => {
             return Err(SaveError::WouldNotReadBack {
                 file,
