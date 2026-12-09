@@ -80,6 +80,11 @@ into several of them, and move files between their machines and the servers.
   in a menu, and in the system's own lists where it has them. They are the person's, never
   written to a team folder.
 
+  *Note:* the system's own lists are not built. The Windows taskbar's jump list waits for a
+  code-signing certificate, and the macOS dock's menu for an API of Tauri's or `tao`'s
+  (ADR-032). Linux has no such list: a `.desktop` file's actions are fixed when it is
+  installed.
+
 ### Routes (ROUTE)
 - **ROUTE-1** A route is an ordered list of SSH hops, any number of them, then the target.
   Each hop is reached through the previous one.
