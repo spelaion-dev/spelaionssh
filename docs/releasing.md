@@ -72,25 +72,27 @@ makes it and keeps it; no agent ever sees the private key or its password. Once,
 1. Make the key pair, with a password:
    `npm run tauri signer generate -- -w ~/.tauri/spelaionssh-update.key`
    It writes `spelaionssh-update.key` (private) and `spelaionssh-update.key.pub` (public).
-2. Store the private key and its password as repository secrets:
-   `gh secret set TAURI_SIGNING_PRIVATE_KEY -R spelaion-dev/spelaionssh < ~/.tauri/spelaionssh-update.key`
-   `gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD -R spelaion-dev/spelaionssh` (it asks for the
-   password; set an empty one only if the key has none).
+2. Configure the GitHub Actions environment `release-signing` before adding secrets. Under
+   **Selected branches and tags**, allow the branch `main` and tags matching `v*`. Restrict
+   creation and updates of those tags to release maintainers through a repository ruleset.
+   Require owner review of deployments, verify the release commit is on main before approval,
+   and disable administrator bypass. Keep the rehearsal environment empty.
+   From the owner's offline copy, set `RELEASE_UPDATE_KEY` and `RELEASE_UPDATE_KEY_PASSWORD`
+   using `gh secret set NAME --env release-signing -R spelaion-dev/spelaionssh`. Supply the
+   private key on standard input and enter the password at the prompt. Remove the old
+   repository secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
+   and any repository-accessible organization copies. Existing repository secrets remain
+   accessible to branch workflows until the owner removes them.
 3. Put the public key, the contents of `spelaionssh-update.key.pub` as one line, in
    `apps/desktop/src-tauri/tauri.update.conf.json`, as `plugins.updater.pubkey`, through a pull
    request (it waits for the owner: `.github/CODEOWNERS`). Or give it to an agent to do so.
-4. Check that the secret signs for that public key: Actions → "Update key check" → Run
-   workflow (`.github/workflows/update-key-check.yml`; until it is on the default branch, push
-   a branch named `update-key-check/<anything>`). It signs a throwaway file with the secret and
-   verifies it as the app would, printing nothing secret. Run it again whenever either half
-   changes.
+4. On `main`, dispatch **Update key check** and approve its deployment after verifying the
+   ref. It signs a throwaway file and checks the signature against the committed public key.
 5. Keep a copy of the private key and its password offline. Without them no further update
    can be signed, and every installed copy has to be reinstalled by hand to take a new key.
 
-The owner made the key on 2026-12-03 (minisign key id `51BCE9748007D511`): both secrets are
-set and its public half is in `tauri.update.conf.json`. Should either go missing, a tag fails
-at its first job ("Updates cannot be signed"), before anything is built; a rehearsal signs with a throwaway key made on the runner and thrown away
-with it, so the whole path is tried on every pull request that touches it.
+The committed updater public key has minisign key id `51BCE9748007D511`. A release
+without its matching environment key fails at signing. Rehearsals use a throwaway key.
 
 ## The installers
 
@@ -201,7 +203,7 @@ that waits for a Windows code-signing certificate and an Apple Developer account
   needed once.
 - **Linux**: nothing changes; packages are not signed either.
 
-The workflow is ready for both. It reads these repository secrets, only for a tag, and does
+The workflow is ready for both. It reads these release-signing environment secrets, only for a tag, and does
 nothing while they do not exist (a warning on the run says the installers are unsigned):
 
 | Secret | What it holds |
@@ -213,8 +215,8 @@ nothing while they do not exist (a warning on the run says the installers are un
 | `APPLE_SIGNING_IDENTITY` | Its name, as `Developer ID Application: Name (TEAMID)` |
 | `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` | For notarization: the Apple account, an app-specific password and the team's id |
 
-Each is set with `gh secret set NAME -R spelaion-dev/spelaionssh` (it asks for the value; a
-file goes in with `base64 -w0 file.pfx | gh secret set WINDOWS_CERTIFICATE -R …`).
+Each is set with `gh secret set NAME --env release-signing -R spelaion-dev/spelaionssh` (it asks for the value; a
+file goes in with `base64 -w0 file.pfx | gh secret set WINDOWS_CERTIFICATE --env release-signing -R …`).
 
 On Windows the certificate is imported into the runner's store and Tauri signs the app and
 the installer with it by thumbprint, timestamped by DigiCert. A certificate bought since June

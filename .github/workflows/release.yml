@@ -17,9 +17,9 @@
 #
 # Signed updates (SSH-76): every build is made with `tauri.update.conf.json`, so each system's
 # installer (each macOS app as a `.app.tar.gz`) gets a signature made with the update key, and
-# `latest.json` names them for the app's updater. For a tag the key is the repository secret
-# `TAURI_SIGNING_PRIVATE_KEY` (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`), and the public key must
-# be in `tauri.update.conf.json`: without either the run fails before building anything, and no
+# `latest.json` names them for the app's updater. For a tag the key is the release-signing environment secret
+# `RELEASE_UPDATE_KEY` (and `RELEASE_UPDATE_KEY_PASSWORD`), and the public key must
+# be in `tauri.update.conf.json`: without either the signing job fails, and no
 # unsigned update metadata is ever published. A rehearsal signs with a throwaway key made on
 # the runner. The update test builds the app twice and checks, on each system, that an older
 # build updates to a newer one and that a tampered or wrongly signed update is refused; a tag
@@ -104,6 +104,15 @@ jobs:
           # The whole history and the tags: the notes list the commits since the last release,
           # and a tag's commit must be on `main`.
           fetch-depth: 0
+      - name: The tag's commit is on main
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME points to $GITHUB_SHA, which is not on main. Releases are tagged on main, after dev was merged into it."
+            exit 1
+          fi
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -117,28 +126,6 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then tag="$GITHUB_REF_NAME"; fi
           node apps/desktop/scripts/release.mjs version "$tag" >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
-      # Updates are signed (PLAT-2): a tag needs the update key's secret and its public half in
-      # tauri.update.conf.json. Checked here, before anything is built.
-      - name: Updates can be signed
-        if: github.ref_type == 'tag'
-        shell: bash
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-        run: |
-          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            echo "::error title=Updates cannot be signed::There is no TAURI_SIGNING_PRIVATE_KEY secret. Updates are signed and nothing unsigned is published: docs/releasing.md, \"Signing updates\", says how the owner sets it."
-            exit 1
-          fi
-          node apps/desktop/scripts/release.mjs update-config "$RUNNER_TEMP/update.conf.json"
-      - name: The tag's commit is on main
-        if: github.ref_type == 'tag'
-        shell: bash
-        run: |
-          git fetch --no-tags origin main
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "::error::$GITHUB_REF_NAME points to $GITHUB_SHA, which is not on main. Releases are tagged on main, after dev was merged into it."
-            exit 1
-          fi
       # The notes a new release gets: kept for the last job, and shown in a rehearsal's summary.
       - name: Write the release notes
         shell: bash
@@ -158,6 +145,7 @@ jobs:
   app:
     name: Installers · ${{ matrix.name }}
     needs: version
+    environment: ${{ github.ref_type == 'tag' && 'release-signing' || 'release-rehearsal' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout || 60 }}
     permissions:
@@ -267,8 +255,8 @@ jobs:
         working-directory: apps/desktop
         shell: bash
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.ref_type == 'tag' && secrets.RELEASE_UPDATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.ref_type == 'tag' && secrets.RELEASE_UPDATE_KEY_PASSWORD || '' }}
           APPLE_CERTIFICATE: ${{ github.ref_type == 'tag' && secrets.APPLE_CERTIFICATE || '' }}
           APPLE_CERTIFICATE_PASSWORD: ${{ github.ref_type == 'tag' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
           APPLE_SIGNING_IDENTITY: ${{ github.ref_type == 'tag' && secrets.APPLE_SIGNING_IDENTITY || '' }}
