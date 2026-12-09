@@ -781,6 +781,15 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   again: the scroll region (DECSTBM), tab stops, the character set (`ESC ( 0`, line drawing
   in a non-UTF-8 locale: letters instead of lines), the title, and the attributes saved with
   the cursor. On a resize `vt100` cuts lines where xterm.js reflows them.
+- **Rows lost in a resize go as a terminal loses them** (`ScreenCopy::resize`): those below
+  the cursor first, then those at the top, the cursor staying on its line. `vt100` alone keeps
+  the top rows, drops the cursor's and puts the cursor on the line above; busybox's answer to
+  the resize (back to the start of the line, its prompt, the rest of the screen cleared) then
+  wrote over that line in the copy, and every view rebuilt later lacked it: a pane one row
+  shorter, with the prompt on its last row, lost the command's output above it (seen when a
+  grid spread into tabs and gathered back, SSH-138). The scroll is done on a parser of its
+  own over a copy of the screen, so that a sequence the output stopped inside of stays as it
+  was; the normal screen behind a full-screen program is scrolled by its own cursor.
 - Its cost, measured with `spikes/terminal`'s 100 MB flood (the ignored test
   `the_copy_keeps_up_with_a_100_mb_flood`, release build, Ryzen 9 5900X): 97 MB/s plain and
   82 MB/s with colors, about three times what the window draws (29 MB/s); at most 1.1 ms for
