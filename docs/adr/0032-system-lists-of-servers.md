@@ -1,7 +1,8 @@
 # ADR-032: The pinned and recent servers in the system's own lists wait for a signed identity on Windows and an API on macOS; no `unsafe` in the workspace for them
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-09
+- **Accepted by the owner:** 2026-12-09, in chat
 - **Settles:** SSH-205, the part of CONN-9 that SSH-137 left out ("in the system's own lists
   where it has them")
 - **Builds on:** ADR-001 (`unsafe` is forbidden in the workspace), ADR-002 (Tauri 2 shell),
