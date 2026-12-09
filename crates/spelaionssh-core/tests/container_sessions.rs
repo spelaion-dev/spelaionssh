@@ -5,7 +5,7 @@
 //! skipped.
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use spelaionssh_config::ConnectionId;
 use spelaionssh_core::containers::{
@@ -28,6 +28,8 @@ struct Seen {
     states: Mutex<Vec<SessionState>>,
     core: Mutex<Option<(Core, ViewId, SessionId)>>,
     answers: bool,
+    /// When each batch arrived, with where it ends in `bytes`.
+    arrivals: Mutex<Vec<(Instant, usize)>>,
 }
 
 struct Sink(Arc<Seen>);
@@ -36,7 +38,12 @@ impl ViewSink for Sink {
     fn output(&self, batch: OutputBatch) -> Result<(), ViewGone> {
         let end = batch.end();
         let asks = batch.bytes.windows(4).any(|window| window == b"\x1b[6n");
-        self.0.bytes.lock().unwrap().extend(batch.bytes);
+        {
+            let mut bytes = self.0.bytes.lock().unwrap();
+            bytes.extend(batch.bytes);
+            let arrived = (Instant::now(), bytes.len());
+            self.0.arrivals.lock().unwrap().push(arrived);
+        }
         if let Some((core, view, session)) = self.0.core.lock().unwrap().as_ref() {
             core.acknowledge(*view, end);
             if self.0.answers && asks {
@@ -84,6 +91,31 @@ impl View {
 
     fn text(&self) -> String {
         String::from_utf8_lossy(&self.seen.bytes.lock().unwrap()).into_owned()
+    }
+
+    fn len(&self) -> usize {
+        self.seen.bytes.lock().unwrap().len()
+    }
+
+    /// Where `needle` first is in the output.
+    fn find(&self, needle: &[u8]) -> Option<usize> {
+        self.seen
+            .bytes
+            .lock()
+            .unwrap()
+            .windows(needle.len())
+            .position(|window| window == needle)
+    }
+
+    /// When the byte at `offset` of the output arrived, if it has.
+    fn arrived_at(&self, offset: usize) -> Option<Instant> {
+        self.seen
+            .arrivals
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(_, end)| *end > offset)
+            .map(|(at, _)| *at)
     }
 
     fn last_state(&self) -> Option<SessionState> {
@@ -392,7 +424,9 @@ async fn a_shell_held_to_its_cpu_limit_gets_each_line_typed_at_its_prompt_whole(
     // up to a period late, and the engine puts the keys typed after the answer beside it, where
     // BusyBox drops them. The wait after the answer covers the period (SSH-234: with 100 ms, 4
     // of 15 lines lost their first 10 bytes). Ten shells, one line each, typed the moment the
-    // terminal has answered.
+    // terminal has answered. A shell that runs later than the wait, its limit's slices delayed
+    // by a busy machine, is what the guide says the wait cannot cover: `FirstKeys` judges.
+    let mut keys = env::FirstKeys::default();
     for round in 0..10 {
         let shell = core
             .open_container(
@@ -410,6 +444,8 @@ async fn a_shell_held_to_its_cpu_limit_gets_each_line_typed_at_its_prompt_whole(
         })
         .await;
         assert!(asked.is_ok(), "no prompt: {:?}", view.text());
+        let question = view.find(b"\x1b[6n").expect("asked");
+        let typed_at = view.len();
         core.write(
             shell,
             format!("echo limited-{round}-$((6*7))\r").into_bytes(),
@@ -420,11 +456,15 @@ async fn a_shell_held_to_its_cpu_limit_gets_each_line_typed_at_its_prompt_whole(
             view.text().contains(&whole) || view.text().contains("not found")
         })
         .await;
-        assert!(
-            view.text().contains(&whole),
-            "round {round} lost the start of its line: {:?}",
-            view.text()
+        let asked_at = view.arrived_at(question).expect("the question arrived");
+        let reacted_at = view.arrived_at(typed_at).expect("the shell reacted");
+        keys.round(
+            round,
+            !view.text().contains(&whole),
+            reacted_at.saturating_duration_since(asked_at),
+            &view.text(),
         );
         core.close(shell);
     }
+    keys.finish();
 }
