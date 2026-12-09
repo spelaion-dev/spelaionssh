@@ -1,0 +1,203 @@
+# Connections
+
+The activity bar, on the window's edge, shows or hides the side panel's views: **Connections**,
+**Transfers**, **Forwards**, **This machine's containers** (only where this computer has Docker
+or Podman) and, at the bottom, **Settings**. Pressing the active view's button again hides the
+side panel; **Ctrl+B** does the same outside a terminal. The side panel can sit on the right
+(**Settings → Appearance → Side panel**).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/connections-main-window-dark.png">
+  <img src="images/connections-main-window-light.png" alt="The main window, with the connection tree and a session" width="1280">
+</picture>
+
+## The tree
+
+**Connections** lists your servers as a tree of folders: your personal ones first, then each
+open team folder as a group of its own ([Teams](teams.md)). A server shows its environment type
+as a badge with its name, never as a color alone; **Production** is the only solid one. A server
+with a connected session has a green dot on its icon, and the others none; its tooltip and its
+icon's name say **Connected** or **Not connected**. The line at the bottom of the panel counts
+the open sessions. A server whose file does not load stays in the tree, marked **Does not
+load**, with the reason.
+
+- **Open a server** with Enter or a double click. It opens in a new tab ([Terminal and
+  workspace](workspace.md)); a server set to open in a tool opens there instead ([Tools](tools.md)).
+- **A server's menu** (right click, the menu key, Shift+F10, or its row's "…"): **Open**, each
+  **Open in …** of its tools ([Tools](tools.md)), **Open files** ([Files](files.md)), **Start
+  forwards** ([Port forwards](forwards.md)), **Edit…**, **Duplicate**, **Move to…** and **Delete…**. A team folder's server
+  that may not be changed from here (not trusted, read-only, out of reach) offers only what
+  opens it, and **View…** in a read-only folder.
+- **Moving**: **Move to…** picks a folder, your personal folder's or a team folder's you trust
+  and may save in; the server's file moves there and takes that folder's defaults. A personal
+  server can also be dragged onto a personal folder, or onto the tree's empty space for the top.
+- **Deleting** asks first: the server is removed and its file deleted. It cannot be undone.
+- **A folder's menu** expands or collapses it. Folders are made, renamed and removed in the
+  files themselves: a folder is a directory under `servers/`, with an optional `_folder.toml`.
+- **Keys**, with the tree focused: ↑ ↓ Home End select; → opens a folder, then goes into it;
+  ← closes it, or goes to the folder above; Enter opens; F2 edits; Delete deletes, after its
+  confirmation; the menu key or Shift+F10 opens the row's menu; Escape cancels a drag.
+
+With **Settings → Appearance → The connection tree follows the active tab** on, the server of
+the session in front is selected in the tree and scrolled into view.
+
+The header of the side panel has **Network profiles…** ([Routes and
+authentication](routes.md)), **Open team folder…** ([Teams](teams.md)), **New connection…** and
+**Hide side panel**. **New connection…** is a split button: its arrow, **More ways to add a
+connection**, holds **Import from OpenSSH…** and **Quick connect**.
+
+## Finding a server
+
+Type in **Filter the connections** (**Ctrl+Shift+E** puts the focus there from anywhere, a
+terminal included). Each word must match; a plain word is looked for in the
+name, host, folder, tags and description, and a word with a field's name before a colon looks
+in that field alone:
+
+| Term | Looks in |
+| --- | --- |
+| `tag:web` | the tags |
+| `env:prod` | the environment type |
+| `user:ana` | the user |
+| `host:10.0` | the host |
+| `name:web` | the name |
+| `folder:eu` | the folder |
+
+The tree shows the servers that match and how many. Enter opens the selected match, else the
+first; ↓ goes into the tree; Escape clears the filter.
+
+## Folders and what they pass down
+
+A folder's `_folder.toml` sets defaults for every server in it and in the folders below: the
+user, how to log in, the network profile, the environment type, terminal and session options,
+files, forwards, tools. The nearest value wins: the server's own, then each folder going up. A
+list (such as the tags or the authentication methods) replaces the folder's whole, and a table
+such as `[terminal]` or `[session]` merges field by field. The name, host and description are
+never inherited. [`../configuration.md`](../configuration.md#what-a-server-inherits) has the
+complete rules.
+
+The server editor says, for each value the server does not set itself, which file it comes
+from (**From …**), under **Inherited or default values**.
+
+## The server editor
+
+**New connection…** (or **Edit…** on a server) opens the editor, in sections. A new server's
+editor opens on what it needs: its name and host, and how it logs in. Sections that the
+server's own file says something in start open.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/connections-editor-dark.png">
+  <img src="images/connections-editor-light.png" alt="The server editor" width="1280">
+</picture>
+
+- **General:** **Save in** (for a new server: **Personal**, or a team folder you trust and may
+  save in), **Name** (empty, the host is used), **Description**, **Tags** (separated by commas),
+  **Environment type** (`dev`, `test`, `prod` or a type of your own), **Protocol** (**SSH**,
+  **Telnet** or **Local shell**), **Host** and **Port**. Telnet is not encrypted, and the
+  editor says so: everything typed in the session, passwords included, crosses the network as
+  it is. A Telnet device asks for its user and password in the session; the app stores and types
+  none.
+- **Authentication:** **User**, **Authentication** (**Default (SSH agent)**, **SSH agent**,
+  **Private key**, **Password**, **Keyboard-interactive**, or **Several, in order…**),
+  **Private key file**, **Certificate file** and **Password reference**. See [Routes and
+  authentication](routes.md#logging-in).
+- **Route:** **Network profile** (**None**, or **None, whatever the folders say** to ignore a
+  folder's), with **Network profiles…** to make or change one; **Legacy algorithms**; **Connect
+  timeout (seconds)**; **Port knocking**. See [Routes and authentication](routes.md).
+- **Terminal:** **Terminal type** (`TERM`; empty, the one in Settings), **Character encoding**
+  (empty, UTF-8; for Telnet devices and old servers) and **Color scheme**.
+- **Session:** **Command** (runs instead of the shell), **Start directory** (where the shell
+  starts and the file explorer opens: absolute, or under the home directory, as `~/projects`),
+  **Environment variables**, **Agent forwarding**, **X11 forwarding**, **Session log**,
+  **Keepalive interval (seconds)** and **Unanswered keepalives**. Agent and X11 forwarding are
+  off by default; the editor says what each lets the server do.
+- **Files:** **Protocol for files**, **Port for files** and **Encoding of file names**. See
+  [Files](files.md#how-the-files-are-reached).
+- **Forwards:** see [Port forwards](forwards.md).
+- **Tools:** see [Tools](tools.md).
+
+**Test connection** saves the changes first, then reaches every part of the route in order and
+shows each one's result ([Routes and authentication](routes.md#testing-a-route)). **Add
+connection** or **Save connection** saves and closes. What the app writes is the server's TOML
+file, keeping its comments and whatever else it says; a change is a small diff.
+
+A server of a team folder opened read-only is shown in the same editor with nothing to change.
+
+**Duplicate** saves a copy named "… (copy)" beside it, with everything the server says.
+
+## Environment types
+
+`dev`, `test` and `prod` exist from the start, named **Development**, **Test** and
+**Production**. A `connection-types.toml`, in your personal folder or a team folder, changes
+their looks or adds the team's own, shared with SpelaionDB
+([`../configuration.md`](../configuration.md#connection-typestoml)). A type that asks before
+running or changing things, as `prod` does, is **guarded**. On a guarded server, the question
+before a paste of several lines says so; starting, stopping or restarting one of its containers,
+and installing a key on it, ask a second time; and turning agents on for it asks twice.
+
+A session always shows its type's name above its terminal and in its tab. Its tone can also
+border the pane and tint the terminal (**Settings → Terminal**). A server whose type no file
+defines does not open, and the tree says which name is unknown.
+
+## Pinned and recent servers
+
+Above the tree, the side panel lists your **Pinned** servers and the **Recent** ones you opened,
+under **Pinned and recent servers**; they hide while the filter has words. **Pin** and **Unpin**,
+in a server's menu, keep one there. Enter or a double click opens one, and its menu is the
+server's own. A team folder's server with changes to review shows the review first.
+
+The same servers come first in the palette before anything is typed, and in the **Servers**
+menu of the window's menu bar (after the system's menus on macOS), which also has the whole
+tree. **Servers menu**, in the palette, opens it from the keyboard.
+
+## Quick connect
+
+**Quick connect**, from **New connection…**'s arrow or the palette, shows a field at the top
+of the side panel that opens a session without saving anything: type `user@host:port`,
+`ssh://…` or `telnet://…` and press Enter. Escape clears it, and on an empty field puts it
+away; it also goes once its session opens. For an SSH
+target, **Legacy algorithms, for this session only** turns them on for that one session; it
+goes back off once the session opens ([Routes and authentication](routes.md#legacy-algorithms)).
+
+The session's tab says that it is a quick connection and is not saved, with **Save
+connection…**, which opens the editor filled with what was typed.
+
+## Windows servers
+
+A Windows server is reached by SSH: turn on its **OpenSSH Server** first. Where that cannot be
+done, it can open in a tool of yours, such as Remote Desktop or your own PowerShell running
+`Enter-PSSession`, through its route like any other ([Tools](tools.md)). The steps and an
+example are in [Configuration](../configuration.md#windows-servers).
+
+## Importing from OpenSSH
+
+**Import from OpenSSH…** reads an OpenSSH client configuration: your `~/.ssh/config` when the
+field is left empty. **Read** shows the servers and network profiles it gives, and a report of
+everything **Not imported**, line by line. Nothing is written until **Import N servers**: the
+servers go to your personal folder's `servers/openssh/`, and each `ProxyJump` becomes a network
+profile in `tunnels/openssh/`. A file already there is kept, never replaced.
+
+A host reached through a `ProxyCommand` is not imported: an imported file never chooses a
+program to run. No password is imported. With no `User`, a server logs in as `${user.name}`,
+asked once. The command line does the same: `spelaionssh import openssh [--write] [<config>]`.
+[`../configuration.md`](../configuration.md#importing-from-openssh) lists each keyword read.
+
+## Moving to another machine
+
+**Settings → Connections → Move to another machine** carries your personal servers, their
+folder files, the network profiles they name and their passwords to another computer, in one
+file encrypted with a passphrase of at least 12 characters.
+
+- **Export connections…** asks where to write the file (such as `D:\connections.spelaion-ssh`)
+  and the passphrase twice. The passphrase is never kept: without it the file cannot be read.
+  Anyone with the file and its passphrase has these passwords, so delete the file once it is
+  imported. Where there is no system keychain, the file carries no password, and each is asked
+  on the new machine.
+- **Import connections…** on the other machine: the file and its passphrase, then **Read
+  file**. Every item is listed: new, already here (kept unless you choose **Replace it**), or
+  not imported and why, with the host each server connects to and a warning when one forwards
+  your SSH agent. **Import** writes them.
+
+Team folders are never in the file: they move with their repository. Nor are host keys, your
+values or your settings: the new machine asks for each server's key again. A server whose
+password runs a program or comes from the environment (`cmd:`, `op://`, `env:`) is not
+imported; add it again by hand.

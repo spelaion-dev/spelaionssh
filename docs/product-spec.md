@@ -4,8 +4,9 @@ What SpelaionSSH is, who it is for and what it must do. Each requirement has an 
 (`TERM-3`) that work items cite. How the pieces fit is in `architecture.md`; why each decision
 was made is in `adr/`.
 
-Status (2026-12-01): nothing here is built yet. The decisions behind it are in
-`adr/README.md`, all accepted, some conditional on an experiment. Numbers under "Performance
+What is built is in `README.md`'s "Status" and in the user guide, whose index lists the
+requirements not in the app yet (`guide/README.md`). The decisions behind it are in
+`adr/README.md`. Numbers under "Performance
 budgets" are targets that phase 0 confirms or corrects.
 
 ## What it is
