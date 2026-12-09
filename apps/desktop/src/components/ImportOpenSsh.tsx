@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { ImportPreviewItem_Serialize, ImportWrittenItem } from "../bindings";
 import { commands } from "../bindings";
 import { errorDetail } from "../connections";
+import { sayText } from "../sessionState";
 import { noteText, previewSummary, serverText, type Text, writtenTexts } from "../importOpenssh";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
@@ -27,8 +28,7 @@ export function ImportOpenSsh({ onCancel, onImported }: { onCancel: () => void; 
   const [step, setStep] = useState<Step>({ kind: "choose" });
   const [failure, setFailure] = useState<string | null>(null);
   const detail = (error: Parameters<typeof errorDetail>[0]) => {
-    const said = errorDetail(error);
-    return t(said.key, { ...said.values });
+    return sayText(t, errorDetail(error));
   };
   const read = async (event: FormEvent) => {
     event.preventDefault();

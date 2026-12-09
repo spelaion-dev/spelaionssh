@@ -8,7 +8,7 @@ use toml_edit::{DocumentMut, Item, TableLike, Value};
 
 use crate::ConnectionId;
 use crate::atomic;
-use crate::folder::{SERVERS_DIR, invalid_id_reason, server_path};
+use crate::folder::{IdProblem, SERVERS_DIR, invalid_id, server_path};
 use crate::model::{SCHEMA_VERSION, SERVER_SCHEMA_URL, ServerFile, parse_server};
 use crate::problem::FileProblem;
 
@@ -16,7 +16,7 @@ use crate::problem::FileProblem;
 #[derive(Debug, thiserror::Error)]
 pub enum SaveError {
     #[error("`{id}` cannot be a server's id: {reason}")]
-    InvalidId { id: String, reason: &'static str },
+    InvalidId { id: String, reason: IdProblem },
 
     #[error("a server is saved with schema_version {SCHEMA_VERSION}, not {found}")]
     WrongVersion { found: u32 },
@@ -52,7 +52,7 @@ pub(crate) fn save_server(
     id: &ConnectionId,
     server: &ServerFile,
 ) -> Result<PathBuf, SaveError> {
-    if let Some(reason) = invalid_id_reason(id.as_str()) {
+    if let Some(reason) = invalid_id(id.as_str()) {
         return Err(SaveError::InvalidId {
             id: id.as_str().to_owned(),
             reason,
@@ -120,7 +120,7 @@ pub(crate) fn save_server(
 #[derive(Debug, thiserror::Error)]
 pub enum DeleteError {
     #[error("`{id}` cannot be a server's id: {reason}")]
-    InvalidId { id: String, reason: &'static str },
+    InvalidId { id: String, reason: IdProblem },
 
     #[error("{}: there is no such server", file.display())]
     NotFound { file: PathBuf },
@@ -140,7 +140,7 @@ pub fn delete_personal_server(personal: &Path, id: &ConnectionId) -> Result<Path
 
 /// Deletes server `id` of the `servers/` directory `servers`.
 pub(crate) fn delete_server(servers: &Path, id: &ConnectionId) -> Result<PathBuf, DeleteError> {
-    if let Some(reason) = invalid_id_reason(id.as_str()) {
+    if let Some(reason) = invalid_id(id.as_str()) {
         return Err(DeleteError::InvalidId {
             id: id.as_str().to_owned(),
             reason,

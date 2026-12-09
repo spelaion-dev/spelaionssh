@@ -81,29 +81,67 @@ pub(crate) fn server_path(servers: &Path, id: &ConnectionId) -> PathBuf {
     path
 }
 
+/// Why an id cannot be a server's: a reason with no value, for the interface to word in its
+/// language (SSH-153); its `Display` is the English sentence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IdProblem {
+    Empty,
+    EmptyPart,
+    DotName,
+    BadCharacter,
+    SpaceOrDot,
+    Reserved,
+    Underscore,
+}
+
+impl std::fmt::Display for IdProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.text())
+    }
+}
+
+impl std::error::Error for IdProblem {}
+
+impl IdProblem {
+    /// The English sentence, as [`invalid_id_reason`] gives it.
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Empty => "it is empty",
+            Self::EmptyPart => "a part between `/` is empty",
+            Self::DotName => "`.` and `..` are not names",
+            Self::BadCharacter => {
+                "it has a character a file's name cannot have (\\ : * ? \" < > |)"
+            }
+            Self::SpaceOrDot => "a name cannot start or end with a space, or end with `.`",
+            Self::Reserved => "Windows reserves that name",
+            Self::Underscore => "a name that starts with `_` is not a server",
+        }
+    }
+}
+
 /// Why `id` cannot be a server's id, or `None` when it can: `/` between folders, each part a
 /// name every system accepts for a file, and the last one not starting with `_`, which is not
 /// a server (`_folder.toml`).
-pub fn invalid_id_reason(id: &str) -> Option<&'static str> {
+pub fn invalid_id(id: &str) -> Option<IdProblem> {
     if id.is_empty() {
-        return Some("it is empty");
+        return Some(IdProblem::Empty);
     }
     let parts: Vec<&str> = id.split('/').collect();
     for part in &parts {
         if part.is_empty() {
-            return Some("a part between `/` is empty");
+            return Some(IdProblem::EmptyPart);
         }
         if *part == "." || *part == ".." {
-            return Some("`.` and `..` are not names");
+            return Some(IdProblem::DotName);
         }
         if part
             .chars()
             .any(|c| c.is_control() || r#"\:*?"<>|"#.contains(c))
         {
-            return Some("it has a character a file's name cannot have (\\ : * ? \" < > |)");
+            return Some(IdProblem::BadCharacter);
         }
         if part.starts_with(' ') || part.ends_with(' ') || part.ends_with('.') {
-            return Some("a name cannot start or end with a space, or end with `.`");
+            return Some(IdProblem::SpaceOrDot);
         }
         let stem = part.split('.').next().unwrap_or(part).to_ascii_lowercase();
         let reserved = matches!(stem.as_str(), "con" | "prn" | "aux" | "nul")
@@ -111,13 +149,18 @@ pub fn invalid_id_reason(id: &str) -> Option<&'static str> {
                 && stem.len() == 4
                 && stem.as_bytes()[3].is_ascii_digit());
         if reserved {
-            return Some("Windows reserves that name");
+            return Some(IdProblem::Reserved);
         }
     }
     if parts.last().is_some_and(|last| last.starts_with('_')) {
-        return Some("a name that starts with `_` is not a server");
+        return Some(IdProblem::Underscore);
     }
     None
+}
+
+/// [`invalid_id`], as its English sentence.
+pub fn invalid_id_reason(id: &str) -> Option<&'static str> {
+    invalid_id(id).map(IdProblem::text)
 }
 
 /// A server file found under `servers/`, by id, read or not.

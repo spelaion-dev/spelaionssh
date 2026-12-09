@@ -3,6 +3,7 @@
 // is shown as given, inside a sentence of ours.
 import type { TFunction } from "i18next";
 import type { FileProblemItem, ProblemReasonItem } from "./bindings";
+import { sayText, type StateText } from "./sessionState.ts";
 
 /** `file:line:column`, as much of it as is known. */
 export function whereOf(problem: FileProblemItem): string {
@@ -11,31 +12,31 @@ export function whereOf(problem: FileProblemItem): string {
   return `${problem.file}:${problem.line}:${problem.column}`;
 }
 
-/** Why, in a sentence of the interface's language. */
-export function reasonText(t: TFunction<"shell">, reason: ProblemReasonItem): string {
+/** Why, as a text of the interface's language: its key and values. */
+export function reasonSaid(reason: ProblemReasonItem): StateText {
   switch (reason.kind) {
     case "couldNotRead":
-      return t("shell:problems.couldNotRead", { detail: reason.detail });
+      return { key: "problems.couldNotRead", values: { detail: reason.detail } };
     case "folderCouldNotRead":
-      return t("shell:problems.folderCouldNotRead", { detail: reason.detail });
+      return { key: "problems.folderCouldNotRead", values: { detail: reason.detail } };
     case "nameNotText":
-      return t("shell:problems.nameNotText");
+      return { key: "problems.nameNotText", values: {} };
     case "unknownField":
-      return t("shell:problems.unknownField", { field: reason.field });
+      return { key: "problems.unknownField", values: { field: reason.field } };
     case "missingField":
-      return t("shell:problems.missingField", { field: reason.field });
+      return { key: "problems.missingField", values: { field: reason.field } };
     case "toml":
-      return t("shell:problems.toml", { detail: reason.detail });
+      return { key: "problems.toml", values: { detail: reason.detail } };
     case "missingSchemaVersion":
-      return t("shell:problems.missingSchemaVersion", { expected: reason.expected });
+      return { key: "problems.missingSchemaVersion", values: { expected: String(reason.expected) } };
     case "newerVersion":
-      return t("shell:problems.newerVersion", { found: reason.found, reads: reason.reads });
+      return { key: "problems.newerVersion", values: { found: reason.found, reads: String(reason.reads) } };
     case "wrongSchemaVersion":
       return reason.found == null
-        ? t("shell:problems.wrongSchemaVersion", { expected: reason.expected })
-        : t("shell:problems.wrongSchemaVersionFound", { expected: reason.expected, found: reason.found });
+        ? { key: "problems.wrongSchemaVersion", values: { expected: String(reason.expected) } }
+        : { key: "problems.wrongSchemaVersionFound", values: { expected: String(reason.expected), found: reason.found } };
     case "other":
-      return t("shell:problems.other", { detail: reason.detail });
+      return { key: "problems.other", values: { detail: reason.detail } };
     default: {
       const unknown: never = reason;
       return unknown;
@@ -43,7 +44,17 @@ export function reasonText(t: TFunction<"shell">, reason: ProblemReasonItem): st
   }
 }
 
+/** The whole problem as a text: where, then why. */
+export function problemSaid(problem: FileProblemItem): StateText {
+  return { key: "problems.at", values: { where: whereOf(problem) }, lists: { reason: [reasonSaid(problem.reason)] } };
+}
+
+/** Why, in a sentence of the interface's language. */
+export function reasonText(t: TFunction<"shell">, reason: ProblemReasonItem): string {
+  return sayText(t, reasonSaid(reason));
+}
+
 /** The whole problem: where, then why. */
 export function problemText(t: TFunction<"shell">, problem: FileProblemItem): string {
-  return t("shell:problems.at", { where: whereOf(problem), reason: reasonText(t, problem.reason) });
+  return sayText(t, problemSaid(problem));
 }

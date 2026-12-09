@@ -495,9 +495,13 @@ Connecting through hops, transfers and listing a remote folder follow the same r
   component, in CSS or in a Tauri command's message meant for the page. The language is the
   settings' choice (Settings, Appearance): the system's by default (the first of its languages
   that the app has, or English), English or Spanish, applied at once in every window. A
-  language's own name is written in that language in the choice ("English", "Español"). The
-  details the core and the configuration give are still in English until they are typed
-  (SSH-153). Allow for longer translations: Spanish runs about a third longer.
+  language's own name is written in that language in the choice ("English", "Español"). What
+  the core and the configuration report is worded from its type and values, never shown as
+  their English sentence (SSH-153): a session that did not connect and a connection test's
+  failed part (`FailureKindItem`), a file that does not load (`FileProblemItem`), a refused
+  save, move or delete (`RefusalItem`). Only what a server or the system said stays in its own
+  words, inside a sentence of ours; a `detail` not typed yet is shown as given. Allow for longer
+  translations: Spanish runs about a third longer.
 
 ## Checks in the build
 

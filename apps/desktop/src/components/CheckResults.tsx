@@ -4,6 +4,7 @@ import type { CheckStepItem, CommandError } from "../bindings";
 import { commands } from "../bindings";
 import { checkStepText } from "../connections";
 import { errorText } from "../errorText";
+import { sayText } from "../sessionState";
 import { Icon } from "./Icons";
 
 /** A connection test as the page knows it: what the core reported, never assumed. */
@@ -78,7 +79,7 @@ export function CheckResults({ state, onCancel }: { state: CheckState; onCancel:
                 <li key={index} className={`check-step check-step-${step.outcome.kind}`}>
                   <Icon name={icon} />
                   <span className="check-part">{t(text.part.key, { ...text.part.values })}</span>
-                  <span className="check-outcome">{t(text.outcome.key, { ...text.outcome.values })}</span>
+                  <span className="check-outcome">{sayText(t, text.outcome)}</span>
                 </li>
               );
             })}

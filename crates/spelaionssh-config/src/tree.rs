@@ -4,7 +4,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::folder::{SERVERS_DIR, invalid_id_reason, server_path};
+use crate::folder::{IdProblem, SERVERS_DIR, invalid_id, server_path};
 use crate::problem::FileProblem;
 use crate::types::{TypeRefusal, resolve_type};
 use crate::{Config, ConnectionId, Environment};
@@ -40,7 +40,7 @@ impl Config {
 #[derive(Debug, thiserror::Error)]
 pub enum MoveError {
     #[error("`{id}` cannot be a server's id: {reason}")]
-    InvalidId { id: String, reason: &'static str },
+    InvalidId { id: String, reason: IdProblem },
 
     #[error("{}: there is no such server", file.display())]
     NotFound { file: PathBuf },
@@ -64,7 +64,7 @@ pub fn move_personal_server(
     to: &ConnectionId,
 ) -> Result<PathBuf, MoveError> {
     for id in [from, to] {
-        if let Some(reason) = invalid_id_reason(id.as_str()) {
+        if let Some(reason) = invalid_id(id.as_str()) {
             return Err(MoveError::InvalidId {
                 id: id.as_str().to_owned(),
                 reason,

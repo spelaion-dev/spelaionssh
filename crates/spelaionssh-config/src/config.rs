@@ -9,7 +9,7 @@ use crate::clusters::{
     CLUSTERS_DIR, ClusterEntry, ClusterKey, ClusterState, cluster_label, find_clusters,
     snapshot_of_cluster,
 };
-use crate::folder::{self, SERVERS_DIR, TEAM_DIR, invalid_id_reason};
+use crate::folder::{self, SERVERS_DIR, TEAM_DIR};
 use crate::inherit::{Field, InheritedServer, inherit};
 use crate::model::PasswordRef;
 use crate::model::{
@@ -1972,7 +1972,7 @@ impl Config {
             return Ok(move_personal_server(&self.personal, &from.id, &to.id)?);
         };
         for id in [&from.id, &to.id] {
-            if let Some(reason) = invalid_id_reason(id.as_str()) {
+            if let Some(reason) = folder::invalid_id(id.as_str()) {
                 return Err(SaveError::InvalidId {
                     id: id.as_str().to_owned(),
                     reason,

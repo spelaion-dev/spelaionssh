@@ -19,7 +19,7 @@ use tauri::{State, WebviewWindow};
 
 use crate::connections::{AuthMethodItem, ConnectionKeyItem};
 use crate::error::{CmdResult, CommandError};
-use crate::sessions::Sessions;
+use crate::sessions::{FailureKindItem, Sessions};
 
 fn load() -> CmdResult<Config> {
     let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
@@ -210,8 +210,8 @@ pub async fn profile_fields(name: String) -> CmdResult<ProfileFields> {
         .ok_or(CommandError::NotFound)?;
     match summary.state {
         Ok(profile) => Ok(ProfileFields::of(&profile)),
-        Err(problem) => Err(CommandError::Unreadable {
-            detail: problem.to_string(),
+        Err(problem) => Err(CommandError::DoesNotLoad {
+            problem: crate::problems::FileProblemItem::from(&problem),
         }),
     }
 }
@@ -290,9 +290,10 @@ pub enum CheckPartItem {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum CheckOutcomeItem {
     Reached,
-    /// Why, as the core said it.
+    /// Why, as a kind with its values for the page to word, exactly as a session that did not
+    /// connect (SSH-153).
     Failed {
-        message: String,
+        failure: FailureKindItem,
     },
     NotTried,
 }
@@ -320,7 +321,9 @@ fn steps_of(check: ConnectionCheck) -> Vec<CheckStepItem> {
             },
             outcome: match step.outcome {
                 CheckOutcome::Reached => CheckOutcomeItem::Reached,
-                CheckOutcome::Failed { message } => CheckOutcomeItem::Failed { message },
+                CheckOutcome::Failed { kind, .. } => CheckOutcomeItem::Failed {
+                    failure: kind.into(),
+                },
                 CheckOutcome::NotTried => CheckOutcomeItem::NotTried,
             },
         })
