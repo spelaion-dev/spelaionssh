@@ -1,8 +1,9 @@
 # ADR-030: Dragging a server's files out to the system's file manager goes through the local pane; FILE-3 is amended
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-09
-- **Amends:** `docs/product-spec.md` FILE-3 ("to the system's file manager"), if accepted
+- **Accepted by the owner:** 2026-12-09, in chat
+- **Amends:** `docs/product-spec.md` FILE-3 ("to the system's file manager")
 - **Builds on:** ADR-010 (the explorer and the transfer queue), ADR-021 (two transfers per
   connection)
 
@@ -83,7 +84,7 @@ queued to the Downloads folder, as the menu's "Download" does, and the folder is
 file manager. It needs nothing new and goes through the queue, but the file does not land where
 it was dropped. That surprises the person, which is the reason not to do it.
 
-## Decision (proposed)
+## Decision
 Option A. FILE-3 is amended as above. The local pane is how a server's files reach this
 machine's folders by dragging. A drag out of the window onto anything else does nothing, and
 the person is told nothing at that moment: SSH-54's drag inside the page ends where the window

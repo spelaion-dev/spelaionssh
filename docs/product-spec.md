@@ -192,8 +192,8 @@ into several of them, and move files between their machines and the servers.
   without a terminal.
 - **FILE-2** Browse, sort, create folders, rename, delete, change permissions, and show hidden
   files.
-- **FILE-3** Upload and download files and folders, by drag and drop (from and to the system's
-  file manager too), by menu and between a local pane and a remote pane.
+- **FILE-3** Upload and download files and folders, by drag and drop (from the system's file
+  manager too), by menu and between a local pane and a remote pane.
 - **FILE-4** Transfers run in a queue with progress, speed, cancel, retry and resume, and a
   choice when a file already exists (overwrite, skip, rename, newer only).
 - **FILE-5** Edit a remote file in the user's local editor: it is downloaded, watched and

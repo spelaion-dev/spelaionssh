@@ -36,9 +36,9 @@ part, so no page describes them:
 - **WORK-5**: the command bar.
 - **WORK-9**: snippets.
 - **WORK-10**: opening several servers with one action.
-- **FILE-3**, in part: dragging files out of the app to the system's file manager, and
-  uploading by menu. Downloading by menu, dragging between this computer's pane and the
-  server's, and dropping from the file manager are there.
+- **FILE-3**, in part: uploading by menu. Downloading by menu, dragging between this
+  computer's pane and the server's, and dropping from the file manager are there; dragging
+  out of the app goes through this computer's pane (ADR-030).
 - **FILE-4**, in part: "rename" and "newer only" when a file already exists. Transfers queue
   with progress, speed, pause, resume, retry and cancel, and an existing file can be replaced,
   continued or skipped.
