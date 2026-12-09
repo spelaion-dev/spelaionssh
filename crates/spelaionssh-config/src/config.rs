@@ -1319,7 +1319,18 @@ impl Config {
     /// show it: a server that loads, a `_folder.toml` (one that does not load is gone), a
     /// network profile (likewise), the environment types' safeguards and `known_hosts`.
     fn folder_review(&self, root: &FolderRoot, trusted: &TrustedFolder) -> Vec<ItemReview> {
+        self.folder_review_snapshot(root, trusted).0
+    }
+
+    /// Returns both the review and the exact `known_hosts` read used to build it. Acceptance
+    /// persists this snapshot instead of rereading a repository controlled file later.
+    fn folder_review_snapshot(
+        &self,
+        root: &FolderRoot,
+        trusted: &TrustedFolder,
+    ) -> (Vec<ItemReview>, Option<Vec<String>>) {
         let mut review = Vec::new();
+        let known_hosts_now = team_known_hosts_entries(root);
         let mut ids: Vec<String> = trusted.servers.keys().cloned().collect();
         let mut loaded = BTreeMap::new();
         for entry in self
@@ -1415,12 +1426,9 @@ impl Config {
         );
         push_review(&mut review, item, found);
         let item = ReviewItem::KnownHosts;
-        let found = known_hosts_changes(
-            trusted.known_hosts.as_deref(),
-            team_known_hosts_entries(root).as_deref(),
-        );
+        let found = known_hosts_changes(trusted.known_hosts.as_deref(), known_hosts_now.as_deref());
         push_review(&mut review, item, found);
-        review
+        (review, known_hosts_now)
     }
 
     /// Accepts the items the person was shown, each exactly as shown: records each one's new
@@ -1445,7 +1453,7 @@ impl Config {
         };
         // Compared with the trust file on disk, not the one loaded: what another window
         // accepted meanwhile is not accepted twice.
-        let current = self.folder_review(root, folder);
+        let (current, known_hosts_now) = self.folder_review_snapshot(root, folder);
         for item in shown {
             if !current.contains(item) {
                 return Err(TrustError::ChangedSinceShown {
@@ -1502,23 +1510,8 @@ impl Config {
                     folder.connection_types = self.team_types(root).and_then(safeguards_snapshot);
                 }
                 ReviewItem::KnownHosts => {
-                    // The review is the authority for what was approved. Do not reread the
-                    // repository file here: it may have changed since the person saw it.
-                    let mut entries = folder.known_hosts.clone().unwrap_or_default();
-                    if let Some(review) = current.iter().find(|review| review.item == item.item) {
-                        for change in &review.changes {
-                            if let Some(old) = &change.before {
-                                entries.retain(|entry| entry != old);
-                            }
-                            if let Some(new) = &change.after
-                                && !entries.contains(new)
-                            {
-                                entries.push(new.clone());
-                            }
-                        }
-                    }
-                    entries.sort();
-                    folder.known_hosts = Some(entries);
+                    // This is the exact read revalidated against the displayed review.
+                    record_accepted_known_hosts(folder, known_hosts_now.clone());
                 }
             }
         }
@@ -2256,6 +2249,10 @@ fn set_snapshot(into: &mut BTreeMap<String, Snapshot>, key: String, now: Option<
             into.remove(&key);
         }
     }
+}
+
+fn record_accepted_known_hosts(folder: &mut TrustedFolder, snapshot: Option<Vec<String>>) {
+    folder.known_hosts = snapshot;
 }
 
 /// The directories of `servers/` whose `_folder.toml` applies to server `id`, from `servers/`
@@ -3220,6 +3217,38 @@ fn team_known_hosts_entries(root: &FolderRoot) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepted_host_keys_keep_the_snapshot_revalidated_before_a_concurrent_file_change() {
+        let reviewed = vec!["host ssh-ed25519 reviewed-key".to_owned()];
+        let changed_after_review = vec!["host ssh-ed25519 replacement-key".to_owned()];
+        let root_dir = tempfile::tempdir().unwrap();
+        let root = FolderRoot::new(root_dir.path());
+        let file = team_known_hosts_file(&root);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, format!("{}\n", reviewed[0])).unwrap();
+        let captured = team_known_hosts_entries(&root);
+        std::fs::write(&file, format!("{}\n", changed_after_review[0])).unwrap();
+        let mut trusted = TrustedFolder::default();
+
+        // Review validation captured the old bytes; the repository file changes before the
+        // trust file is persisted. Keep the approved snapshot so the replacement is reviewed.
+        record_accepted_known_hosts(&mut trusted, captured);
+        assert_eq!(trusted.known_hosts, Some(reviewed));
+        assert!(
+            !known_hosts_changes(
+                trusted.known_hosts.as_deref(),
+                team_known_hosts_entries(&root).as_deref(),
+            )
+            .is_empty()
+        );
+
+        // Missing and present-but-empty files remain distinguishable in the persisted state.
+        record_accepted_known_hosts(&mut trusted, None);
+        assert_eq!(trusted.known_hosts, None);
+        record_accepted_known_hosts(&mut trusted, Some(Vec::new()));
+        assert_eq!(trusted.known_hosts, Some(Vec::new()));
+    }
 
     #[test]
     fn a_knock_is_refused_when_the_route_does_not_reach_its_first_address_itself() {
