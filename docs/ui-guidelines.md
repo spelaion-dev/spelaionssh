@@ -184,9 +184,20 @@ the tab strip over the sessions.
 - **Side panel.** A header (`--bar-h`) with the view's name as an uppercase section label and
   its actions at the right, the last of them "Hide side panel"; the view's content below. No
   line divides it from the workspace: the change of surface (`--sidebar` against `--bg`) does.
-- **Menu bar.** One menu, "Servers" (SSH-137): the pinned servers, the recent ones, then the
-  whole tree, each group apart. It is native: the window's own bar on Windows and Linux, and on
-  macOS after the system's menus, set by the window in front.
+- **Title bar.** The window draws its own (SSH-235), across the top, `--titlebar-h` tall on
+  `--titlebar-bg`, with a hairline under it; there is no menu bar on any system. It carries
+  exactly three things: **Servers** at the left, a button that opens the page's menu of the
+  pinned servers, the recent ones and the whole tree, each group apart (a folder is a submenu);
+  the search in the middle (`--titlebar-search-w`), a field-like button that opens the command
+  palette and shows its shortcut; and New connection with its arrow, as the side panel has it.
+  On Windows and Linux the window has no system decorations and the bar ends in minimise,
+  maximise or restore, and close: on Windows wide and flat (`--window-control-w`), the bar's
+  height, close in `--window-close-bg` under the pointer; on Linux round, as GNOME's. On macOS
+  the system's title bar is laid over the page with its title hidden: the traffic lights stay
+  native at the left (`--traffic-lights-w` keeps their room) and there are no buttons of ours.
+  Its empty space moves the window and a double click there maximises or restores it; resizing
+  from the edges is the system's. A toolbar with one tab stop (← → Home End), and the first
+  region Ctrl+F6 visits.
 - **Side panel's servers at hand.** Above the tree, the pinned servers and the recent ones under
   their section labels, in the tree's rows (SSH-137); hidden while the filter has words, and
   absent while there is neither.
@@ -355,7 +366,7 @@ in. A new action is added to this table in the same change.
 | A network profile's editor | that profile | Test connection (saves first), Delete… |
 | A connection's menu (right click, the menu key, Shift+F10, or its row's "…") | what acts on that connection | Open, Open files (SSH-53), Start forwards (SSH-68), Pin or Unpin (SSH-137), Edit…, Duplicate, Move to…, Delete… |
 | The side panel, above the tree (SSH-137) | the pinned and recent servers | Enter or a double click opens one (a team folder's server with changes to review shows the review first); its menu is the connection's |
-| The menu bar (SSH-137) | Servers | the pinned servers, the recent ones and the whole tree; picking one opens it as the side panel does |
+| The title bar (SSH-235) | the window | Servers (the pinned servers, the recent ones and the whole tree; picking one opens it as the side panel does), the search (the command palette), New connection and its arrow (Import from OpenSSH…, Quick connect); on Windows and Linux minimise, maximise or restore, and close |
 | A folder's menu in the tree | the folder | Expand or Collapse |
 | The tree itself | moving a server | drag a server onto a folder, or onto the tree's empty space for the top (the same as Move to…) |
 | Tab strip | sessions and their tabs: a middle click closes, dragging reorders, dropping a tab outside its window moves it to a new one (SSH-41) | Close |
@@ -399,9 +410,9 @@ in. A new action is added to this table in the same change.
 
 | Where | Keys |
 |---|---|
-| Anywhere, a terminal focused or not (the person can change them) | Ctrl+Shift+P the command palette; F11 full screen; Ctrl+, open Settings; Ctrl+Shift+N a new, empty window; Ctrl+Shift+M move the focused pane (the tab, when it is not split) to a new window, its session kept (SSH-41, SSH-179); Ctrl+Shift+E the connections' filter (the side panel shows them if it showed something else); Ctrl+F6 and Ctrl+Shift+F6 the next and previous region (SSH-209: the activity bar, the side panel, the tab strip or the welcome screen, then the focused pane's terminal, files, this computer's files, containers or Kubernetes, around the ends; each region takes the focus back where it had it last; not while a dialog is open). Not F6: a focused terminal keeps the plain function keys for its programs (Midnight Commander's Move, htop's sort), and that matters more than matching VS Code and the browsers. F6 can be chosen in Settings' Shortcuts |
+| Anywhere, a terminal focused or not (the person can change them) | Ctrl+Shift+P the command palette; F11 full screen; Ctrl+, open Settings; Ctrl+Shift+N a new, empty window; Ctrl+Shift+M move the focused pane (the tab, when it is not split) to a new window, its session kept (SSH-41, SSH-179); Ctrl+Shift+E the connections' filter (the side panel shows them if it showed something else); Ctrl+F6 and Ctrl+Shift+F6 the next and previous region (SSH-209: the title bar, the activity bar, the side panel, the tab strip or the welcome screen, then the focused pane's terminal, files, this computer's files, containers or Kubernetes, around the ends; each region takes the focus back where it had it last; not while a dialog is open). Not F6: a focused terminal keeps the plain function keys for its programs (Midnight Commander's Move, htop's sort), and that matters more than matching VS Code and the browsers. F6 can be chosen in Settings' Shortcuts |
 | Anywhere but a focused terminal (the person can change them) | Ctrl+B hide the side panel, or bring it back; Ctrl+W close the tab in front (asking first when its session is live); Ctrl+PageDown and Ctrl+PageUp the next and previous tab |
-| Commands with no keys by default, in the palette | New connection, Quick connect, Servers menu (it pops the menu bar's Servers menu up), Open a team folder, Network profiles, Import from OpenSSH, Rename, Duplicate and Reconnect the tab, Tile the panes, Keys and agents, Known hosts, Show or hide the server's files, Show or hide the transfers, Show or hide the forwards, Show or hide this machine's containers (only where it has an engine), New local shell, Local shell beside the pane, Show or hide the command bar (each can be given keys); Search the scrollback, with the terminal's own Ctrl+Shift+F (⌘F), which no command can take |
+| Commands with no keys by default, in the palette | New connection, Quick connect, Servers menu (it opens the title bar's Servers menu), Open a team folder, Network profiles, Import from OpenSSH, Rename, Duplicate and Reconnect the tab, Tile the panes, Keys and agents, Known hosts, Show or hide the server's files, Show or hide the transfers, Show or hide the forwards, Show or hide this machine's containers (only where it has an engine), New local shell, Local shell beside the pane, Show or hide the command bar (each can be given keys); Search the scrollback, with the terminal's own Ctrl+Shift+F (⌘F), which no command can take |
 | The command palette | before anything is typed, the pinned and recent servers first (SSH-137); type to filter the commands by words; ↑ ↓ select; Enter runs or opens; Escape closes |
 | The command bar's line | Enter sends it to the sessions ticked; ↑ ↓ the lines sent before (never sent on their own); Escape closes the bar |
 | The pinned and recent servers, focused | ↑ ↓ Home End select; Enter (or a double click) opens; the menu key or Shift+F10 the server's menu |

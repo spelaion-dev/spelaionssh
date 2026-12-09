@@ -1816,6 +1816,14 @@
     "noValue": "{{session}} has no {{variable}}: the snippet goes to no session.",
     "gone": "A chosen session is not there any more."
   },
+  "titleBar": {
+    "label": "Title bar",
+    "search": "Search",
+    "minimize": "Minimize",
+    "maximize": "Maximize",
+    "restore": "Restore",
+    "close": "Close window"
+  },
   "atHand": {
     "list": "Pinned and recent servers",
     "pinned": "Pinned",

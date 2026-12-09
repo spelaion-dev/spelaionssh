@@ -138,7 +138,10 @@ impl Windows {
 /// A window of the app's page, built from the main window's description in
 /// `tauri.conf.json` (`"create": false` there), at the settings' interface size: with access to
 /// the clipboard, so a paste from the terminal's menu or a mouse button reads it without the
-/// webview asking each time (SSH-24), as SpelaionDB's windows do on Linux.
+/// webview asking each time (SSH-24), as SpelaionDB's windows do on Linux. The page draws its
+/// own title bar (SSH-235): on Windows and Linux the window has no system decorations, and on
+/// macOS the system's title bar is laid over the page, its traffic lights kept and its title
+/// hidden.
 pub(crate) fn build_window(
     app: &tauri::AppHandle,
     label: &str,
@@ -152,9 +155,14 @@ pub(crate) fn build_window(
         .ok_or("tauri.conf.json has no \"main\" window")?
         .clone();
     config.label = label.to_owned();
-    let window = tauri::WebviewWindowBuilder::from_config(app, &config)?
-        .enable_clipboard_access()
-        .build()?;
+    let builder = tauri::WebviewWindowBuilder::from_config(app, &config)?.enable_clipboard_access();
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true);
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.decorations(false);
+    let window = builder.build()?;
     let size = crate::settings::current().appearance.interface_size;
     let _ = window.set_zoom(crate::settings::interface_scale(size));
     Ok(window)

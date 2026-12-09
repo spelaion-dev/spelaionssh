@@ -14,6 +14,7 @@ import {
   CircleCheck,
   CircleMinus,
   CircleX,
+  Copy,
   Container,
   Download,
   Ellipsis,
@@ -26,6 +27,7 @@ import {
   Import,
   Info,
   Link,
+  Minus,
   type LucideIcon,
   PanelLeftClose,
   Pause,
@@ -41,6 +43,7 @@ import {
   Server,
   Settings,
   ShieldAlert,
+  Square,
   SquareTerminal,
   Trash2,
   Lock,
@@ -107,6 +110,10 @@ const ICONS = {
   unencrypted: TriangleAlert,
   unlocked: LockOpen,
   upload: Upload,
+  // The window's own buttons, in the title bar (SSH-235).
+  windowMinimize: Minus,
+  windowMaximize: Square,
+  windowRestore: Copy,
 } as const satisfies Record<string, LucideIcon>;
 
 export type IconName = keyof typeof ICONS;

@@ -1,9 +1,10 @@
-// The window's regions, and the keys that move the focus between them (SSH-209): the activity
-// bar, the side panel, the tab strip (or the welcome screen), then the focused pane's terminal
-// and what is beside it (its files, this computer's files, its containers or Kubernetes). A
-// focused terminal keeps Tab for the shell, so these keys are the way out of it and back. Their
-// defaults are Ctrl+F6 and Ctrl+Shift+F6, not F6: plain function keys stay with the programs in
-// a terminal (Midnight Commander's Move, htop's sort), which the owner chose over VS Code's F6.
+// The window's regions, and the keys that move the focus between them (SSH-209): the title bar
+// (SSH-235), the activity bar, the side panel, the tab strip (or the welcome screen), then the
+// focused pane's terminal and what is beside it (its files, this computer's files, its
+// containers or Kubernetes). A focused terminal keeps Tab for the shell, so these keys are the
+// way out of it and back. Their defaults are Ctrl+F6 and Ctrl+Shift+F6, not F6: plain function
+// keys stay with the programs in a terminal (Midnight Commander's Move, htop's sort), which the
+// owner chose over VS Code's F6.
 
 /** The region `step` away from the one at `at` among `count`, around the ends; from none (`at`
  *  of -1), forward is the first and back the last. `null` when there is none to go to. */
@@ -15,7 +16,7 @@ export function stepRegion(at: number, count: number, step: 1 | -1): number | nu
 
 /** What a region is, in the page: the elements that are one, in the window's order. Those
  *  inside the focused pane are found within it, so another pane's or tab's never count. */
-const WINDOW_REGIONS = [".activity-bar", "aside.sidebar", ".tab-strip[role=tablist]", ".welcome"];
+const WINDOW_REGIONS = [".title-bar", ".activity-bar", "aside.sidebar", ".tab-strip[role=tablist]", ".welcome"];
 const PANE_REGIONS = ".xterm, .files, .containers-panel";
 // A split tab's focused pane; a tab that is not split is one pane with no frame of its own.
 const FOCUSED_PANE = ".tab-panel:not([hidden]) .pane[data-focused]";
