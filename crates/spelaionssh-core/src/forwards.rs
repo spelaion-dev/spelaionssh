@@ -91,6 +91,26 @@ pub enum KubeTarget {
 }
 
 /// Whose forward it is: a server's, on its connection, or a cluster's, through `kubectl`.
+/// Why a forward was refused before it started ([`crate::Core::open_forward`]).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum OpenForwardError {
+    /// A Kubernetes forward runs `kubectl`: it is not opened on a server.
+    #[error("a Kubernetes forward runs kubectl; it is not opened on a server")]
+    Kubernetes,
+    /// The server does not resolve now.
+    #[error(transparent)]
+    Resolve(spelaionssh_config::ResolveError),
+    /// A password of the route could not be read: why, for the person (it never holds one).
+    #[error("{message}")]
+    Secrets { message: String },
+    /// Reading the route's passwords stopped before it ended.
+    #[error("reading the route's passwords stopped")]
+    SecretsStopped,
+    /// A Telnet device has no forwards.
+    #[error("a Telnet device has no forwards")]
+    Telnet,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ForwardOwner {
     Connection(ConnectionKey),

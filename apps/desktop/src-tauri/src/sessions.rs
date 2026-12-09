@@ -257,6 +257,25 @@ pub enum FailureKindItem {
     SavedContainer {
         problem: SavedContainerProblemItem,
     },
+    /// The hop before `hop` could not open the channel that reaches it.
+    NotForwarded {
+        hop: FailedHopItem,
+        /// What the hop or the server said, as it said it.
+        detail: String,
+    },
+    UnknownEncoding {
+        encoding: String,
+    },
+    SecretsStopped,
+    NoTerminal {
+        /// What the system said, as it said it.
+        detail: String,
+    },
+    ProgramDidNotStart {
+        program: String,
+        /// What the system said, as it said it.
+        detail: String,
+    },
     Other {
         /// What failed, in the transport's or the system's words.
         detail: String,
@@ -483,6 +502,16 @@ impl From<FailureKind> for FailureKindItem {
             FailureKind::SavedContainer { problem } => Self::SavedContainer {
                 problem: problem.into(),
             },
+            FailureKind::NotForwarded { hop, detail } => Self::NotForwarded {
+                hop: hop.into(),
+                detail,
+            },
+            FailureKind::UnknownEncoding { encoding } => Self::UnknownEncoding { encoding },
+            FailureKind::SecretsStopped => Self::SecretsStopped,
+            FailureKind::NoTerminal { detail } => Self::NoTerminal { detail },
+            FailureKind::ProgramDidNotStart { program, detail } => {
+                Self::ProgramDidNotStart { program, detail }
+            }
             FailureKind::Other { detail } => Self::Other { detail },
         }
     }
@@ -889,7 +918,7 @@ pub async fn open_quick_session(
 ) -> CmdResult<QuickOpened> {
     let mut target =
         spelaionssh_config::QuickTarget::parse(&text).map_err(|error| CommandError::NotOpened {
-            detail: error.to_string(),
+            reason: crate::reasons::quick(error),
         })?;
     // Only from the person's own tick, never from what was typed (ADR-019).
     target.legacy_algorithms = legacy_algorithms;
@@ -964,13 +993,13 @@ pub async fn save_session_log(
         .map(|elapsed| elapsed.as_secs())
         .unwrap_or_default();
     let file = folder.join(format!("{safe}-{seconds}.log"));
-    let not_saved = |error: std::io::Error| CommandError::NotSaved {
-        detail: format!("{}: {error}", file.display()),
+    let not_saved = |at: &std::path::Path, error: std::io::Error| {
+        crate::reasons::not_saved(crate::reasons::io(at, &error))
     };
-    std::fs::create_dir_all(&folder).map_err(not_saved)?;
+    std::fs::create_dir_all(&folder).map_err(|error| not_saved(&folder, error))?;
     let mut text = lines.join("\n");
     text.push('\n');
-    std::fs::write(&file, text).map_err(not_saved)?;
+    std::fs::write(&file, text).map_err(|error| not_saved(&file, error))?;
     Ok(file.display().to_string())
 }
 
@@ -1006,7 +1035,7 @@ pub async fn open_local_shell(
     core.reload(load_config(&personal));
     let session = core
         .open_local_shell(size.into())
-        .map_err(|detail| CommandError::NotOpened { detail })?;
+        .map_err(|missing| crate::reasons::not_opened(crate::reasons::program_missing(missing)))?;
     let name = core
         .sessions()
         .into_iter()
@@ -1047,7 +1076,9 @@ pub async fn local_shells() -> CmdResult<LocalShells> {
     })
     .await
     .map_err(|error| CommandError::NotOpened {
-        detail: error.to_string(),
+        reason: crate::reasons::ReasonItem::System {
+            detail: error.to_string(),
+        },
     })?;
     Ok(LocalShells {
         found: found
@@ -1091,26 +1122,7 @@ pub async fn reconnect_session(
 /// Why the core did not resolve a connection, as the page tells it: a team folder to trust or
 /// to review is a variant of its own, so the page can say where to do it.
 pub(crate) fn not_opened(error: ResolveError) -> CommandError {
-    match error {
-        ResolveError::Untrusted { folder } => CommandError::TeamFolderUntrusted {
-            folder: folder.as_path().to_string_lossy().into_owned(),
-        },
-        ResolveError::NeedsReview { key, .. } => CommandError::TeamFolderChanged {
-            folder: key
-                .folder
-                .map(|folder| folder.as_path().to_string_lossy().into_owned())
-                .unwrap_or_default(),
-        },
-        ResolveError::Unreachable { folder } => CommandError::TeamFolderUnreachable {
-            folder: folder.as_path().to_string_lossy().into_owned(),
-        },
-        ResolveError::NotFound { .. }
-        | ResolveError::MissingVariables { .. }
-        | ResolveError::Invalid { .. }
-        | ResolveError::LocalShell { .. } => CommandError::NotOpened {
-            detail: error.to_string(),
-        },
-    }
+    crate::reasons::resolve(error).into_error(crate::reasons::not_opened)
 }
 
 /// Puts `session` in the input group `group`, or in a new one of its own when `group` is

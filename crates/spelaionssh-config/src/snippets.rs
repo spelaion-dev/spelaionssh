@@ -361,7 +361,9 @@ fn keys_problem(keys: Option<&str>) -> Result<(), String> {
         Some(keys) if keys.trim().is_empty() => {
             Err("a snippet's `keys` is empty: leave it out for none".into())
         }
-        Some(keys) => crate::settings::shortcut_problem(keys),
+        Some(keys) => {
+            crate::settings::shortcut_problem(keys).map_err(|problem| problem.to_string())
+        }
     }
 }
 

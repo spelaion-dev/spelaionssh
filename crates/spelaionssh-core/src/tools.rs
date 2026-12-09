@@ -127,13 +127,16 @@ pub fn tool_arguments(template: &[String], values: &ToolValues) -> Result<Vec<St
 /// Where `program` is on this machine: a path as written, or a name found on the `PATH`. On
 /// Windows a name is found only with an extension of `PATHEXT` (`.exe`, …): a file of that name
 /// with no extension is never started (ADR-015's finding).
-pub fn find_program(program: &str) -> Result<PathBuf, String> {
+pub fn find_program(program: &str) -> Result<PathBuf, ProgramMissing> {
     find_program_on(program, None)
 }
 
 /// [`find_program`] on `path` instead of this process's `PATH` when it is given (a test's, or
 /// one with no engine on it, SSH-98).
-pub fn find_program_on(program: &str, path: Option<&std::ffi::OsStr>) -> Result<PathBuf, String> {
+pub fn find_program_on(
+    program: &str,
+    path: Option<&std::ffi::OsStr>,
+) -> Result<PathBuf, ProgramMissing> {
     let own = std::env::var_os("PATH").unwrap_or_default();
     let pathext = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE".into());
     find_program_in(program, path.unwrap_or(&own), &pathext, cfg!(windows))
@@ -145,13 +148,15 @@ fn find_program_in(
     path: &std::ffi::OsStr,
     pathext: &str,
     windows: bool,
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, ProgramMissing> {
     let named = Path::new(program);
     if named.components().count() > 1 || named.is_absolute() {
         return if named.is_file() {
             Ok(named.to_path_buf())
         } else {
-            Err(format!("{program} is not on this machine"))
+            Err(ProgramMissing::NoFile {
+                program: program.to_owned(),
+            })
         };
     }
     let extensions: Vec<String> = if windows {
@@ -178,9 +183,49 @@ fn find_program_in(
             }
         }
     }
-    Err(format!(
-        "{program} is not on this machine (it is not on the PATH)"
-    ))
+    Err(ProgramMissing::NotOnPath {
+        program: program.to_owned(),
+    })
+}
+
+/// A program this machine was to start, and does not have: as written, a path or a name.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ProgramMissing {
+    /// A path that is not a file.
+    #[error("{program} is not on this machine")]
+    NoFile { program: String },
+    /// A name found in no folder of the `PATH`.
+    #[error("{program} is not on this machine (it is not on the PATH)")]
+    NotOnPath { program: String },
+}
+
+/// Why a tool did not start (SSH-127): refused before anything started.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum StartToolError {
+    /// The server does not resolve now.
+    #[error(transparent)]
+    Resolve(spelaionssh_config::ResolveError),
+    /// The server names no tool of that name.
+    #[error("{server} has no tool `{name}`")]
+    NoTool { server: String, name: String },
+    /// The person's machine has no tool of that name.
+    #[error("the tool `{name}` is not set up on this machine: define it in your ssh/tools.toml")]
+    NotSetUp { name: String },
+    /// The tool's program is not on this machine.
+    #[error(transparent)]
+    Program(ProgramMissing),
+    /// The server is behind hops or a proxy, and the tool names no port to forward.
+    #[error("the tool `{name}` names no port of the server to forward")]
+    NoPort { name: String },
+    /// A password of the route could not be read: why, for the person (it never holds one).
+    #[error("{message}")]
+    Secrets { message: String },
+    /// Reading the route's passwords stopped before it ended.
+    #[error("reading the route's passwords stopped")]
+    SecretsStopped,
+    /// The route has no hops.
+    #[error("the route has no hops")]
+    NoHops,
 }
 
 #[cfg(unix)]
@@ -640,7 +685,16 @@ mod tests {
     #[test]
     fn a_program_is_found_on_the_path_or_refused() {
         let missing = find_program("spelaion-no-such-program").unwrap_err();
-        assert!(missing.contains("not on this machine"), "{missing}");
+        assert_eq!(
+            missing,
+            ProgramMissing::NotOnPath {
+                program: "spelaion-no-such-program".into()
+            }
+        );
+        assert!(
+            missing.to_string().contains("not on this machine"),
+            "{missing}"
+        );
         assert!(find_program("/no/such/dir/program").is_err());
         // A program every system has.
         let shell = if cfg!(windows) { "cmd" } else { "sh" };

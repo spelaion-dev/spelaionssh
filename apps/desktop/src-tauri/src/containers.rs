@@ -159,9 +159,7 @@ impl From<ContainerSessionItem> for ContainerSession {
 }
 
 fn failed(error: ContainerError) -> CommandError {
-    CommandError::NotOpened {
-        detail: error.to_string(),
-    }
+    crate::reasons::container(error).into_error(crate::reasons::not_opened)
 }
 
 /// The core and the window's interaction, named after the host.

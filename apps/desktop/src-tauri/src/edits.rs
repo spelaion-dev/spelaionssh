@@ -110,14 +110,13 @@ pub async fn edit_open(
     // path as one argument either way, never a shell line (SSH-170).
     let settings = crate::settings::current();
     let opened = match settings.files.editor_program() {
-        Some(program) => spelaionssh_core::edits::open_in_program(program, &local),
-        None => open::that_detached(&local).map_err(|error| error.to_string()),
+        Some(program) => spelaionssh_core::edits::open_in_program(program, &local)
+            .map_err(crate::reasons::editor),
+        None => open::that_detached(&local).map_err(|error| crate::reasons::io(&local, &error)),
     };
-    if let Err(error) = opened {
+    if let Err(reason) = opened {
         edits.close(id);
-        return Err(CommandError::NotOpened {
-            detail: format!("{}: {error}", local.display()),
-        });
+        return Err(CommandError::NotOpened { reason });
     }
     Ok(EditItem {
         id: EditIdItem(id.0),

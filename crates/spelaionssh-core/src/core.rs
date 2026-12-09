@@ -62,6 +62,7 @@ impl PersonAction {
             | TransportError::Proxy { .. }
             | TransportError::Target { .. }
             | TransportError::SessionRefused { .. }
+            | TransportError::Tunnel { .. }
             | TransportError::Hop { .. }
             | TransportError::Other(_) => None,
         }
@@ -431,9 +432,9 @@ impl Core {
             }
             Err(shell) => self
                 .start_shell(shell, size)
-                .map_err(|message| ResolveError::Invalid {
+                .map_err(|missing| ResolveError::Invalid {
                     key: key.clone(),
-                    message,
+                    message: missing.to_string(),
                 }),
         }
     }
@@ -456,11 +457,17 @@ impl Core {
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .resolve(key)
-            .map_err(|error| ContainerError::Unavailable(error.to_string()))?;
+            .map_err(ContainerError::Unresolved)?;
         // The name, checked before anything else.
         target.command()?;
         let target = InContainer::Engine(target);
-        let connection = in_container(connection, &target).map_err(ContainerError::Unavailable)?;
+        let connection = in_container(connection, &target).map_err(|error| match error {
+            crate::containers::InContainerError::NotSsh => ContainerError::NotSsh,
+            crate::containers::InContainerError::Container(error) => error,
+            crate::containers::InContainerError::Kube(error) => {
+                ContainerError::Unavailable(error.to_string())
+            }
+        })?;
         Ok(self.start(
             connection,
             Some(key.clone()),
@@ -506,12 +513,15 @@ impl Core {
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .resolve(key)
-            .map_err(|error| KubeError::HostUnavailable {
-                message: error.to_string(),
-            })?;
+            .map_err(KubeError::Unresolved)?;
         let target = InContainer::Pod(target);
-        let connection = in_container(connection, &target)
-            .map_err(|message| KubeError::HostUnavailable { message })?;
+        let connection = in_container(connection, &target).map_err(|error| match error {
+            crate::containers::InContainerError::NotSsh => KubeError::NotSsh,
+            crate::containers::InContainerError::Kube(error) => error,
+            crate::containers::InContainerError::Container(error) => KubeError::HostUnavailable {
+                message: error.to_string(),
+            },
+        })?;
         Ok(self.start(
             connection,
             Some(key.clone()),
@@ -550,9 +560,7 @@ impl Core {
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .resolve(key)
-            .map_err(|error| crate::kube::KubeError::HostUnavailable {
-                message: error.to_string(),
-            })?;
+            .map_err(crate::kube::KubeError::Unresolved)?;
         match joining {
             Joining::PersonAgreed => {}
             Joining::NotAsked => {
@@ -597,7 +605,7 @@ impl Core {
         &self,
         program: crate::local::LocalProgram,
         size: TerminalSize,
-    ) -> Result<SessionId, String> {
+    ) -> Result<SessionId, crate::tools::ProgramMissing> {
         let path = crate::tools::find_program(&program.program)?;
         Ok(self.spawn_local(LocalStart {
             name: program.name,
@@ -616,7 +624,10 @@ impl Core {
     /// person's home folder. It is a local session like any other: views, panes, input groups;
     /// no files, forwards or agent access. Reconnecting starts it again. Only the person opens
     /// one. The error says why it did not start (its program is not on this machine).
-    pub fn open_local_shell(&self, size: TerminalSize) -> Result<SessionId, String> {
+    pub fn open_local_shell(
+        &self,
+        size: TerminalSize,
+    ) -> Result<SessionId, crate::tools::ProgramMissing> {
         let shell = self
             .shared
             .config
@@ -631,7 +642,7 @@ impl Core {
         &self,
         shell: spelaionssh_config::ResolvedLocal,
         size: TerminalSize,
-    ) -> Result<SessionId, String> {
+    ) -> Result<SessionId, crate::tools::ProgramMissing> {
         let (program, args) = match shell.program {
             Some(program) => (program, shell.args),
             None => crate::local::default_shell(),
@@ -1405,32 +1416,37 @@ impl Core {
         key: &ConnectionKey,
         name: &str,
         interaction: Arc<dyn Interaction>,
-    ) -> Result<crate::tools::ToolId, String> {
+    ) -> Result<crate::tools::ToolId, crate::tools::StartToolError> {
+        use crate::tools::StartToolError;
         let connection = self
             .shared
             .config
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .resolve(key)
-            .map_err(|error| error.to_string())?;
+            .map_err(StartToolError::Resolve)?;
         let tool = connection
             .tools
             .iter()
             .find(|tool| tool.name == name)
             .cloned()
-            .ok_or_else(|| format!("{} has no tool `{name}`", connection.name))?;
-        let definition = tool.definition.clone().ok_or_else(|| {
-            format!(
-                "the tool `{name}` is not set up on this machine: define it in your \
-                 ssh/tools.toml"
-            )
-        })?;
-        let program = crate::tools::find_program(&definition.program)?;
+            .ok_or_else(|| StartToolError::NoTool {
+                server: connection.name.clone(),
+                name: name.to_owned(),
+            })?;
+        let definition = tool
+            .definition
+            .clone()
+            .ok_or_else(|| StartToolError::NotSetUp {
+                name: name.to_owned(),
+            })?;
+        let program =
+            crate::tools::find_program(&definition.program).map_err(StartToolError::Program)?;
         let way = if connection.route.hops.is_empty() && connection.route.proxy.is_none() {
             crate::tools::Way::Direct
         } else {
-            let port = tool.port.ok_or_else(|| {
-                format!("the tool `{name}` names no port of the server to forward")
+            let port = tool.port.ok_or_else(|| StartToolError::NoPort {
+                name: name.to_owned(),
             })?;
             let (owned, keychain, programs) = (
                 connection.clone(),
@@ -1446,16 +1462,15 @@ impl Core {
                 )
             })
             .await
-            .map_err(|_| "reading the route's passwords stopped".to_string())?
-            .map_err(|error| error.for_person())?;
+            .map_err(|_| StartToolError::SecretsStopped)?
+            .map_err(|error| StartToolError::Secrets {
+                message: error.for_person(),
+            })?;
             // The route's jump servers, and the server's port as the stream's target: the
             // server itself needs no SSH (ADR-018).
             let (spec, host) = match crate::route::plan(&connection, read.secrets) {
                 crate::route::Plan::Connection { mut route } => {
-                    let server = route
-                        .hops
-                        .pop()
-                        .ok_or_else(|| "the route has no hops".to_string())?;
+                    let server = route.hops.pop().ok_or(StartToolError::NoHops)?;
                     // The server's own switch is not for its jump servers (ADR-019).
                     route.legacy_algorithms = false;
                     (route, server.host)
@@ -1502,10 +1517,11 @@ impl Core {
         key: &ConnectionKey,
         forward: crate::forwards::Forward,
         interaction: Arc<dyn Interaction>,
-    ) -> Result<crate::forwards::ForwardId, String> {
+    ) -> Result<crate::forwards::ForwardId, crate::forwards::OpenForwardError> {
+        use crate::forwards::OpenForwardError;
         if matches!(forward, crate::forwards::Forward::Kubernetes { .. }) {
             // Before any secret is read or any connection made.
-            return Err("a Kubernetes forward runs kubectl; it is not opened on a server".into());
+            return Err(OpenForwardError::Kubernetes);
         }
         let connection = self
             .shared
@@ -1513,7 +1529,7 @@ impl Core {
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .resolve(key)
-            .map_err(|error| error.to_string())?;
+            .map_err(OpenForwardError::Resolve)?;
         let (owned, keychain, programs) = (
             connection.clone(),
             self.shared.keychain.clone(),
@@ -1528,12 +1544,14 @@ impl Core {
             )
         })
         .await
-        .map_err(|_| "reading the route's passwords stopped".to_string())?
-        .map_err(|error| error.for_person())?;
+        .map_err(|_| OpenForwardError::SecretsStopped)?
+        .map_err(|error| OpenForwardError::Secrets {
+            message: error.for_person(),
+        })?;
         let crate::route::Plan::Connection { route } =
             crate::route::plan(&connection, read.secrets)
         else {
-            return Err("a Telnet device has no forwards".into());
+            return Err(OpenForwardError::Telnet);
         };
         let forwards = self.shared.forwards.clone();
         let id = forwards.opening(
@@ -2206,9 +2224,9 @@ pub(crate) type CoreRef = Weak<Shared>;
 pub(crate) fn in_container(
     mut connection: ResolvedConnection,
     target: &InContainer,
-) -> Result<ResolvedConnection, String> {
+) -> Result<ResolvedConnection, crate::containers::InContainerError> {
     if !matches!(connection.endpoint, ResolvedEndpoint::Ssh { .. }) {
-        return Err("containers and pods are reached over SSH only".into());
+        return Err(crate::containers::InContainerError::NotSsh);
     }
     connection.session = spelaionssh_config::SessionOptions {
         command: Some(target.command()?),

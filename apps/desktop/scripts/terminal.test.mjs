@@ -233,7 +233,13 @@ const FAILURES = [
   ...["unreachable", "rejected", "target", "timeout", "protocol"].map((problem) => ({ kind: "proxy", proxy: "socks5://proxy:1080", problem, detail: "general failure" })),
   { kind: "sessionRefused", hop, open: 10 },
   { kind: "cancelled" },
-  { kind: "other", detail: "unknown encoding klingon-8" },
+  { kind: "other", detail: "early eof" },
+  // SSH-206: the transport's and the core's own conditions, typed.
+  { kind: "notForwarded", hop, detail: "Channel open failure: administratively prohibited" },
+  { kind: "unknownEncoding", encoding: "klingon-8" },
+  { kind: "secretsStopped" },
+  { kind: "noTerminal", detail: "The system cannot find the file specified. (os error 2)" },
+  { kind: "programDidNotStart", program: "C:/tools/pwsh.exe", detail: "Access is denied. (os error 5)" },
   { kind: "hostKeyChanged", stored },
   { kind: "hostKeyRevoked", stored },
   // SSH-96: a container saved as a connection, not opened.

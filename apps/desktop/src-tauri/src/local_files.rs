@@ -40,7 +40,9 @@ pub async fn local_home(app: AppHandle) -> CmdResult<String> {
         .home_dir()
         .map(|home| home.to_string_lossy().into_owned())
         .map_err(|error| CommandError::FilesFailed {
-            detail: format!("the home folder is not known: {error}"),
+            reason: crate::reasons::ReasonItem::HomeUnknown {
+                detail: error.to_string(),
+            },
         })
 }
 
@@ -50,12 +52,12 @@ pub async fn local_list(path: String) -> CmdResult<Vec<EntryItem>> {
     tauri::async_runtime::spawn_blocking(move || list_local(Path::new(&path)))
         .await
         .map_err(|error| CommandError::FilesFailed {
-            detail: error.to_string(),
+            reason: crate::reasons::ReasonItem::System {
+                detail: error.to_string(),
+            },
         })?
         .map(|entries| entries.into_iter().map(EntryItem::from).collect())
-        .map_err(|error| CommandError::FilesFailed {
-            detail: error.to_string(),
-        })
+        .map_err(|error| crate::reasons::files_failed(crate::reasons::local_files(error)))
 }
 
 /// The local folder `name` inside `folder`, and the folder above `path`: joined and split by

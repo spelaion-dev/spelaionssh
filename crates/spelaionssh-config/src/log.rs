@@ -57,48 +57,42 @@ impl Default for SessionLogSettings {
 
 impl SessionLogSettings {
     /// Why `directory` cannot be the log's, if it cannot.
-    pub fn directory_problem(&self) -> Option<String> {
+    pub fn directory_problem(&self) -> Option<crate::SettingProblem> {
+        use crate::SettingProblem;
         let directory = self.directory.trim();
         if directory.is_empty() {
             return None;
         }
         if directory.chars().any(char::is_control) {
-            return Some("the folder has a control character".into());
+            return Some(SettingProblem::ControlCharacter);
         }
-        (!Path::new(directory).is_absolute()).then(|| {
-            "the folder is a full path (`C:\\Users\\me\\logs`, `/home/me/logs`), or empty for \
-             the personal folder's `ssh/logs`"
-                .into()
-        })
+        (!Path::new(directory).is_absolute()).then_some(SettingProblem::LogFolderNotFullPath)
     }
 
     /// Why `file_name` cannot be a log file's name, if it cannot.
-    pub fn file_name_problem(&self) -> Option<String> {
+    pub fn file_name_problem(&self) -> Option<crate::SettingProblem> {
+        use crate::SettingProblem;
         let pattern = &self.file_name;
         if pattern.trim().is_empty() || pattern.chars().count() > MAX_LOG_FILE_NAME {
-            return Some(format!(
-                "a log file's name is between 1 and {MAX_LOG_FILE_NAME} characters"
-            ));
+            return Some(SettingProblem::LogFileNameLength {
+                max: u32::try_from(MAX_LOG_FILE_NAME).unwrap_or(u32::MAX),
+            });
         }
         if pattern.contains(['/', '\\']) || pattern.chars().any(char::is_control) {
-            return Some(
-                "a log file's name has no `/`, `\\` or control character: it is always a file \
-                 of the log folder"
-                    .into(),
-            );
+            return Some(SettingProblem::LogFileNameSeparator);
         }
         let mut rest = pattern.as_str();
         while let Some(start) = rest.find('{') {
             let after = &rest[start..];
             let Some(end) = after.find('}') else {
-                return Some("a `{` is not closed with `}`".into());
+                return Some(SettingProblem::UnclosedPlaceholder);
             };
             let placeholder = &after[..=end];
             if !LOG_FILE_PLACEHOLDERS.contains(&placeholder) {
-                return Some(format!(
-                    "`{placeholder}` is not one of {}",
-                    LOG_FILE_PLACEHOLDERS.join(", ")
-                ));
+                return Some(SettingProblem::UnknownLogPlaceholder {
+                    placeholder: placeholder.to_owned(),
+                    known: LOG_FILE_PLACEHOLDERS.map(str::to_owned).to_vec(),
+                });
             }
             rest = &after[end + 1..];
         }

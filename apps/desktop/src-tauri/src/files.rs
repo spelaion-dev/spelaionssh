@@ -43,32 +43,7 @@ fn explorer(handle: u32) -> CmdResult<Arc<Files>> {
 }
 
 pub(crate) fn failed(error: FilesError) -> CommandError {
-    match error {
-        FilesError::NoShellInContainer { container } => {
-            CommandError::ContainerNoShell { container }
-        }
-        FilesError::ContainerLacks { container, program } => CommandError::ContainerLacks {
-            container,
-            program: program.to_owned(),
-        },
-        FilesError::NotSsh
-        | FilesError::Unavailable(_)
-        | FilesError::NeedsPerson { .. }
-        | FilesError::NoFreeSession(_)
-        | FilesError::NoSftp(_)
-        | FilesError::NoSuchFile { .. }
-        | FilesError::PermissionDenied { .. }
-        | FilesError::Failed { .. }
-        | FilesError::NotARegularFile { .. }
-        | FilesError::TimedOut { .. }
-        | FilesError::ConnectionLost { .. }
-        | FilesError::ChannelClosed { .. }
-        | FilesError::Local { .. }
-        | FilesError::UnknownNameEncoding(_)
-        | FilesError::NotInNameEncoding { .. } => CommandError::FilesFailed {
-            detail: error.to_string(),
-        },
-    }
+    crate::reasons::files(error).into_error(crate::reasons::files_failed)
 }
 
 /// What the explorer does to a container's files that its image may lack a program for

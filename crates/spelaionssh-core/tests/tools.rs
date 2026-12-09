@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use spelaionssh_config::{ConnectionId, ConnectionKey};
 use spelaionssh_core::forwards::ForwardState;
-use spelaionssh_core::tools::ToolState;
+use spelaionssh_core::tools::{StartToolError, ToolState};
 use spelaionssh_core::{Config, Core, KnownHosts, NonInteractive};
 use spelaionssh_testing as env;
 
@@ -112,17 +112,26 @@ async fn a_tool_reaches_a_server_behind_two_hops_through_a_forward_gone_when_it_
         .start_tool(&target, "elsewhere", Arc::new(NonInteractive))
         .await
         .unwrap_err();
-    assert!(error.contains("not set up"), "{error}");
+    assert!(
+        matches!(&error, StartToolError::NotSetUp { name } if name == "elsewhere"),
+        "{error}"
+    );
+    assert!(error.to_string().contains("not set up"), "{error}");
     let error = core
         .start_tool(&target, "missing-program", Arc::new(NonInteractive))
         .await
         .unwrap_err();
-    assert!(error.contains("not on this machine"), "{error}");
+    assert!(matches!(&error, StartToolError::Program(_)), "{error}");
+    assert!(error.to_string().contains("not on this machine"), "{error}");
     let error = core
         .start_tool(&target, "absent", Arc::new(NonInteractive))
         .await
         .unwrap_err();
-    assert!(error.contains("no tool `absent`"), "{error}");
+    assert!(
+        matches!(&error, StartToolError::NoTool { name, .. } if name == "absent"),
+        "{error}"
+    );
+    assert!(error.to_string().contains("no tool `absent`"), "{error}");
     assert!(core.forwards().list().is_empty(), "nothing was opened");
 
     // The stand-in, through both bastions.

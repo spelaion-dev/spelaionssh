@@ -335,7 +335,7 @@ async fn a_program_that_is_not_on_this_machine_is_refused() {
             SIZE,
         )
         .unwrap_err();
-    assert!(error.contains("not on this machine"), "{error}");
+    assert!(error.to_string().contains("not on this machine"), "{error}");
     assert!(core.sessions().is_empty(), "no session for it");
 }
 

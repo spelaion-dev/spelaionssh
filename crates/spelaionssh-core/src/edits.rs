@@ -523,21 +523,34 @@ impl Edits {
 /// [`crate::tools::find_program`] finds one (a path, or a name on the `PATH`; on Windows only
 /// with an extension of `PATHEXT`) and runs with the file's path as its one argument, never
 /// through a shell. It runs on its own: the edit watches the file, not the program.
-pub fn open_in_program(program: &str, file: &Path) -> Result<(), String> {
-    let found = crate::tools::find_program(program)
-        .map_err(|why| format!("the editor {program} cannot be started: {why}"))?;
+pub fn open_in_program(program: &str, file: &Path) -> Result<(), EditorError> {
+    let found = crate::tools::find_program(program).map_err(EditorError::Missing)?;
     let mut child = std::process::Command::new(&found)
         .arg(file)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
-        .map_err(|error| format!("the editor {} did not start: {error}", found.display()))?;
+        .map_err(|error| EditorError::DidNotStart {
+            program: found.display().to_string(),
+            detail: error.to_string(),
+        })?;
     // Waited for on a thread of its own, so an editor that ends is not left behind as a zombie.
     std::thread::spawn(move || {
         let _ = child.wait();
     });
     Ok(())
+}
+
+/// Why the person's editor did not open an edit's copy.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum EditorError {
+    /// The editor is not on this machine.
+    #[error("the editor cannot be started: {0}")]
+    Missing(crate::tools::ProgramMissing),
+    /// The system did not start it: its full path, and the system's words.
+    #[error("the editor {program} did not start: {detail}")]
+    DidNotStart { program: String, detail: String },
 }
 
 #[cfg(test)]
@@ -605,7 +618,7 @@ mod tests {
         let file = dir.path().join("a.txt");
         std::fs::write(&file, "").unwrap();
         let why = open_in_program("spelaion-no-such-editor", &file).unwrap_err();
-        assert!(why.contains("spelaion-no-such-editor"), "{why}");
+        assert!(why.to_string().contains("spelaion-no-such-editor"), "{why}");
         // A shell line is a name that no file has: nothing runs.
         let marker = dir.path().join("ran");
         let line = format!("echo x > {}", marker.display());

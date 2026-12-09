@@ -15,7 +15,6 @@ import type {
   ConnectionKeyItem_Serialize,
   EnvironmentNameItem,
   FilesProtocolItem,
-  IdProblemItem,
   ProtocolItem,
   QuickItem_Serialize,
   RefusalItem,
@@ -33,6 +32,7 @@ import {
 } from "./panes.ts";
 import { argumentsOf, argumentsText } from "./settings.ts";
 import { problemSaid } from "./problems.ts";
+import { idProblemSaid, reasonSaid, settingProblemSaid } from "./reasons.ts";
 import { failureText, type StateText } from "./sessionState.ts";
 
 export type Connection = ConnectionItem_Serialize;
@@ -945,30 +945,6 @@ export function closed(tabs: Tabs, id: number): Tabs {
   return { ...tabs, tabs: rest, active };
 }
 
-/** Why an id cannot be a connection's, as a text. */
-function idProblemSaid(problem: IdProblemItem): StateText {
-  switch (problem) {
-    case "empty":
-      return { key: "errors.idProblem.empty", values: {} };
-    case "emptyPart":
-      return { key: "errors.idProblem.emptyPart", values: {} };
-    case "dotName":
-      return { key: "errors.idProblem.dotName", values: {} };
-    case "badCharacter":
-      return { key: "errors.idProblem.badCharacter", values: {} };
-    case "spaceOrDot":
-      return { key: "errors.idProblem.spaceOrDot", values: {} };
-    case "reserved":
-      return { key: "errors.idProblem.reserved", values: {} };
-    case "underscore":
-      return { key: "errors.idProblem.underscore", values: {} };
-    default: {
-      const unknown: never = problem;
-      return unknown;
-    }
-  }
-}
-
 /** Why the configuration refused to save, move or delete a connection, as a text (SSH-153):
  *  its values as they came, what the system said inside a sentence of ours. */
 export function refusalSaid(reason: RefusalItem): StateText {
@@ -1005,7 +981,8 @@ export function refusalSaid(reason: RefusalItem): StateText {
 
 /** The translation keys and values for a command's error: `errors.couldNot` with the action
  *  and this detail, said with `sayText`. A typed reason is worded in the interface's language
- *  with its values unchanged; a `detail` not typed yet is shown as it is, never reworded. */
+ *  with its values unchanged (`reasonSaid`); a `detail` not typed yet is shown as it is, never
+ *  reworded. */
 export function errorDetail(error: CommandError): StateText {
   switch (error.kind) {
     case "internal":
@@ -1017,7 +994,18 @@ export function errorDetail(error: CommandError): StateText {
     case "notPersonal":
       return { key: "errors.notPersonal", values: {} };
     case "unreadable":
-      return { key: "errors.unreadable", values: { detail: error.detail } };
+    case "keyNotLoaded":
+    case "notSaved":
+    case "notTested":
+    case "notDeleted":
+    case "notOpened":
+    case "transferNotDone":
+    case "folderNotOpened":
+    case "trustNotRecorded":
+    case "filesFailed":
+      return reasonSaid(error.reason);
+    case "invalidSetting":
+      return { key: "errors.invalidSetting", values: { field: error.field }, lists: { why: [settingProblemSaid(error.reason)] } };
     case "doesNotLoad":
       return { key: "errors.doesNotLoad", values: {}, lists: { problem: [problemSaid(error.problem)] } };
     case "refused":
@@ -1052,18 +1040,8 @@ export function errorDetail(error: CommandError): StateText {
       return { key: "errors.containerLacks", values: { container: error.container, program: error.program } };
     case "groupMustAsk":
       return { key: "errors.groupMustAsk", values: { name: error.name } };
-    case "keyNotLoaded":
-    case "notSaved":
-    case "notTested":
-    case "notDeleted":
-    case "notOpened":
-    case "transferNotDone":
-    case "folderNotOpened":
-    case "trustNotRecorded":
-    case "invalidSetting":
     case "xServerNotStarted":
     case "notJoined":
-    case "filesFailed":
       return { key: "errors.asGiven", values: { detail: error.detail } };
     default: {
       const unknown: never = error;

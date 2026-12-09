@@ -332,20 +332,20 @@ test("every error's text exists in English and Spanish, with its placeholders", 
     { kind: "noPersonalFolder" },
     { kind: "notFound" },
     { kind: "notPersonal" },
-    { kind: "unreadable", detail: "d" },
-    { kind: "notSaved", detail: "d" },
-    { kind: "notDeleted", detail: "d" },
-    { kind: "notOpened", detail: "d" },
-    { kind: "notTested", detail: "d" },
-    { kind: "invalidSetting", field: "f", detail: "d" },
-    { kind: "keyNotLoaded", detail: "d" },
+    { kind: "unreadable", reason: { kind: "stateStopped" } },
+    { kind: "notSaved", reason: { kind: "io", file: "f", detail: "d" } },
+    { kind: "notDeleted", reason: { kind: "hostLineGone", file: "f", line: 3 } },
+    { kind: "notOpened", reason: { kind: "programNotOnPath", program: "p" } },
+    { kind: "notTested", reason: { kind: "missingVariables", names: ["a", "b"] } },
+    { kind: "invalidSetting", field: "f", reason: { kind: "fontSize", found: 99 } },
+    { kind: "keyNotLoaded", reason: { kind: "agentNotHere", agent: "pageant" } },
     { kind: "teamFolderUntrusted", folder: "f" },
     { kind: "teamFolderChanged", folder: "f" },
-    { kind: "folderNotOpened", detail: "d" },
-    { kind: "trustNotRecorded", detail: "d" },
+    { kind: "folderNotOpened", reason: { kind: "notTeamFolder", path: "p" } },
+    { kind: "trustNotRecorded", reason: { kind: "folderNotOpen", folder: "f" } },
     { kind: "changedSinceShown", item: "i" },
     { kind: "teamFolderReadOnly", folder: "f" },
-    { kind: "transferNotDone", detail: "d" },
+    { kind: "transferNotDone", reason: { kind: "passphraseTooShort", min: 12 } },
     { kind: "teamFolderUnreachable", folder: "f" },
   ];
   for (const locale of LOCALES) {
@@ -359,7 +359,11 @@ test("every error's text exists in English and Spanish, with its placeholders", 
       }
     }
   }
-  assert.deepEqual(errorDetail({ kind: "notSaved", detail: "x.toml:3: wrong" }).values, { detail: "x.toml:3: wrong" });
+  // What the system said stays as it came, inside a sentence of ours.
+  assert.deepEqual(errorDetail({ kind: "notSaved", reason: { kind: "io", file: "x.toml", detail: "Access is denied." } }).values, {
+    file: "x.toml",
+    detail: "Access is denied.",
+  });
   // A connection test's steps too.
   const steps = [
     [{ kind: "proxy", host: "p", port: 1 }, { kind: "reached" }],

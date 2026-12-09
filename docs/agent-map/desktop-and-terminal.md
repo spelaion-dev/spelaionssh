@@ -338,6 +338,12 @@ only for the personal folder and hides host, route, session, files and forwards 
   inside an error (`Refused`'s `RefusalItem`, `DoesNotLoad`'s `FileProblemItem`) is worded in
   the interface's language with its values unchanged (SSH-153); `refusals.test.mjs` reads each
   one whole in both languages. A `detail` not typed yet is shown as given.
+- `src-tauri/src/reasons.rs` (SSH-206): `ReasonItem`, why something was not saved, deleted,
+  opened, tested, trusted, exported or loaded, mapped exhaustively from each library's error
+  (`Reasoned` keeps the reasons that have a `CommandError` variant of their own as that
+  variant). `src/reasons.ts`'s `reasonSaid` and `settingProblemSaid` word them;
+  `reasons.test.mjs` reads every kind in both languages. A `detail` is what the system, a
+  server or another program said; a `message` is this program's English not typed yet.
 - `src-tauri/src/refusals.rs`: `layer_error`, the configuration's `LayerError` as the page
   reads it. A team folder's state and a connection that is gone are `CommandError` variants of
   their own; every other refusal is a `RefusalItem` with its values, never its English text.

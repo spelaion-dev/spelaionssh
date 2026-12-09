@@ -12,8 +12,8 @@ use specta::Type;
 use spelaionssh_config::{AgentAccess, AgentTarget, ClusterKey, ConnectionId, FolderRoot};
 use spelaionssh_core::ConnectionKey;
 use spelaionssh_core::agents::{
-    AgentAccessError, AgentCluster, AgentServer, AuditAction, AuditOutcome, AuditQuery,
-    AuditRecord, ConnectionRef, GuardedConfirmation,
+    AgentCluster, AgentServer, AuditAction, AuditOutcome, AuditQuery, AuditRecord, ConnectionRef,
+    GuardedConfirmation,
 };
 use spelaionssh_desktop_macros::command;
 
@@ -341,14 +341,7 @@ pub async fn set_agent_access(
         confirmation,
     );
     sessions.reloaded_core()?;
-    result.map_err(|error| match error {
-        AgentAccessError::UnknownServer(_)
-        | AgentAccessError::UnknownCluster(_)
-        | AgentAccessError::NeedsSecondConfirmation { .. }
-        | AgentAccessError::Write(_) => CommandError::NotSaved {
-            detail: error.to_string(),
-        },
-    })
+    result.map_err(|error| crate::reasons::not_saved(crate::reasons::agent_access(error)))
 }
 
 /// The latest audit entries the filter keeps, the latest first.
@@ -374,9 +367,7 @@ pub async fn agent_audit(
         .core()
         .agent_audit(query)
         .await
-        .map_err(|error| CommandError::Unreadable {
-            detail: error.to_string(),
-        })?;
+        .map_err(|error| crate::reasons::unreadable(crate::reasons::store(error)))?;
     Ok(records.into_iter().map(Into::into).collect())
 }
 

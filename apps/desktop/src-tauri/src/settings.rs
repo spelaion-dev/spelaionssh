@@ -392,17 +392,8 @@ pub async fn save_settings(
 ) -> CmdResult<SettingsItem> {
     let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
     let settings = config::Settings::from(settings);
-    config::save_settings(&personal, &settings).map_err(|error| match error {
-        config::SettingsError::Invalid(invalid) => CommandError::InvalidSetting {
-            field: invalid.field.to_owned(),
-            detail: invalid.message,
-        },
-        error @ (config::SettingsError::Refused(_)
-        | config::SettingsError::Io { .. }
-        | config::SettingsError::WouldNotReadBack { .. }) => CommandError::NotSaved {
-            detail: error.to_string(),
-        },
-    })?;
+    config::save_settings(&personal, &settings)
+        .map_err(|error| crate::reasons::settings(error).into_error(crate::reasons::not_saved))?;
     // Unlocked keys are locked after the new time without use, from now on (SSH-160).
     if let Some(sessions) = state.as_ref() {
         sessions

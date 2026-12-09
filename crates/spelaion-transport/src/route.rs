@@ -794,28 +794,28 @@ impl Route {
                         .await
                         .map_err(|e| handshake_failed(&e, switch(hop)))),
                     },
-                    (Some(previous), _) => Ok(
-                        match previous
-                            .channel_open_direct_tcpip(
-                                hop_spec.host.clone(),
-                                hop_spec.port.into(),
-                                "127.0.0.1",
-                                0,
-                            )
-                            .await
-                        {
-                            Ok(channel) => client::connect_stream(
-                                config.clone(),
-                                channel.into_stream(),
-                                handler,
-                            )
-                            .await
-                            .map_err(|e| handshake_failed(&e, switch(hop))),
-                            Err(e) => {
-                                Err(format!("the previous hop could not open the channel: {e}"))
-                            }
-                        },
-                    ),
+                    (Some(previous), _) => match previous
+                        .channel_open_direct_tcpip(
+                            hop_spec.host.clone(),
+                            hop_spec.port.into(),
+                            "127.0.0.1",
+                            0,
+                        )
+                        .await
+                    {
+                        Ok(channel) => Ok(client::connect_stream(
+                            config.clone(),
+                            channel.into_stream(),
+                            handler,
+                        )
+                        .await
+                        .map_err(|e| handshake_failed(&e, switch(hop)))),
+                        Err(e) => Err(TransportError::Tunnel {
+                            hop,
+                            host: hop_spec.host.clone(),
+                            message: e.to_string(),
+                        }),
+                    },
                 }
             };
             let open_hop = async {

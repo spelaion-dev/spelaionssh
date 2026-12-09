@@ -86,15 +86,7 @@ fn reloaded(state: &State<'_, Option<Sessions>>) -> CmdResult<spelaionssh_core::
 }
 
 fn not_saved(error: OnboardingError) -> CommandError {
-    match error {
-        OnboardingError::Resolve(error) => not_opened(error),
-        OnboardingError::NotAsked { .. }
-        | OnboardingError::Variables(_)
-        | OnboardingError::Keychain { .. }
-        | OnboardingError::NotNamed { .. } => CommandError::NotSaved {
-            detail: error.to_string(),
-        },
-    }
+    crate::reasons::onboarding(error).into_error(crate::reasons::not_saved)
 }
 
 /// What the connection needs that the person has not given, with the files as they are now.
@@ -192,9 +184,7 @@ pub async fn set_variable(name: String, value: String) -> CmdResult<()> {
     let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
     set_user_variables(&personal, &BTreeMap::from([(name, value)]))
         .map(|_| ())
-        .map_err(|error| CommandError::NotSaved {
-            detail: error.to_string(),
-        })
+        .map_err(|error| crate::reasons::not_saved(crate::reasons::user_file(error)))
 }
 
 /// Removes a variable from `user.toml`: it is asked again when a connection names it.
@@ -203,9 +193,7 @@ pub async fn forget_variable(name: String) -> CmdResult<()> {
     let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
     remove_user_variable(&personal, &name)
         .map(|_| ())
-        .map_err(|error| CommandError::NotSaved {
-            detail: error.to_string(),
-        })
+        .map_err(|error| crate::reasons::not_saved(crate::reasons::user_file(error)))
 }
 
 /// Changes a named secret, for every connection that names it.

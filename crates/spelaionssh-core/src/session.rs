@@ -115,6 +115,17 @@ pub enum FailureKind {
     },
     /// A container saved as a connection could not be opened on its host (SSH-96).
     SavedContainer { problem: SavedContainerProblem },
+    /// The hop before `hop` is up, but could not open the channel that reaches it; `detail`
+    /// is what it or the server said.
+    NotForwarded { hop: FailedHop, detail: String },
+    /// The connection's `terminal.encoding` names no encoding this program knows.
+    UnknownEncoding { encoding: String },
+    /// Reading the route's passwords stopped before it ended.
+    SecretsStopped,
+    /// This machine gave no pseudo-terminal for a local shell; `detail` is the system's words.
+    NoTerminal { detail: String },
+    /// A local shell's program did not start; `detail` is the system's words.
+    ProgramDidNotStart { program: String, detail: String },
     /// Anything else: what failed, in the transport's or the system's words.
     Other { detail: String },
 }

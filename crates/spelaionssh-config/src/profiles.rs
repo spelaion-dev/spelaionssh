@@ -501,7 +501,10 @@ pub(crate) fn texts_mut(profile: &mut ProfileFile) -> Vec<(String, &mut String)>
 #[derive(Debug, thiserror::Error)]
 pub enum ProfileError {
     #[error("`{name}` cannot be a network profile's name: {reason}")]
-    InvalidName { name: String, reason: &'static str },
+    InvalidName {
+        name: String,
+        reason: crate::IdProblem,
+    },
 
     #[error("{0}")]
     Invalid(String),
@@ -529,11 +532,16 @@ pub enum ProfileError {
 /// The file of profile `name` under the personal folder's `tunnels/`, or why `name` cannot be
 /// one: the same rules as a server's id.
 pub(crate) fn profile_path(personal: &Path, name: &str) -> Result<PathBuf, ProfileError> {
-    if let Some(reason) = crate::folder::invalid_id_reason(name) {
-        return Err(ProfileError::InvalidName {
-            name: name.to_owned(),
-            reason,
-        });
+    profile_file(personal, name).map_err(|reason| ProfileError::InvalidName {
+        name: name.to_owned(),
+        reason,
+    })
+}
+
+/// [`profile_path`], with why `name` cannot be a profile's as the id's problem.
+pub(crate) fn profile_file(personal: &Path, name: &str) -> Result<PathBuf, crate::IdProblem> {
+    if let Some(reason) = crate::folder::invalid_id(name) {
+        return Err(reason);
     }
     let mut path = personal.join(TUNNELS_DIR);
     let mut parts = name.split('/').peekable();

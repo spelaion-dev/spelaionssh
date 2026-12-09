@@ -250,7 +250,7 @@ async fn an_unknown_encoding_fails_the_session_naming_it() {
         unreachable!()
     };
     assert!(
-        matches!(&failure.kind, FailureKind::Other { detail } if detail.contains("klingon-8")),
+        matches!(&failure.kind, FailureKind::UnknownEncoding { encoding } if encoding == "klingon-8"),
         "{:?}",
         failure.kind
     );

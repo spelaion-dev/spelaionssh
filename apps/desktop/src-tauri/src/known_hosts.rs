@@ -114,9 +114,7 @@ pub async fn forget_known_host(
     let line = usize::try_from(line).unwrap_or(usize::MAX);
     core(&state)?
         .forget_host_key(line, &text)
-        .map_err(|error| CommandError::NotDeleted {
-            detail: error.to_string(),
-        })
+        .map_err(|error| crate::reasons::not_deleted(crate::reasons::known_hosts(error)))
 }
 
 /// Trusts the host certificates `key` signs for `hosts`, in the app's own `known_hosts`.
@@ -128,7 +126,5 @@ pub async fn trust_host_authority(
 ) -> CmdResult<()> {
     core(&state)?
         .trust_host_authority(&hosts, &key)
-        .map_err(|error| CommandError::NotSaved {
-            detail: error.to_string(),
-        })
+        .map_err(|error| crate::reasons::not_saved(crate::reasons::known_hosts(error)))
 }
