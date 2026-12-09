@@ -243,7 +243,12 @@ async fn a_failure_at_each_hop_in_turn_names_that_hop() {
             hops[at].host = "no-such-host".into();
         }
         match chain.open(hops, Arc::new(NonInteractive)).await {
-            Err(TransportError::Connect { hop, host, .. }) => {
+            // The first hop is refused itself; a later one is not reached through the hop
+            // before it (SSH-206).
+            Err(TransportError::Connect { hop, host, .. }) if at == 0 => {
+                assert_eq!(hop, at, "{host}");
+            }
+            Err(TransportError::Tunnel { hop, host, .. }) if at > 0 => {
                 assert_eq!(hop, at, "{host}");
             }
             other => panic!(

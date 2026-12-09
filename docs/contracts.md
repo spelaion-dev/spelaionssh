@@ -1052,6 +1052,22 @@ app records a session the person opened (`open_session`), and a server's move an
   A refusal to save, move or delete a server is a `LayerError` whose variants carry their
   values (an id's `IdProblem`, a `FileProblem`, a file and the system's words); a connection
   test's failed part carries the same `FailureKind` a session that did not connect has.
+- **The rest of a command's failures are typed too** (SSH-206). The libraries' errors behind
+  a save, delete, open, test, trust, export or load carry their values: `SettingProblem` (and
+  `ShortcutProblem`) in `InvalidSetting`, `IdProblem` in a profile's or an exported item's
+  name, `HostsProblem` and `AuthorityKeyProblem` in `KnownHostsError`, `ContainerNameProblem`
+  and `KubeName` in the container and Kubernetes errors, the agent's `AgentKind` in
+  `AgentError`. The core's `find_program`, `open_local`, `open_local_shell` and `start_shell`
+  answer `ProgramMissing`; `start_tool` answers `StartToolError`, `open_forward`
+  `OpenForwardError`, `in_container` `InContainerError`, `edits::open_in_program`
+  `EditorError`. A session that did not connect because the hop before could not open the
+  channel is `TransportError::Tunnel` and `FailureKind::NotForwarded`; an unknown
+  `terminal.encoding`, the route's secrets that stopped being read and a local shell that did
+  not start have kinds of their own. Still English, shown as given until typed: a resolved
+  connection's or a profile's validation (`ResolveError::Invalid`, `ProfileError::Invalid`), a
+  secret that could not be read (`SecretError::for_person`), a key file that is not a key, the
+  files and Kubernetes errors that wrap a route's failure, and the transport's
+  `TransportError::Hop` and `Other`.
 
 ## Not fixed yet
 

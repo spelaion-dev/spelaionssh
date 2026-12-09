@@ -605,7 +605,7 @@ fn is_command_id(id: &str) -> bool {
 /// Why `keys` cannot be a shortcut, if it cannot: `""` (none), or `Ctrl`, `Shift` and `Alt`,
 /// each at most once, then one key. Without Ctrl or Alt only a function key can be one: a
 /// plain letter or Shift and a letter is what a person types.
-pub(crate) fn shortcut_problem(keys: &str) -> Result<(), String> {
+pub(crate) fn shortcut_problem(keys: &str) -> Result<(), ShortcutProblem> {
     if keys.is_empty() {
         return Ok(());
     }
@@ -614,30 +614,105 @@ pub(crate) fn shortcut_problem(keys: &str) -> Result<(), String> {
     let (modifiers, key) = match parts.as_slice() {
         [rest @ .., "", ""] => (rest, "+"),
         [rest @ .., key] => (rest, *key),
-        [] => return Err("it names no key".into()),
+        [] => return Err(ShortcutProblem::NoKey),
     };
     let mut seen = Vec::new();
     for modifier in modifiers {
         if !matches!(*modifier, "Ctrl" | "Shift" | "Alt") || seen.contains(modifier) {
-            return Err(format!(
-                "\"{keys}\" is written Ctrl, Shift and Alt, each once, then a key"
-            ));
+            return Err(ShortcutProblem::Modifiers {
+                keys: keys.to_owned(),
+            });
         }
         seen.push(*modifier);
     }
     let one_character = key.chars().count() == 1 && !key.chars().all(char::is_whitespace);
     if !one_character && !NAMED_KEYS.contains(&key) {
-        return Err(format!(
-            "{key} is not a key: one character, or a name like F5 or PageDown"
-        ));
+        return Err(ShortcutProblem::NotAKey {
+            key: key.to_owned(),
+        });
     }
     let function = key.len() >= 2 && key.starts_with('F') && key[1..].parse::<u8>().is_ok();
     if !seen.contains(&"Ctrl") && !seen.contains(&"Alt") && !function {
-        return Err(format!(
-            "\"{keys}\" needs Ctrl or Alt: without them it is what a person types"
-        ));
+        return Err(ShortcutProblem::NeedsCtrlOrAlt {
+            keys: keys.to_owned(),
+        });
     }
     Ok(())
+}
+
+/// Why a shortcut is not one the app takes.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ShortcutProblem {
+    #[error("it names no key")]
+    NoKey,
+    #[error("\"{keys}\" is written Ctrl, Shift and Alt, each once, then a key")]
+    Modifiers { keys: String },
+    #[error("{key} is not a key: one character, or a name like F5 or PageDown")]
+    NotAKey { key: String },
+    #[error("\"{keys}\" needs Ctrl or Alt: without them it is what a person types")]
+    NeedsCtrlOrAlt { keys: String },
+}
+
+/// Why a setting cannot have its value, with the values the interface words it with (SSH-206);
+/// its `Display` is the English sentence.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SettingProblem {
+    #[error("{found} is not an interface size: use 90, 100, 110, 125 or 150")]
+    InterfaceSize { found: u16 },
+    #[error("a font's name is between 1 and 100 characters, with no control characters")]
+    FontName,
+    #[error("{found} is not a font size from 6 to 72")]
+    FontSize { found: u16 },
+    #[error("{found} lines is more than 1,000,000")]
+    Scrollback { found: u32 },
+    #[error("a terminal type is a name like xterm-256color: letters, digits and - + . _")]
+    TermType,
+    #[error("a scheme's name is letters, digits, - and _")]
+    SchemeName,
+    #[error("the window title is at most 200 characters, with no control characters")]
+    WindowTitle,
+    #[error("{placeholder} is not a placeholder: use {{name}}, {{user}} or {{host}}")]
+    UnknownPlaceholder { placeholder: String },
+    #[error("{found} seconds is more than 3,600")]
+    KeepaliveInterval { found: u32 },
+    #[error("`{display}` is not a display: it has no `:<number>`, as in `:0`")]
+    X11Display { display: String },
+    #[error("{found} minutes is more than 1,440 (a day)")]
+    LockUnusedKeys { found: u32 },
+    /// A program, an argument, a path or a folder has a control character: the field says
+    /// which.
+    #[error("it has a control character")]
+    ControlCharacter,
+    #[error("it has arguments and no program")]
+    ArgumentsWithoutProgram,
+    #[error("`{path}` is not a full path (or one from ~/)")]
+    NotFullPath { path: String },
+    #[error(
+        "the folder is a full path (`C:\\Users\\me\\logs`, `/home/me/logs`), or empty for the \
+         personal folder's `ssh/logs`"
+    )]
+    LogFolderNotFullPath,
+    #[error("a log file's name is between 1 and {max} characters")]
+    LogFileNameLength { max: u32 },
+    #[error(
+        "a log file's name has no `/`, `\\` or control character: it is always a file of the log \
+         folder"
+    )]
+    LogFileNameSeparator,
+    #[error("a `{{` is not closed with `}}`")]
+    UnclosedPlaceholder,
+    #[error("`{placeholder}` is not one of {}", known.join(", "))]
+    UnknownLogPlaceholder {
+        placeholder: String,
+        known: Vec<String>,
+    },
+    #[error("{command} is not a command's id: lowercase letters, digits and _")]
+    NotCommandId { command: String },
+    #[error("{command}: {problem}")]
+    Shortcut {
+        command: String,
+        problem: ShortcutProblem,
+    },
 }
 
 /// A value the settings cannot have: which one, and why.
@@ -645,7 +720,7 @@ pub(crate) fn shortcut_problem(keys: &str) -> Result<(), String> {
 pub struct InvalidSetting {
     /// Its place in the file, `terminal.font_size`.
     pub field: &'static str,
-    pub message: String,
+    pub problem: SettingProblem,
 }
 
 impl Settings {
@@ -653,38 +728,36 @@ impl Settings {
     /// window title's pattern.
     pub fn invalid(&self) -> Vec<InvalidSetting> {
         let mut invalid = Vec::new();
-        let mut push =
-            |field: &'static str, message: String| invalid.push(InvalidSetting { field, message });
+        let mut push = |field: &'static str, problem: SettingProblem| {
+            invalid.push(InvalidSetting { field, problem })
+        };
         if !INTERFACE_SIZES.contains(&self.appearance.interface_size) {
             push(
                 "appearance.interface_size",
-                format!(
-                    "{} is not an interface size: use 90, 100, 110, 125 or 150",
-                    self.appearance.interface_size
-                ),
+                SettingProblem::InterfaceSize {
+                    found: self.appearance.interface_size,
+                },
             );
         }
         if let Some(font) = &self.terminal.font_family
             && (font.trim().is_empty() || font.chars().count() > 100 || has_control(font))
         {
-            push(
-                "terminal.font_family",
-                "a font's name is between 1 and 100 characters, with no control characters".into(),
-            );
+            push("terminal.font_family", SettingProblem::FontName);
         }
         if !FONT_SIZES.contains(&self.terminal.font_size) {
             push(
                 "terminal.font_size",
-                format!(
-                    "{} is not a font size from 6 to 72",
-                    self.terminal.font_size
-                ),
+                SettingProblem::FontSize {
+                    found: self.terminal.font_size,
+                },
             );
         }
         if self.terminal.scrollback > MAX_SCROLLBACK {
             push(
                 "terminal.scrollback",
-                format!("{} lines is more than 1,000,000", self.terminal.scrollback),
+                SettingProblem::Scrollback {
+                    found: self.terminal.scrollback,
+                },
             );
         }
         let term = &self.terminal.term_type;
@@ -694,10 +767,7 @@ impl Settings {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || "-+._".contains(c))
         {
-            push(
-                "terminal.type",
-                "a terminal type is a name like xterm-256color: letters, digits and - + . _".into(),
-            );
+            push("terminal.type", SettingProblem::TermType);
         }
         let scheme = &self.terminal.scheme;
         if scheme.is_empty()
@@ -706,110 +776,84 @@ impl Settings {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
         {
-            push(
-                "terminal.scheme",
-                "a scheme's name is letters, digits, - and _".into(),
-            );
+            push("terminal.scheme", SettingProblem::SchemeName);
         }
         let title = &self.tabs.window_title;
         if title.chars().count() > MAX_WINDOW_TITLE || has_control(title) {
-            push(
-                "tabs.window_title",
-                "the window title is at most 200 characters, with no control characters".into(),
-            );
+            push("tabs.window_title", SettingProblem::WindowTitle);
         }
         if let Some(unknown) = unknown_placeholder(title) {
             push(
                 "tabs.window_title",
-                format!("{unknown} is not a placeholder: use {{name}}, {{user}} or {{host}}"),
+                SettingProblem::UnknownPlaceholder {
+                    placeholder: unknown,
+                },
             );
         }
         if self.connection.keepalive_interval > MAX_KEEPALIVE_INTERVAL {
             push(
                 "connection.keepalive_interval",
-                format!(
-                    "{} seconds is more than 3,600",
-                    self.connection.keepalive_interval
-                ),
+                SettingProblem::KeepaliveInterval {
+                    found: self.connection.keepalive_interval,
+                },
             );
         }
         let display = self.connection.x11_display.trim();
         if !display.is_empty() && !display.contains(':') {
             push(
                 "connection.x11_display",
-                format!("`{display}` is not a display: it has no `:<number>`, as in `:0`"),
+                SettingProblem::X11Display {
+                    display: display.to_owned(),
+                },
             );
         }
         if self.connection.lock_unused_keys_after > MAX_LOCK_UNUSED_KEYS_AFTER {
             push(
                 "connection.lock_unused_keys_after",
-                format!(
-                    "{} minutes is more than 1,440 (a day)",
-                    self.connection.lock_unused_keys_after
-                ),
+                SettingProblem::LockUnusedKeys {
+                    found: self.connection.lock_unused_keys_after,
+                },
             );
         }
         if has_control(&self.x_server.program) {
-            push(
-                "x_server.program",
-                "the X server's program has a control character".into(),
-            );
+            push("x_server.program", SettingProblem::ControlCharacter);
         }
         if self.x_server.args.iter().any(|arg| has_control(arg)) {
-            push(
-                "x_server.args",
-                "an argument of the X server has a control character".into(),
-            );
+            push("x_server.args", SettingProblem::ControlCharacter);
         }
         if self.x_server.program.trim().is_empty() && !self.x_server.args.is_empty() {
-            push(
-                "x_server.program",
-                "the X server has arguments and no program".into(),
-            );
+            push("x_server.program", SettingProblem::ArgumentsWithoutProgram);
         }
         if has_control(&self.local_shell.program) {
-            push(
-                "local_shell.program",
-                "the local shell's program has a control character".into(),
-            );
+            push("local_shell.program", SettingProblem::ControlCharacter);
         }
         if self.local_shell.args.iter().any(|arg| has_control(arg)) {
-            push(
-                "local_shell.args",
-                "an argument of the local shell has a control character".into(),
-            );
+            push("local_shell.args", SettingProblem::ControlCharacter);
         }
         if self.local_shell.program.trim().is_empty() && !self.local_shell.args.is_empty() {
             push(
                 "local_shell.program",
-                "the local shell has arguments and no program".into(),
+                SettingProblem::ArgumentsWithoutProgram,
             );
         }
         if has_control(&self.kubernetes.kubectl) {
-            push(
-                "kubernetes.kubectl",
-                "the kubectl program has a control character".into(),
-            );
+            push("kubernetes.kubectl", SettingProblem::ControlCharacter);
         }
         if has_control(&self.files.editor) {
-            push(
-                "files.editor",
-                "the editor's program has a control character".into(),
-            );
+            push("files.editor", SettingProblem::ControlCharacter);
         }
         let kubeconfig = self.kubernetes.kubeconfig.trim();
         if has_control(kubeconfig) {
-            push(
-                "kubernetes.kubeconfig",
-                "the kubeconfig has a control character".into(),
-            );
+            push("kubernetes.kubeconfig", SettingProblem::ControlCharacter);
         } else if !kubeconfig.is_empty()
             && !kubeconfig.starts_with("~/")
             && !std::path::Path::new(kubeconfig).is_absolute()
         {
             push(
                 "kubernetes.kubeconfig",
-                format!("`{kubeconfig}` is not a full path (or one from ~/)"),
+                SettingProblem::NotFullPath {
+                    path: kubeconfig.to_owned(),
+                },
             );
         }
         if let Some(problem) = self.session_log.directory_problem() {
@@ -822,10 +866,18 @@ impl Settings {
             if !is_command_id(command) {
                 push(
                     "shortcuts",
-                    format!("{command} is not a command's id: lowercase letters, digits and _"),
+                    SettingProblem::NotCommandId {
+                        command: command.clone(),
+                    },
                 );
-            } else if let Err(why) = shortcut_problem(keys) {
-                push("shortcuts", format!("{command}: {why}"));
+            } else if let Err(problem) = shortcut_problem(keys) {
+                push(
+                    "shortcuts",
+                    SettingProblem::Shortcut {
+                        command: command.clone(),
+                        problem,
+                    },
+                );
             }
         }
         invalid
@@ -915,7 +967,7 @@ pub fn parse_settings(file: &Path, text: &str) -> Result<Settings, FileProblem> 
         return Err(FileProblem::new(
             file,
             ProblemKind::Invalid,
-            format!("`{}`: {}", first.field, first.message),
+            format!("`{}`: {}", first.field, first.problem),
         ));
     }
     Ok(settings)
@@ -924,7 +976,7 @@ pub fn parse_settings(file: &Path, text: &str) -> Result<Settings, FileProblem> 
 /// Why the settings were not saved. The file, if there was one, is as it was.
 #[derive(Debug, thiserror::Error)]
 pub enum SettingsError {
-    #[error("`{field}`: {message}", field = .0.field, message = .0.message)]
+    #[error("`{field}`: {problem}", field = .0.field, problem = .0.problem)]
     Invalid(InvalidSetting),
 
     /// The file on disk does not load: it is never rewritten, so nothing in it is lost.

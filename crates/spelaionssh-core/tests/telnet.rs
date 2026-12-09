@@ -279,7 +279,7 @@ async fn an_unknown_encoding_or_a_device_that_does_not_answer_is_a_failure_sayin
         unreachable!()
     };
     assert!(
-        matches!(&failure.kind, FailureKind::Other { detail } if detail.contains("klingon-8")),
+        matches!(&failure.kind, FailureKind::UnknownEncoding { encoding } if encoding == "klingon-8"),
         "{:?}",
         failure.kind
     );

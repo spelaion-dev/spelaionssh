@@ -157,9 +157,7 @@ impl ProfileFields {
 }
 
 fn not_saved(error: ProfileError) -> CommandError {
-    CommandError::NotSaved {
-        detail: error.to_string(),
-    }
+    crate::reasons::profile(error).into_error(crate::reasons::not_saved)
 }
 
 /// The personal folder's network profiles, sorted by name, with the servers that use each.
@@ -228,14 +226,14 @@ pub async fn save_profile(name: String, fields: ProfileFields, create: bool) -> 
         .any(|summary| summary.name == name);
     if create && exists {
         return Err(CommandError::NotSaved {
-            detail: format!("there is already a network profile `{name}`"),
+            reason: crate::reasons::ReasonItem::ProfileExists { name },
         });
     }
     let mut profile = match config.personal_profile(&name) {
         Some(profile) => profile.clone(),
         None if exists => {
             return Err(CommandError::Unreadable {
-                detail: format!("the network profile `{name}` does not load"),
+                reason: crate::reasons::ReasonItem::ProfileDoesNotLoad { name },
             });
         }
         None => ProfileFile {
@@ -258,13 +256,10 @@ pub async fn save_profile(name: String, fields: ProfileFields, create: bool) -> 
 #[command]
 pub async fn delete_profile(name: String) -> CmdResult<()> {
     let config = load()?;
-    match config.delete_personal_profile(&name) {
-        Ok(_) => Ok(()),
-        Err(ProfileError::NotFound { .. }) => Err(CommandError::NotFound),
-        Err(error) => Err(CommandError::NotDeleted {
-            detail: error.to_string(),
-        }),
-    }
+    config
+        .delete_personal_profile(&name)
+        .map(|_| ())
+        .map_err(|error| crate::reasons::profile(error).into_error(crate::reasons::not_deleted))
 }
 
 /// One part of a tested route.
@@ -358,9 +353,7 @@ async fn as_the_windows_test(
     match result {
         Err(Aborted) => Ok(None),
         Ok(Ok(check)) => Ok(Some(steps_of(check))),
-        Ok(Err(error)) => Err(CommandError::NotTested {
-            detail: error.to_string(),
-        }),
+        Ok(Err(error)) => Err(crate::reasons::check(error).into_error(crate::reasons::not_tested)),
     }
 }
 

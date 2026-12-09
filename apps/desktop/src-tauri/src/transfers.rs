@@ -348,16 +348,17 @@ fn download_dir(app: &AppHandle) -> CmdResult<PathBuf> {
     app.path()
         .download_dir()
         .map_err(|error| CommandError::FilesFailed {
-            detail: format!("the Downloads folder is not known: {error}"),
+            reason: crate::reasons::ReasonItem::DownloadsUnknown {
+                detail: error.to_string(),
+            },
         })
 }
 
 fn place(folder: &Path, remote: &RemotePath) -> CmdResult<PathBuf> {
     let name = local_name(remote).ok_or_else(|| CommandError::FilesFailed {
-        detail: format!(
-            "{}: its name cannot be a file's name on this computer",
-            remote.display()
-        ),
+        reason: crate::reasons::ReasonItem::NameNotLocal {
+            path: remote.display().to_string(),
+        },
     })?;
     Ok(folder.join(name))
 }
@@ -420,10 +421,9 @@ fn remote_place(local: &Path, folder: &str) -> CmdResult<RemotePath> {
         .and_then(|name| name.to_str())
         .filter(|name| !name.is_empty() && !name.contains('/'))
         .ok_or_else(|| CommandError::FilesFailed {
-            detail: format!(
-                "{}: it has no name a server's file can take",
-                local.display()
-            ),
+            reason: crate::reasons::ReasonItem::NameNotRemote {
+                path: local.display().to_string(),
+            },
         })?;
     let joined = if folder.ends_with('/') {
         format!("{folder}{name}")

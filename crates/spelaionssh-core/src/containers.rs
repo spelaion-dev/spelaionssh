@@ -218,10 +218,10 @@ impl InContainer {
     }
 
     /// The command the session runs, or why there is none.
-    pub(crate) fn command(&self) -> Result<String, String> {
+    pub(crate) fn command(&self) -> Result<String, InContainerError> {
         match self {
-            InContainer::Engine(target) => target.command().map_err(|error| error.to_string()),
-            InContainer::Pod(target) => target.host_command().map_err(|error| error.to_string()),
+            InContainer::Engine(target) => target.command().map_err(InContainerError::Container),
+            InContainer::Pod(target) => target.host_command().map_err(InContainerError::Kube),
         }
     }
 
@@ -285,24 +285,70 @@ impl ContainerTarget {
     }
 }
 
+/// Why a container or pod session could not be made of its host's connection.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum InContainerError {
+    /// The host is not an SSH server.
+    #[error("containers and pods are reached over SSH only")]
+    NotSsh,
+    #[error(transparent)]
+    Container(ContainerError),
+    #[error(transparent)]
+    Kube(crate::kube::KubeError),
+}
+
 /// Why a host's containers could not be listed or changed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ContainerError {
-    /// The host could not be reached, or is not an SSH server.
+    /// The host could not be reached: what failed.
     #[error("{0}")]
     Unavailable(String),
+    /// The host is not an SSH server: containers are reached over SSH only.
+    #[error("containers are reached over SSH only")]
+    NotSsh,
+    /// This machine's engine is not on it (SSH-98).
+    #[error("{} is not on this machine", engine.program())]
+    NotHere { engine: ContainerEngine },
+    /// This machine's engine stopped before it answered.
+    #[error("{} stopped", engine.program())]
+    EngineStopped { engine: ContainerEngine },
+    /// This machine's engine could not start: the system's words.
+    #[error("{} could not start: {detail}", engine.program())]
+    EngineDidNotStart {
+        engine: ContainerEngine,
+        detail: String,
+    },
+    /// The host does not resolve now (a folder not trusted, a value not given…).
+    #[error(transparent)]
+    Unresolved(spelaionssh_config::ResolveError),
     /// The server takes no more sessions on its connection (ADR-021).
     #[error("{0}")]
     NoFreeSession(String),
     /// The name is not one a container can have: refused before anything was sent.
     #[error("`{name}` is not a container's name: {reason}")]
-    InvalidName { name: String, reason: &'static str },
+    InvalidName {
+        name: String,
+        reason: ContainerNameProblem,
+    },
     /// The engine refused, or failed: its own words.
     #[error("{engine} said: {message}", engine = engine.program())]
     Failed {
         engine: ContainerEngine,
         message: String,
     },
+}
+
+/// Why a name is not one a container can have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ContainerNameProblem {
+    #[error("it is empty")]
+    Empty,
+    #[error("it is longer than 128 characters")]
+    TooLong,
+    #[error("it starts with a letter or a digit")]
+    FirstCharacter,
+    #[error("it holds only letters, digits, `_`, `.` and `-`")]
+    Characters,
 }
 
 /// The longest container name accepted.
@@ -319,16 +365,16 @@ pub fn container_name(name: &str) -> Result<&str, ContainerError> {
     };
     let mut chars = name.chars();
     let Some(first) = chars.next() else {
-        return Err(invalid("it is empty"));
+        return Err(invalid(ContainerNameProblem::Empty));
     };
     if name.len() > MAX_CONTAINER_NAME {
-        return Err(invalid("it is longer than 128 characters"));
+        return Err(invalid(ContainerNameProblem::TooLong));
     }
     if !first.is_ascii_alphanumeric() {
-        return Err(invalid("it starts with a letter or a digit"));
+        return Err(invalid(ContainerNameProblem::FirstCharacter));
     }
     if !chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-')) {
-        return Err(invalid("it holds only letters, digits, `_`, `.` and `-`"));
+        return Err(invalid(ContainerNameProblem::Characters));
     }
     Ok(name)
 }
@@ -474,7 +520,7 @@ impl Core {
             },
             size,
         )
-        .map_err(ContainerError::Unavailable)
+        .map_err(|_| not_here(target.engine))
     }
 
     /// Runs `command`, built by this module or `kube` (ADR-022), on `key`'s host to its end: its
@@ -520,9 +566,7 @@ impl Core {
             .shell_connection_and_route(key)
             .await
             .map_err(|error| match error {
-                FilesError::NotSsh => {
-                    ContainerError::Unavailable("containers are reached over SSH only".into())
-                }
+                FilesError::NotSsh => ContainerError::NotSsh,
                 other => ContainerError::Unavailable(other.to_string()),
             })?;
         let opened = self
@@ -689,7 +733,7 @@ fn pick(
 
 /// The engine is not on this machine.
 fn not_here(engine: ContainerEngine) -> ContainerError {
-    ContainerError::Unavailable(format!("{} is not on this machine", engine.program()))
+    ContainerError::NotHere { engine }
 }
 
 /// Runs this machine's `engine` with `args` to its end, no input, with `engines`' `PATH` and
@@ -718,9 +762,10 @@ async fn run_locally(
         command.output()
     })
     .await
-    .map_err(|_| ContainerError::Unavailable(format!("{} stopped", engine.program())))?
-    .map_err(|error| {
-        ContainerError::Unavailable(format!("{} could not start: {error}", engine.program()))
+    .map_err(|_| ContainerError::EngineStopped { engine })?
+    .map_err(|error| ContainerError::EngineDidNotStart {
+        engine,
+        detail: error.to_string(),
     })?;
     Ok(Some(Ran {
         stdout: output.stdout,

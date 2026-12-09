@@ -290,7 +290,7 @@ async fn a_machine_with_no_engine_shows_nothing_and_opens_nothing() {
     );
     let opened = core.open_local_container(&engines, target("app", ContainerSession::Shell), SIZE);
     assert!(
-        matches!(&opened, Err(ContainerError::Unavailable(message)) if message.contains("docker is not on this machine")),
+        matches!(&opened, Err(error @ ContainerError::NotHere { engine: ContainerEngine::Docker }) if error.to_string().contains("docker is not on this machine")),
         "{opened:?}"
     );
     assert!(core.sessions().is_empty());

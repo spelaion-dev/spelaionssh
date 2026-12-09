@@ -851,6 +851,9 @@ export type AuditToolItem = "listConnections" | "runCommand" | "listDirectory" |
 /**  A way to authenticate, as a server's file writes it. */
 export type AuthMethodItem = "agent" | "key" | "password" | "keyboardInteractive";
 
+/**  Why the key given for an authority is not its public key. */
+export type AuthorityKeyProblemItem = "notAKeyLine" | "certificate" | "typeMismatch" | "unreadable";
+
 /**  How the person's tool that runs before connecting stopped the connection. */
 export type BeforeConnectProblemItem = 
 /**  Not one of the person's own tools. */
@@ -921,8 +924,8 @@ command: string } |
 { kind: "notFound" } | 
 /**  The connection is a team folder's: the app does not change those files. */
 { kind: "notPersonal" } | 
-/**  Something could not be read: what is wrong, as the configuration or the system said it. */
-{ kind: "unreadable"; detail: string } | 
+/**  Something could not be read: why, typed, with its values. */
+{ kind: "unreadable"; reason: ReasonItem_Deserialize } | 
 /**  The connection's or profile's file does not load: where, and why, typed. */
 { kind: "doesNotLoad"; problem: FileProblemItem_Deserialize } | 
 /**
@@ -930,25 +933,25 @@ command: string } |
  *  values. Nothing was written.
  */
 { kind: "refused"; reason: RefusalItem_Deserialize } | 
-/**  The configuration did not save the connection; its file is as it was. */
-{ kind: "notSaved"; detail: string } | 
+/**  It was not saved: why, typed, with its values. Its file is as it was. */
+{ kind: "notSaved"; reason: ReasonItem_Deserialize } | 
 /**
- *  A setting the configuration does not take: which one (`terminal.font_size`) and why.
- *  The file is as it was.
+ *  A setting the configuration does not take: which one (`terminal.font_size`) and why,
+ *  typed. The file is as it was.
  */
-{ kind: "invalidSetting"; field: string; detail: string } | 
+{ kind: "invalidSetting"; field: string; reason: SettingProblemItem } | 
 /**
- *  The configuration refused to open the connection (it is not there, its folder is not
- *  trusted, a variable has no value, it is not valid): what to do first.
+ *  It was not opened (a variable has no value, it is not valid, a program is missing): why,
+ *  typed, with its values.
  */
-{ kind: "notOpened"; detail: string } | 
-/**  The configuration did not delete the connection; its file is as it was. */
-{ kind: "notDeleted"; detail: string } | 
+{ kind: "notOpened"; reason: ReasonItem_Deserialize } | 
+/**  It was not deleted: why, typed, with its values. Its file is as it was. */
+{ kind: "notDeleted"; reason: ReasonItem_Deserialize } | 
 /**
  *  The connection test could not start (the connection or profile does not resolve, a
- *  password reference could not be read): what to do first.
+ *  password reference could not be read): why, typed, with its values.
  */
-{ kind: "notTested"; detail: string } | 
+{ kind: "notTested"; reason: ReasonItem_Deserialize } | 
 /**
  *  The connection is in a team folder the person has not trusted: nothing of it is used
  *  until they do (ADR-014). The folder's root.
@@ -966,10 +969,10 @@ command: string } |
 { kind: "teamFolderReadOnly"; folder: string } | 
 /**  The team folder cannot be reached now (a share that is down). Its root. */
 { kind: "teamFolderUnreachable"; folder: string } | 
-/**  The team folder was not opened or closed: why (not a team folder, out of reach). */
-{ kind: "folderNotOpened"; detail: string } | 
-/**  Trust was not recorded: why. The trust file is as it was. */
-{ kind: "trustNotRecorded"; detail: string } | 
+/**  The team folder was not opened or closed: why (not a team folder, out of reach), typed. */
+{ kind: "folderNotOpened"; reason: ReasonItem_Deserialize } | 
+/**  Trust was not recorded: why, typed. The trust file is as it was. */
+{ kind: "trustNotRecorded"; reason: ReasonItem_Deserialize } | 
 /**
  *  An item accepted is no longer as the person was shown it: nothing was accepted, and the
  *  review is to be read again. Its file under `.spelaion/`.
@@ -977,11 +980,11 @@ command: string } |
 { kind: "changedSinceShown"; item: string } | 
 /**
  *  An export or an import did not happen: why (a wrong passphrase or a changed file, a
- *  file that is not ours, a passphrase too short). Nothing was written.
+ *  file that is not ours, a passphrase too short), typed. Nothing was written.
  */
-{ kind: "transferNotDone"; detail: string } | 
-/**  A file operation did not happen (SSH-53): the core's message, naming the path. */
-{ kind: "filesFailed"; detail: string } | 
+{ kind: "transferNotDone"; reason: ReasonItem_Deserialize } | 
+/**  A file operation did not happen (SSH-53): why, typed, naming the path. */
+{ kind: "filesFailed"; reason: ReasonItem_Deserialize } | 
 /**
  *  The container's image has no shell, and its files are reached through one (SSH-97):
  *  nothing of them can be done. The container's name.
@@ -994,8 +997,8 @@ command: string } |
 { kind: "containerLacks"; container: string; program: string } | 
 /**  The question is no longer waiting: answered already, or its session was closed. */
 { kind: "promptGone" } | 
-/**  The key was not loaded into the agent: why, in the person's terms (never a passphrase). */
-{ kind: "keyNotLoaded"; detail: string } | 
+/**  The key was not loaded into the agent: why, typed (never a passphrase). */
+{ kind: "keyNotLoaded"; reason: ReasonItem_Deserialize } | 
 /**  The answer did not fit the question, which the core cancelled. */
 { kind: "promptCancelled" } | 
 /**
@@ -1048,8 +1051,8 @@ command: string } |
 { kind: "notFound" } | 
 /**  The connection is a team folder's: the app does not change those files. */
 { kind: "notPersonal" } | 
-/**  Something could not be read: what is wrong, as the configuration or the system said it. */
-{ kind: "unreadable"; detail: string } | 
+/**  Something could not be read: why, typed, with its values. */
+{ kind: "unreadable"; reason: ReasonItem_Serialize } | 
 /**  The connection's or profile's file does not load: where, and why, typed. */
 { kind: "doesNotLoad"; problem: FileProblemItem_Serialize } | 
 /**
@@ -1057,25 +1060,25 @@ command: string } |
  *  values. Nothing was written.
  */
 { kind: "refused"; reason: RefusalItem_Serialize } | 
-/**  The configuration did not save the connection; its file is as it was. */
-{ kind: "notSaved"; detail: string } | 
+/**  It was not saved: why, typed, with its values. Its file is as it was. */
+{ kind: "notSaved"; reason: ReasonItem_Serialize } | 
 /**
- *  A setting the configuration does not take: which one (`terminal.font_size`) and why.
- *  The file is as it was.
+ *  A setting the configuration does not take: which one (`terminal.font_size`) and why,
+ *  typed. The file is as it was.
  */
-{ kind: "invalidSetting"; field: string; detail: string } | 
+{ kind: "invalidSetting"; field: string; reason: SettingProblemItem } | 
 /**
- *  The configuration refused to open the connection (it is not there, its folder is not
- *  trusted, a variable has no value, it is not valid): what to do first.
+ *  It was not opened (a variable has no value, it is not valid, a program is missing): why,
+ *  typed, with its values.
  */
-{ kind: "notOpened"; detail: string } | 
-/**  The configuration did not delete the connection; its file is as it was. */
-{ kind: "notDeleted"; detail: string } | 
+{ kind: "notOpened"; reason: ReasonItem_Serialize } | 
+/**  It was not deleted: why, typed, with its values. Its file is as it was. */
+{ kind: "notDeleted"; reason: ReasonItem_Serialize } | 
 /**
  *  The connection test could not start (the connection or profile does not resolve, a
- *  password reference could not be read): what to do first.
+ *  password reference could not be read): why, typed, with its values.
  */
-{ kind: "notTested"; detail: string } | 
+{ kind: "notTested"; reason: ReasonItem_Serialize } | 
 /**
  *  The connection is in a team folder the person has not trusted: nothing of it is used
  *  until they do (ADR-014). The folder's root.
@@ -1093,10 +1096,10 @@ command: string } |
 { kind: "teamFolderReadOnly"; folder: string } | 
 /**  The team folder cannot be reached now (a share that is down). Its root. */
 { kind: "teamFolderUnreachable"; folder: string } | 
-/**  The team folder was not opened or closed: why (not a team folder, out of reach). */
-{ kind: "folderNotOpened"; detail: string } | 
-/**  Trust was not recorded: why. The trust file is as it was. */
-{ kind: "trustNotRecorded"; detail: string } | 
+/**  The team folder was not opened or closed: why (not a team folder, out of reach), typed. */
+{ kind: "folderNotOpened"; reason: ReasonItem_Serialize } | 
+/**  Trust was not recorded: why, typed. The trust file is as it was. */
+{ kind: "trustNotRecorded"; reason: ReasonItem_Serialize } | 
 /**
  *  An item accepted is no longer as the person was shown it: nothing was accepted, and the
  *  review is to be read again. Its file under `.spelaion/`.
@@ -1104,11 +1107,11 @@ command: string } |
 { kind: "changedSinceShown"; item: string } | 
 /**
  *  An export or an import did not happen: why (a wrong passphrase or a changed file, a
- *  file that is not ours, a passphrase too short). Nothing was written.
+ *  file that is not ours, a passphrase too short), typed. Nothing was written.
  */
-{ kind: "transferNotDone"; detail: string } | 
-/**  A file operation did not happen (SSH-53): the core's message, naming the path. */
-{ kind: "filesFailed"; detail: string } | 
+{ kind: "transferNotDone"; reason: ReasonItem_Serialize } | 
+/**  A file operation did not happen (SSH-53): why, typed, naming the path. */
+{ kind: "filesFailed"; reason: ReasonItem_Serialize } | 
 /**
  *  The container's image has no shell, and its files are reached through one (SSH-97):
  *  nothing of them can be done. The container's name.
@@ -1121,8 +1124,8 @@ command: string } |
 { kind: "containerLacks"; container: string; program: string } | 
 /**  The question is no longer waiting: answered already, or its session was closed. */
 { kind: "promptGone" } | 
-/**  The key was not loaded into the agent: why, in the person's terms (never a passphrase). */
-{ kind: "keyNotLoaded"; detail: string } | 
+/**  The key was not loaded into the agent: why, typed (never a passphrase). */
+{ kind: "keyNotLoaded"; reason: ReasonItem_Serialize } | 
 /**  The answer did not fit the question, which the core cancelled. */
 { kind: "promptCancelled" } | 
 /**
@@ -1429,6 +1432,9 @@ export type ContainerItem = {
 	labels: { [key in string]: string },
 };
 
+/**  Why a name is not one a container can have. */
+export type ContainerNameProblemItem = "empty" | "tooLong" | "firstCharacter" | "characters";
+
 /**
  *  Where a container of a tab runs: on its tab's host, over its connection, or on this machine
  *  (SSH-183). A split, a duplicate or a moved tab opens it again in the same place.
@@ -1658,7 +1664,15 @@ detail: string } | { kind: "sessionRefused"; hop: FailedHopItem; open: number } 
  */
 { kind: "beforeConnect"; tool: string; problem: BeforeConnectProblemItem } | 
 /**  A container saved as a connection was not opened on its host (SSH-96). */
-{ kind: "savedContainer"; problem: SavedContainerProblemItem } | { kind: "other"; 
+{ kind: "savedContainer"; problem: SavedContainerProblemItem } | 
+/**  The hop before `hop` could not open the channel that reaches it. */
+{ kind: "notForwarded"; hop: FailedHopItem; 
+/**  What the hop or the server said, as it said it. */
+detail: string } | { kind: "unknownEncoding"; encoding: string } | { kind: "secretsStopped" } | { kind: "noTerminal"; 
+/**  What the system said, as it said it. */
+detail: string } | { kind: "programDidNotStart"; program: string; 
+/**  What the system said, as it said it. */
+detail: string } | { kind: "other"; 
 /**  What failed, in the transport's or the system's words. */
 detail: string };
 
@@ -1675,7 +1689,15 @@ detail: string } | { kind: "sessionRefused"; hop: FailedHopItem; open: number } 
  */
 { kind: "beforeConnect"; tool: string; problem: BeforeConnectProblemItem } | 
 /**  A container saved as a connection was not opened on its host (SSH-96). */
-{ kind: "savedContainer"; problem: SavedContainerProblemItem } | { kind: "other"; 
+{ kind: "savedContainer"; problem: SavedContainerProblemItem } | 
+/**  The hop before `hop` could not open the channel that reaches it. */
+{ kind: "notForwarded"; hop: FailedHopItem; 
+/**  What the hop or the server said, as it said it. */
+detail: string } | { kind: "unknownEncoding"; encoding: string } | { kind: "secretsStopped" } | { kind: "noTerminal"; 
+/**  What the system said, as it said it. */
+detail: string } | { kind: "programDidNotStart"; program: string; 
+/**  What the system said, as it said it. */
+detail: string } | { kind: "other"; 
 /**  What failed, in the transport's or the system's words. */
 detail: string };
 
@@ -1954,6 +1976,9 @@ export type HostsFileItem_Serialize = {
 	problem: string | null,
 };
 
+/**  Why the hosts given for an authority are not host patterns. */
+export type HostsProblemItem = "empty" | "space" | "notPatterns";
+
 /**  Why an id cannot be a connection's. */
 export type IdProblemItem = "empty" | "emptyPart" | "dotName" | "badCharacter" | "spaceOrDot" | "reserved" | "underscore";
 
@@ -2159,6 +2184,9 @@ export type KnownHostsItem_Serialize = {
 	user: HostsFileItem_Serialize | null,
 	teams: HostsFileItem_Serialize[],
 };
+
+/**  What a name refused before `kubectl` runs was to be. */
+export type KubeNameItem = "context" | "namespace" | "pod" | "container" | "port" | "service" | "label" | "labelValue" | "sentToHost";
 
 /**  What a Kubernetes forward reaches, as `kubectl` names it. */
 export type KubeTargetItem = { kind: "pod"; name: string } | { kind: "service"; name: string };
@@ -2396,6 +2424,9 @@ export type OwnToolItem_Serialize = {
 	/**  Seconds it may run before a session connects; `null` for the default. */
 	timeLimit: number | null,
 };
+
+/**  What the person settles in the app for a server's files to be reached (MCP-4). */
+export type PersonActionItem = "acceptKey" | "giveSecret" | "checkKey";
 
 /**  A pod: its phase and its containers' names. */
 export type PodItem = {
@@ -2663,6 +2694,287 @@ export type QuickOpened_Serialize = {
 	session: SessionIdItem,
 	target: QuickItem_Serialize,
 };
+
+/**
+ *  Why something was not saved, deleted, opened, tested, trusted, exported or loaded, with its
+ *  values. `detail` is what the system, a server or another program said; `message` is this
+ *  program's English not typed yet (see the module's documentation).
+ */
+export type ReasonItem = ReasonItem_Serialize | ReasonItem_Deserialize;
+
+/**
+ *  Why something was not saved, deleted, opened, tested, trusted, exported or loaded, with its
+ *  values. `detail` is what the system, a server or another program said; `message` is this
+ *  program's English not typed yet (see the module's documentation).
+ */
+export type ReasonItem_Deserialize = 
+/**  The system refused to read or write a file: which, and its words. */
+{ kind: "io"; file: string; detail: string } | 
+/**  The system refused, with no file to name: its words. */
+{ kind: "system"; detail: string } | 
+/**  What would be written does not read back as what was given: refused rather than written. */
+{ kind: "wouldNotReadBack"; file: string; detail: string } | 
+/**  The file as it is does not load, so it is not written over and nothing in it is lost. */
+{ kind: "fileDoesNotLoad"; problem: FileProblemItem_Deserialize } | 
+/**  The team folder is not open. */
+{ kind: "folderNotOpen"; folder: string } | 
+/**  The folder has no `.spelaion` directory. */
+{ kind: "notTeamFolder"; path: string } | 
+/**  The folder could not be reached: the system's words. */
+{ kind: "folderUnreachable"; path: string; detail: string } | 
+/**  Per-person values not given yet, by name. */
+{ kind: "missingVariables"; names: string[] } | 
+/**
+ *  The files do not make a usable connection: the configuration's own English, not typed
+ *  yet.
+ */
+{ kind: "invalidConnection"; connection: string; message: string } | 
+/**  It is a shell of this computer, not a server. */
+{ kind: "localShellNotServer"; connection: string } | 
+/**  A Telnet device: what this needs is reached over SSH only. */
+{ kind: "notSsh" } | 
+/**  A program named by its path, and there is no such file. */
+{ kind: "programNotFile"; program: string } | 
+/**  A program named by its name, found in no folder of the `PATH`. */
+{ kind: "programNotOnPath"; program: string } | 
+/**  The system did not start a program: its full path, and the system's words. */
+{ kind: "programDidNotStart"; program: string; detail: string } | 
+/**  A password of the route could not be read: the core's English, not typed yet. */
+{ kind: "secretsNotRead"; message: string } | 
+/**  Reading the route's passwords stopped before it ended. */
+{ kind: "secretsStopped" } | 
+/**  There is no system keychain here. */
+{ kind: "keychainUnavailable" } | 
+/**  The keychain answered with an error: the entry, and its words. */
+{ kind: "keychainFailed"; entry: string; detail: string } | 
+/**  The keychain accepted a value and does not hold it afterwards. */
+{ kind: "keychainNotKept"; entry: string } | 
+/**  A key file's path is empty. */
+{ kind: "keyPathEmpty" } | 
+/**  A file is there already: nothing was written over it. */
+{ kind: "keyExists"; path: string } | 
+/**  The passphrase does not open the key. */
+{ kind: "keyWrongPassphrase"; path: string } | 
+/**  It is not a key this program reads: the transport's English, not typed yet. */
+{ kind: "notAKey"; path: string; message: string } | 
+/**  What was written does not read back, so nothing was replaced. */
+{ kind: "keyNotReadBack"; path: string } | 
+/**  Only a key the page lists is loaded into an agent. */
+{ kind: "keyNotListed"; path: string } | 
+/**  The key could not be read: the transport's English, not typed yet. */
+{ kind: "keyUnreadable"; message: string } | 
+/**  The agent is not running: its own or the system's words. */
+{ kind: "agentNotRunning"; agent: AgentKindItem; detail: string } | 
+/**  The agent refused the key: its words. */
+{ kind: "agentRefused"; agent: AgentKindItem; detail: string } | 
+/**  The agent is not looked for on this system. */
+{ kind: "agentNotHere"; agent: AgentKindItem } | 
+/**  The line is not the one shown any more: the file changed. Its line counts from 1. */
+{ kind: "hostLineGone"; file: string; line: number } | 
+/**  The hosts given for an authority are not host patterns. */
+{ kind: "invalidHosts"; problem: HostsProblemItem } | 
+/**  The key given for an authority is not its public key. */
+{ kind: "invalidAuthorityKey"; problem: AuthorityKeyProblemItem } | 
+/**  The file is the person's own `known_hosts`, which the app never writes. */
+{ kind: "notTheAppsFile"; file: string } | { kind: "stateFolder"; path: string; detail: string } | { kind: "stateOpen"; path: string; detail: string } | { kind: "stateNewer"; path: string; found: number; supported: number } | { kind: "stateNotShared"; path: string; mode: string } | { kind: "stateMigration"; path: string; version: number; detail: string } | { kind: "stateDatabase"; path: string; detail: string } | { kind: "stateFolderNotText"; folder: string } | { kind: "stateThread"; path: string; detail: string } | { kind: "stateStopped" } | 
+/**  The name cannot be a profile's: which, and why. */
+{ kind: "invalidProfileName"; name: string; problem: IdProblemItem } | 
+/**  The profile does not make a usable route: the configuration's English, not typed yet. */
+{ kind: "invalidProfile"; message: string } | 
+/**  Servers name the profile as their route. */
+{ kind: "profileInUse"; name: string; servers: string[] } | 
+/**  There is a profile of that name already. */
+{ kind: "profileExists"; name: string } | 
+/**  The profile's file does not load. */
+{ kind: "profileDoesNotLoad"; name: string } | 
+/**  There is no profile of that name in the personal folder. */
+{ kind: "noProfile"; name: string } | { kind: "invalidSchemeId"; id: string } | { kind: "builtInScheme"; id: string } | 
+/**  The scheme is not one the file can hold: the configuration's English, not typed yet. */
+{ kind: "invalidScheme"; message: string } | { kind: "noScheme"; id: string } | 
+/**  A scheme has 16 colors: how many were given. */
+{ kind: "schemeColors"; found: number } | 
+/**  The tools are not a list the file can hold: the configuration's English, not typed yet. */
+{ kind: "invalidTools"; message: string } | 
+/**
+ *  A snippet, or a file of snippets, is not one the app takes: the configuration's
+ *  English, not typed yet.
+ */
+{ kind: "invalidSnippet"; message: string } | 
+/**  There is no snippet of that id. */
+{ kind: "noSnippet"; id: string } | { kind: "noTool"; server: string; name: string } | { kind: "toolNotSetUp"; name: string } | { kind: "toolNoPort"; name: string } | { kind: "routeNoHops" } | { kind: "kubernetesForward" } | { kind: "unknownServer"; server: string } | 
+/**  No cluster entry of that id (CONT-12). */
+{ kind: "unknownCluster"; cluster: string } | { kind: "needsSecondConfirmation"; server: string; environment?: EnvironmentNameItem | null } | { kind: "notAsked"; what: string } | { kind: "notNamedSecret"; entry: string } | { kind: "invalidVariableName"; name: string } | { kind: "emptyVariable"; name: string } | { kind: "invalidContainerName"; name: string; problem: ContainerNameProblemItem } | 
+/**  The engine refused, or failed: its own words. */
+{ kind: "engineSaid"; engine: string; detail: string } | 
+/**  The server takes no more sessions on its connection: its words. */
+{ kind: "noFreeSession"; detail: string } | 
+/**  The host could not be reached: the core's English, not typed yet. */
+{ kind: "hostUnavailable"; message: string } | { kind: "engineNotHere"; engine: string } | { kind: "engineStopped"; engine: string } | { kind: "engineDidNotStart"; engine: string; detail: string } | 
+/**  `kubectl` is not on the machine that runs it: the core's English, not typed yet. */
+{ kind: "kubectlMissing"; message: string } | { kind: "kubeBadName"; what: KubeNameItem; name: string } | 
+/**  The cluster refused the credentials: `kubectl`'s words. */
+{ kind: "kubeUnauthorized"; detail: string } | { kind: "kubeForbidden"; detail: string } | { kind: "kubeUnreachable"; detail: string } | { kind: "kubectlTimedOut"; seconds: number } | { kind: "kubectlFailed"; detail: string } | 
+/**  `kubectl`'s answer is not the JSON it gives: the reader's words. */
+{ kind: "kubectlUnreadable"; detail: string } | { kind: "noWorkload"; workload: string; name: string; namespace: string } | { kind: "noPods" } | { kind: "portForwardOnHost" } | { kind: "sessionGone"; session: number } | { kind: "groupGone"; group: number } | 
+/**  The server could not be reached for its files: the core's English, not typed yet. */
+{ kind: "filesUnavailable"; message: string } | 
+/**  The server could not be reached, for a reason only the person settles in the app. */
+{ kind: "filesNeedPerson"; action: PersonActionItem; message: string } | 
+/**  The server has no SFTP subsystem: its words. */
+{ kind: "noSftp"; detail: string } | { kind: "noSuchFile"; path: string } | { kind: "permissionDenied"; path: string } | 
+/**  The server refused: the path, and its words. */
+{ kind: "fileFailed"; path: string; detail: string } | { kind: "notARegularFile"; path: string } | { kind: "fileTimedOut"; path: string } | { kind: "connectionLost"; path: string; server: string } | { kind: "channelClosed"; path: string; server: string } | { kind: "unknownNameEncoding"; encoding: string } | { kind: "notInNameEncoding"; name: string; encoding: string } | { kind: "notAFolder"; path: string } | 
+/**  The home folder is not known: the system's words. */
+{ kind: "homeUnknown"; detail: string } | 
+/**  The Downloads folder is not known: the system's words. */
+{ kind: "downloadsUnknown"; detail: string } | 
+/**  A server's file whose name cannot be a file's on this computer. */
+{ kind: "nameNotLocal"; path: string } | 
+/**  A file of this computer with no name a server's file can take. */
+{ kind: "nameNotRemote"; path: string } | { kind: "wrongPassphraseOrChanged" } | { kind: "notOurs" } | { kind: "tooLarge" } | { kind: "passphraseTooShort"; min: number } | 
+/**  The file could not be encrypted: the system's words. */
+{ kind: "encryptionFailed"; detail: string } | { kind: "passphrasesDiffer" } | { kind: "invalidItemName"; name: string; problem: IdProblemItem } | 
+/**  An item does not load: the configuration's English, not typed yet. */
+{ kind: "itemDoesNotLoad"; message: string } | 
+/**  The text is not a link: the URL reader's words. */
+{ kind: "notALink"; url: string; detail: string } | { kind: "linkHasNoHost"; url: string } | { kind: "linkScheme"; scheme: string } | { kind: "quickEmpty" } | { kind: "quickScheme"; scheme: string } | { kind: "quickNoUser"; host: string } | { kind: "quickTelnetUser" } | { kind: "quickNoHost" } | { kind: "quickPort"; port: string } | { kind: "quickHost" };
+
+/**
+ *  Why something was not saved, deleted, opened, tested, trusted, exported or loaded, with its
+ *  values. `detail` is what the system, a server or another program said; `message` is this
+ *  program's English not typed yet (see the module's documentation).
+ */
+export type ReasonItem_Serialize = 
+/**  The system refused to read or write a file: which, and its words. */
+{ kind: "io"; file: string; detail: string } | 
+/**  The system refused, with no file to name: its words. */
+{ kind: "system"; detail: string } | 
+/**  What would be written does not read back as what was given: refused rather than written. */
+{ kind: "wouldNotReadBack"; file: string; detail: string } | 
+/**  The file as it is does not load, so it is not written over and nothing in it is lost. */
+{ kind: "fileDoesNotLoad"; problem: FileProblemItem_Serialize } | 
+/**  The team folder is not open. */
+{ kind: "folderNotOpen"; folder: string } | 
+/**  The folder has no `.spelaion` directory. */
+{ kind: "notTeamFolder"; path: string } | 
+/**  The folder could not be reached: the system's words. */
+{ kind: "folderUnreachable"; path: string; detail: string } | 
+/**  Per-person values not given yet, by name. */
+{ kind: "missingVariables"; names: string[] } | 
+/**
+ *  The files do not make a usable connection: the configuration's own English, not typed
+ *  yet.
+ */
+{ kind: "invalidConnection"; connection: string; message: string } | 
+/**  It is a shell of this computer, not a server. */
+{ kind: "localShellNotServer"; connection: string } | 
+/**  A Telnet device: what this needs is reached over SSH only. */
+{ kind: "notSsh" } | 
+/**  A program named by its path, and there is no such file. */
+{ kind: "programNotFile"; program: string } | 
+/**  A program named by its name, found in no folder of the `PATH`. */
+{ kind: "programNotOnPath"; program: string } | 
+/**  The system did not start a program: its full path, and the system's words. */
+{ kind: "programDidNotStart"; program: string; detail: string } | 
+/**  A password of the route could not be read: the core's English, not typed yet. */
+{ kind: "secretsNotRead"; message: string } | 
+/**  Reading the route's passwords stopped before it ended. */
+{ kind: "secretsStopped" } | 
+/**  There is no system keychain here. */
+{ kind: "keychainUnavailable" } | 
+/**  The keychain answered with an error: the entry, and its words. */
+{ kind: "keychainFailed"; entry: string; detail: string } | 
+/**  The keychain accepted a value and does not hold it afterwards. */
+{ kind: "keychainNotKept"; entry: string } | 
+/**  A key file's path is empty. */
+{ kind: "keyPathEmpty" } | 
+/**  A file is there already: nothing was written over it. */
+{ kind: "keyExists"; path: string } | 
+/**  The passphrase does not open the key. */
+{ kind: "keyWrongPassphrase"; path: string } | 
+/**  It is not a key this program reads: the transport's English, not typed yet. */
+{ kind: "notAKey"; path: string; message: string } | 
+/**  What was written does not read back, so nothing was replaced. */
+{ kind: "keyNotReadBack"; path: string } | 
+/**  Only a key the page lists is loaded into an agent. */
+{ kind: "keyNotListed"; path: string } | 
+/**  The key could not be read: the transport's English, not typed yet. */
+{ kind: "keyUnreadable"; message: string } | 
+/**  The agent is not running: its own or the system's words. */
+{ kind: "agentNotRunning"; agent: AgentKindItem; detail: string } | 
+/**  The agent refused the key: its words. */
+{ kind: "agentRefused"; agent: AgentKindItem; detail: string } | 
+/**  The agent is not looked for on this system. */
+{ kind: "agentNotHere"; agent: AgentKindItem } | 
+/**  The line is not the one shown any more: the file changed. Its line counts from 1. */
+{ kind: "hostLineGone"; file: string; line: number } | 
+/**  The hosts given for an authority are not host patterns. */
+{ kind: "invalidHosts"; problem: HostsProblemItem } | 
+/**  The key given for an authority is not its public key. */
+{ kind: "invalidAuthorityKey"; problem: AuthorityKeyProblemItem } | 
+/**  The file is the person's own `known_hosts`, which the app never writes. */
+{ kind: "notTheAppsFile"; file: string } | { kind: "stateFolder"; path: string; detail: string } | { kind: "stateOpen"; path: string; detail: string } | { kind: "stateNewer"; path: string; found: number; supported: number } | { kind: "stateNotShared"; path: string; mode: string } | { kind: "stateMigration"; path: string; version: number; detail: string } | { kind: "stateDatabase"; path: string; detail: string } | { kind: "stateFolderNotText"; folder: string } | { kind: "stateThread"; path: string; detail: string } | { kind: "stateStopped" } | 
+/**  The name cannot be a profile's: which, and why. */
+{ kind: "invalidProfileName"; name: string; problem: IdProblemItem } | 
+/**  The profile does not make a usable route: the configuration's English, not typed yet. */
+{ kind: "invalidProfile"; message: string } | 
+/**  Servers name the profile as their route. */
+{ kind: "profileInUse"; name: string; servers: string[] } | 
+/**  There is a profile of that name already. */
+{ kind: "profileExists"; name: string } | 
+/**  The profile's file does not load. */
+{ kind: "profileDoesNotLoad"; name: string } | 
+/**  There is no profile of that name in the personal folder. */
+{ kind: "noProfile"; name: string } | { kind: "invalidSchemeId"; id: string } | { kind: "builtInScheme"; id: string } | 
+/**  The scheme is not one the file can hold: the configuration's English, not typed yet. */
+{ kind: "invalidScheme"; message: string } | { kind: "noScheme"; id: string } | 
+/**  A scheme has 16 colors: how many were given. */
+{ kind: "schemeColors"; found: number } | 
+/**  The tools are not a list the file can hold: the configuration's English, not typed yet. */
+{ kind: "invalidTools"; message: string } | 
+/**
+ *  A snippet, or a file of snippets, is not one the app takes: the configuration's
+ *  English, not typed yet.
+ */
+{ kind: "invalidSnippet"; message: string } | 
+/**  There is no snippet of that id. */
+{ kind: "noSnippet"; id: string } | { kind: "noTool"; server: string; name: string } | { kind: "toolNotSetUp"; name: string } | { kind: "toolNoPort"; name: string } | { kind: "routeNoHops" } | { kind: "kubernetesForward" } | { kind: "unknownServer"; server: string } | 
+/**  No cluster entry of that id (CONT-12). */
+{ kind: "unknownCluster"; cluster: string } | { kind: "needsSecondConfirmation"; server: string; environment: EnvironmentNameItem | null } | { kind: "notAsked"; what: string } | { kind: "notNamedSecret"; entry: string } | { kind: "invalidVariableName"; name: string } | { kind: "emptyVariable"; name: string } | { kind: "invalidContainerName"; name: string; problem: ContainerNameProblemItem } | 
+/**  The engine refused, or failed: its own words. */
+{ kind: "engineSaid"; engine: string; detail: string } | 
+/**  The server takes no more sessions on its connection: its words. */
+{ kind: "noFreeSession"; detail: string } | 
+/**  The host could not be reached: the core's English, not typed yet. */
+{ kind: "hostUnavailable"; message: string } | { kind: "engineNotHere"; engine: string } | { kind: "engineStopped"; engine: string } | { kind: "engineDidNotStart"; engine: string; detail: string } | 
+/**  `kubectl` is not on the machine that runs it: the core's English, not typed yet. */
+{ kind: "kubectlMissing"; message: string } | { kind: "kubeBadName"; what: KubeNameItem; name: string } | 
+/**  The cluster refused the credentials: `kubectl`'s words. */
+{ kind: "kubeUnauthorized"; detail: string } | { kind: "kubeForbidden"; detail: string } | { kind: "kubeUnreachable"; detail: string } | { kind: "kubectlTimedOut"; seconds: number } | { kind: "kubectlFailed"; detail: string } | 
+/**  `kubectl`'s answer is not the JSON it gives: the reader's words. */
+{ kind: "kubectlUnreadable"; detail: string } | { kind: "noWorkload"; workload: string; name: string; namespace: string } | { kind: "noPods" } | { kind: "portForwardOnHost" } | { kind: "sessionGone"; session: number } | { kind: "groupGone"; group: number } | 
+/**  The server could not be reached for its files: the core's English, not typed yet. */
+{ kind: "filesUnavailable"; message: string } | 
+/**  The server could not be reached, for a reason only the person settles in the app. */
+{ kind: "filesNeedPerson"; action: PersonActionItem; message: string } | 
+/**  The server has no SFTP subsystem: its words. */
+{ kind: "noSftp"; detail: string } | { kind: "noSuchFile"; path: string } | { kind: "permissionDenied"; path: string } | 
+/**  The server refused: the path, and its words. */
+{ kind: "fileFailed"; path: string; detail: string } | { kind: "notARegularFile"; path: string } | { kind: "fileTimedOut"; path: string } | { kind: "connectionLost"; path: string; server: string } | { kind: "channelClosed"; path: string; server: string } | { kind: "unknownNameEncoding"; encoding: string } | { kind: "notInNameEncoding"; name: string; encoding: string } | { kind: "notAFolder"; path: string } | 
+/**  The home folder is not known: the system's words. */
+{ kind: "homeUnknown"; detail: string } | 
+/**  The Downloads folder is not known: the system's words. */
+{ kind: "downloadsUnknown"; detail: string } | 
+/**  A server's file whose name cannot be a file's on this computer. */
+{ kind: "nameNotLocal"; path: string } | 
+/**  A file of this computer with no name a server's file can take. */
+{ kind: "nameNotRemote"; path: string } | { kind: "wrongPassphraseOrChanged" } | { kind: "notOurs" } | { kind: "tooLarge" } | { kind: "passphraseTooShort"; min: number } | 
+/**  The file could not be encrypted: the system's words. */
+{ kind: "encryptionFailed"; detail: string } | { kind: "passphrasesDiffer" } | { kind: "invalidItemName"; name: string; problem: IdProblemItem } | 
+/**  An item does not load: the configuration's English, not typed yet. */
+{ kind: "itemDoesNotLoad"; message: string } | 
+/**  The text is not a link: the URL reader's words. */
+{ kind: "notALink"; url: string; detail: string } | { kind: "linkHasNoHost"; url: string } | { kind: "linkScheme"; scheme: string } | { kind: "quickEmpty" } | { kind: "quickScheme"; scheme: string } | { kind: "quickNoUser"; host: string } | { kind: "quickTelnetUser" } | { kind: "quickNoHost" } | { kind: "quickPort"; port: string } | { kind: "quickHost" };
 
 /**  Why the configuration refused to save, move or delete a connection. Nothing was written. */
 export type RefusalItem = RefusalItem_Serialize | RefusalItem_Deserialize;
@@ -3095,6 +3407,9 @@ export type SessionStateItem_Deserialize = { state: "connecting"; stage: Connect
 /**  The life of a session, as the core owns it. */
 export type SessionStateItem_Serialize = { state: "connecting"; stage: ConnectStageItem } | { state: "connected" } | { state: "disconnected"; reason: DisconnectReasonItem_Serialize } | { state: "failed"; failure: FailureItem_Serialize } | { state: "closed" };
 
+/**  Why a setting cannot have its value; the setting itself is named beside it. */
+export type SettingProblemItem = { kind: "interfaceSize"; found: number } | { kind: "fontName" } | { kind: "fontSize"; found: number } | { kind: "scrollback"; found: number } | { kind: "termType" } | { kind: "schemeName" } | { kind: "windowTitle" } | { kind: "unknownPlaceholder"; placeholder: string } | { kind: "keepaliveInterval"; found: number } | { kind: "x11Display"; display: string } | { kind: "lockUnusedKeys"; found: number } | { kind: "controlCharacter" } | { kind: "argumentsWithoutProgram" } | { kind: "notFullPath"; path: string } | { kind: "logFolderNotFullPath" } | { kind: "logFileNameLength"; max: number } | { kind: "logFileNameSeparator" } | { kind: "unclosedPlaceholder" } | { kind: "unknownLogPlaceholder"; placeholder: string; known: string[] } | { kind: "notCommandId"; command: string } | { kind: "shortcut"; command: string; problem: ShortcutProblemItem };
+
 /**  The settings were saved: every window applies them. */
 export type SettingsChanged = SettingsChanged_Serialize | SettingsChanged_Deserialize;
 
@@ -3306,6 +3621,9 @@ export type SettingsState_Serialize = {
 	/**  The file does not load: the defaults apply, and saving is refused until it is fixed. */
 	problem: FileProblemItem_Serialize | null,
 };
+
+/**  Why a shortcut is not one the app takes. */
+export type ShortcutProblemItem = { kind: "noKey" } | { kind: "modifiers"; keys: string } | { kind: "notAKey"; key: string } | { kind: "needsCtrlOrAlt"; keys: string };
 
 export type SidebarSideItem = "left" | "right";
 

@@ -369,8 +369,8 @@ impl Actor {
                 return Some(SessionState::Failed {
                     failure: Failure {
                         stage: self.stage(),
-                        kind: FailureKind::Other {
-                            detail: unknown.to_string(),
+                        kind: FailureKind::UnknownEncoding {
+                            encoding: unknown.0.clone(),
                         },
                         message: unknown.to_string(),
                     },
@@ -569,9 +569,9 @@ impl Actor {
                             failure: Failure {
                                 stage: ConnectStage::Opening,
                                 kind: FailureKind::Other {
-                                    detail: error.clone(),
+                                    detail: error.to_string(),
                                 },
-                                message: error,
+                                message: error.to_string(),
                             },
                         });
                     }
@@ -752,12 +752,10 @@ impl Actor {
         programs: &Arc<dyn Programs>,
     ) -> Result<(Plan, Vec<Option<String>>), Box<Failure>> {
         let stage = self.stage();
-        let failure = |message: String| {
+        let failure = |kind: FailureKind, message: String| {
             Box::new(Failure {
                 stage: stage.clone(),
-                kind: FailureKind::Other {
-                    detail: message.clone(),
-                },
+                kind,
                 message,
             })
         };
@@ -771,8 +769,22 @@ impl Actor {
             )
         })
         .await
-        .map_err(|_| failure("reading the route's passwords stopped".into()))?
-        .map_err(|error| failure(error.for_person()))?;
+        .map_err(|_| {
+            failure(
+                FailureKind::SecretsStopped,
+                "reading the route's passwords stopped".into(),
+            )
+        })?
+        .map_err(|error| {
+            // The secret error's sentence is this program's, not typed yet (SSH-206).
+            let said = error.for_person();
+            failure(
+                FailureKind::Other {
+                    detail: said.clone(),
+                },
+                said,
+            )
+        })?;
         Ok((route::plan(connection, read.secrets), read.remember_in))
     }
 
@@ -992,14 +1004,22 @@ impl Actor {
         let mut pty = match crate::local::LocalPty::spawn(program, args, env, directory, self.size)
         {
             Ok(pty) => pty,
-            Err(message) => {
+            Err(error) => {
                 return Some(SessionState::Failed {
                     failure: Failure {
                         stage: ConnectStage::Opening,
-                        kind: FailureKind::Other {
-                            detail: message.clone(),
+                        message: error.to_string(),
+                        kind: match error {
+                            crate::local::SpawnError::NoTerminal { detail } => {
+                                FailureKind::NoTerminal { detail }
+                            }
+                            crate::local::SpawnError::DidNotStart { program, detail } => {
+                                FailureKind::ProgramDidNotStart {
+                                    program: program.display().to_string(),
+                                    detail,
+                                }
+                            }
                         },
-                        message,
                     },
                 });
             }
@@ -1668,6 +1688,10 @@ pub(crate) fn failure_kind(error: &TransportError) -> FailureKind {
             },
             detail: message.clone(),
         },
+        TransportError::Tunnel { hop, host, message } => FailureKind::NotForwarded {
+            hop: FailedHop::at(*hop, host),
+            detail: message.clone(),
+        },
         TransportError::Hop { message, .. } | TransportError::Other(message) => {
             FailureKind::Other {
                 detail: message.clone(),
@@ -1848,5 +1872,41 @@ async fn ask_container(
         // The engine has no such container any more.
         (Ok(()), Some(code)) if code != 127 => ContainerAnswer::Stopped,
         _ => ContainerAnswer::Unknown,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The transport's own conditions arrive typed, with only what a server said as text; a
+    /// changed key stays the blocking kind it was.
+    #[test]
+    fn a_hop_that_could_not_open_the_channel_is_typed() {
+        let error = TransportError::Tunnel {
+            hop: 1,
+            host: "web-1".into(),
+            message: "administratively prohibited".into(),
+        };
+        assert_eq!(
+            failure_kind(&error),
+            FailureKind::NotForwarded {
+                hop: FailedHop::at(1, "web-1"),
+                detail: "administratively prohibited".into(),
+            }
+        );
+        assert_eq!(
+            error.to_string(),
+            "hop 2 (web-1): the previous hop could not open the channel: administratively prohibited"
+        );
+        assert_eq!(crate::core::PersonAction::of(&error), None);
+    }
+
+    #[test]
+    fn an_encoding_nobody_knows_is_typed_with_its_label() {
+        let Err(unknown) = Charset::for_label("klingon-8") else {
+            panic!("klingon-8 is known")
+        };
+        assert_eq!(unknown.0, "klingon-8");
     }
 }

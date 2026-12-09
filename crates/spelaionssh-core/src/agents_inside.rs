@@ -787,6 +787,9 @@ fn kube_failure(error: crate::kube::KubeError) -> Failure {
         KubeError::Failed { .. } => "kubectl failed",
         KubeError::Unreadable { .. } => "kubectl's answer could not be read",
         KubeError::NoWorkload { .. } => "the entry's workload is not there",
+        KubeError::NotSsh => "the host that runs kubectl is not an SSH server",
+        KubeError::Unresolved(_) => "the host that runs kubectl does not resolve",
+        KubeError::PortForwardOnHost => "a port-forward runs only this machine's kubectl",
     };
     Failure::new(error.to_string(), audited)
 }

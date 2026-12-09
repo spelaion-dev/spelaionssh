@@ -45,6 +45,19 @@ const READS_IN_FLIGHT: usize = 8;
 ///
 /// Its fields drop in this order on purpose: the output first, so the reader thread is never
 /// left blocked on a full channel while ConPTY's close waits for its output to be read.
+/// Why a local shell did not start: no pseudo-terminal, or its program did not start. `detail`
+/// is the system's words.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum SpawnError {
+    #[error("no pseudo-terminal: {detail}")]
+    NoTerminal { detail: String },
+    #[error("{} could not start: {detail}", program.display())]
+    DidNotStart {
+        program: std::path::PathBuf,
+        detail: String,
+    },
+}
+
 pub(crate) struct LocalPty {
     /// What the program writes, as it comes.
     pub(crate) output: mpsc::Receiver<Vec<u8>>,
@@ -64,10 +77,13 @@ impl LocalPty {
         env: &[(String, String)],
         directory: Option<&Path>,
         size: TerminalSize,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, SpawnError> {
+        let no_terminal = |error: &dyn std::fmt::Display| SpawnError::NoTerminal {
+            detail: error.to_string(),
+        };
         let pair = native_pty_system()
             .openpty(pty_size(size))
-            .map_err(|error| format!("no pseudo-terminal: {error}"))?;
+            .map_err(|error| no_terminal(&error))?;
         let mut command = portable_pty::CommandBuilder::new(program);
         command.args(args);
         for (name, value) in env {
@@ -81,21 +97,24 @@ impl LocalPty {
                 }
             }
         }
-        let mut child = pair
-            .slave
-            .spawn_command(command)
-            .map_err(|error| format!("{} could not start: {error}", program.display()))?;
+        let mut child =
+            pair.slave
+                .spawn_command(command)
+                .map_err(|error| SpawnError::DidNotStart {
+                    program: program.to_path_buf(),
+                    detail: error.to_string(),
+                })?;
         // The program holds the other end; this side only keeps the master.
         drop(pair.slave);
         let killer = child.clone_killer();
         let mut reader = pair
             .master
             .try_clone_reader()
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| no_terminal(&error))?;
         let writer = pair
             .master
             .take_writer()
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| no_terminal(&error))?;
         let (sender, output) = mpsc::channel(READS_IN_FLIGHT);
         std::thread::spawn(move || {
             let mut buffer = vec![0u8; 64 * 1024];

@@ -159,6 +159,19 @@ export function failureText(kind: FailureKindItem): StateText {
     }
     case "savedContainer":
       return savedContainerText(kind.problem);
+    case "notForwarded":
+      return {
+        key: "session.failure.notForwarded",
+        values: { hop: String(kind.hop.number), host: kind.hop.host, detail: kind.detail },
+      };
+    case "unknownEncoding":
+      return { key: "session.failure.unknownEncoding", values: { encoding: kind.encoding } };
+    case "secretsStopped":
+      return { key: "session.failure.secretsStopped", values: {} };
+    case "noTerminal":
+      return { key: "session.failure.noTerminal", values: { detail: kind.detail } };
+    case "programDidNotStart":
+      return { key: "session.failure.programDidNotStart", values: { program: kind.program, detail: kind.detail } };
     case "other":
       return { key: "session.failure.other", values: { detail: kind.detail } };
     default: {
@@ -254,6 +267,11 @@ export function refusedKey(state: SessionStateItem): {
     case "cancelled":
     case "beforeConnect":
     case "savedContainer":
+    case "notForwarded":
+    case "unknownEncoding":
+    case "secretsStopped":
+    case "noTerminal":
+    case "programDidNotStart":
     case "other":
       return null;
     default: {

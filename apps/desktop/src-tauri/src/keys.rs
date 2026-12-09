@@ -10,8 +10,8 @@ use specta::Type;
 use spelaionssh_config::expand_home;
 use spelaionssh_core::keys::{KeyEntry, canonical};
 use spelaionssh_core::{
-    AgentError, AgentKey, AgentKind, AgentState, KeyFile, Secret, add_key_file, agent_state,
-    change_passphrase, generate_key, public_line, save_as_openssh,
+    AgentKey, AgentKind, AgentState, KeyFile, Secret, add_key_file, agent_state, change_passphrase,
+    generate_key, public_line, save_as_openssh,
 };
 use spelaionssh_desktop_macros::command;
 use tauri::{State, WebviewWindow};
@@ -217,9 +217,7 @@ pub async fn add_key(path: String) -> CmdResult<()> {
     let personal = spelaionssh_config::personal_folder().ok_or(CommandError::NoPersonalFolder)?;
     spelaionssh_config::add_key_file(&personal, &path)
         .map(|_| ())
-        .map_err(|error| CommandError::NotSaved {
-            detail: error.to_string(),
-        })
+        .map_err(|error| crate::reasons::not_saved(crate::reasons::added_keys(error)))
 }
 
 /// Removes a key file the person added from the page's list; the file itself is not touched.
@@ -228,9 +226,7 @@ pub async fn remove_key(path: String) -> CmdResult<()> {
     let personal = spelaionssh_config::personal_folder().ok_or(CommandError::NoPersonalFolder)?;
     spelaionssh_config::remove_key_file(&personal, Path::new(&path))
         .map(|_| ())
-        .map_err(|error| CommandError::NotSaved {
-            detail: error.to_string(),
-        })
+        .map_err(|error| crate::reasons::not_saved(crate::reasons::added_keys(error)))
 }
 
 /// "Forget passphrase": deletes the key's passphrase from the system keychain. The next
@@ -244,9 +240,7 @@ pub async fn forget_key_passphrase(
     sessions
         .prompts
         .forget_passphrase_in_keychain(Path::new(&path))
-        .map_err(|error| CommandError::NotSaved {
-            detail: error.to_string(),
-        })
+        .map_err(|error| crate::reasons::not_saved(crate::reasons::keychain(error)))
 }
 
 /// Loads one of the page's keys into `agent`, asking in this window for its passphrase if it
@@ -263,7 +257,9 @@ pub async fn load_key_into_agent(
     let path = PathBuf::from(path);
     if !sessions.keys_now()?.iter().any(|entry| entry.path == path) {
         return Err(CommandError::KeyNotLoaded {
-            detail: format!("{} is not one of the keys listed", path.display()),
+            reason: crate::reasons::ReasonItem::KeyNotListed {
+                path: path.display().to_string(),
+            },
         });
     }
     let name = path.file_name().map_or_else(
@@ -271,21 +267,15 @@ pub async fn load_key_into_agent(
         |name| name.to_string_lossy().into_owned(),
     );
     let interaction = crate::prompts::interaction(&sessions.prompts, &window, name);
-    match add_key_file(agent.into(), &path, &interaction).await {
-        Ok(()) => Ok(()),
-        Err(AgentError::Cancelled) => Err(CommandError::PromptCancelled),
-        Err(error) => Err(CommandError::KeyNotLoaded {
-            detail: error.to_string(),
-        }),
-    }
+    add_key_file(agent.into(), &path, &interaction)
+        .await
+        .map_err(|error| crate::reasons::agent(error).into_error(crate::reasons::key_not_loaded))
 }
 
 /// A key file could not be made or changed: the transport's reason, which never holds a
 /// passphrase or a key.
 fn key_file_failed(error: spelaionssh_core::KeyFileError) -> CommandError {
-    CommandError::NotSaved {
-        detail: error.to_string(),
-    }
+    crate::reasons::not_saved(crate::reasons::key_file(error))
 }
 
 /// A passphrase the page sent, or none: an empty one is none.
@@ -360,9 +350,7 @@ fn make_private_folder(folder: &Path) -> CmdResult<()> {
     }
     builder
         .create(folder)
-        .map_err(|error| CommandError::NotSaved {
-            detail: format!("{}: {error}", folder.display()),
-        })
+        .map_err(|error| crate::reasons::not_saved(crate::reasons::io(folder, &error)))
 }
 
 /// Lists a key file on the page, unless it is listed already.
@@ -370,9 +358,7 @@ fn remember_on_page(file: &Path) -> CmdResult<()> {
     let personal = spelaionssh_config::personal_folder().ok_or(CommandError::NoPersonalFolder)?;
     spelaionssh_config::add_key_file(&personal, &file.display().to_string())
         .map(|_| ())
-        .map_err(|error| CommandError::NotSaved {
-            detail: error.to_string(),
-        })
+        .map_err(|error| crate::reasons::not_saved(crate::reasons::added_keys(error)))
 }
 
 /// "Copy public key": the key's public line (`ssh-ed25519 AAAA… comment`), read from its file
@@ -439,9 +425,7 @@ pub async fn install_key_on_server(
     let interaction = crate::prompts::interaction(&sessions.prompts, &window, key.id.to_string());
     core.install_public_key(&key, &line, interaction)
         .await
-        .map_err(|error| CommandError::NotSaved {
-            detail: error.to_string(),
-        })
+        .map_err(|error| crate::reasons::files(error).into_error(crate::reasons::not_saved))
 }
 
 #[cfg(test)]

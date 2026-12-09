@@ -2,8 +2,9 @@
 //! crosses to the page. What the page must tell apart is a variant, never a message to search
 //! in (`docs/contracts.md`, "Errors"); its text comes from the page's translations. A reason
 //! with values (a refusal, a file that does not load) is typed for the page to word in its
-//! language (SSH-153); a `detail` is still the configuration's own message, shown as it is,
-//! where it is not typed yet.
+//! language (SSH-153); so is why something was not saved, deleted, opened, tested, trusted,
+//! exported or loaded, a [`ReasonItem`](crate::reasons::ReasonItem) (SSH-206). A `detail` left
+//! here is what another program said (the updater, the X server) or not typed yet.
 
 use serde::Serialize;
 
@@ -31,9 +32,9 @@ pub enum CommandError {
     /// The connection is a team folder's: the app does not change those files.
     #[error("a team folder's connection is not changed from here")]
     NotPersonal,
-    /// Something could not be read: what is wrong, as the configuration or the system said it.
-    #[error("it could not be read: {detail}")]
-    Unreadable { detail: String },
+    /// Something could not be read: why, typed, with its values.
+    #[error("it could not be read: {reason:?}")]
+    Unreadable { reason: crate::reasons::ReasonItem },
     /// The connection's or profile's file does not load: where, and why, typed.
     #[error("its file does not load: {}", problem.file)]
     DoesNotLoad {
@@ -45,24 +46,27 @@ pub enum CommandError {
     Refused {
         reason: crate::refusals::RefusalItem,
     },
-    /// The configuration did not save the connection; its file is as it was.
-    #[error("not saved: {detail}")]
-    NotSaved { detail: String },
-    /// A setting the configuration does not take: which one (`terminal.font_size`) and why.
-    /// The file is as it was.
-    #[error("`{field}`: {detail}")]
-    InvalidSetting { field: String, detail: String },
-    /// The configuration refused to open the connection (it is not there, its folder is not
-    /// trusted, a variable has no value, it is not valid): what to do first.
-    #[error("not opened: {detail}")]
-    NotOpened { detail: String },
-    /// The configuration did not delete the connection; its file is as it was.
-    #[error("not deleted: {detail}")]
-    NotDeleted { detail: String },
+    /// It was not saved: why, typed, with its values. Its file is as it was.
+    #[error("not saved: {reason:?}")]
+    NotSaved { reason: crate::reasons::ReasonItem },
+    /// A setting the configuration does not take: which one (`terminal.font_size`) and why,
+    /// typed. The file is as it was.
+    #[error("`{field}`: {reason:?}")]
+    InvalidSetting {
+        field: String,
+        reason: crate::reasons::SettingProblemItem,
+    },
+    /// It was not opened (a variable has no value, it is not valid, a program is missing): why,
+    /// typed, with its values.
+    #[error("not opened: {reason:?}")]
+    NotOpened { reason: crate::reasons::ReasonItem },
+    /// It was not deleted: why, typed, with its values. Its file is as it was.
+    #[error("not deleted: {reason:?}")]
+    NotDeleted { reason: crate::reasons::ReasonItem },
     /// The connection test could not start (the connection or profile does not resolve, a
-    /// password reference could not be read): what to do first.
-    #[error("not tested: {detail}")]
-    NotTested { detail: String },
+    /// password reference could not be read): why, typed, with its values.
+    #[error("not tested: {reason:?}")]
+    NotTested { reason: crate::reasons::ReasonItem },
     /// The connection is in a team folder the person has not trusted: nothing of it is used
     /// until they do (ADR-014). The folder's root.
     #[error("its team folder {folder} is not trusted yet")]
@@ -78,23 +82,23 @@ pub enum CommandError {
     /// The team folder cannot be reached now (a share that is down). Its root.
     #[error("its team folder {folder} cannot be reached")]
     TeamFolderUnreachable { folder: String },
-    /// The team folder was not opened or closed: why (not a team folder, out of reach).
-    #[error("the folder was not opened: {detail}")]
-    FolderNotOpened { detail: String },
-    /// Trust was not recorded: why. The trust file is as it was.
-    #[error("nothing was trusted: {detail}")]
-    TrustNotRecorded { detail: String },
+    /// The team folder was not opened or closed: why (not a team folder, out of reach), typed.
+    #[error("the folder was not opened: {reason:?}")]
+    FolderNotOpened { reason: crate::reasons::ReasonItem },
+    /// Trust was not recorded: why, typed. The trust file is as it was.
+    #[error("nothing was trusted: {reason:?}")]
+    TrustNotRecorded { reason: crate::reasons::ReasonItem },
     /// An item accepted is no longer as the person was shown it: nothing was accepted, and the
     /// review is to be read again. Its file under `.spelaion/`.
     #[error("{item} changed again since it was shown: nothing was accepted")]
     ChangedSinceShown { item: String },
     /// An export or an import did not happen: why (a wrong passphrase or a changed file, a
-    /// file that is not ours, a passphrase too short). Nothing was written.
-    #[error("not done: {detail}")]
-    TransferNotDone { detail: String },
-    /// A file operation did not happen (SSH-53): the core's message, naming the path.
-    #[error("{detail}")]
-    FilesFailed { detail: String },
+    /// file that is not ours, a passphrase too short), typed. Nothing was written.
+    #[error("not done: {reason:?}")]
+    TransferNotDone { reason: crate::reasons::ReasonItem },
+    /// A file operation did not happen (SSH-53): why, typed, naming the path.
+    #[error("the file operation did not happen: {reason:?}")]
+    FilesFailed { reason: crate::reasons::ReasonItem },
     /// The container's image has no shell, and its files are reached through one (SSH-97):
     /// nothing of them can be done. The container's name.
     #[error("the container {container} has no shell")]
@@ -106,9 +110,9 @@ pub enum CommandError {
     /// The question is no longer waiting: answered already, or its session was closed.
     #[error("the question is no longer waiting")]
     PromptGone,
-    /// The key was not loaded into the agent: why, in the person's terms (never a passphrase).
-    #[error("the key was not loaded: {detail}")]
-    KeyNotLoaded { detail: String },
+    /// The key was not loaded into the agent: why, typed (never a passphrase).
+    #[error("the key was not loaded: {reason:?}")]
+    KeyNotLoaded { reason: crate::reasons::ReasonItem },
     /// The answer did not fit the question, which the core cancelled.
     #[error("the answer did not fit the question, which was cancelled")]
     PromptCancelled,

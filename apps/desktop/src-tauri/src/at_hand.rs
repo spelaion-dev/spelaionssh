@@ -51,9 +51,7 @@ pub async fn at_hand(state: State<'_, AtHandState>) -> CmdResult<AtHandItem> {
     let list = held(&state)?
         .list()
         .await
-        .map_err(|error| CommandError::Unreadable {
-            detail: error.to_string(),
-        })?;
+        .map_err(|error| crate::reasons::unreadable(crate::reasons::store(error)))?;
     Ok(AtHandItem {
         pinned: list.pinned.iter().map(ConnectionKeyItem::from).collect(),
         recent: list.recent.iter().map(ConnectionKeyItem::from).collect(),
@@ -70,9 +68,7 @@ pub async fn pin_connection(
     held(&state)?
         .pin(&key.into())
         .await
-        .map_err(|error| CommandError::NotSaved {
-            detail: error.to_string(),
-        })?;
+        .map_err(|error| crate::reasons::not_saved(crate::reasons::store(error)))?;
     let _ = AtHandChanged.emit(&app);
     Ok(())
 }
@@ -87,9 +83,7 @@ pub async fn unpin_connection(
     held(&state)?
         .unpin(&key.into())
         .await
-        .map_err(|error| CommandError::NotSaved {
-            detail: error.to_string(),
-        })?;
+        .map_err(|error| crate::reasons::not_saved(crate::reasons::store(error)))?;
     let _ = AtHandChanged.emit(&app);
     Ok(())
 }

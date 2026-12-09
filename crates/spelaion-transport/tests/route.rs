@@ -702,8 +702,10 @@ async fn unreachable_hops_are_reported() {
     let mut spec = two_hops(&host, port);
     spec.hops[1].host = "does-not-exist".into();
     match Route::connect(&spec, &known.known(), TestUi::accepting()).await {
-        Err(TransportError::Connect { hop: 1, host, .. }) => assert_eq!(host, "does-not-exist"),
-        other => panic!("expected a connection error at hop 2: {:?}", other.err()),
+        // Hop 1 is up, and cannot open the channel to hop 2 (SSH-206: typed apart from a
+        // connection refused at hop 2 itself).
+        Err(TransportError::Tunnel { hop: 1, host, .. }) => assert_eq!(host, "does-not-exist"),
+        other => panic!("expected hop 1 not to reach hop 2: {:?}", other.err()),
     }
 }
 
@@ -724,8 +726,8 @@ async fn a_route_that_skips_a_hop_fails_there() {
         ..Default::default()
     };
     match Route::connect(&spec, &known.known(), TestUi::accepting()).await {
-        Err(TransportError::Connect { hop: 1, host, .. }) => assert_eq!(host, "target"),
-        other => panic!("expected a connection error at hop 2: {:?}", other.err()),
+        Err(TransportError::Tunnel { hop: 1, host, .. }) => assert_eq!(host, "target"),
+        other => panic!("expected hop 1 not to reach hop 2: {:?}", other.err()),
     }
 }
 

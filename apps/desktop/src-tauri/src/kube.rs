@@ -8,10 +8,10 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use spelaionssh_core::Joining;
 use spelaionssh_core::kube::{
-    KubeError, Kubectl, OpenAllError, Pod, PodPhase, PodTarget, Workload, WorkloadKind,
+    KubeError, Kubectl, Pod, PodPhase, PodTarget, Workload, WorkloadKind,
 };
-use spelaionssh_core::{GroupError, Joining};
 use spelaionssh_desktop_macros::command;
 use tauri::{State, WebviewWindow};
 
@@ -156,9 +156,7 @@ pub struct InputGroupItem {
 }
 
 fn failed(error: KubeError) -> CommandError {
-    CommandError::NotOpened {
-        detail: error.to_string(),
-    }
+    crate::reasons::kube(error).into_error(crate::reasons::not_opened)
 }
 
 /// The `kubectl` of `key`'s host, asking in the window that called.
@@ -308,13 +306,7 @@ pub async fn open_workload(
             joining,
             interaction,
         )
-        .map_err(|error| match error {
-            OpenAllError::NoPods => CommandError::NotOpened {
-                detail: error.to_string(),
-            },
-            OpenAllError::Kube(error) => failed(error),
-            OpenAllError::Group(error) => grouped(error),
-        })?;
+        .map_err(|error| crate::reasons::open_all(error).into_error(crate::reasons::not_opened))?;
     Ok(OpenedWorkloadItem {
         group: u32::try_from(group.0).unwrap_or(u32::MAX),
         pods: targets
@@ -326,12 +318,6 @@ pub async fn open_workload(
             })
             .collect(),
     })
-}
-
-fn grouped(error: GroupError) -> CommandError {
-    CommandError::NotOpened {
-        detail: error.to_string(),
-    }
 }
 
 /// The input groups the core has now (ADR-009): the page reads them again at each change, and

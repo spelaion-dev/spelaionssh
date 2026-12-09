@@ -170,10 +170,13 @@ fn personal() -> CmdResult<std::path::PathBuf> {
     personal_folder().ok_or(CommandError::NoPersonalFolder)
 }
 
-fn file_error(error: SnippetFileError, wrap: fn(String) -> CommandError) -> CommandError {
+fn file_error(
+    error: SnippetFileError,
+    wrap: fn(crate::reasons::ReasonItem) -> CommandError,
+) -> CommandError {
     match error {
         SnippetFileError::NotFound(_) => CommandError::NotFound,
-        other => wrap(other.to_string()),
+        other => wrap(crate::reasons::snippet_file(other)),
     }
 }
 
@@ -215,14 +218,14 @@ pub async fn save_snippet(id: Option<String>, draft: SnippetDraft) -> CmdResult<
         button: draft.button.then_some(true),
     };
     spelaionssh_config::save_snippet(&personal()?, id.as_deref(), &snippet)
-        .map_err(|error| file_error(error, |detail| CommandError::NotSaved { detail }))
+        .map_err(|error| file_error(error, crate::reasons::not_saved))
 }
 
 /// Deletes the snippet `id`'s file.
 #[command]
 pub async fn delete_snippet(id: String) -> CmdResult<()> {
     spelaionssh_config::delete_snippet(&personal()?, &id)
-        .map_err(|error| file_error(error, |detail| CommandError::NotDeleted { detail }))
+        .map_err(|error| file_error(error, crate::reasons::not_deleted))
 }
 
 /// The line each of `sessions` would get from `line`. Nothing is sent.
@@ -315,15 +318,11 @@ pub enum SnippetImportItem {
 #[command]
 pub async fn export_snippets(path: String) -> CmdResult<u32> {
     let (snippets, _) = spelaionssh_config::load_snippets(&personal()?);
-    let text = spelaionssh_config::export_snippets(&snippets).map_err(|error| {
-        CommandError::TransferNotDone {
-            detail: error.to_string(),
-        }
-    })?;
+    let text = spelaionssh_config::export_snippets(&snippets)
+        .map_err(|error| crate::reasons::transfer_not_done(crate::reasons::snippet_file(error)))?;
     let path = std::path::Path::new(path.trim());
-    std::fs::write(path, text).map_err(|error| CommandError::TransferNotDone {
-        detail: format!("{}: {error}", path.display()),
-    })?;
+    std::fs::write(path, text)
+        .map_err(|error| crate::reasons::transfer_not_done(crate::reasons::io(path, &error)))?;
     Ok(u32::try_from(snippets.len()).unwrap_or(u32::MAX))
 }
 
@@ -331,15 +330,10 @@ pub async fn export_snippets(path: String) -> CmdResult<u32> {
 #[command]
 pub async fn import_snippets(path: String) -> CmdResult<Vec<SnippetImportItem>> {
     let path = std::path::Path::new(path.trim());
-    let text = std::fs::read_to_string(path).map_err(|error| CommandError::TransferNotDone {
-        detail: format!("{}: {error}", path.display()),
-    })?;
-    let report =
-        spelaionssh_config::import_snippets(&personal()?, path, &text).map_err(|error| {
-            CommandError::TransferNotDone {
-                detail: error.to_string(),
-            }
-        })?;
+    let text = std::fs::read_to_string(path)
+        .map_err(|error| crate::reasons::transfer_not_done(crate::reasons::io(path, &error)))?;
+    let report = spelaionssh_config::import_snippets(&personal()?, path, &text)
+        .map_err(|error| crate::reasons::transfer_not_done(crate::reasons::snippet_file(error)))?;
     Ok(report
         .into_iter()
         .map(|(id, outcome)| match outcome {

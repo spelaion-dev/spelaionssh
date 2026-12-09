@@ -65,7 +65,8 @@ pub use keygen::{
 };
 pub use knock::{Knock, KnockProtocol, KnockSequence, knock};
 pub use known_hosts_page::{
-    HostPatterns, HostsFile, KnownHostLine, KnownHostsError, KnownHostsListing, LineKind,
+    AuthorityKeyProblem, HostPatterns, HostsFile, HostsProblem, KnownHostLine, KnownHostsError,
+    KnownHostsListing, LineKind,
 };
 pub use log::{AuthOutcome, ChannelKind, HostKeyVerdict, LogEvent, Via};
 pub use route::{ByteStream, Route};
@@ -603,6 +604,15 @@ pub enum TransportError {
         /// How many session channels the connection had open when the server refused: the
         /// limit it learned for that connection.
         open: usize,
+    },
+
+    /// The hop before `hop` is up, but it could not open the channel that reaches `hop`;
+    /// `message` is what it or the server said.
+    #[error("hop {} ({host}): the previous hop could not open the channel: {message}", hop + 1)]
+    Tunnel {
+        hop: usize,
+        host: String,
+        message: String,
     },
 
     #[error("hop {} ({host}): {message}", hop + 1)]

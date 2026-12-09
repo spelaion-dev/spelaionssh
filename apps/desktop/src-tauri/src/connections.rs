@@ -1063,9 +1063,7 @@ pub async fn connection_inherited(key: ConnectionKeyItem) -> CmdResult<Vec<Inher
     own_server(&config, &key)?;
     let inherited = config
         .inherited(&key)
-        .map_err(|error| CommandError::Unreadable {
-            detail: error.to_string(),
-        })?;
+        .map_err(|error| crate::reasons::resolve(error).into_error(crate::reasons::unreadable))?;
     let base = key.folder.as_ref().map_or_else(
         || config.personal_folder().to_path_buf(),
         |root| root.as_path().join(spelaionssh_config::TEAM_DIR),
@@ -1244,27 +1242,11 @@ impl From<ReviewItemView> for ItemReview {
 }
 
 fn folder_error(error: OpenFolderError) -> CommandError {
-    match error {
-        OpenFolderError::NotTeamFolder { .. }
-        | OpenFolderError::NotOpen { .. }
-        | OpenFolderError::Unreachable { .. }
-        | OpenFolderError::Refused(_)
-        | OpenFolderError::Io { .. } => CommandError::FolderNotOpened {
-            detail: error.to_string(),
-        },
-    }
+    crate::reasons::folder_not_opened(crate::reasons::open_folder(error))
 }
 
 fn trust_error(error: TrustError) -> CommandError {
-    match error {
-        TrustError::ChangedSinceShown { item } => CommandError::ChangedSinceShown { item },
-        TrustError::Refused(_)
-        | TrustError::NotOpen(_)
-        | TrustError::NotTrusted(_)
-        | TrustError::Io { .. } => CommandError::TrustNotRecorded {
-            detail: error.to_string(),
-        },
-    }
+    crate::reasons::trust(error).into_error(crate::reasons::trust_not_recorded)
 }
 
 /// Opens the team folder at `path` (its root, or its `.spelaion` directory), remembered for the
@@ -1304,8 +1286,8 @@ pub async fn team_folder_review(root: String) -> CmdResult<Vec<ReviewItemView>> 
         FolderTrust::Unreachable => Err(CommandError::TeamFolderUnreachable {
             folder: root_text(&root),
         }),
-        FolderTrust::Untrusted | FolderTrust::NotOpen => Err(CommandError::TrustNotRecorded {
-            detail: TrustError::NotTrusted(root).to_string(),
+        FolderTrust::Untrusted | FolderTrust::NotOpen => Err(CommandError::TeamFolderUntrusted {
+            folder: root_text(&root),
         }),
     }
 }

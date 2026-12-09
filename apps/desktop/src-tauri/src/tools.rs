@@ -8,8 +8,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_config::{
-    Config, ConnectionKey, OwnTool, ToolDefinition, ToolsWriteError, personal_folder,
-    read_own_tools, save_own_tools,
+    Config, ConnectionKey, OwnTool, ToolDefinition, personal_folder, read_own_tools, save_own_tools,
 };
 use spelaionssh_core::tools::{
     ToolAvailability, ToolEvent, ToolId, ToolState, ToolSummary, tool_availability,
@@ -279,7 +278,9 @@ pub async fn tool_start(
     let id = core
         .start_tool(&key, &tool, interaction)
         .await
-        .map_err(|detail| CommandError::NotOpened { detail })?;
+        .map_err(|error| {
+            crate::reasons::start_tool(error).into_error(crate::reasons::not_opened)
+        })?;
     Ok(ToolIdItem(id.0))
 }
 
@@ -345,15 +346,8 @@ pub async fn tools_page() -> CmdResult<ToolsPageItem> {
 pub async fn save_tools(tools: Vec<OwnToolItem>) -> CmdResult<()> {
     let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
     let tools: Vec<OwnTool> = tools.into_iter().map(OwnTool::from).collect();
-    save_own_tools(&personal, &tools).map_err(|error| match error {
-        ToolsWriteError::Invalid(detail) => CommandError::NotSaved { detail },
-        ToolsWriteError::Broken(problem) => CommandError::Unreadable {
-            detail: problem.to_string(),
-        },
-        ToolsWriteError::Io { .. } => CommandError::NotSaved {
-            detail: error.to_string(),
-        },
-    })
+    save_own_tools(&personal, &tools)
+        .map_err(|error| crate::reasons::not_saved(crate::reasons::tools_write(error)))
 }
 
 #[cfg(test)]

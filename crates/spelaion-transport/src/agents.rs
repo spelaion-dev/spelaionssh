@@ -83,15 +83,12 @@ pub enum AgentError {
     Key(String),
     #[error("the passphrase was not given")]
     Cancelled,
-    #[error("the {agent} is not running: {why}")]
-    NotRunning { agent: &'static str, why: String },
-    #[error("the {agent} refused the key: {message}")]
-    Refused {
-        agent: &'static str,
-        message: String,
-    },
-    #[error("the {agent} is not looked for on this system")]
-    NotHere { agent: &'static str },
+    #[error("the {} is not running: {why}", agent.name())]
+    NotRunning { agent: AgentKind, why: String },
+    #[error("the {} refused the key: {message}", agent.name())]
+    Refused { agent: AgentKind, message: String },
+    #[error("the {} is not looked for on this system", agent.name())]
+    NotHere { agent: AgentKind },
 }
 
 type Agent = AgentClient<Box<dyn AgentStream + Send + Unpin + 'static>>;
@@ -223,16 +220,13 @@ pub async fn add_key_file(
     ui: &Arc<dyn Interaction>,
 ) -> Result<(), AgentError> {
     if !AgentKind::on_this_system().contains(&kind) {
-        return Err(AgentError::NotHere { agent: kind.name() });
+        return Err(AgentError::NotHere { agent: kind });
     }
     // The agent first: no passphrase is asked for one that is not there.
     let mut agent = match reach(kind).await {
         Ok(agent) => agent,
         Err(AgentState::NotRunning { why } | AgentState::Failed { message: why }) => {
-            return Err(AgentError::NotRunning {
-                agent: kind.name(),
-                why,
-            });
+            return Err(AgentError::NotRunning { agent: kind, why });
         }
         Err(AgentState::Answering { .. }) => unreachable!("reach never answers with keys"),
     };
@@ -246,7 +240,7 @@ pub async fn add_key_file(
         .add_identity(&key, &[])
         .await
         .map_err(|e| AgentError::Refused {
-            agent: kind.name(),
+            agent: kind,
             message: e.to_string(),
         })
 }

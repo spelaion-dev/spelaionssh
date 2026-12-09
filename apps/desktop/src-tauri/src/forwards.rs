@@ -229,9 +229,7 @@ pub async fn connection_forwards(key: ConnectionKeyItem) -> CmdResult<Vec<Forwar
     let key: spelaionssh_core::ConnectionKey = key.into();
     let resolved = config
         .resolve(&key)
-        .map_err(|error| CommandError::NotOpened {
-            detail: error.to_string(),
-        })?;
+        .map_err(|error| crate::reasons::resolve(error).into_error(crate::reasons::not_opened))?;
     Ok(resolved.forwards.iter().map(ForwardItem::from).collect())
 }
 
@@ -250,9 +248,7 @@ pub async fn forwards_start(
     let key: spelaionssh_core::ConnectionKey = key.into();
     let resolved = crate::sessions::load_config(&personal)
         .resolve(&key)
-        .map_err(|error| CommandError::NotOpened {
-            detail: error.to_string(),
-        })?;
+        .map_err(|error| crate::reasons::resolve(error).into_error(crate::reasons::not_opened))?;
     let mut started = Vec::new();
     for forward in resolved.forwards.iter().filter_map(forward_of) {
         let interaction =
@@ -260,7 +256,9 @@ pub async fn forwards_start(
         let id = core
             .open_forward(&key, forward, interaction)
             .await
-            .map_err(|detail| CommandError::NotOpened { detail })?;
+            .map_err(|error| {
+                crate::reasons::open_forward(error).into_error(crate::reasons::not_opened)
+            })?;
         started.push(ForwardIdItem(id.0));
     }
     Ok(started)

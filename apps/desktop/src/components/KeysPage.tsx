@@ -281,10 +281,7 @@ function LoadKey({
     setSending(false);
     if (result.status === "ok") onLoaded();
     else if (result.error.kind === "promptCancelled") onCancel();
-    else if (result.error.kind === "keyNotLoaded") setFailure(t("keys.notLoaded", { detail: result.error.detail }));
-    else {
-      setFailure(t("keys.notLoaded", { detail: sayText(t, errorDetail(result.error)) }));
-    }
+    else setFailure(t("keys.notLoaded", { detail: sayText(t, errorDetail(result.error)) }));
   };
   return (
     <Dialog title={t("keys.loadTitle", { agent: agentText })} size="sm" onCancel={onCancel}>

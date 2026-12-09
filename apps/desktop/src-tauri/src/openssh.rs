@@ -95,9 +95,8 @@ fn chosen(path: &str) -> PathBuf {
 }
 
 fn read(file: &Path) -> CmdResult<OpenSshImport> {
-    let text = std::fs::read_to_string(file).map_err(|error| CommandError::Unreadable {
-        detail: format!("{}: {error}", file.display()),
-    })?;
+    let text = std::fs::read_to_string(file)
+        .map_err(|error| crate::reasons::unreadable(crate::reasons::io(file, &error)))?;
     Ok(import_openssh(&text, IMPORT_FOLDER))
 }
 

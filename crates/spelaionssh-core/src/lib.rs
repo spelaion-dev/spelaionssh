@@ -90,10 +90,11 @@ pub use view::{
 
 /// What an adapter needs of the crates below, so it depends on the core alone for them.
 pub use spelaion_transport::{
-    AgentError, AgentKey, AgentKind, AgentState, AnotherConnection, HostInfo, HostPatterns,
-    HostsFile, Interaction, KeyFile, KeyFileError, KeyPassphraseAnswer, KnownHostLine, KnownHosts,
-    KnownHostsError, KnownHostsListing, LineKind, NonInteractive, PasswordHop, Secret,
-    SecretRequest, ToolBeforeConnecting, add_key_file, agent_state, change_passphrase,
-    generate_key, public_line, save_as_openssh,
+    AgentError, AgentKey, AgentKind, AgentState, AnotherConnection, AuthorityKeyProblem, HostInfo,
+    HostPatterns, HostsFile, HostsProblem, Interaction, KeyFile, KeyFileError, KeyPassphraseAnswer,
+    KnownHostLine, KnownHosts, KnownHostsError, KnownHostsListing, LineKind, NonInteractive,
+    PasswordHop, Secret, SecretRequest, ToolBeforeConnecting, add_key_file, agent_state,
+    change_passphrase, generate_key, public_line, save_as_openssh,
 };
 pub use spelaionssh_config::{Config, ConnectionKey, FieldChange, ResolveError};
+pub use spelaionssh_store::StoreError;

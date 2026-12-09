@@ -184,7 +184,7 @@ pub(crate) async fn run(definition: &ToolDefinition, values: &ToolValues) -> Ran
     };
     let program = match crate::tools::find_program(&definition.program) {
         Ok(program) => program,
-        Err(detail) => return failed(detail),
+        Err(missing) => return failed(missing.to_string()),
     };
     let arguments = match tool_arguments(&definition.args, values) {
         Ok(arguments) => arguments,

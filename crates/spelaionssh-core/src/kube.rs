@@ -55,7 +55,13 @@ pub enum KubeError {
     #[error("kubectl is not on this machine ({why}): install it, or set its path in the settings")]
     NotInstalled { why: String },
     #[error("`{name}` cannot be a {what}: nothing was run")]
-    BadName { what: &'static str, name: String },
+    BadName { what: KubeName, name: String },
+    /// The host that runs `kubectl` is not an SSH server.
+    #[error("containers and pods are reached over SSH only")]
+    NotSsh,
+    /// The host that runs `kubectl` does not resolve now.
+    #[error(transparent)]
+    Unresolved(spelaionssh_config::ResolveError),
     /// The cluster refused the credentials: expired, revoked, or none.
     #[error("the cluster refused the credentials: {message}")]
     Unauthorized { message: String },
@@ -71,6 +77,10 @@ pub enum KubeError {
     HostUnavailable { message: String },
     #[error("kubectl failed: {message}")]
     Failed { message: String },
+    /// A port-forward runs this machine's `kubectl`, never a host's: it would listen on the
+    /// host's loopback.
+    #[error("a port-forward runs this machine's kubectl, not a host's")]
+    PortForwardOnHost,
     /// `kubectl` answered something that is not the JSON it gives.
     #[error("kubectl's answer could not be read: {why}")]
     Unreadable { why: String },
@@ -81,6 +91,29 @@ pub enum KubeError {
         name: String,
         namespace: String,
     },
+}
+
+/// What a name refused before `kubectl` runs was to be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum KubeName {
+    #[error("context")]
+    Context,
+    #[error("namespace")]
+    Namespace,
+    #[error("pod")]
+    Pod,
+    #[error("container")]
+    Container,
+    #[error("port")]
+    Port,
+    #[error("service")]
+    Service,
+    #[error("label")]
+    Label,
+    #[error("label value")]
+    LabelValue,
+    #[error("name to send to a host")]
+    SentToHost,
 }
 
 /// A namespace and whether it is in use.
@@ -228,8 +261,11 @@ impl Kubectl {
                 why: format!("`{program}` is not a program"),
             });
         }
-        let program = crate::tools::find_program(program.trim())
-            .map_err(|why| KubeError::NotInstalled { why })?;
+        let program = crate::tools::find_program(program.trim()).map_err(|missing| {
+            KubeError::NotInstalled {
+                why: missing.to_string(),
+            }
+        })?;
         Ok(Self {
             way: Way::Local {
                 program,
@@ -423,16 +459,14 @@ impl Kubectl {
         } = &self.way
         else {
             // On a host it would listen on the host's loopback, not on this machine's.
-            return Err(KubeError::Failed {
-                message: "a port-forward runs this machine's kubectl, not a host's".into(),
-            });
+            return Err(KubeError::PortForwardOnHost);
         };
         let mut args = vec!["port-forward".into(), context_arg(context)?];
         args.push(namespace_arg(namespace)?);
         args.push("--address=127.0.0.1".into());
         let (kind, name) = match &target {
-            KubeTarget::Pod(name) => ("pod", name),
-            KubeTarget::Service(name) => ("service", name),
+            KubeTarget::Pod(name) => (KubeName::Pod, name),
+            KubeTarget::Service(name) => (KubeName::Service, name),
         };
         if !dns_subdomain(name) {
             return Err(KubeError::BadName {
@@ -442,7 +476,7 @@ impl Kubectl {
         }
         if to_port == 0 {
             return Err(KubeError::BadName {
-                what: "port",
+                what: KubeName::Port,
                 name: to_port.to_string(),
             });
         }
@@ -525,7 +559,7 @@ async fn run_for_agent(
 ) -> Result<Vec<u8>, KubeError> {
     if let Some(unsafe_arg) = args.iter().find(|arg| !bare(arg)) {
         return Err(KubeError::BadName {
-            what: "name to send to a host",
+            what: KubeName::SentToHost,
             name: unsafe_arg.clone(),
         });
     }
@@ -686,7 +720,7 @@ async fn run_on_host(
 ) -> Result<Vec<u8>, KubeError> {
     if let Some(unsafe_arg) = args.iter().find(|arg| !bare(arg)) {
         return Err(KubeError::BadName {
-            what: "name to send to a host",
+            what: KubeName::SentToHost,
             name: unsafe_arg.clone(),
         });
     }
@@ -699,7 +733,12 @@ async fn run_on_host(
             | crate::containers::ContainerError::NoFreeSession(message) => {
                 KubeError::HostUnavailable { message }
             }
+            crate::containers::ContainerError::NotSsh => KubeError::NotSsh,
+            crate::containers::ContainerError::Unresolved(error) => KubeError::Unresolved(error),
             other @ (crate::containers::ContainerError::InvalidName { .. }
+            | crate::containers::ContainerError::NotHere { .. }
+            | crate::containers::ContainerError::EngineStopped { .. }
+            | crate::containers::ContainerError::EngineDidNotStart { .. }
             | crate::containers::ContainerError::Failed { .. }) => KubeError::Failed {
                 message: other.to_string(),
             },
@@ -760,7 +799,7 @@ impl PodTarget {
         let mut args = vec![context_arg(&self.context)?, namespace_arg(&self.namespace)?];
         if !dns_subdomain(&self.pod) {
             return Err(KubeError::BadName {
-                what: "pod",
+                what: KubeName::Pod,
                 name: self.pod.clone(),
             });
         }
@@ -768,7 +807,7 @@ impl PodTarget {
         if let Some(container) = &self.container {
             if !dns_label(container) {
                 return Err(KubeError::BadName {
-                    what: "container",
+                    what: KubeName::Container,
                     name: container.clone(),
                 });
             }
@@ -776,7 +815,7 @@ impl PodTarget {
         }
         if let Some(unsafe_arg) = args.iter().find(|arg| !bare(arg)) {
             return Err(KubeError::BadName {
-                what: "name to send to a host",
+                what: KubeName::SentToHost,
                 name: unsafe_arg.clone(),
             });
         }
@@ -923,7 +962,7 @@ fn context_arg(context: &str) -> Result<String, KubeError> {
         && !context.chars().any(char::is_control);
     if !fits {
         return Err(KubeError::BadName {
-            what: "context",
+            what: KubeName::Context,
             name: context.to_owned(),
         });
     }
@@ -933,7 +972,7 @@ fn context_arg(context: &str) -> Result<String, KubeError> {
 fn namespace_arg(namespace: &str) -> Result<String, KubeError> {
     if !dns_label(namespace) {
         return Err(KubeError::BadName {
-            what: "namespace",
+            what: KubeName::Namespace,
             name: namespace.to_owned(),
         });
     }
@@ -945,13 +984,13 @@ fn selector_arg(selector: &BTreeMap<String, String>) -> Result<String, KubeError
     for (key, value) in selector {
         if !label_key(key) {
             return Err(KubeError::BadName {
-                what: "label",
+                what: KubeName::Label,
                 name: key.clone(),
             });
         }
         if !(value.is_empty() || label_name(value)) {
             return Err(KubeError::BadName {
-                what: "label value",
+                what: KubeName::LabelValue,
                 name: value.clone(),
             });
         }

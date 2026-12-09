@@ -8,10 +8,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::config::folders_above;
-use crate::folder::{SERVERS_DIR, invalid_id_reason, server_path};
+use crate::folder::{SERVERS_DIR, invalid_id, server_path};
 use crate::inherit::{Field, inherit};
 use crate::model::{FOLDER_FILE, parse_folder, parse_server};
-use crate::profiles::{parse_profile, profile_path};
+use crate::profiles::{parse_profile, profile_file};
 use crate::{Config, ConnectionId, ConnectionKey, FolderFile, ProfileFile, ServerFile, atomic};
 
 /// One personal file, as its text on disk.
@@ -35,7 +35,10 @@ pub struct PersonalItems {
 #[derive(Debug, thiserror::Error)]
 pub enum TransferFileError {
     #[error("`{name}` cannot be a name here: {reason}")]
-    InvalidName { name: String, reason: &'static str },
+    InvalidName {
+        name: String,
+        reason: crate::IdProblem,
+    },
     #[error("{0}")]
     DoesNotLoad(String),
     #[error("{}: {source}", file.display())]
@@ -55,7 +58,7 @@ fn folder_path(personal: &Path, path: &str) -> Result<PathBuf, TransferFileError
     if path.is_empty() {
         return Ok(servers.join(FOLDER_FILE));
     }
-    if let Some(reason) = invalid_id_reason(path) {
+    if let Some(reason) = invalid_id(path) {
         return Err(TransferFileError::InvalidName {
             name: path.to_owned(),
             reason,
@@ -74,7 +77,7 @@ pub fn personal_item_path(
     name: &str,
 ) -> Result<PathBuf, TransferFileError> {
     match kind {
-        ItemKind::Server => match invalid_id_reason(name) {
+        ItemKind::Server => match invalid_id(name) {
             Some(reason) => Err(TransferFileError::InvalidName {
                 name: name.to_owned(),
                 reason,
@@ -86,12 +89,9 @@ pub fn personal_item_path(
         },
         ItemKind::Folder => folder_path(personal, name),
         ItemKind::Profile => {
-            profile_path(personal, name).map_err(|error| TransferFileError::InvalidName {
+            profile_file(personal, name).map_err(|reason| TransferFileError::InvalidName {
                 name: name.to_owned(),
-                reason: match error {
-                    crate::ProfileError::InvalidName { reason, .. } => reason,
-                    _ => "it is not a profile's name",
-                },
+                reason,
             })
         }
     }
