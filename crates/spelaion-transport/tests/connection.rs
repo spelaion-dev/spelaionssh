@@ -21,7 +21,7 @@ use async_trait::async_trait;
 use russh::keys::HashAlg;
 use spelaion_transport::{
     AnotherConnection, AuthMethod, ChannelEvent, Connection, ConnectionState, HopSpec, HostInfo,
-    Interaction, KnownHosts, NonInteractive, RouteSpec, RouteStage, Secret, SecretRequest,
+    Interaction, KnownHosts, NonInteractive, RouteSpec, RouteStage, Secret, SecretRequest, Sent,
     SessionChannel, Target, TeamFile, TransportError, connect,
 };
 use spelaionssh_testing as env;
@@ -1155,5 +1155,65 @@ async fn through_two_bastions_the_channels_run_on_the_target() {
     // The bastions have no shell: a command that runs ran on the target.
     let (out, status) = run(&connection, "echo on the target").await;
     assert_eq!((out.as_str(), status), ("on the target\n", Some(0)));
+    connection.close().await;
+}
+
+/// A command that ends before it has read its input (SSH-228): `send` stops when the command
+/// ends, with what it said kept for `next`, instead of waiting forever for room in a window
+/// that no one will open again. 8 MiB is far more than one window.
+#[tokio::test]
+async fn sending_to_a_command_that_ends_early_stops_when_it_ends() {
+    let Some(server) = direct() else { return };
+    let (connection, _files) = connected(&server, "send-ends-early").await;
+    let mut channel = connection.open_session().await.unwrap();
+    channel
+        .exec("head -c 100 > /dev/null; echo read-enough >&2; exit 3")
+        .await
+        .unwrap();
+    let data = vec![b'x'; 8 * 1024 * 1024];
+    let sent = tokio::time::timeout(LIMIT, channel.send(&data))
+        .await
+        .expect("send stops in time")
+        .unwrap();
+    assert_eq!(sent, Sent::FarEnded);
+    let (mut err, mut status) = (Vec::new(), None);
+    tokio::time::timeout(LIMIT, async {
+        while let Some(event) = channel.next().await {
+            match event {
+                ChannelEvent::Stderr(bytes) => err.extend(bytes),
+                ChannelEvent::ExitStatus(code) => status = Some(code),
+                ChannelEvent::Data(_) | ChannelEvent::Eof | ChannelEvent::ExitSignal { .. } => {}
+            }
+        }
+    })
+    .await
+    .expect("the channel ends in time");
+    assert_eq!(status, Some(3));
+    assert_eq!(
+        String::from_utf8_lossy(&err),
+        "read-enough
+"
+    );
+
+    // A command that reads it all: everything is sent, and it says how much it got.
+    let mut channel = connection.open_session().await.unwrap();
+    channel.exec("wc -c").await.unwrap();
+    let sent = tokio::time::timeout(LIMIT, channel.send(&data))
+        .await
+        .expect("send ends in time")
+        .unwrap();
+    assert_eq!(sent, Sent::All);
+    channel.eof().await.unwrap();
+    let mut out = Vec::new();
+    tokio::time::timeout(LIMIT, async {
+        while let Some(event) = channel.next().await {
+            if let ChannelEvent::Data(bytes) = event {
+                out.extend(bytes);
+            }
+        }
+    })
+    .await
+    .expect("the command ends in time");
+    assert_eq!(String::from_utf8_lossy(&out).trim(), data.len().to_string());
     connection.close().await;
 }

@@ -587,6 +587,11 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   (`tests/container_files.rs`): list, a 3 MiB file and a tree through the queue up and back,
   the container's own `sha256sum` compared; every change; a name made to run a command, with
   nothing created in the container or on its host; `bare`, `lean`, `idle` and hostile names.
+  An upload whose command ends before it has read the file (it could not create it, a full
+  disk) fails at once with what the command said (SSH-228): `cat_upload` and `scp_upload`
+  write with `SessionChannel::send`, and a command that ended early fails the upload even when
+  its status is 0, since the file is not whole. Tested with 8 MiB into a folder that does not
+  exist, directly and through the queue, and failing with the old write (it waited).
 - A container saved as a connection (SSH-96): `actor::live_ssh`, once the channel is open and
   before the shell starts, calls `containers::find_saved` when the connection has a
   `SavedContainer`: the engine's fixed `list_command` on its own channel (`exec_to_end`, 20 s at
