@@ -656,35 +656,57 @@ async fn start_sudo(
             .await
             .map_err(|error| FilesError::Unavailable(error.to_string()))?;
     }
+    Ok(match settle(&mut channel).await {
+        Some(stderr) => Started::Ended(stderr),
+        None => Started::Running(channel),
+    })
+}
+
+/// What a channel tells after a program was started on it: [`SessionChannel`]'s events, or a
+/// test's.
+///
+/// [`SessionChannel`]: spelaion_transport::SessionChannel
+trait ChannelEvents: Send {
+    fn event(
+        &mut self,
+    ) -> impl std::future::Future<Output = Option<spelaion_transport::ChannelEvent>> + Send;
+}
+
+impl ChannelEvents for spelaion_transport::SessionChannel {
+    async fn event(&mut self) -> Option<spelaion_transport::ChannelEvent> {
+        self.next().await
+    }
+}
+
+/// Waits [`SUDO_SETTLES`] to see whether the program started on `events` ends: `None` while it
+/// is still running, else everything it said on its error output.
+///
+/// Once it has exited, the channel is read on until it closes (or the time is up): OpenSSH can
+/// send the exit status before the last of the error output, and `sudo` writes its message in
+/// pieces (`sudo`, `: `, the text), so stopping at the exit status could keep only "sudo" and
+/// miss "a password is required" (SSH-244).
+async fn settle(events: &mut impl ChannelEvents) -> Option<String> {
     let mut stderr = Vec::new();
+    let mut exited = false;
     let deadline = tokio::time::Instant::now() + SUDO_SETTLES;
     loop {
-        match tokio::time::timeout_at(deadline, channel.next()).await {
-            // Nothing for a while: it runs.
+        match tokio::time::timeout_at(deadline, events.event()).await {
             Err(_) => {
+                let said = String::from_utf8_lossy(&stderr).into_owned();
                 // A refused password is said on the error output while `sudo` waits for another.
-                if String::from_utf8_lossy(&stderr).contains("try again") {
-                    return Ok(Started::Ended(
-                        String::from_utf8_lossy(&stderr).into_owned(),
-                    ));
+                if exited || said.contains("try again") {
+                    return Some(said);
                 }
-                return Ok(Started::Running(channel));
+                // Nothing for a while: it runs.
+                return None;
             }
-            Ok(None) => {
-                return Ok(Started::Ended(
-                    String::from_utf8_lossy(&stderr).into_owned(),
-                ));
-            }
+            Ok(None) => return Some(String::from_utf8_lossy(&stderr).into_owned()),
             Ok(Some(spelaion_transport::ChannelEvent::Stderr(bytes))) => stderr.extend(bytes),
             Ok(Some(
                 spelaion_transport::ChannelEvent::ExitStatus(_)
                 | spelaion_transport::ChannelEvent::ExitSignal { .. }
                 | spelaion_transport::ChannelEvent::Eof,
-            )) => {
-                return Ok(Started::Ended(
-                    String::from_utf8_lossy(&stderr).into_owned(),
-                ));
-            }
+            )) => exited = true,
             // The SFTP program says nothing before the client speaks.
             Ok(Some(spelaion_transport::ChannelEvent::Data(_))) => {}
         }
@@ -2336,6 +2358,73 @@ impl Files {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Events given in order; then the channel closes, or stays open saying nothing.
+    struct Told {
+        events: std::collections::VecDeque<spelaion_transport::ChannelEvent>,
+        closes: bool,
+    }
+
+    impl ChannelEvents for Told {
+        async fn event(&mut self) -> Option<spelaion_transport::ChannelEvent> {
+            match self.events.pop_front() {
+                Some(event) => Some(event),
+                None if self.closes => None,
+                None => std::future::pending().await,
+            }
+        }
+    }
+
+    fn told(events: Vec<spelaion_transport::ChannelEvent>, closes: bool) -> Told {
+        Told {
+            events: events.into(),
+            closes,
+        }
+    }
+
+    fn stderr(text: &str) -> spelaion_transport::ChannelEvent {
+        spelaion_transport::ChannelEvent::Stderr(text.as_bytes().to_vec())
+    }
+
+    #[tokio::test]
+    async fn sudo_s_message_after_its_exit_status_is_still_read() {
+        use spelaion_transport::ChannelEvent::{Eof, ExitStatus};
+        // As OpenSSH can send it: the exit status before the last of the error output.
+        let mut channel = told(
+            vec![
+                stderr("sudo"),
+                ExitStatus(1),
+                stderr(": "),
+                stderr("a password is required"),
+                Eof,
+            ],
+            true,
+        );
+        assert_eq!(
+            settle(&mut channel).await.as_deref(),
+            Some("sudo: a password is required")
+        );
+        // The same when the channel does not close before the time is up.
+        let mut open = told(
+            vec![ExitStatus(1), stderr("sudo: a password is required")],
+            false,
+        );
+        assert_eq!(
+            settle(&mut open).await.as_deref(),
+            Some("sudo: a password is required")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_program_that_says_nothing_runs_and_a_refused_password_ends() {
+        assert_eq!(settle(&mut told(Vec::new(), false)).await, None);
+        assert_eq!(
+            settle(&mut told(vec![stderr("Sorry, try again.")], false))
+                .await
+                .as_deref(),
+            Some("Sorry, try again.")
+        );
+    }
 
     #[test]
     fn a_kind_comes_from_the_mode_bits() {
