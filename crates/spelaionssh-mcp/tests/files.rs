@@ -390,3 +390,100 @@ async fn a_file_call_that_needs_the_person_says_what_to_do_in_the_app() {
     }
     client.cancel().await.ok();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn forced_scp_file_tools_apply_the_same_read_and_listing_limits() {
+    let Some(dir) = personal() else { return };
+    let path = dir.path().join("servers/reader.toml");
+    let server = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, format!("{server}\n[files]\nprotocol = 'scp'\n")).unwrap();
+    let client = connect_with(
+        dir.path(),
+        Duration::from_secs(30),
+        FileLimits {
+            read_bytes: 64,
+            entries: 1,
+            ..FileLimits::default()
+        },
+    )
+    .await;
+    let listing = json(
+        &call(
+            &client,
+            "list_directory",
+            serde_json::json!({"connection":"reader","path":"/etc"}),
+        )
+        .await,
+    );
+    assert_eq!(listing["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(listing["truncated"], true);
+    let read = json(
+        &call(
+            &client,
+            "read_file",
+            serde_json::json!({"connection":"reader","path":"/etc/hostname"}),
+        )
+        .await,
+    );
+    assert!(!read["content"].as_str().unwrap().is_empty());
+    let refused = call(
+        &client,
+        "read_file",
+        serde_json::json!({"connection":"reader","path":"/etc/passwd"}),
+    )
+    .await;
+    assert_eq!(refused.is_error, Some(true));
+    assert!(text(&refused).contains("bytes, more than"));
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn malformed_tool_arguments_are_audited_once_without_the_payload() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let client = connect(dir.path()).await;
+    let store = Store::open(dir.path().join("ssh").join(FILE_NAME))
+        .await
+        .unwrap();
+    let marker = "private-marker-573";
+    let cases = [
+        (
+            "write_file",
+            json!({"connection":"host","path":"a","content":marker,"encoding":"base64"}),
+        ),
+        (
+            "write_file",
+            json!({"connection":"host","path":"a","content":marker,"encoding":marker}),
+        ),
+        (
+            "run_in_container",
+            json!({"connection":"host","container":"box","engine":marker,"command":marker}),
+        ),
+        (
+            "read_container_file",
+            json!({"connection":"host","container":"box","engine":marker,"path":"a"}),
+        ),
+        (
+            "write_container_file",
+            json!({"connection":"host","container":"box","engine":marker,"path":"a","content":marker}),
+        ),
+        (
+            "write_container_file",
+            json!({"connection":"host","container":"box","path":"a","content":marker,"encoding":"base64"}),
+        ),
+        (
+            "write_pod_file",
+            json!({"cluster":"cluster","pod":"pod","path":"a","content":marker,"encoding":marker}),
+        ),
+    ];
+    for (i, (tool, args)) in cases.into_iter().enumerate() {
+        let reply = call(&client, tool, args).await;
+        assert_eq!(reply.is_error, Some(true));
+        assert!(!text(&reply).contains(marker));
+        let records = store.audit(32).await.unwrap();
+        assert_eq!(records.len(), i + 1);
+        assert_eq!(records[0].entry.request, tool);
+        assert_eq!(records[0].entry.outcome, AuditOutcome::Refused);
+        assert!(!format!("{records:?}").contains(marker));
+    }
+}

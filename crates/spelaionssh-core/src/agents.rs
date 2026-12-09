@@ -294,6 +294,32 @@ impl Core {
         Ok(visible)
     }
 
+    /// Records a tool call rejected during argument decoding. Only trusted static labels
+    /// cross this boundary: malformed arguments and file content stay out of the audit.
+    pub async fn agent_invalid_arguments(
+        &self,
+        audit: &dyn AuditLog,
+        client: &str,
+        action: AuditAction,
+        tool: &'static str,
+        reason: &'static str,
+    ) -> Result<(), AgentError> {
+        audit
+            .append(AuditEntry {
+                at: SystemTime::now(),
+                client: client.to_owned(),
+                action,
+                connection: None,
+                cluster: None,
+                inside: None,
+                request: tool.to_owned(),
+                outcome: AuditOutcome::Refused,
+                message: reason.to_owned(),
+            })
+            .await
+            .map_err(|message| AgentError::NotAudited { message })
+    }
+
     /// Runs one call of an agent: checks that agents see the server and that the call's
     /// capability is on, resolves the connection through the configuration's gate, runs `run`
     /// with it, and appends the audit entry, of a refusal too, before returning. `run`'s error
@@ -735,21 +761,29 @@ impl Audited for Written {
     }
 }
 
-/// A temporary local file a transfer goes through, removed when dropped.
-struct Scratch(std::path::PathBuf);
-
-impl Scratch {
-    fn new() -> Self {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Self(std::env::temp_dir().join(format!("spelaionssh-agent-{}-{n}", std::process::id())))
+/// A short-lived, exclusive staging file for the path-based upload API. Keep the
+/// directory guard alive until the transfer has finished reopening the file.
+fn upload_scratch() -> std::io::Result<(tempfile::TempDir, tempfile::NamedTempFile)> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("spelaionssh-agent-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
     }
+    let directory = builder.tempdir()?;
+    let file = tempfile::NamedTempFile::new_in(directory.path())?;
+    Ok((directory, file))
 }
 
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
+const FILE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+async fn within_file_timeout<T>(
+    operation: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    tokio::time::timeout(FILE_TIMEOUT, operation)
+        .await
+        .map_err(|_| "the file operation exceeded its time limit".to_owned())?
 }
 
 impl Core {
@@ -770,21 +804,24 @@ impl Core {
             request: path.to_owned(),
         };
         let path = crate::files::RemotePath::new(path.as_bytes().to_vec());
-        self.agent_call(audit, call, |resolved| async move {
-            let files = self.agent_files(&resolved).await?;
-            let all = files.list_all(&path).await.map_err(files_say)?;
-            let truncated = all.len() > limits.entries;
-            let entries = all
-                .into_iter()
-                .take(limits.entries)
-                .map(|entry| ListedEntry {
-                    name: String::from_utf8_lossy(&entry.name).into_owned(),
-                    kind: entry.metadata.kind,
-                    size: entry.metadata.size,
-                    modified: entry.metadata.modified,
-                })
-                .collect();
-            Ok(DirectoryListing { entries, truncated })
+        self.agent_call(audit, call, |resolved| {
+            within_file_timeout(async move {
+                let files = self.agent_files(&resolved).await?;
+                let (all, truncated) = files
+                    .list_for_agent(&path, limits.entries)
+                    .await
+                    .map_err(files_say)?;
+                let entries = all
+                    .into_iter()
+                    .map(|entry| ListedEntry {
+                        name: String::from_utf8_lossy(&entry.name).into_owned(),
+                        kind: entry.metadata.kind,
+                        size: entry.metadata.size,
+                        modified: entry.metadata.modified,
+                    })
+                    .collect();
+                Ok(DirectoryListing { entries, truncated })
+            })
         })
         .await
     }
@@ -806,35 +843,18 @@ impl Core {
             action: AuditAction::ReadFile,
             request: path.to_owned(),
         };
-        let shown = path.to_owned();
         let path = crate::files::RemotePath::new(path.as_bytes().to_vec());
-        self.agent_call(audit, call, |resolved| async move {
-            let files = self.agent_files(&resolved).await?;
-            let metadata = files.stat(&path).await.map_err(files_say)?;
-            if metadata.kind != crate::files::EntryKind::File {
-                return Err(format!("{shown} is not a regular file"));
-            }
-            if let Some(size) = metadata.size
-                && size > limits.read_bytes
-            {
-                return Err(format!(
-                    "{shown} is {size} bytes, more than the {} an agent may read at once",
-                    limits.read_bytes
-                ));
-            }
-            let scratch = Scratch::new();
-            files.download(&path, &scratch.0).await.map_err(files_say)?;
-            let bytes = std::fs::read(&scratch.0)
-                .map_err(|error| format!("{shown} could not be read here: {error}"))?;
-            if bytes.len() as u64 > limits.read_bytes {
-                return Err(format!(
-                    "{shown} grew past the {} bytes an agent may read at once",
-                    limits.read_bytes
-                ));
-            }
-            Ok(match String::from_utf8(bytes) {
-                Ok(text) => FileContent::Text(text),
-                Err(error) => FileContent::Binary(error.into_bytes()),
+        self.agent_call(audit, call, |resolved| {
+            within_file_timeout(async move {
+                let files = self.agent_files(&resolved).await?;
+                let bytes = files
+                    .read_for_agent(&path, limits.read_bytes)
+                    .await
+                    .map_err(files_say)?;
+                Ok(match String::from_utf8(bytes) {
+                    Ok(text) => FileContent::Text(text),
+                    Err(error) => FileContent::Binary(error.into_bytes()),
+                })
             })
         })
         .await
@@ -869,10 +889,14 @@ impl Core {
                 ));
             }
             let files = self.agent_files(&resolved).await?;
-            let scratch = Scratch::new();
-            std::fs::write(&scratch.0, &content)
+            let (_directory, mut scratch) = upload_scratch()
                 .map_err(|error| format!("{shown} could not be prepared here: {error}"))?;
-            let written = files.upload(&scratch.0, &path).await.map_err(files_say)?;
+            std::io::Write::write_all(scratch.as_file_mut(), &content)
+                .map_err(|error| format!("{shown} could not be prepared here: {error}"))?;
+            let written = files
+                .upload(scratch.path(), &path)
+                .await
+                .map_err(files_say)?;
             Ok(Written(written))
         })
         .await
@@ -1031,5 +1055,35 @@ impl Core {
                 .join(spelaionssh_store::FILE_NAME)
         });
         Store::open(file).await?.audit_query(query).await
+    }
+}
+
+#[cfg(test)]
+mod scratch_tests {
+    use super::*;
+    #[test]
+    fn upload_scratch_is_private_exclusive_and_removed_after_use() {
+        let (first, file) = upload_scratch().unwrap();
+        let (second, other) = upload_scratch().unwrap();
+        assert_ne!(first.path(), second.path());
+        assert_ne!(file.path(), other.path());
+        assert_eq!(file.path().parent(), Some(first.path()));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                first.path().metadata().unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            assert_eq!(
+                file.path().metadata().unwrap().permissions().mode() & 0o077,
+                0
+            );
+        }
+        let path = first.path().to_owned();
+        drop(file);
+        drop(first);
+        assert!(!path.exists());
+        assert!(other.path().is_file());
     }
 }

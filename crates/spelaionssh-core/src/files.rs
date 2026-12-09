@@ -32,6 +32,7 @@ use tokio::sync::{mpsc, watch};
 use crate::route::{self, Plan, RouteSecrets};
 use crate::routes::{Asker, BeforeRun, Lease, Routes, Unavailable};
 
+mod for_agent;
 mod in_container;
 
 pub use in_container::{FileAction, Inside};
@@ -1151,18 +1152,7 @@ impl Files {
             loop {
                 match raw.readdir(handle.clone()).await {
                     Ok(name) => {
-                        let batch: Vec<Entry> = name
-                            .files
-                            .into_iter()
-                            .filter(|file| {
-                                let name = file.filename.as_bytes();
-                                name != b"." && name != b".."
-                            })
-                            .map(|file| Entry {
-                                metadata: Metadata::of(&file.attrs),
-                                name: file.filename.into_bytes(),
-                            })
-                            .collect();
+                        let batch = directory_entries(name).collect();
                         if sender.send(Ok(batch)).await.is_err() {
                             // Whoever listed stopped reading.
                             break;
@@ -1876,6 +1866,19 @@ const MAKE_SYMLINK: &str = "ln -s -- \"$1\" \"$2\"";
 /// `$1` the existing file, `$2` the link.
 const MAKE_HARDLINK: &str = "ln -- \"$1\" \"$2\"";
 
+fn directory_entries(name: russh_sftp::protocol::Name) -> impl Iterator<Item = Entry> {
+    name.files
+        .into_iter()
+        .filter(|file| {
+            let name = file.filename.as_bytes();
+            name != b"." && name != b".."
+        })
+        .map(|file| Entry {
+            metadata: Metadata::of(&file.attrs),
+            name: file.filename.into_bytes(),
+        })
+}
+
 /// Every script, for the test that checks what they hold.
 #[cfg(test)]
 const SCRIPTS: [&str; 14] = [
@@ -2078,8 +2081,41 @@ impl ScpReader {
             if byte == b'\n' {
                 return Ok(line);
             }
+            if line.len() >= 8192 {
+                return Err(FilesError::Failed {
+                    path: "scp".into(),
+                    message: "the SCP control line is too long".into(),
+                });
+            }
             line.push(byte);
         }
+    }
+
+    async fn file_size(&mut self, remote: &RemotePath) -> Result<u64, FilesError> {
+        // `C<mode> <size> <name>`, or an error.
+        let header = loop {
+            let first = self.byte().await?;
+            match first {
+                b'C' => break self.line().await?,
+                1 | 2 => {
+                    let message = self.line().await?;
+                    return Err(shell_failure(remote, &String::from_utf8_lossy(&message)));
+                }
+                _ => {
+                    let _ = self.line().await?;
+                }
+            }
+        };
+        let header = String::from_utf8_lossy(&header).into_owned();
+        let size: u64 = header
+            .split(' ')
+            .nth(1)
+            .and_then(|size| size.parse().ok())
+            .ok_or_else(|| FilesError::Failed {
+                path: remote.display(),
+                message: format!("scp said {header:?}"),
+            })?;
+        Ok(size)
     }
 
     /// SCP's answer: 0 is yes; 1 or 2 is a message, then a line.
@@ -2185,29 +2221,7 @@ impl Files {
             channel,
             buffer: std::collections::VecDeque::new(),
         };
-        // `C<mode> <size> <name>`, or an error.
-        let header = loop {
-            let first = reader.byte().await?;
-            match first {
-                b'C' => break reader.line().await?,
-                1 | 2 => {
-                    let message = reader.line().await?;
-                    return Err(shell_failure(remote, &String::from_utf8_lossy(&message)));
-                }
-                _ => {
-                    let _ = reader.line().await?;
-                }
-            }
-        };
-        let header = String::from_utf8_lossy(&header).into_owned();
-        let size: u64 = header
-            .split(' ')
-            .nth(1)
-            .and_then(|size| size.parse().ok())
-            .ok_or_else(|| FilesError::Failed {
-                path: remote.display(),
-                message: format!("scp said {header:?}"),
-            })?;
+        let size = reader.file_size(remote).await?;
         reader
             .channel
             .write(&[0])
