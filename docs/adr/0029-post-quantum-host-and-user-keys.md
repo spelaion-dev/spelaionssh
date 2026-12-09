@@ -146,7 +146,10 @@ Not looked up or not verified:
 - **Certificates.** A host certificate of the hybrid form is accepted wherever a certificate
   is (`@cert-authority`, ADR-014's point 8). It counts as post-quantum only when the key of
   the authority that signed it is a hybrid key too: a hybrid key signed by a classical
-  authority is not.
+  authority is not. A host for which the deciding file also trusts a classical
+  `@cert-authority` is not protected by its pinned hybrid key, since that authority's
+  classical signature can vouch for any key, and the padlock says so: that hop's host key
+  reads as not post-quantum, even when the server presented the pinned hybrid key.
 
 ### 2. SpelaionDB and the shared files: no hybrid line written until SpelaionDB reads it
 - **What waits:** the app writes no hybrid line to a file SpelaionDB reads (the personal
@@ -191,7 +194,8 @@ AUTH-10 becomes:
 > at, it lists each hop's three parts:
 > - a host key or the person's key is post-quantum when it is a hybrid key (ADR-029);
 > - a certificate is post-quantum only when the key of the authority that signed it is one
->   too;
+>   too, and a host key is not post-quantum while a classical authority is trusted for the
+>   host;
 > - a login by password or keyboard-interactive has no key of the person's, and says so.
 >
 > Only when every part of every hop is post-quantum does it add that the session is
@@ -238,7 +242,8 @@ AUTH-10 becomes:
   - **a host with a pinned hybrid key whose server offers only its classical key, which must
     block**, and one whose server offers no type in common;
   - a hybrid host certificate signed by a classical authority, which must not be called
-    post-quantum;
+    post-quantum, and a pinned hybrid host key presented while a classical authority is
+    trusted for the host, which must not be either;
   - a hybrid user key.
 - The installer grows by what `ml-dsa` and the composite code add.
 
