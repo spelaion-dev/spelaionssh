@@ -1,7 +1,15 @@
-// The agents page's logic (SSH-64, MCP-2, MCP-6, MCP-8): which changes ask twice, and how an
-// MCP client starts SpelaionSSH's server. Whether a guarded server may be turned on is the
-// core's to refuse; this only decides when the page asks.
-import type { AgentAccessItem, AgentServerItem, EnvironmentNameItem, McpSetupItem } from "./bindings";
+// The agents page's logic (SSH-64, SSH-232, MCP-2, MCP-6, MCP-8, CONT-12): which changes ask
+// twice, what each switch is about, and how an MCP client starts SpelaionSSH's server. Whether
+// a guarded server or cluster may be turned on is the core's to refuse; this only decides when
+// the page asks.
+import type {
+  AgentAccessItem,
+  AgentClusterItem,
+  AgentServerItem,
+  AgentTargetItem,
+  EnvironmentNameItem,
+  McpSetupItem,
+} from "./bindings";
 
 /** One thing agents may be allowed to do on a server, turned on alone. */
 export type Capability = "runCommands" | "readFiles" | "writeFiles";
@@ -45,10 +53,51 @@ export function turnsOn(before: AgentAccessItem, after: AgentAccessItem): boolea
   return CAPABILITIES.some((capability) => has(after, capability) && !has(before, capability));
 }
 
-/** Whether giving `server` the access `next` must be confirmed twice first (MCP-8): a guarded
- *  server, turning something on. Turning off never asks. */
-export function asksTwice(server: AgentServerItem, next: AgentAccessItem): boolean {
-  return server.guarded && turnsOn(server.access, next);
+/** Where on a server a switch is: the server itself, or its containers (CONT-12), each turned
+ *  on apart. */
+export type Place = "server" | "containers";
+
+export const PLACES: readonly Place[] = ["server", "containers"];
+
+/** What agents may do at `place` on `server`. */
+export function accessAt(server: AgentServerItem, place: Place): AgentAccessItem {
+  switch (place) {
+    case "server":
+      return server.access;
+    case "containers":
+      return server.containers;
+    default: {
+      const unknown: never = place;
+      return unknown;
+    }
+  }
+}
+
+/** What a change at `place` on `server` is about, as the core is told. */
+export function serverTarget(server: AgentServerItem, place: Place): AgentTargetItem {
+  const folder = server.folder ?? null;
+  switch (place) {
+    case "server":
+      return { kind: "server", folder, id: server.id };
+    case "containers":
+      return { kind: "containers", folder, id: server.id };
+    default: {
+      const unknown: never = place;
+      return unknown;
+    }
+  }
+}
+
+/** What a change to `cluster`'s pods is about, as the core is told. */
+export function clusterTarget(cluster: AgentClusterItem): AgentTargetItem {
+  return { kind: "cluster", folder: cluster.folder ?? null, id: cluster.id };
+}
+
+/** Whether going from `before` to `next` on something `guarded` must be confirmed twice first
+ *  (MCP-8): a guarded server, its containers or a guarded cluster, turning something on.
+ *  Turning off never asks. */
+export function asksTwice(guarded: boolean, before: AgentAccessItem, next: AgentAccessItem): boolean {
+  return guarded && turnsOn(before, next);
 }
 
 /** The capabilities `access` turns on, in order. */
@@ -70,13 +119,20 @@ export function folderName(folder: string): string {
   return parts[parts.length - 1] ?? folder;
 }
 
-/** The servers whose id, folder or environment type contains `query`, ignoring case; a type
- *  by its name as `typeName` words it, in the interface's language. */
-export function matching(
-  servers: readonly AgentServerItem[],
+/** What the search finds a server or a cluster entry by. */
+type Findable = {
+  readonly id: string;
+  readonly folder?: string | null;
+  readonly environment?: EnvironmentNameItem | null;
+};
+
+/** The servers (or cluster entries) whose id, folder or environment type contains `query`,
+ *  ignoring case; a type by its name as `typeName` words it, in the interface's language. */
+export function matching<T extends Findable>(
+  servers: readonly T[],
   query: string,
   typeName: (name: EnvironmentNameItem) => string,
-): AgentServerItem[] {
+): T[] {
   const wanted = query.trim().toLowerCase();
   if (wanted === "") return [...servers];
   return servers.filter((server) =>

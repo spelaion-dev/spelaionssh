@@ -857,11 +857,14 @@ pub enum AgentAccessError {
     Write(#[from] AgentsWriteError),
 }
 
-/// What the agents page shows: every server and what agents may do on it, and why the
-/// person's file does not load, when it does not.
+/// What the agents page shows: every server and what agents may do on it and in its
+/// containers, every cluster entry and what they may do in its pods, and why the person's file
+/// does not load, when it does not.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentServers {
     pub servers: Vec<AgentServer>,
+    /// Every cluster entry (CONT-12).
+    pub clusters: Vec<AgentCluster>,
     /// `ssh/agents.toml` does not load: no agent gets anything, and it is not written.
     pub problem: Option<String>,
 }
@@ -878,6 +881,7 @@ impl Core {
     pub fn agent_servers(&self) -> AgentServers {
         self.with_config(|config| AgentServers {
             servers: config.agent_servers(),
+            clusters: config.agent_clusters(),
             problem: config.agents_problem().map(ToString::to_string),
         })
     }

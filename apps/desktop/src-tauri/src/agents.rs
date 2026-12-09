@@ -1,5 +1,6 @@
-//! The agents page (SSH-64, MCP-2, MCP-5, MCP-6, MCP-8): what agents may do on each server,
-//! written to the person's `ssh/agents.toml` by the core, and the audit of their calls. These
+//! The agents page (SSH-64, SSH-232, MCP-2, MCP-5, MCP-6, MCP-8, CONT-12): what agents may do
+//! on each server, in its containers and in each cluster entry's pods, written to the person's
+//! `ssh/agents.toml` by the core, and the audit of their calls. These
 //! commands only translate: whether a guarded server may be turned on is the core's to refuse,
 //! and the page's two questions only say the person answered them.
 
@@ -8,11 +9,11 @@ use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use spelaionssh_config::{AgentAccess, ConnectionId, FolderRoot};
+use spelaionssh_config::{AgentAccess, AgentTarget, ClusterKey, ConnectionId, FolderRoot};
 use spelaionssh_core::ConnectionKey;
 use spelaionssh_core::agents::{
-    AgentAccessError, AgentServer, AuditAction, AuditOutcome, AuditQuery, AuditRecord,
-    ConnectionRef, GuardedConfirmation,
+    AgentAccessError, AgentCluster, AgentServer, AuditAction, AuditOutcome, AuditQuery,
+    AuditRecord, ConnectionRef, GuardedConfirmation,
 };
 use spelaionssh_desktop_macros::command;
 
@@ -82,11 +83,41 @@ impl From<AgentServer> for AgentServerItem {
     }
 }
 
-/// Every server, and why the person's file does not load, when it does not.
+/// A cluster entry, as the page lists it (CONT-12): what agents may do in its pods.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentClusterItem {
+    /// Its team folder's root; `null` for a personal entry.
+    pub folder: Option<String>,
+    pub id: String,
+    pub access: AgentAccessItem,
+    /// Turning a capability on is asked twice (MCP-8).
+    pub guarded: bool,
+    /// Its environment type's name, when it resolves to one.
+    pub environment: Option<crate::connections::EnvironmentNameItem>,
+}
+
+impl From<AgentCluster> for AgentClusterItem {
+    fn from(cluster: AgentCluster) -> Self {
+        Self {
+            folder: cluster
+                .key
+                .folder
+                .map(|folder| folder.as_path().display().to_string()),
+            id: cluster.key.id,
+            access: cluster.access.into(),
+            guarded: cluster.guarded,
+            environment: cluster.environment.map(Into::into),
+        }
+    }
+}
+
+/// Every server and cluster entry, and why the person's file does not load, when it does not.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentServersItem {
     pub servers: Vec<AgentServerItem>,
+    pub clusters: Vec<AgentClusterItem>,
     pub problem: Option<String>,
 }
 
@@ -221,6 +252,8 @@ impl From<AuditRecord> for AuditEntryItem {
 #[serde(rename_all = "camelCase")]
 pub struct AuditFilterItem {
     pub connection: Option<AuditConnectionItem>,
+    /// Only calls in this cluster entry's pods.
+    pub cluster: Option<AuditConnectionItem>,
     pub tool: Option<AuditToolItem>,
     pub outcome: Option<AuditOutcomeItem>,
     pub limit: u32,
@@ -237,10 +270,37 @@ pub struct McpSetupItem {
     pub found: bool,
 }
 
+/// What a change of the page is about: a server itself, its containers, or a cluster entry's
+/// pods, each turned on apart.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum AgentTargetItem {
+    Server { folder: Option<String>, id: String },
+    Containers { folder: Option<String>, id: String },
+    Cluster { folder: Option<String>, id: String },
+}
+
+fn folder_of(folder: Option<String>) -> Option<FolderRoot> {
+    folder.map(|folder| FolderRoot::new(PathBuf::from(folder)))
+}
+
 fn key_of(folder: Option<String>, id: String) -> ConnectionKey {
     ConnectionKey {
-        folder: folder.map(|folder| FolderRoot::new(PathBuf::from(folder))),
+        folder: folder_of(folder),
         id: ConnectionId::new(id),
+    }
+}
+
+impl From<AgentTargetItem> for AgentTarget {
+    fn from(target: AgentTargetItem) -> Self {
+        match target {
+            AgentTargetItem::Server { folder, id } => Self::Server(key_of(folder, id)),
+            AgentTargetItem::Containers { folder, id } => Self::Containers(key_of(folder, id)),
+            AgentTargetItem::Cluster { folder, id } => Self::Cluster(ClusterKey {
+                folder: folder_of(folder),
+                id,
+            }),
+        }
     }
 }
 
@@ -254,16 +314,17 @@ pub async fn agent_servers(state: State<'_, Option<Sessions>>) -> CmdResult<Agen
     let servers = sessions(&state)?.reloaded_core()?.agent_servers();
     Ok(AgentServersItem {
         servers: servers.servers.into_iter().map(Into::into).collect(),
+        clusters: servers.clusters.into_iter().map(Into::into).collect(),
         problem: servers.problem,
     })
 }
 
-/// Sets what agents may do on a server. `confirmed_twice` says the person answered the page's
-/// two questions for a guarded server; without it the core refuses to turn one on.
+/// Sets what agents may do on a server, in its containers or in a cluster entry's pods.
+/// `confirmed_twice` says the person answered the page's two questions for a guarded one;
+/// without it the core refuses to turn one on.
 #[command]
 pub async fn set_agent_access(
-    folder: Option<String>,
-    id: String,
+    target: AgentTargetItem,
     access: AgentAccessItem,
     confirmed_twice: bool,
     state: State<'_, Option<Sessions>>,
@@ -274,8 +335,8 @@ pub async fn set_agent_access(
     } else {
         GuardedConfirmation::NotGiven
     };
-    let result = sessions.reloaded_core()?.set_agent_access(
-        &key_of(folder, id),
+    let result = sessions.reloaded_core()?.set_agent_target_access(
+        &target.into(),
         access.into(),
         confirmation,
     );
@@ -301,7 +362,10 @@ pub async fn agent_audit(
             folder: connection.folder.map(PathBuf::from),
             id: connection.id,
         }),
-        cluster: None,
+        cluster: filter.cluster.map(|cluster| ConnectionRef {
+            folder: cluster.folder.map(PathBuf::from),
+            id: cluster.id,
+        }),
         action: filter.tool.map(Into::into),
         outcome: filter.outcome.map(Into::into),
         limit: usize::try_from(filter.limit).unwrap_or(usize::MAX),

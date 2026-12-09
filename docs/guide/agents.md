@@ -7,7 +7,8 @@ turn on what they may do on it, and every call is audited before its result is r
 ## Turning it on per server
 
 **Settings → Agents** lists every server, personal and of the team folders, with **Find a
-server**. For each, three switches:
+server or a cluster**. For each, three switches on the server, and the same three apart for its
+containers:
 
 - **Run commands:** a command on a channel of its own, without a terminal and without input,
   returning its output, error output and exit status.
@@ -17,7 +18,7 @@ server**. For each, three switches:
 Each choice is saved at once in your own `ssh/agents.toml`; a team folder can never turn it on.
 On a server whose environment type is guarded, such as production, turning one on asks twice:
 **Turn agents on for a guarded server?**, then **Confirm again**, naming what agents would be
-able to do there.
+able to do there. A guarded server's containers, and a guarded cluster entry, ask the same.
 
 The server account's own permissions are the boundary: an agent can do whatever that account
 can. Give agents a dedicated account restricted to what they need.
@@ -44,8 +45,10 @@ on:
 | List containers, run a command, read or write a file in a container | the same, in a container of a server's Docker or Podman, when you turned it on for that server's containers |
 | List clusters and pods, run a command, read or write a file in a pod | the same, in one of the pods a cluster entry means, when you turned it on for that cluster |
 
-A server's containers and a cluster's pods are turned on apart from the server itself, for
-now in your own `ssh/agents.toml` (the agents page does not show them yet):
+A server's containers and a cluster's pods are turned on apart from the server itself: on the
+agents page, each server has its switches "On the server" and "In its containers", and the
+Clusters section lists each cluster entry with its own. They are written to your own
+`ssh/agents.toml` like this:
 
 ```toml
 [[access]]

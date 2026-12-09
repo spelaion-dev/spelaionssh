@@ -2456,6 +2456,21 @@ button {
   flex-wrap: wrap;
   gap: var(--space-sm) var(--space-lg);
 }
+/* A server's two places agents may be allowed in (SSH-232): the server itself and its
+   containers, each with its own boxes. */
+.agents-places {
+  display: grid;
+  grid-template-columns: max-content max-content;
+  align-items: center;
+  gap: var(--space-xs) var(--space-lg);
+}
+.agents-place {
+  display: contents;
+}
+.agents-place-name {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
 .agents-snippet {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

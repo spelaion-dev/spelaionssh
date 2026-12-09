@@ -328,6 +328,14 @@ fn a_guarded_servers_containers_and_a_guarded_cluster_ask_twice() {
         "schema_version = 1\ncontext = \"c\"\nnamespace = \"n\"\n",
     );
     fx.reload();
+    // The page lists every cluster entry, which of them asks twice, and nothing on yet.
+    let listed = fx.core.agent_servers().clusters;
+    let guarded: Vec<(&str, bool)> = listed
+        .iter()
+        .map(|cluster| (cluster.key.id.as_str(), cluster.guarded))
+        .collect();
+    assert_eq!(guarded, [("lab", false), ("shop", true)]);
+    assert!(listed.iter().all(|cluster| cluster.access == NOTHING));
     let shop = AgentTarget::Cluster(ClusterKey::personal("shop"));
     let containers = AgentTarget::Containers(personal("prod-db"));
     for target in [&shop, &containers] {
@@ -347,6 +355,25 @@ fn a_guarded_servers_containers_and_a_guarded_cluster_ask_twice() {
     fx.reload();
     // The server itself is still off: its containers' access is not its own.
     assert_eq!(fx.access(&personal("prod-db")), NOTHING);
+    let listed = fx.core.agent_servers();
+    assert_eq!(
+        listed
+            .clusters
+            .iter()
+            .find(|cluster| cluster.key.id == "shop")
+            .unwrap()
+            .access,
+        RUN
+    );
+    assert_eq!(
+        listed
+            .servers
+            .iter()
+            .find(|server| server.key == personal("prod-db"))
+            .unwrap()
+            .containers,
+        RUN
+    );
     // Turning off never asks.
     fx.core
         .set_agent_target_access(&shop, NOTHING, GuardedConfirmation::NotGiven)

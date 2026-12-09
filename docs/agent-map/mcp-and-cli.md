@@ -44,8 +44,10 @@ Each is a thin call of the core's `agent_*` in `agents_inside.rs`, gated by the 
 `containers = true` or `cluster = …` entries, which are turned on apart from the server; the
 person's `kubectl` and kubeconfig come from their `ssh/settings.toml` (`McpServer::kubernetes`).
 Their test is `tests/inside.rs`, against dockerhost and the k3s with `--profile kube`. The
-agents page does not show these entries yet: they are written by hand in `ssh/agents.toml` (or
-by `Core::set_agent_target_access`); the audit view shows where each call ran.
+agents page turns them on (SSH-232): each server's switches on the server and in its
+containers, and a Clusters section, all through `Core::set_agent_target_access` (the Tauri
+command `set_agent_access` takes an `AgentTargetItem`); the audit view filters by server or
+cluster entry and shows where each call ran.
 
 The app's agents page (SSH-64) is a category of Settings (`AgentsPage.tsx`, logic in
 `src/agents.ts`, commands in `src-tauri/src/agents.rs`): a box per capability per server,
