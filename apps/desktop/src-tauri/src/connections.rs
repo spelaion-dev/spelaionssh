@@ -13,16 +13,17 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_config::{
-    AuthMethod, BuiltInType, Config, ConnectionId, ConnectionKey, DeleteError, EnvironmentBadge,
+    AuthMethod, BuiltInType, Config, ConnectionId, ConnectionKey, EnvironmentBadge,
     EnvironmentName, Field, FieldChange, FilesProtocol, FilesSection, FolderListing, FolderRoot,
-    FolderTrust, ItemReview, KnockProtocol, KnockStep, LayerError, Listing, MoveError,
-    OpenFolderError, PasswordRef, Protocol, ReviewItem, ServerFile, SessionSection,
-    TerminalSection, Tone, TrustError, open_team_folder_entries, open_team_folders,
-    personal_folder,
+    FolderTrust, ItemReview, KnockProtocol, KnockStep, Listing, OpenFolderError, PasswordRef,
+    Protocol, ReviewItem, ServerFile, SessionSection, TerminalSection, Tone, TrustError,
+    open_team_folder_entries, open_team_folders, personal_folder,
 };
 use spelaionssh_desktop_macros::command;
 
 use crate::error::{CmdResult, CommandError};
+use crate::problems::FileProblemItem;
+use crate::refusals::layer_error;
 
 /// What identifies a connection: its team folder (`null` for a personal one) and its id, the
 /// path of its file under `servers/` without the extension.
@@ -875,46 +876,14 @@ fn own_server(config: &Config, key: &ConnectionKey) -> CmdResult<ServerFile> {
         .into_iter()
         .find(|summary| summary.key == *key);
     match listed.map(|summary| summary.listing) {
-        Some(Listing::Broken(problem)) => Err(CommandError::Unreadable {
-            detail: problem.to_string(),
+        Some(Listing::Broken(problem)) => Err(CommandError::DoesNotLoad {
+            problem: FileProblemItem::from(&problem),
         }),
         Some(Listing::Unreachable { .. }) => Err(CommandError::TeamFolderUnreachable {
             folder: key.folder.as_ref().map(root_text).unwrap_or_default(),
         }),
         Some(Listing::Server(_)) | None => Err(CommandError::NotFound),
     }
-}
-
-/// What a command answers when the configuration did not save, move or delete a server in a
-/// layer: a team folder's state is a variant of its own, so the page says where to act;
-/// anything else is the configuration's message, as `otherwise` names it.
-fn layer_error(error: LayerError, otherwise: fn(String) -> CommandError) -> CommandError {
-    match error {
-        LayerError::NeedsReview { .. } | LayerError::Trust(TrustError::NotTrusted(_)) => {
-            otherwise(error.to_string())
-        }
-        LayerError::ReadOnly(root) => CommandError::TeamFolderReadOnly {
-            folder: root_text(&root),
-        },
-        LayerError::Unreachable(root) => CommandError::TeamFolderUnreachable {
-            folder: root_text(&root),
-        },
-        LayerError::NotFound(_) | LayerError::Delete(DeleteError::NotFound { .. }) => {
-            CommandError::NotFound
-        }
-        LayerError::Move(MoveError::NotFound { .. }) => CommandError::NotFound,
-        LayerError::NotOpen(_)
-        | LayerError::Trust(_)
-        | LayerError::Taken { .. }
-        | LayerError::Save(_)
-        | LayerError::Delete(_)
-        | LayerError::Move(_)
-        | LayerError::Io { .. } => otherwise(error.to_string()),
-    }
-}
-
-fn not_saved(detail: String) -> CommandError {
-    CommandError::NotSaved { detail }
 }
 
 /// Saves `server` as a new connection in `folder` (`None`: personal) named after `name` (its
@@ -927,9 +896,7 @@ fn save_new(
 ) -> CmdResult<ConnectionKeyItem> {
     let id = config.new_id_in(folder.as_ref(), name);
     let key = ConnectionKey { folder, id };
-    config
-        .save_server(&key, server)
-        .map_err(|error| layer_error(error, not_saved))?;
+    config.save_server(&key, server).map_err(layer_error)?;
     Ok(ConnectionKeyItem::from(&key))
 }
 
@@ -1058,9 +1025,7 @@ pub async fn move_connection(
         folder: team.map(|root| FolderRoot::new(PathBuf::from(root))),
         id: to,
     };
-    config
-        .move_server(&key, &to)
-        .map_err(|error| layer_error(error, |detail| CommandError::NotMoved { detail }))?;
+    config.move_server(&key, &to).map_err(layer_error)?;
     let moved = ConnectionKeyItem::from(&to);
     crate::at_hand::record(&app, crate::at_hand::Change::Moved(key, to)).await;
     Ok(moved)
@@ -1135,9 +1100,7 @@ pub async fn edit_connection(key: ConnectionKeyItem, fields: ConnectionFields) -
     let key = ConnectionKey::from(key);
     let mut server = own_server(&config, &key)?;
     fields.apply_to(&mut server);
-    config
-        .save_server(&key, &server)
-        .map_err(|error| layer_error(error, not_saved))?;
+    config.save_server(&key, &server).map_err(layer_error)?;
     Ok(())
 }
 
@@ -1160,9 +1123,7 @@ pub async fn duplicate_connection(
 pub async fn delete_connection(key: ConnectionKeyItem, app: tauri::AppHandle) -> CmdResult<()> {
     let config = load()?;
     let key = ConnectionKey::from(key);
-    config
-        .delete_server(&key)
-        .map_err(|error| layer_error(error, |detail| CommandError::NotDeleted { detail }))?;
+    config.delete_server(&key).map_err(layer_error)?;
     crate::at_hand::record(&app, crate::at_hand::Change::Deleted(key)).await;
     Ok(())
 }

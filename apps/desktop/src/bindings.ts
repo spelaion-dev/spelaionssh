@@ -11,55 +11,55 @@ export const commands = {
 	 *  Every connection and named folder, personal and of every open team folder, sorted by key;
 	 *  and the open team folders with where each one's trust stands.
 	 */
-	listConnections: () => typedError<ConnectionTree_Serialize, CommandError>(__TAURI_INVOKE("list_connections")),
+	listConnections: () => typedError<ConnectionTree_Serialize, CommandError_Serialize>(__TAURI_INVOKE("list_connections")),
 	/**  The values the dialog edits, from the connection's own file. */
-	connectionFields: (key: ConnectionKeyItem_Deserialize) => typedError<ConnectionFields_Serialize, CommandError>(__TAURI_INVOKE("connection_fields", { key })),
+	connectionFields: (key: ConnectionKeyItem_Deserialize) => typedError<ConnectionFields_Serialize, CommandError_Serialize>(__TAURI_INVOKE("connection_fields", { key })),
 	/**
 	 *  What a personal connection takes from the folders above it: every field it does not say
 	 *  itself that a `_folder.toml` does, with that file. A field neither says has its default.
 	 */
-	connectionInherited: (key: ConnectionKeyItem_Deserialize) => typedError<InheritedItem[], CommandError>(__TAURI_INVOKE("connection_inherited", { key })),
+	connectionInherited: (key: ConnectionKeyItem_Deserialize) => typedError<InheritedItem[], CommandError_Serialize>(__TAURI_INVOKE("connection_inherited", { key })),
 	/**  Saves a new connection in `team` (`null`: personal); its key. */
-	addConnection: (fields: ConnectionFields_Deserialize, team: string | null) => typedError<ConnectionKeyItem_Serialize, CommandError>(__TAURI_INVOKE("add_connection", { fields, team })),
+	addConnection: (fields: ConnectionFields_Deserialize, team: string | null) => typedError<ConnectionKeyItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("add_connection", { fields, team })),
 	/**
 	 *  Saves the dialog's values into a connection's file, in its layer, keeping its comments and
 	 *  whatever else it says.
 	 */
-	editConnection: (key: ConnectionKeyItem_Deserialize, fields: ConnectionFields_Deserialize) => typedError<null, CommandError>(__TAURI_INVOKE("edit_connection", { key, fields })),
+	editConnection: (key: ConnectionKeyItem_Deserialize, fields: ConnectionFields_Deserialize) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("edit_connection", { key, fields })),
 	/**
 	 *  Saves a copy of a connection under `name`, in the same layer, with everything else it says;
 	 *  the copy's key.
 	 */
-	duplicateConnection: (key: ConnectionKeyItem_Deserialize, name: string) => typedError<ConnectionKeyItem_Serialize, CommandError>(__TAURI_INVOKE("duplicate_connection", { key, name })),
+	duplicateConnection: (key: ConnectionKeyItem_Deserialize, name: string) => typedError<ConnectionKeyItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("duplicate_connection", { key, name })),
 	/**  Deletes a connection's file, in its layer, whether it loads or not. */
-	deleteConnection: (key: ConnectionKeyItem_Deserialize) => typedError<null, CommandError>(__TAURI_INVOKE("delete_connection", { key })),
+	deleteConnection: (key: ConnectionKeyItem_Deserialize) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("delete_connection", { key })),
 	/**
 	 *  Moves a connection's file into `folder` (a directory of `servers/`, `""` for the top) of
 	 *  the layer `team` (`null`: personal), keeping its file's name; its new key. A server already
 	 *  there is never overwritten; into a team folder it is one new file there.
 	 */
-	moveConnection: (key: ConnectionKeyItem_Deserialize, folder: string, team: string | null) => typedError<ConnectionKeyItem_Serialize, CommandError>(__TAURI_INVOKE("move_connection", { key, folder, team })),
+	moveConnection: (key: ConnectionKeyItem_Deserialize, folder: string, team: string | null) => typedError<ConnectionKeyItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("move_connection", { key, folder, team })),
 	/**  The personal folder's network profiles, sorted by name, with the servers that use each. */
-	listProfiles: () => typedError<ProfileItem_Serialize[], CommandError>(__TAURI_INVOKE("list_profiles")),
+	listProfiles: () => typedError<ProfileItem_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("list_profiles")),
 	/**  The values the profile editor edits, from the profile's file. */
-	profileFields: (name: string) => typedError<ProfileFields_Serialize, CommandError>(__TAURI_INVOKE("profile_fields", { name })),
+	profileFields: (name: string) => typedError<ProfileFields_Serialize, CommandError_Serialize>(__TAURI_INVOKE("profile_fields", { name })),
 	/**
 	 *  Saves the editor's values as the personal profile `name`: a new file, or the existing one
 	 *  changed only in the lines of what changed. `create` refuses a name already taken.
 	 */
-	saveProfile: (name: string, fields: ProfileFields_Deserialize, create: boolean) => typedError<null, CommandError>(__TAURI_INVOKE("save_profile", { name, fields, create })),
+	saveProfile: (name: string, fields: ProfileFields_Deserialize, create: boolean) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("save_profile", { name, fields, create })),
 	/**  Deletes the personal profile `name`, unless a server goes through it. */
-	deleteProfile: (name: string) => typedError<null, CommandError>(__TAURI_INVOKE("delete_profile", { name })),
+	deleteProfile: (name: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("delete_profile", { name })),
 	/**
 	 *  Tests a connection (ROUTE-5): each part of its route in order, its questions asked in this
 	 *  window. The files are read again first. `null` when the window cancelled it.
 	 */
-	testConnection: (key: ConnectionKeyItem_Deserialize) => typedError<CheckStepItem[] | null, CommandError>(__TAURI_INVOKE("test_connection", { key })),
+	testConnection: (key: ConnectionKeyItem_Deserialize) => typedError<CheckStepItem_Serialize[] | null, CommandError_Serialize>(__TAURI_INVOKE("test_connection", { key })),
 	/**
 	 *  Tests the personal network profile `name` alone: its proxy and hops in order, the last hop
 	 *  logged in to. `null` when the window cancelled it.
 	 */
-	testProfile: (name: string) => typedError<CheckStepItem[] | null, CommandError>(__TAURI_INVOKE("test_profile", { name })),
+	testProfile: (name: string) => typedError<CheckStepItem_Serialize[] | null, CommandError_Serialize>(__TAURI_INVOKE("test_profile", { name })),
 	/**  Cancels this window's test, if one is running. */
 	cancelTest: () => __TAURI_INVOKE<void>("cancel_test"),
 	/**
@@ -67,473 +67,473 @@ export const commands = {
 	 *  next start: its connections are listed, and nothing of it is used until it is trusted.
 	 *  Returns its root.
 	 */
-	openTeamFolder: (path: string) => typedError<string, CommandError>(__TAURI_INVOKE("open_team_folder", { path })),
+	openTeamFolder: (path: string) => typedError<string, CommandError_Serialize>(__TAURI_INVOKE("open_team_folder", { path })),
 	/**  Closes an open team folder: it is listed no more, and its trust is kept. */
-	closeTeamFolder: (root: string) => typedError<null, CommandError>(__TAURI_INVOKE("close_team_folder", { root })),
+	closeTeamFolder: (root: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("close_team_folder", { root })),
 	/**
 	 *  Trusts an open team folder as it is now (ADR-014): its items' snapshots are recorded in the
 	 *  personal folder.
 	 */
-	trustTeamFolder: (root: string) => typedError<null, CommandError>(__TAURI_INVOKE("trust_team_folder", { root })),
+	trustTeamFolder: (root: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("trust_team_folder", { root })),
 	/**  Every item of a trusted team folder that is not as it was then, field by field. */
-	teamFolderReview: (root: string) => typedError<ReviewItemView_Serialize[], CommandError>(__TAURI_INVOKE("team_folder_review", { root })),
+	teamFolderReview: (root: string) => typedError<ReviewItemView_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("team_folder_review", { root })),
 	/**
 	 *  Accepts the items the person was shown, each exactly as shown: if one is no longer so,
 	 *  nothing is accepted ([`CommandError::ChangedSinceShown`]) and the review is shown again.
 	 */
-	acceptTeamChanges: (root: string, items: ReviewItemView_Deserialize[]) => typedError<null, CommandError>(__TAURI_INVOKE("accept_team_changes", { root, items })),
+	acceptTeamChanges: (root: string, items: ReviewItemView_Deserialize[]) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("accept_team_changes", { root, items })),
 	/**
 	 *  Opens an open team folder read-only, or not: the person's choice for that folder. Read-only,
 	 *  it is never offered as a place to save, and nothing in it is changed from here.
 	 */
-	setTeamFolderReadOnly: (root: string, readOnly: boolean) => typedError<null, CommandError>(__TAURI_INVOKE("set_team_folder_read_only", { root, readOnly })),
+	setTeamFolderReadOnly: (root: string, readOnly: boolean) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("set_team_folder_read_only", { root, readOnly })),
 	/**  Every server and what agents may do on it, with the files read again first. */
-	agentServers: () => typedError<AgentServersItem_Serialize, CommandError>(__TAURI_INVOKE("agent_servers")),
+	agentServers: () => typedError<AgentServersItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("agent_servers")),
 	/**
 	 *  Sets what agents may do on a server. `confirmed_twice` says the person answered the page's
 	 *  two questions for a guarded server; without it the core refuses to turn one on.
 	 */
-	setAgentAccess: (folder: string | null, id: string, access: AgentAccessItem, confirmedTwice: boolean) => typedError<null, CommandError>(__TAURI_INVOKE("set_agent_access", { folder, id, access, confirmedTwice })),
+	setAgentAccess: (folder: string | null, id: string, access: AgentAccessItem, confirmedTwice: boolean) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("set_agent_access", { folder, id, access, confirmedTwice })),
 	/**  The latest audit entries the filter keeps, the latest first. */
-	agentAudit: (filter: AuditFilterItem_Deserialize) => typedError<AuditEntryItem_Serialize[], CommandError>(__TAURI_INVOKE("agent_audit", { filter })),
+	agentAudit: (filter: AuditFilterItem_Deserialize) => typedError<AuditEntryItem_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("agent_audit", { filter })),
 	/**
 	 *  How an MCP client starts SpelaionSSH's server: `spelaionssh mcp`, from beside the app when
 	 *  it is there.
 	 */
-	mcpSetup: () => typedError<McpSetupItem, CommandError>(__TAURI_INVOKE("mcp_setup")),
+	mcpSetup: () => typedError<McpSetupItem, CommandError_Serialize>(__TAURI_INVOKE("mcp_setup")),
 	/**  The servers at hand. */
-	atHand: () => typedError<AtHandItem_Serialize, CommandError>(__TAURI_INVOKE("at_hand")),
+	atHand: () => typedError<AtHandItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("at_hand")),
 	/**  Pins a server: it stays at hand, after the ones pinned before it. */
-	pinConnection: (key: ConnectionKeyItem_Deserialize) => typedError<null, CommandError>(__TAURI_INVOKE("pin_connection", { key })),
+	pinConnection: (key: ConnectionKeyItem_Deserialize) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("pin_connection", { key })),
 	/**  Unpins a server. */
-	unpinConnection: (key: ConnectionKeyItem_Deserialize) => typedError<null, CommandError>(__TAURI_INVOKE("unpin_connection", { key })),
+	unpinConnection: (key: ConnectionKeyItem_Deserialize) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("unpin_connection", { key })),
 	/**  Every `known_hosts`, line by line, read now. */
-	knownHosts: () => typedError<KnownHostsItem_Serialize, CommandError>(__TAURI_INVOKE("known_hosts")),
+	knownHosts: () => typedError<KnownHostsItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("known_hosts")),
 	/**
 	 *  Removes line `line` of the app's own `known_hosts`, only if it still says `text`. Nothing
 	 *  is connected to: the next connection to that host asks for its key as a first-time one.
 	 */
-	forgetKnownHost: (line: number, text: string) => typedError<null, CommandError>(__TAURI_INVOKE("forget_known_host", { line, text })),
+	forgetKnownHost: (line: number, text: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("forget_known_host", { line, text })),
 	/**  Trusts the host certificates `key` signs for `hosts`, in the app's own `known_hosts`. */
-	trustHostAuthority: (hosts: string, key: string) => typedError<null, CommandError>(__TAURI_INVOKE("trust_host_authority", { hosts, key })),
+	trustHostAuthority: (hosts: string, key: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("trust_host_authority", { hosts, key })),
 	/**  Every session that exists, in the order they were opened. */
-	listSessions: () => typedError<SessionItem_Serialize[], CommandError>(__TAURI_INVOKE("list_sessions")),
+	listSessions: () => typedError<SessionItem_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("list_sessions")),
 	/**
 	 *  Opens a session to a connection, reading the files again first so a connection just added
 	 *  or changed opens as it is now. Connecting goes on behind, announced as `SessionEvent`s;
 	 *  failing to connect is the session's state, not an error here. Its questions are asked in
 	 *  the window that called this.
 	 */
-	openSession: (key: ConnectionKeyItem_Deserialize, size: TerminalSizeItem) => typedError<SessionIdItem, CommandError>(__TAURI_INVOKE("open_session", { key, size })),
+	openSession: (key: ConnectionKeyItem_Deserialize, size: TerminalSizeItem) => typedError<SessionIdItem, CommandError_Serialize>(__TAURI_INVOKE("open_session", { key, size })),
 	/**
 	 *  Opens the files of a connection's server, on its route's connection: a session's, or a new
 	 *  one with its questions asked in this window.
 	 */
-	filesOpen: (key: ConnectionKeyItem_Deserialize) => typedError<ExplorerItem_Serialize, CommandError>(__TAURI_INVOKE("files_open", { key })),
+	filesOpen: (key: ConnectionKeyItem_Deserialize) => typedError<ExplorerItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("files_open", { key })),
 	/**
 	 *  Opens the files of the container `name` of a connection's host, run by its `engine`
 	 *  (SSH-97, CONT-5): through the host's engine on its connection, the core checking the name
 	 *  and what the image has.
 	 */
-	filesOpenContainer: (key: ConnectionKeyItem_Deserialize, engine: ContainerEngineItem, name: string) => typedError<ExplorerItem_Serialize, CommandError>(__TAURI_INVOKE("files_open_container", { key, engine, name })),
+	filesOpenContainer: (key: ConnectionKeyItem_Deserialize, engine: ContainerEngineItem, name: string) => typedError<ExplorerItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("files_open_container", { key, engine, name })),
 	/**  Closes an explorer: its SFTP channel goes, and its connection with it if nothing else uses it. */
-	filesClose: (handle: number) => typedError<null, CommandError>(__TAURI_INVOKE("files_close", { handle })),
+	filesClose: (handle: number) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("files_close", { handle })),
 	/**  Every entry of the folder `path`, its owners named where the server can say. */
-	filesList: (handle: number, path: string) => typedError<EntryItem_Serialize[], CommandError>(__TAURI_INVOKE("files_list", { handle, path })),
+	filesList: (handle: number, path: string) => typedError<EntryItem_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("files_list", { handle, path })),
 	/**  What `path` is, following a link: whether it is a folder, for opening a link. */
-	filesIsFolder: (handle: number, path: string) => typedError<boolean, CommandError>(__TAURI_INVOKE("files_is_folder", { handle, path })),
+	filesIsFolder: (handle: number, path: string) => typedError<boolean, CommandError_Serialize>(__TAURI_INVOKE("files_is_folder", { handle, path })),
 	/**
 	 *  Where `path` is and what it is, a link followed (SSH-58, FILE-7): a path selected in a
 	 *  terminal or pasted in the path bar, opened or downloaded through the file client and never
 	 *  run. A relative path is taken from the home folder; the page resolves one from the
 	 *  directory the shell reported before it asks.
 	 */
-	filesLocate: (handle: number, path: string) => typedError<LocatedItem, CommandError>(__TAURI_INVOKE("files_locate", { handle, path })),
-	filesMakeFolder: (handle: number, path: string) => typedError<null, CommandError>(__TAURI_INVOKE("files_make_folder", { handle, path })),
+	filesLocate: (handle: number, path: string) => typedError<LocatedItem, CommandError_Serialize>(__TAURI_INVOKE("files_locate", { handle, path })),
+	filesMakeFolder: (handle: number, path: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("files_make_folder", { handle, path })),
 	/**  Renames `from` to `to`; an existing `to` is an error, never replaced. */
-	filesRename: (handle: number, from: string, to: string) => typedError<null, CommandError>(__TAURI_INVOKE("files_rename", { handle, from, to })),
+	filesRename: (handle: number, from: string, to: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("files_rename", { handle, from, to })),
 	/**  Deletes `path`: a file, or a folder with everything in it. The page asks first. */
-	filesDelete: (handle: number, path: string, folder: boolean) => typedError<null, CommandError>(__TAURI_INVOKE("files_delete", { handle, path, folder })),
+	filesDelete: (handle: number, path: string, folder: boolean) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("files_delete", { handle, path, folder })),
 	/**  Sets `path`'s permission bits (`0o7777`). */
-	filesSetPermissions: (handle: number, path: string, mode: number) => typedError<null, CommandError>(__TAURI_INVOKE("files_set_permissions", { handle, path, mode })),
+	filesSetPermissions: (handle: number, path: string, mode: number) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("files_set_permissions", { handle, path, mode })),
 	/**
 	 *  "Edit": downloads `remote`, a regular file of explorer `handle`'s server, to a private
 	 *  folder, watches it, and opens it in the settings' editor, else the system's editor for its
 	 *  kind of file. Closing the explorer closes the edit and deletes the copy.
 	 */
-	editOpen: (handle: number, remote: string) => typedError<EditItem, CommandError>(__TAURI_INVOKE("edit_open", { handle, remote })),
+	editOpen: (handle: number, remote: string) => typedError<EditItem, CommandError_Serialize>(__TAURI_INVOKE("edit_open", { handle, remote })),
 	/**  The answer to a conflict: upload the local copy over the server's, or take the server's. */
-	editResolve: (id: EditIdItem, resolution: ResolutionItem) => typedError<null, CommandError>(__TAURI_INVOKE("edit_resolve", { id, resolution })),
+	editResolve: (id: EditIdItem, resolution: ResolutionItem) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("edit_resolve", { id, resolution })),
 	/**  "Stop editing": stops watching, and deletes the local copy. */
-	editClose: (id: EditIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("edit_close", { id })),
+	editClose: (id: EditIdItem) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("edit_close", { id })),
 	/**  Every forward the core has, oldest first. */
-	forwardsList: () => typedError<ForwardRunItem_Serialize[], CommandError>(__TAURI_INVOKE("forwards_list")),
+	forwardsList: () => typedError<ForwardRunItem_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("forwards_list")),
 	/**
 	 *  The forwards a connection's files give, checked, with the files read again first: what
 	 *  "Start forwards" starts. Refused, with why, when the connection does not resolve.
 	 */
-	connectionForwards: (key: ConnectionKeyItem_Deserialize) => typedError<ForwardItem_Serialize[], CommandError>(__TAURI_INVOKE("connection_forwards", { key })),
+	connectionForwards: (key: ConnectionKeyItem_Deserialize) => typedError<ForwardItem_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("connection_forwards", { key })),
 	/**
 	 *  "Start forwards": every forward of a connection's files, on its server's connection,
 	 *  connecting as a session would (its questions in this window) when there is none. Returns
 	 *  them at once, `Opening`; each goes `Listening` or `Failed`.
 	 */
-	forwardsStart: (key: ConnectionKeyItem_Deserialize) => typedError<ForwardIdItem[], CommandError>(__TAURI_INVOKE("forwards_start", { key })),
+	forwardsStart: (key: ConnectionKeyItem_Deserialize) => typedError<ForwardIdItem[], CommandError_Serialize>(__TAURI_INVOKE("forwards_start", { key })),
 	/**  Stops a forward: its listener closes and its connections end. */
-	forwardStop: (id: ForwardIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("forward_stop", { id })),
+	forwardStop: (id: ForwardIdItem) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("forward_stop", { id })),
 	/**  Forgets the stopped and failed forwards, in every window. Returns how many. */
-	forwardsClearFinished: () => typedError<number, CommandError>(__TAURI_INVOKE("forwards_clear_finished")),
+	forwardsClearFinished: () => typedError<number, CommandError_Serialize>(__TAURI_INVOKE("forwards_clear_finished")),
 	/**  Every started tool, oldest first. */
-	toolsList: () => typedError<ToolRunItem_Serialize[], CommandError>(__TAURI_INVOKE("tools_list")),
+	toolsList: () => typedError<ToolRunItem_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("tools_list")),
 	/**
 	 *  Opens a server in one of its tools, as the person asked from its menu, the palette or by
 	 *  opening it: the core reloads the files, refuses what it must (an untrusted or changed team
 	 *  server, a tool not set up, a program not on this machine) and starts it, its route's
 	 *  questions in this window. Returns at once, `Starting`.
 	 */
-	toolStart: (key: ConnectionKeyItem_Deserialize, tool: string) => typedError<ToolIdItem, CommandError>(__TAURI_INVOKE("tool_start", { key, tool })),
+	toolStart: (key: ConnectionKeyItem_Deserialize, tool: string) => typedError<ToolIdItem, CommandError_Serialize>(__TAURI_INVOKE("tool_start", { key, tool })),
 	/**  Stops a started tool: its program is ended and its forward closed. */
-	toolStop: (id: ToolIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("tool_stop", { id })),
+	toolStop: (id: ToolIdItem) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("tool_stop", { id })),
 	/**  Forgets the tools that ended or failed, in every window. Returns how many. */
-	toolsClearFinished: () => typedError<number, CommandError>(__TAURI_INVOKE("tools_clear_finished")),
+	toolsClearFinished: () => typedError<number, CommandError_Serialize>(__TAURI_INVOKE("tools_clear_finished")),
 	/**
 	 *  Settings' Tools and the server editor's list: the person's own tools and every tool there
 	 *  is, read again from the files.
 	 */
-	toolsPage: () => typedError<ToolsPageItem_Serialize, CommandError>(__TAURI_INVOKE("tools_page")),
+	toolsPage: () => typedError<ToolsPageItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("tools_page")),
 	/**
 	 *  Saves the person's own tools in their `ssh/tools.toml`: the configuration checks them as it
 	 *  checks the file, keeps its comments, and never overwrites a file that does not load.
 	 */
-	saveTools: (tools: OwnToolItem_Deserialize[]) => typedError<null, CommandError>(__TAURI_INVOKE("save_tools", { tools })),
+	saveTools: (tools: OwnToolItem_Deserialize[]) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("save_tools", { tools })),
 	/**  Every transfer, oldest first. */
-	transfersList: () => typedError<TransferItem_Serialize[], CommandError>(__TAURI_INVOKE("transfers_list")),
-	transferCancel: (id: TransferIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("transfer_cancel", { id })),
-	transferPause: (id: TransferIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("transfer_pause", { id })),
+	transfersList: () => typedError<TransferItem_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("transfers_list")),
+	transferCancel: (id: TransferIdItem) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("transfer_cancel", { id })),
+	transferPause: (id: TransferIdItem) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("transfer_pause", { id })),
 	/**
 	 *  Continues a paused transfer, or tries a failed one again from what is already there: a
 	 *  failed one's server's files are opened again first, asking in this window what a new
 	 *  connection asks (SSH-204).
 	 */
-	transferResume: (id: TransferIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("transfer_resume", { id })),
+	transferResume: (id: TransferIdItem) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("transfer_resume", { id })),
 	/**  Forgets the finished transfers, in every window. Returns how many. */
-	transfersClearFinished: () => typedError<number, CommandError>(__TAURI_INVOKE("transfers_clear_finished")),
+	transfersClearFinished: () => typedError<number, CommandError_Serialize>(__TAURI_INVOKE("transfers_clear_finished")),
 	/**
 	 *  Where downloading `remote` into `folder` (the Downloads folder when `null`) would put it,
 	 *  and whether something is there already: the page asks what to do then, once.
 	 */
-	downloadPlace: (remote: string, folder: string | null) => typedError<DownloadPlaceItem, CommandError>(__TAURI_INVOKE("download_place", { remote, folder })),
+	downloadPlace: (remote: string, folder: string | null) => typedError<DownloadPlaceItem, CommandError_Serialize>(__TAURI_INVOKE("download_place", { remote, folder })),
 	/**
 	 *  Queues the download of `remote` (a file or a folder's tree), from explorer `handle`'s
 	 *  server, into `folder` (the Downloads folder when `null`) under its own name.
 	 */
-	transferDownload: (handle: number, remote: string, exists: WhenExistsItem, folder: string | null) => typedError<TransferIdItem, CommandError>(__TAURI_INVOKE("transfer_download", { handle, remote, exists, folder })),
+	transferDownload: (handle: number, remote: string, exists: WhenExistsItem, folder: string | null) => typedError<TransferIdItem, CommandError_Serialize>(__TAURI_INVOKE("transfer_download", { handle, remote, exists, folder })),
 	/**
 	 *  Where uploading `local` into the server's `folder` would put it, and whether something is
 	 *  there already: the page asks what to do then, once.
 	 */
-	uploadPlace: (handle: number, local: string, folder: string) => typedError<UploadPlaceItem, CommandError>(__TAURI_INVOKE("upload_place", { handle, local, folder })),
+	uploadPlace: (handle: number, local: string, folder: string) => typedError<UploadPlaceItem, CommandError_Serialize>(__TAURI_INVOKE("upload_place", { handle, local, folder })),
 	/**
 	 *  Queues the upload of the local `local` (a file or a folder's tree) to explorer `handle`'s
 	 *  server, into its folder `folder` under its own name (SSH-54).
 	 */
-	transferUpload: (handle: number, local: string, folder: string, exists: WhenExistsItem) => typedError<TransferIdItem, CommandError>(__TAURI_INVOKE("transfer_upload", { handle, local, folder, exists })),
+	transferUpload: (handle: number, local: string, folder: string, exists: WhenExistsItem) => typedError<TransferIdItem, CommandError_Serialize>(__TAURI_INVOKE("transfer_upload", { handle, local, folder, exists })),
 	/**  The folder the local pane starts in: the person's home. */
-	localHome: () => typedError<string, CommandError>(__TAURI_INVOKE("local_home")),
+	localHome: () => typedError<string, CommandError_Serialize>(__TAURI_INVOKE("local_home")),
 	/**  Every entry of the local folder `path`. */
-	localList: (path: string) => typedError<EntryItem_Serialize[], CommandError>(__TAURI_INVOKE("local_list", { path })),
+	localList: (path: string) => typedError<EntryItem_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("local_list", { path })),
 	/**
 	 *  The local folder `name` inside `folder`, and the folder above `path`: joined and split by
 	 *  this system's rules, which the page does not know.
 	 */
-	localJoin: (folder: string, name: string) => typedError<string, CommandError>(__TAURI_INVOKE("local_join", { folder, name })),
-	localUp: (path: string) => typedError<string, CommandError>(__TAURI_INVOKE("local_up", { path })),
+	localJoin: (folder: string, name: string) => typedError<string, CommandError_Serialize>(__TAURI_INVOKE("local_join", { folder, name })),
+	localUp: (path: string) => typedError<string, CommandError_Serialize>(__TAURI_INVOKE("local_up", { path })),
 	/**
 	 *  Opens a quick connection (CONN-5): `text` is `user@host:port`, `ssh://…` or `telnet://…`,
 	 *  read by the configuration. No file is saved. Its questions are asked in this window.
 	 */
-	openQuickSession: (text: string, legacyAlgorithms: boolean, size: TerminalSizeItem) => typedError<QuickOpened_Serialize, CommandError>(__TAURI_INVOKE("open_quick_session", { text, legacyAlgorithms, size })),
+	openQuickSession: (text: string, legacyAlgorithms: boolean, size: TerminalSizeItem) => typedError<QuickOpened_Serialize, CommandError_Serialize>(__TAURI_INVOKE("open_quick_session", { text, legacyAlgorithms, size })),
 	/**
 	 *  Opens a shell of this computer in a new tab (WORK-8, SSH-108): the settings' `[local_shell]`,
 	 *  else this computer's own, read again first. No file holds it. Its program not being on this
 	 *  machine is the error, said in the person's terms.
 	 */
-	openLocalShell: (size: TerminalSizeItem) => typedError<LocalShellOpened, CommandError>(__TAURI_INVOKE("open_local_shell", { size })),
-	localShells: () => typedError<LocalShells, CommandError>(__TAURI_INVOKE("local_shells")),
+	openLocalShell: (size: TerminalSizeItem) => typedError<LocalShellOpened, CommandError_Serialize>(__TAURI_INVOKE("open_local_shell", { size })),
+	localShells: () => typedError<LocalShells, CommandError_Serialize>(__TAURI_INVOKE("local_shells")),
 	/**  A session's connection log so far (TERM-12), each line as the panel shows it. */
-	sessionLog: (session: SessionIdItem) => typedError<string[], CommandError>(__TAURI_INVOKE("session_log", { session })),
+	sessionLog: (session: SessionIdItem) => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("session_log", { session })),
 	/**
 	 *  Saves a session's connection log, as the panel shows it, to a new file of the personal
 	 *  folder's `ssh/logs/`, and only when the person asks: its path. The log holds no secret.
 	 */
-	saveSessionLog: (session: SessionIdItem) => typedError<string, CommandError>(__TAURI_INVOKE("save_session_log", { session })),
+	saveSessionLog: (session: SessionIdItem) => typedError<string, CommandError_Serialize>(__TAURI_INVOKE("save_session_log", { session })),
 	/**  The app's schemes, then the person's. */
-	colorSchemes: () => typedError<SchemesItem, CommandError>(__TAURI_INVOKE("color_schemes")),
+	colorSchemes: () => typedError<SchemesItem, CommandError_Serialize>(__TAURI_INVOKE("color_schemes")),
 	/**  Opens the link `url` in the system's browser. */
-	openLink: (url: string) => typedError<null, CommandError>(__TAURI_INVOKE("open_link", { url })),
+	openLink: (url: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("open_link", { url })),
 	/**  Saves the person's scheme `id`, a new one or one of theirs replaced whole. */
-	saveColorScheme: (id: string, colors: SchemeColors) => typedError<null, CommandError>(__TAURI_INVOKE("save_color_scheme", { id, colors })),
+	saveColorScheme: (id: string, colors: SchemeColors) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("save_color_scheme", { id, colors })),
 	/**  Deletes the person's scheme `id`. Sessions that used it go back to the default. */
-	deleteColorScheme: (id: string) => typedError<null, CommandError>(__TAURI_INVOKE("delete_color_scheme", { id })),
+	deleteColorScheme: (id: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("delete_color_scheme", { id })),
 	/**
 	 *  The scheme a connection's files name, its own or a folder's above it; `null` for the
 	 *  person's default, or for a connection that does not load.
 	 */
-	connectionScheme: (key: ConnectionKeyItem_Deserialize) => typedError<string | null, CommandError>(__TAURI_INVOKE("connection_scheme", { key })),
+	connectionScheme: (key: ConnectionKeyItem_Deserialize) => typedError<string | null, CommandError_Serialize>(__TAURI_INVOKE("connection_scheme", { key })),
 	/**  Ends the session, whatever its state. */
-	closeSession: (session: SessionIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("close_session", { session })),
+	closeSession: (session: SessionIdItem) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("close_session", { session })),
 	/**
 	 *  Puts `session` in the input group `group`, or in a new one of its own when `group` is
 	 *  `None`, and returns the group (ADR-009, SSH-43). `agreed` says the window asked the person,
 	 *  naming this session, and they said yes: the core refuses a server that asks first without it
 	 *  (`GroupMustAsk`), and the window asks then.
 	 */
-	joinGroup: (session: SessionIdItem, group: number | null, agreed: boolean) => typedError<number, CommandError>(__TAURI_INVOKE("join_group", { session, group, agreed })),
+	joinGroup: (session: SessionIdItem, group: number | null, agreed: boolean) => typedError<number, CommandError_Serialize>(__TAURI_INVOKE("join_group", { session, group, agreed })),
 	/**  Takes `session` out of its input group: one action (WORK-4). */
-	leaveGroup: (session: SessionIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("leave_group", { session })),
+	leaveGroup: (session: SessionIdItem) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("leave_group", { session })),
 	/**
 	 *  Connects a disconnected or failed session again, in the same tab: the files are read again
 	 *  first, and its questions are asked in the window that called this. Nothing typed before is
 	 *  sent again. A session that is connecting or connected is left as it is.
 	 */
-	reconnectSession: (session: SessionIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("reconnect_session", { session })),
+	reconnectSession: (session: SessionIdItem) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("reconnect_session", { session })),
 	/**  Detaches a view; its session goes on. */
-	detachView: (view: ViewIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("detach_view", { view })),
+	detachView: (view: ViewIdItem) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("detach_view", { view })),
 	/**  The view has drawn its session's output up to `offset`. */
-	acknowledgeView: (view: ViewIdItem, offset: OffsetItem) => typedError<null, CommandError>(__TAURI_INVOKE("acknowledge_view", { view, offset })),
+	acknowledgeView: (view: ViewIdItem, offset: OffsetItem) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("acknowledge_view", { view, offset })),
 	/**  The person is in this view now (ADR-020). */
-	focusView: (view: ViewIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("focus_view", { view })),
+	focusView: (view: ViewIdItem) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("focus_view", { view })),
 	/**  The view is this size now. */
-	resizeView: (view: ViewIdItem, size: TerminalSizeItem) => typedError<null, CommandError>(__TAURI_INVOKE("resize_view", { view, size })),
+	resizeView: (view: ViewIdItem, size: TerminalSizeItem) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("resize_view", { view, size })),
 	/**  Answers a question this window was asked. */
-	answerPrompt: (prompt: PromptIdItem, answer: AnswerItem) => typedError<null, CommandError>(__TAURI_INVOKE("answer_prompt", { prompt, answer })),
+	answerPrompt: (prompt: PromptIdItem, answer: AnswerItem) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("answer_prompt", { prompt, answer })),
 	/**
 	 *  The questions still waiting for this window, oldest first: for a page that starts again
 	 *  (reloaded) while a session waits for an answer.
 	 */
-	pendingPrompts: () => typedError<PromptItem[], CommandError>(__TAURI_INVOKE("pending_prompts")),
+	pendingPrompts: () => typedError<PromptItem[], CommandError_Serialize>(__TAURI_INVOKE("pending_prompts")),
 	/**
 	 *  "Lock keys" (SSH-134, ADR-025): forgets every key unlocked until the app closes and every
 	 *  typed password kept for a server's other connections, at once. The next connection that
 	 *  needs one asks for it again.
 	 */
-	lockKeys: () => typedError<LockedItem, CommandError>(__TAURI_INVOKE("lock_keys")),
+	lockKeys: () => typedError<LockedItem, CommandError_Serialize>(__TAURI_INVOKE("lock_keys")),
 	/**  How many keys are unlocked until the app closes now. */
-	unlockedKeys: () => typedError<number, CommandError>(__TAURI_INVOKE("unlocked_keys")),
+	unlockedKeys: () => typedError<number, CommandError_Serialize>(__TAURI_INVOKE("unlocked_keys")),
 	/**
 	 *  The typed passwords kept now, counted by server: each serves its server's other connections
 	 *  while a connection it logged in is up.
 	 */
-	typedPasswords: () => typedError<KeptPasswordsItem_Serialize[], CommandError>(__TAURI_INVOKE("typed_passwords")),
+	typedPasswords: () => typedError<KeptPasswordsItem_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("typed_passwords")),
 	/**  The page's keys, with the files as they are now, and every agent of this system. */
-	keysPage: () => typedError<KeysPage, CommandError>(__TAURI_INVOKE("keys_page")),
+	keysPage: () => typedError<KeysPage, CommandError_Serialize>(__TAURI_INVOKE("keys_page")),
 	/**
 	 *  Locks one key unlocked until the app closes: the next connection that names it asks for its
 	 *  passphrase again. Returns whether it was unlocked.
 	 */
-	lockKey: (path: string) => typedError<boolean, CommandError>(__TAURI_INVOKE("lock_key", { path })),
+	lockKey: (path: string) => typedError<boolean, CommandError_Serialize>(__TAURI_INVOKE("lock_key", { path })),
 	/**
 	 *  Loads one of the page's keys into `agent`, asking in this window for its passphrase if it
 	 *  has one. The page asked the person first, naming the agent. Only a key the page lists can be
 	 *  loaded.
 	 */
-	loadKeyIntoAgent: (path: string, agent: AgentKindItem) => typedError<null, CommandError>(__TAURI_INVOKE("load_key_into_agent", { path, agent })),
+	loadKeyIntoAgent: (path: string, agent: AgentKindItem) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("load_key_into_agent", { path, agent })),
 	/**
 	 *  Where "Generate a key…" proposes to write: the first of `~/.ssh/id_ed25519`,
 	 *  `~/.ssh/id_ed25519_2`… that does not exist, as the person reads it.
 	 */
-	suggestedKeyPath: () => typedError<string, CommandError>(__TAURI_INVOKE("suggested_key_path")),
+	suggestedKeyPath: () => typedError<string, CommandError_Serialize>(__TAURI_INVOKE("suggested_key_path")),
 	/**
 	 *  "Generate a key…" (AUTH-9): a new Ed25519 key at `path` (`~/` is the home folder), with
 	 *  `passphrase` or none, and its `.pub` beside it. Nothing existing is written over. The key is
 	 *  added to the page's list.
 	 */
-	generateKeyFile: (path: string, passphrase: SecretText | null, comment: string) => typedError<MadeKeyItem, CommandError>(__TAURI_INVOKE("generate_key_file", { path, passphrase, comment })),
+	generateKeyFile: (path: string, passphrase: SecretText | null, comment: string) => typedError<MadeKeyItem, CommandError_Serialize>(__TAURI_INVOKE("generate_key_file", { path, passphrase, comment })),
 	/**
 	 *  "Copy public key": the key's public line (`ssh-ed25519 AAAA… comment`), read from its file
 	 *  or its `.pub`. A key whose public half needs its passphrase is refused, saying so.
 	 */
-	keyPublicLine: (path: string) => typedError<string, CommandError>(__TAURI_INVOKE("key_public_line", { path })),
+	keyPublicLine: (path: string) => typedError<string, CommandError_Serialize>(__TAURI_INVOKE("key_public_line", { path })),
 	/**
 	 *  "Change passphrase…": rewrites the key with `next` (or none), once `current` opens it. The file
 	 *  is replaced only once what was written reads back with the new one.
 	 */
-	changeKeyPassphrase: (path: string, current: SecretText | null, next: SecretText | null) => typedError<null, CommandError>(__TAURI_INVOKE("change_key_passphrase", { path, current, next })),
+	changeKeyPassphrase: (path: string, current: SecretText | null, next: SecretText | null) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("change_key_passphrase", { path, current, next })),
 	/**
 	 *  "Save as OpenSSH…": writes a PuTTY `.ppk` key as an OpenSSH file at `to` (`~/` is the home
 	 *  folder), with the same passphrase; nothing existing is written over. The new file is added to
 	 *  the page's list.
 	 */
-	saveKeyAsOpenssh: (from: string, passphrase: SecretText | null, to: string) => typedError<MadeKeyItem, CommandError>(__TAURI_INVOKE("save_key_as_openssh", { from, passphrase, to })),
+	saveKeyAsOpenssh: (from: string, passphrase: SecretText | null, to: string) => typedError<MadeKeyItem, CommandError_Serialize>(__TAURI_INVOKE("save_key_as_openssh", { from, passphrase, to })),
 	/**
 	 *  "Install on a server…": adds the key's public line to the login account's
 	 *  `authorized_keys` on `server`, once (`Core::install_public_key`). The page asked the person
 	 *  first, naming the server and the account, twice on a guarded environment; this is a command
 	 *  of the window only, never offered to an agent. Returns whether a line was added.
 	 */
-	installKeyOnServer: (path: string, server: ConnectionKeyItem_Deserialize) => typedError<boolean, CommandError>(__TAURI_INVOKE("install_key_on_server", { path, server })),
+	installKeyOnServer: (path: string, server: ConnectionKeyItem_Deserialize) => typedError<boolean, CommandError_Serialize>(__TAURI_INVOKE("install_key_on_server", { path, server })),
 	/**
 	 *  What importing `path` (`~/.ssh/config` when empty) would write, and the report of what it
 	 *  would not import. Nothing is written.
 	 */
-	opensshImportPreview: (path: string) => typedError<ImportPreviewItem_Serialize, CommandError>(__TAURI_INVOKE("openssh_import_preview", { path })),
+	opensshImportPreview: (path: string) => typedError<ImportPreviewItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("openssh_import_preview", { path })),
 	/**
 	 *  Imports `path` (read again, as it is now) into the personal folder: the servers under
 	 *  `servers/openssh/`, the profiles under `tunnels/openssh/`. A file already there is kept.
 	 */
-	opensshImportWrite: (path: string) => typedError<ImportWrittenItem, CommandError>(__TAURI_INVOKE("openssh_import_write", { path })),
+	opensshImportWrite: (path: string) => typedError<ImportWrittenItem, CommandError_Serialize>(__TAURI_INVOKE("openssh_import_write", { path })),
 	/**  Adds a key file to the page's list (`ssh/keys.toml`), as typed (`~/` is the home folder). */
-	addKey: (path: string) => typedError<null, CommandError>(__TAURI_INVOKE("add_key", { path })),
+	addKey: (path: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("add_key", { path })),
 	/**  Removes a key file the person added from the page's list; the file itself is not touched. */
-	removeKey: (path: string) => typedError<null, CommandError>(__TAURI_INVOKE("remove_key", { path })),
+	removeKey: (path: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("remove_key", { path })),
 	/**
 	 *  "Forget passphrase": deletes the key's passphrase from the system keychain. The next
 	 *  connection that needs the key asks for it.
 	 */
-	forgetKeyPassphrase: (path: string) => typedError<null, CommandError>(__TAURI_INVOKE("forget_key_passphrase", { path })),
+	forgetKeyPassphrase: (path: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("forget_key_passphrase", { path })),
 	/**
 	 *  The window's title, built by the page from the tab in front and the settings' pattern
 	 *  (SSH-23): from the server's own configuration only, never from what a server sent.
 	 */
-	setWindowTitle: (title: string) => typedError<null, CommandError>(__TAURI_INVOKE("set_window_title", { title })),
+	setWindowTitle: (title: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("set_window_title", { title })),
 	/**
 	 *  "Full screen" (SSH-47): the window fills the screen, or goes back. Returns whether it is in
 	 *  full screen now.
 	 */
-	toggleFullScreen: () => typedError<boolean, CommandError>(__TAURI_INVOKE("toggle_full_screen")),
+	toggleFullScreen: () => typedError<boolean, CommandError_Serialize>(__TAURI_INVOKE("toggle_full_screen")),
 	/**  What the connection needs that the person has not given, with the files as they are now. */
-	missingValues: (key: ConnectionKeyItem_Deserialize) => typedError<MissingValuesItem, CommandError>(__TAURI_INVOKE("missing_values", { key })),
+	missingValues: (key: ConnectionKeyItem_Deserialize) => typedError<MissingValuesItem, CommandError_Serialize>(__TAURI_INVOKE("missing_values", { key })),
 	/**
 	 *  Saves what the person typed for the connection's missing values: variables to `user.toml`,
 	 *  secrets to the keychain. A value the connection does not ask for now saves nothing.
 	 */
-	giveValues: (key: ConnectionKeyItem_Deserialize, variables: { [key in string]: string }, secrets: GivenSecret[]) => typedError<null, CommandError>(__TAURI_INVOKE("give_values", { key, variables, secrets })),
+	giveValues: (key: ConnectionKeyItem_Deserialize, variables: { [key in string]: string }, secrets: GivenSecret[]) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("give_values", { key, variables, secrets })),
 	/**  This person's variables and the named secrets their connections use (never a value). */
-	userValues: () => typedError<UserValuesItem_Serialize, CommandError>(__TAURI_INVOKE("user_values")),
+	userValues: () => typedError<UserValuesItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("user_values")),
 	/**  Gives a variable a new value in `user.toml`, keeping the rest of the file. */
-	setVariable: (name: string, value: string) => typedError<null, CommandError>(__TAURI_INVOKE("set_variable", { name, value })),
+	setVariable: (name: string, value: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("set_variable", { name, value })),
 	/**  Removes a variable from `user.toml`: it is asked again when a connection names it. */
-	forgetVariable: (name: string) => typedError<null, CommandError>(__TAURI_INVOKE("forget_variable", { name })),
+	forgetVariable: (name: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("forget_variable", { name })),
 	/**  Changes a named secret, for every connection that names it. */
-	setNamedSecret: (entry: string, secret: SecretText) => typedError<null, CommandError>(__TAURI_INVOKE("set_named_secret", { entry, secret })),
+	setNamedSecret: (entry: string, secret: SecretText) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("set_named_secret", { entry, secret })),
 	/**  Removes a named secret from the keychain: it is asked again when a connection needs it. */
-	forgetNamedSecret: (entry: string) => typedError<null, CommandError>(__TAURI_INVOKE("forget_named_secret", { entry })),
+	forgetNamedSecret: (entry: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("forget_named_secret", { entry })),
 	/**
 	 *  Exports every personal server, with its folder files, profiles and keychain values, to the
 	 *  file at `path`, sealed with `passphrase` (asked twice).
 	 */
-	exportConnections: (path: string, passphrase: SecretText, confirm: SecretText) => typedError<ExportSummaryItem, CommandError>(__TAURI_INVOKE("export_connections", { path, passphrase, confirm })),
+	exportConnections: (path: string, passphrase: SecretText, confirm: SecretText) => typedError<ExportSummaryItem, CommandError_Serialize>(__TAURI_INVOKE("export_connections", { path, passphrase, confirm })),
 	/**  What importing the file at `path` would do, item by item. Nothing is written. */
-	previewImport: (path: string, passphrase: SecretText) => typedError<PreviewItemView_Serialize[], CommandError>(__TAURI_INVOKE("preview_import", { path, passphrase })),
+	previewImport: (path: string, passphrase: SecretText) => typedError<PreviewItemView_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("preview_import", { path, passphrase })),
 	/**  Imports the file at `path`; the items in `replace` replace the ones of the same name here. */
-	importConnections: (path: string, passphrase: SecretText, replace: ItemRef[]) => typedError<ImportedItemView[], CommandError>(__TAURI_INVOKE("import_connections", { path, passphrase, replace })),
+	importConnections: (path: string, passphrase: SecretText, replace: ItemRef[]) => typedError<ImportedItemView[], CommandError_Serialize>(__TAURI_INVOKE("import_connections", { path, passphrase, replace })),
 	/**  The containers of `key`'s host (CONT-1), asked on its connection. */
-	hostContainers: (key: ConnectionKeyItem_Deserialize) => typedError<HostContainersItem, CommandError>(__TAURI_INVOKE("host_containers", { key })),
+	hostContainers: (key: ConnectionKeyItem_Deserialize) => typedError<HostContainersItem, CommandError_Serialize>(__TAURI_INVOKE("host_containers", { key })),
 	/**  Starts, stops or restarts a container (CONT-4); the page has asked the person first. */
-	containerAction: (key: ConnectionKeyItem_Deserialize, engine: ContainerEngineItem, name: string, action: ContainerActionItem) => typedError<null, CommandError>(__TAURI_INVOKE("container_action", { key, engine, name, action })),
+	containerAction: (key: ConnectionKeyItem_Deserialize, engine: ContainerEngineItem, name: string, action: ContainerActionItem) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("container_action", { key, engine, name, action })),
 	/**  Opens a container's shell or its followed logs as a session (CONT-2, CONT-3). */
-	openContainerSession: (key: ConnectionKeyItem_Deserialize, engine: ContainerEngineItem, name: string, session: ContainerSessionItem, size: TerminalSizeItem) => typedError<SessionIdItem, CommandError>(__TAURI_INVOKE("open_container_session", { key, engine, name, session, size })),
+	openContainerSession: (key: ConnectionKeyItem_Deserialize, engine: ContainerEngineItem, name: string, session: ContainerSessionItem, size: TerminalSizeItem) => typedError<SessionIdItem, CommandError_Serialize>(__TAURI_INVOKE("open_container_session", { key, engine, name, session, size })),
 	/**
 	 *  This machine's engine (SSH-183, CONT-13), found on the person's own `PATH` without running
 	 *  it; `None` where neither `docker` nor `podman` is, and the window shows nothing of it then.
 	 */
-	localEngine: () => typedError<ContainerEngineItem | null, CommandError>(__TAURI_INVOKE("local_engine")),
+	localEngine: () => typedError<ContainerEngineItem | null, CommandError_Serialize>(__TAURI_INVOKE("local_engine")),
 	/**
 	 *  This machine's own containers (SSH-183, CONT-13): its Docker, else its Podman, with the
 	 *  person's own context. The core runs the engine from a list of arguments, never a shell.
 	 */
-	localContainers: () => typedError<HostContainersItem, CommandError>(__TAURI_INVOKE("local_containers")),
+	localContainers: () => typedError<HostContainersItem, CommandError_Serialize>(__TAURI_INVOKE("local_containers")),
 	/**
 	 *  Starts, stops or restarts one of this machine's containers (SSH-183); the page has asked the
 	 *  person first, and the core checks the name.
 	 */
-	localContainerAction: (engine: ContainerEngineItem, name: string, action: ContainerActionItem) => typedError<null, CommandError>(__TAURI_INVOKE("local_container_action", { engine, name, action })),
+	localContainerAction: (engine: ContainerEngineItem, name: string, action: ContainerActionItem) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("local_container_action", { engine, name, action })),
 	/**
 	 *  Opens a shell in one of this machine's containers, or its followed logs, as a session on
 	 *  this machine (SSH-183).
 	 */
-	openLocalContainerSession: (engine: ContainerEngineItem, name: string, session: ContainerSessionItem, size: TerminalSizeItem) => typedError<SessionIdItem, CommandError>(__TAURI_INVOKE("open_local_container_session", { engine, name, session, size })),
+	openLocalContainerSession: (engine: ContainerEngineItem, name: string, session: ContainerSessionItem, size: TerminalSizeItem) => typedError<SessionIdItem, CommandError_Serialize>(__TAURI_INVOKE("open_local_container_session", { engine, name, session, size })),
 	/**  The contexts of the host's kubeconfig. */
-	hostKubeContexts: (key: ConnectionKeyItem_Deserialize) => typedError<string[], CommandError>(__TAURI_INVOKE("host_kube_contexts", { key })),
+	hostKubeContexts: (key: ConnectionKeyItem_Deserialize) => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("host_kube_contexts", { key })),
 	/**  The namespaces of `context`, by name. */
-	hostKubeNamespaces: (key: ConnectionKeyItem_Deserialize, context: string) => typedError<string[], CommandError>(__TAURI_INVOKE("host_kube_namespaces", { key, context })),
+	hostKubeNamespaces: (key: ConnectionKeyItem_Deserialize, context: string) => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("host_kube_namespaces", { key, context })),
 	/**  The workloads of `namespace`. */
-	hostKubeWorkloads: (key: ConnectionKeyItem_Deserialize, context: string, namespace: string) => typedError<WorkloadItem[], CommandError>(__TAURI_INVOKE("host_kube_workloads", { key, context, namespace })),
+	hostKubeWorkloads: (key: ConnectionKeyItem_Deserialize, context: string, namespace: string) => typedError<WorkloadItem[], CommandError_Serialize>(__TAURI_INVOKE("host_kube_workloads", { key, context, namespace })),
 	/**  The pods `selector` selects in `namespace`: a workload's. An empty selector selects none. */
-	hostKubePods: (key: ConnectionKeyItem_Deserialize, context: string, namespace: string, selector: { [key in string]: string }) => typedError<PodItem[], CommandError>(__TAURI_INVOKE("host_kube_pods", { key, context, namespace, selector })),
+	hostKubePods: (key: ConnectionKeyItem_Deserialize, context: string, namespace: string, selector: { [key in string]: string }) => typedError<PodItem[], CommandError_Serialize>(__TAURI_INVOKE("host_kube_pods", { key, context, namespace, selector })),
 	/**  Opens a pod's shell or its followed logs as a session, through the host's `kubectl`. */
-	openPodSession: (key: ConnectionKeyItem_Deserialize, target: PodTargetItem_Deserialize, size: TerminalSizeItem) => typedError<SessionIdItem, CommandError>(__TAURI_INVOKE("open_pod_session", { key, target, size })),
+	openPodSession: (key: ConnectionKeyItem_Deserialize, target: PodTargetItem_Deserialize, size: TerminalSizeItem) => typedError<SessionIdItem, CommandError_Serialize>(__TAURI_INVOKE("open_pod_session", { key, target, size })),
 	/**
 	 *  Opens a shell in every running pod `selector` selects, all in one new input group (SSH-100):
 	 *  what is typed in one reaches every one. `agreed`: the page asked the person first, as a
 	 *  production host needs; without it such a host opens nothing.
 	 */
-	openWorkload: (key: ConnectionKeyItem_Deserialize, context: string, namespace: string, selector: { [key in string]: string }, agreed: boolean, size: TerminalSizeItem) => typedError<OpenedWorkloadItem_Serialize, CommandError>(__TAURI_INVOKE("open_workload", { key, context, namespace, selector, agreed, size })),
+	openWorkload: (key: ConnectionKeyItem_Deserialize, context: string, namespace: string, selector: { [key in string]: string }, agreed: boolean, size: TerminalSizeItem) => typedError<OpenedWorkloadItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("open_workload", { key, context, namespace, selector, agreed, size })),
 	/**
 	 *  The input groups the core has now (ADR-009): the page reads them again at each change, and
 	 *  marks every member's pane.
 	 */
-	inputGroups: () => typedError<InputGroupItem[], CommandError>(__TAURI_INVOKE("input_groups")),
-	getSettings: () => typedError<SettingsState_Serialize, CommandError>(__TAURI_INVOKE("get_settings")),
-	settingsLimits: () => typedError<SettingsLimits, CommandError>(__TAURI_INVOKE("settings_limits")),
+	inputGroups: () => typedError<InputGroupItem[], CommandError_Serialize>(__TAURI_INVOKE("input_groups")),
+	getSettings: () => typedError<SettingsState_Serialize, CommandError_Serialize>(__TAURI_INVOKE("get_settings")),
+	settingsLimits: () => typedError<SettingsLimits, CommandError_Serialize>(__TAURI_INVOKE("settings_limits")),
 	/**
 	 *  Saves every setting, then applies them to every window: the interface size here, the rest
 	 *  in each window's page when it hears `SettingsChanged`. The configuration refuses a value it
 	 *  cannot have, and then nothing changes. Returns what was saved.
 	 */
-	saveSettings: (settings: SettingsItem_Deserialize) => typedError<SettingsItem_Serialize, CommandError>(__TAURI_INVOKE("save_settings", { settings })),
+	saveSettings: (settings: SettingsItem_Deserialize) => typedError<SettingsItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("save_settings", { settings })),
 	/**  Whether an X server answers at the display, and whether the app started it. */
-	xServerStatus: () => typedError<XServerStatusItem_Serialize, CommandError>(__TAURI_INVOKE("x_server_status")),
+	xServerStatus: () => typedError<XServerStatusItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("x_server_status")),
 	/**
 	 *  Starts the settings' X server unless one answers, and waits until it does, for a limited
 	 *  time. Refused with why: no program, a program not on this machine, no answer in time.
 	 */
-	startXServer: () => typedError<XServerStatusItem_Serialize, CommandError>(__TAURI_INVOKE("start_x_server")),
+	startXServer: () => typedError<XServerStatusItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("start_x_server")),
 	/**  Stops the X server the app started; one it did not start is left alone. */
-	stopXServer: () => typedError<XServerStatusItem_Serialize, CommandError>(__TAURI_INVOKE("stop_x_server")),
+	stopXServer: () => typedError<XServerStatusItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("stop_x_server")),
 	/**
 	 *  The families of the system's fixed-width fonts, sorted: the settings page offers them, and
 	 *  a name can still be typed.
 	 */
-	systemFonts: () => typedError<string[], CommandError>(__TAURI_INVOKE("system_fonts")),
+	systemFonts: () => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("system_fonts")),
 	/**  Looks for a newer version of the app. */
-	checkForUpdate: () => typedError<UpdateCheckItem_Serialize, CommandError>(__TAURI_INVOKE("check_for_update")),
+	checkForUpdate: () => typedError<UpdateCheckItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("check_for_update")),
 	/**  How many sessions installing an update would close. */
-	liveSessionCount: () => typedError<number, CommandError>(__TAURI_INVOKE("live_session_count")),
+	liveSessionCount: () => typedError<number, CommandError_Serialize>(__TAURI_INVOKE("live_session_count")),
 	/**
 	 *  Installs the update the last check offered, closing `closing_sessions` live sessions; the
 	 *  app then starts again as the new version.
 	 */
-	installUpdate: (version: string, closingSessions: number) => typedError<null, CommandError>(__TAURI_INVOKE("install_update", { version, closingSessions })),
+	installUpdate: (version: string, closingSessions: number) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("install_update", { version, closingSessions })),
 	/**  The page has drawn for the first time. */
-	pageReady: () => typedError<null, CommandError>(__TAURI_INVOKE("page_ready")),
+	pageReady: () => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("page_ready")),
 	/**  Opens a new window, with `tabs` moved into it (none for an empty one). Returns its label. */
-	openWindow: (tabs: MovedTab_Deserialize[]) => typedError<string, CommandError>(__TAURI_INVOKE("open_window", { tabs })),
+	openWindow: (tabs: MovedTab_Deserialize[]) => typedError<string, CommandError_Serialize>(__TAURI_INVOKE("open_window", { tabs })),
 	/**  Moves `tabs` to the open window `to`: they wait there until its page takes them. */
-	moveTabs: (to: string, tabs: MovedTab_Deserialize[]) => typedError<null, CommandError>(__TAURI_INVOKE("move_tabs", { to, tabs })),
+	moveTabs: (to: string, tabs: MovedTab_Deserialize[]) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("move_tabs", { to, tabs })),
 	/**  The tabs waiting for the calling window, taken: each is given once. */
-	takeArrivingTabs: () => typedError<MovedTab_Serialize[], CommandError>(__TAURI_INVOKE("take_arriving_tabs")),
+	takeArrivingTabs: () => typedError<MovedTab_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("take_arriving_tabs")),
 	/**  The app's other windows, by title, for a tab's "Move to" menu. */
-	otherWindows: () => typedError<WindowItem[], CommandError>(__TAURI_INVOKE("other_windows")),
+	otherWindows: () => typedError<WindowItem[], CommandError_Serialize>(__TAURI_INVOKE("other_windows")),
 	/**
 	 *  The calling window's page closes the window itself from now on: asked to close, the window
 	 *  waits for it (`WindowCloseRequested`, then `close_window`).
 	 */
-	pageClosesWindow: () => typedError<null, CommandError>(__TAURI_INVOKE("page_closes_window")),
+	pageClosesWindow: () => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("page_closes_window")),
 	/**  Closes the calling window: its page has closed its tabs, or moved them. */
-	closeWindow: () => typedError<null, CommandError>(__TAURI_INVOKE("close_window")),
+	closeWindow: () => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("close_window")),
 	/**  The calling window's layout changed: it is saved, with every other window's. */
-	saveWindowLayout: (layout: SavedWindowItem_Deserialize) => typedError<null, CommandError>(__TAURI_INVOKE("save_window_layout", { layout })),
+	saveWindowLayout: (layout: SavedWindowItem_Deserialize) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("save_window_layout", { layout })),
 	/**
 	 *  The person closes the calling window, its tabs about to close: it leaves the workspace,
 	 *  unless it is the last window, whose closing ends the app with the workspace as it is.
 	 */
-	windowClosing: () => typedError<null, CommandError>(__TAURI_INVOKE("window_closing")),
+	windowClosing: () => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("window_closing")),
 	/**
 	 *  The calling window's saved tabs, once. For the main window, the first saved window; the
 	 *  other saved windows open now, each to take its own.
 	 */
-	restoreWorkspace: () => typedError<RestoredWindowItem_Serialize | null, CommandError>(__TAURI_INVOKE("restore_workspace")),
+	restoreWorkspace: () => typedError<RestoredWindowItem_Serialize | null, CommandError_Serialize>(__TAURI_INVOKE("restore_workspace")),
 };
 
 /** Events */
@@ -766,22 +766,44 @@ export type BellItem = "visual" | "sound" | "none";
 /**  A built-in environment type, whose name the page words in its language (ADR-027). */
 export type BuiltInTypeItem = "dev" | "test" | "prod";
 
-export type CheckOutcomeItem = { kind: "reached" } | 
-/**  Why, as the core said it. */
-{ kind: "failed"; message: string } | { kind: "notTried" };
+export type CheckOutcomeItem = CheckOutcomeItem_Serialize | CheckOutcomeItem_Deserialize;
+
+export type CheckOutcomeItem_Deserialize = { kind: "reached" } | 
+/**
+ *  Why, as a kind with its values for the page to word, exactly as a session that did not
+ *  connect (SSH-153).
+ */
+{ kind: "failed"; failure: FailureKindItem_Deserialize } | { kind: "notTried" };
+
+export type CheckOutcomeItem_Serialize = { kind: "reached" } | 
+/**
+ *  Why, as a kind with its values for the page to word, exactly as a session that did not
+ *  connect (SSH-153).
+ */
+{ kind: "failed"; failure: FailureKindItem_Serialize } | { kind: "notTried" };
 
 /**  One part of a tested route. */
 export type CheckPartItem = { kind: "proxy"; host: string; port: number } | { kind: "hop"; number: number; host: string; port: number } | { kind: "server"; host: string; port: number };
 
-export type CheckStepItem = {
+export type CheckStepItem = CheckStepItem_Serialize | CheckStepItem_Deserialize;
+
+export type CheckStepItem_Deserialize = {
 	part: CheckPartItem,
-	outcome: CheckOutcomeItem,
+	outcome: CheckOutcomeItem_Deserialize,
+};
+
+export type CheckStepItem_Serialize = {
+	part: CheckPartItem,
+	outcome: CheckOutcomeItem_Serialize,
 };
 
 export type CloseQuestionItem = "liveSession" | "several";
 
 /**  Why a command failed. `kind` tells the variants apart on the wire. */
-export type CommandError = 
+export type CommandError = CommandError_Serialize | CommandError_Deserialize;
+
+/**  Why a command failed. `kind` tells the variants apart on the wire. */
+export type CommandError_Deserialize = 
 /**
  *  The command panicked: a bug. The page shows it as an internal error, and the app goes on
  *  answering every command, this one included.
@@ -798,8 +820,15 @@ command: string } |
 { kind: "notFound" } | 
 /**  The connection is a team folder's: the app does not change those files. */
 { kind: "notPersonal" } | 
-/**  The connection's file does not load: what is wrong, with its file and line. */
+/**  Something could not be read: what is wrong, as the configuration or the system said it. */
 { kind: "unreadable"; detail: string } | 
+/**  The connection's or profile's file does not load: where, and why, typed. */
+{ kind: "doesNotLoad"; problem: FileProblemItem_Deserialize } | 
+/**
+ *  The configuration refused to save, move or delete the connection: why, typed, with its
+ *  values. Nothing was written.
+ */
+{ kind: "refused"; reason: RefusalItem_Deserialize } | 
 /**  The configuration did not save the connection; its file is as it was. */
 { kind: "notSaved"; detail: string } | 
 /**
@@ -812,8 +841,133 @@ command: string } |
  *  trusted, a variable has no value, it is not valid): what to do first.
  */
 { kind: "notOpened"; detail: string } | 
-/**  The configuration did not move the connection; its file is where it was. */
-{ kind: "notMoved"; detail: string } | 
+/**  The configuration did not delete the connection; its file is as it was. */
+{ kind: "notDeleted"; detail: string } | 
+/**
+ *  The connection test could not start (the connection or profile does not resolve, a
+ *  password reference could not be read): what to do first.
+ */
+{ kind: "notTested"; detail: string } | 
+/**
+ *  The connection is in a team folder the person has not trusted: nothing of it is used
+ *  until they do (ADR-014). The folder's root.
+ */
+{ kind: "teamFolderUntrusted"; folder: string } | 
+/**
+ *  The connection, or something it uses, changed in its team folder since it was trusted:
+ *  it is not used until the change is reviewed (ADR-014). The folder's root.
+ */
+{ kind: "teamFolderChanged"; folder: string } | 
+/**
+ *  The team folder is open read-only, by the person's choice: nothing is saved in it from
+ *  here. Its root.
+ */
+{ kind: "teamFolderReadOnly"; folder: string } | 
+/**  The team folder cannot be reached now (a share that is down). Its root. */
+{ kind: "teamFolderUnreachable"; folder: string } | 
+/**  The team folder was not opened or closed: why (not a team folder, out of reach). */
+{ kind: "folderNotOpened"; detail: string } | 
+/**  Trust was not recorded: why. The trust file is as it was. */
+{ kind: "trustNotRecorded"; detail: string } | 
+/**
+ *  An item accepted is no longer as the person was shown it: nothing was accepted, and the
+ *  review is to be read again. Its file under `.spelaion/`.
+ */
+{ kind: "changedSinceShown"; item: string } | 
+/**
+ *  An export or an import did not happen: why (a wrong passphrase or a changed file, a
+ *  file that is not ours, a passphrase too short). Nothing was written.
+ */
+{ kind: "transferNotDone"; detail: string } | 
+/**  A file operation did not happen (SSH-53): the core's message, naming the path. */
+{ kind: "filesFailed"; detail: string } | 
+/**
+ *  The container's image has no shell, and its files are reached through one (SSH-97):
+ *  nothing of them can be done. The container's name.
+ */
+{ kind: "containerNoShell"; container: string } | 
+/**
+ *  The container's image lacks the program this needs (SSH-97): its name and the
+ *  container's.
+ */
+{ kind: "containerLacks"; container: string; program: string } | 
+/**  The question is no longer waiting: answered already, or its session was closed. */
+{ kind: "promptGone" } | 
+/**  The key was not loaded into the agent: why, in the person's terms (never a passphrase). */
+{ kind: "keyNotLoaded"; detail: string } | 
+/**  The answer did not fit the question, which the core cancelled. */
+{ kind: "promptCancelled" } | 
+/**
+ *  Looking for an update failed (no connection, GitHub did not answer): why. Nothing
+ *  changed.
+ */
+{ kind: "updateCheckFailed"; detail: string } | 
+/**
+ *  More sessions are live than the person was told installing would close: how many now.
+ *  Nothing was downloaded or closed; the page asks again.
+ */
+{ kind: "liveSessions"; count: number } | 
+/**
+ *  The update to install is not the one the last check offered: check again. Nothing
+ *  changed.
+ */
+{ kind: "updateGone" } | 
+/**
+ *  The update arrived but is not what SpelaionSSH's key signed for that version: tampered
+ *  with, or signed by someone else. It was refused; nothing was installed or closed.
+ */
+{ kind: "updateRefused"; version: string; detail: string } | 
+/**  The update could not be downloaded or installed: why. The running version stays. */
+{ kind: "updateFailed"; detail: string } | 
+/**  The person's X server did not start, or does not answer (SSH-133): why, and what to do. */
+{ kind: "xServerNotStarted"; detail: string } | 
+/**
+ *  The session's server asks before it joins an input group (a production server, ADR-009):
+ *  the window asks the person, naming it, and joins it only once they agree. Its name.
+ */
+{ kind: "groupMustAsk"; name: string } | 
+/**  The session did not join an input group: the group or the session is gone. Why. */
+{ kind: "notJoined"; detail: string };
+
+/**  Why a command failed. `kind` tells the variants apart on the wire. */
+export type CommandError_Serialize = 
+/**
+ *  The command panicked: a bug. The page shows it as an internal error, and the app goes on
+ *  answering every command, this one included.
+ */
+{ kind: "internal"; 
+/**  The command's name, as the page invoked it (`list_connections`). */
+command: string } | 
+/**
+ *  There is no personal folder: neither `SPELAION_USER_DIR` nor the system says where it
+ *  is (no `APPDATA` on Windows, no home folder elsewhere).
+ */
+{ kind: "noPersonalFolder" } | 
+/**  The connection is not there any more (deleted or renamed outside the app). */
+{ kind: "notFound" } | 
+/**  The connection is a team folder's: the app does not change those files. */
+{ kind: "notPersonal" } | 
+/**  Something could not be read: what is wrong, as the configuration or the system said it. */
+{ kind: "unreadable"; detail: string } | 
+/**  The connection's or profile's file does not load: where, and why, typed. */
+{ kind: "doesNotLoad"; problem: FileProblemItem_Serialize } | 
+/**
+ *  The configuration refused to save, move or delete the connection: why, typed, with its
+ *  values. Nothing was written.
+ */
+{ kind: "refused"; reason: RefusalItem_Serialize } | 
+/**  The configuration did not save the connection; its file is as it was. */
+{ kind: "notSaved"; detail: string } | 
+/**
+ *  A setting the configuration does not take: which one (`terminal.font_size`) and why.
+ *  The file is as it was.
+ */
+{ kind: "invalidSetting"; field: string; detail: string } | 
+/**
+ *  The configuration refused to open the connection (it is not there, its folder is not
+ *  trusted, a variable has no value, it is not valid): what to do first.
+ */
+{ kind: "notOpened"; detail: string } | 
 /**  The configuration did not delete the connection; its file is as it was. */
 { kind: "notDeleted"; detail: string } | 
 /**
@@ -1689,6 +1843,9 @@ export type HostsFileItem_Serialize = {
 	problem: string | null,
 };
 
+/**  Why an id cannot be a connection's. */
+export type IdProblemItem = "empty" | "emptyPart" | "dotName" | "badCharacter" | "spaceOrDot" | "reserved" | "underscore";
+
 export type ImportFailedItem = {
 	path: string,
 	message: string,
@@ -2380,6 +2537,67 @@ export type QuickOpened_Serialize = {
 	session: SessionIdItem,
 	target: QuickItem_Serialize,
 };
+
+/**  Why the configuration refused to save, move or delete a connection. Nothing was written. */
+export type RefusalItem = RefusalItem_Serialize | RefusalItem_Deserialize;
+
+/**  Why the configuration refused to save, move or delete a connection. Nothing was written. */
+export type RefusalItem_Deserialize = 
+/**  The team folder is not open (it was closed meanwhile). Its root. */
+{ kind: "folderNotOpen"; folder: string } | 
+/**
+ *  The connection changed in its team folder since it was trusted: saving over it would
+ *  accept a change nobody reviewed. Its file under `.spelaion/`.
+ */
+{ kind: "needsReview"; item: string } | 
+/**  A connection is already at that file. */
+{ kind: "taken"; file: string } | 
+/**  The id cannot be a connection's: which, and why. */
+{ kind: "invalidId"; id: string; problem: IdProblemItem } | 
+/**  The connection is written with a schema version this program does not write. */
+{ kind: "wrongVersion"; expected: number; found: number } | 
+/**  Its file as it is does not load, so it is not written over and nothing in it is lost. */
+{ kind: "fileDoesNotLoad"; problem: FileProblemItem_Deserialize } | 
+/**  The trust file does not load, so nothing is written over it. */
+{ kind: "trustFileDoesNotLoad"; problem: FileProblemItem_Deserialize } | 
+/**  An item accepted is not as it was shown any more. Its file under `.spelaion/`. */
+{ kind: "changedSinceShown"; item: string } | 
+/**
+ *  What would be written does not read back as what was saved: a fault of this program,
+ *  refused rather than written. The file, and what the reader said.
+ */
+{ kind: "wouldNotReadBack"; file: string; detail: string } | 
+/**  The system refused to read or write a file: which, and the system's words. */
+{ kind: "io"; file: string; detail: string };
+
+/**  Why the configuration refused to save, move or delete a connection. Nothing was written. */
+export type RefusalItem_Serialize = 
+/**  The team folder is not open (it was closed meanwhile). Its root. */
+{ kind: "folderNotOpen"; folder: string } | 
+/**
+ *  The connection changed in its team folder since it was trusted: saving over it would
+ *  accept a change nobody reviewed. Its file under `.spelaion/`.
+ */
+{ kind: "needsReview"; item: string } | 
+/**  A connection is already at that file. */
+{ kind: "taken"; file: string } | 
+/**  The id cannot be a connection's: which, and why. */
+{ kind: "invalidId"; id: string; problem: IdProblemItem } | 
+/**  The connection is written with a schema version this program does not write. */
+{ kind: "wrongVersion"; expected: number; found: number } | 
+/**  Its file as it is does not load, so it is not written over and nothing in it is lost. */
+{ kind: "fileDoesNotLoad"; problem: FileProblemItem_Serialize } | 
+/**  The trust file does not load, so nothing is written over it. */
+{ kind: "trustFileDoesNotLoad"; problem: FileProblemItem_Serialize } | 
+/**  An item accepted is not as it was shown any more. Its file under `.spelaion/`. */
+{ kind: "changedSinceShown"; item: string } | 
+/**
+ *  What would be written does not read back as what was saved: a fault of this program,
+ *  refused rather than written. The file, and what the reader said.
+ */
+{ kind: "wouldNotReadBack"; file: string; detail: string } | 
+/**  The system refused to read or write a file: which, and the system's words. */
+{ kind: "io"; file: string; detail: string };
 
 export type RendererItem = "webgl" | "dom";
 

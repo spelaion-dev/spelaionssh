@@ -15,8 +15,10 @@ import type {
   ConnectionKeyItem_Serialize,
   EnvironmentNameItem,
   FilesProtocolItem,
+  IdProblemItem,
   ProtocolItem,
   QuickItem_Serialize,
+  RefusalItem,
 } from "./bindings";
 import {
   type Direction,
@@ -30,6 +32,8 @@ import {
   splitLayout,
 } from "./panes.ts";
 import { argumentsOf, argumentsText } from "./settings.ts";
+import { problemSaid } from "./problems.ts";
+import { failureText, type StateText } from "./sessionState.ts";
 
 export type Connection = ConnectionItem_Serialize;
 export type ConnectionKey = ConnectionKeyItem_Serialize;
@@ -606,7 +610,7 @@ export type CheckStep = CheckStepItem;
 /** The text keys and values of one step of a connection test. */
 export function checkStepText(step: CheckStep): {
   readonly part: { readonly key: string; readonly values: Readonly<Record<string, string>> };
-  readonly outcome: { readonly key: string; readonly values: Readonly<Record<string, string>> };
+  readonly outcome: StateText;
 } {
   const part = step.part;
   let partText: { key: string; values: Record<string, string> };
@@ -630,7 +634,8 @@ export function checkStepText(step: CheckStep): {
     case "reached":
       return { part: partText, outcome: { key: "check.reached", values: {} } };
     case "failed":
-      return { part: partText, outcome: { key: "check.failed", values: { detail: outcome.message } } };
+      // Worded as a session that did not connect is (SSH-153): its kind and values.
+      return { part: partText, outcome: { key: "check.failed", values: {}, lists: { detail: [failureText(outcome.failure)] } } };
     case "notTried":
       return { part: partText, outcome: { key: "check.notTried", values: {} } };
     default: {
@@ -924,11 +929,68 @@ export function closed(tabs: Tabs, id: number): Tabs {
   return { ...tabs, tabs: rest, active };
 }
 
+/** Why an id cannot be a connection's, as a text. */
+function idProblemSaid(problem: IdProblemItem): StateText {
+  switch (problem) {
+    case "empty":
+      return { key: "errors.idProblem.empty", values: {} };
+    case "emptyPart":
+      return { key: "errors.idProblem.emptyPart", values: {} };
+    case "dotName":
+      return { key: "errors.idProblem.dotName", values: {} };
+    case "badCharacter":
+      return { key: "errors.idProblem.badCharacter", values: {} };
+    case "spaceOrDot":
+      return { key: "errors.idProblem.spaceOrDot", values: {} };
+    case "reserved":
+      return { key: "errors.idProblem.reserved", values: {} };
+    case "underscore":
+      return { key: "errors.idProblem.underscore", values: {} };
+    default: {
+      const unknown: never = problem;
+      return unknown;
+    }
+  }
+}
+
+/** Why the configuration refused to save, move or delete a connection, as a text (SSH-153):
+ *  its values as they came, what the system said inside a sentence of ours. */
+export function refusalSaid(reason: RefusalItem): StateText {
+  switch (reason.kind) {
+    case "folderNotOpen":
+      return { key: "errors.refusal.folderNotOpen", values: { folder: reason.folder } };
+    case "needsReview":
+      return { key: "errors.refusal.needsReview", values: { item: reason.item } };
+    case "taken":
+      return { key: "errors.refusal.taken", values: { file: reason.file } };
+    case "invalidId":
+      return { key: "errors.refusal.invalidId", values: { id: reason.id }, lists: { why: [idProblemSaid(reason.problem)] } };
+    case "wrongVersion":
+      return {
+        key: "errors.refusal.wrongVersion",
+        values: { expected: String(reason.expected), found: String(reason.found) },
+      };
+    case "fileDoesNotLoad":
+      return { key: "errors.refusal.fileDoesNotLoad", values: {}, lists: { problem: [problemSaid(reason.problem)] } };
+    case "trustFileDoesNotLoad":
+      return { key: "errors.refusal.trustFileDoesNotLoad", values: {}, lists: { problem: [problemSaid(reason.problem)] } };
+    case "changedSinceShown":
+      return { key: "errors.refusal.changedSinceShown", values: { item: reason.item } };
+    case "wouldNotReadBack":
+      return { key: "errors.refusal.wouldNotReadBack", values: { file: reason.file, detail: reason.detail } };
+    case "io":
+      return { key: "errors.refusal.io", values: { file: reason.file, detail: reason.detail } };
+    default: {
+      const unknown: never = reason;
+      return unknown;
+    }
+  }
+}
+
 /** The translation keys and values for a command's error: `errors.couldNot` with the action
- *  and this detail. A `detail` from the configuration is shown as it is, never reworded. */
-export function errorDetail(
-  error: CommandError,
-): { readonly key: string; readonly values: Readonly<Record<string, string>> } {
+ *  and this detail, said with `sayText`. A typed reason is worded in the interface's language
+ *  with its values unchanged; a `detail` not typed yet is shown as it is, never reworded. */
+export function errorDetail(error: CommandError): StateText {
   switch (error.kind) {
     case "internal":
       return { key: "errors.internal", values: { command: error.command } };
@@ -940,6 +1002,10 @@ export function errorDetail(
       return { key: "errors.notPersonal", values: {} };
     case "unreadable":
       return { key: "errors.unreadable", values: { detail: error.detail } };
+    case "doesNotLoad":
+      return { key: "errors.doesNotLoad", values: {}, lists: { problem: [problemSaid(error.problem)] } };
+    case "refused":
+      return refusalSaid(error.reason);
     case "promptGone":
       return { key: "errors.promptGone", values: {} };
     case "promptCancelled":
@@ -974,7 +1040,6 @@ export function errorDetail(
     case "notSaved":
     case "notTested":
     case "notDeleted":
-    case "notMoved":
     case "notOpened":
     case "transferNotDone":
     case "folderNotOpened":

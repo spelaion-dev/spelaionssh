@@ -981,6 +981,9 @@ app records a session the person opened (`open_session`), and a server's move an
   values: a field, a version, the system's or the TOML reader's own words in `detail`. Its
   `message` is the English for the command line and the logs; the window words `reason`. A new
   problem the configuration writes gets a variant, not a sentence in `Other`.
+  A refusal to save, move or delete a server is a `LayerError` whose variants carry their
+  values (an id's `IdProblem`, a `FileProblem`, a file and the system's words); a connection
+  test's failed part carries the same `FailureKind` a session that did not connect has.
 
 ## Not fixed yet
 

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { CommandError, ConnectionItem_Serialize, ConnectionTree_Serialize, MadeKeyItem } from "../bindings";
 import { commands } from "../bindings";
 import { errorDetail } from "../connections";
+import { sayText } from "../sessionState";
 import { environmentName } from "../environment";
 import { installQuestions, installTargets, openSshPathFor, passphraseProblem, type Text, validVariableName } from "../keysPage";
 import { Dialog } from "./Dialog";
@@ -11,8 +12,7 @@ import { Icon } from "./Icons";
 function useDetail() {
   const { t } = useTranslation("shell");
   return (error: CommandError) => {
-    const detail = errorDetail(error);
-    return t(detail.key, { ...detail.values });
+    return sayText(t, errorDetail(error));
   };
 }
 

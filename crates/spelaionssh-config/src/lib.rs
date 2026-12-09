@@ -86,8 +86,8 @@ pub use config::{
     Listing, NamedSecret, Needs, ProfileResolveError, ProfileSummary, ReviewItem, ServerOverview,
 };
 pub use folder::{
-    SERVERS_DIR, TEAM_DIR, USER_DIR_VARIABLE, default_personal_folder, invalid_id_reason,
-    personal_folder,
+    IdProblem, SERVERS_DIR, TEAM_DIR, USER_DIR_VARIABLE, default_personal_folder, invalid_id,
+    invalid_id_reason, personal_folder,
 };
 pub use import_openssh::{
     ImportNote, ImportWritten, ImportedProfile, ImportedServer, OpenSshImport, import_openssh,

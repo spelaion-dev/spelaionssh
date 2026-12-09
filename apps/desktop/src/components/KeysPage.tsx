@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { AgentKindItem, CommandError, KeyItem, KeysPage as Page } from "../bindings";
 import { commands } from "../bindings";
 import { errorDetail } from "../connections";
+import { sayText } from "../sessionState";
 import { agentName, agentStatus, keyActions, keyFileText, keyUseText, loadableInto, noAgentHelp, type Text } from "../keysPage";
 import { ChangePassphrase, GenerateKey, InstallKey, SaveAsOpenSsh } from "./KeyActions";
 import { Dialog } from "./Dialog";
@@ -46,8 +47,7 @@ export function KeysPage() {
       setPage(result.data);
       setFailure(null);
     } else {
-      const detail = errorDetail(result.error);
-      setFailure(t("keys.couldNotRead", { detail: t(detail.key, { ...detail.values }) }));
+      setFailure(t("keys.couldNotRead", { detail: sayText(t, errorDetail(result.error)) }));
     }
   }, [t]);
 
@@ -87,8 +87,7 @@ export function KeysPage() {
   };
 
   const commandDetail = (error: CommandError) => {
-    const detail = errorDetail(error);
-    return t(detail.key, { ...detail.values });
+    return sayText(t, errorDetail(error));
   };
 
   if (failure !== null) {
@@ -284,8 +283,7 @@ function LoadKey({
     else if (result.error.kind === "promptCancelled") onCancel();
     else if (result.error.kind === "keyNotLoaded") setFailure(t("keys.notLoaded", { detail: result.error.detail }));
     else {
-      const detail = errorDetail(result.error);
-      setFailure(t("keys.notLoaded", { detail: t(detail.key, { ...detail.values }) }));
+      setFailure(t("keys.notLoaded", { detail: sayText(t, errorDetail(result.error)) }));
     }
   };
   return (

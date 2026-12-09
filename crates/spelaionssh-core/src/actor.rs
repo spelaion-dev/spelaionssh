@@ -1373,85 +1373,8 @@ impl Actor {
 
     /// The failure for a transport error, on the part of the route the session was on.
     fn failed(&self, error: &TransportError) -> SessionState {
-        let kind = match error {
-            TransportError::HostKeyChanged {
-                host, file, line, ..
-            } => FailureKind::HostKeyChanged {
-                stored: StoredKey {
-                    host: host.clone(),
-                    file: file.clone(),
-                    line: *line,
-                },
-            },
-            TransportError::HostKeyRevoked {
-                host, file, line, ..
-            } => FailureKind::HostKeyRevoked {
-                stored: StoredKey {
-                    host: host.clone(),
-                    file: file.clone(),
-                    line: *line,
-                },
-            },
-            TransportError::HostKeyRejected { hop, host } => FailureKind::HostKeyRejected {
-                hop: FailedHop::at(*hop, host),
-            },
-            TransportError::Auth {
-                hop,
-                host,
-                user,
-                tried,
-            } => FailureKind::Authentication {
-                hop: FailedHop::at(*hop, host),
-                user: user.clone(),
-                tried: tried.iter().map(login_tried).collect(),
-            },
-            TransportError::Cancelled => FailureKind::Cancelled,
-            TransportError::Timeout { hop, host, after } => FailureKind::Timeout {
-                hop: FailedHop::at(*hop, host),
-                seconds: u32::try_from(after.as_secs()).unwrap_or(u32::MAX),
-            },
-            TransportError::Proxy {
-                proxy,
-                message,
-                failure,
-            } => FailureKind::Proxy {
-                proxy: proxy.clone(),
-                problem: proxy_problem(*failure),
-                detail: message.clone(),
-            },
-            TransportError::SessionRefused {
-                hop, host, open, ..
-            } => FailureKind::SessionRefused {
-                hop: FailedHop::at(*hop, host),
-                open: u32::try_from(*open).unwrap_or(u32::MAX),
-            },
-            TransportError::Connect { hop, host, message } => FailureKind::Unreachable {
-                place: FailedPlace::Hop {
-                    hop: FailedHop::at(*hop, host),
-                },
-                detail: message.clone(),
-            },
-            // A Telnet device the stream could not reach.
-            TransportError::Target {
-                host,
-                port,
-                message,
-                ..
-            } => FailureKind::Unreachable {
-                place: FailedPlace::Device {
-                    host: host.clone(),
-                    port: *port,
-                },
-                detail: message.clone(),
-            },
-            TransportError::Hop { message, .. } | TransportError::Other(message) => {
-                FailureKind::Other {
-                    detail: message.clone(),
-                }
-            }
-        };
         // The transport's messages name the hop and hold no secret.
-        self.failure(kind, error.to_string())
+        self.failure(failure_kind(error), error.to_string())
     }
 
     /// The failure for a channel the route could not give.
@@ -1636,6 +1559,88 @@ async fn x11(
     } else {
         SessionNotice::X11Refused
     })
+}
+
+/// What kind of failure a transport error is, with its values, for the page to word: a
+/// session that did not connect and a connection test's part that failed say it alike.
+pub(crate) fn failure_kind(error: &TransportError) -> FailureKind {
+    match error {
+        TransportError::HostKeyChanged {
+            host, file, line, ..
+        } => FailureKind::HostKeyChanged {
+            stored: StoredKey {
+                host: host.clone(),
+                file: file.clone(),
+                line: *line,
+            },
+        },
+        TransportError::HostKeyRevoked {
+            host, file, line, ..
+        } => FailureKind::HostKeyRevoked {
+            stored: StoredKey {
+                host: host.clone(),
+                file: file.clone(),
+                line: *line,
+            },
+        },
+        TransportError::HostKeyRejected { hop, host } => FailureKind::HostKeyRejected {
+            hop: FailedHop::at(*hop, host),
+        },
+        TransportError::Auth {
+            hop,
+            host,
+            user,
+            tried,
+        } => FailureKind::Authentication {
+            hop: FailedHop::at(*hop, host),
+            user: user.clone(),
+            tried: tried.iter().map(login_tried).collect(),
+        },
+        TransportError::Cancelled => FailureKind::Cancelled,
+        TransportError::Timeout { hop, host, after } => FailureKind::Timeout {
+            hop: FailedHop::at(*hop, host),
+            seconds: u32::try_from(after.as_secs()).unwrap_or(u32::MAX),
+        },
+        TransportError::Proxy {
+            proxy,
+            message,
+            failure,
+        } => FailureKind::Proxy {
+            proxy: proxy.clone(),
+            problem: proxy_problem(*failure),
+            detail: message.clone(),
+        },
+        TransportError::SessionRefused {
+            hop, host, open, ..
+        } => FailureKind::SessionRefused {
+            hop: FailedHop::at(*hop, host),
+            open: u32::try_from(*open).unwrap_or(u32::MAX),
+        },
+        TransportError::Connect { hop, host, message } => FailureKind::Unreachable {
+            place: FailedPlace::Hop {
+                hop: FailedHop::at(*hop, host),
+            },
+            detail: message.clone(),
+        },
+        // A Telnet device the stream could not reach.
+        TransportError::Target {
+            host,
+            port,
+            message,
+            ..
+        } => FailureKind::Unreachable {
+            place: FailedPlace::Device {
+                host: host.clone(),
+                port: *port,
+            },
+            detail: message.clone(),
+        },
+        TransportError::Hop { message, .. } | TransportError::Other(message) => {
+            FailureKind::Other {
+                detail: message.clone(),
+            }
+        }
+    }
 }
 
 /// Why a shell channel closed: the program ended (the server said how), or the connection was

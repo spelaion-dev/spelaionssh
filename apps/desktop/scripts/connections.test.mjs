@@ -265,9 +265,14 @@ test("each step of a connection test names its part and how it went", () => {
     part: { key: "check.proxy", values: { address: "p:1080" } },
     outcome: { key: "check.reached", values: {} },
   });
-  assert.deepEqual(text({ kind: "hop", number: 2, host: "b2", port: 22 }, { kind: "failed", message: "no route" }), {
+  const unreachable = { kind: "unreachable", place: { kind: "hop", hop: { number: 2, host: "b2" } }, detail: "no route" };
+  assert.deepEqual(text({ kind: "hop", number: 2, host: "b2", port: 22 }, { kind: "failed", failure: unreachable }), {
     part: { key: "check.hop", values: { number: "2", address: "b2:22" } },
-    outcome: { key: "check.failed", values: { detail: "no route" } },
+    outcome: {
+      key: "check.failed",
+      values: {},
+      lists: { detail: [{ key: "session.failure.unreachableHop", values: { hop: "2", host: "b2", detail: "no route" } }] },
+    },
   });
   assert.equal(text({ kind: "server", host: "s", port: 22 }, { kind: "notTried" }).outcome.key, "check.notTried");
 });
@@ -327,7 +332,6 @@ test("every error's text exists in English and Spanish, with its placeholders", 
     { kind: "notSaved", detail: "d" },
     { kind: "notDeleted", detail: "d" },
     { kind: "notOpened", detail: "d" },
-    { kind: "notMoved", detail: "d" },
     { kind: "notTested", detail: "d" },
     { kind: "invalidSetting", field: "f", detail: "d" },
     { kind: "keyNotLoaded", detail: "d" },
@@ -344,25 +348,32 @@ test("every error's text exists in English and Spanish, with its placeholders", 
     const path = resolve(import.meta.dirname, `../src/locales/${locale}/shell.json`);
     const texts = flatten(JSON.parse(readFileSync(path, "utf8")));
     for (const error of errors) {
-      const { key, values } = errorDetail(error);
+      const { key, values, lists = {} } = errorDetail(error);
       assert.ok(texts[key], `${locale}: ${key}`);
-      for (const name of Object.keys(values)) assert.ok(texts[key].includes(`{{${name}}}`), `${locale}: ${key} {{${name}}}`);
+      for (const name of [...Object.keys(values), ...Object.keys(lists)]) {
+        assert.ok(texts[key].includes(`{{${name}}}`), `${locale}: ${key} {{${name}}}`);
+      }
     }
   }
   assert.deepEqual(errorDetail({ kind: "notSaved", detail: "x.toml:3: wrong" }).values, { detail: "x.toml:3: wrong" });
   // A connection test's steps too.
   const steps = [
     [{ kind: "proxy", host: "p", port: 1 }, { kind: "reached" }],
-    [{ kind: "hop", number: 1, host: "h", port: 22 }, { kind: "failed", message: "m" }],
+    [
+      { kind: "hop", number: 1, host: "h", port: 22 },
+      { kind: "failed", failure: { kind: "hostKeyRejected", hop: { number: 1, host: "h" } } },
+    ],
     [{ kind: "server", host: "s", port: 22 }, { kind: "notTried" }],
   ];
   for (const locale of LOCALES) {
     const path = resolve(import.meta.dirname, `../src/locales/${locale}/shell.json`);
     const texts = flatten(JSON.parse(readFileSync(path, "utf8")));
     for (const [part, outcome] of steps) {
-      for (const { key, values } of Object.values(checkStepText({ part, outcome }))) {
+      for (const { key, values, lists = {} } of Object.values(checkStepText({ part, outcome }))) {
         assert.ok(texts[key], `${locale}: ${key}`);
-        for (const name of Object.keys(values)) assert.ok(texts[key].includes(`{{${name}}}`), `${locale}: ${key} {{${name}}}`);
+        for (const name of [...Object.keys(values), ...Object.keys(lists)]) {
+          assert.ok(texts[key].includes(`{{${name}}}`), `${locale}: ${key} {{${name}}}`);
+        }
       }
     }
   }

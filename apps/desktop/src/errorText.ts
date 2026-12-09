@@ -2,6 +2,7 @@
 import type { TFunction } from "i18next";
 import type { CommandError } from "./bindings";
 import { errorDetail } from "./connections";
+import { sayText } from "./sessionState";
 
 /** What was being done when a command failed. */
 export type Action =
@@ -178,8 +179,7 @@ function actionText(t: TFunction<"shell">, action: Action): string {
 }
 
 export function errorText(t: TFunction<"shell">, action: Action, error: CommandError): string {
-  const detail = errorDetail(error);
-  // The key comes from `errorDetail`, whose keys a test checks in both languages.
-  const text = t(detail.key, { ...detail.values });
+  // The keys come from `errorDetail`, whose keys a test checks in both languages.
+  const text = sayText(t, errorDetail(error));
   return t("shell:errors.couldNot", { action: actionText(t, action), detail: text });
 }

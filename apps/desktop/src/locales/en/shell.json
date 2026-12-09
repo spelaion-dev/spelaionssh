@@ -150,6 +150,28 @@
     "notFound": "it is not there any more. It may have been deleted or renamed outside the app.",
     "notPersonal": "it belongs to a team folder, whose files are changed in its repository.",
     "unreadable": "its file does not load: {{detail}}",
+    "doesNotLoad": "its file does not load, so it is left as it is: {{problem}}",
+    "refusal": {
+      "folderNotOpen": "its team folder {{folder}} is not open. Open it from the side panel first.",
+      "needsReview": "{{item}} changed in its team folder since you trusted it, so saving over it would accept a change nobody reviewed. Review the change first.",
+      "taken": "a connection is already at {{file}}. Choose another name or folder.",
+      "invalidId": "“{{id}}” cannot be a connection's name: {{why}}.",
+      "wrongVersion": "a connection is saved with schema_version {{expected}}, not {{found}}.",
+      "fileDoesNotLoad": "its file as it is does not load, so it is not written over and nothing in it is lost: {{problem}}",
+      "trustFileDoesNotLoad": "your trust file does not load, so nothing is written over it: {{problem}}",
+      "changedSinceShown": "{{item}} changed again while it was shown, so nothing was saved. Read the changes again.",
+      "wouldNotReadBack": "what would be written to {{file}} would not read back as saved, so it was not written. This is a fault of SpelaionSSH; please tell us. ({{detail}})",
+      "io": "the system did not let {{file}} be written: {{detail}}"
+    },
+    "idProblem": {
+      "empty": "it is empty",
+      "emptyPart": "a part between “/” is empty",
+      "dotName": "“.” and “..” are not names",
+      "badCharacter": "it has a character a file's name cannot have (\\ : * ? \" < > |)",
+      "spaceOrDot": "a name cannot start or end with a space, or end with “.”",
+      "reserved": "Windows reserves that name",
+      "underscore": "a name that starts with “_” is not a connection"
+    },
     "asGiven": "{{detail}}",
     "containerNoShell": "the container {{container}} has no shell (sh), and its files are reached through one: none of them can be shown.",
     "containerLacks": "the container {{container}} has no {{program}}, which this needs.",

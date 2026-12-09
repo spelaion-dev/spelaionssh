@@ -27,6 +27,7 @@ mod panics;
 mod problems;
 mod profiles;
 mod prompts;
+mod refusals;
 mod schemes;
 mod sessions;
 mod settings;

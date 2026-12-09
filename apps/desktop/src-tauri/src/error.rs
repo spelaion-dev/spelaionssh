@@ -1,7 +1,9 @@
 //! What a command answers when it fails, generated to TypeScript like everything else that
 //! crosses to the page. What the page must tell apart is a variant, never a message to search
-//! in (`docs/contracts.md`, "Errors"); its text comes from the page's translations, and a
-//! `detail` is the configuration's own message, shown as it is.
+//! in (`docs/contracts.md`, "Errors"); its text comes from the page's translations. A reason
+//! with values (a refusal, a file that does not load) is typed for the page to word in its
+//! language (SSH-153); a `detail` is still the configuration's own message, shown as it is,
+//! where it is not typed yet.
 
 use serde::Serialize;
 
@@ -29,9 +31,20 @@ pub enum CommandError {
     /// The connection is a team folder's: the app does not change those files.
     #[error("a team folder's connection is not changed from here")]
     NotPersonal,
-    /// The connection's file does not load: what is wrong, with its file and line.
-    #[error("the connection's file does not load: {detail}")]
+    /// Something could not be read: what is wrong, as the configuration or the system said it.
+    #[error("it could not be read: {detail}")]
     Unreadable { detail: String },
+    /// The connection's or profile's file does not load: where, and why, typed.
+    #[error("its file does not load: {}", problem.file)]
+    DoesNotLoad {
+        problem: crate::problems::FileProblemItem,
+    },
+    /// The configuration refused to save, move or delete the connection: why, typed, with its
+    /// values. Nothing was written.
+    #[error("refused: {reason:?}")]
+    Refused {
+        reason: crate::refusals::RefusalItem,
+    },
     /// The configuration did not save the connection; its file is as it was.
     #[error("not saved: {detail}")]
     NotSaved { detail: String },
@@ -43,9 +56,6 @@ pub enum CommandError {
     /// trusted, a variable has no value, it is not valid): what to do first.
     #[error("not opened: {detail}")]
     NotOpened { detail: String },
-    /// The configuration did not move the connection; its file is where it was.
-    #[error("not moved: {detail}")]
-    NotMoved { detail: String },
     /// The configuration did not delete the connection; its file is as it was.
     #[error("not deleted: {detail}")]
     NotDeleted { detail: String },

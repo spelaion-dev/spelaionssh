@@ -150,6 +150,28 @@
     "notFound": "ya no está. Puede que se haya eliminado o renombrado fuera de la aplicación.",
     "notPersonal": "pertenece a una carpeta de equipo, cuyos ficheros se cambian en su repositorio.",
     "unreadable": "su fichero no se carga: {{detail}}",
+    "doesNotLoad": "su fichero no se carga, así que se deja como está: {{problem}}",
+    "refusal": {
+      "folderNotOpen": "su carpeta de equipo {{folder}} no está abierta. Ábrela antes desde el panel lateral.",
+      "needsReview": "{{item}} ha cambiado en su carpeta de equipo desde que confiaste en ella, así que guardar encima aceptaría un cambio que nadie ha revisado. Revisa antes el cambio.",
+      "taken": "ya hay una conexión en {{file}}. Elige otro nombre u otra carpeta.",
+      "invalidId": "«{{id}}» no puede ser el nombre de una conexión: {{why}}.",
+      "wrongVersion": "una conexión se guarda con schema_version {{expected}}, no {{found}}.",
+      "fileDoesNotLoad": "su fichero, tal como está, no se carga, así que no se escribe encima y no se pierde nada de él: {{problem}}",
+      "trustFileDoesNotLoad": "tu fichero de confianza no se carga, así que no se escribe encima: {{problem}}",
+      "changedSinceShown": "{{item}} volvió a cambiar mientras se mostraba, así que no se guardó nada. Vuelve a leer los cambios.",
+      "wouldNotReadBack": "lo que se escribiría en {{file}} no se leería tal como se guardó, así que no se escribió. Es un fallo de SpelaionSSH; avísanos. ({{detail}})",
+      "io": "el sistema no dejó escribir {{file}}: {{detail}}"
+    },
+    "idProblem": {
+      "empty": "está vacío",
+      "emptyPart": "una parte entre «/» está vacía",
+      "dotName": "«.» y «..» no son nombres",
+      "badCharacter": "tiene un carácter que no puede llevar el nombre de un fichero (\\ : * ? \" < > |)",
+      "spaceOrDot": "un nombre no puede empezar ni acabar con un espacio, ni acabar en «.»",
+      "reserved": "Windows reserva ese nombre",
+      "underscore": "un nombre que empieza por «_» no es una conexión"
+    },
     "asGiven": "{{detail}}",
     "containerNoShell": "el contenedor {{container}} no tiene shell (sh), y a sus archivos se llega a través de una: no se puede mostrar ninguno.",
     "containerLacks": "el contenedor {{container}} no tiene {{program}}, que esto necesita.",

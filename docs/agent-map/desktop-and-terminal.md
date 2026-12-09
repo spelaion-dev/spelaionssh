@@ -284,6 +284,13 @@ only for the personal folder and hides host, route, session, files and forwards 
   kind in both languages.
 - `src-tauri/src/error.rs`: `CommandError`, what every command answers when it fails, a
   generated tagged union (`kind`) the page switches on; its texts are the page's translations.
+  `errorDetail` (`connections.ts`) gives a `StateText` said with `sayText`, so a typed reason
+  inside an error (`Refused`'s `RefusalItem`, `DoesNotLoad`'s `FileProblemItem`) is worded in
+  the interface's language with its values unchanged (SSH-153); `refusals.test.mjs` reads each
+  one whole in both languages. A `detail` not typed yet is shown as given.
+- `src-tauri/src/refusals.rs`: `layer_error`, the configuration's `LayerError` as the page
+  reads it. A team folder's state and a connection that is gone are `CommandError` variants of
+  their own; every other refusal is a `RefusalItem` with its values, never its English text.
 - `src-tauri/src/panics.rs` and `macros/` (`spelaionssh-desktop-macros`): `#[command]`, the
   only way to declare a command. An async command's body runs inside a guard and a sync one
   inside the invoke handler's, so a panic answers `CommandError::Internal` instead of leaving
@@ -306,8 +313,9 @@ only for the personal folder and hides host, route, session, files and forwards 
 - Saving where the person chooses (SSH-88): `add_connection(fields, team)`,
   `edit_connection`, `duplicate_connection` (same layer), `delete_connection` and
   `move_connection(key, folder, team)` work in any layer through the configuration's
-  `save_server`, `delete_server` and `move_server`; `layer_error` turns a read-only or
-  unreachable folder into `CommandError::TeamFolderReadOnly` / `TeamFolderUnreachable`.
+  `save_server`, `delete_server` and `move_server`; `layer_error` (`refusals.rs`) turns a
+  read-only or unreachable folder into `CommandError::TeamFolderReadOnly` /
+  `TeamFolderUnreachable`, and any other refusal into `CommandError::Refused`.
   `set_team_folder_read_only` is the group menu's "Open read-only". The editor's "Save in"
   lists `savePlaces` (personal, then team folders `canWrite` allows); "Move to…" lists
   `moveTargetsAcross`; a read-only folder's server opens in the editor as `view`, every field
