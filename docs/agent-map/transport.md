@@ -98,6 +98,14 @@ what was changed.
   that does not hold it unencrypted), no agent key is offered, never all of them. Agents: on
   Unix `$SSH_AUTH_SOCK`; on Windows the OpenSSH agent's pipe, then Pageant.
 - A `ConnectionState` only moves forward. Nothing is reopened or re-run.
+- Input to a command that may end before reading it all (an upload) goes through
+  `SessionChannel::send`, never `write` (SSH-228). russh's `data()` waits for room in the
+  channel's window, and a channel whose command has ended never gives any (0.66: `ChannelTx`
+  waits on the window's notification, which a close does not send), so a write larger than the
+  window to a command that stopped reading waited forever. `send` races the write with the
+  channel's own messages and returns `Sent::FarEnded` on an exit status, a signal or the close,
+  keeping what arrived for `next`. Tested in `tests/connection.rs`: 8 MiB to
+  `head -c 100 > /dev/null`, and the same to `wc -c`.
 - A `SessionChannel` closes on the server however it ends: `close`, or dropped (its close is
   sent from a task). A `Connection` is a handle: the route closes on `close`, or when every
   handle **and every channel or stream opened on it** is dropped; a channel keeps its

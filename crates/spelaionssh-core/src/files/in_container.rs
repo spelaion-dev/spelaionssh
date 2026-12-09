@@ -323,6 +323,9 @@ impl Files {
                 .map_err(|error| FilesError::Unavailable(error.to_string()))?;
             let mut buffer = vec![0u8; 256 * 1024];
             let mut sent = 0u64;
+            // The command can end before it has read everything (it could not create the
+            // file, its disk is full): then the rest is not sent, and the upload fails.
+            let mut ended_early = false;
             loop {
                 if stopped() {
                     return Ok((sent, true));
@@ -333,17 +336,26 @@ impl Files {
                 if read == 0 {
                     break;
                 }
-                channel
-                    .write(&buffer[..read])
+                match channel
+                    .send(&buffer[..read])
                     .await
-                    .map_err(|e| FilesError::Unavailable(e.to_string()))?;
+                    .map_err(|e| FilesError::Unavailable(e.to_string()))?
+                {
+                    spelaion_transport::Sent::All => {}
+                    spelaion_transport::Sent::FarEnded => {
+                        ended_early = true;
+                        break;
+                    }
+                }
                 sent += read as u64;
                 progress(read as u64);
             }
-            channel
-                .eof()
-                .await
-                .map_err(|e| FilesError::Unavailable(e.to_string()))?;
+            if !ended_early {
+                channel
+                    .eof()
+                    .await
+                    .map_err(|e| FilesError::Unavailable(e.to_string()))?;
+            }
             let (mut err, mut status) = (Vec::new(), None);
             while let Some(event) = channel.next().await {
                 match event {
@@ -356,9 +368,16 @@ impl Files {
             }
             drop(channel);
             drop(opened.lease);
-            match status {
-                Some(0) => Ok::<(u64, bool), FilesError>((sent, false)),
-                _ => Err(shell_failure(&partial, &String::from_utf8_lossy(&err))),
+            match (status, ended_early) {
+                (Some(0), false) => Ok::<(u64, bool), FilesError>((sent, false)),
+                // It said it succeeded, yet stopped reading: the file is not whole.
+                (Some(0), true) => Err(FilesError::Failed {
+                    path: remote.display(),
+                    message: format!(
+                        "the container's command ended after {sent} bytes, before the whole                          file was sent"
+                    ),
+                }),
+                (Some(_) | None, _) => Err(shell_failure(&partial, &String::from_utf8_lossy(&err))),
             }
         }
         .await;

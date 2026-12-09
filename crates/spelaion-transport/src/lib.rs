@@ -56,7 +56,7 @@ pub use agents::{
     default_key_files, key_file,
 };
 pub use connection::{
-    ChannelEvent, Connection, RemoteForward, SessionChannel, connect, connect_logged,
+    ChannelEvent, Connection, RemoteForward, Sent, SessionChannel, connect, connect_logged,
 };
 pub use hostkeys::{KnownHosts, TeamFile};
 pub use keygen::{

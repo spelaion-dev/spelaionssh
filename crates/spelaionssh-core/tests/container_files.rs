@@ -551,3 +551,66 @@ async fn what_a_container_cannot_do_is_refused_saying_why_before_anything_is_sen
         "nothing was written"
     );
 }
+
+/// SSH-228: an upload whose command in the container ends before it has read the file (here
+/// it cannot create it) fails, saying why, instead of waiting forever for the channel to take
+/// the rest. 8 MiB is far more than one window of the channel. Nothing is retried, and no
+/// partial file is left.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_whose_command_ends_early_fails_saying_why_and_does_not_wait() {
+    let Some((core, _dir)) = fixture() else {
+        return;
+    };
+    let files = Arc::new(
+        open(&core, "files")
+            .await
+            .expect("the container's files open"),
+    );
+    let local = tempfile::tempdir().unwrap();
+    let big = local.path().join("big.bin");
+    std::fs::write(&big, bytes(228, 8 * 1024 * 1024)).unwrap();
+    let nowhere = RemotePath::from("/no-such-folder-228/big.bin");
+    let said = |text: &str| {
+        text.contains("nonexistent directory")
+            || text.contains("No such file")
+            || text.contains("no-such-folder-228")
+    };
+
+    // Directly: an error, in time.
+    let direct = tokio::time::timeout(Duration::from_secs(30), files.upload(&big, &nowhere))
+        .await
+        .expect("the upload ended instead of waiting");
+    match direct {
+        Err(error) => assert!(said(&format!("{error} {error:?}")), "{error:?}"),
+        Ok(sent) => panic!("an upload into a folder that does not exist sent {sent} bytes"),
+    }
+
+    // Through the queue: Failed, with the reason, in time.
+    let transfers = core.transfers();
+    let id = transfers.add(
+        host(),
+        files.clone(),
+        Job::Upload {
+            local: big.clone(),
+            remote: nowhere.clone(),
+        },
+        WhenExists::Replace,
+    );
+    let started = std::time::Instant::now();
+    match until_finished(transfers, id).await {
+        TransferState::Failed { failure } => {
+            assert!(said(&format!("{failure:?}")), "{failure:?}")
+        }
+        other => panic!("the upload: {other:?}"),
+    }
+    assert!(
+        started.elapsed() < Duration::from_secs(30),
+        "it failed in {:?}",
+        started.elapsed()
+    );
+
+    // The connection is still good: a file the container can write goes up whole.
+    let fine = RemotePath::from("/tmp/after-228.bin");
+    assert_eq!(files.upload(&big, &fine).await.unwrap(), 8 * 1024 * 1024);
+    files.remove_file(&fine).await.unwrap();
+}

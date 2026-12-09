@@ -347,6 +347,16 @@ pub enum ChannelEvent {
     },
 }
 
+/// What [`SessionChannel::send`] did with its bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sent {
+    /// Every byte was handed to the channel.
+    All,
+    /// The far side ended first (an exit status, a signal or the channel's close): not every
+    /// byte was sent, and no one reads the rest. What it sent meanwhile is kept for `next`.
+    FarEnded,
+}
+
 /// A remote forward of a [`Connection`]: the port the server listens on, and the streams of
 /// the connections to it. Dropping it stops the forward on the server.
 pub struct RemoteForward {
@@ -538,6 +548,68 @@ impl SessionChannel {
     pub async fn write(&self, data: &[u8]) -> Result<(), TransportError> {
         let sent = self.channel()?.data(data).await;
         sent.map_err(|e| self.failed("could not send", &e))
+    }
+
+    /// Sends `data` to the standard input of a command that may end before it reads it all:
+    /// an upload's (SSH-228). [`SessionChannel::write`] would wait for room in the channel's
+    /// window that a channel whose command has ended never gives; this one also watches what
+    /// the server sends, and stops when the command ends (its exit status or signal) or the
+    /// channel closes, keeping those messages for [`SessionChannel::next`].
+    pub async fn send(&mut self, data: &[u8]) -> Result<Sent, TransportError> {
+        if self.closed {
+            return Err(self.gone());
+        }
+        let Some(channel) = self.channel.as_mut() else {
+            return Err(self.gone());
+        };
+        let mut writer = channel.make_writer();
+        let mut received = Vec::new();
+        let mut closed_now = false;
+        let outcome = {
+            let send = async {
+                tokio::io::AsyncWriteExt::write_all(&mut writer, data).await?;
+                tokio::io::AsyncWriteExt::flush(&mut writer).await
+            };
+            tokio::pin!(send);
+            loop {
+                tokio::select! {
+                    sent = &mut send => break sent.map(|()| Sent::All),
+                    message = channel.wait() => {
+                        let Some(message) = message else {
+                            closed_now = true;
+                            break Ok(Sent::FarEnded);
+                        };
+                        let ended = matches!(
+                            message,
+                            ChannelMsg::ExitStatus { .. }
+                                | ChannelMsg::ExitSignal { .. }
+                                | ChannelMsg::Close
+                        );
+                        received.push(message);
+                        if ended {
+                            break Ok(Sent::FarEnded);
+                        }
+                    }
+                }
+            }
+        };
+        drop(writer);
+        for message in received {
+            if let Some(event) = self.event(message) {
+                self.pending.push_back(event);
+            }
+        }
+        if closed_now {
+            self.mark_closed();
+        }
+        outcome.map_err(|error| match self._connection.route.usable() {
+            Err(down) => down,
+            Ok(()) => TransportError::Hop {
+                hop: self.hop,
+                host: self.host.clone(),
+                message: format!("could not send: {error}"),
+            },
+        })
     }
 
     /// Tells the server no more data will be sent.

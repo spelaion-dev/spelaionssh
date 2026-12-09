@@ -2283,11 +2283,25 @@ impl Files {
                 if read == 0 {
                     break;
                 }
-                reader
+                match reader
                     .channel
-                    .write(&buffer[..read])
+                    .send(&buffer[..read])
                     .await
-                    .map_err(|e| FilesError::Unavailable(e.to_string()))?;
+                    .map_err(|e| FilesError::Unavailable(e.to_string()))?
+                {
+                    spelaion_transport::Sent::All => {}
+                    // The server's scp ended before reading the file (SSH-228): what it said
+                    // is the reason, and the upload fails either way.
+                    spelaion_transport::Sent::FarEnded => {
+                        reader.answer(&partial).await?;
+                        return Err(FilesError::Failed {
+                            path: remote.display(),
+                            message: format!(
+                                "the server's scp ended after {sent} bytes, before the whole                                  file was sent"
+                            ),
+                        });
+                    }
+                }
                 sent += read as u64;
                 progress(read as u64);
             }
