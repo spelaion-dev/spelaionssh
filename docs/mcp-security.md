@@ -156,6 +156,11 @@ with `SPELAION_TEST_REQUIRE=1`.
   - `crates/spelaionssh-store/tests/audit.rs: no_program_can_change_or_delete_an_entry`
 - The audit says which cluster entry, and which container or pod, a call ran in.
   - `crates/spelaionssh-store/tests/audit.rs: a_call_in_a_container_or_a_pod_says_where_it_ran`
+- A handler that rejects an encoding, file payload or container engine records one refusal
+  using its tool name and a fixed reason. It omits unvalidated target fields and file contents.
+  The MCP wire test `malformed_tool_arguments_are_audited_once_without_the_payload` covers each handler.
+- Host file reads check the byte limit again as content arrives. Directory reads stop on the
+  first excess entry. A 60-second deadline includes opening the route and receiving the result.
 - The person reads the audit in the app, filtered by server, tool and outcome.
   - `crates/spelaionssh-store/tests/audit.rs: entries_are_filtered_by_connection_tool_and_outcome`
   - `crates/spelaionssh-core/tests/agents_access.rs: the_audit_is_read_by_connection_tool_and_outcome`
