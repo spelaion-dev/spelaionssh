@@ -90,6 +90,8 @@ mkdirSync(config.artifacts, { recursive: true });
  *  variable of the shell, read back later (the same mark means the same shell, so nothing
  *  reconnected: a reconnect starts another), and a program that keeps printing until it is
  *  stopped. The lines typed never hold what their output does. */
+/** The file the transfers step downloads, made on the server and removed after. */
+const BIG_FILE = "spelaion-smoke-big.bin";
 const SHELLS = {
   sh: {
     setMark: "SMOKE_MARK=mark-$((40 + 1))",
@@ -98,6 +100,10 @@ const SHELLS = {
     // procps' top, or busybox's.
     running: String.raw`/^(top -|Load average)/`,
     stop: "q",
+    // A sparse file of 1 GiB in the home folder, where the explorer opens (the shell may be
+    // elsewhere): made at once, and long enough to download that it is paused before it ends.
+    bigFile: `dd if=/dev/zero of="$HOME/${BIG_FILE}" bs=1 count=0 seek=1073741824 2>/dev/null; echo big-made-$((6*7))`,
+    bigGone: `rm -f "$HOME/${BIG_FILE}"; echo big-gone-$((6*7))`,
   },
   cmd: {
     setMark: "set SMOKE_MARK=mark-4^1",
@@ -105,6 +111,8 @@ const SHELLS = {
     program: "ping -t 127.0.0.1",
     running: String.raw`/^Reply from/`,
     stop: "\u0003",
+    bigFile: `fsutil file createnew ${BIG_FILE} 1073741824 >nul && echo big-made-4^2`,
+    bigGone: `del ${BIG_FILE} && echo big-gone-4^2`,
   },
 };
 const SHELL = SHELLS[config.shell];
@@ -634,6 +642,74 @@ async function connectedDots(current, names, what) {
   log(`dots ${what}: ${rows.filter((row) => row.dot).map((row) => row.name).join(", ") || "none"}`);
 }
 
+/** SSH-172 (SSH-55, FILE-4): the transfer queue is the app's, so every window shows it. A
+ *  download started in the first window, paused there, is shown in a second window and
+ *  cancelled from it; "Clear finished" in the second clears both. */
+async function transfersTwoWindows(page) {
+  await page.typeInTerminal(SHELL.bigFile);
+  await page.waitForTerminal("big-made-42");
+  await fromPalette(page, "Show or hide the server's files");
+  const row = await page.mark(
+    "the big file in the server's files",
+    `[...document.querySelectorAll('.tab-panel:not([hidden]) .files-row')].find((r) => r.querySelector('.files-name')?.textContent === ${JSON.stringify(BIG_FILE)})`,
+  );
+  // Where it goes, as the app says: one a run before left is removed first.
+  const handle = await page.mark("the transfers panel's button", `document.querySelector('button[aria-controls="transfers-panel"]')`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(handle)}).click(), true)`);
+  await page.waitFor("the transfers panel", `document.getElementById('transfers-panel') !== null`);
+  const place = await driver.evaluate(`window.__TAURI_INTERNALS__.invoke('download_place', { remote: ${JSON.stringify(BIG_FILE)} })`);
+  const local = place.local;
+  rmSync(local, { force: true });
+  // Downloaded from the row's menu, and paused as soon as its row has a Pause button.
+  await driver.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(row)}); const b = r.getBoundingClientRect();
+    r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: b.left + 10, clientY: b.top + 5 })); return true; })()`);
+  const download = await page.mark("the menu's Download", `[...document.querySelectorAll('[role=menuitem]')].find((e) => e.textContent.trim() === 'Download')`);
+  const paused = await driver.evaluate(`new Promise((done) => {
+    document.querySelector(${JSON.stringify(download)}).click();
+    const until = Date.now() + 15000;
+    const look = () => {
+      const pause = document.querySelector('#transfers-panel button[aria-label=${JSON.stringify(`Pause ${BIG_FILE}`)}]');
+      if (pause) { pause.click(); done(true); } else if (Date.now() > until) done(false); else setTimeout(look, 10);
+    };
+    look();
+  })`);
+  if (!paused) throw new Error("the download never showed a Pause button");
+  const STATE = `[...document.querySelectorAll('#transfers-panel .transfer')].find((e) => e.textContent.includes(${JSON.stringify(BIG_FILE)}))?.textContent ?? ''`;
+  await page.waitFor("the download paused in the first window", `(${STATE}).includes('Paused at')`);
+
+  await driver.evaluate(`(window.__TAURI_INTERNALS__.invoke('open_window', { tabs: [] }), true)`);
+  const others = await page.waitFor("a second window", `window.__TAURI_INTERNALS__.invoke('other_windows').then((w) => w.length === 1 && w)`);
+  const second = others[0].label;
+  await driver.switchTo(second);
+  const there = await page.mark("the second window's transfers button", `document.querySelector('button[aria-controls="transfers-panel"]')`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(there)}).click(), true)`);
+  await page.waitFor("the paused download shown in the second window", `(${STATE}).includes('Paused at')`);
+  const cancel = await page.mark("its Cancel button", `document.querySelector('#transfers-panel button[aria-label=${JSON.stringify(`Cancel ${BIG_FILE}`)}]')`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(cancel)}).click(), true)`);
+  await page.waitFor("the download cancelled in the second window", `(${STATE}).includes('Cancelled')`);
+  await page.shot("05j-transfers-second-window");
+  await driver.switchTo("main");
+  await page.waitFor("the download cancelled in the first window too", `(${STATE}).includes('Cancelled')`);
+  await driver.switchTo(second);
+  const clear = await page.mark("Clear finished", `document.querySelector('#transfers-panel button[aria-label="Clear finished"]')`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(clear)}).click(), true)`);
+  await page.waitFor("the second window's list cleared", `document.querySelectorAll('#transfers-panel .transfer').length === 0`);
+  await driver.evaluate(`(window.__TAURI_INTERNALS__.invoke('close_window'), true)`);
+  await driver.switchTo("main");
+  await page.waitFor("the second window closed", `window.__TAURI_INTERNALS__.invoke('other_windows').then((w) => w.length === 0)`);
+  await page.waitFor("the first window's list cleared too", `document.querySelectorAll('#transfers-panel .transfer').length === 0`);
+  log("a download started and paused in one window was cancelled from another, and cleared in both");
+
+  // As it was: the connections in the side panel, no files panel, no big file anywhere.
+  const connections = await page.mark("the connections button", `document.querySelector('button[aria-controls="connections-panel"]')`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(connections)}).click(), true)`);
+  await fromPalette(page, "Show or hide the server's files");
+  await page.waitFor("the files panel hidden", `!document.querySelector('.tab-panel:not([hidden]) .files')`);
+  rmSync(local, { force: true });
+  await page.typeInTerminal(SHELL.bigGone);
+  await page.waitForTerminal("big-gone-42");
+}
+
 /** Waits until the app has ended, or fails after `ms`. */
 async function ended(what, ms = 20_000) {
   const deadline = Date.now() + ms;
@@ -1076,6 +1152,9 @@ async function scenario(page) {
 
   step = "a settings change shows in every window and in the session already open";
   await settingsLive(page);
+
+  step = "a download started in one window is cancelled from another (SSH-172)";
+  await transfersTwoWindows(page);
 
   step = "close the session";
   // A live session asks before it closes (SSH-23, the default setting).

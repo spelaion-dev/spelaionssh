@@ -155,6 +155,11 @@ the system's Downloads folder under its remote name: Rust picks the local path
 (`transfers::local_name` refuses a name that would be a path or a device here), and asks first,
 once, when something is there already (replace, continue, skip). The queue's commands are
 async: the core starts its transfers as tasks of the runtime.
+With two windows (SSH-172) the smoke test makes a sparse 1 GiB file on its server, downloads it
+from the first window's explorer and pauses it at once, sees it paused in a second window,
+cancels it there, sees it cancelled in the first, and clears it from the second, which empties
+both lists. The download goes to the Downloads folder (on Linux the smoke test's own), and the
+file is removed after.
 A host's containers (SSH-95, CONT-1 to CONT-4): `components/ContainersPanel.tsx` beside a
 pane's session (`.pane-content`, the tab's menu or Ctrl+Shift+K), over `src-tauri/src/
 containers.rs`, whose commands only carry the person's choice to the core, which checks every
