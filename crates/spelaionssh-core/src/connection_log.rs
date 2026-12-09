@@ -105,7 +105,32 @@ impl Recorder {
                             ..
                         },
                 } => format!("not connected: {whose}: the password's {program} failed: {how}"),
-                _ => format!("not connected: {}", failure.message),
+                // Every other kind, named: a new one that carries a program's output has to be
+                // weighed here before it can reach the log.
+                FailureKind::Secrets {
+                    problem: SecretFailure::Keychain { .. } | SecretFailure::Env { .. },
+                }
+                | FailureKind::HostKeyChanged { .. }
+                | FailureKind::HostKeyRevoked { .. }
+                | FailureKind::HostKeyRejected { .. }
+                | FailureKind::Authentication { .. }
+                | FailureKind::Unreachable { .. }
+                | FailureKind::Timeout { .. }
+                | FailureKind::Proxy { .. }
+                | FailureKind::SessionRefused { .. }
+                | FailureKind::Cancelled
+                | FailureKind::BeforeConnect { .. }
+                | FailureKind::SavedContainer { .. }
+                | FailureKind::NotForwarded { .. }
+                | FailureKind::UnknownEncoding { .. }
+                | FailureKind::SecretsStopped
+                | FailureKind::NoTerminal { .. }
+                | FailureKind::ProgramDidNotStart { .. }
+                | FailureKind::Hop { .. }
+                | FailureKind::Route { .. }
+                | FailureKind::Connect { .. }
+                | FailureKind::CoreClosing
+                | FailureKind::Other { .. } => format!("not connected: {}", failure.message),
             },
             SessionState::Disconnected {
                 reason: DisconnectReason::Ended { exit_status },

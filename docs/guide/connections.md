@@ -225,4 +225,5 @@ file encrypted with a passphrase of at least 12 characters.
 Team folders are never in the file: they move with their repository. Nor are host keys, your
 values or your settings: the new machine asks for each server's key again. A server whose
 password runs a program or comes from the environment (`cmd:`, `op://`, `env:`) is not
-imported; add it again by hand.
+imported, nor is a shell of this computer (a local shell): add them again by hand on the new
+machine.
