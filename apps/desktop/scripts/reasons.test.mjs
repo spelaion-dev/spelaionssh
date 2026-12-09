@@ -271,6 +271,7 @@ const reasons = [
   [{ kind: "permissionDenied", path: "/etc/x" }, ["/etc/x"]],
   [{ kind: "fileFailed", path: "/etc/x", detail: "Failure" }, ["/etc/x", "Failure"]],
   [{ kind: "notARegularFile", path: "/dev/null" }, ["/dev/null"]],
+  [{ kind: "unsafeName", folder: "/srv/shared", name: "NUL.txt" }, ["/srv/shared", "NUL.txt"]],
   [{ kind: "fileTimedOut", path: "/etc/x" }, ["/etc/x"]],
   [{ kind: "connectionLost", path: "/etc/x", server: "web" }, ["/etc/x", "web"]],
   [{ kind: "channelClosed", path: "/etc/x", server: "web" }, ["/etc/x", "web"]],

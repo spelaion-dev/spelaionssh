@@ -6,8 +6,9 @@
 //!   connection that is full is a refusal, never a second login. Such a transfer goes back to
 //!   the head of the queue, waiting for a free session, and says why (ADR-021).
 //! - **At most two run at once per server's connection** ([`RUNNING_PER_CONNECTION`]).
-//! - **Resuming** continues from what is already there: a download appends to the local file,
-//!   an upload to its partial file on the server (`<name>.spelaion-part`), which is renamed over
+//! - **Resuming** continues from what is already there: a download appends to the file it
+//!   left when that is a file of its own (one link), and otherwise writes a new file renamed over
+//!   it; an upload to its partial file on the server (`<name>.spelaion-part`), which is renamed over
 //!   the name only once whole. A cancelled upload removes its partial file.
 //! - **When a file exists**, the window asked once for the batch ([`WhenExists`]).
 //! - File contents go between the disk and the server here, never through a page.
@@ -25,6 +26,10 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 
 use crate::files::{EntryKind, Files, FilesError, RemotePath, TransferSession, Whose};
+
+mod download;
+
+use download::{Destination, Prepared, child_name};
 
 /// How many transfers run at once on one server's connection (ADR-021).
 pub const RUNNING_PER_CONNECTION: usize = 2;
@@ -126,6 +131,7 @@ impl From<FilesError> for TransferFailure {
             | FilesError::NoSuchFile { .. }
             | FilesError::PermissionDenied { .. }
             | FilesError::Failed { .. }
+            | FilesError::UnsafeName { .. }
             | FilesError::NotARegularFile { .. }
             | FilesError::TimedOut { .. }
             | FilesError::NoShellInContainer { .. }
@@ -663,6 +669,12 @@ enum Finished {
     Stopped,
 }
 
+struct DownloadFile {
+    remote: RemotePath,
+    relative: PathBuf,
+    size: u64,
+}
+
 /// One transfer's work, on a channel of its own.
 struct Work {
     files: Arc<Files>,
@@ -701,13 +713,17 @@ impl Work {
     async fn remote_tree(
         &self,
         remote: &RemotePath,
-    ) -> Result<(Vec<RemotePath>, Vec<(RemotePath, u64)>), FilesError> {
+    ) -> Result<(Vec<PathBuf>, Vec<DownloadFile>), FilesError> {
         let metadata = self.files.lstat(remote).await?;
         match metadata.kind {
             EntryKind::File => {
                 return Ok((
                     Vec::new(),
-                    vec![(remote.clone(), metadata.size.unwrap_or(0))],
+                    vec![DownloadFile {
+                        remote: remote.clone(),
+                        relative: PathBuf::new(),
+                        size: metadata.size.unwrap_or(0),
+                    }],
                 ));
             }
             EntryKind::Folder => {}
@@ -718,24 +734,40 @@ impl Work {
                 });
             }
         }
-        let (mut folders, mut files) = (vec![remote.clone()], Vec::new());
-        let mut pending = vec![remote.clone()];
-        while let Some(folder) = pending.pop() {
-            for entry in self.files.list_all(&folder).await? {
-                let path = folder.join(&entry.name);
-                match entry.metadata.kind {
-                    EntryKind::Folder => {
-                        folders.push(path.clone());
-                        pending.push(path);
+        let (mut folders, mut files) = (vec![PathBuf::new()], Vec::new());
+        let mut pending = vec![(remote.clone(), PathBuf::new())];
+        while let Some((folder, relative)) = pending.pop() {
+            let mut entries = self.files.list(&folder);
+            while let Some(batch) = entries.recv().await {
+                for entry in batch? {
+                    if !matches!(entry.metadata.kind, EntryKind::File | EntryKind::Folder) {
+                        continue;
                     }
-                    EntryKind::File => files.push((path, entry.metadata.size.unwrap_or(0))),
-                    // Links, FIFOs, sockets and devices are left: never opened.
-                    EntryKind::Link
-                    | EntryKind::Fifo
-                    | EntryKind::Socket
-                    | EntryKind::CharDevice
-                    | EntryKind::BlockDevice
-                    | EntryKind::Unknown => {}
+                    let name = child_name(&entry.name, || self.files.name_text_exact(&entry.name))
+                        .map_err(|_| FilesError::UnsafeName {
+                            folder: folder.display(),
+                            name: String::from_utf8_lossy(&entry.name).into_owned(),
+                        })?;
+                    let path = folder.join(&entry.name);
+                    let relative = relative.join(name);
+                    match entry.metadata.kind {
+                        EntryKind::Folder => {
+                            folders.push(relative.clone());
+                            pending.push((path, relative));
+                        }
+                        EntryKind::File => files.push(DownloadFile {
+                            remote: path,
+                            relative,
+                            size: entry.metadata.size.unwrap_or(0),
+                        }),
+                        // Links, FIFOs, sockets and devices are left: never opened.
+                        EntryKind::Link
+                        | EntryKind::Fifo
+                        | EntryKind::Socket
+                        | EntryKind::CharDevice
+                        | EntryKind::BlockDevice
+                        | EntryKind::Unknown => {}
+                    }
                 }
             }
         }
@@ -751,110 +783,111 @@ impl Work {
         let (folders, files) = self.remote_tree(remote).await?;
         self.progress
             .total
-            .store(files.iter().map(|(_, size)| size).sum(), Ordering::SeqCst);
-        let local_of = |path: &RemotePath| -> PathBuf {
-            let relative = &path.as_bytes()[remote.as_bytes().len()..];
-            let mut target = local.to_path_buf();
-            for part in relative
-                .split(|byte| *byte == b'/')
-                .filter(|part| !part.is_empty())
-            {
-                target.push(String::from_utf8_lossy(part).as_ref());
-            }
-            target
-        };
-        for folder in &folders {
-            let target = local_of(folder);
-            tokio::fs::create_dir_all(&target)
-                .await
-                .map_err(|error| local_error(&target, &error))?;
-        }
-        for (path, size) in files {
+            .store(files.iter().map(|file| file.size).sum(), Ordering::SeqCst);
+        let destination = Destination::open(local.to_owned(), folders).await?;
+        for DownloadFile {
+            remote: path,
+            relative,
+            size,
+        } in files
+        {
             if self.stopped() {
                 return Ok(Finished::Stopped);
             }
-            let target = local_of(&path);
-            let existing = tokio::fs::metadata(&target).await.ok().map(|m| m.len());
-            let start = match (existing, self.exists) {
-                (None, _) | (Some(_), WhenExists::Replace) => 0,
-                (Some(_), WhenExists::Skip) => {
-                    self.progress.done.fetch_add(size, Ordering::SeqCst);
-                    continue;
-                }
-                (Some(have), WhenExists::Resume) => have.min(size),
+            let Some(Prepared {
+                stage,
+                mut output,
+                previous,
+                start,
+            }) = destination
+                .prepare(relative, self.exists, session.is_some(), size)
+                .await?
+            else {
+                self.progress.done.fetch_add(size, Ordering::SeqCst);
+                continue;
             };
-            let Some(session) = session else {
+            let target = stage.path();
+            let start = if let Some(previous) = previous {
+                tokio::io::copy(&mut previous.take(size), &mut output)
+                    .await
+                    .map_err(|error| local_error(target, &error))?
+            } else {
+                start
+            };
+            self.progress.done.fetch_add(start, Ordering::SeqCst);
+            let before = self.progress.done.load(Ordering::SeqCst);
+            let result = if let Some(session) = session {
+                self.download_sftp(session, &path, target, start, &mut output)
+                    .await
+            } else {
                 // SCP sends a file whole: it starts again from the beginning.
-                let (_, stopped) = self
-                    .files
+                self.files
                     .scp_download(
                         crate::routes::Asker::App,
                         &path,
-                        &target,
+                        (target, &mut output),
                         &|bytes| {
                             self.progress.done.fetch_add(bytes, Ordering::SeqCst);
                         },
                         &|| self.stopped(),
                     )
-                    .await?;
-                if stopped {
-                    return Ok(Finished::Stopped);
-                }
-                self.progress.files.fetch_add(1, Ordering::SeqCst);
-                continue;
-            };
-            self.progress.done.fetch_add(start, Ordering::SeqCst);
-            let mut input = match session
-                .sftp
-                .open_with_flags(path.as_bytes(), OpenFlags::READ)
-                .await
-            {
-                Ok(input) => input,
-                Err(error) => return Err(session.sftp_failed(&path, error).await),
-            };
-            if start > 0
-                && let Err(error) = input.seek(SeekFrom::Start(start)).await
-            {
-                return Err(session.io_failed(&path, &error).await);
-            }
-            let mut output = if start > 0 {
-                tokio::fs::OpenOptions::new()
-                    .append(true)
-                    .open(&target)
                     .await
-            } else {
-                tokio::fs::File::create(&target).await
-            }
-            .map_err(|error| local_error(&target, &error))?;
-            let mut buffer = vec![0u8; CHUNK];
-            loop {
-                if self.stopped() {
-                    output
-                        .flush()
-                        .await
-                        .map_err(|error| local_error(&target, &error))?;
-                    return Ok(Finished::Stopped);
-                }
-                let read = match input.read(&mut buffer).await {
-                    Ok(read) => read,
-                    Err(error) => return Err(session.io_failed(&path, &error).await),
-                };
-                if read == 0 {
-                    break;
-                }
+                    .map(|(_, stopped)| stopped)
+            };
+            // Keep the bytes that arrived for pause and retry, even after a channel fails.
+            if result.is_ok() || self.progress.done.load(Ordering::SeqCst) > before {
                 output
-                    .write_all(&buffer[..read])
+                    .flush()
                     .await
-                    .map_err(|error| local_error(&target, &error))?;
-                self.progress.done.fetch_add(read as u64, Ordering::SeqCst);
+                    .map_err(|error| local_error(target, &error))?;
+                drop(output);
+                stage.publish().await?;
             }
-            output
-                .flush()
-                .await
-                .map_err(|error| local_error(&target, &error))?;
+            if result? {
+                return Ok(Finished::Stopped);
+            }
             self.progress.files.fetch_add(1, Ordering::SeqCst);
         }
         Ok(Finished::Whole)
+    }
+
+    async fn download_sftp(
+        &self,
+        session: &TransferSession,
+        path: &RemotePath,
+        target: &Path,
+        start: u64,
+        output: &mut tokio::fs::File,
+    ) -> Result<bool, FilesError> {
+        let mut input = match session
+            .sftp
+            .open_with_flags(path.as_bytes(), OpenFlags::READ)
+            .await
+        {
+            Ok(input) => input,
+            Err(error) => return Err(session.sftp_failed(path, error).await),
+        };
+        if start > 0
+            && let Err(error) = input.seek(SeekFrom::Start(start)).await
+        {
+            return Err(session.io_failed(path, &error).await);
+        }
+        let mut buffer = vec![0u8; CHUNK];
+        while !self.stopped() {
+            let read = match input.read(&mut buffer).await {
+                Ok(read) => read,
+                Err(error) => return Err(session.io_failed(path, &error).await),
+            };
+            if read == 0 {
+                return Ok(false);
+            }
+            output
+                .write_all(&buffer[..read])
+                .await
+                .map_err(|error| local_error(target, &error))?;
+            self.progress.done.fetch_add(read as u64, Ordering::SeqCst);
+        }
+        Ok(true)
     }
 
     async fn upload(

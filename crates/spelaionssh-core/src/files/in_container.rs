@@ -310,7 +310,7 @@ impl Files {
         &self,
         asker: Asker,
         remote: &RemotePath,
-        local: &Path,
+        output: (&Path, &mut tokio::fs::File),
         progress: &(dyn Fn(u64) + Sync),
         stopped: &(dyn Fn() -> bool + Sync),
     ) -> Result<(u64, bool), FilesError> {
@@ -329,9 +329,7 @@ impl Files {
             .exec(&command)
             .await
             .map_err(|error| FilesError::Unavailable(crate::Unreached::transport(&error)))?;
-        let mut out = tokio::fs::File::create(local)
-            .await
-            .map_err(|error| local_error(local, &error))?;
+        let (local, out) = output;
         let (mut written, mut err, mut status) = (0u64, Vec::new(), None);
         while let Some(event) = channel.next().await {
             if stopped() {

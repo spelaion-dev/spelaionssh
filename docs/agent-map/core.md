@@ -485,6 +485,15 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   ways and compared byte for byte, a cancelled upload leaving nothing, and key echo in a shell
   of the same connection during the upload (checked against 20 ms with
   `SPELAION_TEST_TIMING=1`; 5 GB with `SPELAION_TEST_BIG_MB=5120`, by hand).
+- **Download destinations** (`src/transfers/download.rs`): validate names before adding
+  their local path components; a remote name is never a path here. The directory capability
+  (cap-std) rejects links in the destination tree, component by component. A new local file
+  is staged exclusively (the umask's mode, never a private one) and renamed over its
+  destination. A resumed download appends in place only to a regular file with one link
+  (checked on the handle opened without following links, `cap_fs_ext`'s `nlink`); one with
+  other links gets its prefix copied into a new file instead. SCP and container downloads
+  write to the same prepared handle as SFTP. `tests/download_names.rs` holds an SFTP server
+  of its own whose listings hold names that are paths.
 - **A stopped SFTP session says what ended (SSH-198)**: when a channel ends under it,
   `russh-sftp` answers the waiting requests "sender dropped" and later ones "session closed"
   (`UnexpectedBehavior`, also inside the `io::Error` of a file's read or write). Every SFTP

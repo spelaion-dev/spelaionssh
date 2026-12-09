@@ -203,6 +203,12 @@ pub enum FilesError {
     PermissionDenied { path: String },
     #[error("{path}: {message}")]
     Failed { path: String, message: String },
+    /// A folder being downloaded lists a name that cannot be one name of this computer's (a
+    /// `/`, `..`, a Windows device or stream), so nothing of it is written.
+    #[error(
+        "{folder}: the server lists {name:?}, which cannot be a file's name here, so the folder is not downloaded"
+    )]
+    UnsafeName { folder: String, name: String },
     /// Only a regular file is opened: a FIFO, a socket or a device can block the channel.
     #[error("{path} is not a regular file ({kind:?}), so it is not opened")]
     NotARegularFile { path: String, kind: EntryKind },
@@ -958,6 +964,11 @@ impl Files {
             .into_owned()
     }
 
+    pub(crate) fn name_text_exact(&self, bytes: &[u8]) -> Option<String> {
+        let (text, malformed) = self.name_encoding.decode_without_bom_handling(bytes);
+        (!malformed).then(|| text.into_owned())
+    }
+
     /// A name a person typed, as the server's bytes in its `files.name_encoding`; refused when
     /// a character has no place in that encoding, never sent changed.
     pub fn name_bytes(&self, text: &str) -> Result<Vec<u8>, FilesError> {
@@ -1539,18 +1550,27 @@ impl Files {
     /// its own. Anything that is not a regular file is refused before it is opened. Returns the
     /// bytes written.
     pub async fn download(&self, remote: &RemotePath, local: &Path) -> Result<u64, FilesError> {
-        if self.explorer.is_none() {
-            return self
-                .scp_download(self.opener.asker, remote, local, &|_| {}, &|| false)
-                .await
-                .map(|(bytes, _)| bytes);
-        }
         let kind = self.lstat(remote).await?.kind;
         if kind != EntryKind::File {
             return Err(FilesError::NotARegularFile {
                 path: remote.display(),
                 kind,
             });
+        }
+        if self.explorer.is_none() {
+            let mut out = tokio::fs::File::create(local)
+                .await
+                .map_err(|error| local_error(local, &error))?;
+            return self
+                .scp_download(
+                    self.opener.asker,
+                    remote,
+                    (local, &mut out),
+                    &|_| {},
+                    &|| false,
+                )
+                .await
+                .map(|(bytes, _)| bytes);
         }
         let session = self.transfer_session().await?;
         let mut file = match session
@@ -2191,13 +2211,13 @@ impl Files {
         &self,
         asker: Asker,
         remote: &RemotePath,
-        local: &Path,
+        output: (&Path, &mut tokio::fs::File),
         progress: &(dyn Fn(u64) + Sync),
         stopped: &(dyn Fn() -> bool + Sync),
     ) -> Result<(u64, bool), FilesError> {
         if self.opener.inside.is_some() {
             return self
-                .cat_download(asker, remote, local, progress, stopped)
+                .cat_download(asker, remote, output, progress, stopped)
                 .await;
         }
         let kind = self.shell_stat(remote, false).await?.kind;
@@ -2227,12 +2247,13 @@ impl Files {
             .write(&[0])
             .await
             .map_err(|e| FilesError::Unavailable(crate::Unreached::transport(&e)))?;
-        let mut out = tokio::fs::File::create(local)
-            .await
-            .map_err(|error| local_error(local, &error))?;
+        let (local, out) = output;
         let mut left = size;
         while left > 0 {
             if stopped() {
+                out.flush()
+                    .await
+                    .map_err(|error| local_error(local, &error))?;
                 return Ok((size - left, true));
             }
             if reader.buffer.is_empty() {

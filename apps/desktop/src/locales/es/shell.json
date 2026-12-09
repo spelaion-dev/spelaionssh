@@ -317,6 +317,7 @@
       "permissionDenied": "{{path}}: permiso denegado.",
       "fileFailed": "{{path}}: el servidor dijo: {{detail}}",
       "notARegularFile": "{{path}} no es un archivo normal, así que no se abre.",
+      "unsafeName": "{{folder}}: el servidor muestra «{{name}}», que aquí no puede ser el nombre de un archivo, así que la carpeta no se descarga.",
       "fileTimedOut": "{{path}}: el servidor no respondió a tiempo.",
       "connectionLost": "{{path}}: se perdió la conexión con {{server}}.",
       "channelClosed": "{{path}}: {{server}} cerró el canal de archivos.",

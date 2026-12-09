@@ -604,6 +604,11 @@ pub enum ReasonItem {
     NotARegularFile {
         path: String,
     },
+    /// A folder being downloaded lists a name that cannot be a file's name here.
+    UnsafeName {
+        folder: String,
+        name: String,
+    },
     FileTimedOut {
         path: String,
     },
@@ -1404,6 +1409,7 @@ pub fn files(error: FilesError) -> Reasoned {
         }
         .into(),
         FilesError::NotARegularFile { path, .. } => ReasonItem::NotARegularFile { path }.into(),
+        FilesError::UnsafeName { folder, name } => ReasonItem::UnsafeName { folder, name }.into(),
         FilesError::TimedOut { path } => ReasonItem::FileTimedOut { path }.into(),
         FilesError::Local { path, message } => ReasonItem::Io {
             file: path,
@@ -2547,6 +2553,16 @@ mod tests {
                 ReasonItem::NotInNameEncoding {
                     name: "año".into(),
                     encoding: "us-ascii".into(),
+                },
+            ),
+            (
+                FilesError::UnsafeName {
+                    folder: "/srv/shared".into(),
+                    name: "NUL.txt".into(),
+                },
+                ReasonItem::UnsafeName {
+                    folder: "/srv/shared".into(),
+                    name: "NUL.txt".into(),
                 },
             ),
             (
