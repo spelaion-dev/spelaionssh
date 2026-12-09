@@ -210,7 +210,11 @@ export const commands = {
 	transfersList: () => typedError<TransferItem_Serialize[], CommandError>(__TAURI_INVOKE("transfers_list")),
 	transferCancel: (id: TransferIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("transfer_cancel", { id })),
 	transferPause: (id: TransferIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("transfer_pause", { id })),
-	/**  Continues a paused transfer, or tries a failed one again from what is already there. */
+	/**
+	 *  Continues a paused transfer, or tries a failed one again from what is already there: a
+	 *  failed one's server's files are opened again first, asking in this window what a new
+	 *  connection asks (SSH-204).
+	 */
 	transferResume: (id: TransferIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("transfer_resume", { id })),
 	/**  Forgets the finished transfers, in every window. Returns how many. */
 	transfersClearFinished: () => typedError<number, CommandError>(__TAURI_INVOKE("transfers_clear_finished")),
