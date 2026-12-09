@@ -122,7 +122,7 @@ workflow measured on its runners:
 | PERF-5, key press to its byte | The same run: 200 real key presses (XTest on the virtual display) into a connected shell, with nothing else in the window. | No: a shared runner's timing, shown against the budget. |
 | PERF-6, while a session shows 100 MB | The same run: three floods of 100 MB on screen, with the gaps between the page's frames, then 200 key presses into another session while one floods behind it. | No: a shared runner's timing, drawn in software, shown against the budget. |
 | PERF-7, filtering 2,000 connections | The tree's filter in Node on the Linux runner, as its test runs it. | Yes. |
-| PERF-8, input to 50 sessions | Nothing to measure: sending to several sessions at once is not built (SSH-182). | No. |
+| PERF-8, input to 50 sessions | The core's input group test (`crates/spelaionssh-core/tests/groups.rs`, SSH-182), in the release profile on the Linux runner, against testing/docker's target: 50 sessions in one input group, one line typed in one member twenty times, each round's spread from the first to the last member whose view the core handed the line's echo. No window draws anything. | Yes, the median of the twenty spreads; the worst is shown beside it. |
 
 A missed budget fails the `budgets` job, after the table is in the run's summary, and nothing
 is published. The exception is a miss the owner already knows about and is deciding: it is

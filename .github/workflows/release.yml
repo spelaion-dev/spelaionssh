@@ -27,7 +27,8 @@
 # Performance budgets (SSH-77): the Windows and Linux jobs time the built app's start to a usable
 # window and read the memory of that window (PERF-1, PERF-3), the Linux job times the tree's
 # filter (PERF-7), the `measure` job measures the memory per session, the key presses and a flood
-# in the app on Linux (PERF-4 to PERF-6, SSH-181), and the `budgets` job writes one table of every
+# in the app on Linux (PERF-4 to PERF-6, SSH-181) and the spread of one input across an input
+# group of 50 sessions (PERF-8, SSH-182), and the `budgets` job writes one table of every
 # budget, PERF-1 to PERF-8, that goes into the release's notes. PERF-5 and PERF-6 are shown, not
 # held: a shared runner's timings, drawn in software. A missed budget fails the run, so nothing is published over it,
 # unless the miss is one the owner knows about and is deciding, listed with its item in
@@ -63,6 +64,8 @@ on:
       - apps/desktop/scripts/budgets-known-misses.json
       - apps/desktop/scripts/measure.mjs
       - apps/desktop/src-tauri/src/measure.rs
+      # PERF-8's measurement (SSH-182).
+      - crates/spelaionssh-core/tests/groups.rs
       - apps/desktop/smoke/drivers.mjs
       - apps/desktop/scripts/start-in-container.sh
       - apps/desktop/scripts/update-e2e.mjs
@@ -456,11 +459,14 @@ jobs:
   # virtual display, against testing/docker's target. Windows runners cannot run testing/docker's
   # Linux containers, and macOS is not measured (PLAT-4). The `budgets` job holds PERF-4 and
   # shows PERF-5 and PERF-6, which are a shared runner's timings drawn in software
-  # (docs/releasing.md).
+  # (docs/releasing.md). PERF-8 (SSH-182) is the core's input group test against the same
+  # target, in the release profile: no window and no drawing, so the `budgets` job holds its
+  # median, as CI's docker job holds the same test's.
   measure:
-    name: Measure PERF-4, PERF-5 and PERF-6 · Linux
+    name: Measure PERF-4, PERF-5, PERF-6 and PERF-8 · Linux
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # PERF-8's test is built in the release profile (LTO) on top of the measurement build.
+    timeout-minutes: 75
     permissions:
       contents: read
     steps:
@@ -502,6 +508,21 @@ jobs:
         run: cargo install tauri-driver --locked
       - name: Start testing/docker
         run: docker compose -f testing/docker/compose.yaml up -d --wait --wait-timeout 180
+      # One line typed in one member of an input group of 50, twenty times: when the core hands
+      # each member's echo to its view, from the first to the last. With SPELAION_PERF8_OUT the
+      # test writes the spreads and leaves the budget to the `budgets` job.
+      - name: Measure PERF-8
+        shell: bash
+        run: |
+          set -a
+          . testing/docker/test.env
+          set +a
+          mkdir -p "$RUNNER_TEMP/budgets"
+          out="$RUNNER_TEMP/budgets/perf8-Linux.json"
+          SPELAION_TEST_REQUIRE=1 SPELAION_PERF8_OUT="$out" cargo test --release --locked \
+            -p spelaionssh-core --test groups \
+            fifty_members_get_what_three_of_them_type_at_once_in_one_order_within_perf_8 -- --exact --nocapture
+          test -s "$out" || { echo "::error title=PERF-8::The input group test wrote no figure"; exit 1; }
       - name: Measure PERF-4, PERF-5 and PERF-6
         working-directory: apps/desktop
         shell: bash
@@ -514,7 +535,9 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: budgets-measure-Linux
-          path: ${{ runner.temp }}/budgets/measure-Linux.json
+          path: |
+            ${{ runner.temp }}/budgets/measure-Linux.json
+            ${{ runner.temp }}/budgets/perf8-Linux.json
           if-no-files-found: error
           retention-days: 14
       # The run's own report, and the window as it was if the run failed.

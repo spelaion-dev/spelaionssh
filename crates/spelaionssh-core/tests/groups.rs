@@ -33,6 +33,30 @@ const SIZE: TerminalSize = TerminalSize { cols: 80, rows: 24 };
 /// PERF-8: every member of a group of 50 receives the input within 10 ms of the first.
 const PERF_8: Duration = Duration::from_millis(10);
 
+/// Where the release workflow wants PERF-8's figure (SSH-182): a JSON file for
+/// `apps/desktop/scripts/budgets.mjs`, which then holds the budget, with the misses the owner
+/// already knows about, instead of this test.
+const PERF_8_OUT: &str = "SPELAION_PERF8_OUT";
+
+/// PERF-8's figure as the release's table of budgets reads it: the spread, in milliseconds,
+/// between the first and the last of `members` sessions given each of the lines.
+fn perf_8_figure(members: usize, spreads: &[Duration]) -> String {
+    let system = match std::env::consts::OS {
+        "linux" => "Linux",
+        "windows" => "Windows",
+        "macos" => "macOS",
+        other => other,
+    };
+    let millis: Vec<String> = spreads
+        .iter()
+        .map(|spread| format!("{:.3}", spread.as_secs_f64() * 1000.0))
+        .collect();
+    format!(
+        "{{\"perf8\":{{\"system\":\"{system}\",\"members\":{members},\"spreadsMs\":[{}]}}}}\n",
+        millis.join(",")
+    )
+}
+
 fn key(id: &str) -> ConnectionKey {
     ConnectionKey::personal(ConnectionId::new(id))
 }
@@ -623,6 +647,14 @@ async fn fifty_members_get_what_three_of_them_type_at_once_in_one_order_within_p
             !lines_after_ready(view).is_empty(),
             "every member got the lines"
         );
+    }
+    if let Some(out) = std::env::var_os(PERF_8_OUT) {
+        std::fs::write(&out, perf_8_figure(views.len(), &spreads))
+            .expect("PERF-8's figure written");
+        for view in &views {
+            core.close(view.session);
+        }
+        return;
     }
     assert!(
         spreads[spreads.len() / 2] <= PERF_8,

@@ -224,7 +224,9 @@ before joining.
   nothing listens on.
 - `tests/groups.rs`: membership and the production question with no server; against the
   target, 50 members with three typists at once (the same order in all, PERF-8 measured from
-  when the core hands each view the echo), a member skipped and reconnected, and an agent's,
+  when the core hands each view the echo; with `SPELAION_PERF8_OUT` set it writes the spreads
+  there for the release's table instead of asserting them, SSH-182), a member skipped and
+  reconnected, and an agent's,
   the command bar's and a silent view's input kept from the group; each member's terminal
   answering its own program's cursor query (the target's shell is BusyBox `ash`, whose
   prompt asks too) with only its own answer reaching it and typed keys reaching all.
