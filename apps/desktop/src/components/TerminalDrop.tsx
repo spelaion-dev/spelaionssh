@@ -2,22 +2,23 @@ import { type FormEvent, type RefObject, useEffect, useId, useRef, useState } fr
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import type { ContainerEngineItem, EnvironmentNameItem, WhenExistsItem } from "../bindings";
+import type { EnvironmentNameItem, WhenExistsItem } from "../bindings";
 import { commands } from "../bindings";
-import type { ConnectionKey } from "../connections";
+import type { ConnectionKey, FilesInside } from "../connections";
 import { environmentName } from "../environment";
 import { errorText } from "../errorText";
 import { cssPoint } from "../fileDrag";
 import { askStart, type DropPlan, dropPlan, typedFolder } from "../terminalDrop";
 import { Dialog } from "./Dialog";
-import { ExistsDialog, FollowSnippet } from "./FileExplorer";
+import { ExistsDialog, FollowSnippet, openFiles } from "./FileExplorer";
 import { Icon } from "./Icons";
 
-/** The server whose files a dropped file goes to: the session's own. */
+/** The server whose files a dropped file goes to: the session's own, or its container's or
+ *  pod's (SSH-105). */
 type DropFiles = {
   readonly connection: ConnectionKey;
   readonly name: string;
-  readonly container: { readonly engine: ContainerEngineItem; readonly name: string } | null;
+  readonly inside: FilesInside | null;
 };
 
 /** A drop in progress, past the moment it landed: the files' channel held until it is queued,
@@ -147,11 +148,7 @@ export function TerminalDrop({
     if (target === null || now.current.busy) return;
     now.current.busy = true;
     setNotice(null);
-    const opening =
-      target.container === null
-        ? commands.filesOpen(target.connection)
-        : commands.filesOpenContainer(target.connection, target.container.engine, target.container.name);
-    const opened = await opening;
+    const opened = await openFiles(target.connection, target.inside);
     if (opened.status === "error") {
       problem(errorText(t, "upload", opened.error));
       return;

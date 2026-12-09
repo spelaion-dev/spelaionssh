@@ -1284,6 +1284,25 @@ identity_file = '${key}'
   await driver.evaluate(`document.querySelector(${JSON.stringify(trio)}).click()`);
   await page.waitFor("trio's three pods, running", `[...document.querySelectorAll('.pods-panel .containers-row')].filter((r) => r.querySelector('.containers-name')?.textContent.startsWith('trio-') && r.textContent.includes('Running')).length === 3`);
   await page.shot("21-pods-panel");
+  // SSH-105: the selected pod's files, in a tab of their own, through the host's kubectl.
+  const firstPod = await driver.evaluate(`document.querySelector('.pods-panel [role=listbox][aria-label="Pods"] .containers-row[aria-selected=true] .containers-name')?.textContent ?? ''`);
+  if (!firstPod.startsWith("trio-")) throw new Error(`the selected pod is ${JSON.stringify(firstPod)}`);
+  await driver.evaluate(
+    `(() => { const e = [...document.querySelectorAll('.pods-panel .containers-open-in select')].find((s) => !s.hasAttribute('aria-label'));
+              Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, 'tab');
+              e.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`,
+  );
+  const podFiles = await page.mark("the pod's Files button", `[...document.querySelectorAll('.pods-panel .containers-actions button')].find((b) => !b.disabled && b.textContent.trim() === 'Files')`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(podFiles)}).click(), true)`);
+  await page.waitFor(
+    "the pod's files listed in a tab, nothing turned off",
+    `[...document.querySelectorAll('.tab-panel:not([hidden]) .files-status')].some((s) => s.textContent.includes(${JSON.stringify(firstPod)})) &&
+     document.querySelectorAll('.tab-panel:not([hidden]) .files-remote .files-row').length > 0 &&
+     ![...document.querySelectorAll('.tab-panel:not([hidden]) .files-remote *')].some((e) => e.textContent.includes("image has no"))`,
+  );
+  await page.shot("21a-pod-files");
+  log(`the files of pod ${firstPod} listed through the host's kubectl`);
+  await page.closeTab(firstPod);
   await page.clickButton("Open all (3)");
   const panes = `document.querySelectorAll('.tab-panel:not([hidden]) .pane')`;
   await page.waitFor(

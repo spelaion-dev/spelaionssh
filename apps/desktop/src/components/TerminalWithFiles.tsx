@@ -1,5 +1,5 @@
 import { type ComponentProps, useCallback, useRef, useState } from "react";
-import type { ConnectionKey } from "../connections";
+import type { ConnectionKey, FilesInside } from "../connections";
 import { type BesideTerminal, FileExplorer } from "./FileExplorer";
 import { TerminalDrop } from "./TerminalDrop";
 import { type PathAction, TerminalView } from "./TerminalView";
@@ -20,8 +20,8 @@ export function TerminalWithFiles({
   files: {
     readonly connection: ConnectionKey;
     readonly name: string;
-    /** The container of the server whose files these are (SSH-97); `null` for the server's. */
-    readonly container: NonNullable<ComponentProps<typeof FileExplorer>["container"]> | null;
+    /** The container or pod whose files these are (SSH-97, SSH-105); `null` for the server's. */
+    readonly inside: FilesInside | null;
     /** The files panel is shown beside the terminal. */
     readonly shown: boolean;
     /** Shows it. */
@@ -46,7 +46,7 @@ export function TerminalWithFiles({
       {/* Files dropped from the system's file manager on the terminal go up where the shell is. */}
       <TerminalDrop
         split={split}
-        files={files ? { connection: files.connection, name: files.name, container: files.container } : null}
+        files={files ? { connection: files.connection, name: files.name, inside: files.inside } : null}
         directory={directory}
         explorerFolder={files?.shown ? explorerFolder : null}
         guardedType={terminal.guardedType}
@@ -57,7 +57,7 @@ export function TerminalWithFiles({
         <FileExplorer
           connection={files.connection}
           name={files.name}
-          container={files.container}
+          inside={files.inside}
           terminal={{ directory, follow, onFollow: setFollow, asked, onAnswered, onFolder: setExplorerFolder }}
         />
       )}

@@ -1991,16 +1991,15 @@ fn command_line(inside: Option<&Inside>, script: &Script, input: bool) -> String
         None if script.args.is_empty() => script.body.to_owned(),
         None => format!("set -- {args}; {}", script.body),
         Some(inside) => {
-            let program = inside.engine.program();
-            let input = if input { " -i" } else { "" };
             let tail = if args.is_empty() {
                 String::new()
             } else {
                 format!(" {args}")
             };
             format!(
-                "{program} exec{input} {} sh -c '{}' sh{tail}",
-                inside.name, script.body
+                "{} sh -c '{}' sh{tail}",
+                inside.exec_prefix(input),
+                script.body
             )
         }
     }
@@ -2114,7 +2113,7 @@ impl Files {
     fn needs(&self, program: &'static str) -> Result<(), FilesError> {
         match &self.opener.inside {
             Some(inside) if self.lacks.contains(&program) => Err(FilesError::ContainerLacks {
-                container: inside.name.clone(),
+                container: inside.name().to_owned(),
                 program,
             }),
             Some(_) | None => Ok(()),
@@ -2395,6 +2394,65 @@ mod tests {
                 .path(&RemotePath::new(b"a\xff".to_vec()))
                 .is_err()
         );
+    }
+
+    fn pod(
+        context: &str,
+        namespace: &str,
+        pod: &str,
+        container: Option<&str>,
+    ) -> crate::kube::PodTarget {
+        crate::kube::PodTarget {
+            context: context.into(),
+            namespace: namespace.into(),
+            pod: pod.into(),
+            container: container.map(Into::into),
+            session: crate::containers::ContainerSession::Shell,
+        }
+    }
+
+    #[test]
+    fn a_pods_command_is_kubectl_exec_with_its_checked_names_and_the_same_script() {
+        let script = Script::new(MOVE_REPLACING)
+            .path(&RemotePath::from("a'b; touch pwned-$(id -u) #"))
+            .unwrap()
+            .path(&RemotePath::from("/tmp/x y"))
+            .unwrap();
+        let inside =
+            Inside::pod(&pod("k3s", "spelaion-apps", "web-7d4b9", Some("sidecar"))).unwrap();
+        assert_eq!(inside.name(), "web-7d4b9/sidecar");
+        assert_eq!(
+            command_line(Some(&inside), &script, true),
+            r#"kubectl exec -i --context=k3s --namespace=spelaion-apps web-7d4b9 --container=sidecar -- sh -c 'mv -f -- "$1" "$2"' sh 'a'\''b; touch pwned-$(id -u) #' '/tmp/x y'"#
+        );
+        let default = Inside::pod(&pod("k3s", "spelaion-apps", "web-7d4b9", None)).unwrap();
+        assert_eq!(default.name(), "web-7d4b9");
+        assert_eq!(
+            command_line(Some(&default), &Script::new(STAT), false),
+            format!(
+                "kubectl exec --context=k3s --namespace=spelaion-apps web-7d4b9 -- sh -c '{STAT}' sh"
+            )
+        );
+    }
+
+    #[test]
+    fn a_pod_name_that_would_become_part_of_the_command_opens_nothing() {
+        for (context, namespace, name, container) in [
+            ("k3s; id", "apps", "web", None),
+            ("k3s", "apps; id", "web", None),
+            ("k3s", "apps", "web$(id)", None),
+            ("k3s", "apps", "-web", None),
+            ("k3s", "apps", "web", Some("side car")),
+            ("k3s", "apps", "web", Some("--privileged")),
+            ("k3s", "apps", "web", Some("a'b")),
+            ("-k3s", "apps", "web", None),
+            ("k3s ctx", "apps", "web", None),
+        ] {
+            assert!(
+                Inside::pod(&pod(context, namespace, name, container)).is_err(),
+                "{context:?} {namespace:?} {name:?} {container:?} was refused"
+            );
+        }
     }
 
     #[test]

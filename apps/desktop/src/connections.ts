@@ -799,10 +799,23 @@ export function withFilesPanel(tabs: Tabs, id: number, shown: boolean): Tabs {
 
 /** Whether a tab can show files: an SSH server's, saved (a quick connection's key names no file
  *  the core can open files from). A host's container's tab shows the container's files,
- *  through its host's engine (SSH-97); one of this machine's containers has none to show yet,
- *  nor has a pod's tab (its files are not the host's). */
+ *  through its host's engine (SSH-97), and a pod's tab its container's, through its host's
+ *  `kubectl` (SSH-105); one of this machine's containers has none to show yet. */
 export function hasFiles(tab: Tab): boolean {
-  return tab.protocol === "ssh" && tab.quick === null && tab.pod === null && (tab.container === null || tab.container.on === "host");
+  return tab.protocol === "ssh" && tab.quick === null && (tab.container === null || tab.container.on === "host");
+}
+
+/** Whose files an explorer shows, when they are not its server's own: a container its host's
+ *  engine runs (SSH-97), or a pod's container, through its host's `kubectl` (SSH-105). */
+export type FilesInside =
+  | { readonly kind: "container"; readonly engine: ContainerTab["engine"]; readonly name: string }
+  | { readonly kind: "pod"; readonly pod: PodTab };
+
+/** Whose files tab `tab` shows: its pod's, its container's, or (`null`) its server's own. */
+export function filesInside(tab: Tab): FilesInside | null {
+  if (tab.pod) return { kind: "pod", pod: tab.pod };
+  if (tab.container) return { kind: "container", engine: tab.container.engine, name: tab.container.name };
+  return null;
 }
 
 /** A quick connection's tab, its session already opened: after the others, and active. Its

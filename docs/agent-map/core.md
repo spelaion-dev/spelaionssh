@@ -601,6 +601,20 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   write with `SessionChannel::send`, and a command that ended early fails the upload even when
   its status is 0, since the file is not whole. Tested with 8 MiB into a folder that does not
   exist, directly and through the queue, and failing with the old write (it waited).
+- A pod's files (SSH-105, CONT-5 for pods): `Core::open_pod_files` is the same `Files`, its
+  `Inside` a `Place::Pod` (`Inside::pod`, its names checked by `PodTarget::exec_args`, as a
+  pod's session's are): the commands become `kubectl exec [-i] --context=… --namespace=… POD
+  [--container=…] -- sh -c '<fixed script>' sh '<path>'…`, run by the host's `kubectl` and
+  kubeconfig, whose account decides (a reader is refused with kubectl's "forbidden").
+  containerd (k3s's, 1.7) stops passing an exec's input once the command's output is closed:
+  a `sh -c 'cat > "$1"'` became `cat`, whose output is the file, read an early end, and left
+  the file cut at 32 to 450 KiB with a status of 0. `WRITE` is `cat > "$1"; exit $?`, so the
+  shell keeps the output open until `cat` ends. Tested through both bastions
+  (`tests/kube_host.rs`): list, a 3 MiB file and a tree up and back through the queue, the
+  container's `sha256sum` compared; the pod's other container does not see them; the reader is
+  refused; ADR-022's hostile names as context, namespace, pod and container open nothing.
+  An upload into `/proc` (the pod cannot create the file) fails in time with the reason, as a
+  container's does (SSH-228).
 - A container saved as a connection (SSH-96): `actor::live_ssh`, once the channel is open and
   before the shell starts, calls `containers::find_saved` when the connection has a
   `SavedContainer`: the engine's fixed `list_command` on its own channel (`exec_to_end`, 20 s at

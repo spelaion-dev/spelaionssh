@@ -1059,6 +1059,23 @@ impl Core {
         self.container_files(key, inside, interaction).await
     }
 
+    /// Opens the files of a pod's container through the `kubectl` of `key`'s host (CONT-5 for
+    /// pods, SSH-105): `target`'s context, namespace, pod and container (its default one when
+    /// none is named), its session not used. The same explorer and queue as a container's,
+    /// every operation one of the same fixed scripts run by the container's `sh` through
+    /// `kubectl exec` on channels of the host's connection. The host's kubeconfig and account
+    /// decide what is allowed, and what the image lacks turns off what needs it. Every name is
+    /// checked before anything is sent (ADR-022).
+    pub async fn open_pod_files(
+        &self,
+        key: &ConnectionKey,
+        target: &crate::kube::PodTarget,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<crate::files::Files, crate::files::FilesError> {
+        let inside = crate::files::Inside::pod(target)?;
+        self.container_files(key, inside, interaction).await
+    }
+
     /// [`Core::open_container_files`] once the container's name is checked.
     async fn container_files(
         &self,

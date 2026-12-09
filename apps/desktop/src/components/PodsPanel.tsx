@@ -16,12 +16,13 @@ type Listing<T> =
 
 /** A host's Kubernetes beside its session's terminal (SSH-100, CONT-8), through the host's own
  *  `kubectl`: a context and a namespace to choose, their workloads, and a workload's pods. A
- *  pod opens its shell or its logs; "Open all" opens every running pod of a workload, each in a
+ *  pod opens its shell, its logs or its files (SSH-105); "Open all" opens every running pod of a workload, each in a
  *  pane of one tab, in one input group, and asks first on a server whose environment type is
  *  guarded (ADR-009). Escape closes the panel. */
 export function PodsPanel({
   tab,
   onOpenPod,
+  onFiles,
   onOpenAll,
   onClose,
 }: {
@@ -29,6 +30,8 @@ export function PodsPanel({
   tab: Tab;
   /** Opens a pod's session; says why it did not open, or `null`. */
   onOpenPod: (pod: PodTab, where: OpenIn) => Promise<CommandError | null>;
+  /** Opens the files of a pod's default container, through the host's `kubectl`. */
+  onFiles: (pod: PodTab, where: OpenIn) => void;
   /** Opens every running pod of `workload` in one tab of panes, in one input group; `agreed`:
    *  the person was asked. Says why it did not open, or `null`. */
   onOpenAll: (context: string, namespace: string, workload: WorkloadItem, agreed: boolean) => Promise<CommandError | null>;
@@ -321,6 +324,14 @@ export function PodsPanel({
             </button>
             <button type="button" className="button" disabled={!currentPod} onClick={() => void openPod("logs")}>
               {t("containers.logs")}
+            </button>
+            <button
+              type="button"
+              className="button"
+              disabled={!currentPod}
+              onClick={() => currentPod && context !== null && namespace !== null && onFiles({ context, namespace, pod: currentPod.name, container: null, session: "shell" }, openIn)}
+            >
+              {t("containers.files")}
             </button>
             <label className="containers-open-in">
               <span>{t("containers.openIn")}</span>

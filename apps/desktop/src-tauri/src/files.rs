@@ -192,6 +192,27 @@ pub async fn files_open_container(
     explorer_opened(key, files).await
 }
 
+/// Opens the files of a pod's container through the `kubectl` of a connection's host (SSH-105,
+/// CONT-5): the same explorer as a container's, the core checking every name and what the image
+/// has. `target`'s session is not used.
+#[command]
+pub async fn files_open_pod(
+    key: ConnectionKeyItem,
+    target: crate::kube::PodTargetItem,
+    window: WebviewWindow,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<ExplorerItem> {
+    let sessions = state.as_ref().ok_or(CommandError::NoPersonalFolder)?;
+    let core = sessions.reloaded_core()?;
+    let key: spelaionssh_core::ConnectionKey = key.into();
+    let interaction = crate::prompts::interaction(&sessions.prompts, &window, key.id.to_string());
+    let files = core
+        .open_pod_files(&key, &target.into(), interaction)
+        .await
+        .map_err(failed)?;
+    explorer_opened(key, files).await
+}
+
 /// Keeps `files` under a new handle, and says where they start.
 async fn explorer_opened(
     key: spelaionssh_core::ConnectionKey,

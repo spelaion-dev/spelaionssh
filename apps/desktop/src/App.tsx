@@ -43,7 +43,7 @@ import { Sidebar } from "./components/Sidebar";
 import { TabStrip } from "./components/TabStrip";
 import { ContainersPanel, type OpenIn } from "./components/ContainersPanel";
 import { PodsPanel } from "./components/PodsPanel";
-import { groupMark, type PodTab, podTab, workloadOpened } from "./pods";
+import { groupMark, type PodTab, podFilesTab, podTab, workloadOpened } from "./pods";
 import { type ContainersOf, type ContainerTab, containerFilesTab, containerTab, localContainerTab } from "./containers";
 import { UpdateDialog, UpdateNotice } from "./components/Updates";
 import { TransfersPanel, useTransfers } from "./components/TransfersPanel";
@@ -62,6 +62,7 @@ import {
   type Tab,
   type Tabs,
   withSession,
+  filesInside,
   hasFiles,
   withFilesPanel,
   openedQuick,
@@ -624,6 +625,13 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     return null;
   };
 
+  /** Opens a pod's files on their own (SSH-105): a pane beside `host` or a tab with no terminal,
+   *  its explorer reaching the pod's container through the host's `kubectl`. */
+  const openPodFiles = (host: Tab, pod: PodTab, where: OpenIn) => {
+    const tab = podFilesTab(host, pod, newTabId());
+    setTabs((now) => (where === "pane" ? splitTab(now, host.id, "row", tab) : addedTab(now, tab)));
+  };
+
   /** Opens every running pod of `workload` (SSH-100, CONT-8): one tab, a pane each, all in one
    *  input group, so a line typed in one reaches every one. Says why it did not open. */
   const openWorkload = async (host: Tab, context: string, namespace: string, workload: WorkloadItem, agreed: boolean): Promise<CommandError | null> => {
@@ -717,7 +725,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       void openContainer(tab, tab.container, "tab");
       return;
     }
-    if (tab.pod) {
+    if (tab.pod && tab.session.kind !== "noTerminal") {
       void openPod(tab, tab.pod, "tab");
       return;
     }
@@ -1350,6 +1358,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                       <PodsPanel
                         tab={pane}
                         onOpenPod={(pod, where) => openPod(pane, pod, where)}
+                        onFiles={(pod, where) => openPodFiles(pane, pod, where)}
                         onOpenAll={(context, namespace, workload, agreed) => openWorkload(pane, context, namespace, workload, agreed)}
                         onClose={() => setPodsFor(null)}
                       />
@@ -1746,7 +1755,7 @@ function TabContent({
     case "opening":
       return <p className="session-status">{t("session.opening")}</p>;
     case "noTerminal":
-      return <FileExplorer connection={tab.key} name={tab.name} container={tab.container} />;
+      return <FileExplorer connection={tab.key} name={tab.name} inside={filesInside(tab)} />;
     case "refused":
       return (
         <p className="session-status session-trouble" role="alert">
@@ -1855,7 +1864,7 @@ function TabContent({
               tint={settings.environmentTint ? (tab.environment?.tone ?? null) : null}
               searchAsked={searchAsked}
               onTitle={(title) => onTitle(session.session, title)}
-              files={hasFiles(tab) ? { connection: tab.key, name: tab.name, container: tab.container, shown: tab.filesPanel, onShow: onShowFiles } : null}
+              files={hasFiles(tab) ? { connection: tab.key, name: tab.name, inside: filesInside(tab), shown: tab.filesPanel, onShow: onShowFiles } : null}
               onShowTransfers={onShowTransfers}
             />
           )}
