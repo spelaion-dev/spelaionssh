@@ -145,7 +145,9 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   is (`find_servers`; a `_folder.toml` there is a problem). `SnippetFile` is
   `deny_unknown_fields`; `parse_snippet` checks the line (one line, only `${server.*}` and
   `$$`) and the keys (`settings::shortcut_problem`). `expand_snippet` replaces the variables for
-  one session's `ServerValues` and refuses a value that would add a control character. A
+  one session's `ServerValues` and refuses a value that would add a control character
+  (`SnippetError::ControlCharacter`; a line that is not a snippet's is `Invalid(SnippetProblem)`,
+  as `check_snippet_line` gives it). A
   security barrier (SSH-238, SSH-245): `ServerValues::name_from` and `server_from` (`ValuesFrom`,
   default `Elsewhere`) say who wrote the values, and a value not the person's goes in only when
   `value_refusal` (the allowlist: not empty, no leading `-` or `@`, not only dots, ASCII letters,

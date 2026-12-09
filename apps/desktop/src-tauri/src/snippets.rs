@@ -145,7 +145,11 @@ pub struct RefusedValueItem {
 )]
 pub enum SnippetRefusal {
     /// The line is not a snippet's: why.
-    Invalid { detail: String },
+    Invalid {
+        problem: crate::invalid::SnippetProblemItem,
+    },
+    /// A value of this session's server would put a control character in the line.
+    ControlCharacter { session: String },
     /// This session's server has no value the line uses (a local shell has no host).
     NoValue {
         session: String,
@@ -213,7 +217,12 @@ fn items(sessions: Vec<SessionId>) -> Vec<SessionIdItem> {
 
 fn refusal(error: SnippetSendError) -> Result<SnippetRefusal, Vec<String>> {
     match error {
-        SnippetSendError::Invalid(detail) => Ok(SnippetRefusal::Invalid { detail }),
+        SnippetSendError::Invalid(problem) => Ok(SnippetRefusal::Invalid {
+            problem: problem.into(),
+        }),
+        SnippetSendError::ControlCharacter { session } => {
+            Ok(SnippetRefusal::ControlCharacter { session })
+        }
         SnippetSendError::NoValue { session, field } => Ok(SnippetRefusal::NoValue {
             session,
             field: field.into(),

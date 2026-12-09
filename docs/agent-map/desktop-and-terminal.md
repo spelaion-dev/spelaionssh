@@ -390,7 +390,10 @@ answer opens the second question, and only its yes starts with `serversAndGuarde
 reads `run_state` again on each `RunChanged` for its run; a row's output (`run_output`) is
 read once its command ended. Run again, Stop, Save (`save_run`, a path typed) and Close
 (`forget_run`: nothing is kept). Its output is a result, not a session's: it is the one
-command output a page holds in state. The smoke test runs `echo runner-${server.port}` on
+command output a page holds in state. Why a row never ran is `NotReachedItem` (SSH-246),
+worded by `notReachedSaid` with the session's `failureText`; a plan's `invalid` and `unknown`
+refusals carry a `SnippetProblemItem` and a `CommandError` (`snippetLineSaid`, `errorDetail`),
+and `scripts/runner.test.mjs` words every kind in both languages. The smoke test runs `echo runner-${server.port}` on
 "Smoke password" from the palette and reads its row and output.
 
 Local shells (SSH-108): `open_local_shell` (the settings' shell, reloading the configuration

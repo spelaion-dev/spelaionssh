@@ -60,7 +60,10 @@ pub struct RefusedValue {
 pub enum SnippetSendError {
     /// The line is not a snippet's line.
     #[error("{0}")]
-    Invalid(String),
+    Invalid(spelaionssh_config::SnippetProblem),
+    /// A value of a chosen session's server would put a control character in the line.
+    #[error("a value of {session} would put a control character in the line")]
+    ControlCharacter { session: String },
     /// A chosen session's server has no value for a variable the line uses.
     #[error("{session} has no `{field}`: the snippet cannot be sent to it")]
     NoValue { session: String, field: ServerField },
@@ -93,7 +96,10 @@ pub(crate) fn snippet_for(
         Err(SnippetError::Refused { field, reason, .. }) => {
             Ok(SnippetFor::Refused { field, reason })
         }
-        Err(SnippetError::Invalid(message)) => Err(SnippetSendError::Invalid(message)),
+        Err(SnippetError::Invalid(problem)) => Err(SnippetSendError::Invalid(problem)),
+        Err(SnippetError::ControlCharacter { session }) => {
+            Err(SnippetSendError::ControlCharacter { session })
+        }
         Err(SnippetError::NoValue { session, field }) => {
             Err(SnippetSendError::NoValue { session, field })
         }

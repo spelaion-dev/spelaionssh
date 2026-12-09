@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_core::agents::{CommandExit, CommandLimits};
 use spelaionssh_core::runner::{
-    Asking, Confirmation, PlanError, PlannedServer, RefusedServer, RunId, RunOptions, RunState,
-    RunSummary, ServerState, StartError,
+    Asking, Confirmation, NotReached, PlanError, PlannedServer, RefusedServer, RunId, RunOptions,
+    RunState, RunSummary, ServerState, StartError,
 };
 use spelaionssh_core::{ConnectionKey, Interaction};
 use spelaionssh_desktop_macros::command;
@@ -18,6 +18,7 @@ use tauri_specta::Event;
 
 use crate::connections::ConnectionKeyItem;
 use crate::error::{CmdResult, CommandError};
+use crate::sessions::FailureKindItem;
 use crate::sessions::{Sessions, core};
 use crate::snippets::{ServerFieldItem, ValueRefusalItem};
 
@@ -107,7 +108,7 @@ impl From<RefusedServer> for RefusedServerItem {
 }
 
 /// Why a line cannot run on the servers chosen.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PlanRefusal {
     NoServers,
@@ -116,7 +117,11 @@ pub enum PlanRefusal {
         servers: Vec<RefusedServerItem>,
     },
     Invalid {
-        message: String,
+        problem: crate::invalid::SnippetProblemItem,
+    },
+    /// A value of this server would put a control character in the line.
+    ControlCharacter {
+        server: String,
     },
     NoValue {
         server: String,
@@ -125,9 +130,10 @@ pub enum PlanRefusal {
     NotSsh {
         server: String,
     },
+    /// The server does not resolve now: its id, and why.
     Unknown {
         server: String,
-        message: String,
+        error: CommandError,
     },
 }
 
@@ -138,18 +144,24 @@ impl From<PlanError> for PlanRefusal {
             PlanError::Refused { servers } => PlanRefusal::Refused {
                 servers: servers.into_iter().map(RefusedServerItem::from).collect(),
             },
-            PlanError::Invalid(message) => PlanRefusal::Invalid { message },
+            PlanError::Invalid(problem) => PlanRefusal::Invalid {
+                problem: problem.into(),
+            },
+            PlanError::ControlCharacter { server } => PlanRefusal::ControlCharacter { server },
             PlanError::NoValue { server, field } => PlanRefusal::NoValue {
                 server,
                 field: field.into(),
             },
             PlanError::NotSsh { server } => PlanRefusal::NotSsh { server },
-            PlanError::Unknown { server, message } => PlanRefusal::Unknown { server, message },
+            PlanError::Unknown { server, error } => PlanRefusal::Unknown {
+                server,
+                error: crate::reasons::resolve(*error).into_error(crate::reasons::not_opened),
+            },
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PlanOutcome {
     Planned { servers: Vec<PlannedServerItem> },
@@ -176,7 +188,7 @@ impl From<ConfirmationItem> for Confirmation {
 }
 
 /// What became of a start, or of running a server again.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum StartOutcome {
     Started {
@@ -233,8 +245,61 @@ fn millis(duration: std::time::Duration) -> u32 {
     u32::try_from(duration.as_millis()).unwrap_or(u32::MAX)
 }
 
+/// Why a server's command never started (`spelaionssh_core::runner::NotReached`, SSH-246):
+/// typed, worded by the page in the person's language. `detail` and `said` are a server's or
+/// another program's own words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum NotReachedItem {
+    /// A Telnet device: it has no channels.
+    NotSsh,
+    /// It does not resolve now: why, as a command's error.
+    Unresolved { error: CommandError },
+    /// It could not be reached: why, as a session's failure says it, and the last of what the
+    /// tool that runs before connecting printed when it stopped it.
+    Unreached {
+        failure: Box<FailureKindItem>,
+        said: Option<String>,
+    },
+    /// The server took no more sessions on its connection.
+    NoFreeSession { detail: String },
+    /// The server gave its channel no terminal.
+    NoTerminal { failure: Box<FailureKindItem> },
+    /// The command did not start on its channel.
+    NotStarted { failure: Box<FailureKindItem> },
+}
+
+impl From<NotReached> for NotReachedItem {
+    fn from(why: NotReached) -> Self {
+        let failure = |unreached: &spelaionssh_core::Unreached| -> Box<FailureKindItem> {
+            Box::new(unreached.kind().clone().into())
+        };
+        match why {
+            NotReached::NotSsh => NotReachedItem::NotSsh,
+            NotReached::Unresolved(error) => NotReachedItem::Unresolved {
+                error: crate::reasons::resolve(error).into_error(crate::reasons::not_opened),
+            },
+            NotReached::Unreached(unreached) => NotReachedItem::Unreached {
+                failure: failure(&unreached),
+                said: unreached.said().map(str::to_owned),
+            },
+            NotReached::NoFreeSession { said } => NotReachedItem::NoFreeSession { detail: said },
+            NotReached::NoTerminal(unreached) => NotReachedItem::NoTerminal {
+                failure: failure(&unreached),
+            },
+            NotReached::NotStarted(unreached) => NotReachedItem::NotStarted {
+                failure: failure(&unreached),
+            },
+        }
+    }
+}
+
 /// Where one server of a run is (`spelaionssh_core::runner::ServerState`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum ServerStateItem {
     Waiting,
@@ -251,7 +316,7 @@ pub enum ServerStateItem {
         timed_out: bool,
     },
     Unreachable {
-        message: String,
+        why: NotReachedItem,
     },
     NotRun,
     #[serde(rename_all = "camelCase")]
@@ -275,7 +340,7 @@ impl From<ServerState> for ServerStateItem {
                 truncated: finished.truncated,
                 timed_out: finished.timed_out,
             },
-            ServerState::Unreachable { message } => ServerStateItem::Unreachable { message },
+            ServerState::Unreachable { why } => ServerStateItem::Unreachable { why: why.into() },
             ServerState::NotRun => ServerStateItem::NotRun,
             ServerState::Stopped { took } => ServerStateItem::Stopped {
                 took_ms: millis(took),
@@ -304,14 +369,14 @@ impl From<RunState> for RunStateItem {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct RunRowItem {
     pub server: PlannedServerItem,
     pub state: ServerStateItem,
 }
 
 /// A run, as the page shows it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct RunItem {
     pub id: RunIdItem,
     pub line: String,
@@ -506,4 +571,60 @@ pub async fn save_run(
     std::fs::write(&path, report)
         .map(|()| SaveRunOutcome::Saved)
         .map_err(|error| crate::reasons::not_saved(crate::reasons::io(&path, &error)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use spelaionssh_config::{ConnectionId, ResolveError, SnippetProblem};
+
+    /// What crosses to the page is a value, never the core's English (SSH-246).
+    #[test]
+    fn why_a_server_was_not_reached_and_why_a_plan_was_refused_cross_as_values() {
+        assert_eq!(
+            NotReachedItem::from(NotReached::NotSsh),
+            NotReachedItem::NotSsh
+        );
+        assert_eq!(
+            NotReachedItem::from(NotReached::NoFreeSession {
+                said: "administratively prohibited".into()
+            }),
+            NotReachedItem::NoFreeSession {
+                detail: "administratively prohibited".into()
+            }
+        );
+        let missing = || ResolveError::NotFound {
+            key: ConnectionKey::personal(ConnectionId::new("web")),
+        };
+        assert_eq!(
+            NotReachedItem::from(NotReached::Unresolved(missing())),
+            NotReachedItem::Unresolved {
+                error: CommandError::NotFound
+            }
+        );
+        assert_eq!(
+            PlanRefusal::from(PlanError::Unknown {
+                server: "web".into(),
+                error: Box::new(missing())
+            }),
+            PlanRefusal::Unknown {
+                server: "web".into(),
+                error: CommandError::NotFound
+            }
+        );
+        assert_eq!(
+            PlanRefusal::from(PlanError::Invalid(SnippetProblem::LineEmpty)),
+            PlanRefusal::Invalid {
+                problem: crate::invalid::SnippetProblemItem::LineEmpty
+            }
+        );
+        assert_eq!(
+            PlanRefusal::from(PlanError::ControlCharacter {
+                server: "web".into()
+            }),
+            PlanRefusal::ControlCharacter {
+                server: "web".into()
+            }
+        );
+    }
 }

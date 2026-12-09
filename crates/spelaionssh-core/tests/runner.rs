@@ -12,12 +12,12 @@ use async_trait::async_trait;
 use spelaionssh_config::{ConnectionId, FolderRoot, ServerField, ValueRefusal, value_refusal};
 use spelaionssh_core::agents::{CommandExit, CommandLimits};
 use spelaionssh_core::runner::{
-    Asking, Confirmation, PlanError, RefusedServer, RunId, RunOptions, RunState, RunSummary,
-    ServerState, StartError,
+    Asking, Confirmation, NotReached, PlanError, RefusedServer, RunId, RunOptions, RunState,
+    RunSummary, ServerState, StartError,
 };
 use spelaionssh_core::{
-    AnotherConnection, Config, ConnectionKey, Core, HostInfo, Interaction, KnownHosts, Secret,
-    SecretRequest,
+    AnotherConnection, Config, ConnectionKey, Core, FailureKind, HostInfo, Interaction, KnownHosts,
+    Secret, SecretRequest,
 };
 use spelaionssh_testing as env;
 
@@ -373,8 +373,13 @@ async fn the_line_each_server_gets_is_shown_and_refused_lines_or_servers_run_now
         )
         .expect("started");
     let summary = ended(core, id).await;
+    // Why, as a value (SSH-246): nothing listens there, as a session's failure says it.
     assert!(
-        matches!(&summary.rows[0].state, ServerState::Unreachable { message } if !message.is_empty()),
+        matches!(
+            &summary.rows[0].state,
+            ServerState::Unreachable { why: NotReached::Unreached(unreached) }
+                if matches!(unreached.kind(), FailureKind::Unreachable { .. })
+        ),
         "{summary:#?}"
     );
     core.runs().forget(id);
@@ -419,7 +424,11 @@ async fn a_command_on_twelve_servers_one_unreachable_and_one_failing_gives_each_
     assert_eq!(output(core, id, fails), "");
     let nowhere = row_of(&summary, "Nowhere");
     assert!(
-        matches!(summary.rows[nowhere].state, ServerState::Unreachable { .. }),
+        matches!(
+            &summary.rows[nowhere].state,
+            ServerState::Unreachable { why: NotReached::Unreached(unreached) }
+                if matches!(unreached.kind(), FailureKind::Unreachable { .. })
+        ),
         "{summary:#?}"
     );
     let report = core.runs().report(id).expect("a report");

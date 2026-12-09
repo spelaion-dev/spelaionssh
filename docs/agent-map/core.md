@@ -244,7 +244,10 @@ before joining.
   place a row's `ServerState` changes, and a run is `Ended` once every row is done (a stop or
   an end is never undone by `set_run`). `drive` connects every row first (`person_channel`,
   the person's prompts through `Asking`, one `Interaction` per server so dialogs name it),
-  then runs `agents::run_on_channel` (a PTY first when `terminal`), `at_once` at a time. A
+  then runs `agents::run_on_channel` (a PTY first when `terminal`), `at_once` at a time. Why a
+  row never ran is a `NotReached` (SSH-246): the route's `Unreached`, the resolve error, the
+  server's own words for no free session, or a channel step (`NoTerminal`, `NotStarted`, from
+  `agents::ChannelFailed`); `person_channel` gives `NotOpened`, never English. A
   stop aborts what is connecting and drops opened channels unrun (`NotRun`); a running
   command ends as `Stopped`. `tests/runner.rs` plans and refuses everywhere; with the target
   it runs on twelve names of it (`s01`…`s10`, `fails`, a port nothing listens on), stops a run

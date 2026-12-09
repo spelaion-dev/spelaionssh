@@ -178,7 +178,10 @@ pub fn value_refusal(value: &str) -> Option<ValueRefusal> {
 pub enum SnippetError {
     /// The line itself is not a snippet's (a file read before the rules, an import).
     #[error("{0}")]
-    Invalid(String),
+    Invalid(SnippetProblem),
+    /// A value of the session's server would put a control character in the line.
+    #[error("a value of {session} would put a control character in the line")]
+    ControlCharacter { session: String },
     /// The session's server has no value for a variable the line uses.
     #[error("{session} has no `{field}`: the snippet cannot be sent to it")]
     NoValue { session: String, field: ServerField },
@@ -250,10 +253,8 @@ fn pieces(line: &str) -> Result<Vec<Piece>, SnippetProblem> {
 }
 
 /// Whether `line` is a snippet's line; why not when it is not.
-pub fn check_snippet_line(line: &str) -> Result<(), String> {
-    pieces(line)
-        .map(|_| ())
-        .map_err(|problem| problem.to_string())
+pub fn check_snippet_line(line: &str) -> Result<(), SnippetProblem> {
+    pieces(line).map(|_| ())
 }
 
 /// The variables `line` uses, each once, in order.
@@ -274,7 +275,7 @@ pub fn snippet_fields(line: &str) -> Vec<ServerField> {
 /// ([`value_refusal`]; each tag alone, and no tags at all is an empty value).
 pub fn expand_snippet(line: &str, values: &ServerValues) -> Result<String, SnippetError> {
     let mut expanded = String::new();
-    for piece in pieces(line).map_err(|problem| SnippetError::Invalid(problem.to_string()))? {
+    for piece in pieces(line).map_err(SnippetError::Invalid)? {
         match piece {
             Piece::Text(text) => expanded.push_str(&text),
             Piece::Value(field) => {
@@ -326,10 +327,9 @@ pub fn expand_snippet(line: &str, values: &ServerValues) -> Result<String, Snipp
     }
     // What a value brought in cannot break the line either.
     if expanded.chars().any(|c| c.is_control() && c != '\t') {
-        return Err(SnippetError::Invalid(format!(
-            "a value of {} would put a control character in the line",
-            values.name
-        )));
+        return Err(SnippetError::ControlCharacter {
+            session: values.name.clone(),
+        });
     }
     Ok(expanded)
 }
@@ -885,18 +885,20 @@ mod tests {
             "echo ${env:TOKEN}",
             "echo ${server.password}",
         ] {
-            let refused = check_snippet_line(line).unwrap_err();
+            let refused = check_snippet_line(line).unwrap_err().to_string();
             assert!(refused.contains("is not a snippet's variable"), "{refused}");
         }
         assert!(
             check_snippet_line("echo ${server.host")
                 .unwrap_err()
+                .to_string()
                 .contains("never closed")
         );
-        assert!(check_snippet_line("  ").unwrap_err().contains("empty"));
+        assert_eq!(check_snippet_line("  "), Err(SnippetProblem::LineEmpty));
         assert!(
             check_snippet_line("ls\nrm -rf ~")
                 .unwrap_err()
+                .to_string()
                 .contains("line break")
         );
         assert!(check_snippet_line("printf 'a\tb'").is_ok());
@@ -941,9 +943,20 @@ mod tests {
             name: "x\nrm -rf ~".into(),
             ..values()
         };
-        assert!(matches!(
+        assert_eq!(
             expand_snippet("echo ${server.name}", &hostile),
-            Err(SnippetError::Invalid(_))
-        ));
+            Err(SnippetError::ControlCharacter {
+                session: "x
+rm -rf ~"
+                    .into()
+            })
+        );
+        // The line itself, not a value: its problem as a value the window words.
+        assert_eq!(
+            expand_snippet("echo ${HOME}", &values()),
+            Err(SnippetError::Invalid(SnippetProblem::LineNotAVariable {
+                name: "HOME".into()
+            }))
+        );
     }
 }

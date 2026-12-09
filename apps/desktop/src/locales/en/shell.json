@@ -2152,6 +2152,7 @@
     "skipped": "not connected: skipped",
     "send": "Send",
     "invalid": "The snippet cannot be sent: {{detail}}",
+    "controlCharacter": "A value of {{session}} would put a control character in the line: the snippet goes to no session.",
     "noValue": "{{session}} has no {{variable}}: the snippet goes to no session.",
     "gone": "A chosen session is not there any more.",
     "refused": "The snippet goes to no session. A value you did not write goes into a line only with ASCII letters, digits and . _ - : @, not starting with - or @ and not only dots. {{refused}}",
@@ -2241,6 +2242,16 @@
     "noValue": "{{server}} has no {{variable}}: the command runs on no server.",
     "notSsh": "{{server}} is not an SSH server: commands run over SSH only.",
     "unknown": "{{server}} cannot be read: {{detail}}",
+    "controlCharacter": "A value of {{server}} would put a control character in the line: the command runs on no server.",
+    "notReached": {
+      "notSsh": "a Telnet device has no channels to run a command on.",
+      "unresolved": "{{why}}",
+      "unreached": "{{why}}",
+      "unreachedSaid": "{{why}} (the tool said: {{said}})",
+      "noFreeSession": "the server allows no more sessions on this connection: {{detail}}",
+      "noTerminal": "the server gave no terminal. {{why}}",
+      "notStarted": "the command could not start. {{why}}"
+    },
     "refused": "The command runs on no server. A value you did not write goes into a line only with ASCII letters, digits and . _ - : @, not starting with - or @ and not only dots. {{refused}}"
   },
   "atHand": {

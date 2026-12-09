@@ -15,6 +15,7 @@ import type {
   ReasonItem,
   SettingProblemItem,
   ShortcutProblemItem,
+  SnippetProblemItem,
 } from "./bindings";
 import { keyFailureText, programMissingText, secretFailureText } from "./failureParts.ts";
 import {
@@ -238,6 +239,11 @@ function kubectlMissingSaid(why: KubectlMissingItem): StateText {
 
 /** Why, as a text of the interface's language: its key, its values as they came, and the parts
  *  said in their own texts. */
+/** Why a snippet's line, or the runner's, is not one the app takes. */
+export function snippetLineSaid(problem: SnippetProblemItem): StateText {
+  return snippetProblemText(problem, shortcutSaid, idProblemSaid);
+}
+
 export function reasonSaid(reason: ReasonItem): StateText {
   const key = `${R}.${reason.kind}`;
   switch (reason.kind) {

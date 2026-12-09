@@ -4,6 +4,8 @@ import { useTranslation } from "react-i18next";
 import { commands, type SnippetLineItem, type SnippetRefusal } from "../bindings";
 import { chosenInOrder, labelsOf, stillChosen, type Target, targetsOf } from "../commandBar";
 import { errorText } from "../errorText";
+import { snippetLineSaid } from "../reasons";
+import { sayText } from "../sessionState";
 import { type Destination, refusedSnippetText, type Snippet, sessionsFor } from "../snippets";
 import { Dialog } from "./Dialog";
 import { Segmented } from "./Segmented";
@@ -21,7 +23,9 @@ type Status = { readonly kind: "none" } | { readonly kind: "said"; readonly text
 export function refusalText(t: TFunction<"shell">, refusal: SnippetRefusal): string {
   switch (refusal.kind) {
     case "invalid":
-      return t("snippets.invalid", { detail: refusal.detail });
+      return t("snippets.invalid", { detail: sayText(t, snippetLineSaid(refusal.problem)) });
+    case "controlCharacter":
+      return t("snippets.controlCharacter", { session: refusal.session });
     case "noValue":
       return t("snippets.noValue", { session: refusal.session, variable: `\${server.${refusal.field}}` });
     case "noSession":

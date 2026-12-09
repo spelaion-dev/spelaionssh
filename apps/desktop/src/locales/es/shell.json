@@ -2152,6 +2152,7 @@
     "skipped": "no conectada: se omite",
     "send": "Enviar",
     "invalid": "El fragmento no se puede enviar: {{detail}}",
+    "controlCharacter": "Un valor de {{session}} pondría un carácter de control en la línea: el fragmento no va a ninguna sesión.",
     "noValue": "{{session}} no tiene {{variable}}: el fragmento no va a ninguna sesión.",
     "gone": "Una de las sesiones elegidas ya no está.",
     "refused": "El fragmento no va a ninguna sesión. Un valor que no escribiste tú solo entra en una línea con letras y cifras ASCII y . _ - : @, sin empezar por - ni por @ y sin ser solo puntos. {{refused}}",
@@ -2241,6 +2242,16 @@
     "noValue": "{{server}} no tiene {{variable}}: el comando no se ejecuta en ningún servidor.",
     "notSsh": "{{server}} no es un servidor SSH: los comandos se ejecutan solo por SSH.",
     "unknown": "{{server}} no se puede leer: {{detail}}",
+    "controlCharacter": "Un valor de {{server}} pondría un carácter de control en la línea: el comando no se ejecuta en ningún servidor.",
+    "notReached": {
+      "notSsh": "un dispositivo Telnet no tiene canales en los que ejecutar un comando.",
+      "unresolved": "{{why}}",
+      "unreached": "{{why}}",
+      "unreachedSaid": "{{why}} (la herramienta dijo: {{said}})",
+      "noFreeSession": "el servidor no admite más sesiones en esta conexión: {{detail}}",
+      "noTerminal": "el servidor no dio un terminal. {{why}}",
+      "notStarted": "el comando no pudo empezar. {{why}}"
+    },
     "refused": "El comando no se ejecuta en ningún servidor. Un valor que no escribiste tú solo entra en una línea con letras y cifras ASCII y . _ - : @, sin empezar por - ni por @ y sin ser solo puntos. {{refused}}"
   },
   "atHand": {
