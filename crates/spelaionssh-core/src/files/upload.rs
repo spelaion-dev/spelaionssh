@@ -333,7 +333,7 @@ impl ShellUpload {
         let folder = directory.join(temporary_name(remote, ".spelaion-upload-")?.as_bytes());
         let name = temporary_name(remote, "part-")?;
         let metadata = files
-            .run_checked(&folder, &Script::new(MAKE_PRIVATE).path(&folder)?)
+            .run_checked(remote, &Script::new(MAKE_PRIVATE).path(&folder)?)
             .await?;
         let identity = metadata.strip_suffix(b"\n").unwrap_or(&metadata);
         let numeric = |part: &[u8]| !part.is_empty() && part.iter().all(u8::is_ascii_digit);
