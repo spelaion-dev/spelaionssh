@@ -193,6 +193,9 @@
   --settings-max-w: 640px;
   /* The paste question's view of the lines. */
   --paste-preview-h: 240px;
+  /* The command runner's list of servers and its table of results (SSH-139). */
+  --runner-list-h: 220px;
+  --runner-table-h: 280px;
   --settings-field-w: 360px;
   --settings-number-w: 160px;
   /* Stacking order, lowest first. */
@@ -3529,6 +3532,101 @@ button {
 }
 .snippet-add {
   align-self: flex-end;
+}
+/* The command runner (SSH-139, WORK-11). */
+.runner-list-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-sm);
+}
+.runner-count,
+.runner-detail {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.runner-detail {
+  margin-inline-start: var(--space-sm);
+}
+.runner-line .runner-detail {
+  margin-inline-start: 0;
+}
+.runner-servers {
+  max-height: var(--runner-list-h);
+  margin: 0 0 var(--space-md);
+  padding: var(--space-xs) var(--space-sm);
+  overflow: auto;
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+  list-style: none;
+}
+.runner-server {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-2xs) 0;
+}
+.runner-server .checkbox {
+  margin: 0;
+}
+.runner-none {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.runner-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-md);
+}
+.runner-guarded-title {
+  color: var(--warning-fg);
+}
+.runner-line code {
+  font-family: var(--font-code);
+  overflow-wrap: anywhere;
+}
+.runner-table-wrap {
+  max-height: var(--runner-table-h);
+  overflow: auto;
+}
+.runner-table td.runner-name,
+.runner-table td.runner-state,
+.runner-table td.runner-row-actions {
+  font-family: var(--font-ui);
+}
+.runner-row[data-failed] .runner-state {
+  color: var(--danger-fg);
+}
+.runner-row[data-selected] {
+  background: var(--accent-soft);
+}
+.runner-row-actions {
+  display: flex;
+  gap: var(--space-xs);
+  white-space: nowrap;
+}
+.runner-output {
+  margin-top: var(--space-md);
+}
+.runner-output-text {
+  margin-top: var(--space-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.runner-save {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-sm);
+  margin-top: var(--space-md);
+}
+.runner-save .field {
+  flex: 1;
+}
+.runner-status {
+  margin: var(--space-sm) 0 0;
+  font-size: var(--text-sm);
 }
 .snippet-title {
   display: inline-flex;

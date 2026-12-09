@@ -65,7 +65,9 @@ export type Action =
   | "saveSnippet"
   | "deleteSnippet"
   | "exportSnippets"
-  | "importSnippets";
+  | "importSnippets"
+  | "run"
+  | "saveRun";
 
 function actionText(t: TFunction<"shell">, action: Action): string {
   switch (action) {
@@ -177,6 +179,10 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.exportSnippets");
     case "importSnippets":
       return t("shell:errors.actions.importSnippets");
+    case "run":
+      return t("shell:errors.actions.run");
+    case "saveRun":
+      return t("shell:errors.actions.saveRun");
     case "download":
       return t("shell:errors.actions.download");
     case "upload":

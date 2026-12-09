@@ -1,0 +1,482 @@
+//! The command runner's commands (WORK-11, SSH-139): what the core plans and runs, as the
+//! page shows it. Every check is the core's (`spelaionssh_core::runner`): the page shows the
+//! line each server gets and asks, and the core refuses a run the person did not confirm.
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+use spelaionssh_core::agents::{CommandExit, CommandLimits};
+use spelaionssh_core::runner::{
+    Asking, Confirmation, PlanError, PlannedServer, RunId, RunOptions, RunState, RunSummary,
+    ServerState, StartError,
+};
+use spelaionssh_core::{ConnectionKey, Interaction};
+use spelaionssh_desktop_macros::command;
+use tauri::{AppHandle, State, WebviewWindow};
+use tauri_specta::Event;
+
+use crate::connections::ConnectionKeyItem;
+use crate::error::{CmdResult, CommandError};
+use crate::sessions::{Sessions, core};
+use crate::snippets::ServerFieldItem;
+
+/// A run, for as long as the window that started it keeps it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct RunIdItem(#[specta(type = u32)] pub u64);
+
+/// How a run goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RunOptionsItem {
+    /// A pseudo-terminal for each command.
+    pub terminal: bool,
+    /// How many servers at once (the core keeps it between 1 and 16).
+    pub at_once: u32,
+    /// Each command's time limit, in seconds.
+    pub timeout_secs: u32,
+    /// How much of each output is kept, in KiB.
+    pub output_kib: u32,
+}
+
+impl From<RunOptionsItem> for RunOptions {
+    fn from(item: RunOptionsItem) -> Self {
+        RunOptions {
+            terminal: item.terminal,
+            at_once: usize::try_from(item.at_once).unwrap_or(1),
+            limits: CommandLimits {
+                output_bytes: usize::try_from(item.output_kib.max(1))
+                    .unwrap_or(usize::MAX / 1024)
+                    .saturating_mul(1024),
+                timeout: std::time::Duration::from_secs(u64::from(item.timeout_secs.max(1))),
+            },
+        }
+    }
+}
+
+impl From<RunOptions> for RunOptionsItem {
+    fn from(options: RunOptions) -> Self {
+        RunOptionsItem {
+            terminal: options.terminal,
+            at_once: u32::try_from(options.at_once).unwrap_or(u32::MAX),
+            timeout_secs: u32::try_from(options.limits.timeout.as_secs()).unwrap_or(u32::MAX),
+            output_kib: u32::try_from(options.limits.output_bytes / 1024).unwrap_or(u32::MAX),
+        }
+    }
+}
+
+/// What a server will get.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct PlannedServerItem {
+    pub key: ConnectionKeyItem,
+    pub name: String,
+    pub line: String,
+    /// Its environment type asks first: the window asks about it apart.
+    pub guarded: bool,
+}
+
+impl From<PlannedServer> for PlannedServerItem {
+    fn from(server: PlannedServer) -> Self {
+        PlannedServerItem {
+            key: ConnectionKeyItem::from(&server.key),
+            name: server.name,
+            line: server.line,
+            guarded: server.guarded,
+        }
+    }
+}
+
+/// Why a line cannot run on the servers chosen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum PlanRefusal {
+    NoServers,
+    Invalid {
+        message: String,
+    },
+    NoValue {
+        server: String,
+        field: ServerFieldItem,
+    },
+    NotSsh {
+        server: String,
+    },
+    Unknown {
+        server: String,
+        message: String,
+    },
+}
+
+impl From<PlanError> for PlanRefusal {
+    fn from(error: PlanError) -> Self {
+        match error {
+            PlanError::NoServers => PlanRefusal::NoServers,
+            PlanError::Invalid(message) => PlanRefusal::Invalid { message },
+            PlanError::NoValue { server, field } => PlanRefusal::NoValue {
+                server,
+                field: field.into(),
+            },
+            PlanError::NotSsh { server } => PlanRefusal::NotSsh { server },
+            PlanError::Unknown { server, message } => PlanRefusal::Unknown { server, message },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum PlanOutcome {
+    Planned { servers: Vec<PlannedServerItem> },
+    Refused { refusal: PlanRefusal },
+}
+
+/// What the person confirmed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ConfirmationItem {
+    NotAsked,
+    Servers,
+    ServersAndGuarded,
+}
+
+impl From<ConfirmationItem> for Confirmation {
+    fn from(item: ConfirmationItem) -> Self {
+        match item {
+            ConfirmationItem::NotAsked => Confirmation::NotAsked,
+            ConfirmationItem::Servers => Confirmation::Servers,
+            ConfirmationItem::ServersAndGuarded => Confirmation::ServersAndGuarded,
+        }
+    }
+}
+
+/// What became of a start, or of running a server again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum StartOutcome {
+    Started {
+        run: RunIdItem,
+    },
+    Refused {
+        refusal: PlanRefusal,
+    },
+    NotConfirmed,
+    /// Servers that ask first, which the person has not confirmed apart.
+    MustConfirmGuarded {
+        names: Vec<String>,
+    },
+    /// The run is gone, still runs, or has no such server: the window reads it again.
+    NotNow,
+}
+
+fn start_outcome(result: Result<RunId, StartError>) -> StartOutcome {
+    match result {
+        Ok(run) => StartOutcome::Started {
+            run: RunIdItem(run.0),
+        },
+        Err(StartError::Plan(error)) => StartOutcome::Refused {
+            refusal: error.into(),
+        },
+        Err(StartError::NotConfirmed) => StartOutcome::NotConfirmed,
+        Err(StartError::MustConfirmGuarded { names }) => StartOutcome::MustConfirmGuarded { names },
+        Err(StartError::NoRun | StartError::StillRunning | StartError::NoServer(_)) => {
+            StartOutcome::NotNow
+        }
+    }
+}
+
+/// How a command ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ExitItem {
+    Status { code: u32 },
+    Signal { signal: String },
+    Unknown,
+}
+
+impl From<CommandExit> for ExitItem {
+    fn from(exit: CommandExit) -> Self {
+        match exit {
+            CommandExit::Status(code) => ExitItem::Status { code },
+            CommandExit::Signal(signal) => ExitItem::Signal { signal },
+            CommandExit::Unknown => ExitItem::Unknown,
+        }
+    }
+}
+
+fn millis(duration: std::time::Duration) -> u32 {
+    u32::try_from(duration.as_millis()).unwrap_or(u32::MAX)
+}
+
+/// Where one server of a run is (`spelaionssh_core::runner::ServerState`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum ServerStateItem {
+    Waiting,
+    Connecting,
+    Connected,
+    Running,
+    #[serde(rename_all = "camelCase")]
+    Finished {
+        exit: ExitItem,
+        took_ms: u32,
+        output_bytes: u32,
+        error_bytes: u32,
+        truncated: bool,
+        timed_out: bool,
+    },
+    Unreachable {
+        message: String,
+    },
+    NotRun,
+    #[serde(rename_all = "camelCase")]
+    Stopped {
+        took_ms: u32,
+    },
+}
+
+impl From<ServerState> for ServerStateItem {
+    fn from(state: ServerState) -> Self {
+        match state {
+            ServerState::Waiting => ServerStateItem::Waiting,
+            ServerState::Connecting => ServerStateItem::Connecting,
+            ServerState::Connected => ServerStateItem::Connected,
+            ServerState::Running => ServerStateItem::Running,
+            ServerState::Finished(finished) => ServerStateItem::Finished {
+                exit: finished.exit.into(),
+                took_ms: millis(finished.took),
+                output_bytes: u32::try_from(finished.output_bytes).unwrap_or(u32::MAX),
+                error_bytes: u32::try_from(finished.error_bytes).unwrap_or(u32::MAX),
+                truncated: finished.truncated,
+                timed_out: finished.timed_out,
+            },
+            ServerState::Unreachable { message } => ServerStateItem::Unreachable { message },
+            ServerState::NotRun => ServerStateItem::NotRun,
+            ServerState::Stopped { took } => ServerStateItem::Stopped {
+                took_ms: millis(took),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum RunStateItem {
+    Connecting,
+    Running,
+    Stopping,
+    Ended,
+}
+
+impl From<RunState> for RunStateItem {
+    fn from(state: RunState) -> Self {
+        match state {
+            RunState::Connecting => RunStateItem::Connecting,
+            RunState::Running => RunStateItem::Running,
+            RunState::Stopping => RunStateItem::Stopping,
+            RunState::Ended => RunStateItem::Ended,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct RunRowItem {
+    pub server: PlannedServerItem,
+    pub state: ServerStateItem,
+}
+
+/// A run, as the page shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct RunItem {
+    pub id: RunIdItem,
+    pub line: String,
+    pub options: RunOptionsItem,
+    pub state: RunStateItem,
+    pub rows: Vec<RunRowItem>,
+}
+
+impl From<RunSummary> for RunItem {
+    fn from(summary: RunSummary) -> Self {
+        RunItem {
+            id: RunIdItem(summary.id.0),
+            line: summary.line,
+            options: summary.options.into(),
+            state: summary.state.into(),
+            rows: summary
+                .rows
+                .into_iter()
+                .map(|row| RunRowItem {
+                    server: row.server.into(),
+                    state: row.state.into(),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// What one server's command said, as text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct RunOutputItem {
+    pub stdout: String,
+    pub stderr: String,
+    pub truncated: bool,
+}
+
+/// A run changed, told to every window: the one that shows it reads it again.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+pub struct RunChanged {
+    pub run: RunIdItem,
+}
+
+/// Tells every window of every change of every run.
+pub fn announce_to(sessions: &Sessions, app: AppHandle) {
+    let mut changes = sessions.core().runs().subscribe();
+    tauri::async_runtime::spawn(async move {
+        while let Some(run) = changes.recv().await {
+            let _ = RunChanged {
+                run: RunIdItem(run.0),
+            }
+            .emit(&app);
+        }
+    });
+}
+
+fn keys(servers: Vec<ConnectionKeyItem>) -> Vec<ConnectionKey> {
+    servers.into_iter().map(ConnectionKey::from).collect()
+}
+
+/// Asks in `window` about each server, naming it.
+fn asking(state: &State<'_, Option<Sessions>>, window: WebviewWindow) -> CmdResult<Asking> {
+    let prompts = state
+        .as_ref()
+        .ok_or(CommandError::NoPersonalFolder)?
+        .prompts
+        .clone();
+    Ok(Arc::new(
+        move |key: &ConnectionKey| -> Arc<dyn Interaction> {
+            crate::prompts::interaction(&prompts, &window, key.id.to_string())
+        },
+    ))
+}
+
+/// The line each of `servers` would get. Nothing runs.
+#[command]
+pub async fn plan_run(
+    servers: Vec<ConnectionKeyItem>,
+    line: String,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<PlanOutcome> {
+    Ok(match core(&state)?.plan_run(&keys(servers), &line) {
+        Ok(planned) => PlanOutcome::Planned {
+            servers: planned.into_iter().map(PlannedServerItem::from).collect(),
+        },
+        Err(error) => PlanOutcome::Refused {
+            refusal: error.into(),
+        },
+    })
+}
+
+/// Runs `line` on `servers`, once the person confirmed it (`confirmation`); what they are asked
+/// while connecting appears in `window`.
+#[command]
+pub async fn start_run(
+    servers: Vec<ConnectionKeyItem>,
+    line: String,
+    options: RunOptionsItem,
+    confirmation: ConfirmationItem,
+    window: WebviewWindow,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<StartOutcome> {
+    let asking = asking(&state, window)?;
+    Ok(start_outcome(core(&state)?.start_run(
+        &keys(servers),
+        &line,
+        options.into(),
+        confirmation.into(),
+        asking,
+    )))
+}
+
+/// Runs row `row` of `run` again, and only it, once the run has ended.
+#[command]
+pub async fn run_again(
+    run: RunIdItem,
+    row: u32,
+    confirmation: ConfirmationItem,
+    window: WebviewWindow,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<StartOutcome> {
+    let asking = asking(&state, window)?;
+    let row = usize::try_from(row).unwrap_or(usize::MAX);
+    Ok(
+        match core(&state)?.run_again(RunId(run.0), row, confirmation.into(), asking) {
+            Ok(()) => StartOutcome::Started { run },
+            Err(error) => start_outcome(Err(error)),
+        },
+    )
+}
+
+/// The run as it is now, or `None` once it was let go.
+#[command]
+pub async fn run_state(
+    run: RunIdItem,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<Option<RunItem>> {
+    Ok(core(&state)?.runs().get(RunId(run.0)).map(RunItem::from))
+}
+
+/// What row `row`'s command said, once it ended.
+#[command]
+pub async fn run_output(
+    run: RunIdItem,
+    row: u32,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<Option<RunOutputItem>> {
+    let row = usize::try_from(row).unwrap_or(usize::MAX);
+    Ok(core(&state)?
+        .runs()
+        .output(RunId(run.0), row)
+        .map(|output| RunOutputItem {
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            truncated: output.truncated,
+        }))
+}
+
+/// Stops `run`: what has not started does not run.
+#[command]
+pub async fn stop_run(run: RunIdItem, state: State<'_, Option<Sessions>>) -> CmdResult<()> {
+    core(&state)?.runs().stop(RunId(run.0));
+    Ok(())
+}
+
+/// Lets `run` go: its results are kept nowhere.
+#[command]
+pub async fn forget_run(run: RunIdItem, state: State<'_, Option<Sessions>>) -> CmdResult<()> {
+    core(&state)?.runs().forget(RunId(run.0));
+    Ok(())
+}
+
+/// What became of saving a run's results.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum SaveRunOutcome {
+    Saved,
+    /// The run is no longer kept: nothing was written.
+    NoRun,
+}
+
+/// Saves `run`'s results as text to `path`, which the person typed. A file the system does not
+/// write is `NotSaved`, with the system's words.
+#[command]
+pub async fn save_run(
+    run: RunIdItem,
+    path: String,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<SaveRunOutcome> {
+    let Some(report) = core(&state)?.runs().report(RunId(run.0)) else {
+        return Ok(SaveRunOutcome::NoRun);
+    };
+    let path = std::path::PathBuf::from(path.trim());
+    std::fs::write(&path, report)
+        .map(|()| SaveRunOutcome::Saved)
+        .map_err(|error| crate::reasons::not_saved(crate::reasons::io(&path, &error)))
+}

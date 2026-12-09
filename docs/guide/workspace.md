@@ -232,3 +232,29 @@ shell, and it has no files or forwards.
   <source media="(prefers-color-scheme: dark)" srcset="images/workspace-panes-dark.png">
   <img src="images/workspace-panes-light.png" alt="A split tab with a server and a local shell" width="1280">
 </picture>
+
+## Running a command on several servers
+
+**Run a command on several servers**, in the palette, or **Run a command on its servers…** in
+a folder's menu in the tree, opens the command runner. A folder's menu ticks that folder's SSH
+servers. Tick servers with the filter and **Tick those shown**, write one line or choose a
+snippet, and press **Review**. `${server.name}`, `${server.host}`, `${server.port}`,
+`${server.user}` and `${server.tags}` are each server's own, as in a snippet; `$$` writes a `$`.
+
+The review shows the command as each server will get it. Nothing has run yet. Servers whose
+environment type asks first, such as Production, are listed apart. **Run it** asks about those
+servers once more, on their own, before anything runs on any server.
+
+Each server is connected first. A host key you have not seen yet, or a password that is not
+kept, is asked for then, before any command starts. Each command then runs on a channel of its
+own with no terminal, a few servers at a time. Tick **Give each command a terminal** for a
+command that needs one.
+
+A command ends at its time limit, and only the first part of a long output is kept, marked as
+cut. The table shows each server's state, exit status and how long it took. **Output** shows
+what that server printed, with a search. **Run again** runs that server again, and only it,
+once the run has ended: nothing runs twice by itself. **Stop** ends the commands that are
+running, and the servers that had not started show **Not run**.
+
+**Save** writes every server's command, result and output to the text file you name. The
+results are kept nowhere else: closing the runner lets them go.

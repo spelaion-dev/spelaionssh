@@ -105,6 +105,7 @@ import { CONNECTIONS, HIDDEN, pressed, type SidePanel, TRANSFERS, toggled } from
 import { activeCount } from "./transfers";
 import { bindings, type CommandId, commandFor, isShellKey, keysOf, keysText, needsTab, onMac, setKeysInForce, setSnippetKeysInForce } from "./keymap";
 import { moveRegion, rememberFocus } from "./regions";
+import { RunnerDialog } from "./components/RunnerDialog";
 import { SnippetDialog } from "./components/SnippetDialog";
 import { boundSnippets, buttons, type Snippet } from "./snippets";
 import { CommandPalette } from "./components/CommandPalette";
@@ -230,6 +231,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const [paletteOpen, setPaletteOpen] = useState(false);
   /** The person's snippets (SSH-73), and the one whose dialog is open. */
   const [snippets, setSnippets] = useState<readonly Snippet[]>([]);
+  /** The command runner (SSH-139), when it is open, with the folder it opened on. */
+  const [runner, setRunner] = useState<{ readonly folder: { readonly team: string | null; readonly path: string } | null } | null>(null);
   const [sendingSnippet, setSendingSnippet] = useState<Snippet | null>(null);
   const reloadSnippets = () =>
     void commands.listSnippets().then((result) => {
@@ -1324,6 +1327,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       case "command_bar":
         setCommandBarOpen((open) => !open);
         return;
+      case "run_commands":
+        setRunner({ folder: null });
+        return;
       default: {
         const unknown: never = id;
         return unknown;
@@ -1441,6 +1447,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           openSessions={openSessions}
           onGroupFolder={groupFolder}
           onOpenMany={requestOpenMany}
+          onRunInFolder={(team, path) => setRunner({ folder: { team, path } })}
           folderHasConnected={(team, path) => folderHasConnected(connected, team, path)}
           atHand={atHand}
           onOpenAtHand={(connection) => void openAtHand(connection)}
@@ -1657,6 +1664,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           onClose={() => setSendingSnippet(null)}
         />
       )}
+      {runner && <RunnerDialog folder={runner.folder} snippets={snippets} onClose={() => setRunner(null)} />}
       {paletteOpen && (
         <CommandPalette
           snippets={snippets}

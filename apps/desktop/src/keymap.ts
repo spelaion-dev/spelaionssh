@@ -47,7 +47,8 @@ export type CommandId =
   | "previous_region"
   | "command_bar"
   | "gather_tabs"
-  | "spread_panes";
+  | "spread_panes"
+  | "run_commands";
 
 /** A command: its id and its key by default (`""` for none, offered in the palette only). */
 export type CommandSpec = { readonly id: CommandId; readonly keys: string };
@@ -98,6 +99,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: "command_bar", keys: "" },
   { id: "gather_tabs", keys: "" },
   { id: "spread_panes", keys: "" },
+  { id: "run_commands", keys: "" },
 ];
 
 /** The panes' own keys (SSH-40, as Windows Terminal has them), which work whatever the
@@ -331,6 +333,7 @@ export function needsTab(id: CommandId): boolean {
     case "next_region":
     case "previous_region":
     case "command_bar":
+    case "run_commands":
       return false;
     default: {
       const unknown: never = id;

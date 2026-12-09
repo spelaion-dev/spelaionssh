@@ -373,11 +373,38 @@ impl Core {
         sending: Sending,
     ) -> Result<LineSent, SnippetSendError>;
     // SnippetSendError: Invalid | NoValue { session, field } | NoSession | MustAsk { names }
+    /// The command runner (WORK-11, SSH-139, `runner`): the line each server gets, then the
+    /// run, refused whole unless confirmed (and confirmed apart for a guarded server).
+    pub fn plan_run(&self, servers: &[ConnectionKey], line: &str)
+        -> Result<Vec<PlannedServer>, PlanError>; // PlannedServer { key, name, line, guarded }
+    // PlanError: NoServers | Invalid | NoValue { server, field } | NotSsh { server } | Unknown
+    pub fn start_run(
+        &self,
+        servers: &[ConnectionKey],
+        line: &str,
+        options: RunOptions, // { terminal, at_once (1..=16), limits: CommandLimits }
+        confirmation: Confirmation, // NotAsked | Servers | ServersAndGuarded
+        asking: Asking, // Fn(&ConnectionKey) -> Arc<dyn Interaction>: each server's prompts
+    ) -> Result<RunId, StartError>;
+    // StartError: Plan | NotConfirmed | MustConfirmGuarded { names } | NoRun | StillRunning | NoServer
+    /// One row again, once the run has ended: only that server, asked for by the person.
+    pub fn run_again(&self, run: RunId, row: usize, confirmation: Confirmation, asking: Asking)
+        -> Result<(), StartError>;
+    pub fn runs(&self) -> &Runs; // subscribe, get (RunSummary), output, stop, forget, report
 }
 ```
 
 Rules:
 
+- **The command runner runs nothing it was not told to** (WORK-11, SSH-139): `start_run`
+  plans again from the configuration as it is, and refuses the whole run before connecting
+  anywhere unless the person confirmed it (`Confirmation::Servers`), and a server whose
+  environment type asks first apart (`ServersAndGuarded`). Every server is connected first,
+  through the usual prompts; then the commands run, `at_once` at a time, each on a channel of
+  its own with `agents::run_on_channel` (the agents' code: a time limit, output kept up to a
+  size and marked when cut). A stop leaves what had not started `NotRun`. Nothing runs again
+  but the row the person names, once the run has ended. Results live in memory until
+  `Runs::forget`; `Runs::report` is the text the person may save.
 - **The core resolves.** `open` takes a `ConnectionKey` and calls the configuration itself:
   no adapter can open something the configuration refused, so trust cannot be skipped.
 - **Never silent about a legacy algorithm** (ADR-019): a session whose connection agreed one

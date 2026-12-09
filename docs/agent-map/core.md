@@ -229,6 +229,18 @@ before joining.
   expansion itself is the config crate's `expand_snippet`. `tests/command_bar.rs` covers it
   with local stand-ins; `tests/snippets.rs` (the target as `127.0.0.1` and `localhost`) sends
   `${server.host}` to a group's two members and each gets its own host.
+- The command runner (SSH-139, `src/runner.rs`, ADR-011's code): `Runs` (in `Shared`, every
+  window's) keeps each run's `RunSummary`, outputs and a `watch` stop; `Runs::set` is the one
+  place a row's `ServerState` changes, and a run is `Ended` once every row is done (a stop or
+  an end is never undone by `set_run`). `drive` connects every row first (`person_channel`,
+  the person's prompts through `Asking`, one `Interaction` per server so dialogs name it),
+  then runs `agents::run_on_channel` (a PTY first when `terminal`), `at_once` at a time. A
+  stop aborts what is connecting and drops opened channels unrun (`NotRun`); a running
+  command ends as `Stopped`. `tests/runner.rs` plans and refuses everywhere; with the target
+  it runs on twelve names of it (`s01`…`s10`, `fails`, a port nothing listens on), stops a run
+  with two of six running (2 `Stopped`, 4 `NotRun`), checks that a production server's mark
+  is written only after `ServersAndGuarded`, and the time limit (a terminal's `read`) and the
+  output cut.
 - Login commands (SSH-73, `src/login_commands.rs`): `Actor::login` is set by each SSH login in
   `live_ssh` and by nothing else; `connected` wakes at `LoginCommands::due` (first output, then
   `SETTLE` of quiet; while `Queries::waiting`, the cursor answer first; `SILENT` and

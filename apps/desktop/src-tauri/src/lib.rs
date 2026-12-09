@@ -30,6 +30,7 @@ mod profiles;
 mod prompts;
 mod reasons;
 mod refusals;
+mod runner;
 mod schemes;
 mod sessions;
 mod settings;
@@ -136,6 +137,14 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             snippets::export_snippets,
             snippets::import_snippets,
             snippets::input_group_of,
+            runner::plan_run,
+            runner::start_run,
+            runner::run_again,
+            runner::run_state,
+            runner::run_output,
+            runner::stop_run,
+            runner::forget_run,
+            runner::save_run,
             sessions::session_log,
             sessions::save_session_log,
             schemes::color_schemes,
@@ -235,7 +244,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             forwards::ForwardChanged,
             forwards::ForwardsCleared,
             tools::ToolChanged,
-            tools::ToolsCleared
+            tools::ToolsCleared,
+            runner::RunChanged
         ])
         .typ::<CommandError>()
 }

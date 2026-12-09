@@ -380,6 +380,17 @@ when they are more than one of those shown (`menuOfChosen`), is the three "Open 
 other menu act on the row in focus. The modifier is Ctrl, ⌘ on macOS (where Ctrl+click is the
 right button), except Ctrl+Space. Nothing chosen is saved.
 
+The command runner (SSH-139, `src/runner.ts`, `components/RunnerDialog.tsx`,
+`src-tauri/src/runner.rs`): opened from the palette (`run_commands`) or a folder's menu in the
+tree, which ticks that folder's SSH servers. It plans with `plan_run`, shows each server's line
+with the guarded ones apart, and starts with `start_run` (`servers`); a `mustConfirmGuarded`
+answer opens the second question, and only its yes starts with `serversAndGuarded`. The table
+reads `run_state` again on each `RunChanged` for its run; a row's output (`run_output`) is
+read once its command ended. Run again, Stop, Save (`save_run`, a path typed) and Close
+(`forget_run`: nothing is kept). Its output is a result, not a session's: it is the one
+command output a page holds in state. The smoke test runs `echo runner-${server.port}` on
+"Smoke password" from the palette and reads its row and output.
+
 Local shells (SSH-108): `open_local_shell` (the settings' shell, reloading the configuration
 first) and `local_shells` (the shells found, for Settings' list). A tab of the settings' shell
 has the key `LOCAL_SHELL_KEY` (`local:`, which no file's id can be); `isLocalShellTab` makes

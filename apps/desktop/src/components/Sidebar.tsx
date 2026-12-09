@@ -117,6 +117,7 @@ export function Sidebar({
   connected,
   openSessions,
   onGroupFolder,
+  onRunInFolder,
   folderHasConnected,
   onOpenMany,
   atHand,
@@ -147,6 +148,8 @@ export function Sidebar({
   /** Puts the open sessions of the folder `path` of the layer `team` (`null`: personal), in
    *  every window, in a new input group (SSH-43). */
   onGroupFolder: (team: string | null, path: string) => void;
+  /** Opens the command runner with the servers of that folder ticked (SSH-139). */
+  onRunInFolder: (team: string | null, path: string) => void;
   /** Whether that folder has a connected session to put in a group. */
   folderHasConnected: (team: string | null, path: string) => boolean;
   /** Opens several servers at once (SSH-138): a folder's, or what the filter shows; as tabs or
@@ -466,6 +469,7 @@ export function Sidebar({
         disabled: !folderHasConnected(team, path),
         onSelect: () => onGroupFolder(team, path),
       });
+      items.push({ id: "runCommand", label: t("runner.folderEntry"), onSelect: () => onRunInFolder(team, path) });
       if (row.kind === "team") {
         const need = teamNeed(row.team.item);
         if (need.kind === "trust") items.push({ id: "trust", label: t("teams.trust"), onSelect: () => void trust(row.team) });

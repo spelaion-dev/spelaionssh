@@ -1354,6 +1354,7 @@ pub fn setup(app: &tauri::App) {
         crate::edits::announce_to(sessions, app.handle().clone());
         crate::forwards::announce_to(sessions, app.handle().clone());
         crate::tools::announce_to(sessions, app.handle().clone());
+        crate::runner::announce_to(sessions, app.handle().clone());
     }
     app.manage(sessions);
 }

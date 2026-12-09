@@ -1151,6 +1151,57 @@ async function chooseSeveral(page) {
   await page.waitFor("the picked folder gone from the tree", `!(${ROW("picked")})`);
 }
 
+/** SSH-139 (WORK-11): the command runner, from the palette, runs one line on the server ticked
+ *  after showing the line it gets, and its table shows how it ended, with its output. */
+async function runner(page) {
+  const setValue = async (label, value) => {
+    const field = await page.field(label);
+    await driver.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(field)});
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, ${JSON.stringify(value)});
+      e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  };
+  await driver.evaluate(
+    `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'P', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`,
+  );
+  await page.waitForDialog("Show all commands");
+  await driver.typeInto(await page.mark("the palette's field", `document.querySelector('dialog[open] .palette-search')`), "run a command");
+  const entry = await page.mark(
+    "the palette's runner",
+    `[...document.querySelectorAll('dialog[open] .palette-item')].find((item) => item.textContent.startsWith('Run a command on several servers'))`,
+  );
+  await driver.evaluate(`document.querySelector(${JSON.stringify(entry)}).click()`);
+  await page.waitForDialog("Run a command on several servers");
+  await setValue("Filter servers", "Smoke password");
+  const box = await page.mark(
+    "the server's box",
+    `[...document.querySelectorAll('dialog[open] .runner-server')].find((e) => e.textContent.startsWith('Smoke password'))?.querySelector('input')`,
+  );
+  await driver.evaluate(`document.querySelector(${JSON.stringify(box)}).click()`);
+  await setValue("Command", "echo runner-${server.port}");
+  await page.clickButton("Review");
+  const sent = `echo runner-${config.port}`;
+  await page.waitFor(
+    "the line the server gets",
+    `[...document.querySelectorAll('dialog[open] .snippet-preview-line')].map((e) => e.textContent).join('|') === ${JSON.stringify(sent)}`,
+  );
+  await page.shot("05o-runner-review");
+  await page.clickButton("Run it (1)");
+  const ROW = `[...document.querySelectorAll('dialog[open] .runner-row')].find((r) => r.querySelector('.runner-name')?.textContent === 'Smoke password')`;
+  await page.waitFor("the server's result", `${ROW}?.querySelector('.runner-state')?.textContent === 'Succeeded'`);
+  const exit = await driver.evaluate(`${ROW}.children[2].textContent`);
+  if (exit !== "0") throw new Error(`the runner's exit status says ${exit}`);
+  const output = await page.mark("the row's Output", `${ROW}.querySelector('button')`);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(output)}).click()`);
+  await page.waitFor(
+    "the server's output",
+    `(document.querySelector('dialog[open] .runner-output-text')?.textContent ?? '').includes(${JSON.stringify(`runner-${config.port}`)})`,
+  );
+  await page.shot("05p-runner-results");
+  await page.clickButton("Close");
+  await page.waitFor("the runner closed", `!document.querySelector('dialog[open]')`);
+  log("the runner showed the line, ran it and showed its result and output");
+}
+
 /** SSH-149 (SSH-48): settings saved in one window apply at once in another, and in the session
  *  already open, without reopening it or restarting. */
 async function settingsLive(page) {
@@ -2185,6 +2236,13 @@ function steps() {
       needs: ["answer the password, type a command, read its output"],
       run: async (page) => {
         await snippets(page);
+      },
+    },
+    {
+      name: "the command runner runs a line on the server ticked and shows its result (SSH-139)",
+      needs: ["answer the password, type a command, read its output"],
+      run: async (page) => {
+        await runner(page);
       },
     },
     {
