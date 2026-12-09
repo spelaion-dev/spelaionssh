@@ -2,7 +2,9 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { menuItemsOf, type MenuNode } from "../atHand";
+import type { ImportSourceItem } from "../bindings";
 import type { Connection } from "../connections";
+import { IMPORT_SOURCES, sourceKey } from "../importFrom";
 import { shownKeys } from "../keymap";
 import { platformOf } from "../paste";
 import { rovingStop, rovingTarget } from "../roving";
@@ -46,7 +48,7 @@ export function TitleBar({
   onOpenServer: (connection: Connection) => void;
   onSearch: () => void;
   onNewConnection: () => void;
-  onImport: () => void;
+  onImport: (source: ImportSourceItem) => void;
   onQuickConnect: () => void;
   /** The window's close, which asks first as the system's close does. */
   onClose: () => void;
@@ -190,7 +192,7 @@ export function TitleBar({
           y={opened.y}
           label={moreWays}
           items={[
-            { id: "import", label: t("import.menu"), onSelect: onImport },
+            ...IMPORT_SOURCES.map((source) => ({ id: `import-${source}`, label: t(sourceKey(source, "menu")), onSelect: () => onImport(source) })),
             { id: "quick", label: t("quick.label"), onSelect: onQuickConnect },
           ]}
           onClose={() => setOpened(null)}

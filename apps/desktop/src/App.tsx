@@ -1,7 +1,7 @@
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { FileProblemItem, InputGroupItem, KeyExchangeItem, WorkloadItem } from "./bindings";
+import type { FileProblemItem, ImportSourceItem, InputGroupItem, KeyExchangeItem, WorkloadItem } from "./bindings";
 import { type ExchangeTone, exchangeIndicator } from "./keyExchange";
 import type { IconName } from "./components/Icons";
 
@@ -244,9 +244,13 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   /** A dialog of the connections' panel a command asked for, until the panel takes it; `n` makes
    *  each ask a new one. */
   const [sidebarRequest, setSidebarRequest] = useState<SidebarRequest | null>(null);
-  const askSidebar = (kind: Exclude<SidebarRequest["kind"], "tool">) => {
+  const askSidebar = (kind: Exclude<SidebarRequest["kind"], "tool" | "import">) => {
     setPanel(CONNECTIONS);
     setSidebarRequest((current) => ({ kind, n: (current?.n ?? 0) + 1 }));
+  };
+  const askImport = (source: ImportSourceItem) => {
+    setPanel(CONNECTIONS);
+    setSidebarRequest((current) => ({ kind: "import", source, n: (current?.n ?? 0) + 1 }));
   };
   // A connection that needs values the person has not given, asked before it opens (SSH-85).
   const [asking, setAsking] = useState<{
@@ -1234,7 +1238,13 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         askSidebar("profiles");
         return;
       case "import_openssh":
-        askSidebar("import");
+        askImport("openssh");
+        return;
+      case "import_putty":
+        askImport("putty");
+        return;
+      case "import_winsshterm":
+        askImport("winsshterm");
         return;
       case "keys_page":
         openSettings("keys");
@@ -1418,7 +1428,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         onOpenServer={(connection) => void openAtHandRef.current(connection)}
         onSearch={() => setPaletteOpen(true)}
         onNewConnection={() => askSidebar("add")}
-        onImport={() => askSidebar("import")}
+        onImport={(source) => askImport(source)}
         onQuickConnect={() => askSidebar("quick")}
         onClose={() => closeWindowRef.current()}
       />

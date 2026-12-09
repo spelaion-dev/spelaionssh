@@ -230,14 +230,30 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   it (one that serves SpelaionDB alone is not an error). A finding points at the key's line
   with `toml_edit::Document` spans, in the file the value came from.
 
+- `import.rs` (CONN-7): what every import gives, `ConnectionImport { servers, profiles,
+  notes }`, `profile_name` (an equal profile is shared, a different one with the same name
+  gets a number) and `save_import`, which writes profiles first, then servers, keeping any
+  file already there, and skips a server whose profile failed.
 - `import_openssh.rs` (SSH-69, CONN-7): `import_openssh(text, folder)` parses an OpenSSH
   `config` into blocks (global, `Host` patterns, `Match`) with `ssh`'s first-value rule per
-  host (`effective`), and gives `OpenSshImport { servers, profiles, notes }` without touching
-  the disk. `hops_of` turns a `ProxyJump` into `ProfileHop`s, recursively through each jump's
-  own options, with a circle refused. Profiles with the same hops are shared. `save_openssh_import`
-  writes profiles first, then servers, keeping any file already there, and skips a server
-  whose profile failed. Every text written to a field with variables goes through `literal`
-  (`$` → `$$`). Tested over `tests/fixtures/openssh/config`.
+  host (`effective`) without touching the disk. `hops_of` turns a `ProxyJump` into
+  `ProfileHop`s, recursively through each jump's own options, with a circle refused. Every
+  text written to a field with variables goes through `literal` (`$` → `$$`). Tested over
+  `tests/fixtures/openssh/config`.
+- `import_putty.rs` (SSH-70, CONN-7): `putty_sessions_from_reg` reads a registry export
+  (UTF-16 with its BOM or UTF-8, `REGEDIT4` or version 5) and `putty_sessions_from_dir` the
+  Unix folder, both into `PuttySession`s with PuTTY's name escaping undone; `import_putty`
+  maps them. The live registry is never read: no crate that calls the system's registry API
+  (the proposed rule of ADR-030/032 on crates whose work is unsafe calls). A proxy that is a
+  program (Telnet, a local command, exec, subsystem) or SOCKS 4 refuses the session; a stored
+  `ProxyPassword` becomes `PasswordRef "keychain"` and a note. Tested over
+  `tests/fixtures/putty/sessions.reg`, made up.
+- `import_winsshterm.rs` (SSH-70, CONN-7): `import_winsshterm(text, folder)` reads
+  `connections.xml` with `roxmltree` (no unsafe; a DTD is refused), its `Container`s as
+  folders. `KNOWN` lists the attributes read; any other is named in the report, never its
+  value. The encrypted `Password` is never decoded. Tested over
+  `tests/fixtures/winsshterm/connections.xml`, made up from the format's public description:
+  never the owner's real file.
 
 - `clusters.rs` (SSH-102, CONT-11): `clusters/<id>.toml` in every layer (`ClusterFile`,
   `deny_unknown_fields`; `parse_cluster` refuses a `kubectl` or a `kubeconfig` saying why),

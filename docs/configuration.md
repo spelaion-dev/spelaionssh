@@ -705,6 +705,59 @@ into `tunnels/openssh/`. A file that is already there is kept, never replaced.
   imported file never chooses a program to run.
 - A `$` of the file stays a `$`: it never becomes one of the app's variables.
 
+## Importing from PuTTY
+
+```
+spelaionssh import putty [--write] [<sessions.reg or folder>]
+```
+
+It reads PuTTY's saved sessions. On Windows PuTTY keeps them in the registry, and the app
+does not read the registry: export the key
+`HKEY_CURRENT_USER\Software\SimonTatham\PuTTY\Sessions` with the registry editor (File,
+Export) and name the `.reg` file. Away from Windows, the folder `~/.putty/sessions` is read
+when no file is named. Servers go to `servers/putty/`, their routes to `tunnels/putty/`.
+
+- **One server per saved session**, named after it (`web%201` is `web 1`). `Default Settings`
+  is not a server; a session with no host, or whose protocol is not SSH or Telnet (serial,
+  raw, rlogin, SUPDUP), is not imported.
+- **Imported:** the host (a `user@host` in it gives the user), the port when it is not the
+  protocol's own, the user, the private key (a `.ppk` is named as it is), the detached
+  certificate, whether to try the agent and keyboard-interactive, agent and X11 forwarding,
+  the terminal type when it is not `xterm`, the keepalive, the environment variables, and the
+  `-L`, `-R` and `-D` forwards. A session log is turned on; its file name is reported.
+- **A proxy becomes a network profile**, shared by the sessions that use the same one: an SSH
+  jump (`ProxyMethod` 6) is a hop, taken from the saved session of that name when there is
+  one; SOCKS 5 and HTTP are a proxy. A stored proxy password is never imported: the profile
+  asks for it and the keychain keeps it. SOCKS 4, Telnet, a local command and SSH's exec and
+  subsystem proxies are not imported: the session is refused, so it is never reached around
+  the way its file says.
+- **A report** names each session it skipped and why, each setting the app has no field for
+  that is not PuTTY's default (a remote command, compression, host keys typed by hand, GSSAPI,
+  a code page that is not UTF-8), and how many of PuTTY's other settings it did not read.
+
+## Importing from WinSSHTerm
+
+```
+spelaionssh import winsshterm [--write] [<connections.xml>]
+```
+
+It reads WinSSHTerm's connections file, `Documents/WinSSHTerm/config/connections.xml` by
+default. Its folders become folders under `servers/winsshterm/`, and its proxies network
+profiles under `tunnels/winsshterm/`.
+
+- **Imported:** the name, host, port, user and description, the private key (a `.ppk` as it
+  is), the certificate, X11 forwarding, the files' protocol (SFTP or SCP), and the launch tool
+  (an RDP or VNC client, a browser) as one of the server's tools, with its port.
+- **A proxy becomes a network profile**, one per distinct one: a jump server is a hop, SOCKS 5
+  and HTTP are a proxy. SOCKS 4 and a local command are not imported, and the connection is
+  refused.
+- **No stored password is imported.** WinSSHTerm encrypts them with a key file of its own;
+  each is reported, and the server asks the first time.
+- **A report** names each connection refused and why (no host, a name used twice, a proxy
+  that cannot be imported), a custom launch tool, and every attribute it does not read, by
+  name and never with its value.
+- The file is read as XML with no document type: a file that declares one is refused.
+
 ## Files
 
 How the file explorer and transfers reach a server (FILE-9): a `[files]` table in a server's

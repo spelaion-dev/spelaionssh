@@ -1,7 +1,7 @@
 # MCP and CLI
 
 `crates/spelaionssh-mcp` and `apps/cli`: the `spelaionssh` binary, with `check` for a team
-repository's CI, `import openssh` (SSH-69), and `mcp`, the server agents talk to (ADR-011,
+repository's CI, `import openssh|putty|winsshterm` (SSH-69, SSH-70), and `mcp`, the server agents talk to (ADR-011,
 ADR-014).
 
 ## State
@@ -74,12 +74,14 @@ Desktop and Codex that starts `spelaionssh mcp` (from beside the app when it is 
 - No message repeats a value that may be a secret (`FileProblem` and `secret_reference`
   already hold to it); the tests look for the fixtures' passwords in the output.
 
-## `spelaionssh import openssh`
-- `import_openssh` and `save_openssh_import` of `spelaionssh-config` (SSH-69). Without
+## `spelaionssh import openssh|putty|winsshterm`
+- `import_openssh`, `import_putty` (with `putty_sessions_from_reg` or `_from_dir`),
+  `import_winsshterm` and `save_import` of `spelaionssh-config` (SSH-69, SSH-70). Without
   `--write` it prints the servers, profiles and report and writes nothing; with it, it writes
-  into `personal_folder()` under `openssh/`, keeping what is there. 0 when done, 1 when a file
-  could not be written, 2 when the config could not be read. `tests/import.rs` runs it over the
-  config crate's fixture with `SPELAION_USER_DIR` set to a temporary folder.
+  into `personal_folder()` under a folder named after the source, keeping what is there. 0
+  when done, 1 when a file could not be written, 2 when the source could not be read (PuTTY on
+  Windows with no file named: it says to export the registry key). `tests/import.rs` runs it
+  over the config crate's fixtures with `SPELAION_USER_DIR` set to a temporary folder.
 
 ## `spelaionssh mcp`
 - Over standard input and output, with the `rmcp` crate. No daemon, no network listener, and

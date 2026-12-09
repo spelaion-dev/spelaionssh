@@ -25,6 +25,7 @@ import {
   snippetProblemText,
   toolsProblemText,
 } from "./invalid.ts";
+import { importProblemText } from "./importFrom.ts";
 import { problemSaid } from "./problems.ts";
 import { failureText, type StateText } from "./sessionState.ts";
 
@@ -242,6 +243,7 @@ export function reasonSaid(reason: ReasonItem): StateText {
   const key = `${R}.${reason.kind}`;
   switch (reason.kind) {
     case "notSsh":
+    case "puttyNeedsExport":
     case "secretsStopped":
     case "keychainUnavailable":
     case "keyPathEmpty":
@@ -290,6 +292,8 @@ export function reasonSaid(reason: ReasonItem): StateText {
       };
     case "invalidConnection":
       return { key, values: { connection: reason.connection }, lists: { problem: [invalidConnectionText(reason.problem)] } };
+    case "notImportable":
+      return { key, values: { file: reason.file }, lists: { problem: [importProblemText(reason.problem)] } };
     case "localShellNotServer":
       return { key, values: { connection: reason.connection } };
     case "programNotFile":

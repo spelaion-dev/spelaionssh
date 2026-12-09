@@ -594,12 +594,18 @@ only for the personal folder and hides host, route, session, files and forwards 
   `new_window` and `move_to_new_window` (SSH-179) are commands, Ctrl+Shift+N and Ctrl+Shift+M
   by default, no longer pane keys: a focused explorer still takes Ctrl+Shift+N for a new folder
   (it prevents the default, which App's listener respects).
-- `src-tauri/src/openssh.rs` (SSH-167, CONN-7): "Import from OpenSSH…", a button of the
-  connections' header. `openssh_import_preview` reads a file (`~/.ssh/config` when none is
-  typed) through the configuration's `import_openssh` and writes nothing; `openssh_import_write`
-  reads it again and writes through `save_openssh_import` under `openssh/`, keeping what is
-  there. `components/ImportOpenSsh.tsx` shows the servers, profiles and the report line by line;
-  `src/importOpenssh.ts` is its logic (`scripts/importOpenssh.test.mjs`).
+- `src-tauri/src/import_from.rs` (SSH-167, SSH-70, CONN-7): "Import from OpenSSH…", "…PuTTY…"
+  and "…WinSSHTerm…", in the menus of New connection's arrow (side panel and title bar) and the
+  palette. `import_preview(source, path)` reads the file (each source's default place when
+  none is typed; PuTTY on Windows has none: `ReasonItem::PuttyNeedsExport`) through the
+  configuration and writes nothing; `import_write` reads it again and writes through
+  `save_import` under a folder named after the source. A file that is not the source's is
+  `ReasonItem::NotImportable` with an `ImportProblemItem` (a registry line's
+  `RegistryLineItem`, XML's or the system's words kept as they were said), worded by
+  `importProblemText`. `components/ImportFrom.tsx` is the one dialog, given its
+  `source`; `src/importFrom.ts` is its logic and each source's texts
+  (`scripts/importFrom.test.mjs`). The smoke imports only the config crate's made-up fixtures,
+  always by path: an empty path on the owner's machine would read their real files.
 - `src-tauri/src/edits.rs` (SSH-56): "Edit" in the explorer (F4): `edit_open` opens the core's
   local copy in the editor of Settings → Files (`[files] editor`, SSH-170, through the core's
   `edits::open_in_program`), else with the system's editor for its kind of file (the `open`

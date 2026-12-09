@@ -29,7 +29,7 @@ What v0.2 adds to v0.1:
   by hop, quick connect, panes and more windows (move a tab without reconnecting), a command
   palette with shortcuts you can change, the environment type on each tab and pane, a keys page
   (make, convert, install and unlock keys) and a known hosts page, import from an OpenSSH
-  config, personal servers moved to another machine in a passphrase-encrypted file, a server's
+  config, PuTTY's sessions and WinSSHTerm's connections, personal servers moved to another machine in a passphrase-encrypted file, a server's
   files browsed beside its terminal or in a tab of their own, search in the scrollback, links
   opened with Ctrl+click, and a color scheme of its own for a folder or a server.
 - Agents, through the MCP server, only on the servers each person turns on, with every call

@@ -51,7 +51,8 @@ the session in front is selected in the tree and scrolled into view.
 The header of the side panel has **Network profiles…** ([Routes and
 authentication](routes.md)), **Open team folder…** ([Teams](teams.md)), **New connection…** and
 **Hide side panel**. **New connection…** is a split button: its arrow, **More ways to add a
-connection**, holds **Import from OpenSSH…** and **Quick connect**.
+connection**, holds **Import from OpenSSH…**, **Import from PuTTY…**, **Import from
+WinSSHTerm…** and **Quick connect**.
 
 ## Finding a server
 
@@ -187,6 +188,23 @@ A host reached through a `ProxyCommand` is not imported: an imported file never 
 program to run. No password is imported. With no `User`, a server logs in as `${user.name}`,
 asked once. The command line does the same: `spelaionssh import openssh [--write] [<config>]`.
 [`../configuration.md`](../configuration.md#importing-from-openssh) lists each keyword read.
+
+## Importing from PuTTY or WinSSHTerm
+
+**Import from PuTTY…** reads PuTTY's saved sessions. On Windows PuTTY keeps them in the
+registry, which the app does not read: open the registry editor, select
+`HKEY_CURRENT_USER\Software\SimonTatham\PuTTY\Sessions`, choose File, Export, and name that
+`.reg` file. On Linux and macOS, an empty field reads `~/.putty/sessions`. **Import from
+WinSSHTerm…** reads WinSSHTerm's `connections.xml`, the one in `Documents\WinSSHTerm\config`
+when the field is left empty, with its folders.
+
+As with OpenSSH, **Read** shows what it found and a report of everything **Not imported**, and
+nothing is written until **Import N servers**: into `servers/putty/` or `servers/winsshterm/`,
+and each proxy or jump server becomes a network profile. No stored password is imported: a
+server or proxy that had one asks the first time, and the keychain keeps it if you want. A
+connection reached through a local command, a Telnet proxy or SOCKS 4 is not imported at all.
+The command line does the same: `spelaionssh import putty|winsshterm [--write] [<file>]`.
+[`../configuration.md`](../configuration.md#importing-from-putty) says what each one reads.
 
 ## Moving to another machine
 

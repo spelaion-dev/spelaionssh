@@ -270,6 +270,8 @@
       "schemeColors": "a scheme has 16 colors, not {{found}}.",
       "invalidTools": "the tools are not a list their file can hold: {{problem}}",
       "invalidSnippet": "the snippet is not one the app takes: {{problem}}",
+      "notImportable": "{{file}} is not what this import reads: {{problem}}",
+      "puttyNeedsExport": "on Windows PuTTY keeps its sessions in the registry: export the key HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions with the registry editor (File, Export) and name the .reg file.",
       "noSnippet": "there is no snippet {{id}}.",
       "noTool": "{{server}} has no tool {{name}}.",
       "toolNotSetUp": "the tool {{name}} is not set up on this machine. Define it in your ssh/tools.toml.",
@@ -1624,6 +1626,8 @@
       "keys_page": "Keys and agents",
       "known_hosts": "Known hosts",
       "import_openssh": "Import from OpenSSH…",
+      "import_putty": "Import from PuTTY…",
+      "import_winsshterm": "Import from WinSSHTerm…",
       "local_containers": "Show or hide this machine's containers",
       "new_local_shell": "New local shell",
       "local_shell_beside": "Local shell beside the pane",
@@ -1657,10 +1661,43 @@
     "savedNone": "{{command}} has no shortcut now."
   },
   "import": {
-    "menu": "Import from OpenSSH…",
-    "title": "Import from OpenSSH",
-    "file": "OpenSSH configuration",
-    "fileHelp": "Empty, your ~/.ssh/config is read. Nothing is written until you choose Import.",
+    "problem": {
+      "notARegistryExport": "it is not a registry export: it does not start with \"Windows Registry Editor Version 5.00\" or \"REGEDIT4\"",
+      "registryLine": "line {{line}}: {{problem}}",
+      "unreadable": "a file of the sessions could not be read: {{detail}}",
+      "notXml": "it is not an XML file: {{detail}}",
+      "notWinSshTerm": "it is not WinSSHTerm's connections file: its root is <{{root}}>, not <WinSSHTerm>",
+      "line": {
+        "notUtf16": "it is not valid UTF-16 text",
+        "keyNotClosed": "{{text}} is not a key: it does not end in ]",
+        "notAValue": "it is not a value: \"name\"=value",
+        "stringNotEnded": "the value of {{name}} is a string with no end",
+        "notADword": "the value of {{name}} is not a dword"
+      }
+    },
+    "sources": {
+      "openssh": {
+        "menu": "Import from OpenSSH…",
+        "title": "Import from OpenSSH",
+        "file": "OpenSSH configuration",
+        "fileHelp": "Empty, your ~/.ssh/config is read. Nothing is written until you choose Import.",
+        "filePlaceholder": "~/.ssh/config"
+      },
+      "putty": {
+        "menu": "Import from PuTTY…",
+        "title": "Import from PuTTY",
+        "file": "PuTTY's saved sessions",
+        "fileHelp": "A registry export (.reg) of PuTTY's sessions, or their folder. On Windows, export the key HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions with the registry editor (File, Export); elsewhere, empty, your ~/.putty/sessions is read. A stored proxy password is never imported. Nothing is written until you choose Import.",
+        "filePlaceholder": "sessions.reg"
+      },
+      "winsshterm": {
+        "menu": "Import from WinSSHTerm…",
+        "title": "Import from WinSSHTerm",
+        "file": "WinSSHTerm's connections file",
+        "fileHelp": "Its connections.xml; empty, the one in Documents\\WinSSHTerm\\config is read. Stored passwords are never imported: each is asked the first time. Nothing is written until you choose Import.",
+        "filePlaceholder": "~/Documents/WinSSHTerm/config/connections.xml"
+      }
+    },
     "read": "Read",
     "reading": "Reading the file…",
     "couldNotRead": "Could not read the file: {{detail}}",
@@ -1671,19 +1708,20 @@
     "profiles": "Network profiles",
     "report": "Not imported",
     "reportNone": "Everything the file says is imported.",
-    "server": "{{id}} (line {{line}}): {{target}}",
-    "serverVia": "{{id}} (line {{line}}): {{target}} through {{profile}}",
+    "server": "{{id}}: {{target}}",
+    "serverVia": "{{id}}: {{target}} through {{profile}}",
+    "serverLine": "{{id}} (line {{line}}): {{target}}",
+    "serverLineVia": "{{id}} (line {{line}}): {{target}} through {{profile}}",
     "profileHops": "{{name}}: {{hops}}",
     "noteLineHost": "Line {{line}} ({{host}}): {{message}}",
     "noteLine": "Line {{line}}: {{message}}",
     "noteHost": "{{host}}: {{message}}",
     "note": "{{message}}",
     "confirm": "Import {{count}} servers",
-    "written": "{{count}} files written under openssh/.",
+    "written": "{{count}} files written under {{folder}}/.",
     "kept": "Kept, it was already there: {{path}}",
     "failed": "Not written: {{path}}: {{message}}",
-    "close": "Close",
-    "filePlaceholder": "~/.ssh/config"
+    "close": "Close"
   },
   "log": {
     "title": "Connection log",

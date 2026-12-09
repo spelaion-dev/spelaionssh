@@ -194,6 +194,16 @@ const reasons = [
   [{ kind: "toolNotSetUp", name: "vnc" }, ["vnc"]],
   [{ kind: "toolNoPort", name: "vnc" }, ["vnc"]],
   [{ kind: "routeNoHops" }, []],
+  [{ kind: "notImportable", file: "C:/Users/ana/sessions.reg", problem: { kind: "notARegistryExport" } }, ["C:/Users/ana/sessions.reg", "REGEDIT4"]],
+  [{ kind: "notImportable", file: "C:/Users/ana/sessions.reg", problem: { kind: "registryLine", line: 4, problem: { kind: "notADword", name: "PortNumber" } } }, ["C:/Users/ana/sessions.reg", "4", "PortNumber"]],
+  [{ kind: "notImportable", file: "C:/Users/ana/sessions.reg", problem: { kind: "registryLine", line: 2, problem: { kind: "keyNotClosed", text: "[HKEY_CURRENT_USER" } } }, ["[HKEY_CURRENT_USER"]],
+  [{ kind: "notImportable", file: "C:/Users/ana/sessions.reg", problem: { kind: "registryLine", line: 1, problem: { kind: "notUtf16" } } }, ["UTF-16"]],
+  [{ kind: "notImportable", file: "C:/Users/ana/sessions.reg", problem: { kind: "registryLine", line: 7, problem: { kind: "notAValue" } } }, ["7"]],
+  [{ kind: "notImportable", file: "C:/Users/ana/sessions.reg", problem: { kind: "registryLine", line: 9, problem: { kind: "stringNotEnded", name: "HostName" } } }, ["HostName"]],
+  [{ kind: "notImportable", file: "/home/ana/.putty/sessions/web", problem: { kind: "unreadable", detail: "Access is denied. (os error 5)" } }, ["Access is denied. (os error 5)"]],
+  [{ kind: "notImportable", file: "C:/Users/ana/connections.xml", problem: { kind: "notXml", detail: "unexpected end of stream" } }, ["unexpected end of stream"]],
+  [{ kind: "notImportable", file: "C:/Users/ana/connections.xml", problem: { kind: "notWinSshTerm", root: "mrng:Connections" } }, ["<mrng:Connections>", "<WinSSHTerm>"]],
+  [{ kind: "puttyNeedsExport" }, []],
   [{ kind: "kubernetesForward" }, []],
   [{ kind: "unknownServer", server: "web" }, ["web"]],
   [{ kind: "unknownCluster", cluster: "shop" }, ["shop"]],
@@ -328,8 +338,12 @@ const SHARED = new Set([
   "spelaionssh's", "mcp", "kubernetes", "example", "pwsh", "bastion", "proxy", "background", "kubectl's",
   // Keys of the files, written as the files write them.
   "session", "login_commands", "hops", "keepalive_count", "time_limit", "1password", "keygen", "256color", "rrggbb", "tags", "scheme", "server",
+  // PuTTY's registry key, as the registry editor shows it (SSH-70).
+  "putty", "hkey_current_user", "software", "simontatham", "sessions",
+  // A registry export's own first line, and the formats' words (SSH-70).
+  "registry", "version", "regedit", "dword", "winsshterm",
   // Words Spanish writes the same.
-  "control", "panel", "personal", "terminal", "variable",
+  "control", "editor", "panel", "personal", "terminal", "variable",
 ]);
 
 /** The words of a line, its values taken out first. */
