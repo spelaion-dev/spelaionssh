@@ -34,34 +34,37 @@ pub(super) fn child_name(
     }
     #[cfg(windows)]
     {
-        let name = _decode().ok_or_else(invalid)?;
-        // Win32 also interprets alternate data streams, device names, and suffixes that
-        // it silently strips. Refuse names with any of those meanings at the boundary.
-        let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
-        let stem = stem.to_ascii_uppercase();
-        let device = matches!(
-            stem.as_str(),
-            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-        ) || stem
-            .strip_prefix("COM")
-            .or_else(|| stem.strip_prefix("LPT"))
-            .is_some_and(|suffix| {
-                matches!(
-                    suffix,
-                    "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-                )
-            });
-        if device
-            || name.is_empty()
-            || name.ends_with(['.', ' '])
-            || name
-                .chars()
-                .any(|ch| ch <= '\u{1f}' || "/\\:\"<>|?*".contains(ch))
-        {
-            return Err(invalid());
-        }
+        let name = _decode()
+            .filter(|name| windows_file_name_is_plain(name))
+            .ok_or_else(invalid)?;
         Ok(OsString::from(name))
     }
+}
+
+#[cfg(any(windows, test))]
+fn windows_file_name_is_plain(name: &str) -> bool {
+    // Win32 also interprets alternate data streams, device names, and suffixes that
+    // it silently strips. Refuse names with any of those meanings at the boundary.
+    let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
+    let stem = stem.to_ascii_uppercase();
+    let device = matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"))
+        .is_some_and(|suffix| {
+            matches!(
+                suffix,
+                "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        });
+    !device
+        && !name.is_empty()
+        && !name.ends_with(['.', ' '])
+        && !name
+            .chars()
+            .any(|ch| ch <= '\u{1f}' || "/\\:\"<>|?*".contains(ch))
 }
 
 pub(super) struct Destination {
@@ -297,22 +300,20 @@ mod tests {
         );
     }
 
-    #[cfg(windows)]
     #[test]
     fn windows_special_names_are_refused() {
         for name in [
             r"a\b",
+            "a/b",
             "C:leaf",
             "file:stream",
             "NUL.txt",
             "COM¹",
             "alias. ",
         ] {
-            assert!(
-                child_name(name.as_bytes(), || Some(name.into())).is_err(),
-                "{name}"
-            );
+            assert!(!windows_file_name_is_plain(name), "{name}");
         }
+        assert!(windows_file_name_is_plain("nombre español.txt"));
     }
 
     #[cfg(unix)]
