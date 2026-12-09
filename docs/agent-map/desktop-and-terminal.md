@@ -317,8 +317,9 @@ something was accepted; any other opens as from the tree. Whether there are chan
 the core when the server is opened (`team_folder_review`, `openingOf`), never read from the
 window's tree, which is read again only when the files' watcher says so (every 2 s) and so may
 say a change just accepted is still there (SSH-242). Not built: the taskbar's jump list and
-the dock's menu, which need `unsafe` code or a dependency nobody has reviewed (SSH-205 decides
-how), and with them the setting that keeps recent servers out of those places.
+the dock's menu, which need `unsafe` code or a dependency nobody has reviewed: ADR-032
+(proposed) has them wait for a signed package identity on Windows and a Tauri API on macOS, and
+brings the setting that keeps recent servers out of those places with them.
 
 The window's own title bar (SSH-235, `components/TitleBar.tsx`): `build_window`
 (`src-tauri/src/windows.rs`) builds every window with no system decorations on Windows and
