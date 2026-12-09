@@ -125,40 +125,76 @@ impl ViewSink for View {
     }
 }
 
-/// Attaches a view and reads until `wanted` arrives, acknowledging each batch after `delay`. It
-/// answers a cursor query as xterm.js does.
-async fn read_until(
-    core: &Core,
-    session: SessionId,
-    wanted: &str,
-    delay: Duration,
-) -> (String, usize) {
+/// How much a slow view draws between two of its pauses (SSH-202). Its pace is set in bytes,
+/// not in batches: a batch is one read of the pseudo-terminal, and how much a read returns
+/// depends on the system (about 4 KiB on Linux), so a pause after every batch made the same
+/// flood slower wherever reads are smaller.
+const DRAWN_PER_PAUSE: usize = 4096;
+
+/// What [`read_until`] received.
+struct Received {
+    text: String,
+    bytes: usize,
+    batches: usize,
+}
+
+/// Attaches a view and reads until `wanted` arrives, acknowledging each batch as soon as it is
+/// drawn. A slow view (`pause` not zero) pauses for `pause` for every [`DRAWN_PER_PAUSE`] bytes
+/// it draws. It answers a cursor query as xterm.js does.
+async fn read_until(core: &Core, session: SessionId, wanted: &str, pause: Duration) -> Received {
     let (sender, mut received) = mpsc::unbounded_channel();
     let view = core
         .attach(session, Arc::new(View { sender }))
         .expect("the session exists");
     let mut text = String::new();
     let mut bytes = 0usize;
+    let mut batches = 0usize;
+    // Drawn since the last pause.
+    let mut drawn = 0usize;
     tokio::time::timeout(LIMIT, async {
         while let Some(batch) = received.recv().await {
             bytes += batch.bytes.len();
+            batches += 1;
             // As xterm.js does: a terminal answers where its cursor is (ConPTY asks first).
             if batch.bytes.windows(4).any(|w| w == b"[6n") {
                 core.write(session, b"[1;1R".to_vec(), InputOrigin::View(view));
             }
+            // Only the new text, and the end of the old that `wanted` could start in, is looked
+            // at: searching the whole text after every batch grows with the square of the
+            // batches (SSH-202).
+            let mut from = text.len().saturating_sub(wanted.len());
+            while !text.is_char_boundary(from) {
+                from -= 1;
+            }
             text.push_str(&String::from_utf8_lossy(&batch.bytes));
-            if !delay.is_zero() {
-                tokio::time::sleep(delay).await;
+            let arrived = text[from..].contains(wanted);
+            if !pause.is_zero() {
+                drawn += batch.bytes.len();
+                let pauses = drawn / DRAWN_PER_PAUSE;
+                drawn %= DRAWN_PER_PAUSE;
+                if pauses > 0 {
+                    let pauses = u32::try_from(pauses).expect("a batch is at most 256 KiB");
+                    tokio::time::sleep(pause * pauses).await;
+                }
             }
             core.acknowledge(view, batch.end());
-            if text.contains(wanted) {
+            if arrived {
                 return;
             }
         }
     })
     .await
-    .unwrap_or_else(|_| panic!("no {wanted:?} in time; got {} bytes", text.len()));
-    (text, bytes)
+    .unwrap_or_else(|_| {
+        panic!(
+            "no {wanted:?} in time; got {} bytes in {batches} batches",
+            text.len()
+        )
+    });
+    Received {
+        text,
+        bytes,
+        batches,
+    }
 }
 
 /// The state `session` stops in, once it is not connecting or connected.
@@ -187,7 +223,7 @@ async fn stopped(core: &Core, session: SessionId) -> SessionState {
 async fn a_programs_output_and_exit_status_are_the_sessions() {
     let (core, _dir) = core();
     let session = core.open_local(stand_in_program(&["hello"]), SIZE).unwrap();
-    let (text, _) = read_until(&core, session, "hello-from-42", Duration::ZERO).await;
+    let Received { text, .. } = read_until(&core, session, "hello-from-42", Duration::ZERO).await;
     assert!(text.contains("hello-from-42"));
     let summary = core
         .sessions()
@@ -222,7 +258,7 @@ async fn a_programs_output_and_exit_status_are_the_sessions() {
     // Reconnecting starts the program again.
     core.reconnect(session, Arc::new(spelaionssh_core::NonInteractive))
         .unwrap();
-    let (text, _) = read_until(&core, session, "hello-from-42", Duration::ZERO).await;
+    let Received { text, .. } = read_until(&core, session, "hello-from-42", Duration::ZERO).await;
     assert!(text.matches("hello-from-42").count() >= 1);
     core.close(session);
 }
@@ -270,7 +306,7 @@ async fn the_program_sees_a_resize() {
     };
     let session = core.open_local(program, size).unwrap();
     let wanted = if cfg!(windows) { "120" } else { "40 120" };
-    let (text, _) = read_until(&core, session, wanted, Duration::ZERO).await;
+    let Received { text, .. } = read_until(&core, session, wanted, Duration::ZERO).await;
     assert!(text.contains(wanted), "{text:?}");
     core.close(session);
 }
@@ -282,9 +318,20 @@ async fn a_flood_reaches_a_slow_view_whole() {
         .open_local(stand_in_program(&["flood", "3000000"]), SIZE)
         .unwrap();
     let started = Instant::now();
-    let (text, bytes) = read_until(&core, session, "flood-done", Duration::from_millis(2)).await;
+    let Received {
+        text,
+        bytes,
+        batches,
+    } = read_until(&core, session, "flood-done", Duration::from_millis(2)).await;
     let xs = text.bytes().filter(|byte| *byte == b'x').count();
-    eprintln!("flood: {bytes} bytes in {:?}", started.elapsed());
+    // Written to the process's own stderr, which the test harness does not capture, so every
+    // CI log has the figure, a green run's too (SSH-202).
+    writeln!(
+        std::io::stderr(),
+        "flood: {bytes} bytes in {batches} batches in {:?}",
+        started.elapsed()
+    )
+    .unwrap();
     assert!(xs >= 3_000_000, "every byte of it: {xs}");
     core.close(session);
 }
@@ -307,7 +354,7 @@ async fn a_session_with_no_view_gets_past_the_cursor_query() {
         "{state:?}"
     );
     // A view attached now gets what it wrote, from the session's recent output.
-    let (text, _) = read_until(&core, session, "hello-from-42", Duration::ZERO).await;
+    let Received { text, .. } = read_until(&core, session, "hello-from-42", Duration::ZERO).await;
     assert!(text.contains("hello-from-42"));
     core.close(session);
 }
