@@ -410,6 +410,16 @@ only for the personal folder and hides host, route, session, files and forwards 
   which control holds the tab stop; choosing a category with the arrows chooses it at once.
   The smoke test presses the keys as a person does (`driver.pressKey`, CDP's key events and
   WebDriver's keys) and checks that Tab leaves each group in one step.
+- The regions (SSH-209): `next_region` and `previous_region` (Ctrl+F6, Ctrl+Shift+F6; the
+  owner chose them over F6, which a terminal's programs use) run `moveRegion` in
+  `src/regions.ts`. The regions are found in the page each time, in order: `.activity-bar`,
+  `aside.sidebar`, the tab strip or `.welcome`, then within the focused pane (a tab that is not
+  split has no `.pane`: its `.tab-panel`) `.xterm`, `.files`
+  and `.containers-panel` (the pods panel is one too). A `focusin` listener keeps what last had
+  the focus in each (a `WeakMap` of App's), and a region gets it back there, else at its entry:
+  a terminal's input, else its first control in the tab order. Nothing moves while a dialog is
+  open. A new region of the window adds its selector there, and to the smoke test's
+  `regionKeys`.
 - A session's environment type (SSH-131, CONN-3): `Tab::environment` (name and tone, from the
   listing's `EnvironmentItem::Type`), a badge in the tab strip and in `.pane-header` above the
   terminal. The name is an `EnvironmentNameItem` (ADR-027, SSH-187): every place that shows

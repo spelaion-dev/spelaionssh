@@ -1080,6 +1080,8 @@
       "local_shell_beside": "Local shell beside the pane",
       "group_tab": "New input group with the tab",
       "leave_group": "Leave the input group",
+      "next_region": "Move the focus to the next region",
+      "previous_region": "Move the focus to the previous region",
       "servers_menu": "Servers menu",
       "pods": "Show or hide the server's Kubernetes"
     },

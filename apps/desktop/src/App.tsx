@@ -100,6 +100,7 @@ import { type Direction, focusedOf, neighbour, panesOf, resized, swapped, tiled,
 import { CONNECTIONS, HIDDEN, pressed, type SidePanel, TRANSFERS, toggled } from "./sidePanel";
 import { activeCount } from "./transfers";
 import { bindings, type CommandId, commandFor, isShellKey, keysOf, needsTab, setKeysInForce } from "./keymap";
+import { moveRegion, rememberFocus } from "./regions";
 import { CommandPalette } from "./components/CommandPalette";
 import { useAtHand } from "./components/AtHand";
 import { ReviewChanges } from "./components/ReviewChanges";
@@ -252,6 +253,14 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   statesRef.current = states;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+
+  // What last had the focus in each region of the window, to give it back there (SSH-209).
+  const regionFocus = useRef(new WeakMap<Element, HTMLElement>());
+  useEffect(() => {
+    const onFocus = (event: FocusEvent) => rememberFocus(document, event.target, regionFocus.current);
+    document.addEventListener("focusin", onFocus);
+    return () => document.removeEventListener("focusin", onFocus);
+  }, []);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -1110,6 +1119,11 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         return;
       case "leave_group":
         if (active !== null) leaveGroup(sessionsOfTab(active));
+        return;
+      case "next_region":
+      case "previous_region":
+        // Not out of a dialog: what is behind it cannot take the focus.
+        if (document.querySelector("dialog[open]") === null) moveRegion(document, id === "next_region" ? 1 : -1, regionFocus.current);
         return;
       case "pods":
         if (active !== null) {

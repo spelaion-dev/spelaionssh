@@ -6,8 +6,8 @@
 //   awaited), as JSON.
 // - `typeInto(selector, text)`: real keystrokes into the element, as a person types.
 // - `pressEnter(selector)`: the Enter key in the element.
-// - `pressKey(selector, key, { shift })`: a key that moves the focus, pressed in the element as
-//   a person presses it (Tab moves the focus as the browser does): one of `KEYS`.
+// - `pressKey(selector, key, { shift, ctrl })`: a key that moves the focus, pressed in the
+//   element as a person presses it (Tab moves the focus as the browser does): one of `KEYS`.
 // - `screenshot(file)`: a PNG of the window.
 // - `switchTo(label)`: drive the app's window `label` from now on (`main`, `window-1`…): the
 //   one whose page says so, waited for while it opens (SSH-41).
@@ -31,6 +31,7 @@ const KEYS = {
   ArrowDown: { code: 40, webdriver: "" },
   Home: { code: 36, webdriver: "" },
   End: { code: 35, webdriver: "" },
+  F6: { code: 117, webdriver: "" },
 };
 
 /** Polls `probe` until it returns a value that is not undefined, or fails after `ms`. */
@@ -206,11 +207,11 @@ export async function cdp({ app, env, port, log }) {
         });
       }
     },
-    async pressKey(selector, key, { shift = false } = {}) {
+    async pressKey(selector, key, { shift = false, ctrl = false } = {}) {
       const { code } = KEYS[key];
       await focus(selector);
       for (const type of ["rawKeyDown", "keyUp"]) {
-        await call("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: code, modifiers: shift ? 8 : 0 });
+        await call("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: code, modifiers: (ctrl ? 2 : 0) | (shift ? 8 : 0) });
       }
     },
     async screenshot(file) {
@@ -313,10 +314,11 @@ export async function webdriver({ app, env, port, tauriDriver, nativeDriver, log
       const id = await element(selector);
       await request("POST", `${base}/element/${id}/value`, { text: "" });
     },
-    async pressKey(selector, key, { shift = false } = {}) {
+    async pressKey(selector, key, { shift = false, ctrl = false } = {}) {
       const id = await element(selector);
-      // Shift is held for the keys after it until the null key lets it go.
-      const text = shift ? `${KEYS[key].webdriver}` : KEYS[key].webdriver;
+      // A modifier is held for the keys after it until the null key lets it go.
+      const held = `${ctrl ? "" : ""}${shift ? "" : ""}`;
+      const text = held === "" ? KEYS[key].webdriver : `${held}${KEYS[key].webdriver}`;
       await request("POST", `${base}/element/${id}/value`, { text });
     },
     async screenshot(file) {

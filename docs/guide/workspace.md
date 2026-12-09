@@ -103,6 +103,7 @@ as "Open web-1 in Remote Desktop" ([Tools](tools.md)).
 | Show all commands | Ctrl+Shift+P |
 | Hide or show the side panel | Ctrl+B |
 | Filter the connections | Ctrl+Shift+E |
+| Move the focus to the next region, to the previous region | Ctrl+F6, Ctrl+Shift+F6 |
 | Full screen | F11 |
 | New window | Ctrl+Shift+N |
 | Move to a new window | Ctrl+Shift+M |
@@ -133,6 +134,22 @@ shell reads (Ctrl+C, Ctrl+R), Ctrl with Home, End, PageUp, PageDown or an arrow,
 key. A command with such keys acts only outside a terminal, and Settings' **Shortcuts** marks
 it **Acts outside a terminal**: that is why Ctrl+B, Ctrl+W and Ctrl+PageDown do nothing while a
 terminal has the focus. Ctrl+Shift keys, function keys and Ctrl+, act everywhere.
+
+## Moving around with the keyboard
+
+A focused terminal keeps Tab for the shell. **Ctrl+F6** takes the focus out of it to the next
+region of the window, and **Ctrl+Shift+F6** to the previous one. The regions are the activity
+bar, the side panel, the tab strip (or the welcome screen), then the focused pane's terminal and
+what is beside it: its files, this computer's files, its containers or Kubernetes. The keys go
+around, so they also bring you back to the terminal, and each region takes the focus back where
+you left it. They do nothing while a dialog is open.
+
+Plain F6 is left to the programs in a terminal (Midnight Commander's Move, htop's sort); if you
+use none of them, **Settings → Shortcuts** can make it F6 and Shift+F6.
+
+The activity bar and Settings' categories are one stop of Tab each: ↑ ↓ move within them, Home
+and End go to the first and last, and Tab goes on to the side panel, or to the category's first
+field.
 
 ## Search
 
