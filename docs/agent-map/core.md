@@ -585,9 +585,11 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   with this machine's `docker` pointed at testing/docker's dockerhost over TLS
   (`SPELAION_TEST_DOCKER_TLS`, the client certificate of `keys/dockertls`), never the machine's
   own engine; and with a `PATH` that has no engine.
-- Found while testing it: `docker exec -it` drops what is typed in its first moments, its
-  prompt already shown (its output attaches before its input), over SSH (SSH-95's smoke) as
-  on ConPTY. A test presses Enter until the shell answers before typing.
+- Found while testing it: the first keys typed into a container's shell, its prompt already
+  shown, were lost. It was not `docker exec` attaching its input late but BusyBox dropping
+  the keys that reach it with its cursor answer: over SSH the wait of SSH-184 covers it, and
+  behind ConPTY the hold of SSH-214 (see "Typing at a BusyBox prompt" below). The test types
+  once, the moment the prompt shows.
 
 ## Kubernetes (`src/kube.rs`, SSH-99)
 - `Kubectl` holds the program found and the kubeconfig named; each listing builds its
@@ -636,6 +638,25 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   Docker's: `docker exec` only showed it because its containers run BusyBox.
   `tests/busybox_prompt.rs` types into three prompts the moment each shows, with a view that
   answers as xterm.js does; without the wait it loses each line's start.
+- Behind ConPTY (a local session on Windows, SSH-214): ConPTY answers the program's `ESC[6n`
+  itself, so no view's answer ever reaches the core and the wait above never starts. Measured
+  through this machine's `docker exec -it` to testing/docker's dockerhost, BusyBox's `ash`
+  lost exactly the first 10 bytes typed as its prompt appeared in 16 runs of 16 (it reads 16
+  bytes at once and drops the rest of a read that held its 6-byte cursor answer), half of them
+  at 30 ms, none from 60 ms on in 46 runs; a program that asks nothing lost nothing, even
+  typed at once (the input is not sent before the exec is attached). `kubectl exec -it` did
+  the same. portable-pty sets ConPTY's flags itself and the workspace forbids `unsafe`, so the
+  question cannot be made to reach the core; the only sign of the moment is the program's
+  output, which ConPTY draws right after answering. So on a local session on Windows only,
+  `AfterConPtyOutput` holds the first view input after the session starts or after an Enter
+  until `CONPTY_PROMPT_HOLD` (150 ms) has passed since the program's last output, when that
+  output is more recent. The input is held in the actor, never dropped, repeated or added:
+  what comes after it waits behind it, in order; typing (no Enter before it) is never held,
+  nor is a terminal's own cursor answer, nor anything of a server's session or on another
+  system. It narrows the moment rather than marking it: a slower engine could still be later
+  than the hold. `tests/local.rs` types a line key by key the moment a prompt shows and gets
+  it whole and in order; `tests/local_containers.rs` types once into a container's shell the
+  moment its prompt shows (it failed 3 runs of 3 with the hold at zero).
 - One task per session; `Core` methods only send it a command on an unbounded channel, so
   none of them waits. Commands go first (`biased`): a flood does not delay input, a resize
   or an acknowledgement.
