@@ -3153,7 +3153,7 @@ mod tests {
     #[test]
     fn accepted_host_keys_keep_the_snapshot_revalidated_before_a_concurrent_file_change() {
         let reviewed = vec!["host ssh-ed25519 reviewed-key".to_owned()];
-        let changed_after_review = vec!["host ssh-ed25519 replacement-key".to_owned()];
+        let changed_after_review = ["host ssh-ed25519 replacement-key".to_owned()];
         let root_dir = tempfile::tempdir().unwrap();
         let root = FolderRoot::new(root_dir.path());
         let file = team_known_hosts_file(&root);

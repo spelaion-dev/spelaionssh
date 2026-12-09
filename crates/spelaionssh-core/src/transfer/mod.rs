@@ -544,6 +544,162 @@ fn plan(
     Ok(planned)
 }
 
+/// What an import of `file` would do, item by item, without writing anything.
+pub fn preview(
+    file: &[u8],
+    passphrase: &Secret,
+    personal: &Path,
+    keychain: &dyn Keychain,
+) -> Result<Vec<PreviewItem>, TransferError> {
+    let document = open_document(file, passphrase)?;
+    // With nothing replaced: what an import does unless the person chooses otherwise.
+    Ok(plan(&document, personal, keychain, &[])?
+        .into_iter()
+        .map(|plan| PreviewItem {
+            kind: plan.kind,
+            name: plan.item.name,
+            host: plan.host,
+            forwards_agent: plan.forwards_agent,
+            state: match (plan.refused, plan.exists) {
+                (Some(why), _) => PreviewState::Refused(why),
+                (None, true) => PreviewState::Exists,
+                (None, false) => PreviewState::New,
+            },
+        })
+        .collect())
+}
+
+/// Imports `file`: every item checked first, then each written whole or not at all, its
+/// secrets (read back) before its file. An item that is here already is replaced only when
+/// `replace` names it. Reload the configuration afterwards.
+pub fn import(
+    file: &[u8],
+    passphrase: &Secret,
+    personal: &Path,
+    keychain: &dyn Keychain,
+    replace: &[(ItemKind, String)],
+) -> Result<Vec<ImportedItem>, TransferError> {
+    let document = open_document(file, passphrase)?;
+    let planned = plan(&document, personal, keychain, replace)?;
+    drop(document);
+    let mut report = Vec::with_capacity(planned.len());
+    // Folder files that could not be written: the servers below were checked with them.
+    let mut unwritten: Vec<String> = Vec::new();
+    for plan in planned {
+        let outcome = if let Some(why) = plan.refused {
+            ImportOutcome::Refused(why)
+        } else if plan.exists && !replaces(replace, plan.kind, &plan.item.name) {
+            ImportOutcome::Skipped
+        } else if plan.kind == ItemKind::Server
+            && let Some(folder) = unwritten
+                .iter()
+                .find(|folder| is_above(folder, &plan.item.name))
+        {
+            ImportOutcome::Failed(format!(
+                "{} above it could not be written",
+                folder_label(folder)
+            ))
+        } else {
+            match write_whole(&plan.write, &plan.clear, keychain, || {
+                write_item(personal, plan.kind, &plan.item)
+                    .map(drop)
+                    .map_err(|error| error.to_string())
+            }) {
+                Ok(()) if plan.exists => ImportOutcome::Replaced,
+                Ok(()) => ImportOutcome::Imported,
+                Err(why) => ImportOutcome::Failed(why),
+            }
+        };
+        if plan.kind == ItemKind::Folder && matches!(outcome, ImportOutcome::Failed(_)) {
+            unwritten.push(plan.item.name.clone());
+        }
+        report.push(ImportedItem {
+            kind: plan.kind,
+            name: plan.item.name,
+            outcome,
+        });
+    }
+    Ok(report)
+}
+
+/// Writes an item's secrets, then its file; when a step fails, every entry changed gets its
+/// old value back (or is deleted when it had none), and the file is not written.
+fn write_whole(
+    write: &[(String, Secret)],
+    clear: &[String],
+    keychain: &dyn Keychain,
+    file: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let mut changed: Vec<(String, Option<Secret>)> = Vec::new();
+    let undo = |changed: &[(String, Option<Secret>)]| {
+        for (entry, old) in changed.iter().rev() {
+            let _ = match old {
+                Some(old) => remember(keychain, entry, old),
+                None => keychain.delete(entry),
+            };
+        }
+    };
+    let steps = write
+        .iter()
+        .map(|(entry, value)| (entry, Some(value)))
+        .chain(clear.iter().map(|entry| (entry, None)));
+    for (entry, value) in steps {
+        if !keychain.available() {
+            undo(&changed);
+            return Err(KeychainError::Unavailable.to_string());
+        }
+        let old = match keychain.get(entry) {
+            Ok(old) => old,
+            Err(error) => {
+                undo(&changed);
+                return Err(error.to_string());
+            }
+        };
+        let done = match value {
+            Some(value) => remember(keychain, entry, value),
+            None => keychain.delete(entry),
+        };
+        changed.push((entry.clone(), old));
+        if let Err(error) = done {
+            undo(&changed);
+            return Err(error.to_string());
+        }
+    }
+    if let Err(why) = file() {
+        undo(&changed);
+        return Err(why);
+    }
+    Ok(())
+}
+
+/// Writes a sealed file whole, so a file that is there is never half written.
+pub fn write_file(path: &Path, sealed: &[u8]) -> Result<(), TransferError> {
+    let io_error = |source| TransferError::Io {
+        file: path.to_path_buf(),
+        source,
+    };
+    let temporary = path.with_extension("spelaion-ssh.partial");
+    std::fs::write(&temporary, sealed).map_err(io_error)?;
+    std::fs::rename(&temporary, path).map_err(|error| {
+        let _ = std::fs::remove_file(&temporary);
+        io_error(error)
+    })
+}
+
+/// Reads a file to import, refusing one larger than a connections file can be before reading
+/// it whole.
+pub fn read_file(path: &Path) -> Result<Vec<u8>, TransferError> {
+    let io_error = |source| TransferError::Io {
+        file: path.to_path_buf(),
+        source,
+    };
+    let size = std::fs::metadata(path).map_err(io_error)?.len();
+    if size > sealed::MAX_FILE_BYTES as u64 {
+        return Err(SealError::TooLarge.into());
+    }
+    std::fs::read(path).map_err(io_error)
+}
+
 #[cfg(test)]
 mod regression_tests {
     use super::*;
@@ -732,160 +888,4 @@ mod regression_tests {
         assert!(personal.path().join("servers/safe.toml").exists());
         assert!(keychain.0.lock().unwrap().is_empty());
     }
-}
-
-/// What an import of `file` would do, item by item, without writing anything.
-pub fn preview(
-    file: &[u8],
-    passphrase: &Secret,
-    personal: &Path,
-    keychain: &dyn Keychain,
-) -> Result<Vec<PreviewItem>, TransferError> {
-    let document = open_document(file, passphrase)?;
-    // With nothing replaced: what an import does unless the person chooses otherwise.
-    Ok(plan(&document, personal, keychain, &[])?
-        .into_iter()
-        .map(|plan| PreviewItem {
-            kind: plan.kind,
-            name: plan.item.name,
-            host: plan.host,
-            forwards_agent: plan.forwards_agent,
-            state: match (plan.refused, plan.exists) {
-                (Some(why), _) => PreviewState::Refused(why),
-                (None, true) => PreviewState::Exists,
-                (None, false) => PreviewState::New,
-            },
-        })
-        .collect())
-}
-
-/// Imports `file`: every item checked first, then each written whole or not at all, its
-/// secrets (read back) before its file. An item that is here already is replaced only when
-/// `replace` names it. Reload the configuration afterwards.
-pub fn import(
-    file: &[u8],
-    passphrase: &Secret,
-    personal: &Path,
-    keychain: &dyn Keychain,
-    replace: &[(ItemKind, String)],
-) -> Result<Vec<ImportedItem>, TransferError> {
-    let document = open_document(file, passphrase)?;
-    let planned = plan(&document, personal, keychain, replace)?;
-    drop(document);
-    let mut report = Vec::with_capacity(planned.len());
-    // Folder files that could not be written: the servers below were checked with them.
-    let mut unwritten: Vec<String> = Vec::new();
-    for plan in planned {
-        let outcome = if let Some(why) = plan.refused {
-            ImportOutcome::Refused(why)
-        } else if plan.exists && !replaces(replace, plan.kind, &plan.item.name) {
-            ImportOutcome::Skipped
-        } else if plan.kind == ItemKind::Server
-            && let Some(folder) = unwritten
-                .iter()
-                .find(|folder| is_above(folder, &plan.item.name))
-        {
-            ImportOutcome::Failed(format!(
-                "{} above it could not be written",
-                folder_label(folder)
-            ))
-        } else {
-            match write_whole(&plan.write, &plan.clear, keychain, || {
-                write_item(personal, plan.kind, &plan.item)
-                    .map(drop)
-                    .map_err(|error| error.to_string())
-            }) {
-                Ok(()) if plan.exists => ImportOutcome::Replaced,
-                Ok(()) => ImportOutcome::Imported,
-                Err(why) => ImportOutcome::Failed(why),
-            }
-        };
-        if plan.kind == ItemKind::Folder && matches!(outcome, ImportOutcome::Failed(_)) {
-            unwritten.push(plan.item.name.clone());
-        }
-        report.push(ImportedItem {
-            kind: plan.kind,
-            name: plan.item.name,
-            outcome,
-        });
-    }
-    Ok(report)
-}
-
-/// Writes an item's secrets, then its file; when a step fails, every entry changed gets its
-/// old value back (or is deleted when it had none), and the file is not written.
-fn write_whole(
-    write: &[(String, Secret)],
-    clear: &[String],
-    keychain: &dyn Keychain,
-    file: impl FnOnce() -> Result<(), String>,
-) -> Result<(), String> {
-    let mut changed: Vec<(String, Option<Secret>)> = Vec::new();
-    let undo = |changed: &[(String, Option<Secret>)]| {
-        for (entry, old) in changed.iter().rev() {
-            let _ = match old {
-                Some(old) => remember(keychain, entry, old),
-                None => keychain.delete(entry),
-            };
-        }
-    };
-    let steps = write
-        .iter()
-        .map(|(entry, value)| (entry, Some(value)))
-        .chain(clear.iter().map(|entry| (entry, None)));
-    for (entry, value) in steps {
-        if !keychain.available() {
-            undo(&changed);
-            return Err(KeychainError::Unavailable.to_string());
-        }
-        let old = match keychain.get(entry) {
-            Ok(old) => old,
-            Err(error) => {
-                undo(&changed);
-                return Err(error.to_string());
-            }
-        };
-        let done = match value {
-            Some(value) => remember(keychain, entry, value),
-            None => keychain.delete(entry),
-        };
-        changed.push((entry.clone(), old));
-        if let Err(error) = done {
-            undo(&changed);
-            return Err(error.to_string());
-        }
-    }
-    if let Err(why) = file() {
-        undo(&changed);
-        return Err(why);
-    }
-    Ok(())
-}
-
-/// Writes a sealed file whole, so a file that is there is never half written.
-pub fn write_file(path: &Path, sealed: &[u8]) -> Result<(), TransferError> {
-    let io_error = |source| TransferError::Io {
-        file: path.to_path_buf(),
-        source,
-    };
-    let temporary = path.with_extension("spelaion-ssh.partial");
-    std::fs::write(&temporary, sealed).map_err(io_error)?;
-    std::fs::rename(&temporary, path).map_err(|error| {
-        let _ = std::fs::remove_file(&temporary);
-        io_error(error)
-    })
-}
-
-/// Reads a file to import, refusing one larger than a connections file can be before reading
-/// it whole.
-pub fn read_file(path: &Path) -> Result<Vec<u8>, TransferError> {
-    let io_error = |source| TransferError::Io {
-        file: path.to_path_buf(),
-        source,
-    };
-    let size = std::fs::metadata(path).map_err(io_error)?.len();
-    if size > sealed::MAX_FILE_BYTES as u64 {
-        return Err(SealError::TooLarge.into());
-    }
-    std::fs::read(path).map_err(io_error)
 }

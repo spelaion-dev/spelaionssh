@@ -235,11 +235,7 @@ pub(crate) fn known_hosts_changes(
             after: Some(entry.clone()),
         });
     let mut changes: Vec<FieldChange> = gone.chain(new).collect();
-    changes.sort_by(|a, b| {
-        a.field
-            .cmp(&b.field)
-            .then_with(|| b.after.is_some().cmp(&a.after.is_some()))
-    });
+    changes.sort_by(|a, b| a.field.cmp(&b.field));
     changes
 }
 
