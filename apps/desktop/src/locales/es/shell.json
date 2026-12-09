@@ -1507,5 +1507,23 @@
     "unpin": "Dejar de fijar",
     "menu": "Servidores",
     "menuEmpty": "Todavía no hay servidores"
+  },
+  "terminalDrop": {
+    "overTo": "Suelta para subir a {{folder}}",
+    "overAsk": "Suelta para subir: la shell no ha dicho dónde está, así que se te preguntará dónde",
+    "overNoFiles": "Esta sesión no tiene archivos: soltar aquí no sube nada",
+    "queued": "En cola para subir a {{folder}} ({{count}}).",
+    "showTransfers": "Ver transferencias",
+    "dismiss": "Cerrar el aviso",
+    "noFiles": "No se subió nada: esta sesión no tiene archivos a los que subir (Telnet, una shell local o un contenedor de este equipo).",
+    "guardedTitle": "¿Subir a un servidor protegido?",
+    "guardedBody": "{{name}} es un servidor de tipo {{type}}. ¿Subir lo que has soltado ({{count}}) a {{folder}}?",
+    "upload": "Subir",
+    "whereTitle": "¿Subir dónde?",
+    "whereBody": "La shell no ha dicho en qué directorio está. Elige la carpeta de {{name}} a la que subir lo que has soltado ({{count}}).",
+    "whereGuarded": "{{name}} es un servidor de tipo {{type}}: revisa la carpeta antes de subir.",
+    "whereLabel": "Carpeta en {{name}}",
+    "whereInvalid": "Escribe la ruta completa de una carpeta, que empiece por / o ~.",
+    "whereSnippet": "Para que la próxima vez no se pregunte nada, añade esto al archivo de inicio de la shell: hace que la shell diga en qué directorio está."
   }
 }

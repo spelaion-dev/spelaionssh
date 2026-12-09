@@ -2766,6 +2766,59 @@ button {
 .tab-split > .terminal-host {
   flex: 1;
 }
+/* Files from the system's file manager over a terminal (SSH-150): where they will go, over the
+   terminal alone; and what the drop did, at the foot of the tab. */
+.tab-split {
+  position: relative;
+}
+.terminal-drop {
+  position: fixed;
+  z-index: var(--z-popover);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-lg);
+  background: var(--accent-soft);
+  box-shadow: var(--shadow-drop-into);
+  pointer-events: none;
+}
+.terminal-drop-text {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-lg);
+  border-radius: var(--radius-md);
+  color: var(--fg);
+  background: var(--panel);
+  box-shadow: var(--shadow-popover);
+  font-size: var(--text-sm);
+}
+.terminal-drop[data-plan="noFiles"] .terminal-drop-text {
+  color: var(--danger-fg);
+}
+.terminal-drop-notice {
+  position: absolute;
+  bottom: var(--space-md);
+  left: var(--space-md);
+  z-index: var(--z-dropdown);
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  max-width: calc(100% - 2 * var(--space-md));
+  padding: var(--space-sm) var(--space-sm) var(--space-sm) var(--space-lg);
+  border-radius: var(--radius-panel);
+  color: var(--info-fg);
+  background: var(--info-soft);
+  box-shadow: var(--shadow-popover);
+  font-size: var(--text-sm);
+}
+.terminal-drop-notice > span {
+  flex: 1;
+}
+.terminal-drop-trouble {
+  color: var(--danger-fg);
+  background: var(--danger-soft);
+}
 .files {
   display: flex;
   flex: 1;

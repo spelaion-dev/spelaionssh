@@ -1507,5 +1507,23 @@
     "unpin": "Unpin",
     "menu": "Servers",
     "menuEmpty": "No servers yet"
+  },
+  "terminalDrop": {
+    "overTo": "Drop to upload to {{folder}}",
+    "overAsk": "Drop to upload: the shell has not said where it is, so you will be asked where",
+    "overNoFiles": "This session has no files: dropping here uploads nothing",
+    "queued": "Queued to upload to {{folder}} ({{count}}).",
+    "showTransfers": "Show transfers",
+    "dismiss": "Close the notice",
+    "noFiles": "Nothing was uploaded: this session has no files to upload to (Telnet, a local shell or this machine's container).",
+    "guardedTitle": "Upload to a guarded server?",
+    "guardedBody": "{{name}} is a server of type {{type}}. Upload what you dropped ({{count}}) to {{folder}}?",
+    "upload": "Upload",
+    "whereTitle": "Upload where?",
+    "whereBody": "The shell has not said which directory it is in. Choose the folder on {{name}} to upload what you dropped ({{count}}) to.",
+    "whereGuarded": "{{name}} is a server of type {{type}}: check the folder before uploading.",
+    "whereLabel": "Folder on {{name}}",
+    "whereInvalid": "Write a folder's full path, starting with / or ~.",
+    "whereSnippet": "So that the next drop asks nothing, add this to the shell's startup file: it makes the shell say which directory it is in."
   }
 }
