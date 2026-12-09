@@ -60,13 +60,26 @@ test("every budget has a row, and what is not measured here says why", () => {
   assert.match(row(rows, "PERF-2").figure, /AppImage 86\.0 MB \(carries WebKitGTK: not held\)/);
   assert.equal(row(rows, "PERF-3").verdict, "met");
   assert.equal(row(rows, "PERF-7").verdict, "met");
-  for (const id of ["PERF-4", "PERF-5", "PERF-6"]) {
+  for (const id of ["PERF-4", "PERF-5", "PERF-6", "PERF-8"]) {
     assert.match(row(rows, id).figure, /^by hand: .*\d/, `${id} with no figure of this run keeps the one measured by hand, marked as such`);
     assert.equal(row(rows, id).verdict, "not measured by this run");
   }
-  assert.equal(row(rows, "PERF-8").verdict, "not built");
-  assert.match(row(rows, "PERF-8").figure, /SSH-182/);
   assert.ok(rows.every((r) => r.failing.length === 0));
+});
+
+test("PERF-8 measured by the release holds the median of the spreads, and shows the worst", () => {
+  const perf8 = (spreadsMs) => ({ system: "Linux", members: 50, spreadsMs });
+  const met = row(budgetRows({ perf8: perf8([0.4, 0.2, 9.9, 0.3, 25]) }), "PERF-8");
+  assert.equal(met.verdict, "met", "a slow round alone does not miss it: the median is held");
+  assert.equal(met.figure, "Linux last of 50 sessions 0.40 ms after the first at the median, 25.00 ms at worst (5 lines, each session's echo against testing/docker's target)");
+  const missed = row(budgetRows({ perf8: perf8([12, 11, 0.5]) }), "PERF-8");
+  assert.equal(missed.verdict, "missed");
+  assert.deepEqual(missed.failing, ["Linux"]);
+  const known = [{ budget: "PERF-8", where: "Linux", item: "SSH-1", why: "a test" }];
+  const knownMiss = row(budgetRows({ perf8: perf8([12, 11, 0.5]), known }), "PERF-8");
+  assert.match(knownMiss.verdict, /^missed: known, owner deciding \(SSH-1\)$/);
+  assert.deepEqual(knownMiss.failing, []);
+  assert.equal(row(budgetRows({ perf8: perf8([]) }), "PERF-8").verdict, "not measured");
 });
 
 test("PERF-4, PERF-5 and PERF-6 measured by the release are this run's figures", () => {

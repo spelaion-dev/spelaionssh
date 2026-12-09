@@ -8,7 +8,9 @@
 //   node scripts/budgets.mjs report <dist dir> <json...>      the table, on stdout
 //
 // PERF-4, PERF-5 and PERF-6 come from `scripts/measure.mjs --out` (SSH-181), which the release
-// workflow runs on the Linux runner against testing/docker's target. `report` ends with an
+// workflow runs on the Linux runner against testing/docker's target. PERF-8 comes from the
+// core's input group test (`crates/spelaionssh-core/tests/groups.rs`, SSH-182), run there too
+// with `SPELAION_PERF8_OUT` naming its file. `report` ends with an
 // error when a budget it holds is missed. PERF-5 and PERF-6 are timings of a shared runner
 // that draws in software: they are shown against their budget, not held to it. A budget with
 // no figure from this run keeps the one measured by hand, with where and when.
@@ -34,6 +36,8 @@ export const KEY_P99_MS = 20;
 /** PERF-6: the longest the window may go without drawing, and another session's typing. */
 export const FRAME_GAP_BUDGET_MS = 100;
 export const TYPING_DURING_FLOOD_P95_MS = 20;
+/** PERF-8: the last of 50 sessions against the first given the same input, at the median. */
+export const MULTI_INPUT_BUDGET_MS = 10;
 
 /** Launches timed, after one that is not: the first start of a runner warms its disk caches. */
 const RUNS = 5;
@@ -282,6 +286,7 @@ export const BY_HAND = {
   "PERF-4": "4.1 MB per extra session at 2,000 lines (phase 0's experiment, on a Linux laptop; SSH-113)",
   "PERF-5": "2.80 ms median, 3.83 ms 95th, 11.73 ms 99th (the app's release build on a Windows desktop, 2026-12-03; apps/desktop/measurements/windows-batched.md)",
   "PERF-6": "longest frame gap 18.2 ms; a key in another session 8.54 ms at the 95th (the same run)",
+  "PERF-8": "0.33 ms median, 3.71 ms at worst (the core's test, release build, on a Windows desktop against testing/docker's target, 2026-12-09)",
 };
 
 const megabytes = (bytes) => `${(bytes / 1e6).toFixed(1)} MB`;
@@ -389,10 +394,28 @@ function floodRow(app) {
 }
 
 /**
+ * PERF-8 from the core's input group test: one line typed in one member of a group of 50, once
+ * per round; each round's spread is from the first to the last member whose view the core
+ * handed the line's echo. The median is held; the worst is shown beside it.
+ */
+function multiInputRow(perf8, known) {
+  const row = { id: "PERF-8", what: "Multi-input to 50 sessions", budget: "each within 10 ms of the first" };
+  if (!perf8) return { ...row, figure: `by hand: ${BY_HAND["PERF-8"]}`, ...notByThisRun };
+  const spreads = perf8.spreadsMs ?? [];
+  if (!spreads.length) return { ...row, figure: `${perf8.system}: no line measured`, ...notMeasured() };
+  const { median, max, n } = summarize(spreads);
+  return {
+    ...row,
+    figure: `${perf8.system} last of ${perf8.members} sessions ${ms(median)} after the first at the median, ${ms(max)} at worst (${n} lines, each session's echo against testing/docker's target)`,
+    ...judge("PERF-8", median > MULTI_INPUT_BUDGET_MS ? [perf8.system] : [], [perf8.system], known),
+  };
+}
+
+/**
  * Every budget, with its figure and its verdict. A budget that is missed fails the release,
  * unless the miss is one the owner knows about (`known`, from budgets-known-misses.json).
  */
-export function budgetRows({ launches = [], tree = null, installers = [], app = null, known = [] }) {
+export function budgetRows({ launches = [], tree = null, installers = [], app = null, perf8 = null, known = [] }) {
   const rows = [];
   const bySystem = (pick, format) => launches.map((l) => `${l.system} ${format(pick(l))}`).join(" · ");
   const systems = launches.map((l) => l.system);
@@ -438,15 +461,7 @@ export function budgetRows({ launches = [], tree = null, installers = [], app = 
     ...(tree ? judge("PERF-7", tree.filterMs.median >= FRAME_MS ? [tree.system] : [], [tree.system], known) : notMeasured()),
   });
 
-  rows.push({
-    id: "PERF-8",
-    what: "Multi-input to 50 sessions",
-    budget: "each within 10 ms of the first",
-    figure: "nothing to measure: sending to several sessions at once is not built yet (SSH-182)",
-    verdict: "not built",
-    missed: [],
-    failing: [],
-  });
+  rows.push(multiInputRow(perf8, known));
   return rows;
 }
 
@@ -476,12 +491,13 @@ export function formatBudgets(rows) {
 }
 
 function report(dist, files) {
-  const measured = { launches: [], tree: null, app: null };
+  const measured = { launches: [], tree: null, app: null, perf8: null };
   for (const file of files) {
     const data = JSON.parse(readFileSync(file, "utf8"));
     if (data.launch) measured.launches.push(data.launch);
     if (data.tree) measured.tree = data.tree;
     if (data.measure) measured.app = data.measure;
+    if (data.perf8) measured.perf8 = data.perf8;
   }
   measured.launches.sort((a, b) => a.system.localeCompare(b.system));
   const installers = readdirSync(dist)
