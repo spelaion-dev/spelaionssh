@@ -1,7 +1,8 @@
 # ADR-034: The app approves an agent's commands only on servers where the person turns it on
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-09
+- **Accepted by the owner:** 2026-12-09, in chat
 - **Amends:** ADR-011 (the second item of "Not in the first release" is decided here; the
   first, agents' own shells, is ADR-028), ADR-007 (what "the MCP server's implementation
   refuses every question" leaves out) and, through them, MCP-4
