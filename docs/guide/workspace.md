@@ -1,0 +1,217 @@
+# Terminal and workspace
+
+Sessions open in tabs, tabs split into panes, and tabs and panes move between windows without
+reconnecting. On macOS, ⌘ takes the place of Ctrl in every key below, as the palette and
+Settings' **Shortcuts** show them.
+
+## The welcome screen
+
+With no tab open, the window shows **Connect to a server**: **New connection…**, **Quick
+connect** and **Open a team folder…**, each with its keys when it has some, and a line with the
+keys of the palette and of the side panel.
+
+## Tabs
+
+Opening a server opens a tab. The tab is named after its connection, or the name you give it
+with **Rename…**; with **Settings → Tabs and windows → Use the title a server sets as the tab's
+name** on, the server's title names it when you gave none. While the session is not connected,
+its state is written beside the name. Its icon has a green dot while it is connected and an
+amber one while it connects.
+
+- A middle click closes a tab; dragging one reorders it; dropping one outside its window moves
+  it to a new window.
+- **A tab's menu** (right click, the menu key, Shift+F10): **Rename…**, **Duplicate**, **Split
+  to the right**, **Split down**, **Local shell beside**, **Tile panes** (a split tab),
+  **Containers** ([Containers](containers.md)), **Reconnect** (a session that is disconnected
+  or failed), **Move to new window**, **Move to** each other window by its title, **Connection
+  log** ([Routes and authentication](routes.md#the-connection-log)), **Show files** or **Hide
+  files** ([Files](files.md)), **Close other tabs** and **Close**.
+- **Keys:** Ctrl+W closes the tab in front, Ctrl+PageDown and Ctrl+PageUp go to the next and
+  previous tab. With the tab strip focused, ← → move between tabs, Shift+← → move the tab, and
+  Home End go to the first and last.
+- **Closing** a tab or a window whose session is live asks first (**Close the session?**).
+  **Settings → Tabs and windows → Ask before closing** chooses whether that is whenever a live
+  session would close, or only when two or more would.
+- **Settings → Tabs and windows → Close a tab when its session ends cleanly** closes it by
+  itself then. After a failure or a lost connection the tab always stays, with the reason.
+
+**Duplicate** opens another session of the same server. A second session of a server opens on
+the connection the first one has, asking nothing again; if the server will not open one more
+session on it, **Open another connection?** asks before logging in again on a new one.
+
+A session's state is written as text: connecting (with the hop it is on), **Connected**, ended,
+**Connection lost:** with the reason, or failed with the reason. Beside **Connected** is the
+key exchange padlock ([Routes and authentication](routes.md#the-key-exchange-padlock)).
+**Nothing reconnects on its own**: **Reconnect** opens the session again when you ask, and
+nothing you typed or ran is ever sent again. Keepalives (**Settings → Connections**, or per
+server in its editor) notice a dead connection.
+
+A server with an environment type shows its name above the terminal and in the tab, always.
+**Settings → Terminal** can also draw a border of its color around the pane, or tint the
+terminal's background.
+
+## Panes
+
+A tab splits into panes, each with its own session. **Split to the right** and **Split down**
+open a second session of the same server beside the first; **Local shell beside** opens a shell
+of this computer there instead. A divider is dragged to resize; a click gives a pane the focus.
+
+| Keys | In a split tab, a terminal focused or not |
+| --- | --- |
+| Shift+Alt+= | split to the right |
+| Shift+Alt+- | split down |
+| Alt+arrows | move the focus to the pane on that side |
+| Shift+Alt+arrows | resize the focused pane |
+| Ctrl+Alt+arrows | swap the focused pane with the one on that side |
+| Ctrl+Shift+Enter | the focused pane fills the tab, or goes back |
+| Ctrl+Shift+W | close the focused pane, asking first when its session is live |
+| Ctrl+Shift+K | show the focused pane's host's containers beside it, or hide them |
+
+**Tile panes** lays a tab's panes out as an even grid.
+
+## Windows
+
+**New window** (Ctrl+Shift+N) opens an empty window. **Move to a new window** (Ctrl+Shift+M)
+moves the focused pane, or the tab when it is not split, to a new window; a tab's menu moves
+it to a new window or to another open one. The session keeps running: it does not reconnect.
+**Settings → Tabs and windows → Window title** sets each window's title from the active
+session, with `{name}`, `{user}` and `{host}`.
+
+## What comes back at the next start
+
+Windows, tabs and panes come back when the app starts again. Their sessions wait: each tab
+says it comes back from your last session and that nothing was sent to the server, with
+**Connect**. With **Settings → Tabs and windows → Connect the tabs restored at start** on,
+they connect by themselves, but only if the app was closed normally: after a crash every tab
+waits for you.
+
+## The command palette and shortcuts
+
+**Ctrl+Shift+P** opens the command palette: every command of the app, with its keys. Type to
+filter by words; ↑ ↓ select; Enter runs; Escape closes, and the focus goes back where it was, the
+terminal you were typing in included. A command that acts on a tab says so
+while there is none. Once something is typed, the servers' tools that match follow the commands,
+as "Open web-1 in Remote Desktop" ([Tools](tools.md)).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/workspace-palette-dark.png">
+  <img src="images/workspace-palette-light.png" alt="The command palette" width="1280">
+</picture>
+
+| Command | Keys by default |
+| --- | --- |
+| Show all commands | Ctrl+Shift+P |
+| Hide or show the side panel | Ctrl+B |
+| Filter the connections | Ctrl+Shift+E |
+| Full screen | F11 |
+| New window | Ctrl+Shift+N |
+| Move to a new window | Ctrl+Shift+M |
+| Open the settings | Ctrl+, |
+| Close the tab | Ctrl+W |
+| Next tab, Previous tab | Ctrl+PageDown, Ctrl+PageUp |
+| Split to the right, Split down | Shift+Alt+=, Shift+Alt+- (the panes' own) |
+| Close the pane | Ctrl+Shift+W (the panes' own) |
+| Make the pane fill the tab, or put it back | Ctrl+Shift+Enter (the panes' own) |
+| Search the scrollback | Ctrl+Shift+F, ⌘F on macOS (the terminal's own) |
+| Show or hide the server's containers | Ctrl+Shift+K (the panes' own) |
+
+These have no keys by default: **Show or hide the transfers**, **Show or hide the forwards**,
+**Show or hide this machine's containers** (only where it has Docker or Podman), **New
+connection…**, **Quick connect**, **Open a team folder…**, **Network profiles…**, **Import from
+OpenSSH…**, **Rename the tab…**, **Duplicate the tab**, **Reconnect the tab**, **Tile the
+panes**, **Show or hide the server's files**, **Keys and agents**, **Known hosts**, **New local
+shell** and **Local shell beside the pane**.
+
+**Settings → Shortcuts** changes them: **Change…**, then press the new keys (Escape cancels);
+**No shortcut** takes a command's keys away; **Default** puts them back. They are saved in
+`[shortcuts]` of your `ssh/settings.toml`. Two commands never share keys, the panes' keys and
+the terminal's search cannot be given to a command, and a shortcut needs Ctrl or Alt, or is a
+function key.
+
+**A focused terminal keeps the keys a shell reads**: Ctrl and a letter, a digit or a sign a
+shell reads (Ctrl+C, Ctrl+R), Ctrl with Home, End, PageUp, PageDown or an arrow, and Alt with a
+key. A command with such keys acts only outside a terminal, and Settings' **Shortcuts** marks
+it **Acts outside a terminal**: that is why Ctrl+B, Ctrl+W and Ctrl+PageDown do nothing while a
+terminal has the focus. Ctrl+Shift keys, function keys and Ctrl+, act everywhere.
+
+## Search
+
+**Ctrl+Shift+F** (⌘F on macOS), or **Search…** in the terminal's menu, searches the scrollback:
+Enter goes to the next match, Shift+Enter to the previous, **Match case** narrows it, Escape
+closes it. Ctrl+F alone stays the terminal's. **Settings → Terminal → Scrollback lines** sets how
+much is kept, 2,000 lines by default.
+
+## Copy and paste
+
+- **Copy:** Ctrl+Shift+C; on Windows also Ctrl+C while text is selected (without a selection it
+  is the terminal's Ctrl+C); ⌘C on macOS. **Settings → Mouse → Copy what you select** copies a
+  selection as it is made.
+- **Paste:** the system's paste (Ctrl+V, Ctrl+Shift+V, ⌘V). **Settings → Mouse** chooses what the
+  right button does (**Open a menu** or **Paste**) and the middle button (**Paste** or **Do
+  nothing**).
+- **Pasting several lines asks first** (**Paste N lines?**), showing the lines as they will be
+  sent, because a shell may run each one as it arrives. On a guarded server the question says
+  so. Cancel has the focus.
+- **The terminal's menu:** **Copy**, **Paste**, **Select all**, **Search…** and **Clear**.
+- **Links:** Ctrl+click (⌘ on macOS) opens an http or https link in the system's browser.
+
+## Color schemes
+
+**Settings → Terminal → Color scheme** is your default, for every server whose files name none:
+**Follow the app's theme**, or a scheme of yours. A server's own is chosen in its editor's
+**Terminal** section, and a folder's is written in its `_folder.toml` (`[terminal] scheme`). A
+scheme a team folder names that you do
+not have falls back to your default, and the tab says so.
+
+**Settings → Color schemes** makes your own: **Duplicate** one (the app's own cannot be changed),
+change its name, background, text, cursor, selection and its sixteen colors, with a preview,
+then **Save scheme**. Its changes show at once in the sessions that use it. **Undo changes**
+goes back to what is saved; **Delete…** removes it, and its sessions go back to your default.
+Each is a file in your personal folder's `ssh/schemes/`.
+
+Font, size, cursor, bell, scrollbar and the renderer are in **Settings → Terminal**, and apply
+to the sessions already open.
+
+## Session log
+
+A session can write what its server sends to a file. It is off unless something turns it on:
+**Settings → Connections → Log every session** for all, or a server's **Session log** in its
+**Session** section (or a folder's, in its file). The folder, the file's name (`{name}`,
+`{host}`, `{date}`, `{time}`) and its contents (**The text as shown**, or **The bytes the
+server sent**) are only in your settings, so a team folder can turn a server's log on but never
+choose where it goes. Each connection writes a new file. What you type is never written: a
+password typed at a prompt that does not echo it is not in the file. A file that cannot be
+written stops the log, not the session, and the tab says so.
+
+## Agent and X11 forwarding
+
+Both are off by default and turned on per server, in its **Session** section. While a session
+forwards your SSH agent, it says that the server, and anyone with root on it, can use your keys
+to log in elsewhere as you. While it forwards X11, it says that they can show windows on your
+display, watch it and type into it.
+
+X11 windows go to the display in **Settings → Connections → X11 display** (empty, the app's
+`DISPLAY`). The app brings no X server, but it can start your own: **X server** takes its
+**Program** and **Arguments** (such as VcXsrv on Windows), and **Start it** when the first
+session with X11 forwarding opens, when the app starts, or never (only with **Start**). It
+stops only what it started, by **Stop** or when the app closes. With none answering, the session
+opens without X11 and says why.
+
+## A shell of this computer
+
+**New local shell**, in the palette, opens a shell of this computer in a tab, like any session;
+**Local shell beside** in a tab's menu (or **Local shell beside the pane** in the palette) opens
+one in a pane beside a server's. Which shell is **Settings → Terminal → Local shell**: a
+**Program**, chosen from the shells found on this computer or by its name or path, and its
+**Arguments**. Empty, it is the system's own: PowerShell 7, else Windows PowerShell, else `cmd`
+on Windows; your `$SHELL` elsewhere.
+
+A local shell can also be saved in the tree: a **New connection…** with **Protocol** **Local
+shell**, a program and its arguments, for example `wsl.exe` with `-d Ubuntu`. Only your personal
+folder can hold one: a team folder cannot name a program to run. Agents never get a local
+shell, and it has no files or forwards.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/workspace-panes-dark.png">
+  <img src="images/workspace-panes-light.png" alt="A split tab with a server and a local shell" width="1280">
+</picture>

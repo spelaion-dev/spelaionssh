@@ -351,6 +351,10 @@ only for the personal folder and hides host, route, session, files and forwards 
   no name or a text under WCAG's contrast; a new screen of the smoke test can call it. It reads
   names from the DOM (`aria-labelledby`, `aria-label`, a label, the text, `title`), not the
   browser's accessibility tree, so that WebDriver on Linux runs it too.
+- The user guide's pictures (`docs/guide/images/`, SSH-80) and the website's
+  (`docs/website/ssh/`) are made by `smoke/guide-shots.mjs`, in both themes, over CDP like the
+  smoke test (Windows only). A change that moves what a picture shows makes them again; a page
+  of the guide that names a control the app renames changes with it.
 - A session's environment type (SSH-131, CONN-3): `Tab::environment` (name and tone, from the
   listing's `EnvironmentItem::Type`), a badge in the tab strip and in `.pane-header` above the
   terminal. The name is an `EnvironmentNameItem` (ADR-027, SSH-187): every place that shows

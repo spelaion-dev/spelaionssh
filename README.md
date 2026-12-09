@@ -21,7 +21,8 @@ What v0.2 adds to v0.1:
   review, several folders open at once, each value a connection needs asked once, and
   `spelaionssh check` for the repository's CI. A guide and a template start a team's first
   repository ([`docs/team-repository.md`](docs/team-repository.md)).
-- Routes: SOCKS4 proxies, keyboard-interactive logins and OpenSSH certificates, a tool of yours
+- Routes: SOCKS4 proxies in the transport (a network profile cannot name one yet: SpelaionDB's
+  format does not have it), keyboard-interactive logins and OpenSSH certificates, a tool of yours
   run before a session connects, legacy algorithms turned on per server or for one quick
   connection, and a connection log of what each hop did.
 - The window: a server editor in sections and a network profile editor that tests a route hop
@@ -38,6 +39,8 @@ Not in v0.2: the transfers panel and downloads from the file explorer, editing a
 file in your own editor, port forwards started from the window, input groups, and containers
 and pods as sessions in the window; they come in the next releases. Measured on one Windows
 desktop only; macOS is built and tested on CI, but nobody has used it at a screen.
+
+How to use it, one page per part of the app: the [user guide](docs/guide/README.md).
 
 The design behind it:
 

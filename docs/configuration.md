@@ -3,7 +3,8 @@
 Where SpelaionSSH keeps what it knows, and what each file looks like. The decision and its
 reasons are in `adr/0017-configuration-schema.md`, on top of `adr/0008` and `adr/0014`.
 
-Nothing here is built yet: this is what the files will be, complete enough to write by hand.
+The app reads and writes these files, and they are complete enough to write by hand. How to use
+them from the window is in the user guide ([`guide/`](guide/README.md)).
 
 ## The two places
 

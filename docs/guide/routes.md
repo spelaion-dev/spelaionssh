@@ -1,0 +1,203 @@
+# Routes and authentication
+
+How a session reaches its server, how it logs in, and how the app knows it is talking to the
+right server.
+
+## Network profiles
+
+A route is an optional proxy, then any number of SSH hops (jump servers) in order, then the
+server; each hop is reached through the one before. A route is kept as a **network profile**, a
+file under `tunnels/` that SpelaionDB uses too, and servers name it in their editor's **Route**
+section. A folder can give one to every server below it; a server that must not use it chooses
+**None, whatever the folders say**.
+
+**Network profiles…** (in the side panel's header, in a server's **Route** section, or in the
+palette) lists the profiles, each with how many servers go through it. **New profile…** or
+**Edit…** opens a profile:
+
+- **Name:** its file under `tunnels/`, without `.toml`; `/` makes folders. A profile that
+  exists keeps its name, since servers name it.
+- **Proxy:** **Start the route through a proxy**, then its **Type** (**SOCKS5** or **HTTP
+  CONNECT**), host, port, and optionally a **Proxy user** and a **Password reference**. With no
+  hops, the proxy reaches the server directly.
+- **Hops:** each **Hop N** with its host, port, user, the methods to log in with, tried in
+  order, a private key file and a password reference: every hop logs in on its own. **Add
+  hop** adds one at the end. A route needs a proxy or a hop.
+- **Command to reach it:** optional, for a hop the app does not reach by itself, as OpenSSH's
+  `ProxyCommand`: a program whose input and output are the connection to that hop, `%h` being
+  its host and `%p` its port. Not with a proxy. Variables are never replaced in it, and a team
+  folder's profile cannot have one: a repository's file never chooses a program to run.
+- **Network:** the connect timeout and the keepalives for the whole route. Empty: 15 seconds to
+  answer, a keepalive every 15 seconds, given up after 3.
+
+The app writes only the profile's own fields and keeps every line it does not change, because
+SpelaionDB reads the file too. **Delete…** removes the file for both products; a profile a
+server goes through is not deleted, and its editor lists the servers that use it.
+
+A Telnet device can be reached through the same hops and proxies.
+
+### Port knocking
+
+For a host whose firewall opens its SSH port only after knocks on other ports, a server's
+**Route** section lists them: **Add knock**, each port with its **Protocol** (TCP or UDP), and
+**Pause after each knock (ms)** (200 when empty, at most 10000). The knocks go to the first
+address of the route: the server, or its profile's first hop. A route that starts with a proxy
+cannot knock, and such a server is refused.
+
+### Testing a route
+
+**Test connection**, in a server's editor or a profile's, saves the changes first, then reaches
+the proxy, each hop and the server in order. Each line says **Reached**, **Failed:** with the
+reason, or **Not tried**. **Cancel test** stops it.
+
+While a session connects, its tab says where it is ("Connecting to hop 2 of 3…"). A failure
+names the hop that failed, counted from 1, and why: it could not be reached, it did not answer
+in time, its key was not accepted, or the login failed, with the methods that were tried.
+
+## Logging in
+
+A server's **Authentication** section, and each hop of a profile, say how to log in:
+
+- **SSH agent:** the system's OpenSSH agent (its socket, or its named pipe on Windows) or
+  Pageant on Windows. **Default (SSH agent)** is what a server that says nothing uses. A
+  **Private key file** set with the agent is the only key of the agent to offer, so a server's
+  limit of attempts is not spent on other keys.
+- **Private key:** a key file in OpenSSH's format or PuTTY's `.ppk`. `~/` is your home folder.
+  A **Certificate file** names its OpenSSH certificate when it is not beside the key as
+  `<key>-cert.pub`.
+- **Password:** **Password reference** says where the password is, never the password:
+  `keychain` (this server's entry in the system keychain), `keychain:<name>` (an entry every
+  server that names it shares), `prompt` (asked every time), `env:<VAR>`, `op://…`
+  (1Password) or `cmd:<command>`. Empty, it is asked. `op://` and `cmd:` run a program, so they
+  work only in your personal files, never in a team folder's.
+- **Keyboard-interactive:** the server's own questions, one-time codes included, asked in a
+  dialog (**The server asks**, **Send answer**).
+- **Several, in order…:** the methods to try, in the order you put them.
+
+When a password is asked, **Remember it in the system keychain once the server accepts it**
+keeps it there. A password you typed is also kept in memory while a connection it logged in is
+up, so the same server's other connections (its files on another port, a second connection)
+do not ask again. **Settings → Keys and agents → Lock keys** forgets them.
+
+A value that differs per person in a team folder (a user name, a key's path) is a variable, and
+a password the team's servers share is a named secret: see [Teams](teams.md#variables-and-named-secrets).
+No password is ever written to a file.
+
+### Passphrases
+
+An encrypted key asks for its passphrase in **Unlock private key**, naming the key file:
+
+- **Keep this key unlocked until SpelaionSSH closes:** every later connection that uses the
+  same file opens without asking, until you lock it, the app closes, or the key goes unused
+  for longer than **Settings → Keys and agents → Lock an unused key after, in minutes**.
+- **Remember it in the system keychain:** kept in the system keychain under the key file's path
+  (shared with SpelaionDB), written only once it unlocked the key.
+- With neither ticked, the passphrase serves that connection only.
+
+**Lock keys**, in **Settings → Keys and agents**, locks every unlocked key at once; the next
+connection that needs one asks again.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/routes-host-key-prompt-dark.png">
+  <img src="images/routes-host-key-prompt-light.png" alt="The question for an unknown server's key" width="1280">
+</picture>
+
+### The keys page
+
+**Settings → Keys and agents** (also **Keys and agents** in the palette) lists your key files:
+the ones servers name, the default ones (`~/.ssh/id_ed25519`, `id_ecdsa`, `id_rsa`) and those
+you added with **Add a key file**. For each, its public fingerprint, the servers that use it,
+whether it is unlocked (**Lock**), whether it is in an agent, and whether its passphrase is in
+the keychain (**Forget passphrase**). From there:
+
+- **Load into the agent…** hands the key to the running agent, after a question that says any
+  program that can reach the agent can then log in with it.
+- **Generate a key…** writes a new Ed25519 key and its public half where you choose, with a
+  comment and a passphrase typed twice, or **No passphrase** (the dialog says what having none
+  means). Nothing existing is written over. Afterwards, its public line can be copied, and its
+  path kept as one of your variables, so a team folder's servers that name that variable use it.
+- **Copy public key**, **Change passphrase…**, and **Save as OpenSSH…** for a `.ppk` key.
+- **Install on a server…** picks an SSH server and, after a question that names the server and
+  the account, adds the public key to that account's authorized keys. A guarded server asks a
+  second time. A server that already accepts the key is left as it is.
+- **Remove from the list** forgets a key you added; the file is not touched.
+
+**Agents** says whether an agent is running and which keys it holds. SpelaionSSH starts and
+installs none: start the system's OpenSSH Authentication Agent or Pageant on Windows, or
+`ssh-agent` in your session elsewhere, then **Check again**.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/routes-keys-page-dark.png">
+  <img src="images/routes-keys-page-light.png" alt="The keys page" width="1280">
+</picture>
+
+## Host keys
+
+**A server's key seen for the first time** is shown with its fingerprint in **Trust this
+server's key?**, naming the connection, the host, the port and the hop. Compare it with the one
+its administrator gives you, then **Trust and connect**. The key goes to the app's own
+`known_hosts`, in your personal folder.
+
+**A server's key that changed is a blocking error.** The session does not connect, nothing is
+sent to the server, and its tab says **The key of … has changed**, with the file and line that
+hold the stored key. There is no button that accepts the new key. Check the new key with the
+server's administrator; only then remove that line yourself and open the session again. **Open
+known hosts…** in that error opens the known hosts page searching for the host. A key marked as
+revoked is refused the same way.
+
+The app reads your own `~/.ssh/known_hosts` and never writes it. A team folder's reviewed
+`known_hosts` is checked before your own, so a newcomer's first connection is already verified,
+and a key that differs from it blocks ([Teams](teams.md#host-keys)).
+
+### The known hosts page
+
+**Settings → Known hosts** (also **Known hosts** in the palette) shows what the app trusts
+about servers. Only the app's own file changes here, and nothing connects while you change it.
+
+- **Keys accepted in the app:** each key you trusted. **Remove…** shows the line that goes and
+  asks first. Removing a key is the only way to reach a server whose key really changed: the
+  next connection asks for its key as a first-time one, with its fingerprint.
+- **Trusted certificate authorities:** a server whose host certificate one of these signed for
+  its hosts is verified with no first-time question. **Add authority…** takes the hosts it
+  speaks for (names, `*.example.com`, `[host]:2222`) and its public key, as OpenSSH writes it.
+- **Revoked keys:** never accepted for their hosts, whatever another line says.
+- **Your known_hosts** and **A team folder's known_hosts**, read only.
+
+A search field finds hosts, key types and fingerprints.
+
+## Legacy algorithms
+
+Old equipment may speak only key exchanges and ciphers that current servers have dropped.
+**Legacy algorithms**, in a server's **Route** section, also offers them (SHA-1 key exchanges,
+CBC ciphers, 3DES) after the modern ones, for that server alone and never for its profile's
+hops. **It weakens the connection**, and the editor says so: someone on its path who can break
+those algorithms could read or change it. Turn it on only for equipment that speaks nothing
+newer.
+
+A session that ends up using one names it above its terminal for as long as it lasts. A server
+that has nothing in common with the app is refused with what it offered. Quick connect has the
+same switch for one session ([Connections](connections.md#quick-connect)). In a team folder,
+turning it on is marked in the review as a change that weakens the connection.
+
+## The key exchange padlock
+
+The app offers every post-quantum key exchange it can speak before any classical one. Beside a
+connected session's status, a padlock says what the route agreed:
+
+- closed and green: every hop's key exchange is post-quantum;
+- closed and amber, with an exclamation mark: one hop's is not (an older server, network
+  equipment);
+- open and red: the session uses a legacy algorithm.
+
+Pointing at it names each hop's exchange and says what it means; the tab's tooltip and the
+connection log say it too. It never blocks anything. The green padlock is about the key
+exchange only: host keys and your own keys are still classical, so it does not mean a
+connection is safe against a quantum computer.
+
+## The connection log
+
+A tab's menu has **Connection log**: what each hop of the route negotiated, which ways of
+logging in were tried, and why the session stopped. It holds no password or answer. **Save to a
+file** writes exactly those lines to a new file in your personal folder's `ssh/logs/`, and says
+where. A missed keepalive is not in it: the SSH
+library does not report them.
