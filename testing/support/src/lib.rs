@@ -38,7 +38,7 @@ pub const SSH_SNTRUP: &str = "SPELAION_TEST_SSH_SNTRUP";
 pub const SSH_CLASSICAL_KEX: &str = "SPELAION_TEST_SSH_CLASSICAL_KEX";
 /// A Telnet server with a login prompt.
 pub const TELNET: &str = "SPELAION_TEST_TELNET";
-/// An SSH server (the target's key) whose port opens only after [`KNOCK_SEQUENCE`] is knocked
+/// An SSH server (the target's key) whose port opens only after [`knock_sequence`] is knocked
 /// at the same host, once per sequence.
 pub const SSH_KNOCK: &str = "SPELAION_TEST_SSH_KNOCK";
 /// A host of containers (SSH-93): its own Docker daemon with the containers `app` (running)
@@ -88,8 +88,18 @@ pub const KEY_PASSPHRASE: &str = "spelaion-test";
 pub const PROXY_USER: &str = "proxyuser";
 pub const PROXY_PASSWORD: &str = "proxy-pass";
 
-/// The ports [`SSH_KNOCK`]'s host must be knocked at, in order: `true` for UDP.
-pub const KNOCK_SEQUENCE: [(u16, bool); 3] = [(24241, false), (24242, true), (24243, false)];
+/// The ports [`SSH_KNOCK`]'s host must be knocked at, in order (`true` for UDP), given the
+/// port of its address: the three after it. testing/docker publishes them together (24240,
+/// then 24241/tcp, 24242/udp and 24243/tcp), and a compose project that moves its ports keeps
+/// them in that order, so the sequence follows the address.
+pub fn knock_sequence(ssh_port: u16) -> [(u16, bool); 3] {
+    let after = |n: u16| {
+        ssh_port
+            .checked_add(n)
+            .expect("the knock host's port leaves room for its three knock ports")
+    };
+    [(after(1), false), (after(2), true), (after(3), false)]
+}
 
 /// Names and ports that only resolve inside the environment: from a hop, or on a proxy.
 pub mod inside {
@@ -164,6 +174,19 @@ fn run_or_skip(var: &str) -> Option<OsString> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_knock_ports_follow_the_knock_hosts_port() {
+        assert_eq!(
+            knock_sequence(24240),
+            [(24241, false), (24242, true), (24243, false)],
+            "testing/docker's own ports, as CI publishes them"
+        );
+        assert_eq!(
+            knock_sequence(29240),
+            [(29241, false), (29242, true), (29243, false)]
+        );
+    }
 
     #[test]
     fn a_set_variable_is_returned() {
