@@ -819,7 +819,9 @@ button = true                 # optional: a button above the terminal
   name is not pinned by trust, so a renamed server is caught here, not by a review. Where the
   server lives decides it, not whose snippet it is: a personal server's values, a quick
   connection's and the person's own local shell's name go as written, spaces and slashes
-  included. The command runner builds each server's line the same way: one refused server and
+  included; a container's or a pod's session on the person's own server is not the person's,
+  so a pod with its container, named `pod/container`, cannot give `${server.name}` (its `/`).
+  The command runner builds each server's line the same way: one refused server and
   the command runs on none. `crates/spelaionssh-config` (unit tests on every character listed)
   and `crates/spelaionssh-core/tests/command_bar.rs` and `tests/runner.rs` (a trusted team
   folder, a hostile value among clean sessions, a server renamed after trust) try to get around

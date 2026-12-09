@@ -236,7 +236,8 @@ before joining.
   the send both refuse, and no session gets the line.
   `tests/command_bar.rs` covers it with local stand-ins, and a trusted team folder with a
   server per hostile value (each beside clean sessions, one of them connected and watched to
-  get nothing) and one renamed after trust; `tests/snippets.rs` (the target as `127.0.0.1` and `localhost`) sends
+  get nothing) and one renamed after trust, and a container and pods on a personal server
+  (`web-0/app` refused for its `/`, the server's own `My box/x` not); `tests/snippets.rs` (the target as `127.0.0.1` and `localhost`) sends
   `${server.host}` to a group's two members and each gets its own host.
 - The command runner (SSH-139, `src/runner.rs`, ADR-011's code): `Runs` (in `Shared`, every
   window's) keeps each run's `RunSummary`, outputs and a `watch` stop; `Runs::set` is the one
