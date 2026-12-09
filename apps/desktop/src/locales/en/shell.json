@@ -179,9 +179,12 @@
     "other": "{{detail}}"
   },
   "sessions": {
-    "label": "Sessions",
-    "emptyTitle": "No session open",
-    "emptyText": "A session you open from a connection appears here, in a tab of its own."
+    "label": "Sessions"
+  },
+  "welcome": {
+    "title": "Connect to a server",
+    "text": "Open a connection from the side panel, add a new one, or type a quick connection.",
+    "keys": "{{palette}} shows every command · {{sidePanel}} shows or hides the side panel"
   },
   "tabs": {
     "label": "Open sessions",

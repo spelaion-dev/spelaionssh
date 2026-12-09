@@ -28,7 +28,7 @@ import {
 import { ActivityBar } from "./components/ActivityBar";
 import { ConnectionDialog } from "./components/ConnectionDialog";
 import { Dialog } from "./components/Dialog";
-import { EmptyState } from "./components/EmptyState";
+import { WelcomeScreen } from "./components/WelcomeScreen";
 import { FileExplorer } from "./components/FileExplorer";
 import { TerminalWithFiles } from "./components/TerminalWithFiles";
 import { Icon } from "./components/Icons";
@@ -1180,7 +1180,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
               </div>
             );
           })}
-          {!active && <EmptyState icon="session" title={t("sessions.emptyTitle")} text={t("sessions.emptyText")} />}
+          {!active && <WelcomeScreen onCommand={runCommand} />}
         </div>
       </main>
       <Prompts />
