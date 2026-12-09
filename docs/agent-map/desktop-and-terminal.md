@@ -466,7 +466,10 @@ only for the personal folder and hides host, route, session, files and forwards 
   `key_public_line` ("Copy public key"), `change_key_passphrase` (not offered for a `.ppk`),
   `save_key_as_openssh` (a `.ppk` only), each refusing to write over a file; a key made is added
   to the page's list, and its path can be kept as one of the person's variables
-  (`set_variable`). Passphrases cross as `SecretText` and an empty one is none.
+  (`set_variable`). Passphrases cross as `SecretText` and an empty one is none. Their fields
+  are not controlled: read when the dialog is submitted and emptied (`takeField`), never in
+  React state, whether the dialog is confirmed or cancelled; `scripts/keys.test.mjs` fails if
+  any password field of the page has a `value` (SSH-223).
   `install_key_on_server` adds the key's public line to a server's `authorized_keys`
   (`Core::install_public_key`): the page asks first, naming the server and the account, and a
   second time for a guarded environment type (`installQuestions`); it is a command of the
