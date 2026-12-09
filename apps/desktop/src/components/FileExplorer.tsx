@@ -1,9 +1,9 @@
 import { type FormEvent, type KeyboardEvent, type PointerEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useTranslation } from "react-i18next";
-import type { CommandError, ContainerEngineItem, EditStateItem, FileActionItem, UnavailableItem, WhenExistsItem } from "../bindings";
+import type { CommandError, EditStateItem, FileActionItem, UnavailableItem, WhenExistsItem } from "../bindings";
 import { commands, events } from "../bindings";
-import type { ConnectionKey } from "../connections";
+import type { ConnectionKey, FilesInside } from "../connections";
 import { errorText } from "../errorText";
 import {
   type Entry,
@@ -77,22 +77,53 @@ type Dragging = { readonly entry: Entry; readonly x: number; readonly y: number 
 /** The questions that change files on the server. */
 type ChangeAsk = Exclude<Ask, { readonly kind: "exists" }>;
 
+/** Opens the files of `connection`'s server, or of the container or pod they are `inside`. */
+export function openFiles(connection: ConnectionKey, inside: FilesInside | null) {
+  if (inside === null) return commands.filesOpen(connection);
+  switch (inside.kind) {
+    case "container":
+      return commands.filesOpenContainer(connection, inside.engine, inside.name);
+    case "pod":
+      return commands.filesOpenPod(connection, inside.pod);
+    default: {
+      const unknown: never = inside;
+      return unknown;
+    }
+  }
+}
+
+/** What names the place files are `inside`, as one value an effect can depend on. */
+function insideKey(inside: FilesInside | null): string {
+  if (inside === null) return "";
+  switch (inside.kind) {
+    case "container":
+      return JSON.stringify(["container", inside.engine, inside.name]);
+    case "pod":
+      return JSON.stringify(["pod", inside.pod.context, inside.pod.namespace, inside.pod.pod, inside.pod.container]);
+    default: {
+      const unknown: never = inside;
+      return unknown;
+    }
+  }
+}
+
 /** A server's files (SSH-53, FILE-2, ADR-010): a path bar, columns to sort by, hidden files,
  *  a selection moved by the keys, a context menu, new folder, rename, delete (asked) and
  *  permissions. It opens its own SFTP channel on the server's connection through the core, and
  *  closes it when it goes; a file's contents never pass through the page. Only the rows in view
-  *  are drawn, so a folder of 50,000 entries scrolls as one of fifty. Given a `container`, the
- *  files are that container's, reached through its host's engine (SSH-97, CONT-5): what its
- *  image has no program for is turned off, and the explorer says why. */
+  *  are drawn, so a folder of 50,000 entries scrolls as one of fifty. Given what they are
+ *  `inside`, the files are a container's, reached through its host's engine (SSH-97, CONT-5),
+ *  or a pod's container's, through its host's `kubectl` (SSH-105): what its image has no
+ *  program for is turned off, and the explorer says why. */
 export function FileExplorer({
   connection,
   name,
-  container = null,
+  inside = null,
   terminal = null,
 }: {
   connection: ConnectionKey;
   name: string;
-  container?: { readonly engine: ContainerEngineItem; readonly name: string } | null;
+  inside?: FilesInside | null;
   /** The terminal it is beside, when it is beside one (SSH-58). */
   terminal?: BesideTerminal | null;
 }) {
@@ -175,7 +206,7 @@ export function FileExplorer({
     let gone = false;
     setOpened({ kind: "opening" });
     setProblem(null);
-    const opening = container === null ? commands.filesOpen(connection) : commands.filesOpenContainer(connection, container.engine, container.name);
+    const opening = openFiles(connection, inside);
     void opening.then((result) => {
       if (result.status === "ok") {
         handle = result.data.handle;
@@ -203,8 +234,8 @@ export function FileExplorer({
       gone = true;
       if (handle !== null) void commands.filesClose(handle);
     };
-    // The container by its engine and name: a new object with the same ones is the same files.
-  }, [connection, container?.engine, container?.name, attempt]);
+    // The place by what names it: a new object with the same names is the same files.
+  }, [connection, insideKey(inside), attempt]);
 
   const handle = opened.kind === "open" ? opened.handle : null;
   /** The program the container's image lacks for `action`, or `null` when it can be done. */

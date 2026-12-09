@@ -137,6 +137,12 @@ export const commands = {
 	 *  and what the image has.
 	 */
 	filesOpenContainer: (key: ConnectionKeyItem_Deserialize, engine: ContainerEngineItem, name: string) => typedError<ExplorerItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("files_open_container", { key, engine, name })),
+	/**
+	 *  Opens the files of a pod's container through the `kubectl` of a connection's host (SSH-105,
+	 *  CONT-5): the same explorer as a container's, the core checking every name and what the image
+	 *  has. `target`'s session is not used.
+	 */
+	filesOpenPod: (key: ConnectionKeyItem_Deserialize, target: PodTargetItem_Deserialize) => typedError<ExplorerItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("files_open_pod", { key, target })),
 	/**  Closes an explorer: its SFTP channel goes, and its connection with it if nothing else uses it. */
 	filesClose: (handle: number) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("files_close", { handle })),
 	/**  Every entry of the folder `path`, its owners named where the server can say. */

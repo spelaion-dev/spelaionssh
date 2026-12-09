@@ -154,8 +154,9 @@ logic that needs no window:
 - `dropPlan` decides the drop from the files and the reported directory: no files (Telnet, a
   local shell, this machine's container) says so and does nothing; a reported directory is
   where the files go, shown over the terminal while they are over it; without one it asks.
-- The drop opens a files channel of its own for the session's server or container (`files_open`
-  / `files_open_container`, on the session's connection as ADR-021 reuses it), closed once the
+- The drop opens a files channel of its own for the session's server, container or pod
+  (`files_open` / `files_open_container` / `files_open_pod`, through `FileExplorer`'s `openFiles`,
+  on the session's connection as ADR-021 reuses it), closed once the
   uploads are queued, cancelled or failed: the queue holds what it needs. Then it uses
   `upload_place` and `transfer_upload`, as the explorer does, with the same "already there"
   question (`ExistsDialog`).
@@ -207,6 +208,11 @@ not the host's; `FileExplorer` with a `container` calls `files_open_container`. 
 image has no program for (`ExplorerItem.unavailable`) is turned off in the menu, its keys and
 the new-folder button, and a note above the list names the programs. An image with no shell,
 or no `stat`, fails to open saying so (`CommandError::ContainerNoShell`, `ContainerLacks`).
+A pod's files (SSH-105): the Kubernetes panel's "Files" opens the selected pod's default
+container's files in a pane or tab with no terminal (`podFilesTab`, which splits into the
+pod's shell), and the files panel beside a pod's shell or logs shows its container's.
+`FileExplorer` takes `inside` (`FilesInside`: a container or a pod, `filesInside(tab)`) and
+calls `files_open_container` or `files_open_pod`.
 The local pane and drag and drop (SSH-54, FILE-3): the explorer's "This computer's files"
 button shows `components/LocalPane.tsx` on its left, listed by the core (`local_files`, over
 `local_home`, `local_list`, `local_join` and `local_up`); nothing of a file is read in the page.

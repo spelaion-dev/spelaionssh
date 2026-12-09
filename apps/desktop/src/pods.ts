@@ -26,6 +26,24 @@ export function podTab(host: Tab, pod: PodTab, session: number, id: number): Tab
   };
 }
 
+/** The tab of a pod's files alone (SSH-105), as tab `id`: no terminal, its explorer opening the
+ *  files of the pod's container through its host's `kubectl`. A split of it opens that
+ *  container's shell. */
+export function podFilesTab(host: Tab, pod: PodTab, id: number): Tab {
+  return {
+    ...host,
+    id,
+    name: pod.container === null ? pod.pod : `${pod.pod}/${pod.container}`,
+    session: { kind: "noTerminal" },
+    customName: null,
+    remoteTitle: null,
+    quick: null,
+    container: null,
+    pod: { ...pod, session: "shell" },
+    filesPanel: false,
+  };
+}
+
 /** A workload opened at once (SSH-100): one tab whose panes are its pods, in an even grid, the
  *  first pane the tab's leader with the focus. `ids` gives each pane its tab id, in order. */
 export function workloadOpened(tabs: Tabs, host: Tab, opened: OpenedWorkloadItem_Serialize, ids: readonly number[]): Tabs {

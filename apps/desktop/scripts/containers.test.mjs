@@ -1,7 +1,7 @@
 // A host's containers in the window, the logic that needs no window (src/containers.ts, SSH-95).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hasFiles } from "../src/connections.ts";
+import { filesInside, hasFiles } from "../src/connections.ts";
 import { confirmations, confirmationsOf, containerFilesTab, containerTab, filtered, localContainerTab, placeOf, stateKey, THIS_MACHINE } from "../src/containers.ts";
 
 const container = (name, image, state) => ({ id: `id-${name}`, name, image, state: { state }, status: "", labels: {} });
@@ -66,4 +66,5 @@ test("a container's files are a tab of their own with no terminal, which shows f
   assert.equal(hasFiles(containerTab(host, { engine: "docker", name: "web", session: "shell", on: "host" }, 9, 5)), true, "and so does its shell's, beside it");
   const local = localContainerTab({ engine: "docker", name: "db", session: "shell", on: "local" }, 7, 6);
   assert.equal(hasFiles(local), false, "this machine's containers have no files to show yet");
+  assert.deepEqual(filesInside(tab), { kind: "container", engine: "podman", name: "web" });
 });

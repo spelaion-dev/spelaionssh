@@ -2,9 +2,9 @@
 // tab a pod's session becomes, a whole workload as one tab of panes, and an input group's mark.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hasFiles, NO_TABS, stripTabs } from "../src/connections.ts";
+import { filesInside, hasFiles, NO_TABS, stripTabs } from "../src/connections.ts";
 import { paneIds } from "../src/panes.ts";
-import { groupMark, podTab, workloadKindKey, workloadOpened } from "../src/pods.ts";
+import { groupMark, podFilesTab, podTab, workloadKindKey, workloadOpened } from "../src/pods.ts";
 
 const host = {
   kind: "connection",
@@ -87,7 +87,26 @@ test("a workload's kind is a text of the interface", () => {
   assert.equal(workloadKindKey({ kind: "statefulSet" }), "pods.kind.statefulSet");
 });
 
-test("a pod's tab shows no files: the pod's are not its host's", () => {
+test("a pod's tab shows its container's files, not its host's (SSH-105)", () => {
   assert.equal(hasFiles(host), true);
-  assert.equal(hasFiles(podTab(host, target("trio-a"), 9, 40)), false);
+  assert.equal(filesInside(host), null, "a server's tab shows its own");
+  const logs = podTab(host, { ...target("trio-a"), container: "main", session: "logs" }, 9, 40);
+  assert.equal(hasFiles(logs), true);
+  assert.deepEqual(filesInside(logs), { kind: "pod", pod: { ...target("trio-a"), container: "main", session: "logs" } });
+});
+
+test("a pod's files are a tab of their own with no terminal, which splits into the pod's shell", () => {
+  const tab = podFilesTab(host, { ...target("trio-a"), session: "logs" }, 41);
+  assert.deepEqual(tab, {
+    ...host,
+    id: 41,
+    name: "trio-a",
+    session: { kind: "noTerminal" },
+    customName: null,
+    remoteTitle: null,
+    pod: target("trio-a"),
+    filesPanel: false,
+  });
+  assert.equal(hasFiles(tab), true);
+  assert.equal(podFilesTab(host, { ...target("trio-a"), container: "sidecar" }, 42).name, "trio-a/sidecar", "a named container is in its name");
 });

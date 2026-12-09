@@ -26,12 +26,25 @@ use super::{
 use crate::containers::{ContainerEngine, container_name};
 use crate::routes::{Asker, Unavailable};
 
-/// A container of the host whose files these are: which engine runs it, and its name, checked
-/// against the allowlist of ADR-022 before anything is sent.
+/// A container of the host whose files these are: one its engine runs, or a pod's run by the
+/// cluster its `kubectl` reaches (SSH-105), every name checked against the allowlists of
+/// ADR-022 before anything is sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Inside {
-    pub(crate) engine: ContainerEngine,
-    pub(crate) name: String,
+    pub(crate) place: Place,
+}
+
+/// Where the commands of a container's files run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// `name`, a container of the host's `engine`.
+    Engine {
+        engine: ContainerEngine,
+        name: String,
+    },
+    /// A pod's container, through the host's `kubectl`: `name` is the pod's (and its
+    /// container's, after a `/`), `args` its context, namespace, pod and container, checked.
+    Pod { name: String, args: Vec<String> },
 }
 
 impl Inside {
@@ -46,9 +59,60 @@ impl Inside {
             message: error.to_string(),
         })?;
         Ok(Inside {
-            engine,
-            name: name.to_owned(),
+            place: Place::Engine {
+                engine,
+                name: name.to_owned(),
+            },
         })
+    }
+
+    /// The container of `target`'s pod (its default one without a container named), through
+    /// the host's `kubectl` and its kubeconfig; refused with why before anything is sent when a
+    /// name is not one Kubernetes allows. `target`'s session is not used.
+    pub fn pod(target: &crate::kube::PodTarget) -> Result<Inside, FilesError> {
+        let name = match &target.container {
+            Some(container) => format!("{}/{container}", target.pod),
+            None => target.pod.clone(),
+        };
+        let args = target.exec_args().map_err(|error| FilesError::Failed {
+            path: name
+                .chars()
+                .take(crate::containers::MAX_CONTAINER_NAME)
+                .collect(),
+            message: error.to_string(),
+        })?;
+        Ok(Inside {
+            place: Place::Pod { name, args },
+        })
+    }
+
+    /// Its name, as the person knows it: the container's, or the pod's and its container's.
+    pub(crate) fn name(&self) -> &str {
+        match &self.place {
+            Place::Engine { name, .. } | Place::Pod { name, .. } => name,
+        }
+    }
+
+    /// The program on the host that runs its commands.
+    pub(crate) fn program(&self) -> &'static str {
+        match &self.place {
+            Place::Engine { engine, .. } => engine.program(),
+            Place::Pod { .. } => crate::kube::HOST_KUBECTL,
+        }
+    }
+
+    /// What runs a program in it, before the program: the engine's or `kubectl`'s `exec`, with
+    /// `-i` when the command reads its input, and the checked names written bare.
+    pub(crate) fn exec_prefix(&self, input: bool) -> String {
+        let input = if input { " -i" } else { "" };
+        match &self.place {
+            Place::Engine { engine, name } => format!("{} exec{input} {name}", engine.program()),
+            Place::Pod { args, .. } => format!(
+                "{} exec{input} {} --",
+                crate::kube::HOST_KUBECTL,
+                args.join(" ")
+            ),
+        }
     }
 }
 
@@ -64,8 +128,11 @@ const LACKING: &str = "for p in cat chmod ln mkdir mv readlink rm rmdir stat; \
 
 /// Writes the regular file `$1` to the output.
 const READ: &str = "cat -- \"$1\"";
-/// Writes what comes on the input to the file `$1`, created or emptied.
-const WRITE: &str = "cat > \"$1\"";
+/// Writes what comes on the input to the file `$1`, created or emptied. The shell stays until
+/// `cat` ends, holding the output open: containerd (a pod's, SSH-105) stops passing the input
+/// to a command once its output is closed, and a `cat` the shell became, whose output is the
+/// file, would read an early end and leave the file cut short, with a status of 0.
+const WRITE: &str = "cat > \"$1\"; exit $?";
 
 /// What the explorer does to a container's files that needs a program of its image, beyond
 /// listing them (which needs `stat`, without which the files do not open).
@@ -149,7 +216,7 @@ impl Files {
         let (status, out, _, _) = run_on(&opener, SHELL_PROBE).await?;
         if !reads_quotes_as_posix(status, &out) {
             return Err(FilesError::Failed {
-                path: inside.name.clone(),
+                path: inside.name().to_owned(),
                 message: "the host's login shell does not read commands as a POSIX shell does, \
                           so its containers' files are not reached"
                     .into(),
@@ -166,14 +233,14 @@ impl Files {
             };
             return Err(if says_no_shell(&said) {
                 FilesError::NoShellInContainer {
-                    container: inside.name.clone(),
+                    container: inside.name().to_owned(),
                 }
             } else {
                 FilesError::Failed {
-                    path: inside.name.clone(),
+                    path: inside.name().to_owned(),
                     message: format!(
                         "{} said: {}",
-                        inside.engine.program(),
+                        inside.program(),
                         said.lines().next().unwrap_or("nothing").trim()
                     ),
                 }
@@ -191,7 +258,7 @@ impl Files {
             .collect();
         if lacks.contains(&"stat") {
             return Err(FilesError::ContainerLacks {
-                container: inside.name,
+                container: inside.name().to_owned(),
                 program: "stat",
             });
         }
@@ -209,10 +276,7 @@ impl Files {
 
     /// The container whose files these are, by its name; `None` for a server's own.
     pub fn container(&self) -> Option<&str> {
-        self.opener
-            .inside
-            .as_ref()
-            .map(|inside| inside.name.as_str())
+        self.opener.inside.as_ref().map(|inside| inside.name())
     }
 
     /// What cannot be done to these files for a program their container's image lacks, and

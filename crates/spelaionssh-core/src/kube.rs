@@ -162,7 +162,7 @@ pub enum ContainerState {
 }
 
 /// The program a host runs: ADR-022's fixed program, found on the host's `PATH`.
-const HOST_KUBECTL: &str = "kubectl";
+pub(crate) const HOST_KUBECTL: &str = "kubectl";
 
 /// The exit status of a command the host's shell did not find.
 const NOT_FOUND: u32 = 127;
@@ -781,6 +781,12 @@ impl PodTarget {
             });
         }
         Ok(args)
+    }
+
+    /// Its context, namespace, pod and container as `kubectl exec`'s arguments, checked (the
+    /// files of a pod, SSH-105).
+    pub(crate) fn exec_args(&self) -> Result<Vec<String>, KubeError> {
+        self.args()
     }
 
     /// The command its session runs on an exec channel with a PTY of the host's connection: the
