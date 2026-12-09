@@ -4,6 +4,7 @@
 // for when it fails.
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { A11Y_PROBLEMS } from "./a11y.mjs";
 
 const WAIT_MS = 30_000;
 const js = (value) => JSON.stringify(value);
@@ -41,6 +42,14 @@ export class Page {
     );
     if (!found) throw new Error(`no ${what}`);
     return `[data-smoke="${mark}"]`;
+  }
+
+  /** Fails when a control on the screen in front has no name or a text lacks contrast
+   *  (`a11y.mjs`, SSH-79); `screen` says which in the failure. */
+  async accessible(screen) {
+    const problems = await this.driver.evaluate(A11Y_PROBLEMS);
+    if (problems.length > 0) throw new Error(`${screen}: ${problems.length} accessibility problems:\n  ${problems.join("\n  ")}`);
+    this.log(`${screen}: every control has a name, every text its contrast`);
   }
 
   async shot(name) {

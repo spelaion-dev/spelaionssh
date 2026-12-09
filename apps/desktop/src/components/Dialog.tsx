@@ -37,9 +37,16 @@ export function Dialog({
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
+    // What had the focus before: a terminal, the button that opened it. React removes the
+    // dialog before this effect's cleanup runs, so the browser cannot give the focus back
+    // itself, and it would be left on the page's body (SSH-79).
+    const before = document.activeElement;
     if (!dialog.open) dialog.showModal();
     dialog.querySelector<HTMLElement>("[data-autofocus]")?.focus();
-    return () => dialog.close();
+    return () => {
+      dialog.close();
+      restoreFocus(before);
+    };
   }, []);
   const sizeClass = size === "sm" ? "dialog-sm" : size === "md" ? "dialog-md" : "dialog-lg";
   const close = t("dialog.close");
@@ -87,6 +94,14 @@ export function Dialog({
       )}
     </dialog>
   );
+}
+
+/** Gives the focus back to `before` once a dialog has gone, when nothing else took it: a command
+ *  the dialog ran may have focused something on purpose (the filter, another dialog). */
+function restoreFocus(before: Element | null) {
+  const now = document.activeElement;
+  const lost = now === null || now === document.body || !now.isConnected;
+  if (lost && before instanceof HTMLElement && before.isConnected) before.focus();
 }
 
 /** A group of a dialog's body: what belongs together, divided from the next group by a
