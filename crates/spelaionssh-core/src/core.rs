@@ -664,6 +664,8 @@ impl Core {
         let path = crate::tools::find_program(&program.program)?;
         Ok(self.spawn_local(LocalStart {
             name: program.name,
+            // A container's name, from its engine: checked before it goes into a line.
+            name_from: spelaionssh_config::ValuesFrom::Elsewhere,
             key: None,
             guarded: false,
             program: path,
@@ -703,16 +705,23 @@ impl Core {
             None => crate::local::default_shell(),
         };
         let path = crate::tools::find_program(&program)?;
-        let name = if shell.name.is_empty() {
-            path.file_stem().map_or_else(
-                || program.clone(),
-                |stem| stem.to_string_lossy().into_owned(),
+        let (name, name_from) = if shell.name.is_empty() {
+            (
+                path.file_stem().map_or_else(
+                    || program.clone(),
+                    |stem| stem.to_string_lossy().into_owned(),
+                ),
+                spelaionssh_config::ValuesFrom::Person,
             )
         } else {
-            shell.name
+            (
+                shell.name,
+                crate::snippets::shell_name_from(shell.key.as_ref()),
+            )
         };
         Ok(self.spawn_local(LocalStart {
             name,
+            name_from,
             key: shell.key,
             guarded: shell
                 .environment
@@ -730,6 +739,7 @@ impl Core {
     fn spawn_local(&self, start: LocalStart) -> SessionId {
         let LocalStart {
             name,
+            name_from,
             key,
             guarded,
             program,
@@ -741,7 +751,8 @@ impl Core {
         let session = SessionId(self.shared.next_session.fetch_add(1, Ordering::Relaxed));
         let (commands, receiver) = mpsc::unbounded_channel();
         let log: Lines = Arc::default();
-        let values = crate::snippets::local_values(&self.shared.config(), &name, key.as_ref());
+        let values =
+            crate::snippets::local_values(&self.shared.config(), &name, name_from, key.as_ref());
         let state = crate::session::SessionState::Connecting {
             stage: crate::session::ConnectStage::Opening,
         };
@@ -1996,8 +2007,9 @@ impl Core {
     /// The lines a snippet's `line` (WORK-9, SSH-73) would send to each of `sessions` (each
     /// once, in the order given), `${server.…}` replaced by that session's own values, for the
     /// window to show before it sends. Nothing is sent. Refused, as [`Core::send_snippet`]
-    /// would be, when the line is not a snippet's, a session is not there, or one cannot have
-    /// it.
+    /// would be, when the line is not a snippet's, a session is not there, or one has no value
+    /// the line uses. A session whose value someone else wrote and cannot go into a line
+    /// (SSH-238) is shown refused, with the variable and why; the others keep their lines.
     pub fn preview_snippet(
         &self,
         sessions: &[SessionId],
@@ -2011,14 +2023,16 @@ impl Core {
     /// with `${server.…}` replaced by each session's own values: to each of `sessions`, each
     /// once, as [`InputOrigin::CommandBar`], never to an input group. Everything is checked and
     /// every line made before anything is sent; a session that is not connected is skipped and
-    /// never gets it later. Not kept in the command bar's history.
+    /// never gets it later. A session whose value cannot go into a line (SSH-238) gets nothing,
+    /// now or later, and is named in [`SnippetSent::refused`](crate::snippets::SnippetSent);
+    /// the others still get theirs. Not kept in the command bar's history.
     pub fn send_snippet(
         &self,
         sessions: &[SessionId],
         line: &str,
         sending: Sending,
-    ) -> Result<LineSent, crate::snippets::SnippetSendError> {
-        use crate::snippets::SnippetSendError;
+    ) -> Result<crate::snippets::SnippetSent, crate::snippets::SnippetSendError> {
+        use crate::snippets::{RefusedValue, SnippetFor, SnippetSendError, SnippetSent};
         let directory = self.shared.directory();
         let (lines, asks) = Self::snippet_lines(&directory, sessions, line)?;
         match sending {
@@ -2031,7 +2045,20 @@ impl Core {
         }
         let mut sent = Vec::new();
         let mut not_connected = Vec::new();
+        let mut refused = Vec::new();
         for line in lines {
+            let text = match line.line {
+                SnippetFor::Line(text) => text,
+                SnippetFor::Refused { field, reason } => {
+                    refused.push(RefusedValue {
+                        session: line.session,
+                        name: line.name,
+                        field,
+                        reason,
+                    });
+                    continue;
+                }
+            };
             if !line.connected {
                 not_connected.push(line.session);
                 continue;
@@ -2039,19 +2066,21 @@ impl Core {
             if let Some(entry) = directory.sessions.get(&line.session) {
                 // An actor that has ended has removed its entry already, or is about to.
                 let _ = entry.commands.send(Command::Write {
-                    bytes: format!("{}\r", line.line).into_bytes(),
+                    bytes: format!("{text}\r").into_bytes(),
                     origin: InputOrigin::CommandBar,
                 });
             }
             sent.push(line.session);
         }
-        Ok(LineSent {
+        Ok(SnippetSent {
             sent,
             not_connected,
+            refused,
         })
     }
 
-    /// Each chosen session's line, and the names of those whose connection asks first.
+    /// Each chosen session's line, and the names of those whose connection asks first and
+    /// would get one.
     fn snippet_lines(
         directory: &Directory,
         sessions: &[SessionId],
@@ -2070,13 +2099,14 @@ impl Core {
                 .sessions
                 .get(session)
                 .ok_or(SnippetSendError::NoSession(session.0))?;
-            if entry.guarded {
+            let made = crate::snippets::snippet_for(line, &entry.values)?;
+            if entry.guarded && matches!(made, crate::snippets::SnippetFor::Line(_)) {
                 asks.push(entry.summary.name.clone());
             }
             lines.push(SnippetLine {
                 session: *session,
                 name: entry.summary.name.clone(),
-                line: spelaionssh_config::expand_snippet(line, &entry.values)?,
+                line: made,
                 connected: entry.summary.state == SessionState::Connected,
             });
         }
@@ -2337,6 +2367,8 @@ async fn answer_of(channel: &mut spelaion_transport::SessionChannel) -> (u32, Ve
 /// What a local session starts with ([`Core::spawn_local`]).
 struct LocalStart {
     name: String,
+    /// Who wrote `name`: a snippet's line takes it as written only when it is the person.
+    name_from: spelaionssh_config::ValuesFrom,
     /// Its saved local shell, if it is one.
     key: Option<ConnectionKey>,
     /// Its environment type asks before it joins an input group or takes a paste of lines.

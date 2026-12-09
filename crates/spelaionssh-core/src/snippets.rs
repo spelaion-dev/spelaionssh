@@ -8,25 +8,59 @@
 //! checked, and every line made, before anything is sent: one that cannot be made, a session
 //! that is not there, or one whose connection asks first without the person's agreement, and no
 //! session gets the snippet.
+//!
+//! A value someone else wrote (a team folder's server's, a container's or a pod's name) goes in
+//! only as [`spelaionssh_config::value_refusal`] allows (SSH-238). A session whose value is
+//! refused gets no line, and is named with the variable and why; the others of the same send
+//! still get theirs. A personal server's values, and a local shell's own name, are the person's.
 
-use serde::{Deserialize, Serialize};
 use spelaionssh_config::{
     Config, ConnectionKey, Listing, ResolvedConnection, ResolvedEndpoint, ServerField,
-    ServerValues, SnippetError,
+    ServerValues, SnippetError, ValueRefusal, ValuesFrom,
 };
 
 use crate::session::SessionId;
 
+/// What one session would get of a snippet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SnippetFor {
+    /// The line, its variables replaced; Enter follows it.
+    Line(String),
+    /// Nothing: a value of its server that someone else wrote cannot go into a line.
+    Refused {
+        field: ServerField,
+        reason: ValueRefusal,
+    },
+}
+
 /// The line one session would get.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnippetLine {
     pub session: SessionId,
     /// The session's name, as the window shows it.
     pub name: String,
-    /// The line, its variables replaced; Enter follows it.
-    pub line: String,
+    pub line: SnippetFor,
     /// It is not connected: it would be skipped.
     pub connected: bool,
+}
+
+/// A session that got no line: a value of its server cannot go into one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusedValue {
+    pub session: SessionId,
+    pub name: String,
+    pub field: ServerField,
+    pub reason: ValueRefusal,
+}
+
+/// What became of a snippet: the sessions it was written to, those skipped because they were
+/// not connected (they never get it later), and those that got no line. Each in the order they
+/// were chosen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnippetSent {
+    pub sent: Vec<SessionId>,
+    pub not_connected: Vec<SessionId>,
+    pub refused: Vec<RefusedValue>,
 }
 
 /// Why a snippet was sent to none of the chosen sessions.
@@ -46,14 +80,28 @@ pub enum SnippetSendError {
     MustAsk { names: Vec<String> },
 }
 
-impl From<SnippetError> for SnippetSendError {
-    fn from(error: SnippetError) -> Self {
-        match error {
-            SnippetError::Invalid(message) => SnippetSendError::Invalid(message),
-            SnippetError::NoValue { session, field } => {
-                SnippetSendError::NoValue { session, field }
-            }
+/// What one session gets of `line`, or why no session gets it.
+pub(crate) fn snippet_for(
+    line: &str,
+    values: &ServerValues,
+) -> Result<SnippetFor, SnippetSendError> {
+    match spelaionssh_config::expand_snippet(line, values) {
+        Ok(line) => Ok(SnippetFor::Line(line)),
+        Err(SnippetError::Refused { field, reason, .. }) => {
+            Ok(SnippetFor::Refused { field, reason })
         }
+        Err(SnippetError::Invalid(message)) => Err(SnippetSendError::Invalid(message)),
+        Err(SnippetError::NoValue { session, field }) => {
+            Err(SnippetSendError::NoValue { session, field })
+        }
+    }
+}
+
+/// Who wrote what a saved connection gives: the person, unless a team folder holds it.
+fn written_by(key: Option<&ConnectionKey>) -> ValuesFrom {
+    match key.and_then(|key| key.folder.as_ref()) {
+        None => ValuesFrom::Person,
+        Some(_) => ValuesFrom::Elsewhere,
     }
 }
 
@@ -74,15 +122,24 @@ fn tags(config: &Config, key: Option<&ConnectionKey>) -> Vec<String> {
 }
 
 /// What `connection` gives a snippet. A container's session (`in_container`) has its name and
-/// tags only: its host is not where its shell runs.
+/// tags only: its host is not where its shell runs, and its name is the container's or the
+/// pod's, which the person did not write. A team folder's server's values are checked before
+/// they go into a line; a personal server's (and a quick connection's) are the person's.
 pub(crate) fn server_values(
     config: &Config,
     connection: &ResolvedConnection,
     in_container: bool,
 ) -> ServerValues {
+    let from = written_by(Some(&connection.key));
     let mut values = ServerValues {
         name: connection.name.clone(),
         tags: tags(config, Some(&connection.key)),
+        name_from: if in_container {
+            ValuesFrom::Elsewhere
+        } else {
+            from
+        },
+        server_from: from,
         ..ServerValues::default()
     };
     if in_container {
@@ -102,15 +159,24 @@ pub(crate) fn server_values(
     values
 }
 
-/// What a local shell gives a snippet: its name, and its tags when it is a saved one.
+/// What a local session gives a snippet: its name (written by `name_from`), and its tags when
+/// it is a saved local shell.
 pub(crate) fn local_values(
     config: &Config,
     name: &str,
+    name_from: ValuesFrom,
     key: Option<&ConnectionKey>,
 ) -> ServerValues {
     ServerValues {
         name: name.to_owned(),
         tags: tags(config, key),
+        name_from,
+        server_from: written_by(key),
         ..ServerValues::default()
     }
+}
+
+/// Who wrote a saved local shell's name: the person, unless a team folder holds it.
+pub(crate) fn shell_name_from(key: Option<&ConnectionKey>) -> ValuesFrom {
+    written_by(key)
 }

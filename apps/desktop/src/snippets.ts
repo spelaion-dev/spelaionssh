@@ -2,10 +2,38 @@
 // keys a snippet may have, the sessions it goes to, and the form that edits one. The
 // configuration reads and writes the files and checks every line; the core makes each
 // session's line and sends it. Nothing here sends anything.
-import type { SnippetDraft, SnippetItem } from "./bindings";
+import type { TFunction } from "i18next";
+import type { ServerFieldItem, SnippetDraft, SnippetItem, ValueRefusalItem } from "./bindings";
 import { type CommandId, isShortcut, RESERVED } from "./keymap.ts";
 
 export type Snippet = SnippetItem;
+
+/** Why `session` gets no line (SSH-238): its `field`, which the person did not write (a team
+ *  folder's, a container's), cannot go into one. The core decided it; this only words it. */
+export function valueRefusalText(
+  t: TFunction<"shell">,
+  session: string,
+  field: ServerFieldItem,
+  reason: ValueRefusalItem,
+): string {
+  const why = ((): string => {
+    switch (reason.kind) {
+      case "empty":
+        return t("shell:snippets.refusedEmpty");
+      case "leadingDash":
+        return t("shell:snippets.refusedDash");
+      case "character":
+        return t("shell:snippets.refusedCharacter", {
+          code: `U+${reason.codePoint.toString(16).toUpperCase().padStart(4, "0")}`,
+        });
+      default: {
+        const unknown: never = reason;
+        return unknown;
+      }
+    }
+  })();
+  return t("shell:snippets.refused", { session, variable: `\${server.${field}}`, why });
+}
 
 /** The snippets whose names hold every word typed, in the library's order. */
 export function matching(snippets: readonly Snippet[], query: string): Snippet[] {

@@ -5,6 +5,7 @@
 import type { TFunction } from "i18next";
 import type { ExitItem, PlanRefusal, ServerStateItem } from "./bindings";
 import { type Connection, type ConnectionKey, displayName, keyText } from "./connections";
+import { valueRefusalText } from "./snippets";
 
 /** A server the runner can offer: an SSH server whose file loads. */
 export type Candidate = { readonly key: ConnectionKey; readonly name: string; readonly detail: string };
@@ -60,6 +61,8 @@ export function planRefusalText(t: TFunction<"shell">, refusal: PlanRefusal): st
   switch (refusal.kind) {
     case "noServers":
       return t("shell:runner.noServers");
+    case "refused":
+      return valueRefusalText(t, refusal.server, refusal.field, refusal.reason);
     case "invalid":
       return t("shell:runner.invalid", { detail: refusal.message });
     case "noValue":

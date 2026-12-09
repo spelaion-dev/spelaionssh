@@ -6,6 +6,7 @@ import {
   commands,
   events,
   type PlannedServerItem_Serialize,
+  type RefusedServerItem_Serialize,
   type RunIdItem,
   type RunItem_Serialize,
   type RunOutputItem,
@@ -24,7 +25,7 @@ import {
   shown,
   tickedInOrder,
 } from "../runner";
-import type { Snippet } from "../snippets";
+import { type Snippet, valueRefusalText } from "../snippets";
 import { Dialog } from "./Dialog";
 import { TextField } from "./Fields";
 
@@ -32,7 +33,11 @@ import { TextField } from "./Fields";
  *  following the run. */
 type Phase =
   | { readonly kind: "choose" }
-  | { readonly kind: "review"; readonly servers: readonly PlannedServerItem_Serialize[] }
+  | {
+      readonly kind: "review";
+      readonly servers: readonly PlannedServerItem_Serialize[];
+      readonly refused: readonly RefusedServerItem_Serialize[];
+    }
   | { readonly kind: "results"; readonly run: RunIdItem };
 
 /** The question of the servers that ask first: before a run, or before running one again. */
@@ -166,7 +171,7 @@ export function RunnerDialog({
     } else if (result.data.kind === "refused") {
       setStatus({ kind: "said", text: planRefusalText(t, result.data.refusal) });
     } else {
-      setPhase({ kind: "review", servers: result.data.servers });
+      setPhase({ kind: "review", servers: result.data.servers, refused: result.data.refused });
     }
   };
 
@@ -352,12 +357,33 @@ export function RunnerDialog({
                 {list(guarded, t("runner.reviewGuarded"))}
               </>
             )}
+            {phase.refused.length > 0 && (
+              <>
+                <h4 className="snippet-preview-title">{t("runner.reviewRefused")}</h4>
+                <ul className="snippet-preview" aria-label={t("runner.reviewRefused")}>
+                  {phase.refused.map((server) => (
+                    <li key={keyText(server.key)} className="snippet-preview-item">
+                      <span className="snippet-preview-session">{server.name}</span>
+                      <p className="field-error" data-refused>
+                        {valueRefusalText(t, server.name, server.field, server.reason)}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
             {said}
             <div className="dialog-actions">
               <button type="button" className="button" onClick={() => setPhase({ kind: "choose" })}>
                 {t("runner.back")}
               </button>
-              <button type="button" className="button button-primary" data-autofocus onClick={() => void start("servers")}>
+              <button
+                type="button"
+                className="button button-primary"
+                data-autofocus
+                disabled={phase.servers.length === 0}
+                onClick={() => void start("servers")}
+              >
                 {t("runner.run", { count: phase.servers.length })}
               </button>
             </div>

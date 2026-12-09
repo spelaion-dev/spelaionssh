@@ -15,7 +15,9 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use spelaionssh_config::{ConnectionKey, ResolvedEndpoint, ServerField, expand_snippet};
+use spelaionssh_config::{
+    ConnectionKey, ResolvedEndpoint, ServerField, SnippetError, ValueRefusal, expand_snippet,
+};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 
@@ -69,11 +71,37 @@ pub struct PlannedServer {
     pub guarded: bool,
 }
 
+/// A server that gets no line: a value of it that someone else wrote (a team folder's server's
+/// name, host, user or a tag) cannot go into one (SSH-238). It never connects nor runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusedServer {
+    pub key: ConnectionKey,
+    pub name: String,
+    pub field: ServerField,
+    pub reason: ValueRefusal,
+}
+
+/// What `line` becomes on the servers chosen: the servers it runs on, and those that get no
+/// line. Each in the order chosen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    pub servers: Vec<PlannedServer>,
+    pub refused: Vec<RefusedServer>,
+}
+
 /// Why a line cannot run on the servers chosen. Nothing ran.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PlanError {
     #[error("no server was chosen")]
     NoServers,
+    /// No server chosen gets a line: a value of each was refused. Only starting a run (or
+    /// running a server again) says this; the plan itself lists them as [`Plan::refused`].
+    #[error("the `{field}` of {server} cannot go into a line: {reason}")]
+    Refused {
+        server: String,
+        field: ServerField,
+        reason: ValueRefusal,
+    },
     /// The line is not one line, or uses a `${…}` that is not a server's value.
     #[error("{0}")]
     Invalid(String),
@@ -418,17 +446,18 @@ fn state_words(state: &ServerState) -> String {
 impl Core {
     /// What `line` becomes on each of `servers`, in the order chosen (each once), for the
     /// person to see before anything runs. `${server.name}`, `host`, `port`, `user` and
-    /// `tags` are each server's own, as a snippet's are (WORK-9); `$$` is a `$`.
-    pub fn plan_run(
-        &self,
-        servers: &[ConnectionKey],
-        line: &str,
-    ) -> Result<Vec<PlannedServer>, PlanError> {
+    /// `tags` are each server's own, as a snippet's are (WORK-9); `$$` is a `$`. A value a team
+    /// folder wrote goes in only as [`spelaionssh_config::value_refusal`] allows (SSH-238): a
+    /// server whose value is refused is listed in [`Plan::refused`], and never runs.
+    pub fn plan_run(&self, servers: &[ConnectionKey], line: &str) -> Result<Plan, PlanError> {
         spelaionssh_config::check_snippet_line(line).map_err(PlanError::Invalid)?;
         let config = self.config_now();
         let mut planned: Vec<PlannedServer> = Vec::new();
+        let mut refused: Vec<RefusedServer> = Vec::new();
         for key in servers {
-            if planned.iter().any(|server| &server.key == key) {
+            if planned.iter().any(|server| &server.key == key)
+                || refused.iter().any(|server| &server.key == key)
+            {
                 continue;
             }
             let connection = config.resolve(key).map_err(|error| PlanError::Unknown {
@@ -443,33 +472,43 @@ impl Core {
                 });
             }
             let values = crate::snippets::server_values(&config, &connection, false);
-            let expanded = expand_snippet(line, &values).map_err(|error| match error {
-                spelaionssh_config::SnippetError::Invalid(message) => PlanError::Invalid(message),
-                spelaionssh_config::SnippetError::NoValue { session, field } => {
-                    PlanError::NoValue {
+            match expand_snippet(line, &values) {
+                Ok(expanded) => planned.push(PlannedServer {
+                    key: key.clone(),
+                    name: connection.name.clone(),
+                    line: expanded,
+                    guarded: connection.guarded(),
+                }),
+                Err(SnippetError::Refused { field, reason, .. }) => refused.push(RefusedServer {
+                    key: key.clone(),
+                    name: connection.name.clone(),
+                    field,
+                    reason,
+                }),
+                Err(SnippetError::Invalid(message)) => return Err(PlanError::Invalid(message)),
+                Err(SnippetError::NoValue { session, field }) => {
+                    return Err(PlanError::NoValue {
                         server: session,
                         field,
-                    }
+                    });
                 }
-            })?;
-            planned.push(PlannedServer {
-                key: key.clone(),
-                name: connection.name.clone(),
-                line: expanded,
-                guarded: connection.guarded(),
-            });
+            }
         }
-        if planned.is_empty() {
+        if planned.is_empty() && refused.is_empty() {
             return Err(PlanError::NoServers);
         }
-        Ok(planned)
+        Ok(Plan {
+            servers: planned,
+            refused,
+        })
     }
 
     /// Runs `line` on `servers` (WORK-11), once the person confirmed it: planned again here,
     /// so what runs is what the configuration says now, and refused whole when a server that
-    /// asks first was not confirmed apart. Every server is connected first, asking through
-    /// `asking` (the usual prompts), then the commands run, `options.at_once` at a time.
-    /// Follow it with [`Runs::subscribe`] and [`Runs::get`].
+    /// asks first was not confirmed apart. A server whose value was refused (SSH-238) is not
+    /// part of the run; when no server is left, nothing runs. Every server is connected first,
+    /// asking through `asking` (the usual prompts), then the commands run, `options.at_once`
+    /// at a time. Follow it with [`Runs::subscribe`] and [`Runs::get`].
     pub fn start_run(
         &self,
         servers: &[ConnectionKey],
@@ -478,7 +517,7 @@ impl Core {
         confirmation: Confirmation,
         asking: Asking,
     ) -> Result<RunId, StartError> {
-        let planned = self.plan_run(servers, line)?;
+        let planned = runnable(self.plan_run(servers, line)?)?;
         confirmed(&planned, confirmation)?;
         let options = RunOptions {
             at_once: options.at_once.clamp(1, MOST_AT_ONCE),
@@ -515,7 +554,7 @@ impl Core {
             .server
             .key
             .clone();
-        let planned = self.plan_run(std::slice::from_ref(&key), &summary.line)?;
+        let planned = runnable(self.plan_run(std::slice::from_ref(&key), &summary.line)?)?;
         confirmed(&planned, confirmation)?;
         let server = planned
             .into_iter()
@@ -546,6 +585,20 @@ impl Core {
             asking,
         ));
         Ok(())
+    }
+}
+
+/// The servers of `plan` that run; refused, naming the first server refused, when none does.
+fn runnable(plan: Plan) -> Result<Vec<PlannedServer>, PlanError> {
+    let Plan { servers, refused } = plan;
+    match (servers.is_empty(), refused.into_iter().next()) {
+        (true, Some(first)) => Err(PlanError::Refused {
+            server: first.name,
+            field: first.field,
+            reason: first.reason,
+        }),
+        (true, None) => Err(PlanError::NoServers),
+        (false, _) => Ok(servers),
     }
 }
 

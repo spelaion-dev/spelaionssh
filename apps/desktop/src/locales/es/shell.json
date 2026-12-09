@@ -1837,7 +1837,11 @@
     "send": "Enviar",
     "invalid": "El fragmento no se puede enviar: {{detail}}",
     "noValue": "{{session}} no tiene {{variable}}: el fragmento no va a ninguna sesión.",
-    "gone": "Una de las sesiones elegidas ya no está."
+    "gone": "Una de las sesiones elegidas ya no está.",
+    "refused": "{{session}} no recibe la línea: su {{variable}}, que no escribiste tú, {{why}}. Un valor así solo entra en una línea con letras y cifras ASCII y . _ - : @ /.",
+    "refusedEmpty": "está vacío",
+    "refusedDash": "empieza por «-»",
+    "refusedCharacter": "tiene el carácter {{code}}"
   },
   "titleBar": {
     "label": "Barra de título",
@@ -1870,6 +1874,7 @@
     "reviewIntro": "El comando tal como lo recibirá cada servidor (servidores: {{count}}). Aún no se ha ejecutado nada.",
     "reviewServers": "Servidores",
     "reviewGuarded": "Servidores que preguntan antes: se confirman aparte",
+    "reviewRefused": "Servidores sin línea: no se ejecutan en ellos",
     "back": "Atrás",
     "run": "Ejecutarlo ({{count}})",
     "guardedTitle": "Ejecutar en servidores que preguntan antes",

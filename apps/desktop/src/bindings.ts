@@ -2474,12 +2474,18 @@ export type PersonActionItem = "acceptKey" | "giveSecret" | "checkKey";
 
 export type PlanOutcome = PlanOutcome_Serialize | PlanOutcome_Deserialize;
 
-export type PlanOutcome_Deserialize = { kind: "planned"; servers: PlannedServerItem_Deserialize[] } | { kind: "refused"; refusal: PlanRefusal };
+export type PlanOutcome_Deserialize = 
+/**  The servers the line runs on, and those that get no line. */
+{ kind: "planned"; servers: PlannedServerItem_Deserialize[]; refused: RefusedServerItem_Deserialize[] } | { kind: "refused"; refusal: PlanRefusal };
 
-export type PlanOutcome_Serialize = { kind: "planned"; servers: PlannedServerItem_Serialize[] } | { kind: "refused"; refusal: PlanRefusal };
+export type PlanOutcome_Serialize = 
+/**  The servers the line runs on, and those that get no line. */
+{ kind: "planned"; servers: PlannedServerItem_Serialize[]; refused: RefusedServerItem_Serialize[] } | { kind: "refused"; refusal: PlanRefusal };
 
 /**  Why a line cannot run on the servers chosen. */
-export type PlanRefusal = { kind: "noServers" } | { kind: "invalid"; message: string } | { kind: "noValue"; server: string; field: ServerFieldItem } | { kind: "notSsh"; server: string } | { kind: "unknown"; server: string; message: string };
+export type PlanRefusal = { kind: "noServers" } | 
+/**  No server chosen gets a line: this one's value was refused (the first of them). */
+{ kind: "refused"; server: string; field: ServerFieldItem; reason: ValueRefusalItem } | { kind: "invalid"; message: string } | { kind: "noValue"; server: string; field: ServerFieldItem } | { kind: "notSsh"; server: string } | { kind: "unknown"; server: string; message: string };
 
 /**  What a server will get. */
 export type PlannedServerItem = PlannedServerItem_Serialize | PlannedServerItem_Deserialize;
@@ -3110,6 +3116,42 @@ export type RefusalItem_Serialize =
 { kind: "wouldNotReadBack"; file: string; detail: string } | 
 /**  The system refused to read or write a file: which, and the system's words. */
 { kind: "io"; file: string; detail: string };
+
+/**
+ *  A server that gets no line (SSH-238): a value of it that a team folder wrote cannot go into
+ *  one. It never connects nor runs.
+ */
+export type RefusedServerItem = RefusedServerItem_Serialize | RefusedServerItem_Deserialize;
+
+/**
+ *  A server that gets no line (SSH-238): a value of it that a team folder wrote cannot go into
+ *  one. It never connects nor runs.
+ */
+export type RefusedServerItem_Deserialize = {
+	key: ConnectionKeyItem_Deserialize,
+	name: string,
+	field: ServerFieldItem,
+	reason: ValueRefusalItem,
+};
+
+/**
+ *  A server that gets no line (SSH-238): a value of it that a team folder wrote cannot go into
+ *  one. It never connects nor runs.
+ */
+export type RefusedServerItem_Serialize = {
+	key: ConnectionKeyItem_Serialize,
+	name: string,
+	field: ServerFieldItem,
+	reason: ValueRefusalItem,
+};
+
+/**  A chosen session that got no line: a value of its server cannot go into one. */
+export type RefusedValueItem = {
+	session: SessionIdItem,
+	name: string,
+	field: ServerFieldItem,
+	reason: ValueRefusalItem,
+};
 
 export type RendererItem = "webgl" | "dom";
 
@@ -3787,6 +3829,11 @@ export type SnippetDraft = {
 	button: boolean,
 };
 
+/**  What one chosen session would get. */
+export type SnippetGetsItem = { kind: "line"; line: string } | 
+/**  Nothing: this value of its server cannot go into a line. */
+{ kind: "refused"; field: ServerFieldItem; reason: ValueRefusalItem };
+
 /**  What became of one snippet of an import. */
 export type SnippetImportItem = { kind: "imported"; id: string } | 
 /**  One of that id is here: left as it is. */
@@ -3846,15 +3893,18 @@ export type SnippetLibrary_Serialize = {
 export type SnippetLineItem = {
 	session: SessionIdItem,
 	name: string,
-	line: string,
+	gets: SnippetGetsItem,
 	/**  It is not connected: it would be skipped. */
 	connected: boolean,
 };
 
 /**  What became of a snippet sent. */
 export type SnippetOutcome = 
-/**  As the command bar's line: sent, or the names of the sessions that ask first. */
-{ kind: "line"; outcome: LineOutcome } | { kind: "refused"; refusal: SnippetRefusal };
+/**
+ *  As the command bar's line: sent, or the names of the sessions that ask first; and the
+ *  chosen sessions that get no line (SSH-238), sent or not.
+ */
+{ kind: "line"; outcome: LineOutcome; refused: RefusedValueItem[] } | { kind: "refused"; refusal: SnippetRefusal };
 
 /**  The lines a snippet would send, or why it cannot be sent. */
 export type SnippetPreview = { kind: "lines"; lines: SnippetLineItem[] } | { kind: "refused"; refusal: SnippetRefusal };
@@ -4269,6 +4319,19 @@ export type UserValuesItem_Serialize = {
 	 */
 	variablesProblem: FileProblemItem_Serialize | null,
 };
+
+/**
+ *  Why a value someone else wrote (a team folder's server's, a container's name) cannot go into
+ *  a line (SSH-238).
+ */
+export type ValueRefusalItem = { kind: "empty" } | 
+/**  It would be read as an option. */
+{ kind: "leadingDash" } | 
+/**
+ *  It holds a character that is not an ASCII letter or digit nor one of `. _ - : @ /`: the
+ *  first one, by its code point.
+ */
+{ kind: "character"; codePoint: number };
 
 /**  A variable of `user.toml`, as this person gave it. */
 export type VariableItem = {

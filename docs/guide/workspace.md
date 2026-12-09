@@ -240,6 +240,9 @@ a folder's menu in the tree, opens the command runner. A folder's menu ticks tha
 servers. Tick servers with the filter and **Tick those shown**, write one line or choose a
 snippet, and press **Review**. `${server.name}`, `${server.host}`, `${server.port}`,
 `${server.user}` and `${server.tags}` are each server's own, as in a snippet; `$$` writes a `$`.
+A value a team folder wrote goes in only when it holds nothing but ASCII letters, digits and
+`. _ - : @ /` and does not start with `-`. A server with any other value gets no line. The
+review lists it apart and says which value and why, and the command never runs on it.
 
 The review shows the command as each server will get it. Nothing has run yet. Servers whose
 environment type asks first, such as Production, are listed apart. **Run it** asks about those
