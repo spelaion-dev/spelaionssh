@@ -145,6 +145,35 @@ for from the terminal's menu; states of the page only, kept while the explorer i
 
 The smoke test follows a `cd` with the sh snippet in testing/docker's target, opens a name it
 printed and downloads it.
+Files dropped on a terminal (SSH-150, FILE-10): `components/TerminalDrop.tsx`, inside
+`TerminalWithFiles`, listens to Tauri's drop (`onDragDropEvent`). A drop is the terminal's when
+the element under it is a `.terminal-host` inside its tab split; the explorer's own listener
+takes only drops on its section, so the two never both act. `src/terminalDrop.ts` holds the
+logic that needs no window:
+- `dropPlan` decides the drop from the files and the reported directory: no files (Telnet, a
+  local shell, this machine's container) says so and does nothing; a reported directory is
+  where the files go, shown over the terminal while they are over it; without one it asks.
+- The drop opens a files channel of its own for the session's server or container (`files_open`
+  / `files_open_container`, on the session's connection as ADR-021 reuses it), closed once the
+  uploads are queued, cancelled or failed: the queue holds what it needs. Then it uses
+  `upload_place` and `transfer_upload`, as the explorer does, with the same "already there"
+  question (`ExistsDialog`).
+- "Upload where?" starts from the explorer's folder when it is open (`BesideTerminal.onFolder`),
+  else from the home folder. It takes an absolute path or one under `~` (`typedFolder`) and
+  shows `FollowSnippet`, so the next drop asks nothing.
+- A guarded server asks first, naming the directory and its type (in the "where" question,
+  as a warning).
+- A notice at the foot of the tab names the directory and has "Show transfers".
+
+Nothing is typed into the shell. A drop goes to that session only, in an input group too:
+uploading to every member is not built. The smoke test drives it with Tauri's own
+`tauri://drag-*` events, emitted from the page:
+- before the snippet, the drop asks where;
+- after a `cd`, three files and a folder arrive there, while a `cat` reading the terminal gets
+  0 bytes;
+- a local shell says it has no files.
+
+A real drag from Explorer, Finder or a Linux file manager is not driven by the smoke test.
 The transfers panel (SSH-55, FILE-4): a view of the side panel, "Transfers" in the activity bar
 with the count of jobs that still have work. It lists the core's queue (`transfers_list`) and
 keeps it from `TransferChanged`, which every window receives; `QueueKeeper` in

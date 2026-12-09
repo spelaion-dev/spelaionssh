@@ -478,6 +478,127 @@ async function terminalPaths(page) {
   await page.waitFor("the explorer hidden", `!${explorer()}`);
 }
 
+/** Files from the system's file manager over and onto a terminal (SSH-150), as Tauri's own drop
+ *  events, which the window cannot tell from a real drag: at the middle of `terminal`, in
+ *  physical pixels. Returns what the terminal showed while they were over it, and drops them
+ *  only with `drop`. */
+async function dragOntoTerminal(paths, { drop = true, terminal = `document.querySelector('.tab-panel:not([hidden]) .terminal-host')` } = {}) {
+  return driver.evaluate(`(async () => {
+    const r = (${terminal}).getBoundingClientRect();
+    const s = window.devicePixelRatio;
+    const position = { x: (r.left + r.width / 2) * s, y: (r.top + r.height / 2) * s };
+    const emit = (event, payload) => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event, payload });
+    const paths = ${JSON.stringify(paths)};
+    await emit('tauri://drag-enter', { paths, position });
+    await emit('tauri://drag-over', { position });
+    let over = '';
+    for (let i = 0; i < 50 && over === ''; i++) {
+      await new Promise((done) => setTimeout(done, 50));
+      over = document.querySelector('.terminal-drop')?.textContent ?? '';
+    }
+    if (${drop}) await emit('tauri://drag-drop', { paths, position });
+    else await emit('tauri://drag-leave', null);
+    return over;
+  })()`);
+}
+
+/** What a drop on the terminal said, at the foot of its tab. */
+function dropNotice() {
+  return `document.querySelector('.tab-panel:not([hidden]) .terminal-drop-notice')`;
+}
+
+async function dismissDropNotice(page) {
+  const close = await page.mark("the drop's notice's close", `${dropNotice()}?.querySelector('.icon-button')`);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(close)}).click()`);
+  await page.waitFor("the drop's notice gone", `!${dropNotice()}`);
+}
+
+/** Waits until the uploads into the folder `remote` are all done, and returns how many there
+ *  were: only those, as an earlier step may leave its own jobs in the queue. Then clears the
+ *  finished ones. */
+async function transfersDone(page, remote) {
+  const ours = `jobs.filter((job) => job.direction === 'upload' && job.remote.startsWith(${JSON.stringify(`${remote}/`)}))`;
+  const count = await page.waitFor(
+    `the uploads into ${remote} done in the queue`,
+    `window.__TAURI_INTERNALS__.invoke('transfers_list').then((jobs) => ${ours}).then((ours) => ours.length > 0 && ours.every((job) => job.state.kind === 'done') && ours.length)`,
+  );
+  await driver.evaluate(`window.__TAURI_INTERNALS__.invoke('transfers_clear_finished')`);
+  return count;
+}
+
+/** SSH-150 (FILE-10), before the shell reports its directory: a file dropped on the terminal
+ *  asks where it goes, from the home folder (the explorer is hidden), with the snippet that
+ *  would make the shell say it; the folder typed gets it, through the queue. */
+async function dropAsksWhere(page) {
+  const local = mkdtempSync(join(tmpdir(), "spelaion-drop-"));
+  writeFileSync(join(local, "asked.txt"), "asked-here\n");
+  const remote = `/tmp/spelaion-drop-asked-${process.pid}`;
+  await page.typeInTerminal(`mkdir -p ${remote} && echo drop-made-$((6*7))`);
+  await page.waitForTerminal("drop-made-42");
+  const over = await dragOntoTerminal([join(local, "asked.txt")]);
+  if (!over.includes("you will be asked where")) throw new Error(`over the terminal it said: ${JSON.stringify(over)}`);
+  const field = await page.mark("the folder asked for", `document.querySelector('dialog[open] input.input-code')`);
+  const start = await driver.evaluate(`document.querySelector(${JSON.stringify(field)}).value`);
+  if (!start.startsWith("/")) throw new Error(`the question started from ${JSON.stringify(start)}, not the home folder`);
+  if (!(await driver.evaluate(`(document.querySelector('dialog[open] .files-snippet-code')?.textContent ?? '').startsWith('__spelaion_cwd')`))) {
+    throw new Error("the question did not offer the snippet");
+  }
+  await page.shot("05b-drop-asks-where");
+  await driver.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(field)});
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, ${JSON.stringify(`${remote}/`)});
+    e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  const upload = await page.mark("the question's Upload", `[...document.querySelectorAll('dialog[open] button[type=submit]')].find((b) => b.textContent.trim() === 'Upload')`);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(upload)}).click()`);
+  await page.waitFor("the upload queued", `(${dropNotice()}?.textContent ?? '').includes(${JSON.stringify(`Queued to upload to ${remote} (1).`)})`);
+  await transfersDone(page, remote);
+  await page.typeInTerminal(`cat ${remote}/asked.txt && rm -rf ${remote}`);
+  await page.waitForTerminal("asked-here");
+  await dismissDropNotice(page);
+  rmSync(local, { recursive: true, force: true });
+  log(`a file dropped on a shell that reports nothing asked where (from ${start}) and went to ${remote}`);
+}
+
+/** SSH-150 (FILE-10), once the shell reports its directory: three files and a folder dropped
+ *  on the terminal after a `cd` arrive in that directory through the queue, the directory shown
+ *  while they are over it; and not one byte reaches the shell: a `cat` reading the terminal
+ *  meanwhile gets nothing. "Show transfers" opens the queue. */
+async function dropWhereTheShellIs(page) {
+  const local = mkdtempSync(join(tmpdir(), "spelaion-drop-"));
+  for (const name of ["a.txt", "b.txt", "c.txt"]) writeFileSync(join(local, name), `${name}\n`);
+  mkdirSync(join(local, "sub dir"));
+  writeFileSync(join(local, "sub dir", "inner.txt"), "inner\n");
+  const paths = ["a.txt", "b.txt", "c.txt", "sub dir"].map((name) => join(local, name));
+  const remote = `/tmp/spelaion-drop-${process.pid}`;
+  const input = `/tmp/spelaion-drop-input-${process.pid}`;
+  await page.typeInTerminal(`mkdir -p ${remote} && cd ${remote}`);
+  const deadline = Date.now() + 30_000;
+  let over = "";
+  while (!over.includes(remote)) {
+    if (Date.now() > deadline) throw new Error(`over the terminal it said: ${JSON.stringify(over)}`);
+    over = await dragOntoTerminal(paths, { drop: false });
+  }
+  if (over !== `Drop to upload to ${remote}`) throw new Error(`over the terminal it said: ${JSON.stringify(over)}`);
+  // Whatever reached the shell's input now would be in this file.
+  await page.typeInTerminal(`timeout 12 cat > ${input}; echo "input-bytes:$(wc -c < ${input} | tr -d ' ')"`);
+  await dragOntoTerminal(paths);
+  await page.waitFor("the uploads queued", `(${dropNotice()}?.textContent ?? '').includes(${JSON.stringify(`Queued to upload to ${remote} (4).`)})`);
+  await page.shot("05c-dropped-on-terminal");
+  const show = await page.mark("the notice's Show transfers", `[...(${dropNotice()}?.querySelectorAll('button') ?? [])].find((b) => b.textContent.trim() === 'Show transfers')`);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(show)}).click()`);
+  await page.waitFor("the transfers panel", `!!document.getElementById('transfers-panel')`);
+  const count = await transfersDone(page, remote);
+  if (count !== 4) throw new Error(`the queue had ${count} transfers, not 4`);
+  await driver.evaluate(`document.querySelector('button[aria-controls="transfers-panel"]').click()`);
+  await page.waitFor("the transfers panel hidden", `!document.getElementById('transfers-panel')`);
+  await page.waitForTerminal("input-bytes:0");
+  await page.typeInTerminal(`echo "listing:$(ls -A | sort | tr '\\n' ',')inner:$(cat 'sub dir/inner.txt')"`);
+  await page.waitForTerminal("listing:a.txt,b.txt,c.txt,sub dir,inner:inner");
+  await page.typeInTerminal(`cd / && rm -rf ${remote} ${input}`);
+  await dismissDropNotice(page);
+  rmSync(local, { recursive: true, force: true });
+  log(`three files and a folder dropped on the terminal went to ${remote} through the queue, and the shell's input got nothing`);
+}
+
 /** The rectangles of the tab in front and of its terminals, `[panel, ...terminals]`. */
 function boxes() {
   return driver.evaluate(`(() => {
@@ -589,6 +710,16 @@ async function localShell(page) {
   // Named by its program (pwsh, bash, zsh…), which the system chose.
   const name = await driver.evaluate(`document.querySelector('[role=tab][aria-selected=true] .tab-name').textContent.trim()`);
   log(`the local shell's tab is "${name}"`);
+  // A local shell has no files: a drop on it says so, and nothing is queued (SSH-150).
+  const jobs = `window.__TAURI_INTERNALS__.invoke('transfers_list').then((jobs) => jobs.length)`;
+  const queued = await driver.evaluate(jobs);
+  const over = await dragOntoTerminal([join(here, "run.mjs")]);
+  if (!over.includes("This session has no files")) throw new Error(`over the local shell it said: ${JSON.stringify(over)}`);
+  await page.waitFor("the drop said no files", `(${dropNotice()}?.textContent ?? '').startsWith('Nothing was uploaded')`);
+  if ((await driver.evaluate(jobs)) !== queued) {
+    throw new Error("a drop on a local shell queued a transfer");
+  }
+  await dismissDropNotice(page);
   await page.closeTab(name, { asks: true });
 }
 
@@ -1366,8 +1497,12 @@ async function scenario(page) {
   await page.shot("05a-key-exchange");
 
   if (config.shell === "sh") {
+    step = "files dropped on a terminal whose shell reports nothing ask where they go (SSH-150)";
+    await dropAsksWhere(page);
     step = "the explorer follows the shell's directory, and opens and downloads a path selected in the terminal";
     await terminalPaths(page);
+    step = "files dropped on the terminal go up to the directory its shell reported, and nothing is typed (SSH-150)";
+    await dropWhereTheShellIs(page);
   } else {
     log("SSH-58's step skipped: the server's shell is cmd, which has no snippet");
   }

@@ -66,6 +66,9 @@ export type BesideTerminal = {
   readonly asked: { readonly id: number; readonly action: PathAction; readonly text: string } | null;
   /** The path numbered `id` was acted on: it is not acted on again. */
   readonly onAnswered: (id: number) => void;
+  /** The folder it shows, once open; `null` when it closes (SSH-150: where a drop on the
+   *  terminal asks from). */
+  readonly onFolder: (folder: string | null) => void;
 };
 
 /** An entry being dragged, and where the pointer is. */
@@ -236,6 +239,10 @@ export function FileExplorer({
   }, [path, reload]);
   const pathNow = useRef(path);
   pathNow.current = path;
+  const onFolder = terminal?.onFolder;
+  const shownFolder = opened.kind === "open" ? path : null;
+  useEffect(() => onFolder?.(shownFolder), [onFolder, shownFolder]);
+  useEffect(() => () => onFolder?.(null), [onFolder]);
   useEffect(() => {
     const listening = events.transferChanged.listen(({ payload }) => {
       const kind = ours.current.get(payload.id);
@@ -704,7 +711,7 @@ export function FileExplorer({
           <span>{t("files.containerLacks", { programs: lackingPrograms.join(", ") })}</span>
         </p>
       )}
-      {terminal?.follow && terminal.directory === null && <FollowSnippet />}
+      {terminal?.follow && terminal.directory === null && <FollowSnippet text={t("files.followWaiting")} />}
       {problem !== null && (
         <div className="files-problem" role="alert">
           <Icon name="error" />
@@ -923,7 +930,8 @@ function editText(state: EditStateItem): { readonly key: string; readonly values
 /** Following the terminal, before its shell has said where it is: what to add to the shell's
  *  startup file so that it does (OSC 7), for the shell the person picks, and a button that
  *  copies it. Nothing is sent to the shell: the person adds it. */
-function FollowSnippet() {
+/** The snippet that makes a shell report its directory, under `text` (what it is for). */
+export function FollowSnippet({ text: about }: { text: string }) {
   const { t } = useTranslation("shell");
   const id = useId();
   const [shell, setShell] = useState<SnippetShell>("bash");
@@ -931,7 +939,7 @@ function FollowSnippet() {
   const text = snippet(shell);
   return (
     <div className="files-snippet">
-      <p className="files-snippet-text">{t("files.followWaiting")}</p>
+      <p className="files-snippet-text">{about}</p>
       <div className="files-snippet-bar">
         <label htmlFor={`${id}-shell`}>{t("files.snippetShell")}</label>
         <select
@@ -978,7 +986,7 @@ function canDownload(entry: Entry): boolean {
 
 /** Something is already where a download goes: replace it, continue it from what is there, or
  *  skip what exists. Cancel, which has the focus, queues nothing. */
-function ExistsDialog({
+export function ExistsDialog({
   text,
   onCancel,
   onChoose,

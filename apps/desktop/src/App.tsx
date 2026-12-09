@@ -97,7 +97,7 @@ import {
 import { followSettings, type Settings, type SettingsCategory } from "./settings";
 import { PANE_KEYS, paneKey } from "./shortcuts";
 import { type Direction, focusedOf, neighbour, panesOf, resized, swapped, tiled, withSizes } from "./panes";
-import { CONNECTIONS, HIDDEN, pressed, type SidePanel, toggled } from "./sidePanel";
+import { CONNECTIONS, HIDDEN, pressed, type SidePanel, TRANSFERS, toggled } from "./sidePanel";
 import { activeCount } from "./transfers";
 import { bindings, type CommandId, commandFor, isShellKey, keysOf, needsTab, setKeysInForce } from "./keymap";
 import { CommandPalette } from "./components/CommandPalette";
@@ -1314,6 +1314,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                         onKnownHosts={openKnownHosts}
                         onConnect={() => connectWaiting(paneId)}
                         onShowFiles={() => setTabs((current) => withFilesPanel(current, paneId, true))}
+                        onShowTransfers={() => setPanel(TRANSFERS)}
                         groupSize={mark?.size ?? null}
                       />
                     </div>
@@ -1660,6 +1661,7 @@ function TabContent({
   onKnownHosts,
   onConnect,
   onShowFiles,
+  onShowTransfers,
   groupSize,
 }: {
   tab: Tab;
@@ -1697,6 +1699,8 @@ function TabContent({
   onConnect: () => void;
   /** Shows the files panel beside its terminal (SSH-58). */
   onShowFiles: () => void;
+  /** Shows the transfers panel (SSH-150: files dropped on the terminal were queued). */
+  onShowTransfers: () => void;
   /** How many sessions its input group has, when it is in one (ADR-009): a paste of several
    *  lines says so. */
   groupSize: number | null;
@@ -1826,6 +1830,7 @@ function TabContent({
               searchAsked={searchAsked}
               onTitle={(title) => onTitle(session.session, title)}
               files={hasFiles(tab) ? { connection: tab.key, name: tab.name, container: tab.container, shown: tab.filesPanel, onShow: onShowFiles } : null}
+              onShowTransfers={onShowTransfers}
             />
           )}
           {logsOpen.has(session.session) && (
