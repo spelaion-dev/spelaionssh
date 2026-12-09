@@ -3426,6 +3426,11 @@ export type ReasonItem_Deserialize =
 { kind: "noSftp"; detail: string } | { kind: "noSuchFile"; path: string } | { kind: "permissionDenied"; path: string } | 
 /**  The server refused: the path, and its words. */
 { kind: "fileFailed"; path: string; detail: string } | { kind: "notARegularFile"; path: string } | 
+/**
+ *  An upload's temporary file could not be kept to itself on the server; nothing was
+ *  replaced.
+ */
+{ kind: "uploadNotProtected"; path: string } | 
 /**  A folder being downloaded lists a name that cannot be a file's name here. */
 { kind: "unsafeName"; folder: string; name: string } | { kind: "fileTimedOut"; path: string } | { kind: "connectionLost"; path: string; server: string } | { kind: "channelClosed"; path: string; server: string } | { kind: "unknownNameEncoding"; encoding: string } | { kind: "notInNameEncoding"; name: string; encoding: string } | { kind: "notAFolder"; path: string } | 
 /**  The home folder is not known: the system's words. */
@@ -3590,6 +3595,11 @@ export type ReasonItem_Serialize =
 { kind: "noSftp"; detail: string } | { kind: "noSuchFile"; path: string } | { kind: "permissionDenied"; path: string } | 
 /**  The server refused: the path, and its words. */
 { kind: "fileFailed"; path: string; detail: string } | { kind: "notARegularFile"; path: string } | 
+/**
+ *  An upload's temporary file could not be kept to itself on the server; nothing was
+ *  replaced.
+ */
+{ kind: "uploadNotProtected"; path: string } | 
 /**  A folder being downloaded lists a name that cannot be a file's name here. */
 { kind: "unsafeName"; folder: string; name: string } | { kind: "fileTimedOut"; path: string } | { kind: "connectionLost"; path: string; server: string } | { kind: "channelClosed"; path: string; server: string } | { kind: "unknownNameEncoding"; encoding: string } | { kind: "notInNameEncoding"; name: string; encoding: string } | { kind: "notAFolder"; path: string } | 
 /**  The home folder is not known: the system's words. */

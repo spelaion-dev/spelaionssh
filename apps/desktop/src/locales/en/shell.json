@@ -318,6 +318,7 @@
       "permissionDenied": "{{path}}: permission denied.",
       "fileFailed": "{{path}}: the server said: {{detail}}",
       "notARegularFile": "{{path}} is not a regular file, so it is not opened.",
+      "uploadNotProtected": "{{path}}: the server could not keep the upload's temporary file to itself, so nothing was replaced.",
       "unsafeName": "{{folder}}: the server lists “{{name}}”, which cannot be a file's name here, so the folder is not downloaded.",
       "fileTimedOut": "{{path}}: the server did not answer in time.",
       "connectionLost": "{{path}}: the connection to {{server}} was lost.",

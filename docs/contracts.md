@@ -718,9 +718,16 @@ impl Files {
     name, with the mode any new file gets there. A resumed download appends to the file it
     left while that is a regular file with one link and no longer than the source; any other
     existing file gets its prefix copied into a new file renamed over it.
-  - `WhenExists` is the window's answer for the batch: replace, skip or resume. Resuming
-    appends to a download's local file, or to an upload's partial file on the server, which
-    is renamed over its name once whole; a cancelled upload removes its partial file.
+  - `WhenExists` is the window's answer for the batch: replace, skip or resume. An upload is
+    staged in a private folder of its own beside its target (`.spelaion-upload-*`, mode 0700,
+    its file made with `O_EXCL` and no mode asked, so it gets the folder's group and the
+    server's umask) and renamed over the target once whole. A resumed upload continues from
+    the last offset the server confirmed (every 64 MiB, and at a pause), without reading
+    anything back, while the local file has the same size and modification time and the
+    staging is still its own; otherwise it starts over. A cancelled upload removes its
+    staging; a failed one cleared from the list does once its server's files are open again.
+    A staging that stops being the upload's own is never written, published or removed:
+    `FilesError::UploadNotProtected`.
   - Links, FIFOs, sockets and devices in a tree are left, never opened.
 - **As another user** (FILE-8, SSH-59): `Core::open_files_as(key, user, interaction)` starts
   the server's SFTP program through `sudo -u <user>` for the explorer and every transfer of

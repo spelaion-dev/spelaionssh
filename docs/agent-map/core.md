@@ -494,6 +494,24 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   other links gets its prefix copied into a new file instead. SCP and container downloads
   write to the same prepared handle as SFTP. `tests/download_names.rs` holds an SFTP server
   of its own whose listings hold names that are paths.
+- **Upload staging** (`src/files/upload.rs`, SSH-257): SFTP v3 has no directory-relative
+  open and no inode, so the path is kept honest by the staging folder: made with `mkdir`
+  (0700) beside the target, its file with `O_EXCL` and empty attributes, then checked with
+  `lstat` to be a folder of this account's (the uid `fstat` gives the file just made), mode
+  0700, holding a file of this account's. Once that holds, no other account can change what
+  the folder holds; nothing is written before. It is always in the target's own folder: never
+  the home folder (the rename would cross filesystems, and the file would lose a setgid
+  folder's group and the umask), and no ancestor is judged. A path the server resolves to
+  `/X:/…` is Windows' OpenSSH, which reports uid 0 and made-up modes (`/` is 0o377): there
+  only each entry's kind is checked, the folder's ACLs (inherited from the target's) keeping
+  it, and an upload is never resumed. The queue confirms an offset at each 64 MiB checkpoint
+  (a flush waits for the pipelined writes) and at a pause; a resume truncates to it and seeks,
+  reading nothing back. What is not the upload's own any more is never written, renamed or
+  removed. SCP and containers hold their private stage as a working directory, checked by
+  inode (`stat -c %a:%d:%i`), while receiving bytes and restart the file on retry.
+  `tests/upload_staging.rs` holds an SFTP server of its own that answers as Windows does and
+  as another account acting at the worst moment would; testing/docker's target has a setgid
+  team folder on a tmpfs of its own (`/srv/team`).
 - **A stopped SFTP session says what ended (SSH-198)**: when a channel ends under it,
   `russh-sftp` answers the waiting requests "sender dropped" and later ones "session closed"
   (`UnexpectedBehavior`, also inside the `io::Error` of a file's read or write). Every SFTP

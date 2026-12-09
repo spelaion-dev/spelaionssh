@@ -121,7 +121,9 @@ async fn a_server_without_sftp_is_browsed_and_transferred_by_commands_and_scp() 
     assert_eq!(kind_of(b"folder"), Some(EntryKind::Folder));
     assert_eq!(kind_of(b"link"), Some(EntryKind::Link));
     assert!(
-        listed.iter().all(|e| !e.name.ends_with(b".spelaion-part")),
+        listed
+            .iter()
+            .all(|e| !e.name.starts_with(b".spelaion-upload-")),
         "no partial file left"
     );
     assert_eq!(

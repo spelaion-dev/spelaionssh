@@ -608,6 +608,11 @@ pub enum ReasonItem {
     NotARegularFile {
         path: String,
     },
+    /// An upload's temporary file could not be kept to itself on the server; nothing was
+    /// replaced.
+    UploadNotProtected {
+        path: String,
+    },
     /// A folder being downloaded lists a name that cannot be a file's name here.
     UnsafeName {
         folder: String,
@@ -1413,6 +1418,7 @@ pub fn files(error: FilesError) -> Reasoned {
         }
         .into(),
         FilesError::NotARegularFile { path, .. } => ReasonItem::NotARegularFile { path }.into(),
+        FilesError::UploadNotProtected { path } => ReasonItem::UploadNotProtected { path }.into(),
         FilesError::UnsafeName { folder, name } => ReasonItem::UnsafeName { folder, name }.into(),
         FilesError::TimedOut { path } => ReasonItem::FileTimedOut { path }.into(),
         FilesError::Local { path, message } => ReasonItem::Io {
@@ -2624,6 +2630,14 @@ mod tests {
                 ReasonItem::NotInNameEncoding {
                     name: "año".into(),
                     encoding: "us-ascii".into(),
+                },
+            ),
+            (
+                FilesError::UploadNotProtected {
+                    path: "/srv/team/plan.txt".into(),
+                },
+                ReasonItem::UploadNotProtected {
+                    path: "/srv/team/plan.txt".into(),
                 },
             ),
             (
