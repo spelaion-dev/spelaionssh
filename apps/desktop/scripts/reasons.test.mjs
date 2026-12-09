@@ -23,9 +23,12 @@ function translator(locale) {
   };
 }
 
-/** The kinds a union of the bindings names, so a new one with no example here fails. */
+/** The kinds a union of the bindings names, so a new one with no example here fails. A type
+ *  the bindings write as `<type>_Serialize | <type>_Deserialize` is read from its `_Serialize`
+ *  half, the one the page receives. */
 function kindsOf(type) {
   const bindings = readFileSync(resolve(import.meta.dirname, "../src/bindings.ts"), "utf8");
+  if (bindings.includes(`export type ${type} = ${type}_Serialize | ${type}_Deserialize;`)) return kindsOf(`${type}_Serialize`);
   const start = bindings.indexOf(`export type ${type} =`);
   assert.ok(start >= 0, type);
   const end = bindings.indexOf("\nexport type", start + 1);
@@ -95,7 +98,65 @@ const reasons = [
     { kind: "invalidConnection", connection: "shells/pwsh", problem: { kind: "programNotOnPath", program: "pwsh" } },
     ["shells/pwsh", "pwsh"],
   ],
-  [{ kind: "invalidCluster", cluster: "panes", message: "`namespace` is not a DNS label" }, ["panes", "`namespace` is not a DNS label"]],
+  // A cluster entry (SSH-250): every kind of problem, its values as the file wrote them.
+  [
+    {
+      kind: "invalidCluster",
+      cluster: "panes",
+      problem: {
+        kind: "problems",
+        file: "/p/clusters/panes.toml",
+        problems: [
+          { kind: "context", context: "-x" },
+          { kind: "namespace", namespace: "--all-namespaces" },
+          { kind: "selectorAndWorkload" },
+          { kind: "selectorEmpty" },
+          { kind: "selectorKey", label: "a=b,c" },
+          { kind: "selectorValue", label: "tier", value: "$(id)" },
+          { kind: "workloadName", name: "web;id" },
+          { kind: "serverId", id: "../servers/kubehost", reason: "dotName" },
+          { kind: "noSuchServer", id: "elsewhere", team: true },
+          { kind: "noSuchServer", id: "nowhere", team: false },
+          { kind: "envUnknown", label: "staging-ish", id: "staging-ish", known: ["prod", "test"] },
+          { kind: "envTypesDoNotLoad", label: "prod", problem },
+        ],
+      },
+    },
+    [
+      "panes",
+      "/p/clusters/panes.toml",
+      "-x",
+      "--all-namespaces",
+      "a=b,c",
+      "tier",
+      "$(id)",
+      "web;id",
+      "../servers/kubehost",
+      "elsewhere",
+      "nowhere",
+      "staging-ish",
+      "prod, test",
+      "prod",
+      "/p/servers/web.toml:3:7",
+      problem.reason.detail,
+    ],
+  ],
+  [
+    {
+      kind: "invalidCluster",
+      cluster: "panes",
+      problem: {
+        kind: "variables",
+        file: "/p/clusters/panes.toml",
+        problems: [{ kind: "notInEnvironment", label: { kind: "cluster", key: "context" }, from: null, name: "KUBE_CONTEXT" }],
+      },
+    },
+    ["panes", "/p/clusters/panes.toml", "context", "KUBE_CONTEXT"],
+  ],
+  [
+    { kind: "invalidCluster", cluster: "panes", problem: { kind: "doesNotLoad", problem } },
+    ["panes", "/p/servers/web.toml:3:7", problem.reason.detail],
+  ],
   [{ kind: "localShellNotServer", connection: "shells/pwsh" }, ["shells/pwsh"]],
   [{ kind: "notSsh" }, []],
   [{ kind: "programNotFile", program: "/opt/x/vncviewer" }, ["/opt/x/vncviewer"]],
@@ -339,6 +400,8 @@ const SHARED = new Set([
   "spelaionssh's", "mcp", "kubernetes", "example", "pwsh", "bastion", "proxy", "background", "kubectl's",
   // Keys of the files, written as the files write them.
   "session", "login_commands", "hops", "keepalive_count", "time_limit", "1password", "keygen", "256color", "rrggbb", "tags", "scheme", "server",
+  // A cluster entry's keys, and kubectl's own word for its file (SSH-250).
+  "context", "namespace", "selector", "workload", "kubeconfig",
   // PuTTY's registry key, as the registry editor shows it (SSH-70).
   "putty", "hkey_current_user", "software", "simontatham", "sessions",
   // A registry export's own first line, and the formats' words (SSH-70).
@@ -448,6 +511,8 @@ test("every kind of a failure's or a file's typed problem has its text in each l
     ["VariableErrorItem", "errors.invalid.variableError", []],
     ["VariableProblemItem", "errors.invalid.variable", []],
     ["InvalidConnectionItem", "errors.invalid.connection", []],
+    ["InvalidClusterItem", "errors.invalid.clusterEntry", []],
+    ["ClusterProblemItem", "errors.invalid.cluster", ["noSuchServer"]],
     ["InvalidProfileItem", "errors.invalid.profile", []],
     ["ProfileProblemItem", "errors.invalid.profileProblem", []],
     ["ToolArgumentItem", "errors.invalid.toolArgument", []],

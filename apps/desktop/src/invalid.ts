@@ -1,9 +1,11 @@
-// Why a connection, a network profile, the tools, a scheme or a snippet is not one the files
-// can hold, in the interface's language (SSH-236): the configuration's typed problems, every
+// Why a connection, a network profile, a cluster entry, the tools, a scheme or a snippet is not
+// one the files can hold, in the interface's language (SSH-236, SSH-250): the configuration's typed problems, every
 // value as it came. A field is named as its file writes it; `detail` is the TOML reader's or
 // writer's words.
 import type {
+  ClusterProblemItem,
   ConnectionProblemItem,
+  InvalidClusterItem,
   InvalidConnectionItem,
   InvalidProfileItem,
   ProfileProblemItem,
@@ -256,6 +258,63 @@ export function invalidConnectionText(invalid: InvalidConnectionItem): StateText
     case "programNotAFile":
     case "programNotOnPath":
       return { key, values: { program: invalid.program } };
+    default: {
+      const unknown: never = invalid;
+      return unknown;
+    }
+  }
+}
+
+/** An id's problem, as the caller words it (`idProblemSaid`, which other texts share). */
+type IdSaid = (problem: Extract<ClusterProblemItem, { kind: "serverId" }>["reason"]) => StateText;
+
+/** What of a cluster entry's file cannot be used, every value as the file wrote it. */
+function clusterProblemText(problem: ClusterProblemItem, id: IdSaid): StateText {
+  const key = `${I}.cluster.${problem.kind}`;
+  switch (problem.kind) {
+    case "context":
+      return { key, values: { context: problem.context } };
+    case "namespace":
+      return { key, values: { namespace: problem.namespace } };
+    case "selectorAndWorkload":
+    case "selectorEmpty":
+      return bare(key);
+    case "selectorKey":
+      return { key, values: { label: problem.label } };
+    case "selectorValue":
+      return { key, values: { label: problem.label, value: problem.value } };
+    case "workloadName":
+      return { key, values: { name: problem.name } };
+    case "serverId":
+      return { key, values: { id: problem.id }, lists: { problem: [id(problem.reason)] } };
+    case "noSuchServer":
+      return { key: `${key}.${problem.team ? "team" : "personal"}`, values: { id: problem.id } };
+    case "envUnknown":
+      return { key, values: { label: problem.label, id: problem.id }, lists: { known: problem.known.map(given) } };
+    case "envTypesDoNotLoad":
+      return { key, values: { label: problem.label }, lists: { problem: [problemSaid(problem.problem)] } };
+    default: {
+      const unknown: never = problem;
+      return unknown;
+    }
+  }
+}
+
+/** Why a cluster entry's file does not make a usable entry (SSH-250); `id` words an id's
+ *  problem. */
+export function invalidClusterText(invalid: InvalidClusterItem, id: IdSaid): StateText {
+  const key = `${I}.clusterEntry.${invalid.kind}`;
+  switch (invalid.kind) {
+    case "doesNotLoad":
+      return { key, values: {}, lists: { problem: [problemSaid(invalid.problem)] } };
+    case "variables":
+      return { key, values: { file: invalid.file }, lists: { problems: invalid.problems.map(variableProblemText) } };
+    case "problems":
+      return {
+        key,
+        values: { file: invalid.file },
+        lists: { problems: invalid.problems.map((problem) => clusterProblemText(problem, id)) },
+      };
     default: {
       const unknown: never = invalid;
       return unknown;

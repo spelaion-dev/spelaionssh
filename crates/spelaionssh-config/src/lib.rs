@@ -107,10 +107,10 @@ pub use import_putty::{
 pub use import_winsshterm::{WinSshTermError, import_winsshterm};
 pub use inherit::{Field, InheritedServer};
 pub use invalid::{
-    ArgumentProblem, ConnectionProblem, InvalidConnection, InvalidProfile, ProfileProblem,
-    ProfileText, ProfileValue, RouteProblem, SchemeProblem, SecretReferenceProblem, Section,
-    ServerProblem, SnippetProblem, ToolsProblem, TunnelProblem, VariableError, VariableLabel,
-    VariableProblem, WebPathProblem,
+    ArgumentProblem, ClusterProblem, ConnectionProblem, InvalidCluster, InvalidConnection,
+    InvalidProfile, ProfileProblem, ProfileText, ProfileValue, RouteProblem, SchemeProblem,
+    SecretReferenceProblem, Section, ServerProblem, SnippetProblem, ToolsProblem, TunnelProblem,
+    VariableError, VariableLabel, VariableProblem, WebPathProblem,
 };
 pub use log::{
     DEFAULT_LOG_DIR, LOG_FILE_PLACEHOLDERS, LogFormat, MAX_LOG_FILE_NAME, SessionLog,

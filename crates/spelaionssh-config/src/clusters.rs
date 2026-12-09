@@ -22,12 +22,15 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{Config, Replacer};
-use crate::folder::{self, invalid_id_reason};
+use crate::folder::{self, invalid_id};
 use crate::model::check_version;
 use crate::problem::{FileProblem, ProblemKind};
 use crate::trust::{Snapshot, TrustedFolder, changes, snapshot_of};
 use crate::types::{TypeRefusal, TypesLayer, resolve_type, safeguards_snapshot};
-use crate::{ConnectionId, ConnectionKey, Environment, FieldChange, FolderRoot};
+use crate::{
+    ClusterProblem, ConnectionId, ConnectionKey, Environment, FieldChange, FolderRoot,
+    InvalidCluster,
+};
 
 /// The directory of a layer that holds its clusters.
 pub const CLUSTERS_DIR: &str = "clusters";
@@ -227,9 +230,12 @@ pub enum ClusterError {
     #[error("these values are missing: {}", names.join(", "))]
     MissingVariables { names: Vec<String> },
 
-    /// The file does not make a usable entry; `message` names the file.
-    #[error("{key}: {message}")]
-    Invalid { key: ClusterKey, message: String },
+    /// The file does not make a usable entry; `problem` names the file.
+    #[error("{key}: {problem}")]
+    Invalid {
+        key: ClusterKey,
+        problem: InvalidCluster,
+    },
 }
 
 /// One cluster entry as the tree shows it. Nothing in it is resolved: no variable replaced, and
@@ -358,77 +364,46 @@ pub(crate) fn check_cluster(
     team_types: &[&TypesLayer],
     types: &TypesLayer,
     has_server: &dyn Fn(&str) -> bool,
-) -> Result<ResolvedCluster, Vec<(Option<String>, String)>> {
-    let mut problems: Vec<(Option<String>, String)> = Vec::new();
-    let mut refuse = |field: &str, message: String| problems.push((Some(field.into()), message));
+) -> Result<ResolvedCluster, Vec<ClusterProblem>> {
+    let mut problems: Vec<ClusterProblem> = Vec::new();
     if !context_ok(&cluster.context) {
-        refuse(
-            "context",
-            format!(
-                "`context = \"{}\"` cannot be a kubeconfig context: it is empty, starts with \
-                 `-`, holds a control character or is longer than 253",
-                printable(&cluster.context)
-            ),
-        );
+        problems.push(ClusterProblem::Context {
+            context: printable(&cluster.context),
+        });
     }
     if !dns_label(&cluster.namespace) {
-        refuse(
-            "namespace",
-            format!(
-                "`namespace = \"{}\"` is not a namespace: lowercase letters, digits and `-`, \
-                 starting and ending with a letter or a digit, at most 63",
-                printable(&cluster.namespace)
-            ),
-        );
+        problems.push(ClusterProblem::Namespace {
+            namespace: printable(&cluster.namespace),
+        });
     }
     let pods = match (&cluster.selector, &cluster.workload) {
         (Some(_), Some(_)) => {
-            refuse(
-                "workload",
-                "both `selector` and `workload`: give at most one".into(),
-            );
+            problems.push(ClusterProblem::SelectorAndWorkload);
             ClusterPods::All
         }
         (Some(selector), None) => {
             if selector.is_empty() {
-                refuse(
-                    "selector",
-                    "`[selector]` is empty: give a label, or leave it out for every pod".into(),
-                );
+                problems.push(ClusterProblem::SelectorEmpty);
             }
             for (label, value) in selector {
                 if !label_key(label) {
-                    refuse(
-                        &format!("selector.{label}"),
-                        format!(
-                            "`selector` label `{}` is not a label's key: an optional DNS \
-                             prefix and `/`, then letters, digits, `-`, `_` and `.`, at most 63",
-                            printable(label)
-                        ),
-                    );
+                    problems.push(ClusterProblem::SelectorKey {
+                        label: printable(label),
+                    });
                 } else if !(value.is_empty() || label_name(value)) {
-                    refuse(
-                        &format!("selector.{label}"),
-                        format!(
-                            "`selector` label `{label}` = `{}` is not a label's value: \
-                             letters, digits, `-`, `_` and `.`, at most 63",
-                            printable(value)
-                        ),
-                    );
+                    problems.push(ClusterProblem::SelectorValue {
+                        label: label.clone(),
+                        value: printable(value),
+                    });
                 }
             }
             ClusterPods::Selector(selector.clone())
         }
         (None, Some(workload)) => {
             if !dns_subdomain(&workload.name) {
-                refuse(
-                    "workload.name",
-                    format!(
-                        "`workload.name = \"{}\"` is not a workload's name: lowercase \
-                         letters, digits, `-` and `.`, at most 253",
-                        printable(&workload.name)
-                    ),
-                );
+                problems.push(ClusterProblem::WorkloadName {
+                    name: printable(&workload.name),
+                });
             }
             ClusterPods::Workload {
                 kind: workload.kind,
@@ -440,27 +415,17 @@ pub(crate) fn check_cluster(
     let server = match cluster.server.as_deref() {
         None => None,
         Some(id) => {
-            if let Some(reason) = invalid_id_reason(id) {
-                refuse(
-                    "server",
-                    format!(
-                        "`server = \"{}\"` is not a server's id: {reason}",
-                        printable(id)
-                    ),
-                );
+            if let Some(reason) = invalid_id(id) {
+                problems.push(ClusterProblem::ServerId {
+                    id: printable(id),
+                    reason,
+                });
                 None
             } else if !has_server(id) {
-                let place = match &key.folder {
-                    Some(_) => "its team folder",
-                    None => "the personal folder",
-                };
-                refuse(
-                    "server",
-                    format!(
-                        "`server = \"{id}\"`: there is no server of that id in {place}; a \
-                         cluster names a server of its own folder"
-                    ),
-                );
+                problems.push(ClusterProblem::NoSuchServer {
+                    id: id.to_owned(),
+                    team: key.folder.is_some(),
+                });
                 None
             } else {
                 Some(ConnectionKey {
@@ -475,23 +440,18 @@ pub(crate) fn check_cluster(
         Some(label) => match resolve_type(label, team_types, types) {
             Ok(environment) => environment,
             Err(TypeRefusal::Unknown { id, known }) => {
-                refuse(
-                    "env",
-                    format!(
-                        "`env = \"{label}\"` names no environment type: `{id}` is not one of {}",
-                        known.join(", ")
-                    ),
-                );
+                problems.push(ClusterProblem::EnvUnknown {
+                    label: label.to_owned(),
+                    id,
+                    known,
+                });
                 None
             }
             Err(TypeRefusal::Broken(problem)) => {
-                refuse(
-                    "env",
-                    format!(
-                        "`env = \"{label}\"` needs the environment types, and {problem}; a \
-                         cluster with a type waits until the file loads"
-                    ),
-                );
+                problems.push(ClusterProblem::EnvTypesDoNotLoad {
+                    label: label.to_owned(),
+                    problem: Box::new(problem),
+                });
                 None
             }
         },
@@ -652,17 +612,16 @@ impl Config {
                 });
             }
         }
-        let invalid = |message: String| ClusterError::Invalid {
+        let invalid = |problem: InvalidCluster| ClusterError::Invalid {
             key: key.clone(),
-            message: format!("{}: {message}", entry.file.display()),
+            problem,
         };
         let cluster = match &entry.state {
             ClusterState::Loaded(cluster) => cluster,
             ClusterState::Broken(problem) => {
-                return Err(ClusterError::Invalid {
-                    key: key.clone(),
-                    message: problem.to_string(),
-                });
+                return Err(invalid(InvalidCluster::DoesNotLoad(Box::new(
+                    problem.clone(),
+                ))));
             }
             ClusterState::Unreachable => {
                 return Err(ClusterError::Unreachable {
@@ -684,14 +643,10 @@ impl Config {
             });
         }
         if !replacer.problems.is_empty() {
-            return Err(invalid(
-                replacer
-                    .problems
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join("; "),
-            ));
+            return Err(invalid(InvalidCluster::Variables {
+                file: entry.file.clone(),
+                problems: replacer.problems,
+            }));
         }
         let teams: Vec<&TypesLayer> = key
             .folder
@@ -707,13 +662,10 @@ impl Config {
         };
         check_cluster(key, &replaced, &teams, self.personal_types(), &has_server).map_err(
             |problems| {
-                invalid(
-                    problems
-                        .into_iter()
-                        .map(|(_, message)| message)
-                        .collect::<Vec<_>>()
-                        .join("; "),
-                )
+                invalid(InvalidCluster::Problems {
+                    file: entry.file.clone(),
+                    problems,
+                })
             },
         )
     }

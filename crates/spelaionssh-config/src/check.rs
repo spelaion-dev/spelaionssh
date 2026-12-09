@@ -435,7 +435,11 @@ impl Check {
             if let Err(problems) =
                 check_cluster(key, &stand_in, &[types], &TypesLayer::Absent, &has_server)
             {
-                found.extend(problems);
+                found.extend(
+                    problems
+                        .into_iter()
+                        .map(|problem| (Some(problem.field()), problem.to_string())),
+                );
             }
         }
         for (field, message) in found {

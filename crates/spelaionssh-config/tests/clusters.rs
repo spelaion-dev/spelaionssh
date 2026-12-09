@@ -10,9 +10,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use spelaionssh_config::{
-    ClusterError, ClusterKey, ClusterListing, ClusterPods, Config, ConnectionId, ConnectionKey,
-    FieldChange, FolderRoot, FolderTrust, ItemReview, ResolvedCluster, ReviewItem, TrustError,
-    WorkloadKindName, check_team_folder,
+    ClusterError, ClusterKey, ClusterListing, ClusterPods, ClusterProblem, Config, ConnectionId,
+    ConnectionKey, FieldChange, FolderRoot, FolderTrust, InvalidCluster, ItemReview,
+    ResolvedCluster, ReviewItem, TrustError, WorkloadKindName, check_team_folder,
 };
 
 fn write(root: &Path, relative: &str, text: &str) -> PathBuf {
@@ -101,10 +101,18 @@ fn change(field: &str, before: Option<&str>, after: Option<&str>) -> FieldChange
     }
 }
 
-fn invalid(result: Result<ResolvedCluster, ClusterError>) -> String {
+fn invalid(result: Result<ResolvedCluster, ClusterError>) -> InvalidCluster {
     match result {
-        Err(ClusterError::Invalid { message, .. }) => message,
+        Err(ClusterError::Invalid { problem, .. }) => problem,
         other => panic!("expected Invalid, got {other:?}"),
+    }
+}
+
+/// The problems of an entry whose file loads and whose variables are replaced.
+fn problems(invalid: &InvalidCluster) -> &[ClusterProblem] {
+    match invalid {
+        InvalidCluster::Problems { problems, .. } => problems,
+        other => panic!("expected the entry's problems, got {other:?}"),
     }
 }
 
@@ -405,66 +413,78 @@ fn names_that_try_to_become_arguments_are_refused_after_variables_are_replaced()
         "schema_version = 1\nhost = \"h\"\nuser = \"u\"\n",
     );
     let base = "schema_version = 1\n";
-    for (id, body, said) in [
+    for (id, body, said, field) in [
         (
             "context-option",
             "context = \"${user.evil}\"\nnamespace = \"n\"\n",
             "cannot be a kubeconfig context",
+            "context",
         ),
         (
             "context-control",
             "context = \"${user.ctl}\"\nnamespace = \"n\"\n",
             "a\\u{7}b",
+            "context",
         ),
         (
             "namespace-spaces",
             "context = \"c\"\nnamespace = \"${user.spaced}\"\n",
             "is not a namespace",
+            "namespace",
         ),
         (
             "namespace-option",
             "context = \"c\"\nnamespace = \"--all-namespaces\"\n",
             "is not a namespace",
+            "namespace",
         ),
         (
             "label-key",
             "context = \"c\"\nnamespace = \"n\"\n[selector]\n\"a=b,c\" = \"d\"\n",
             "is not a label's key",
+            "selector.a=b,c",
         ),
         (
             "label-value",
             "context = \"c\"\nnamespace = \"n\"\n[selector]\napp = \"${user.sub}\"\n",
             "is not a label's value",
+            "selector.app",
         ),
         (
             "workload-name",
             "context = \"c\"\nnamespace = \"n\"\n[workload]\nkind = \"deployment\"\nname = \"web;id\"\n",
             "is not a workload's name",
+            "workload.name",
         ),
         (
             "both",
             "context = \"c\"\nnamespace = \"n\"\n[selector]\napp = \"web\"\n[workload]\nkind = \"job\"\nname = \"once\"\n",
             "give at most one",
+            "workload",
         ),
         (
             "empty-selector",
             "context = \"c\"\nnamespace = \"n\"\n[selector]\n",
             "`[selector]` is empty",
+            "selector",
         ),
         (
             "server-climbs",
             "context = \"c\"\nnamespace = \"n\"\nserver = \"../servers/kubehost\"\n",
             "is not a server's id",
+            "server",
         ),
         (
             "server-missing",
             "context = \"c\"\nnamespace = \"n\"\nserver = \"elsewhere\"\n",
             "there is no server of that id",
+            "server",
         ),
         (
             "env-unknown",
             "context = \"c\"\nnamespace = \"n\"\nenv = \"staging-ish\"\n",
             "names no environment type",
+            "env",
         ),
     ] {
         write(
@@ -473,7 +493,14 @@ fn names_that_try_to_become_arguments_are_refused_after_variables_are_replaced()
             &format!("{base}{body}"),
         );
         let config = Config::load(person, &[]);
-        let message = invalid(config.resolve_cluster_with(&ClusterKey::personal(id), &|_| None));
+        let problem = invalid(config.resolve_cluster_with(&ClusterKey::personal(id), &|_| None));
+        // A typed problem per check (SSH-250), about the field the file wrote.
+        let fields: Vec<String> = problems(&problem)
+            .iter()
+            .map(ClusterProblem::field)
+            .collect();
+        assert_eq!(fields, [field], "{id}: {problem:?}");
+        let message = problem.to_string();
         assert!(message.contains(said), "{id}: {message}");
         assert!(!message.contains('\u{7}'), "{id}: {message}");
     }
@@ -549,8 +576,15 @@ fn an_entry_names_a_server_of_its_own_folder_and_a_workload() {
             name: "db".into()
         }
     );
-    let message = invalid(team.resolve(ana, "mine"));
-    assert!(message.contains("its team folder"), "{message}");
+    let problem = invalid(team.resolve(ana, "mine"));
+    assert_eq!(
+        problems(&problem),
+        [ClusterProblem::NoSuchServer {
+            id: "personal-only".into(),
+            team: true
+        }]
+    );
+    assert!(problem.to_string().contains("its team folder"), "{problem}");
 }
 
 #[test]

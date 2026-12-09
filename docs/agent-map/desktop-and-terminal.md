@@ -270,7 +270,9 @@ drives the view from the keyboard; without a `kubectl` or the cluster it says it
 Not here: a pod's files (SSH-97).
 Cluster entries in the tree (SSH-199, CONT-11): `ConnectionTree::clusters` lists each layer's
 entries with a state the configuration answers (`ClusterStateItem`: ready, untrusted, to review,
-missing values, invalid, unreachable; a file that does not load is `Broken`), read as generated;
+missing values, invalid with its typed `InvalidClusterItem` (SSH-250, worded by
+`invalidClusterText` in `src/invalid.ts`), gone, unreachable; a file that does not load is
+`Broken`), read as generated;
 `tree.ts` puts them after each layer's servers as `cluster` rows. Opening one is `open_cluster`
 (through `reloaded`, so a pulled change is seen): `teamFolderChanged` shows `ReviewChanges` and
 retries on accept, a `missingVariables` reason asks with `MissingValues` (`of: { kind: "cluster" }`,
