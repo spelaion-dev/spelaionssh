@@ -203,8 +203,9 @@ async fn a_workloads_pods_open_through_this_machines_kubectl_in_one_group() {
         .collect();
     // Typed as a person would: once every prompt shows and the output has been quiet a
     // moment. Typed the moment the prompts showed, one run in four of the whole workspace lost
-    // a pod's first 10 bytes even with the core's hold (SSH-214), which narrows that moment
-    // and cannot mark it: SSH-234 follows it up.
+    // a pod's first 10 bytes even with the core's hold (SSH-214): a shell that does not run
+    // for longer than the hold after its question was answered loses them, and nothing marks
+    // when it reads the answer (SSH-234, `tests/local_containers.rs`'s `limited`).
     for view in &views {
         view.until("a prompt", |view| view.text().contains('#'))
             .await;

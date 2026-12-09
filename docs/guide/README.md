@@ -9,7 +9,7 @@ How to use SpelaionSSH, one page per part of the app. It describes the app as it
 | [Routes and authentication](routes.md) | Network profiles: hops, proxies, a command that reaches a hop, port knocking; testing a route; passwords and where they are kept, keys, agents and passphrases; host keys and the known hosts page; legacy algorithms; the key exchange padlock; the connection log |
 | [Terminal and workspace](workspace.md) | Tabs, panes and windows, the command palette and the shortcut map, search, copy and paste, color schemes, the session log, X11 forwarding, a shell of this computer, what comes back at the next start, running a command on several servers |
 | [Files](files.md) | A server's file explorer, beside its terminal or in a tab of its own; downloads and the Transfers view; editing a server's file in your own editor |
-| [Containers](containers.md) | A host's containers beside its session, this machine's containers, their shells, logs and files, starting and stopping them, a container saved as a connection |
+| [Containers](containers.md) | A host's containers beside its session, this machine's containers, their shells, logs and files, starting and stopping them, a container saved as a connection, typing at a shell's first prompt |
 | [Port forwards](forwards.md) | Local, remote and dynamic forwards, started from the tree with no terminal, and the Forwards view |
 | [Tools](tools.md) | Opening a server in Remote Desktop, a VNC viewer, the browser or a tool of yours, and a tool that runs before a session connects |
 | [Teams](teams.md) | Team folders: opening, trusting and reviewing them, variables and named secrets, read-only folders, `spelaionssh check` |

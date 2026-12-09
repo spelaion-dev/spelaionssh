@@ -94,3 +94,18 @@ names the containers there are. A folder file cannot say it, and a Telnet server
 In a team folder it is reviewed like every other field. This is written in the server's file;
 the editor has no field for it yet. [`../configuration.md`](../configuration.md#a-container-saved-as-a-connection)
 has the rules.
+
+## Typing at a shell's first prompt
+
+Many containers' shells (BusyBox's, in Alpine and most small images) drop the keys that reach
+them together with their terminal's answer to "where is the cursor", which they ask at every
+prompt. The app holds the first key after a prompt for up to 150 ms so they arrive apart, and
+nothing typed is ever sent twice or out of order.
+
+What it cannot cover is a shell that does not run for longer than that after its prompt: a
+container held to a very small CPU limit, or one on a machine so busy that its shell waits its
+turn. If you type at once into such a shell, up to the first 10 characters of the line can be
+lost, and the shell says it does not know the command. Measured with a container allowed 5 ms
+of CPU every second, 1 line in 10 lost its start; with the usual limits (a period of 100 ms,
+even at 2 ms of it) none did. Type the line again, or wait until the shell answers a key
+before typing a long one.

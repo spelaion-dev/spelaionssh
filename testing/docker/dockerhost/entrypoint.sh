@@ -27,8 +27,10 @@ until docker info >/dev/null 2>&1; do
   sleep 0.5
 done
 
-# An image of busybox alone, and three containers of it: "app" running, "idle" created, and
-# "talker" running and printing a numbered line every second (for a logs session, SSH-94).
+# An image of busybox alone, and four containers of it: "app" running, "idle" created,
+# "talker" running and printing a numbered line every second (for a logs session, SSH-94), and
+# "limited" running held to 2 ms of CPU every 100 ms, the period of Docker's `--cpus` and of
+# Kubernetes' limits (SSH-234): its shell reads what reaches it up to a period late.
 rootfs=$(mktemp -d)
 mkdir -p "$rootfs/bin" "$rootfs/lib"
 cp /bin/busybox "$rootfs/bin/"
@@ -46,11 +48,15 @@ done
 TALK
 chmod 755 "$rootfs/bin/talk"
 tar -C "$rootfs" -c . | docker import - spelaion/app:test >/dev/null
-docker rm -f app idle talker >/dev/null 2>&1 || true
+docker rm -f app idle talker limited >/dev/null 2>&1 || true
 docker run -d --name app --label tier=web --label team=ops spelaion/app:test /bin/sleep 2147483647 >/dev/null
 docker create --name idle --label tier=batch spelaion/app:test /bin/sleep 1 >/dev/null
 # "talker" shares `team=ops` with "app": a label two containers carry (SSH-96).
 docker run -d --name talker --label team=ops spelaion/app:test /bin/talk >/dev/null
+# Limited once running: this daemon refuses a limit as a container is created (its cgroup is
+# not nested as Docker's own dind script nests it), but takes one on a running container.
+docker run -d --name limited spelaion/app:test /bin/sleep 2147483647 >/dev/null
+docker update --cpus 0.02 limited >/dev/null
 
 # Three more for the files of a container (SSH-97): "files", of an image with every applet of
 # busybox installed (stat, cat, mv and the rest); "lean", whose image has only a shell, `stat`,

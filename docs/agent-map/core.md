@@ -759,7 +759,8 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   first moments after the answer. Measured with OpenSSH's own client against testing/docker's
   BusyBox 1.37: keys sent up to 10 ms after the answer were lost, 50 ms after it never. So the
   actor's write paths (SSH, Telnet, local) pass a view's input through `settle`: right after a
-  cursor position answer, the next input waits until 100 ms have passed since it. It is not
+  cursor position answer, the next input waits until 150 ms have passed since it (100 ms until
+  SSH-234: see "A shell that does not run" below). It is not
   Docker's: `docker exec` only showed it because its containers run BusyBox.
   `tests/busybox_prompt.rs` types into three prompts the moment each shows, with a view that
   answers as xterm.js does; without the wait it loses each line's start.
@@ -781,10 +782,32 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   or on another system. ConPTY asks for focus reports as it starts (`ESC[?1004h`), so a
   terminal that takes the focus sends `ESC[I` before the prompt: counted as the first input,
   it used the hold up and the line typed at the prompt lost its start again (SSH-227);
-  `tests/local_containers.rs`'s view reports its focus as xterm.js does. It narrows the moment rather than marking it: a slower engine could still be later
-  than the hold. `tests/local.rs` types a line key by key the moment a prompt shows and gets
+  `tests/local_containers.rs`'s view reports its focus as xterm.js does. It narrows the moment
+  rather than marking it: ConPTY has answered before it draws the output, so the hold starts
+  after the answer, as the wait over SSH does. `tests/local.rs` types a line key by key the moment a prompt shows and gets
   it whole and in order; `tests/local_containers.rs` types once into a container's shell the
   moment its prompt shows (it failed 3 runs of 3 with the hold at zero).
+- A shell that does not run (SSH-234): both waits start once the shell's question has been
+  answered, and neither can know when the shell reads that answer: nothing reaches the
+  person's side when it does. A shell that does not run for longer than the wait reads the
+  answer and the keys typed after it in one read, and BusyBox drops up to 10 of them. Measured
+  on Windows 11 against testing/docker's dockerhost, a line typed the moment the prompt showed:
+  - loading the machine (24 and 48 busy threads on 24 logical processors) or Docker's virtual
+    machine (48 busy loops in dockerhost): none of 70 lost through this machine's
+    `docker exec`, the hold at 150 ms;
+  - a container held to its CPU limit, which runs in slices of the limit's period (100 ms for
+    Docker's `--cpus` and Kubernetes), while the engine, outside the limit, writes the answer
+    and the keys into its terminal: at 2 ms of every 100 ms, `docker exec` over SSH lost 4 of
+    15 with the wait at 100 ms, and through ConPTY none of 15 with the hold at 150 ms; so the
+    wait after an answer is 150 ms too. At 5 ms of every 100 ms, none of 15 either way;
+  - at 5 ms of every second, a period longer than any wait: 1 of 10 lost through ConPTY (the
+    shell read the line 840 ms after the core sent it) and 5 of 12 through `docker exec` over
+    SSH, where the view itself answers. Waiting for the answer cannot help there.
+  Over plain SSH the shell's `sshd` shares its limit, so it cannot deliver keys while the shell
+  is stalled: none of 12 lost at 30 ms of every second. testing/docker's `limited` (2 ms of
+  every 100 ms) is typed into ten times at the prompt by `tests/local_containers.rs` and, over
+  SSH, by `tests/container_sessions.rs`: with either wait at 100 ms, each failed in every run
+  measured. `docs/guide/containers.md` tells the person what is left.
 - One task per session; `Core` methods only send it a command on an unbounded channel, so
   none of them waits. Commands go first (`biased`): a flood does not delay input, a resize
   or an acknowledgement.
