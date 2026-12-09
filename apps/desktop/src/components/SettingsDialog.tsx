@@ -336,7 +336,6 @@ export function SettingsDialog({
       case "scrolling":
         return (
           <>
-            <p className="settings-note">{t("settings.laterNote")}</p>
             <Choice
               id={`${id}-output`}
               label={t("settings.onOutput")}
@@ -384,7 +383,6 @@ export function SettingsDialog({
       case "tabs":
         return (
           <>
-            <p className="settings-note">{t("settings.laterNote")}</p>
             <Check
               id={`${id}-clean-exit`}
               label={t("settings.closeOnCleanExit")}
@@ -432,7 +430,6 @@ export function SettingsDialog({
         return (
           <>
             <MoveConnections />
-            <p className="settings-note">{t("settings.laterNote")}</p>
             <TypedNumber
               id={`${id}-keepalive`}
               label={t("settings.keepalive")}
