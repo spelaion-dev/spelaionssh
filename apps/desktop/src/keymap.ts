@@ -35,6 +35,7 @@ export type CommandId =
   | "search_scrollback"
   | "toggle_files"
   | "containers"
+  | "pods"
   | "keys_page"
   | "known_hosts"
   | "new_local_shell"
@@ -75,6 +76,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: "search_scrollback", keys: "" },
   { id: "toggle_files", keys: "" },
   { id: "containers", keys: "" },
+  { id: "pods", keys: "" },
   { id: "keys_page", keys: "" },
   { id: "known_hosts", keys: "" },
   { id: "new_local_shell", keys: "" },
@@ -277,6 +279,7 @@ export function needsTab(id: CommandId): boolean {
     case "containers":
     case "move_to_new_window":
     case "local_shell_beside":
+    case "pods":
       return true;
     case "command_palette":
     case "toggle_side_panel":

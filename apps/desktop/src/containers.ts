@@ -99,6 +99,7 @@ export function containerTab(host: Tab, container: ContainerTab, session: number
     remoteTitle: null,
     quick: null,
     container,
+    pod: null,
   };
 }
 
@@ -120,6 +121,7 @@ export function localContainerTab(container: ContainerTab, session: number, id: 
     remoteTitle: null,
     quick: null,
     container,
+    pod: null,
     filesPanel: false,
   };
 }
@@ -137,6 +139,7 @@ export function containerFilesTab(host: Tab, container: { readonly engine: Conta
     remoteTitle: null,
     quick: null,
     container: { ...container, session: "shell", on: "host" },
+    pod: null,
     filesPanel: false,
   };
 }

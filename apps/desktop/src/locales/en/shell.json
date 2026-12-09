@@ -545,7 +545,8 @@
     "guarded": "{{name}} is a {{type}} server: check every line before it runs there.",
     "preview": "The lines to paste",
     "more": "And {{count}} more lines.",
-    "confirm": "Paste {{count}} lines"
+    "confirm": "Paste {{count}} lines",
+    "group": "It goes to every session of its input group: {{count}} sessions."
   },
   "editor": {
     "general": "General",
@@ -1051,7 +1052,8 @@
       "local_containers": "Show or hide this machine's containers",
       "new_local_shell": "New local shell",
       "local_shell_beside": "Local shell beside the pane",
-      "servers_menu": "Servers menu"
+      "servers_menu": "Servers menu",
+      "pods": "Show or hide the server's Kubernetes"
     },
     "servers": "Pinned and recent servers",
     "commandsGroup": "Commands",
@@ -1329,6 +1331,50 @@
       "none": "This machine has no containers.",
       "body": "The container {{name}} on this machine changes for everyone who uses it."
     }
+  },
+  "pods": {
+    "menu": "Kubernetes",
+    "heading": "Kubernetes",
+    "title": "Kubernetes through {{name}}",
+    "refresh": "Ask again",
+    "close": "Close Kubernetes",
+    "context": "Context",
+    "namespace": "Namespace",
+    "workloads": "Workloads",
+    "pods": "Pods",
+    "podsOf": "Pods of {{name}}",
+    "loading": "Asking the server's kubectl…",
+    "loadingWorkloads": "Asking for the workloads…",
+    "loadingPods": "Asking for the pods…",
+    "noContexts": "The server's kubeconfig has no contexts.",
+    "noNamespaces": "This context has no namespaces.",
+    "noWorkloads": "This namespace has no workloads.",
+    "noPods": "No pods.",
+    "ready": "{{ready}}/{{desired}} ready",
+    "openAll": "Open all ({{count}})",
+    "kind": {
+      "deployment": "Deployment",
+      "statefulSet": "Stateful set",
+      "daemonSet": "Daemon set",
+      "job": "Job"
+    },
+    "phase": {
+      "pending": "Pending",
+      "running": "Running",
+      "succeeded": "Succeeded",
+      "failed": "Failed",
+      "unknown": "Unknown"
+    },
+    "ask": {
+      "title": "Open {{count}} pods of {{name}} in one input group?",
+      "body": "Each opens in a pane of one tab, and what is typed in one goes to all {{count}}.",
+      "guarded": "{{host}} is a {{type}} server: every line reaches all of them at once.",
+      "confirm": "Open {{count}} pods"
+    }
+  },
+  "groups": {
+    "mark": "Input group · {{count}} sessions",
+    "markNotConnected": "Input group · {{count}} sessions, {{notConnected}} not connected"
   },
   "forwards": {
     "title": "Forwards",

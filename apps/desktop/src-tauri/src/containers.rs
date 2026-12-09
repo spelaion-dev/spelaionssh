@@ -165,7 +165,7 @@ fn failed(error: ContainerError) -> CommandError {
 }
 
 /// The core and the window's interaction, named after the host.
-fn asking(
+pub(crate) fn asking(
     key: &spelaionssh_core::ConnectionKey,
     window: &WebviewWindow,
     state: &State<'_, Option<Sessions>>,

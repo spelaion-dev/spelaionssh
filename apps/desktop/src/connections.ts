@@ -4,6 +4,7 @@
 // decides what a file may say, only what the person typed.
 import type { ContainerTab } from "./containers";
 import type { Environment } from "./environment";
+import type { PodTab } from "./pods";
 import type {
   AuthMethodItem,
   CommandError,
@@ -680,6 +681,8 @@ export type Tab = {
   readonly quick: QuickItem | null;
   /** A container's session (SSH-95): the container it opens again, on its host's connection. */
   readonly container: ContainerTab | null;
+  /** A pod's session (SSH-100): the pod it opens again, through its host's `kubectl`. */
+  readonly pod: PodTab | null;
   /** The server's files are shown beside the terminal (SSH-53). */
   readonly filesPanel: boolean;
 };
@@ -768,6 +771,7 @@ export function opened(tabs: Tabs, connection: Connection, id: number): Tabs {
     remoteTitle: null,
     quick: null,
     container: null,
+    pod: null,
     filesPanel: false,
   };
   return withLeader(tabs, tab);
@@ -790,9 +794,10 @@ export function withFilesPanel(tabs: Tabs, id: number, shown: boolean): Tabs {
 
 /** Whether a tab can show files: an SSH server's, saved (a quick connection's key names no file
  *  the core can open files from). A host's container's tab shows the container's files,
- *  through its host's engine (SSH-97); one of this machine's containers has none to show yet. */
+ *  through its host's engine (SSH-97); one of this machine's containers has none to show yet,
+ *  nor has a pod's tab (its files are not the host's). */
 export function hasFiles(tab: Tab): boolean {
-  return tab.protocol === "ssh" && tab.quick === null && (tab.container === null || tab.container.on === "host");
+  return tab.protocol === "ssh" && tab.quick === null && tab.pod === null && (tab.container === null || tab.container.on === "host");
 }
 
 /** A quick connection's tab, its session already opened: after the others, and active. Its
@@ -813,6 +818,7 @@ export function openedQuick(tabs: Tabs, target: QuickItem, session: number, id: 
     remoteTitle: null,
     quick: target,
     container: null,
+    pod: null,
     filesPanel: false,
   };
   return { ...tabs, tabs: [...tabs.tabs, tab], active: id };
@@ -844,6 +850,7 @@ export function localShellTab(name: string, session: TabSession, id: number): Ta
     remoteTitle: null,
     quick: null,
     container: null,
+    pod: null,
     filesPanel: false,
   };
 }

@@ -23,6 +23,7 @@ export function movedOf(tab: Tab): MovedTab | null {
     remoteTitle: tab.remoteTitle,
     quick: tab.quick,
     container: tab.container,
+    pod: tab.pod,
     filesPanel: tab.filesPanel,
   };
 }
@@ -44,6 +45,7 @@ export function tabOfMoved(moved: MovedTab, id: number): Tab {
     remoteTitle: moved.remoteTitle,
     quick: moved.quick,
     container: moved.container ?? null,
+    pod: moved.pod ?? null,
     filesPanel: moved.filesPanel,
   };
 }
