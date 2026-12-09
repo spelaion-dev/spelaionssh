@@ -3314,6 +3314,11 @@ export type ReasonItem_Deserialize =
 { kind: "programNotOnPath"; program: string } | 
 /**  The system did not start a program: its full path, and the system's words. */
 { kind: "programDidNotStart"; program: string; detail: string } | 
+/**
+ *  No editor is set, and this machine has none of the text editors looked for: their
+ *  names. The person chooses a program in Settings.
+ */
+{ kind: "noTextEditor"; editors: string[] } | 
 /**  A password of the route could not be read: whose, and why. */
 { kind: "secretsNotRead"; problem: SecretFailureItem_Deserialize } | 
 /**  Reading the route's passwords stopped before it ended. */
@@ -3471,6 +3476,11 @@ export type ReasonItem_Serialize =
 { kind: "programNotOnPath"; program: string } | 
 /**  The system did not start a program: its full path, and the system's words. */
 { kind: "programDidNotStart"; program: string; detail: string } | 
+/**
+ *  No editor is set, and this machine has none of the text editors looked for: their
+ *  names. The person chooses a program in Settings.
+ */
+{ kind: "noTextEditor"; editors: string[] } | 
 /**  A password of the route could not be read: whose, and why. */
 { kind: "secretsNotRead"; problem: SecretFailureItem_Serialize } | 
 /**  Reading the route's passwords stopped before it ended. */

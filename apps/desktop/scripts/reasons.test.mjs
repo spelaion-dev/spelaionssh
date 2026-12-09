@@ -162,6 +162,7 @@ const reasons = [
   [{ kind: "programNotFile", program: "/opt/x/vncviewer" }, ["/opt/x/vncviewer"]],
   [{ kind: "programNotOnPath", program: "pwsh" }, ["pwsh"]],
   [{ kind: "programDidNotStart", program: "code", detail: SYSTEM }, ["code", SYSTEM]],
+  [{ kind: "noTextEditor", editors: ["gnome-text-editor", "kate"] }, ["gnome-text-editor", "kate"]],
   [
     {
       kind: "secretsNotRead",

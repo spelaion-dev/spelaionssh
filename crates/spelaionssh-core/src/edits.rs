@@ -534,34 +534,55 @@ impl Edits {
     }
 }
 
+/// The text editors looked for on Linux, in order, when no program is set.
+#[cfg(any(test, not(any(windows, target_os = "macos"))))]
+const LINUX_EDITORS: [&str; 5] = [
+    "/usr/bin/gnome-text-editor",
+    "/usr/bin/kate",
+    "/usr/bin/gedit",
+    "/usr/bin/mousepad",
+    "/usr/bin/xed",
+];
+
 /// Chooses a text editor independently of the remote filename and its associations.
-fn system_editor() -> PathBuf {
+fn system_editor() -> Result<PathBuf, EditorError> {
     #[cfg(windows)]
     {
         let windows = std::env::var_os("SystemRoot")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
-        windows.join("System32").join("notepad.exe")
+        Ok(windows.join("System32").join("notepad.exe"))
     }
     #[cfg(target_os = "macos")]
     {
-        PathBuf::from("/System/Applications/TextEdit.app/Contents/MacOS/TextEdit")
+        Ok(PathBuf::from(
+            "/System/Applications/TextEdit.app/Contents/MacOS/TextEdit",
+        ))
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        let candidates = [
-            "/usr/bin/gnome-text-editor",
-            "/usr/bin/kate",
-            "/usr/bin/gedit",
-            "/usr/bin/mousepad",
-            "/usr/bin/xed",
-        ];
-        candidates
-            .iter()
-            .map(PathBuf::from)
-            .find(|program| program.is_file())
-            .unwrap_or_else(|| PathBuf::from(candidates[0]))
+        first_editor(&LINUX_EDITORS)
     }
+}
+
+/// The first of `candidates` this machine has; none, and the person is told to choose one.
+#[cfg(any(test, not(any(windows, target_os = "macos"))))]
+fn first_editor(candidates: &[&str]) -> Result<PathBuf, EditorError> {
+    candidates
+        .iter()
+        .map(PathBuf::from)
+        .find(|program| program.is_file())
+        .ok_or_else(|| EditorError::NoTextEditor {
+            looked_for: candidates
+                .iter()
+                .map(|path| {
+                    Path::new(path).file_name().map_or_else(
+                        || (*path).to_owned(),
+                        |name| name.to_string_lossy().into_owned(),
+                    )
+                })
+                .collect(),
+        })
 }
 
 /// Opens every local copy with a named editor, including executable and launcher files.
@@ -576,7 +597,7 @@ fn open_in_editor_with(
 ) -> Result<(), EditorError> {
     let editor = match program {
         Some(program) => crate::tools::find_program(program).map_err(EditorError::Missing)?,
-        None => system_editor(),
+        None => system_editor()?,
     };
     launch(&editor, file)
 }
@@ -617,6 +638,13 @@ pub enum EditorError {
     /// The system did not start it: its full path, and the system's words.
     #[error("the editor {program} did not start: {detail}")]
     DidNotStart { program: String, detail: String },
+    /// No program is set and this machine has none of the text editors looked for (Linux):
+    /// their names.
+    #[error(
+        "this machine has no text editor of those looked for ({}): choose a program in Settings → Files → Editor",
+        looked_for.join(", ")
+    )]
+    NoTextEditor { looked_for: Vec<String> },
 }
 
 #[cfg(test)]
@@ -649,8 +677,39 @@ mod tests {
     }
 
     #[test]
+    fn with_no_text_editor_the_person_is_told_to_choose_a_program() {
+        let missing = ["/no/such/dir/gnome-text-editor", "/no/such/dir/kate"];
+        let error = first_editor(&missing).unwrap_err();
+        assert_eq!(
+            error,
+            EditorError::NoTextEditor {
+                looked_for: vec!["gnome-text-editor".into(), "kate".into()]
+            }
+        );
+        assert!(
+            error.to_string().contains("Settings → Files → Editor"),
+            "{error}"
+        );
+        // The first one this machine has wins.
+        let directory = tempfile::tempdir().unwrap();
+        let present = directory.path().join("xed");
+        std::fs::write(&present, "").unwrap();
+        let present = present.to_str().unwrap();
+        assert_eq!(
+            first_editor(&["/no/such/dir/kate", present]).unwrap(),
+            PathBuf::from(present)
+        );
+    }
+
+    #[test]
     fn default_editor_is_a_known_text_editor() {
         let directory = tempfile::tempdir().unwrap();
+        // A Linux machine with none of them (a CI runner) says so; see the test above.
+        if cfg!(not(any(windows, target_os = "macos")))
+            && !LINUX_EDITORS.iter().any(|path| Path::new(path).is_file())
+        {
+            return;
+        }
         for name in ["notes.txt", "setup.exe", "launch.desktop", "script.command"] {
             let downloaded = directory.path().join(name);
             open_in_editor_with(None, &downloaded, |editor, argument| {

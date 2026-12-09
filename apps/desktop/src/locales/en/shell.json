@@ -233,6 +233,7 @@
       "programNotFile": "{{program}} is not on this machine.",
       "programNotOnPath": "{{program}} is not on this machine: it is in no folder of the PATH.",
       "programDidNotStart": "the system did not start {{program}}: {{detail}}",
+      "noTextEditor": "this machine has none of the text editors looked for ({{editors}}): choose a program in Settings → Files → Editor.",
       "secretsNotRead": "a password of the route could not be read: {{problem}}",
       "secretsStopped": "reading the route's passwords stopped before it ended. Try again.",
       "keychainUnavailable": "there is no system keychain here (on Linux, a Secret Service such as GNOME Keyring, KWallet or KeePassXC must be running).",

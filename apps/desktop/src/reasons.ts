@@ -310,6 +310,12 @@ export function reasonSaid(reason: ReasonItem): StateText {
       return { key, values: { program: reason.program } };
     case "programDidNotStart":
       return { key, values: { program: reason.program, detail: reason.detail } };
+    case "noTextEditor":
+      return {
+        key,
+        values: {},
+        lists: { editors: reason.editors.map((name) => ({ key: "errors.asGiven", values: { detail: name } })) },
+      };
     case "secretsNotRead":
       return { key, values: {}, lists: { problem: [secretFailureText(reason.problem)] } };
     case "keyUnreadable":

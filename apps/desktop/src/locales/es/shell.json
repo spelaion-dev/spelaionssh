@@ -233,6 +233,7 @@
       "programNotFile": "{{program}} no está en este equipo.",
       "programNotOnPath": "{{program}} no está en este equipo: no está en ninguna carpeta del PATH.",
       "programDidNotStart": "el sistema no inició {{program}}: {{detail}}",
+      "noTextEditor": "este equipo no tiene ninguno de los editores de texto buscados ({{editors}}): elige un programa en Ajustes → Archivos → Editor.",
       "secretsNotRead": "no se pudo leer una contraseña de la ruta: {{problem}}",
       "secretsStopped": "la lectura de las contraseñas de la ruta se detuvo antes de acabar. Vuelve a intentarlo.",
       "keychainUnavailable": "aquí no hay llavero del sistema (en Linux, debe estar en marcha un Secret Service como GNOME Keyring, KWallet o KeePassXC).",

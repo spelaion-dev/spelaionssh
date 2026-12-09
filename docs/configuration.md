@@ -365,7 +365,7 @@ kubeconfig = ""                 # a full path (or from ~/); empty: kubectl's own
 
 [files]                         # the file explorer, on this computer (SSH-170)
 editor = ""                     # what "Edit" opens a server's file in: a path or a name on the
-                                # PATH, given the file's path; empty: the system's editor
+                                # PATH, given the file's path; empty: a local text editor
 [shortcuts]                     # your own keys for the app's commands; the rest keep theirs
 toggle_side_panel = "Ctrl+Shift+B"
 full_screen = ""                # "" takes a command's keys away
@@ -546,8 +546,11 @@ Importing it on the new machine reads the file only with its passphrase; a chang
 refused as a wrong passphrase is, and nothing is written. Every item is checked first and
 listed: new, already here (kept unless you choose to replace it), or not imported and why. An
 import never brings a server or profile whose password runs a program or is read from the
-environment (`cmd:`, `op://`, `env:`), a hop reached by a command, or a `${env:…}` variable;
-add those again by hand. A named secret is imported only when the file carries it and this
+environment (`cmd:`, `op://`, `env:`), a hop reached by a command, a `${env:…}` variable, or a
+local shell (a server with `protocol = "local"`, or one a `_folder.toml` would make local),
+since it would choose a program to run on the new machine; add those again by hand. The
+export carries them as they are written, like every chosen server, and the import lists each
+as not imported, with why. A named secret is imported only when the file carries it and this
 machine keeps no other under that name. A server is checked with the `_folder.toml` files
 that will be above it afterwards, the file's or the ones this machine keeps: one that would
 take a named secret, a program or an environment variable from a folder file of this machine

@@ -699,6 +699,8 @@ impl Files {
   `edits::open_in_editor(program, file)` (SSH-170) runs the editor of the person's settings
   (`spelaionssh_config::FileSettings::editor_program`) with the local path as its one argument,
   and chooses a local text editor when the setting is empty. The remote filename cannot select the program.
+  On Linux with none of the editors it looks for, it fails with `EditorError::NoTextEditor`
+  (their names), which the page words as choosing a program in Settings → Files → Editor.
 - **The transfer queue** (SSH-52): `Core::transfers()` gives the core's `Transfers`, shared by
   every window (`spelaionssh_core::transfers::{Transfers, Job, WhenExists, TransferState,
   Waiting, TransferEvent, TransferSummary, TransferId}`). `add(connection, files, job,

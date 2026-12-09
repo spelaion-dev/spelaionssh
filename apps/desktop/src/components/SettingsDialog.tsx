@@ -755,7 +755,8 @@ function Choice<V extends string>({
 /** A setting turned on or off. */
 /** Settings → Files, "Editor" (SSH-170, FILE-5): a local text editor, or a
  *  program of the person's, run with the file's path as its one argument. Choosing "A program"
- *  shows its field before anything is saved: an empty program is the system's editor. */
+ *  shows its field before anything is saved: an empty program is the local text editor
+ *  (Notepad, TextEdit, or the first of a fixed list on Linux), whatever the file's type. */
 function EditorSetting({
   id,
   settings,

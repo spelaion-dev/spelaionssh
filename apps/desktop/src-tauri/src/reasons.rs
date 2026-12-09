@@ -253,6 +253,11 @@ pub enum ReasonItem {
         program: String,
         detail: String,
     },
+    /// No editor is set, and this machine has none of the text editors looked for: their
+    /// names. The person chooses a program in Settings.
+    NoTextEditor {
+        editors: Vec<String>,
+    },
 
     // Passwords and the keychain.
     /// A password of the route could not be read: whose, and why.
@@ -1481,6 +1486,11 @@ pub fn editor(error: spelaionssh_core::edits::EditorError) -> ReasonItem {
         spelaionssh_core::edits::EditorError::Missing(missing) => program_missing(missing),
         spelaionssh_core::edits::EditorError::DidNotStart { program, detail } => {
             ReasonItem::ProgramDidNotStart { program, detail }
+        }
+        spelaionssh_core::edits::EditorError::NoTextEditor { looked_for } => {
+            ReasonItem::NoTextEditor {
+                editors: looked_for,
+            }
         }
     }
 }
