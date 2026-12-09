@@ -260,6 +260,48 @@ async fn a_local_container_s_shell_opens_behind_a_pseudo_terminal_and_answers() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_local_shell_held_to_its_cpu_limit_gets_each_line_typed_at_its_prompt_whole() {
+    let Some(engines) = test_daemon() else {
+        return;
+    };
+    let (core, _dir) = core();
+    // `limited` runs 2 ms of every 100 ms: its shell can read the answer to its cursor question
+    // up to a period late, and the engine puts the keys typed after the answer beside it, where
+    // BusyBox drops them. The core's wait covers the period: behind ConPTY the hold after the
+    // prompt, elsewhere the wait after the view's answer (SSH-234). Ten shells, one line each,
+    // typed the moment the prompt shows.
+    for round in 0..10 {
+        let session = core
+            .open_local_container(&engines, target("limited", ContainerSession::Shell), SIZE)
+            .expect("the shell opens");
+        let view = View::attach(&core, session);
+        let prompt = tokio::time::timeout(LIMIT, async {
+            while !(view.text().contains("# ") || view.text().contains("$ ")) {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        })
+        .await;
+        assert!(prompt.is_ok(), "no prompt: {:?}", view.text());
+        core.write(
+            session,
+            format!("echo limited-{round}-$((6*7))\r").into_bytes(),
+            InputOrigin::View(view.id),
+        );
+        let whole = format!("limited-{round}-42");
+        view.until("the shell's answer", |view| {
+            view.text().contains(&whole) || view.text().contains("not found")
+        })
+        .await;
+        assert!(
+            view.text().contains(&whole),
+            "round {round} lost the start of its line: {:?}",
+            view.text()
+        );
+        core.close(session);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_local_container_s_logs_follow_it() {
     let Some(engines) = test_daemon() else {
         return;

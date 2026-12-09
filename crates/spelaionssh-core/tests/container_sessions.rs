@@ -20,12 +20,14 @@ use spelaionssh_testing as env;
 const LIMIT: Duration = Duration::from_secs(30);
 const SIZE: TerminalSize = TerminalSize { cols: 80, rows: 24 };
 
-/// A view that keeps what it got, acknowledging it.
+/// A view that keeps what it got, acknowledging it; one that answers also says where its
+/// cursor is the moment it is asked, as xterm.js does.
 #[derive(Default)]
 struct Seen {
     bytes: Mutex<Vec<u8>>,
     states: Mutex<Vec<SessionState>>,
-    core: Mutex<Option<(Core, ViewId)>>,
+    core: Mutex<Option<(Core, ViewId, SessionId)>>,
+    answers: bool,
 }
 
 struct Sink(Arc<Seen>);
@@ -33,9 +35,13 @@ struct Sink(Arc<Seen>);
 impl ViewSink for Sink {
     fn output(&self, batch: OutputBatch) -> Result<(), ViewGone> {
         let end = batch.end();
+        let asks = batch.bytes.windows(4).any(|window| window == b"\x1b[6n");
         self.0.bytes.lock().unwrap().extend(batch.bytes);
-        if let Some((core, view)) = self.0.core.lock().unwrap().as_ref() {
+        if let Some((core, view, session)) = self.0.core.lock().unwrap().as_ref() {
             core.acknowledge(*view, end);
+            if self.0.answers && asks {
+                core.write(*session, b"\x1b[1;5R".to_vec(), InputOrigin::View(*view));
+            }
         }
         Ok(())
     }
@@ -56,11 +62,23 @@ struct View {
 
 impl View {
     fn attach(core: &Core, session: SessionId) -> View {
-        let seen = Arc::new(Seen::default());
+        View::attach_as(core, session, false)
+    }
+
+    /// A view that answers the cursor question, as the window's terminal does.
+    fn attach_answering(core: &Core, session: SessionId) -> View {
+        View::attach_as(core, session, true)
+    }
+
+    fn attach_as(core: &Core, session: SessionId, answers: bool) -> View {
+        let seen = Arc::new(Seen {
+            answers,
+            ..Seen::default()
+        });
         let id = core
             .attach(session, Arc::new(Sink(seen.clone())))
             .expect("the session is there");
-        *seen.core.lock().unwrap() = Some((core.clone(), id));
+        *seen.core.lock().unwrap() = Some((core.clone(), id, session));
         View { seen, id }
     }
 
@@ -363,4 +381,50 @@ async fn a_container_name_that_tries_to_inject_a_command_opens_no_session() {
         }
     }
     assert!(core.sessions().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shell_held_to_its_cpu_limit_gets_each_line_typed_at_its_prompt_whole() {
+    let Some((core, _dir)) = fixture() else {
+        return;
+    };
+    // `limited` runs 2 ms of every 100 ms: its shell can read the answer to its cursor question
+    // up to a period late, and the engine puts the keys typed after the answer beside it, where
+    // BusyBox drops them. The wait after the answer covers the period (SSH-234: with 100 ms, 4
+    // of 15 lines lost their first 10 bytes). Ten shells, one line each, typed the moment the
+    // terminal has answered.
+    for round in 0..10 {
+        let shell = core
+            .open_container(
+                &host(),
+                target("limited", ContainerSession::Shell),
+                SIZE,
+                Arc::new(NonInteractive),
+            )
+            .expect("opens");
+        let view = View::attach_answering(&core, shell);
+        let asked = tokio::time::timeout(LIMIT, async {
+            while !view.text().contains("\x1b[6n") {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        })
+        .await;
+        assert!(asked.is_ok(), "no prompt: {:?}", view.text());
+        core.write(
+            shell,
+            format!("echo limited-{round}-$((6*7))\r").into_bytes(),
+            InputOrigin::View(view.id),
+        );
+        let whole = format!("limited-{round}-42\r\n");
+        view.until("the shell's answer", |view| {
+            view.text().contains(&whole) || view.text().contains("not found")
+        })
+        .await;
+        assert!(
+            view.text().contains(&whole),
+            "round {round} lost the start of its line: {:?}",
+            view.text()
+        );
+        core.close(shell);
+    }
 }

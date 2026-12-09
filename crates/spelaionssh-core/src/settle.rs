@@ -20,17 +20,35 @@
 //! every time, none from 60 ms after it). The only sign of that moment is the program's output,
 //! which ConPTY draws right after it has answered. So there [`AfterConPtyOutput`] holds the
 //! first input after the session starts, or after an Enter, until [`CONPTY_PROMPT_HOLD`] has
-//! passed since the program's last output, when that output is more recent.
+//! passed since the program's last output, when that output is more recent. ConPTY has
+//! answered before it draws the output, so the hold starts after the answer, as [`SETTLE`]
+//! does.
+//!
+//! What neither can cover (SSH-234): a shell that does not run for longer than the wait after
+//! its question was answered, so that it reads the answer and the keys typed after it in one
+//! read. Nothing reaches the person's side when the shell reads its answer, so no wait can mark
+//! it, behind ConPTY or over SSH. Measured with testing/docker's `app` held to 5 ms of CPU every
+//! second: the first 10 bytes of a line typed at the prompt were lost in 1 run of 10 through
+//! this machine's `docker exec` (the shell read them 840 ms after the core sent them), and in 5
+//! of 12 through `docker exec` over SSH. The guide says so (`docs/guide/containers.md`).
 
 use std::time::{Duration, Instant};
 
-/// How long after a cursor position answer the next input waits for, at most.
-pub(crate) const SETTLE: Duration = Duration::from_millis(100);
+/// How long after a cursor position answer the next input waits for, at most. 50 ms was enough
+/// for a shell that runs when it likes (SSH-184), but a container held to its CPU limit runs only
+/// in slices of the limit's period, 100 ms for Docker's `--cpus` and Kubernetes: its shell can
+/// read the answer up to a period late, and the engine, outside the limit, puts the keys beside
+/// it. Measured with testing/docker's `limited` (2 ms of every 100 ms) through `docker exec` over
+/// SSH: 4 of 15 lines typed at the prompt lost their first 10 bytes with 100 ms, none with the
+/// 150 ms of the ConPTY hold (SSH-234).
+pub(crate) const SETTLE: Duration = Duration::from_millis(150);
 
 /// How long after the program's output, behind ConPTY, the first input after the start or an
 /// Enter waits for, at most (SSH-214). Keys reached BusyBox's shell whole from 60 ms after its
 /// prompt in every run measured (`docs/agent-map/core.md`, "Typing at a BusyBox prompt"); this
-/// leaves room for a slower engine.
+/// leaves room for a slower engine, and for a container held to a CPU limit of the usual 100 ms
+/// period (SSH-234: none of 30 lines lost with testing/docker's `app` at 2 or 5 ms of every
+/// 100 ms, nor of 70 with the machine or Docker's virtual machine loaded).
 pub(crate) const CONPTY_PROMPT_HOLD: Duration = Duration::from_millis(150);
 
 /// Whether `bytes`, a view's input as one write, is a terminal's cursor position answer:
@@ -191,9 +209,12 @@ mod tests {
         let mut after = AfterAnswer::default();
         assert_eq!(after.wait_for(b"l", start), Duration::ZERO);
         assert_eq!(after.wait_for(b"\x1b[1;5R", start), Duration::ZERO);
-        // The first key 10 ms later waits the other 90.
+        // The first key 10 ms later waits the rest.
         let key = start + Duration::from_millis(10);
-        assert_eq!(after.wait_for(b"e", key), Duration::from_millis(90));
+        assert_eq!(
+            after.wait_for(b"e", key),
+            SETTLE - Duration::from_millis(10)
+        );
         // The keys after it go at once.
         assert_eq!(after.wait_for(b"c", key), Duration::ZERO);
         // A key long after an answer does not wait.
