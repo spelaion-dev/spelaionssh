@@ -613,3 +613,96 @@ async fn a_team_server_s_value_puts_nothing_but_itself_into_a_snippet_s_line() {
     assert_eq!(sent.sent, [alone.session]);
     alone.until("got:hello alone").await;
 }
+
+/// A container's or a pod's name is not the person's, even on their own server (SSH-245): it
+/// goes into a line only as the allowlist lets it, and one refused stops the whole send. A
+/// container's or pod's name that opens at all already holds only what the engine or
+/// Kubernetes allows, so what is left to refuse is the `/` between a pod and its container.
+/// The local container and pod sessions go through `open_local`, tried with `..` in
+/// `a_team_server_s_value_puts_nothing_but_itself_into_a_snippet_s_line`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_container_s_or_a_pod_s_name_is_checked_even_on_a_personal_server() {
+    use spelaionssh_core::containers::{ContainerEngine, ContainerSession, ContainerTarget};
+    use spelaionssh_core::kube::PodTarget;
+    let (config, _root, personal, _team) = team_folder();
+    let core = Core::new(
+        config,
+        KnownHosts {
+            team_files: Vec::new(),
+            user_file: None,
+            app_file: personal.path().join("app_known_hosts"),
+        },
+    );
+    let mine = ConnectionKey::personal(ConnectionId::new("mine"));
+    let interaction = || Arc::new(NonInteractive);
+    let own = core.open(&mine, SIZE, interaction()).await.unwrap();
+    let container = core
+        .open_container(
+            &mine,
+            ContainerTarget {
+                engine: ContainerEngine::Docker,
+                name: "web.1".into(),
+                session: ContainerSession::Shell,
+            },
+            SIZE,
+            interaction(),
+        )
+        .unwrap();
+    let pod = |container: Option<&str>| PodTarget {
+        context: "lab".into(),
+        namespace: "default".into(),
+        pod: "web-0".into(),
+        container: container.map(str::to_owned),
+        session: ContainerSession::Shell,
+    };
+    let pod_alone = core
+        .open_pod_on_host(&mine, pod(None), SIZE, interaction())
+        .unwrap();
+    let pod_app = core
+        .open_pod_on_host(&mine, pod(Some("app")), SIZE, interaction())
+        .unwrap();
+
+    // The server's own name goes as written, slash and all; the clean container's and pod's
+    // names go in; a container's session has no host of its own.
+    let lines = core
+        .preview_snippet(&[own, container, pod_alone], "echo ${server.name}")
+        .unwrap();
+    assert_eq!(
+        lines
+            .iter()
+            .map(|one| one.line.as_str())
+            .collect::<Vec<_>>(),
+        ["echo My box/x", "echo web.1", "echo web-0"]
+    );
+    assert!(matches!(
+        core.preview_snippet(&[container], "echo ${server.host}"),
+        Err(SnippetSendError::NoValue {
+            field: ServerField::Host,
+            ..
+        })
+    ));
+
+    // The pod with its container is `web-0/app`: refused on the same personal server, and the
+    // others chosen with it get nothing either.
+    let error = SnippetSendError::Refused {
+        refused: vec![RefusedValue {
+            session: pod_app,
+            name: "web-0/app".into(),
+            field: ServerField::Name,
+            reason: ValueRefusal::Character('/'),
+        }],
+    };
+    let chosen = [own, container, pod_alone, pod_app];
+    assert_eq!(
+        core.preview_snippet(&chosen, "echo ${server.name}"),
+        Err(error.clone())
+    );
+    for sending in [Sending::NotAsked, Sending::PersonAgreed] {
+        assert_eq!(
+            core.send_snippet(&chosen, "echo ${server.name}", sending),
+            Err(error.clone())
+        );
+    }
+    // A line that does not use the name is not refused for it.
+    assert_eq!(core.preview_snippet(&chosen, "uptime").unwrap().len(), 4);
+}
