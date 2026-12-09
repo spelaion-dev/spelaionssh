@@ -242,6 +242,7 @@ x11 = true
             agent_forwarding: true,
             x11: true,
             x11_display: None,
+            login_commands: Vec::new(),
         }
     );
     assert_eq!(

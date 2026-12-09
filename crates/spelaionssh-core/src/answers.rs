@@ -77,6 +77,11 @@ pub(crate) struct Queries {
 }
 
 impl Queries {
+    /// Whether the program is waiting for any answer from the terminal.
+    pub(crate) fn waiting(&self) -> bool {
+        self.waiting.iter().any(|count| *count > 0)
+    }
+
     fn asked(&mut self, kind: Kind) {
         let count = &mut self.waiting[kind.index()];
         *count = (*count + 1).min(MOST_WAITING);

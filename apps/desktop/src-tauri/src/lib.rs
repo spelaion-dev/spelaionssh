@@ -32,6 +32,7 @@ mod refusals;
 mod schemes;
 mod sessions;
 mod settings;
+mod snippets;
 mod startup;
 mod tools;
 mod transfer;
@@ -125,6 +126,14 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             sessions::local_shells,
             command_bar::send_line,
             command_bar::command_history,
+            snippets::list_snippets,
+            snippets::save_snippet,
+            snippets::delete_snippet,
+            snippets::preview_snippet,
+            snippets::send_snippet,
+            snippets::export_snippets,
+            snippets::import_snippets,
+            snippets::input_group_of,
             sessions::session_log,
             sessions::save_session_log,
             schemes::color_schemes,

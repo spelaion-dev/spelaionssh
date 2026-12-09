@@ -61,6 +61,7 @@ mod save;
 mod schema;
 mod schemes;
 mod settings;
+mod snippets;
 mod tools;
 mod transfer;
 mod tree;
@@ -134,6 +135,13 @@ pub use settings::{
     TabSettings, TerminalSettings, Theme, TreeSettings, UpdateSettings, WINDOW_TITLE_PLACEHOLDERS,
     XServerSettings, XServerStart, load_settings, parse_settings, save_settings, settings_path,
     settings_schema,
+};
+pub use snippets::{
+    ExportedSnippet, SNIPPET_SCHEMA_URL, SNIPPETS_DIR, SNIPPETS_EXPORT_SCHEMA_URL, ServerField,
+    ServerValues, Snippet, SnippetError, SnippetFile, SnippetFileError, SnippetImport,
+    SnippetsExport, check_snippet_line, delete_snippet, expand_snippet, export_snippets,
+    import_snippets, load_snippets, parse_snippet, save_snippet, snippet_fields, snippet_schema,
+    snippets_export_schema,
 };
 pub use tools::{
     DEFAULT_TIME_LIMIT, MAX_TIME_LIMIT, OwnTool, PLACEHOLDERS, TOOLS_FILE, ToolDefinition,
@@ -410,6 +418,9 @@ pub struct SessionOptions {
     /// The X display to forward to, from the person's settings (SSH-72); `None`: the app's
     /// `DISPLAY`. Only read when `x11` is on.
     pub x11_display: Option<String>,
+    /// Lines to send after each login the person asked for (TERM-11, SSH-73), in order, each
+    /// one line: the session sends each with Enter once the shell waits for input.
+    pub login_commands: Vec<String>,
 }
 
 /// How the connection behaves on the network, in seconds, for a server with no network

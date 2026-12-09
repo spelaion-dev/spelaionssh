@@ -2258,6 +2258,9 @@ pub(crate) fn texts_mut(server: &mut ServerFile) -> Vec<(Field, &mut String)> {
         for (name, value) in session.env.iter_mut().flatten() {
             texts.push((Field::SessionEnv(name.clone()), value));
         }
+        for line in session.login_commands.iter_mut().flatten() {
+            texts.push((Field::SessionLoginCommands, line));
+        }
     }
     texts
 }
@@ -2547,6 +2550,28 @@ pub(crate) fn check_server(
             "`session.start_directory` is empty: `~` is the home directory",
         );
     }
+    let login_commands = server
+        .session
+        .as_ref()
+        .and_then(|session| session.login_commands.clone())
+        .unwrap_or_default();
+    for (index, line) in login_commands.iter().enumerate() {
+        if line.trim().is_empty() {
+            problems.push(
+                Field::SessionLoginCommands,
+                format!("`session.login_commands`: command {} is empty", index + 1),
+            );
+        } else if line.chars().any(|c| c.is_control() && c != '\t') {
+            problems.push(
+                Field::SessionLoginCommands,
+                format!(
+                    "`session.login_commands`: command {} has a line break or another control \
+                     character: each command is one line",
+                    index + 1
+                ),
+            );
+        }
+    }
     let session = match &server.session {
         Some(session) => SessionOptions {
             command: session.command.clone(),
@@ -2560,6 +2585,7 @@ pub(crate) fn check_server(
             agent_forwarding: session.agent_forwarding.unwrap_or(false),
             x11: session.x11.unwrap_or(false),
             x11_display: None,
+            login_commands,
         },
         None => SessionOptions::default(),
     };

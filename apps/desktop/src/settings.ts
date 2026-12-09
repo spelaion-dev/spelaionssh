@@ -6,7 +6,7 @@ import type { FileProblemItem, SettingsItem_Serialize, SettingsLimits } from "./
 export type Settings = SettingsItem_Serialize;
 
 /** The categories of the Settings dialog, in its list's order. */
-export const SETTINGS_CATEGORIES = ["appearance", "terminal", "scrolling", "mouse", "tabs", "connections", "files", "tools", "keys", "values", "knownHosts", "schemes", "shortcuts", "updates", "agents"] as const;
+export const SETTINGS_CATEGORIES = ["appearance", "terminal", "scrolling", "mouse", "tabs", "connections", "files", "tools", "snippets", "keys", "values", "knownHosts", "schemes", "shortcuts", "updates", "agents"] as const;
 export type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number];
 
 /** The settings' fields a person types (the rest are chosen from a list or ticked). */

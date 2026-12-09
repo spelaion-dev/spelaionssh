@@ -14,7 +14,7 @@ import {
   wholeNumber,
   withField,
 } from "../settings";
-import { keysNow, keysOf } from "../keymap";
+import { bindings, keysNow, keysOf } from "../keymap";
 import { rovingTarget } from "../roving";
 import { ShortcutsPage } from "./ShortcutsPage";
 import { Dialog } from "./Dialog";
@@ -29,6 +29,7 @@ import { UserValues } from "./UserValues";
 import { KnownHostsPage } from "./KnownHostsPage";
 import { AgentsPage } from "./AgentsPage";
 import { ToolsPage } from "./ToolsPage";
+import { SnippetsPage } from "./SnippetsPage";
 
 /** Settings, a floating dialog as in SpelaionDB (SSH-154): the categories on the left, the
  *  chosen one on the right. Every change is saved at once by the configuration in
@@ -48,6 +49,7 @@ export function SettingsDialog({
   schemes,
   onSchemeDraft,
   onSchemesChanged,
+  onSnippetsChanged,
 }: {
   settings: Settings;
   problem: string | null;
@@ -64,6 +66,8 @@ export function SettingsDialog({
   schemes: readonly SchemeItem[];
   onSchemeDraft: (id: string, colors: SchemeColors) => void;
   onSchemesChanged: () => void;
+  /** The snippets were saved, deleted or imported (SSH-73): the window loads them again. */
+  onSnippetsChanged: () => void;
 }) {
   const { t } = useTranslation("shell");
   const [limits, setLimits] = useState<SettingsLimits | null>(null);
@@ -128,6 +132,8 @@ export function SettingsDialog({
         return t("settings.agents");
       case "tools":
         return t("settings.tools");
+      case "snippets":
+        return t("settings.snippets");
       case "schemes":
         return t("settings.schemes");
       default: {
@@ -546,6 +552,7 @@ export function SettingsDialog({
       case "knownHosts":
       case "agents":
       case "tools":
+      case "snippets":
         // Not settings of `ssh/settings.toml`: these pages are drawn on their own below.
         return null;
       case "shortcuts":
@@ -639,6 +646,8 @@ export function SettingsDialog({
             <AgentsPage />
           ) : category === "tools" ? (
             <ToolsPage />
+          ) : category === "snippets" ? (
+            <SnippetsPage commandKeys={bindings(settings.shortcuts ?? {})} onChanged={onSnippetsChanged} />
           ) : (
             <>
               {/* A scheme is saved with its own button, not as it is changed. */}

@@ -99,8 +99,10 @@ import { PANE_KEYS, paneKey } from "./shortcuts";
 import { type Direction, focusedOf, neighbour, panesOf, resized, swapped, tiled, withSizes } from "./panes";
 import { CONNECTIONS, HIDDEN, pressed, type SidePanel, TRANSFERS, toggled } from "./sidePanel";
 import { activeCount } from "./transfers";
-import { bindings, type CommandId, commandFor, isShellKey, keysOf, needsTab, setKeysInForce } from "./keymap";
+import { bindings, type CommandId, commandFor, isShellKey, keysOf, keysText, needsTab, onMac, setKeysInForce, setSnippetKeysInForce } from "./keymap";
 import { moveRegion, rememberFocus } from "./regions";
+import { SnippetDialog } from "./components/SnippetDialog";
+import { boundSnippets, buttons, type Snippet } from "./snippets";
 import { CommandPalette } from "./components/CommandPalette";
 import { CommandBar } from "./components/CommandBar";
 import { useAtHand } from "./components/AtHand";
@@ -222,6 +224,14 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const [renaming, setRenaming] = useState<number | null>(null);
   /** The command palette (SSH-47). */
   const [paletteOpen, setPaletteOpen] = useState(false);
+  /** The person's snippets (SSH-73), and the one whose dialog is open. */
+  const [snippets, setSnippets] = useState<readonly Snippet[]>([]);
+  const [sendingSnippet, setSendingSnippet] = useState<Snippet | null>(null);
+  const reloadSnippets = () =>
+    void commands.listSnippets().then((result) => {
+      if (result.status === "ok") setSnippets(result.data.snippets);
+    });
+  useEffect(reloadSnippets, []);
   /** The command bar (SSH-44, WORK-5), under the workspace while it is open. */
   const [commandBarOpen, setCommandBarOpen] = useState(false);
   /** A dialog of the connections' panel a command asked for; `n` makes each ask a new one. */
@@ -273,9 +283,14 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       const inTerminal = event.target instanceof Element && event.target.closest(".xterm") !== null;
       const keys = keysOf(event);
       const command = commandFor(keys, keysRef.current);
+      const snippet = keys === null ? undefined : snippetKeysRef.current.get(keys);
       if (command !== null && keys !== null && !(inTerminal && isShellKey(keys))) {
         event.preventDefault();
         runRef.current(command);
+      } else if (snippet !== undefined && keys !== null && !(inTerminal && isShellKey(keys))) {
+        // A snippet's keys send it to the session in front (SSH-73).
+        event.preventDefault();
+        quickSendRef.current(snippet);
       } else {
         // The panes' keys act in a focused terminal too: it lets them through (SSH-40).
         const action = paneKey(event);
@@ -1150,6 +1165,36 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const keysRef = useRef(currentKeys);
   keysRef.current = currentKeys;
   useEffect(() => setKeysInForce(currentKeys), [currentKeys]);
+  // The snippets' keys: those no command, pane or earlier snippet has (SSH-73).
+  const snippetKeys = useMemo(() => boundSnippets(snippets, currentKeys), [snippets, currentKeys]);
+  const snippetKeysRef = useRef(snippetKeys);
+  snippetKeysRef.current = snippetKeys;
+  useEffect(() => setSnippetKeysInForce(snippetKeys.keys()), [snippetKeys]);
+  /** The session of the pane in front, if it has one. */
+  const frontSession = (): number | null => {
+    const active = tabsRef.current.active;
+    if (active === null) return null;
+    const pane = focusedOf(tabsRef.current.groups, active);
+    const tab = tabsRef.current.tabs.find((candidate) => candidate.id === pane);
+    return tab ? sessionOf(tab) : null;
+  };
+  /** A snippet's button or keys: sent to the session in front at once when nothing stands in
+   *  the way; else its dialog opens, saying why (a production server asks first, a local shell
+   *  has no host). */
+  const quickSend = (snippet: Snippet) => {
+    const front = frontSession();
+    if (front === null) {
+      setSendingSnippet(snippet);
+      return;
+    }
+    void commands.sendSnippet([front], snippet.line, false).then((result) => {
+      const sent = result.status === "ok" && result.data.kind === "line" && result.data.outcome.kind === "sent" && result.data.outcome.sent.length > 0;
+      if (!sent) setSendingSnippet(snippet);
+    });
+  };
+  const quickSendRef = useRef(quickSend);
+  quickSendRef.current = quickSend;
+  const pinned = buttons(snippets);
 
   /** Closing tabs ends their sessions, asking first as the settings say (WORK-1). */
   const requestClose = (ids: readonly number[], whole = true) => {
@@ -1263,6 +1308,22 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             return null;
           }}
         />
+        {/* The snippets pinned as buttons, for the session in front (SSH-73, WORK-9). */}
+        {active && pinned.length > 0 && (
+          <div className="snippet-bar" role="toolbar" aria-label={t("snippets.bar")}>
+            {pinned.map((snippet) => (
+              <button
+                key={snippet.id}
+                type="button"
+                className="button snippet-button"
+                title={snippet.keys ? `${snippet.line} (${keysText(snippet.keys, onMac())})` : snippet.line}
+                onClick={() => quickSend(snippet)}
+              >
+                {snippet.name}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="workspace">
           {strip.map(({ id }) => {
             const group = tabs.groups.get(id);
@@ -1393,8 +1454,21 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         )}
       </main>
       <Prompts />
+      {sendingSnippet && (
+        <SnippetDialog
+          snippet={sendingSnippet}
+          front={frontSession()}
+          sessions={[...states].map(([session, state]) => `${session}:${state.state}`).join(",")}
+          onClose={() => setSendingSnippet(null)}
+        />
+      )}
       {paletteOpen && (
         <CommandPalette
+          snippets={snippets}
+          onSnippet={(snippet) => {
+            setPaletteOpen(false);
+            requestAnimationFrame(() => setSendingSnippet(snippet));
+          }}
           hasTab={tabs.active !== null}
           hidden={localEngine ? [] : ["local_containers"]}
           atHand={atHand}
@@ -1475,6 +1549,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
               setSchemes((current) => current.map((scheme) => (scheme.id === id ? { ...scheme, colors } : scheme)))
             }
             onSchemesChanged={reloadSchemes}
+            onSnippetsChanged={reloadSnippets}
           />
         ) : (
           <SettingsUnavailable onClose={() => setSettingsOpen(null)} />

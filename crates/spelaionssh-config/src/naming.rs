@@ -41,7 +41,7 @@ impl Config {
 
 /// `name` as one part of an id: no `/` nor a character a file's name cannot have, no spaces or
 /// dots at its ends, not starting with `_` (a folder file's prefix), never empty.
-fn id_from_name(name: &str) -> String {
+pub(crate) fn id_from_name(name: &str) -> String {
     let replaced: String = name
         .chars()
         .map(|c| {

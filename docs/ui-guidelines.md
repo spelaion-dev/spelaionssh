@@ -367,6 +367,9 @@ in. A new action is added to this table in the same change.
 | A terminal's output | its links | Ctrl+click (⌘ on macOS) opens an http or https link in the system's browser |
 | Settings' Color schemes | the schemes | Duplicate, a scheme's colors, Save scheme, Undo changes, Delete… |
 | The command bar (SSH-44), under the workspace | one line for the sessions ticked, in any window, without a group | a box per session; Send line (asks first, naming them, when a production server is ticked); Close the command bar |
+| The snippet bar (SSH-73), above the workspace, when a snippet is pinned | the snippets pinned as buttons | a snippet's button sends it to the session in front (its dialog opens when it cannot go straight) |
+| A snippet's dialog (SSH-73), from the palette | where one snippet goes | This session / Its input group / Sessions I choose; the line each session will get; Send (asks first, naming them, for a production server) |
+| Settings' Snippets | the person's snippets | search; Add a snippet; a snippet's Edit and Delete…; Export, Import |
 
 - An option of one connection belongs in its form, one of one session in that session's tab,
   one of the whole app in Settings.

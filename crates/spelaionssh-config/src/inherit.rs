@@ -55,6 +55,8 @@ pub enum Field {
     SessionEnv(String),
     SessionAgentForwarding,
     SessionX11,
+    /// `[session] login_commands` (TERM-11, SSH-73).
+    SessionLoginCommands,
     FilesProtocol,
     FilesPort,
     FilesNameEncoding,
@@ -105,6 +107,7 @@ impl Field {
             "session.agent_forwarding" => Field::SessionAgentForwarding,
             "session.x11" => Field::SessionX11,
             "session.log" => Field::SessionLog,
+            "session.login_commands" => Field::SessionLoginCommands,
             _ => return None,
         };
         Some(field)
@@ -138,6 +141,7 @@ impl Field {
             | Field::SessionEnv(_)
             | Field::SessionAgentForwarding
             | Field::SessionX11
+            | Field::SessionLoginCommands
             | Field::FilesProtocol
             | Field::FilesPort
             | Field::FilesNameEncoding
@@ -163,6 +167,7 @@ impl Field {
             | Field::SessionEnv(_)
             | Field::SessionAgentForwarding
             | Field::SessionX11
+            | Field::SessionLoginCommands
             | Field::FilesProtocol
             | Field::FilesPort
             | Field::FilesNameEncoding
@@ -220,6 +225,7 @@ impl Field {
             | Field::SessionEnv(_)
             | Field::SessionAgentForwarding
             | Field::SessionX11
+            | Field::SessionLoginCommands
             | Field::FilesProtocol
             | Field::FilesPort
             | Field::FilesNameEncoding
@@ -261,6 +267,7 @@ impl fmt::Display for Field {
             Field::SessionEnv(variable) => return write!(f, "session.env.{variable}"),
             Field::SessionAgentForwarding => "session.agent_forwarding",
             Field::SessionX11 => "session.x11",
+            Field::SessionLoginCommands => "session.login_commands",
             Field::FilesProtocol => "files.protocol",
             Field::FilesPort => "files.port",
             Field::FilesNameEncoding => "files.name_encoding",
@@ -585,6 +592,11 @@ pub(crate) fn inherit(
             if let Some(log) = session.log {
                 target.log = Some(log);
                 set(Field::SessionLog);
+            }
+            if let Some(lines) = &session.login_commands {
+                // A list replaces a folder's.
+                target.login_commands = Some(lines.clone());
+                set(Field::SessionLoginCommands);
             }
         }
     }

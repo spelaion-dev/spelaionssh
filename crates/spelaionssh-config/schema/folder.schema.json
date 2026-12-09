@@ -437,6 +437,16 @@
             "null"
           ]
         },
+        "login_commands": {
+          "description": "Lines sent after each login the person asked for (TERM-11, SSH-73): opening the server,\nor reconnecting it on request. In this order, each one line followed by Enter, and never\nagain on their own. A list replaces a folder's. SSH only.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
         "start_directory": {
           "description": "The directory the shell starts in, and the file explorer opens in (TERM-10): absolute,\nor relative to the home directory; `~` is the home directory, and `~/` at its start stands\nfor it. Not used by `command`.",
           "type": [

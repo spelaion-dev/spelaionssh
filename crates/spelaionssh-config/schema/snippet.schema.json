@@ -1,0 +1,53 @@
+{
+  "$id": "https://spelaion.dev/schema/ssh/snippet.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SpelaionSSH snippet",
+  "description": "A snippet: one file under `ssh/snippets/`.",
+  "type": "object",
+  "properties": {
+    "button": {
+      "description": "Pinned as a button in the bar above the terminal. Off when absent.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "description": {
+      "description": "For people.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "keys": {
+      "description": "The keys that send it to the session in front, as the app's shortcuts are written\n(`Ctrl+Alt+U`).",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "line": {
+      "description": "The line sent, followed by Enter: one line, with `${server.name}`, `${server.host}`,\n`${server.port}`, `${server.user}` and `${server.tags}` for each session's own server,\nand `$$` for a `$`.",
+      "type": "string"
+    },
+    "name": {
+      "description": "The name shown to people, and searched. The file's name when absent.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "schema_version": {
+      "description": "The version of this file's format. A file of a newer version is refused, never\nrewritten.",
+      "type": "integer",
+      "format": "uint32",
+      "maximum": 1,
+      "minimum": 1
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "line"
+  ]
+}

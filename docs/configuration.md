@@ -758,6 +758,63 @@ start_directory = "/srv/app"   # or "~/projects/app"; "~" is the home directory
   directory is the shell's. The explorer still opens there.
 - SSH only.
 
+## Login commands
+
+Lines sent to a server's shell after each login (TERM-11), as WinSSHTerm's "Login Cmds":
+
+```toml
+[session]
+login_commands = ["cd /srv/${user.app}", "source env.sh"]
+```
+
+- Each is one line, sent followed by Enter, in order. An empty one, or one with a line break or
+  another control character (a tab aside), is an error. Variables are replaced in them, and `$$`
+  writes a `$`: a shell's `$HOME` is written as it is, its `${PATH}` as `$${PATH}`.
+- A folder's list is inherited whole; a server's own list replaces it, and nothing of the
+  folder's is added. `login_commands = []` says none.
+- They are sent once per login the person asked for: opening the server, or reconnecting it
+  from its tab. Nothing else sends them: not a window that shows the session again, not a tab
+  moved to another window, and never a reconnection on its own (there is none).
+- They are not typed ahead: they wait until the shell has printed its prompt and gone quiet,
+  and, when it asked the terminal where its cursor is (BusyBox's shell does at every prompt),
+  until that answer came. A program that prints nothing gets them two seconds after the login.
+- They hold no secret: there is no variable for a password, and none is ever added.
+- SSH only.
+
+## Snippets
+
+Saved lines (WORK-9), each a file of `ssh/snippets/` in the personal folder, its id its path
+there without `.toml`:
+
+```toml
+#:schema https://spelaion.dev/schema/ssh/snippet.schema.json
+schema_version = 1
+name = "Disk free"            # shown and searched; the file's name when absent
+description = "Free space"    # optional
+line = "df -h ${server.host}"
+keys = "Ctrl+Alt+D"           # optional: sends it to the session in front
+button = true                 # optional: a button above the terminal
+```
+
+- `line` is one line, sent followed by Enter, with these variables, replaced for each session
+  by the values of its own server, as the session last opened: `${server.name}`,
+  `${server.host}`, `${server.port}` and `${server.user}` (the last hop's), and
+  `${server.tags}` (joined with `,`). `$$` writes a `$`. Any other `${…}` is an error, so a
+  shell's `${PATH}` is written `$${PATH}`; a `$` before anything else is written as it is. A
+  local shell or a container's session has its name and tags only: a snippet that uses another
+  value is refused for it, naming it, and goes to no session.
+- No variable gives a secret, and none is ever added.
+- `keys` are written as `[shortcuts]` writes them. Keys a command, a pane or the terminal's
+  search has are not a snippet's: the command keeps them, and Settings says so.
+- A snippet is sent from the palette ("Send snippet: …") to the session in front, every member
+  of its input group or the sessions ticked, after the window shows the line each will get. Its
+  keys and its button send it to the session in front. It goes as the command bar's line goes:
+  never round an input group, and a production server is named and asked about first.
+- Settings' Snippets adds, changes and deletes them, exports every one to a file and imports
+  one: an export is `schema_version = 1` and a `[[snippet]]` per snippet, with its `id` and its
+  fields. Importing adds the ones whose ids are free and leaves the rest as they are.
+- A team folder's snippets wait for ADR-031.
+
 ## Session log
 
 A session can write what its server sends to a file (TERM-8):
@@ -1065,7 +1122,7 @@ app = "payments-api"
 
 In any text value of a server, a folder file or a network profile that the connection uses:
 `host`, `name`, `env`, `user`, `identity_file`, `tunnel`, `[terminal]`, `[session] command`,
-`[session] start_directory` and the values of `[session] env`. Not in `password`: a secret reference is read as written, so a
+`[session] start_directory`, `[session] login_commands` and the values of `[session] env`. Not in `password`: a secret reference is read as written, so a
 variable never chooses what it names. `description` and `tags` are shown as written.
 
 - A name is letters, digits, `_`, `-` and `.`. Anything else after `${`, or a `${` without its

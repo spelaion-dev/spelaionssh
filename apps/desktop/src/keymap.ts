@@ -248,6 +248,13 @@ export function setKeysInForce(current: ReadonlyMap<CommandId, string>): void {
   inForce = current;
 }
 
+/** The snippets' keys in force (SSH-73): a terminal lets them through as it does a command's. */
+let snippetKeys: ReadonlySet<string> = new Set();
+
+export function setSnippetKeysInForce(keys: Iterable<string>): void {
+  snippetKeys = new Set(keys);
+}
+
 /** A command's keys now: its own, else its default, else a pane's fixed keys; `""` for none. */
 export function keysNow(id: CommandId): string {
   const own = inForce.get(id) ?? "";
@@ -258,7 +265,7 @@ export function keysNow(id: CommandId): string {
  *  shell's. The terminal lets it through instead of sending it. */
 export function isAppKeyInTerminal(event: Pick<KeyboardEvent, "ctrlKey" | "metaKey" | "shiftKey" | "altKey" | "key">): boolean {
   const keys = keysOf(event);
-  return keys !== null && commandFor(keys, inForce) !== null && !isShellKey(keys);
+  return keys !== null && (commandFor(keys, inForce) !== null || snippetKeys.has(keys)) && !isShellKey(keys);
 }
 
 /** Whether the reader's system is macOS, where Ctrl is written ⌘. */

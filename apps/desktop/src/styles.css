@@ -3320,3 +3320,56 @@ button {
   color: var(--muted);
   font-size: var(--text-sm);
 }
+/* The snippets pinned as buttons, above the terminal (SSH-73): one row, scrolled sideways when
+   it is longer than the window. */
+.snippet-bar {
+  display: flex;
+  flex: none;
+  gap: var(--space-xs);
+  margin: var(--space-sm) var(--space-sm) 0;
+  overflow-x: auto;
+}
+.snippet-button {
+  flex: none;
+}
+/* A snippet's dialog: the line each session will get, under its name. */
+.snippet-preview-title {
+  margin: var(--space-sm) 0 var(--space-xs);
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.snippet-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.snippet-preview-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+.snippet-preview-session {
+  display: inline-flex;
+  gap: var(--space-xs);
+  align-items: center;
+}
+.snippet-preview-line {
+  margin: 0;
+}
+.snippet-add {
+  align-self: flex-end;
+}
+.snippet-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-sm);
+}
+.field-check {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-xs);
+}

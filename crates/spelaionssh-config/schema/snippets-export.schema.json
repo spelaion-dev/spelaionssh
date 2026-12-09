@@ -1,0 +1,70 @@
+{
+  "$id": "https://spelaion.dev/schema/ssh/snippets-export.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SpelaionSSH snippets export",
+  "description": "A file of exported snippets: the person's own, to move or share them.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "format": "uint32",
+      "maximum": 1,
+      "minimum": 1
+    },
+    "snippet": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ExportedSnippet"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "schema_version"
+  ],
+  "$defs": {
+    "ExportedSnippet": {
+      "description": "One snippet of an export: its id, then its file's fields.",
+      "type": "object",
+      "properties": {
+        "button": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Its path under `ssh/snippets/` without the extension.",
+          "type": "string"
+        },
+        "keys": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "line"
+      ]
+    }
+  }
+}

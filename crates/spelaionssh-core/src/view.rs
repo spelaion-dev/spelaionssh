@@ -76,7 +76,8 @@ pub fn over_high_water(sent: u64, acknowledged: u64) -> bool {
 pub enum InputOrigin {
     /// Typed or pasted in a view: repeated to the session's group.
     View(ViewId),
-    /// A line sent to chosen sessions from the command bar: it goes to those, not to groups.
+    /// A line sent to chosen sessions from the command bar, or a snippet: it goes to those, not
+    /// to groups.
     CommandBar,
     /// An agent: never repeated.
     Agent,
