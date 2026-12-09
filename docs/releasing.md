@@ -15,8 +15,11 @@ process around it (a pull request `dev` → `main`, merged with a merge commit, 
 3. Tag that commit of `main` and push the tag: `git tag -a v0.2.0 -m "…"` and
    `git push origin v0.2.0`. A tag whose commit is not on `main` is refused.
 
-The workflow then builds the installers on Windows, macOS and Linux, checks that each one
-installs and starts on a clean system, and attaches them to the tag's GitHub release:
+The tag-push workflow dispatches `release.yml` on `main`, passing the tag as `release_tag` and
+the SHA from the push as `release_sha`. The release workflow checks that the current tag
+matches that SHA and resolves to a commit on `main`. It builds that commit on Windows,
+macOS and Linux, checks that each installer installs and starts on a clean system, and attaches
+the artifacts to the tag's GitHub release:
 
 - If a release for the tag already exists (made by hand, with its notes), the installers are
   added to it, and its notes and its state (draft, pre-release) are kept.
@@ -65,34 +68,22 @@ off, a dangerous option or an address outside the project's releases, and the bu
 
 ## Signing updates
 
-Updates are signed with Tauri's own update key (decided by the owner on 2026-12-03). The owner
-makes it and keeps it; no agent ever sees the private key or its password. Once, from
-`apps/desktop` on the owner's machine:
+Updates use the existing Tauri updater key (decided by the owner on 2026-12-03). Keep its
+private key and password in the owner's offline backup. Configure the GitHub Actions
+environment `release-signing` with one deployment rule, branch `main`, and zero required
+reviewers. The tag requests a release automatically. Repository tag rules can separately
+restrict who may create or move version tags.
 
-1. Make the key pair, with a password:
-   `npm run tauri signer generate -- -w ~/.tauri/spelaionssh-update.key`
-   It writes `spelaionssh-update.key` (private) and `spelaionssh-update.key.pub` (public).
-2. Configure the GitHub Actions environment `release-signing` before adding secrets. Under
-   **Selected branches and tags**, allow the branch `main` and tags matching `v*`. Restrict
-   creation and updates of those tags to release maintainers through a repository ruleset.
-   Require owner review of deployments, verify the release commit is on main before approval,
-   and disable administrator bypass. Keep the rehearsal environment empty.
-   From the owner's offline copy, set `RELEASE_UPDATE_KEY` and `RELEASE_UPDATE_KEY_PASSWORD`
-   using `gh secret set NAME --env release-signing -R spelaion-dev/spelaionssh`. Supply the
-   private key on standard input and enter the password at the prompt. Remove the old
-   repository secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
-   and any repository-accessible organization copies. Existing repository secrets remain
-   accessible to branch workflows until the owner removes them.
-3. Put the public key, the contents of `spelaionssh-update.key.pub` as one line, in
-   `apps/desktop/src-tauri/tauri.update.conf.json`, as `plugins.updater.pubkey`, through a pull
-   request (it waits for the owner: `.github/CODEOWNERS`). Or give it to an agent to do so.
-4. On `main`, dispatch **Update key check** and approve its deployment after verifying the
-   ref. It signs a throwaway file and checks the signature against the committed public key.
-5. Keep a copy of the private key and its password offline. Without them no further update
-   can be signed, and every installed copy has to be reinstalled by hand to take a new key.
+From the owner's machine, open Settings → Environments → release-signing → Environment secrets.
+Set `RELEASE_UPDATE_KEY` to the entire private key file and `RELEASE_UPDATE_KEY_PASSWORD` to
+its password. Once both updated workflows are on `main`, run **Update key check** on `main`.
+It signs a throwaway file and verifies the signature against the public key installed clients trust.
+After it passes, remove the old repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` and any repository-accessible organization copies.
+Until then, branch workflows can still request the old secrets.
 
-The committed updater public key has minisign key id `51BCE9748007D511`. A release
-without its matching environment key fails at signing. Rehearsals use a throwaway key.
+The updater public key in `apps/desktop/src-tauri/tauri.update.conf.json` has minisign key id `51BCE9748007D511`. A release without its
+matching environment key fails at signing.
 
 ## The installers
 
@@ -145,10 +136,11 @@ person will see.
 ## Rehearsing
 
 A pull request that changes the release workflow, `tauri.conf.json` or the release scripts
-runs the whole workflow but its last job; so does running it by hand on any branch (Actions →
-Release → Run workflow), once the workflow is on `main`. The installers are built and checked
-and kept as the run's artifacts for 14 days; nothing is published, no tag is needed and no
-secret is read. The run's summary shows the installers' sizes and the notes a release would get.
+runs the rehearsal path; so does running the release workflow manually without inputs on any
+branch (Actions → Release → Run workflow), once the workflow is on `main`. Rehearsals use
+throwaway keys. The installers are built and checked as the run's artifacts for 14 days;
+nothing is published, no tag is needed, and the release-signing environment secrets are not
+read. The run's summary shows the installers' sizes and the notes a release would get.
 
 ## What the checks do
 
@@ -156,8 +148,9 @@ secret is read. The run's summary shows the installers' sizes and the notes a re
   (`apps/desktop/scripts/release.mjs version`).
 - **Size**: each installer against PERF-2 (`release.mjs sizes`).
 - **Update signatures** (SSH-175): every update artifact verifies against the public key its
-  build gave the app (`release.mjs verify-artifacts`): for a tag the committed one, so a secret
-  that is not the key the app trusts stops the run before anything is published.
+  build gave the app (`release.mjs verify-artifacts`): for a tagged release, the committed
+  updater key must match the key supplied by the release-signing environment or the run stops
+  before anything is published.
 - **Update manifest**: `latest.json` from the signatures (`release.mjs manifest`).
 - **Performance budgets** (SSH-77, SSH-181): the start, the memory and the tree's filter
   measured, the memory per session, the key presses and a flood measured in the app on Linux,

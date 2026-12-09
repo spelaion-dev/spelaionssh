@@ -32,7 +32,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            echo "::error::There is no TAURI_SIGNING_PRIVATE_KEY secret (docs/releasing.md, \"Signing updates\")."
+            echo "::error::Set RELEASE_UPDATE_KEY in the release-signing environment (docs/releasing.md)."
             exit 1
           fi
           probe="$RUNNER_TEMP/update-key-probe.txt"
@@ -47,5 +47,5 @@ jobs:
           {
             echo "## Update key check"
             echo
-            echo "The secret TAURI_SIGNING_PRIVATE_KEY signs for the public key in tauri.update.conf.json."
+            echo "The release-signing key matches the public key in tauri.update.conf.json."
           } >> "$GITHUB_STEP_SUMMARY"
