@@ -4,5 +4,11 @@
     "where": "Linux",
     "item": "SSH-141",
     "why": "An empty window uses about 305 MB on a real Linux laptop too (SSH-113); whether the budget changes for Linux is the owner's to decide."
+  },
+  {
+    "budget": "PERF-2",
+    "where": "dmg",
+    "item": "SSH-229",
+    "why": "The universal dmg carries the app once per architecture and reached 19.78 MiB (20,743,794 bytes); one dmg per architecture, a smaller binary or a per-architecture budget is the owner's to decide."
   }
 ]
