@@ -81,7 +81,8 @@ impl LocalEngines {
 
 /// The script a shell session runs in the container: the first of `bash` and `sh` it has. On
 /// this machine it is one argument of `sh -c` (SSH-98); on a host, inside [`SHELL_SCRIPT`].
-const SHELL_BODY: &str = "if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi";
+pub(crate) const SHELL_BODY: &str =
+    "if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi";
 
 /// What a container is doing, as its engine says it.
 #[derive(Debug, Clone, PartialEq, Eq)]
