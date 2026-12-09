@@ -15,7 +15,7 @@ use spelaionssh_core::transfers::{
     WhenExists,
 };
 use spelaionssh_desktop_macros::command;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_specta::Event;
 
 use crate::connections::ConnectionKeyItem;
@@ -271,17 +271,28 @@ pub async fn transfer_pause(
     Ok(())
 }
 
-/// Continues a paused transfer, or tries a failed one again from what is already there.
+/// Continues a paused transfer, or tries a failed one again from what is already there: a
+/// failed one's server's files are opened again first, asking in this window what a new
+/// connection asks (SSH-204).
 #[command]
 pub async fn transfer_resume(
     id: TransferIdItem,
+    window: WebviewWindow,
     state: State<'_, Option<Sessions>>,
 ) -> CmdResult<()> {
-    sessions(&state)?
-        .core()
+    let sessions = sessions(&state)?;
+    let core = sessions.core();
+    let key = core
         .transfers()
-        .resume(TransferId(id.0));
-    Ok(())
+        .list()
+        .into_iter()
+        .find(|transfer| transfer.id == TransferId(id.0))
+        .map(|transfer| transfer.connection.id.to_string())
+        .unwrap_or_default();
+    let interaction = crate::prompts::interaction(&sessions.prompts, &window, key);
+    core.resume_transfer(TransferId(id.0), interaction)
+        .await
+        .map_err(crate::files::failed)
 }
 
 /// Forgets the finished transfers, in every window. Returns how many.

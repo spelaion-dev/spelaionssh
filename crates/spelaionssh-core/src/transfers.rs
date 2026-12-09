@@ -24,7 +24,7 @@ use spelaionssh_config::ConnectionKey;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 
-use crate::files::{EntryKind, Files, FilesError, RemotePath, TransferSession};
+use crate::files::{EntryKind, Files, FilesError, RemotePath, TransferSession, Whose};
 
 /// How many transfers run at once on one server's connection (ADR-021).
 pub const RUNNING_PER_CONNECTION: usize = 2;
@@ -188,12 +188,42 @@ pub struct TransferEvent {
 
 struct Entry {
     connection: ConnectionKey,
-    files: Arc<Files>,
+    link: Link,
     job: Job,
     exists: WhenExists,
     state: TransferState,
     /// Set while running: asks the running task to stop (pause or cancel).
     stop: Option<Arc<Stop>>,
+}
+
+/// What a transfer holds of its server (SSH-204): its files, and so their connection, while it
+/// has work left (queued, running or paused); once it is done, failed or cancelled, only whose
+/// they were, so that the connection closes when nothing else uses it and a retry opens them
+/// again, asking what a new connection asks.
+enum Link {
+    Held(Arc<Files>),
+    Released(Whose),
+}
+
+impl Entry {
+    /// Moves to `state`: the one place an entry's state changes, which lets go of its files
+    /// once it is finished.
+    fn settle(&mut self, state: TransferState) {
+        if state.is_finished()
+            && let Link::Held(files) = &self.link
+        {
+            self.link = Link::Released(files.whose());
+        }
+        self.state = state;
+    }
+
+    /// Its files, while it holds them.
+    fn files(&self) -> Option<Arc<Files>> {
+        match &self.link {
+            Link::Held(files) => Some(files.clone()),
+            Link::Released(_) => None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -280,7 +310,7 @@ impl Transfers {
                 id,
                 Entry {
                     connection,
-                    files,
+                    link: Link::Held(files),
                     job,
                     exists,
                     state: state.clone(),
@@ -337,8 +367,12 @@ impl Transfers {
             ) => None,
         };
         if let Some(state) = next {
-            let partial = cancel.then(|| (entry.files.clone(), entry.job.clone()));
-            entry.state = state.clone();
+            let partial = if cancel {
+                entry.files().map(|files| (files, entry.job.clone()))
+            } else {
+                None
+            };
+            entry.settle(state.clone());
             queue.order.retain(|queued| *queued != id);
             announce(&mut queue, id, state);
             drop(queue);
@@ -350,25 +384,82 @@ impl Transfers {
         }
     }
 
-    /// Continues a paused transfer, or tries a failed one again, from what is already there.
+    /// Continues a paused transfer from what is already there. A failed one holds no
+    /// connection any more: [`Core::resume_transfer`](crate::Core::resume_transfer) opens its
+    /// files again and tries it again.
     pub fn resume(&self, id: TransferId) {
         {
             let mut queue = self.lock();
             let Some(entry) = queue.entries.get_mut(&id) else {
                 return;
             };
-            match entry.state {
-                TransferState::Paused { .. } | TransferState::Failed { .. } => {
+            match (&entry.state, &entry.link) {
+                (TransferState::Paused { .. }, Link::Held(_)) => {
                     entry.exists = WhenExists::Resume;
                     let state = TransferState::Queued {
                         waiting: Waiting::InLine,
                     };
-                    entry.state = state.clone();
+                    entry.settle(state.clone());
+                    queue.order.push_back(id);
+                    announce(&mut queue, id, state);
+                }
+                (TransferState::Paused { .. }, Link::Released(_))
+                | (
+                    TransferState::Queued { .. }
+                    | TransferState::Running { .. }
+                    | TransferState::Done { .. }
+                    | TransferState::Failed { .. }
+                    | TransferState::Cancelled,
+                    _,
+                ) => return,
+            }
+        }
+        self.schedule();
+    }
+
+    /// The server and whose files a failed transfer needs opened again to be tried again;
+    /// `None` for any other.
+    pub(crate) fn to_reopen(&self, id: TransferId) -> Option<(ConnectionKey, Whose)> {
+        let queue = self.lock();
+        let entry = queue.entries.get(&id)?;
+        match (&entry.state, &entry.link) {
+            (TransferState::Failed { .. }, Link::Released(whose)) => {
+                Some((entry.connection.clone(), whose.clone()))
+            }
+            (TransferState::Failed { .. }, Link::Held(_))
+            | (
+                TransferState::Queued { .. }
+                | TransferState::Running { .. }
+                | TransferState::Paused { .. }
+                | TransferState::Done { .. }
+                | TransferState::Cancelled,
+                _,
+            ) => None,
+        }
+    }
+
+    /// Tries a failed transfer again on `files`, opened again for it, from what is already
+    /// there. Anything else is left as it is (and `files` dropped).
+    pub(crate) fn retry_on(&self, id: TransferId, files: Arc<Files>) {
+        {
+            let mut queue = self.lock();
+            let Some(entry) = queue.entries.get_mut(&id) else {
+                return;
+            };
+            match entry.state {
+                TransferState::Failed { .. } => {
+                    entry.link = Link::Held(files);
+                    entry.exists = WhenExists::Resume;
+                    let state = TransferState::Queued {
+                        waiting: Waiting::InLine,
+                    };
+                    entry.settle(state.clone());
                     queue.order.push_back(id);
                     announce(&mut queue, id, state);
                 }
                 TransferState::Queued { .. }
                 | TransferState::Running { .. }
+                | TransferState::Paused { .. }
                 | TransferState::Done { .. }
                 | TransferState::Cancelled => return,
             }
@@ -390,6 +481,10 @@ impl Transfers {
             let Some(entry) = queue.entries.get_mut(&id) else {
                 continue;
             };
+            // Only one with work left is queued, and it holds its files.
+            let Some(files) = entry.files() else {
+                continue;
+            };
             let count = running.entry(entry.connection.clone()).or_default();
             if *count >= RUNNING_PER_CONNECTION {
                 continue;
@@ -402,9 +497,9 @@ impl Transfers {
                 total: None,
                 bytes_per_second: 0,
             };
-            entry.state = state.clone();
+            entry.settle(state.clone());
             let work = Work {
-                files: entry.files.clone(),
+                files,
                 job: entry.job.clone(),
                 exists: entry.exists,
                 stop,
@@ -455,7 +550,7 @@ impl Transfers {
             };
             let waiting = matches!(state, TransferState::Queued { .. });
             if let Some(entry) = queue.entries.get_mut(&id) {
-                entry.state = state.clone();
+                entry.settle(state.clone());
             }
             announce(&mut queue, id, state.clone());
             (state, waiting)
@@ -495,7 +590,7 @@ impl Transfers {
                 total: progress.total(),
                 bytes_per_second: speed,
             };
-            entry.state = state.clone();
+            entry.settle(state.clone());
             announce(&mut queue, id, state);
         }
     }

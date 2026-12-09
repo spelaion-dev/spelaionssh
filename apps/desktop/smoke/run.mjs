@@ -465,10 +465,9 @@ async function terminalPaths(page) {
   }
   rmSync(local);
   log(`"${file}" selected in the terminal downloaded through the queue to ${local}`);
-  // A finished job keeps its server's files, and so its connection, until it is cleared: as
-  // the transfers panel's "Clear finished" does, so that the server's next session asks again.
+  // A finished job lets go of its server's files (SSH-204): left in the list, it holds no
+  // connection, so the server's next session asks for the password again.
   await page.waitFor("the download done in the queue", `window.__TAURI_INTERNALS__.invoke('transfers_list').then((jobs) => jobs.length > 0 && jobs.every((job) => job.state.kind === 'done'))`);
-  await driver.evaluate(`window.__TAURI_INTERNALS__.invoke('transfers_clear_finished')`);
 
   await page.typeInTerminal(`cd / && rm -rf "${folder}"`);
   await tabMenu(page, "Smoke password", "Hide files");

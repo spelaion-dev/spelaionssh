@@ -727,6 +727,18 @@ pub struct Files {
     _held: Option<Lease>,
 }
 
+/// Whose files a [`Files`] are: what opening them again needs, besides the connection
+/// (SSH-204). A finished transfer keeps only this, so that its retry opens them again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Whose {
+    /// The login user's, by the server's SFTP or by commands.
+    Login,
+    /// Another account's, through `sudo` (FILE-8).
+    As(String),
+    /// A container's of the host (CONT-5).
+    Container(Inside),
+}
+
 #[derive(Default)]
 struct Names {
     users: HashMap<u32, String>,
@@ -734,6 +746,15 @@ struct Names {
 }
 
 impl Files {
+    /// Whose files these are, to open them again.
+    pub(crate) fn whose(&self) -> Whose {
+        match (&self.opener.inside, &self.opener.how) {
+            (Some(inside), _) => Whose::Container(inside.clone()),
+            (None, How::Subsystem) => Whose::Login,
+            (None, How::Sudo { user, .. }) => Whose::As(user.clone()),
+        }
+    }
+
     /// Opens the explorer's channel on `connection`'s route (logging in with `route`, its
     /// secrets read, when the server has no connection yet), as `asker`'s work, running the
     /// server's before-connect tool as `before` says when the route must connect.

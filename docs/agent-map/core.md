@@ -433,6 +433,17 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   apart, so the window says them in its language. Nothing reconnects; resuming continues from
   the partial file. `tests/transfer_lost.rs` kills the upload's own `sftp-server`, or its
   `sshd-session`, from a connection of its own, once the partial file has grown.
+- **A finished transfer lets go of its server (SSH-204)**: a job holds its `Arc<Files>` (its
+  `Link::Held`), and so its server's connection, only while it has work left: queued, running
+  or paused. `Entry::settle` is the one place a job's state changes, and once it is done,
+  failed or cancelled it keeps only `Whose` (`Files::whose`: the login user, another account
+  through `sudo`, or a container), so the connection closes when nothing else uses it, even
+  with the job still listed. `Core::resume_transfer` is how a window resumes: a paused job goes
+  on, and a failed one has its files opened again first, as the person's, through the window's
+  interaction (a new connection asks what any does), then `Transfers::retry_on`. A retry that
+  cannot open them leaves the job failed. `tests/transfer_released.rs`, logging in with a
+  password: a done, a failed and a cancelled job hold no connection once the explorer closes,
+  and the retry asks for the password again and finishes.
 - **Done in `src/files.rs` (SSH-51)**: `Core::open_files` and `Files`, on the route actor's
   connection (`Routes::session`, `Asker::Person`). Every SFTP stream holds its channel's lease
   (`KeepLease`), the explorer's too (SSH-186): a lease dropped before the SFTP session let go of

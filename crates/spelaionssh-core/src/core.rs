@@ -1053,6 +1053,16 @@ impl Core {
         interaction: Arc<dyn Interaction>,
     ) -> Result<crate::files::Files, crate::files::FilesError> {
         let inside = crate::files::Inside::new(engine, name)?;
+        self.container_files(key, inside, interaction).await
+    }
+
+    /// [`Core::open_container_files`] once the container's name is checked.
+    async fn container_files(
+        &self,
+        key: &ConnectionKey,
+        inside: crate::files::Inside,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<crate::files::Files, crate::files::FilesError> {
         let (connection, route) = self.shell_connection_and_route(key).await?;
         crate::files::Files::open_in(
             self.shared.routes.clone(),
@@ -1064,6 +1074,31 @@ impl Core {
             inside,
         )
         .await
+    }
+
+    /// Continues a paused transfer, or tries a failed one again, from what is already there
+    /// (SSH-204). A failed transfer let go of its server's files, so they are opened again
+    /// first, as the person's, through `interaction`: a server whose connection closed meanwhile
+    /// asks what a new connection asks. Nothing else is done if they cannot be opened.
+    pub async fn resume_transfer(
+        &self,
+        id: crate::transfers::TransferId,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<(), crate::files::FilesError> {
+        let transfers = &self.shared.transfers;
+        let Some((key, whose)) = transfers.to_reopen(id) else {
+            transfers.resume(id);
+            return Ok(());
+        };
+        let files = match whose {
+            crate::files::Whose::Login => self.files(&key, interaction, None).await?,
+            crate::files::Whose::As(user) => self.files(&key, interaction, Some(&user)).await?,
+            crate::files::Whose::Container(inside) => {
+                self.container_files(&key, inside, interaction).await?
+            }
+        };
+        transfers.retry_on(id, Arc::new(files));
+        Ok(())
     }
 
     async fn files(

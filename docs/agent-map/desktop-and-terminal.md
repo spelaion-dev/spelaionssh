@@ -149,8 +149,9 @@ The transfers panel (SSH-55, FILE-4): a view of the side panel, "Transfers" in t
 with the count of jobs that still have work. It lists the core's queue (`transfers_list`) and
 keeps it from `TransferChanged`, which every window receives; `QueueKeeper` in
 `src/transfers.ts` makes sure a listing that answers late never brings back an older state.
-Pause, resume, retry (the core's resume of a failed job), cancel, and "Clear finished", which
-tells every window (`TransfersCleared`). The explorer's "Download" queues a file or a folder to
+Pause, resume, retry (`Core::resume_transfer`: a failed job holds no connection, so its
+server's files are opened again, asking in that window what a new connection asks; SSH-204),
+cancel, and "Clear finished", which tells every window (`TransfersCleared`). The explorer's "Download" queues a file or a folder to
 the system's Downloads folder under its remote name: Rust picks the local path
 (`transfers::local_name` refuses a name that would be a path or a device here), and asks first,
 once, when something is there already (replace, continue, skip). The queue's commands are
