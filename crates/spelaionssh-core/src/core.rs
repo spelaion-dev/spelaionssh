@@ -571,11 +571,63 @@ impl Core {
                 }
             }
         }
+        self.grouped(targets, joining, |target| {
+            self.open_pod_on_host(key, target, size, interaction.clone())
+        })
+    }
+
+    /// Opens a session in a pod's container through this machine's `kubectl` (SSH-101, CONT-8):
+    /// its shell or its followed logs, as a local session behind a pseudo-terminal, `kubectl`
+    /// run from its list of arguments with the settings' kubeconfig. Every name is checked
+    /// before it runs. When `kubectl` ends, the session ends with it; reconnecting runs it again.
+    pub fn open_local_pod(
+        &self,
+        kubectl: &crate::kube::Kubectl,
+        target: crate::kube::PodTarget,
+        size: TerminalSize,
+    ) -> Result<SessionId, crate::kube::KubeError> {
+        let program = kubectl.local_program(&target)?;
+        self.open_local(program, size)
+            .map_err(|why| crate::kube::KubeError::NotInstalled {
+                why: why.to_string(),
+            })
+    }
+
+    /// Opens a session in each of `targets` through this machine's `kubectl`, all in one new
+    /// input group (SSH-101): a workload's pods, as [`Core::open_pods_grouped`] does through a
+    /// host's. A local session has no environment type, so nothing asks first.
+    pub fn open_local_pods_grouped(
+        &self,
+        kubectl: &crate::kube::Kubectl,
+        targets: Vec<crate::kube::PodTarget>,
+        size: TerminalSize,
+    ) -> Result<(GroupId, Vec<SessionId>), crate::kube::OpenAllError> {
+        use crate::kube::OpenAllError;
+        if targets.is_empty() {
+            return Err(OpenAllError::NoPods);
+        }
+        // Every name is checked, and the program found, before any session opens.
+        for target in &targets {
+            kubectl.local_program(target)?;
+        }
+        self.grouped(targets, Joining::NotAsked, |target| {
+            self.open_local_pod(kubectl, target, size)
+        })
+    }
+
+    /// Opens each of `targets` with `open` and joins them into one new group; when one does not
+    /// open or does not join, every session it opened is closed.
+    fn grouped(
+        &self,
+        targets: Vec<crate::kube::PodTarget>,
+        joining: Joining,
+        open: impl Fn(crate::kube::PodTarget) -> Result<SessionId, crate::kube::KubeError>,
+    ) -> Result<(GroupId, Vec<SessionId>), crate::kube::OpenAllError> {
+        use crate::kube::OpenAllError;
         let mut sessions = Vec::with_capacity(targets.len());
         let mut group = None;
         for target in targets {
-            let opened = self
-                .open_pod_on_host(key, target, size, interaction.clone())
+            let opened = open(target)
                 .map_err(OpenAllError::from)
                 .and_then(|session| {
                     sessions.push(session);

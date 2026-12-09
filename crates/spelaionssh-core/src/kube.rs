@@ -509,6 +509,41 @@ impl Kubectl {
     }
 
     /// Runs `kubectl` once with `args`: its standard output, or why it failed.
+    /// The local program a session in `target` runs (SSH-101): this machine's `kubectl`, after
+    /// the kubeconfig named (as an argument and as `KUBECONFIG`), with the target's checked
+    /// arguments. A host's `kubectl` has none: its sessions are `Core::open_pod_on_host`'s.
+    pub(crate) fn local_program(
+        &self,
+        target: &PodTarget,
+    ) -> Result<crate::local::LocalProgram, KubeError> {
+        let Way::Local {
+            program,
+            kubeconfig,
+        } = &self.way
+        else {
+            return Err(KubeError::Failed {
+                message: "a pod's session on this machine runs this machine's kubectl".into(),
+            });
+        };
+        let mut args = Vec::new();
+        let mut env = Vec::new();
+        if let Some(kubeconfig) = kubeconfig {
+            args.push(format!("--kubeconfig={}", kubeconfig.display()));
+            env.push(("KUBECONFIG".to_owned(), kubeconfig.display().to_string()));
+        }
+        args.extend(target.local_arguments()?);
+        let name = match &target.container {
+            Some(container) => format!("{}/{container}", target.pod),
+            None => target.pod.clone(),
+        };
+        Ok(crate::local::LocalProgram {
+            name,
+            program: program.display().to_string(),
+            args,
+            env,
+        })
+    }
+
     async fn run(&self, args: Vec<String>) -> Result<Vec<u8>, KubeError> {
         match &self.way {
             Way::Local {
@@ -842,6 +877,34 @@ impl PodTarget {
                 "{HOST_KUBECTL} logs --follow --tail={} {args}",
                 crate::containers::LOG_TAIL_LINES
             ),
+        })
+    }
+
+    /// The arguments of its session for this machine's `kubectl` (SSH-101): the same as
+    /// [`PodTarget::host_command`], as a list that no shell reads.
+    pub(crate) fn local_arguments(&self) -> Result<Vec<String>, KubeError> {
+        let names = self.args()?;
+        Ok(match self.session {
+            crate::containers::ContainerSession::Shell => {
+                let mut args = vec!["exec".to_owned(), "-it".to_owned()];
+                args.extend(names);
+                args.extend([
+                    "--".to_owned(),
+                    "sh".to_owned(),
+                    "-c".to_owned(),
+                    crate::containers::SHELL_BODY.to_owned(),
+                ]);
+                args
+            }
+            crate::containers::ContainerSession::Logs => {
+                let mut args = vec![
+                    "logs".to_owned(),
+                    "--follow".to_owned(),
+                    format!("--tail={}", crate::containers::LOG_TAIL_LINES),
+                ];
+                args.extend(names);
+                args
+            }
         })
     }
 
@@ -1384,8 +1447,41 @@ mod tests {
                     "{target:?}"
                 );
                 assert!(target.running_command().is_err(), "{target:?}");
+                assert!(
+                    matches!(target.local_arguments(), Err(KubeError::BadName { .. })),
+                    "{target:?}"
+                );
             }
         }
+        // This machine's kubectl (SSH-101): the same command as a list, the script one argument.
+        assert_eq!(
+            shell.local_arguments().unwrap(),
+            [
+                "exec",
+                "-it",
+                "--context=test",
+                "--namespace=apps",
+                "web-1",
+                "--container=main",
+                "--",
+                "sh",
+                "-c",
+                "if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi",
+            ]
+        );
+        assert_eq!(
+            target("test", "apps", "once-x", None, ContainerSession::Logs)
+                .local_arguments()
+                .unwrap(),
+            [
+                "logs",
+                "--follow",
+                "--tail=500",
+                "--context=test",
+                "--namespace=apps",
+                "once-x"
+            ]
+        );
     }
 
     #[test]
