@@ -1,7 +1,8 @@
 # ADR-028: Agents get shells of their own, as a capability off by default
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-09
+- **Accepted by the owner:** 2026-12-09, in chat
 - **Amends:** ADR-011 (the first item of "Not in the first release" is decided here; the
   second, approval in the app, is ADR-034)
 
