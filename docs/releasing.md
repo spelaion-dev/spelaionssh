@@ -118,7 +118,9 @@ workflow measured on its runners:
 | PERF-1, launch to a usable window | The built app, on the Windows and Linux runners: started six times over a personal folder of its own, the first not counted, each timed until its page has drawn and tells the app (`page_ready`, which writes a line on stderr only when `SPELAION_REPORT_STARTUP` is set). Linux draws on a virtual display, in software. | Yes, the median of five on each system. |
 | PERF-2, installer size | Each installer. | Yes, but the AppImage, which carries WebKitGTK. |
 | PERF-3, memory of one window | The same starts, 3 s after each is usable: the app and its webview's processes, as the private working set on Windows and the proportional set size on Linux. | Yes, but on Linux it is a known miss (below): about 305 MB on a real laptop too, and whether the budget changes there is the owner's to decide (SSH-141). |
-| PERF-4, PERF-5, PERF-6 | Not yet: they need a server and real key presses (`scripts/measure.mjs`, SSH-181). The table shows the last figure measured by hand, saying where and when. | No. |
+| PERF-4, memory per extra idle session | The measurement build (`scripts/measure.mjs`, SSH-181) on the Linux runner, driven through tauri-driver on a virtual display, against testing/docker's target: ten sessions with a terminal of 120 columns, each given 9,000 lines (its 2,000 of scrollback and the core's 1 MiB of recent output full) and left idle; the memory of the app and its webview with one and with all, as for PERF-3. | Yes, on Linux. |
+| PERF-5, key press to its byte | The same run: 200 real key presses (XTest on the virtual display) into a connected shell, with nothing else in the window. | No: a shared runner's timing, shown against the budget. |
+| PERF-6, while a session shows 100 MB | The same run: three floods of 100 MB on screen, with the gaps between the page's frames, then 200 key presses into another session while one floods behind it. | No: a shared runner's timing, drawn in software, shown against the budget. |
 | PERF-7, filtering 2,000 connections | The tree's filter in Node on the Linux runner, as its test runs it. | Yes. |
 | PERF-8, input to 50 sessions | Nothing to measure: sending to several sessions at once is not built (SSH-182). | No. |
 
@@ -150,9 +152,10 @@ secret is read. The run's summary shows the installers' sizes and the notes a re
   build gave the app (`release.mjs verify-artifacts`): for a tag the committed one, so a secret
   that is not the key the app trusts stops the run before anything is published.
 - **Update manifest**: `latest.json` from the signatures (`release.mjs manifest`).
-- **Performance budgets** (SSH-77): the start, the memory and the tree's filter measured, and
-  the table of every budget written for the notes (`budgets.mjs launch`, `tree` and `report`;
-  see "Performance budgets").
+- **Performance budgets** (SSH-77, SSH-181): the start, the memory and the tree's filter
+  measured, the memory per session, the key presses and a flood measured in the app on Linux,
+  and the table of every budget written for the notes (`budgets.mjs launch`, `tree` and
+  `report`, `measure.mjs --out`; see "Performance budgets").
 - **Update test** (`apps/desktop/scripts/update-e2e.mjs`), on each system: two throwaway keys
   made by the test, the app built as 0.0.1 and 0.0.2 with `--features update-test` (a build that
   checks and installs at start, never released), and a manifest served from 127.0.0.1. With

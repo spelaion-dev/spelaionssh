@@ -1,46 +1,63 @@
 #!/usr/bin/env node
-// PERF-5 and PERF-6 in the app (SSH-152): builds the measurement build (`--features measure`,
-// never shipped), starts it over a personal folder of its own with two servers on
-// testing/docker's target, drives it over the DevTools protocol (WebView2 on Windows) and
-// writes measurements/<label>.json and measurements/<label>.md.
+// PERF-4, PERF-5 and PERF-6 in the app (SSH-152, SSH-181): builds the measurement build
+// (`--features measure`, never shipped), starts it over a personal folder of its own with three
+// servers on testing/docker's target, drives it as the smoke test does (Chrome DevTools Protocol
+// for WebView2 on Windows, WebDriver through tauri-driver for WebKitGTK on Linux:
+// `smoke/drivers.mjs`) and writes measurements/<label>.json and measurements/<label>.md. With
+// `--out`, it also writes the figures for the release notes' table (`budgets.mjs report`).
 //
 //   node scripts/measure.mjs --label windows
+//   xvfb-run -a node scripts/measure.mjs --skip-build --out perf-Linux.json   (the release workflow)
 //
 // Needs testing/docker up and its variables (SPELAION_TEST_SSH_TARGET, SPELAION_TEST_KEYS),
-// Docker to write the flood file in the target's container, and the PC left alone: the key
-// presses are real and go to the window in front (the app stops pressing when its page loses
-// the focus). About five minutes.
+// Docker to write the flood file in the target's container and to read what the shell there
+// says, and the machine left alone: the key presses are real and go to the window in front
+// (the app stops pressing when its page loses the focus). On Linux it needs tauri-driver and
+// WebKitWebDriver, as the smoke test does, and a display (a virtual one on a runner). About ten
+// minutes.
 //
 // Options:
-//   --label <name>       Name of the result files. Default: the platform.
-//   --container <name>   The target's container. Default: spelaionssh-testing-target-1.
-//   --bytes <n>          Size of the flood. Default: 104857600 (100 MB).
-//   --repeat <n>         Times the visible flood runs. Default: 3.
-//   --keys <n>           Key presses per latency run. Default: 200.
-//   --port <n>           DevTools port. Default: 9339.
-//   --skip-build         Use the binary already built.
+//   --label <name>          Name of the result files. Default: the platform.
+//   --out <file>            Also write the figures `budgets.mjs report` reads, to <file>.
+//   --app <binary>          The measurement build. Default: target/release/spelaionssh-desktop.
+//   --skip-build            Use the binary already built.
+//   --driver <cdp|webdriver> Default: cdp on Windows, webdriver elsewhere.
+//   --container <name>      The target's container. Default: spelaionssh-testing-target-1.
+//   --sessions <n>          Sessions for PERF-4. Default: 10.
+//   --bytes <n>             Size of the flood. Default: 104857600 (100 MB).
+//   --repeat <n>            Times the visible flood runs. Default: 3.
+//   --keys <n>              Key presses per latency run. Default: 200.
+//   --port <n>              WebView2's debugging port, or tauri-driver's. Default: 9339 (CDP),
+//                           4444 (WebDriver).
+//   --tauri-driver <path>   tauri-driver. Default: tauri-driver, on PATH.
+//   --native-driver <path>  WebKitWebDriver, when it is not on PATH.
 //
 // What it measures, as phase 0 did (spikes/terminal/scripts/measure.mjs), so the figures compare:
+// - per-session (PERF-4): sessions whose terminal is 120 columns wide (the window is sized so,
+//   where the driver can size it), each given more lines than its 2,000 of scrollback and more
+//   bytes than the core's 1 MiB of recent output, then left idle. The memory of the app and its
+//   webview's processes (`budgets.mjs`: private working set on Windows, proportional set size on
+//   Linux) with one such session and with all of them: what each one past the first adds.
 // - latency-idle (PERF-5): real key presses into a connected shell, timed from the press to
 //   the key's bytes arriving in `terminal_input`, with nothing else running in the window.
 // - flood (PERF-6): `cat` of the flood file in a session on screen, timed from Enter to the
 //   session's end (`exit` after it), with the gaps between the page's animation frames.
 // - latency-during-flood (PERF-6): the same key presses into a session while another session
-//   of the window floods without end. Tabs only show one session at a time (split panes are
-//   SSH-40), so the flooding one is in a tab behind, where its terminal parses but does not
+//   of the window floods without end, in a tab behind, where its terminal parses but does not
 //   draw; the frame gaps are recorded too.
 
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cdp, webdriver } from '../smoke/drivers.mjs';
+import { memoryOf, summarize } from './budgets.mjs';
 
 const desktop = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const root = path.resolve(desktop, '..', '..');
 const windows = process.platform === 'win32';
 const targetDir = process.env.CARGO_TARGET_DIR ?? path.join(root, 'target');
-const binary = path.join(targetDir, 'release', windows ? 'spelaionssh-desktop.exe' : 'spelaionssh-desktop');
 
 function parseArgs(argv) {
   const options = {};
@@ -51,15 +68,29 @@ function parseArgs(argv) {
   return options;
 }
 const options = parseArgs(process.argv.slice(2));
-const label = options.label ?? ({ win32: 'windows', darwin: 'macos', linux: 'linux' }[process.platform] ?? process.platform);
+const system = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[process.platform] ?? process.platform;
+const label = options.label ?? system.toLowerCase();
+const binary = path.resolve(options.app ?? path.join(targetDir, 'release', windows ? 'spelaionssh-desktop.exe' : 'spelaionssh-desktop'));
+const driverKind = options.driver ?? (windows ? 'cdp' : 'webdriver');
 const container = options.container ?? 'spelaionssh-testing-target-1';
+const sessionCount = Number(options.sessions ?? 10);
 const bytes = Number(options.bytes ?? 100 * 1024 * 1024);
 const repeat = Number(options.repeat ?? 3);
 const keyCount = Number(options.keys ?? 200);
-const port = Number(options.port ?? 9339);
+const port = Number(options.port ?? (driverKind === 'cdp' ? 9339 : 4444));
 const FLOOD_FILE = '/tmp/spelaion-flood.txt';
 
+/** PERF-4's terminal: 120 columns, more lines than the default scrollback of 2,000 and more
+ *  bytes than the core's 1 MiB of recent output (9,000 lines of 120 bytes). */
+const COLUMNS = 120;
+const LINES = 9000;
+/** How long the window settles before its memory is read, and how many readings, as
+ *  `budgets.mjs launch` does. */
+const SETTLE_MS = 3000;
+const READINGS = 3;
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const log = (text) => console.log(`[${new Date().toISOString()}] ${String(text).trimEnd()}`);
 
 function run(command, args, cwd) {
   console.log(`> ${command} ${args.join(' ')}`);
@@ -72,7 +103,28 @@ function output(command, args) {
   return result.status === 0 ? result.stdout.trim() : null;
 }
 
+/** Runs `script` in the target's container, from a list of arguments (no shell on this side:
+ *  cmd.exe would split the script of `sh -c` into words), and returns what it printed. */
+function inTarget(script) {
+  const done = spawnSync('docker', ['exec', container, 'sh', '-c', script], { encoding: 'utf8' });
+  if (done.status !== 0) throw new Error(`in ${container}: ${script}: ${done.stderr || done.stdout}`);
+  return done.stdout.trim();
+}
+
+/** Polls `probe` until it gives a value that is not undefined, or fails after `ms`. */
+async function until(what, ms, probe) {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    const value = await probe();
+    if (value !== undefined) return value;
+    await sleep(250);
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
 // ---------------------------------------------------------------- the personal folder
+
+const SERVERS = ['Typing', 'Flood', 'Lines'];
 
 function personalFolder() {
   const target = process.env.SPELAION_TEST_SSH_TARGET;
@@ -81,27 +133,26 @@ function personalFolder() {
   const keys = path.resolve(root, keysEnv);
   const [host, portText] = [target.slice(0, target.lastIndexOf(':')), target.slice(target.lastIndexOf(':') + 1)];
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spelaionssh-measure-'));
+  const personal = path.join(dir, 'personal');
   const identity = path.join(keys, 'id_ed25519').replaceAll('\\', '/');
-  fs.mkdirSync(path.join(dir, 'servers'), { recursive: true });
-  for (const name of ['Typing', 'Flood']) {
+  fs.mkdirSync(path.join(personal, 'servers'), { recursive: true });
+  for (const name of SERVERS) {
     fs.writeFileSync(
-      path.join(dir, 'servers', `${name.toLowerCase()}.toml`),
+      path.join(personal, 'servers', `${name.toLowerCase()}.toml`),
       `schema_version = 1\nname = "${name}"\nhost = "${host}"\nport = ${portText}\nuser = "spelaion"\nauth = ["key"]\nidentity_file = '${identity}'\n`,
     );
   }
   const hostKey = fs.readFileSync(path.join(keys, 'hostkeys', 'target', 'ssh_host_ed25519_key.pub'), 'utf8').split(/\s+/).slice(0, 2).join(' ');
   const name = portText === '22' ? host : `[${host}]:${portText}`;
-  fs.writeFileSync(path.join(dir, 'known_hosts'), `${name} ${hostKey}\n`);
-  return dir;
+  fs.writeFileSync(path.join(personal, 'known_hosts'), `${name} ${hostKey}\n`);
+  return { top: dir, personal, data: path.join(dir, 'data') };
 }
 
 /** The flood file in the target's container: lines of 79 printable characters. */
 function floodFile() {
   const line = 'The quick brown fox jumps over the lazy dog 0123456789 ABCDEFGHIJKLMNOPQRSTUVWXY';
-  // Without a shell on this side: cmd.exe would split the script of `sh -c` into words.
-  const script = `test "$(stat -c %s ${FLOOD_FILE} 2>/dev/null)" = "${bytes}" || yes '${line.slice(0, 79)}' | head -c ${bytes} > ${FLOOD_FILE}; stat -c %s ${FLOOD_FILE}`;
-  const made = spawnSync('docker', ['exec', container, 'sh', '-c', script], { encoding: 'utf8' });
-  if (made.status !== 0 || made.stdout.trim() !== String(bytes)) throw new Error(`the flood file was not written in ${container}: ${made.stderr || made.stdout}`);
+  const made = inTarget(`test "$(stat -c %s ${FLOOD_FILE} 2>/dev/null)" = "${bytes}" || yes '${line.slice(0, 79)}' | head -c ${bytes} > ${FLOOD_FILE}; stat -c %s ${FLOOD_FILE}`);
+  if (made !== String(bytes)) throw new Error(`the flood file in ${container} has ${made} bytes, not ${bytes}`);
 }
 
 // ---------------------------------------------------------------- the machine
@@ -126,65 +177,54 @@ function machine() {
   };
 }
 
-// ---------------------------------------------------------------- the app over DevTools
-
-async function connect() {
-  for (let attempt = 0; attempt < 120; attempt++) {
-    try {
-      const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
-      const page = targets.find((t) => t.type === 'page' && !t.url.startsWith('devtools'));
-      if (page) {
-        const ws = new WebSocket(page.webSocketDebuggerUrl);
-        await new Promise((resolve, reject) => {
-          ws.addEventListener('open', resolve, { once: true });
-          ws.addEventListener('error', reject, { once: true });
-        });
-        let id = 0;
-        const pending = new Map();
-        ws.addEventListener('message', (event) => {
-          const message = JSON.parse(event.data);
-          if (message.id && pending.has(message.id)) {
-            pending.get(message.id)(message);
-            pending.delete(message.id);
-          }
-        });
-        const evaluate = (expression) =>
-          new Promise((resolve, reject) => {
-            const n = ++id;
-            pending.set(n, (message) => {
-              const result = message.result;
-              if (result?.exceptionDetails) reject(new Error(JSON.stringify(result.exceptionDetails)));
-              else resolve(result?.result?.value);
-            });
-            ws.send(JSON.stringify({ id: n, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }));
-          });
-        return { evaluate, close: () => ws.close() };
+/** The app's process: the one running `binary` (tauri-driver starts it on Linux, so it is
+ *  not a child of this script). */
+function appPid() {
+  if (windows) {
+    const literal = binary.replaceAll("'", "''");
+    const found = output('powershell', [
+      '-NoProfile',
+      '-Command',
+      `(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq '${literal}' } | Select-Object -First 1).ProcessId`,
+    ]);
+    if (found) return Number(found);
+  } else {
+    const real = fs.realpathSync(binary);
+    for (const entry of fs.readdirSync('/proc')) {
+      if (!/^\d+$/.test(entry)) continue;
+      try {
+        if (fs.readlinkSync(`/proc/${entry}/exe`) === real) return Number(entry);
+      } catch {
+        // Not ours to read, or gone.
       }
-    } catch {
-      // Not up yet.
     }
-    await sleep(500);
   }
-  throw new Error('the app did not open its DevTools port');
+  throw new Error(`no running process of ${binary}`);
 }
+
+/** The memory of the app and its webview's processes: the median of a few readings. */
+async function appMemory(pid) {
+  const totals = [];
+  for (let i = 0; i < READINGS; i++) {
+    if (i) await sleep(1000);
+    totals.push(memoryOf(pid).reduce((sum, process) => sum + process.bytes, 0));
+  }
+  return summarize(totals).median;
+}
+
+// ---------------------------------------------------------------- the app
 
 const INVOKE = 'window.__TAURI_INTERNALS__.invoke';
 
 async function waitFor(page, what, expression, timeoutMs = 30000) {
-  const until = Date.now() + timeoutMs;
-  while (Date.now() < until) {
-    const value = await page.evaluate(expression);
-    if (value) return value;
-    await sleep(200);
-  }
-  throw new Error(`timed out waiting for ${what}`);
+  return until(what, timeoutMs, async () => (await page.evaluate(expression)) || undefined);
 }
 
 /** Opens server `name` from the tree in a new tab and waits until it is connected. */
 async function open(page, name) {
   const before = await page.evaluate(`${INVOKE}('list_sessions').then((s) => s.map((x) => x.session))`);
   await page.evaluate(`(() => {
-    const row = [...document.querySelectorAll('.tree-row')].find((e) => e.innerText.trim().startsWith(${JSON.stringify(name)}));
+    const row = [...document.querySelectorAll('[role=treeitem]')].find((e) => e.textContent.trim().startsWith(${JSON.stringify(name)}));
     row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
   })()`);
   return waitFor(
@@ -206,6 +246,44 @@ async function typeLine(page, line) {
   })()`);
 }
 
+/** Types `command` into the terminal on screen, followed by `touch` of a file of its own in
+ *  the target, and waits until the file is there: the command has ended on the server. */
+async function runInTerminal(page, command, what, timeoutMs = 120000) {
+  const flag = `/tmp/spelaion-measure-${process.pid}-${Date.now()}`;
+  await typeLine(page, `${command}; touch ${flag}`);
+  await until(what, timeoutMs, () => (inTarget(`test -f ${flag} && echo yes || true`) === 'yes' ? true : undefined));
+  inTarget(`rm -f ${flag}`);
+}
+
+/** The size the server sees for the terminal on screen: `stty size`, read back through Docker. */
+async function terminalSize(page) {
+  const file = `/tmp/spelaion-measure-size-${process.pid}`;
+  inTarget(`rm -f ${file}`);
+  await runInTerminal(page, `stty size > ${file}`, "the terminal's size");
+  const [rows, columns] = inTarget(`cat ${file}`).split(/\s+/).map(Number);
+  inTarget(`rm -f ${file}`);
+  return { rows, columns };
+}
+
+/** Sizes the window until the terminal on screen is `COLUMNS` wide, where the driver can size
+ *  it; the size it ends with either way. */
+async function toColumns(page, driver) {
+  let size = await terminalSize(page);
+  for (let attempt = 0; attempt < 4 && size.columns !== COLUMNS; attempt++) {
+    const window = await driver.windowSize();
+    if (!window) break;
+    const cellWidth = await page.evaluate(
+      `document.querySelector('.tab-panel:not([hidden]) .xterm-screen').getBoundingClientRect().width / ${size.columns} * window.devicePixelRatio`,
+    );
+    const width = Math.round(window.width + (COLUMNS - size.columns) * cellWidth + cellWidth / 2);
+    await driver.resizeWindow(width, window.height);
+    log(`the terminal was ${size.columns} columns: the window is now ${width} pixels wide`);
+    await sleep(1500);
+    size = await terminalSize(page);
+  }
+  return size;
+}
+
 async function activate(page, name) {
   await page.evaluate(`(() => {
     const tab = [...document.querySelectorAll('[role="tab"]')].filter((e) => e.innerText.trim().startsWith(${JSON.stringify(name)})).pop();
@@ -213,6 +291,8 @@ async function activate(page, name) {
   })()`);
   await sleep(500);
 }
+
+const close = (page, session) => page.evaluate(`${INVOKE}('close_session', { session: ${session} })`);
 
 const startFrames = (page) =>
   page.evaluate(`(() => {
@@ -240,7 +320,38 @@ function summary(values) {
 }
 const frameStats = (gaps) => ({ ...summary(gaps), over100ms: gaps.filter((gap) => gap > 100).length });
 
-// ---------------------------------------------------------------- the run
+// ---------------------------------------------------------------- the runs
+
+/** PERF-4: what each idle session past the first adds, all at `COLUMNS` columns with their
+ *  scrollback and the core's recent output full. */
+async function perSession(page, driver) {
+  const pid = appPid();
+  const sessions = [];
+  const fill = async (index) => {
+    const session = await open(page, 'Lines');
+    sessions.push(session);
+    await sleep(1000);
+    // `yes` of 119 characters and the line's end: each line one row of 120 columns.
+    await runInTerminal(page, `yes "$(printf '%119s' '' | tr ' ' x)" | head -n ${LINES}`, `session ${index}'s lines`);
+  };
+  try {
+    await fill(1);
+    const size = await toColumns(page, driver);
+    log(`the terminal is ${size.columns} columns by ${size.rows} rows`);
+    await sleep(SETTLE_MS);
+    const firstBytes = await appMemory(pid);
+    log(`one session: ${(firstBytes / 1e6).toFixed(1)} MB`);
+    for (let index = 2; index <= sessionCount; index++) await fill(index);
+    await sleep(SETTLE_MS);
+    const allBytes = await appMemory(pid);
+    const perExtraBytes = (allBytes - firstBytes) / (sessionCount - 1);
+    log(`${sessionCount} sessions: ${(allBytes / 1e6).toFixed(1)} MB, ${(perExtraBytes / 1e6).toFixed(2)} MB each past the first`);
+    return { sessions: sessionCount, columns: size.columns, rows: size.rows, lines: LINES, firstBytes, allBytes, perExtraBytes };
+  } finally {
+    for (const session of sessions) await close(page, session).catch(() => {});
+    await sleep(2000);
+  }
+}
 
 async function measure() {
   if (!options['skip-build']) {
@@ -249,16 +360,32 @@ async function measure() {
   }
   if (!fs.existsSync(binary)) throw new Error(`no binary at ${binary}`);
   floodFile();
-  const folder = personalFolder();
+  const dirs = personalFolder();
   const host = machine();
-  const app = spawn(binary, [], {
-    env: { ...process.env, SPELAION_USER_DIR: folder, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` },
-    stdio: ['ignore', 'inherit', 'inherit'],
-  });
-  const report = { label, date: new Date().toISOString(), host, bytes, results: {} };
+  const env = {
+    ...process.env,
+    SPELAION_USER_DIR: dirs.personal,
+    // A WebView2 profile of its own, as the smoke test has.
+    WEBVIEW2_USER_DATA_FOLDER: dirs.data,
+    XDG_DATA_HOME: dirs.data,
+  };
+  const driver =
+    driverKind === 'cdp'
+      ? await cdp({ app: binary, env, port, log })
+      : await webdriver({
+          app: binary,
+          env,
+          port,
+          tauriDriver: options['tauri-driver'] ?? 'tauri-driver',
+          nativeDriver: options['native-driver'],
+          log,
+          // 200 key presses take about half a minute, and each lost one a second more.
+          scriptTimeoutMs: 600000,
+        });
+  const page = driver;
+  const report = { label, system, date: new Date().toISOString(), host, bytes, results: {} };
   try {
-    const page = await connect();
-    await waitFor(page, 'the tree', `document.querySelectorAll('.tree-row').length >= 2`);
+    await waitFor(page, 'the tree', `document.querySelectorAll('[role=treeitem]').length >= ${SERVERS.length}`);
     // The page says when it gains and loses the focus: no key is pressed while it does not have it.
     await page.evaluate(`(() => {
       const say = (focused) => ${INVOKE}('measure_focus', { focused });
@@ -269,16 +396,21 @@ async function measure() {
     report.webview = await page.evaluate('navigator.userAgent');
     report.devicePixelRatio = await page.evaluate('window.devicePixelRatio');
     report.renderer = 'the settings default (WebGL while on screen)';
+    report.driver = driver.name;
 
-    console.log('== latency-idle');
-    await open(page, 'Typing');
+    log('== per-session');
+    report.results.perSession = await perSession(page, driver);
+
+    log('== latency-idle');
+    const typing = await open(page, 'Typing');
     await sleep(1500);
     const idle = await keys(page);
     report.results.latencyIdle = { pressToInputMs: summary(idle.latenciesMs), lost: idle.lost, stopped: idle.stopped };
+    log(`keys: ${JSON.stringify(report.results.latencyIdle)}`);
 
     report.results.flood = [];
     for (let index = 1; index <= repeat; index++) {
-      console.log(`== flood ${index}/${repeat}`);
+      log(`== flood ${index}/${repeat}`);
       const session = await open(page, 'Flood');
       // In front, so the page draws at the display's rate: a page behind is throttled.
       await page.evaluate(`${INVOKE}('measure_keys', { count: 0, minGapMs: 0, maxGapMs: 0 })`);
@@ -291,11 +423,12 @@ async function measure() {
       const seconds = (Date.now() - started) / 1000;
       const gaps = await stopFrames(page);
       report.results.flood.push({ seconds, megabytesPerSecond: bytes / 2 ** 20 / seconds, frameGapMs: frameStats(gaps) });
-      await page.evaluate(`${INVOKE}('close_session', { session: ${session} })`);
+      log(`flood ${index}: ${JSON.stringify(report.results.flood.at(-1))}`);
+      await close(page, session);
       await sleep(2000);
     }
 
-    console.log('== latency-during-flood');
+    log('== latency-during-flood');
     const flooding = await open(page, 'Flood');
     await typeLine(page, `while :; do cat ${FLOOD_FILE}; done`);
     await sleep(1500);
@@ -311,12 +444,16 @@ async function measure() {
       floodStillRunning: still === 'connected',
       frameGapMs: frameStats(gaps),
     };
-    await page.evaluate(`${INVOKE}('close_session', { session: ${flooding} })`);
-    page.close();
+    log(`keys during the flood: ${JSON.stringify(report.results.latencyDuringFlood)}`);
+    await close(page, flooding);
+    await close(page, typing);
+  } catch (error) {
+    await driver.screenshot(path.join(desktop, 'measurements', `${label}-failed.png`)).catch(() => {});
+    throw error;
   } finally {
-    app.kill();
+    await driver.quit().catch(() => {});
     await sleep(1000);
-    fs.rmSync(folder, { recursive: true, force: true });
+    fs.rmSync(dirs.top, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
   }
   return report;
 }
@@ -326,16 +463,23 @@ const fmt = (value, digits = 1) => (typeof value === 'number' && Number.isFinite
 function markdown(report) {
   const r = report.results;
   const row = (title, s) => `| ${title} | ${s?.n ?? 0} | ${fmt(s?.p50, 2)} | ${fmt(s?.p95, 2)} | ${fmt(s?.p99, 2)} | ${fmt(s?.max, 2)} |`;
+  const per = r.perSession;
   const lines = [
-    `# PERF-5 and PERF-6 in the app: ${report.label}`,
+    `# PERF-4, PERF-5 and PERF-6 in the app: ${report.label}`,
     '',
     `- Date: ${report.date}`,
     `- System: ${report.host.os}`,
     `- CPU: ${report.host.cpu}; RAM ${report.host.ramGb} GB; GPU: ${report.host.gpu ?? 'n/a'}`,
-    `- Webview: ${report.webview}; device pixel ratio ${report.devicePixelRatio}`,
+    `- Webview: ${report.webview}; device pixel ratio ${report.devicePixelRatio}; driven over ${report.driver}`,
     `- Renderer: ${report.renderer}`,
     `- Before the run: CPU ${fmt(report.host.cpuBusyPercentBefore)} % busy; ${report.host.buildProcessesBefore ?? 'n/a'} build processes (cargo, rustc, node, link, cl); ${report.host.dockerContainers ?? 'n/a'} containers running`,
     `- Flood: ${fmt(report.bytes / 2 ** 20, 0)} MB of plain lines, \`cat\` on testing/docker's target over SSH`,
+    '',
+    '## Memory per extra idle session (PERF-4)',
+    '',
+    per
+      ? `${per.sessions} sessions of ${per.columns} columns by ${per.rows} rows, each given ${per.lines} lines (its 2,000 of scrollback and the core's 1 MiB of recent output full): ${fmt(per.firstBytes / 1e6)} MB with one, ${fmt(per.allBytes / 1e6)} MB with all, **${fmt(per.perExtraBytes / 1e6, 2)} MB** each past the first.`
+      : 'Not measured.',
     '',
     '## Typing latency (real key press -> its bytes in `terminal_input`)',
     '',
@@ -358,11 +502,17 @@ function markdown(report) {
   return lines.join('\n');
 }
 
-const report = await measure();
 const out = path.join(desktop, 'measurements');
 fs.mkdirSync(out, { recursive: true });
+const report = await measure();
 fs.writeFileSync(path.join(out, `${label}.json`), JSON.stringify(report, null, 1) + '\n');
 const text = markdown(report);
 fs.writeFileSync(path.join(out, `${label}.md`), text + '\n');
 console.log(`\n${text}\nWritten: measurements/${label}.json and measurements/${label}.md`);
+if (options.out) {
+  const { perSession: per, latencyIdle, flood, latencyDuringFlood } = report.results;
+  const figures = { system, date: report.date, perSession: per, latencyIdle, flood, latencyDuringFlood };
+  fs.writeFileSync(options.out, `${JSON.stringify({ measure: figures }, null, 2)}\n`);
+  console.log(`Written: ${options.out}`);
+}
 process.exit(0);
