@@ -1,7 +1,8 @@
 # ADR-031: Snippets in team folders, pinned and reviewed like servers
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-09
+- **Accepted by the owner:** 2026-12-09, in chat
 - **Amends:** ADR-017 ("Where files are": a team folder's own directories; "Trust": what is
   pinned)
 - **Builds on:** ADR-009 (lines to several sessions), ADR-014 (trust pinned to content),
