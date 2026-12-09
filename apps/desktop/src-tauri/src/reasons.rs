@@ -121,6 +121,9 @@ pub enum SettingProblemItem {
     UnknownPlaceholder {
         placeholder: String,
     },
+    OpenAskAbove {
+        found: u32,
+    },
     KeepaliveInterval {
         found: u32,
     },
@@ -866,6 +869,7 @@ pub fn setting_problem(problem: SettingProblem) -> SettingProblemItem {
         SettingProblem::UnknownPlaceholder { placeholder } => {
             SettingProblemItem::UnknownPlaceholder { placeholder }
         }
+        SettingProblem::OpenAskAbove { found } => SettingProblemItem::OpenAskAbove { found },
         SettingProblem::KeepaliveInterval { found } => {
             SettingProblemItem::KeepaliveInterval { found }
         }

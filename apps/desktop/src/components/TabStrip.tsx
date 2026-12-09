@@ -46,6 +46,7 @@ export function TabStrip({
   onMoveToWindow,
   onLog,
   groupMenu,
+  gridMenu,
   groupOfTab,
 }: {
   tabs: Tabs;
@@ -85,6 +86,9 @@ export function TabStrip({
   onLog: (id: number) => void;
   /** The menu's items for input groups (SSH-43): a new group, joining one, leaving. */
   groupMenu: (id: number) => MenuItem[];
+  /** The menu's items for a grid (SSH-138): gathering the tabs, spreading it, its rows and
+   *  columns in the input group. */
+  gridMenu: (id: number) => MenuItem[];
   /** The input group a session of the tab is in, if any: the tab says it too. */
   groupOfTab: (id: number) => number | null;
 }) {
@@ -135,6 +139,7 @@ export function TabStrip({
     { id: "localShellBeside", label: t("localShell.beside"), onSelect: () => onLocalShellBeside(tab.id) },
     ...groupMenu(tab.id),
     { id: "tile", label: t("panes.tile"), disabled: !splitTabs.has(tab.id), onSelect: () => onTile(tab.id) },
+    ...gridMenu(tab.id),
     { id: "containers", label: t("containers.menu"), disabled: tab.quick !== null || tab.container !== null || tab.pod !== null || tab.protocol !== "ssh", onSelect: () => onContainers(tab.id) },
     { id: "pods", label: t("pods.menu"), disabled: tab.quick !== null || tab.container !== null || tab.pod !== null || tab.protocol !== "ssh", onSelect: () => onPods(tab.id) },
     {

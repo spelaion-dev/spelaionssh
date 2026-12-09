@@ -45,6 +45,9 @@ pub const MAX_KEEPALIVE_INTERVAL: u32 = 3_600;
 /// minutes: a day.
 pub const MAX_LOCK_UNUSED_KEYS_AFTER: u32 = 1_440;
 
+/// What opening several servers at once may be set to ask above (SSH-138): from 1 to 500.
+pub const OPEN_ASK_ABOVE: std::ops::RangeInclusive<u32> = 1..=500;
+
 /// The longest window title pattern, in characters.
 pub const MAX_WINDOW_TITLE: usize = 200;
 
@@ -81,6 +84,9 @@ pub struct Settings {
     pub tabs: TabSettings,
     #[serde(default)]
     pub closing: Closing,
+    /// Opening several servers at once (SSH-138, WORK-10).
+    #[serde(default)]
+    pub opening: Opening,
     /// For servers whose file and folders set none.
     #[serde(default)]
     pub connection: ConnectionDefaults,
@@ -123,6 +129,7 @@ impl Default for Settings {
             mouse: Mouse::default(),
             tabs: TabSettings::default(),
             closing: Closing::default(),
+            opening: Opening::default(),
             connection: ConnectionDefaults::default(),
             tree: TreeSettings::default(),
             updates: UpdateSettings::default(),
@@ -489,6 +496,22 @@ impl Default for Closing {
     }
 }
 
+/// `[opening]` (SSH-138).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct Opening {
+    /// Opening more servers than this at once (a folder, what the filter shows) asks first,
+    /// with their list. From 1 to 500.
+    #[schemars(range(min = 1, max = 500))]
+    pub ask_above: u32,
+}
+
+impl Default for Opening {
+    fn default() -> Self {
+        Self { ask_above: 10 }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CloseQuestion {
@@ -673,6 +696,8 @@ pub enum SettingProblem {
     WindowTitle,
     #[error("{placeholder} is not a placeholder: use {{name}}, {{user}} or {{host}}")]
     UnknownPlaceholder { placeholder: String },
+    #[error("{found} is not from 1 to 500 servers")]
+    OpenAskAbove { found: u32 },
     #[error("{found} seconds is more than 3,600")]
     KeepaliveInterval { found: u32 },
     #[error("`{display}` is not a display: it has no `:<number>`, as in `:0`")]
@@ -787,6 +812,14 @@ impl Settings {
                 "tabs.window_title",
                 SettingProblem::UnknownPlaceholder {
                     placeholder: unknown,
+                },
+            );
+        }
+        if !OPEN_ASK_ABOVE.contains(&self.opening.ask_above) {
+            push(
+                "opening.ask_above",
+                SettingProblem::OpenAskAbove {
+                    found: self.opening.ask_above,
                 },
             );
         }
@@ -1218,6 +1251,16 @@ mod tests {
                 s.connection.lock_unused_keys_after = 1_441;
                 s
             }),
+            ("opening.ask_above", {
+                let mut s = Settings::default();
+                s.opening.ask_above = 0;
+                s
+            }),
+            ("opening.ask_above", {
+                let mut s = Settings::default();
+                s.opening.ask_above = 501;
+                s
+            }),
             ("connection.x11_display", {
                 let mut s = Settings::default();
                 s.connection.x11_display = "localhost".into();
@@ -1354,6 +1397,30 @@ mod tests {
         assert!(read.prereleases);
         fs::write(&file, "schema_version = 1\n[updates]\nchannel = \"beta\"\n").unwrap();
         assert!(load_settings(dir.path()).is_err());
+    }
+
+    /// SSH-138: opening more than ten servers at once asks first, unless the file says another
+    /// number.
+    #[test]
+    fn opening_many_asks_above_ten_unless_the_file_says_otherwise() {
+        assert_eq!(Settings::default().opening.ask_above, 10);
+        let read: Settings = toml::from_str(
+            "schema_version = 1
+[opening]
+ask_above = 25
+",
+        )
+        .unwrap();
+        assert_eq!(read.opening.ask_above, 25);
+        assert!(
+            toml::from_str::<Settings>(
+                "schema_version = 1
+[opening]
+always = true
+"
+            )
+            .is_err()
+        );
     }
 
     /// SSH-160: the time an unlocked key may go unused, in minutes; 0 keeps it.

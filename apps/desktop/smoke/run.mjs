@@ -4,7 +4,9 @@
 // passphrase; and checks that a changed key is a blocking error with no way to accept it. A
 // running top moves to a new window and back with no reconnect, and a question opens in the
 // window that asked (SSH-41). An input group across two windows types into both its members,
-// each showing the marker, and one action leaves it (SSH-43).
+// each showing the marker, and one action leaves it (SSH-43). A folder of twelve servers and an
+// unreachable one opens as a grid in one input group, the production one asking first, and the
+// grid spreads into tabs and gathers back with its sessions (SSH-138).
 // Then a team folder (SSH-84): opened, refused until trusted, trusted; its connection's host
 // changed in the files while the app is open, the folder says so without a restart, the
 // connection is refused, the change is reviewed (the legacy algorithms it turns on marked as
@@ -955,6 +957,110 @@ async function snippets(page) {
   await page.waitFor("the dialog closed", `!document.querySelector('dialog[open]')`);
   await page.waitFor(`"snip-43" again`, `${ANSWERS} === ${before + 2}`);
   log("the palette's snippet showed its line, then sent it");
+}
+
+/** SSH-138 (WORK-10): a folder of twelve servers of the same host and one that cannot be
+ *  reached opens as a grid in one input group, after the question that lists them (thirteen is
+ *  above the default ten). The production one asks before it joins; a line typed reaches the
+ *  twelve; the unreachable one shows its failure in its pane. Then the grid spreads into tabs
+ *  and gathers back, with every session kept. The folder is written for the step and removed
+ *  after it, so the rest of the test sees the tree it expects. */
+async function openSeveral(page) {
+  const cluster = join(dirs.personal, "servers", "cluster");
+  mkdirSync(cluster, { recursive: true });
+  const server = (name, host, port, extra = "") =>
+    `schema_version = 1\nname = "${name}"\nhost = "${host}"\nport = ${port}\nuser = "${config.user}"\n` +
+    `auth = ["key", "password"]\nidentity_file = '${config.key}'\n${extra}`;
+  for (let n = 1; n <= 12; n += 1) {
+    const name = `Cluster ${String(n).padStart(2, "0")}`;
+    writeFileSync(join(cluster, `node-${String(n).padStart(2, "0")}.toml`), server(name, config.host, config.port, n === 12 ? 'env = "prod"\n' : ""));
+  }
+  // Nothing listens on port 9 here: connecting is refused.
+  writeFileSync(join(cluster, "zz-unreachable.toml"), server("Cluster unreachable", "127.0.0.1", 9));
+  const PANES = `[...document.querySelectorAll('.tab-panel:not([hidden]) .pane')]`;
+  try {
+    const folder = await page.mark(
+      'the tree row "cluster"',
+      `[...document.querySelectorAll('[role=treeitem]')].find((e) => e.textContent.trim().startsWith('cluster'))`,
+    );
+    await driver.evaluate(
+      `(() => { const e = document.querySelector(${JSON.stringify(folder)}); const b = e.getBoundingClientRect();
+                e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: b.left + 10, clientY: b.top + 5 })); })()`,
+    );
+    await page.clickButton("Open all as a grid, typing into all (13)");
+    const asked = await page.waitForDialog("Open 13 servers?");
+    if (!asked.includes("Cluster unreachable") || !asked.includes("Cluster 01")) throw new Error(`the question does not list the servers: ${asked}`);
+    await page.shot("07c-open-several-question");
+    await page.clickButton("Open 13");
+    await page.waitFor("thirteen panes in one tab", `document.querySelectorAll('[role=tab]').length === 1 && ${PANES}.length === 13`);
+
+    // Each pane connects on its own; a question a server asks is answered as it comes, one at a
+    // time (the key is unlocked already where the server takes it). Then the production one
+    // asks before it joins the group.
+    const READY = `window.__TAURI_INTERNALS__.invoke('list_sessions').then((s) =>
+      s.filter((x) => x.state.state === 'connected').length === 12 && s.length === 13)`;
+    for (const deadline = Date.now() + 120_000; ; ) {
+      if (Date.now() > deadline) throw new Error("the twelve did not connect");
+      const open = await driver.evaluate(`document.querySelector('dialog[open]')?.innerText ?? ''`);
+      if (open.startsWith("Join the input group?")) break;
+      const secret = open.startsWith("Password")
+        ? [config.password, "Log in"]
+        : open.startsWith("Unlock private key")
+          ? [config.passphrase, "Unlock key"]
+          : null;
+      if (secret) {
+        await page.answerSecret(...secret);
+        // Each question names its server: the next one is another text, or none.
+        await page.waitFor("the answered question gone", `(document.querySelector('dialog[open]')?.innerText ?? '') !== ${JSON.stringify(open)}`);
+      } else {
+        await new Promise((done) => setTimeout(done, 300));
+      }
+    }
+    const question = await driver.evaluate(`document.querySelector('dialog[open]').innerText`);
+    if (!question.includes("Cluster 12")) throw new Error(`the production server's question does not name it: ${question}`);
+    await page.shot("07d-open-several-guarded");
+    const join = await page.mark("the question's join button", `document.querySelector('dialog[open] .button-danger')`);
+    await driver.evaluate(`document.querySelector(${JSON.stringify(join)}).click()`);
+    await page.waitFor("twelve connected panes", READY, 60_000);
+    await page.waitFor(
+      "the marker on each of the twelve",
+      `${PANES}.filter((p) => /^Input group \\d+ · 12 sessions$/.test(p.querySelector('.group-mark')?.textContent ?? '')).length === 12`,
+    );
+    // The unreachable one is the pane with no marker: in no group, its failure in its status.
+    const failed = await page.waitFor(
+      "the unreachable server's failure in its pane",
+      `${PANES}.find((p) => !p.querySelector('.group-mark') && /Could not reach hop 1/.test(p.innerText))?.innerText`,
+    );
+    log(`the unreachable server's pane says: ${failed.replace(/\s+/g, " ")}`);
+
+    // Typed once, answered in all twelve.
+    await page.typeInTerminal(SHELL.groupLine);
+    const ANSWERED = `${PANES}.filter((p) => [...p.querySelectorAll('.xterm-rows > div')].some((r) => r.textContent.trim() === 'group-43')).length`;
+    await page.waitFor("the line answered in all twelve", `${ANSWERED} === 12`);
+    await page.shot("07e-open-several-grid");
+    log("a line typed once was answered by the twelve servers of the grid");
+
+    // The grid into tabs and back, with every session kept.
+    const SESSIONS = `window.__TAURI_INTERNALS__.invoke('list_sessions').then((s) => s.map((x) => x.session).sort((a, b) => a - b).join())`;
+    const before = await driver.evaluate(SESSIONS);
+    await fromPalette(page, "Spread the grid into tabs");
+    await page.waitFor("thirteen tabs", `document.querySelectorAll('[role=tab]').length === 13`);
+    await fromPalette(page, "Gather all tabs into a grid");
+    await page.waitFor("one tab of thirteen panes again", `document.querySelectorAll('[role=tab]').length === 1 && ${PANES}.length === 13`);
+    await page.waitFor("each terminal rebuilt with the line's answer", `${ANSWERED} === 12`);
+    const after = await driver.evaluate(SESSIONS);
+    if (after !== before) throw new Error(`the sessions changed: ${before} became ${after}`);
+    log("the grid spread into tabs and gathered back with its twelve sessions");
+
+    await fromPalette(page, "Leave the input group");
+    await page.waitFor("no marker left", `!document.querySelector('.tab-panel:not([hidden]) .group-mark')`);
+    const name = await driver.evaluate(`document.querySelector('[role=tab][aria-selected=true]').textContent.trim()`);
+    await page.closeTab(name.match(/Cluster \S+/)?.[0] ?? name, { asks: true });
+    await page.waitFor("no tab left", `document.querySelectorAll('[role=tab]').length === 0`);
+  } finally {
+    rmSync(cluster, { recursive: true, force: true });
+  }
+  await page.waitFor("the cluster folder gone from the tree", `![...document.querySelectorAll('[role=treeitem]')].some((e) => e.textContent.trim().startsWith('cluster'))`);
 }
 
 /** SSH-149 (SSH-48): settings saved in one window apply at once in another, and in the session
@@ -1975,6 +2081,13 @@ function steps() {
         await page.clickButton("Close settings", { label: true });
         await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
         await page.closeTab("Smoke changed");
+      },
+    },
+    {
+      name: "a folder of servers opens as a grid in one input group, and spreads into tabs and back (SSH-138)",
+      needs: ["answer the password, type a command, read its output"],
+      run: async (page) => {
+        await openSeveral(page);
       },
     },
     {
