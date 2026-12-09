@@ -2,7 +2,11 @@
 // whose kubectl a browser uses, the tab a pod's session becomes, a whole workload opened as one
 // tab of panes, which pods a filter keeps, and what marks a pane whose session is in an input
 // group (ADR-009). The core lists the pods, checks every name and holds the groups.
-import type { ConnectionKeyItem_Serialize, InputGroupItem, OpenedWorkloadItem_Serialize, PodItem, PodTargetItem_Serialize, WorkloadItem } from "./bindings";
+import type {
+  ConnectionKeyItem_Serialize,
+  InputGroupItem,
+  OpenedClusterItem_Serialize,
+  OpenedWorkloadItem_Serialize, PodItem, PodTargetItem_Serialize, WorkloadItem } from "./bindings";
 import { addedTab, type ConnectionKey, type Tab, type Tabs } from "./connections.ts";
 import { tiled } from "./panes.ts";
 
@@ -72,9 +76,13 @@ export function workloadKindKey(workload: WorkloadItem): string {
   return `pods.kind.${workload.kind}`;
 }
 
-/** Whose `kubectl` a browser uses: a host's, beside its tab's session, or the person's own (the
- *  settings'), in the side panel. */
-export type PodsOf = { readonly kind: "host"; readonly tab: Tab } | { readonly kind: "local" };
+/** Whose `kubectl` a browser uses: a host's, beside its tab's session; the person's own (the
+ *  settings'), in the side panel; or a cluster entry's (SSH-199), in the side panel, starting at
+ *  its context, namespace and pods, through the tab its pods open from (`clusterHost`). */
+export type PodsOf =
+  | { readonly kind: "host"; readonly tab: Tab }
+  | { readonly kind: "local" }
+  | { readonly kind: "cluster"; readonly tab: Tab; readonly opened: OpenedClusterItem_Serialize };
 
 /** The key of a tab of a pod opened through the person's own `kubectl`: no connection is behind
  *  it, and the configuration's ids can never hold a `:`, so it never names a file. */
@@ -115,6 +123,7 @@ export const LOCAL_KUBE_HOST: Tab = {
 export function hostOf(of: PodsOf): Tab {
   switch (of.kind) {
     case "host":
+    case "cluster":
       return of.tab;
     case "local":
       return LOCAL_KUBE_HOST;

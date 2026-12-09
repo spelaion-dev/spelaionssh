@@ -156,6 +156,8 @@ impl From<AuthMethodItem> for AuthMethod {
 pub struct ConnectionTree {
     pub connections: Vec<ConnectionItem>,
     pub folders: Vec<FolderItem>,
+    /// Every layer's cluster entries, with where each stands (SSH-199).
+    pub clusters: Vec<crate::clusters::ClusterItem>,
     /// In the order they were opened.
     pub teams: Vec<TeamFolderItem>,
     /// The list of open team folders does not load: none is open until it does. Why, with
@@ -286,7 +288,7 @@ pub enum EnvironmentItem {
 }
 
 impl EnvironmentItem {
-    fn of(label: &str, badge: EnvironmentBadge) -> Self {
+    pub(crate) fn of(label: &str, badge: EnvironmentBadge) -> Self {
         match badge {
             EnvironmentBadge::Type(environment) => Self::Type {
                 id: environment.id,
@@ -858,7 +860,7 @@ fn forward_text(forward: &spelaionssh_config::ForwardEntry) -> String {
     }
 }
 
-fn said(text: Option<String>) -> Option<String> {
+pub(crate) fn said(text: Option<String>) -> Option<String> {
     text.map(|text| text.trim().to_owned())
         .filter(|text| !text.is_empty())
 }
@@ -876,7 +878,7 @@ pub(crate) fn load_all(personal: &Path) -> Config {
     Config::load(personal, &open_folders(personal).0)
 }
 
-fn load() -> CmdResult<Config> {
+pub(crate) fn load() -> CmdResult<Config> {
     let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
     Ok(load_all(&personal))
 }
@@ -1010,6 +1012,7 @@ pub async fn list_connections() -> CmdResult<ConnectionTree> {
         })
         .collect();
     Ok(ConnectionTree {
+        clusters: crate::clusters::tree_items(&config),
         connections,
         folders,
         teams,
@@ -1150,7 +1153,7 @@ pub async fn set_team_folder_read_only(root: String, read_only: bool) -> CmdResu
         .map_err(folder_error)
 }
 
-fn root_text(root: &FolderRoot) -> String {
+pub(crate) fn root_text(root: &FolderRoot) -> String {
     root.as_path().to_string_lossy().into_owned()
 }
 

@@ -2,7 +2,15 @@
 // servers' ids name, the filter and its terms, the rows on screen and where the keys move.
 // Filtering a tree of 2,000 servers must answer within one frame (PERF-7): each server's text is
 // lowercased once, when the tree is built, and a filter only compares strings.
-import type { ConnectionTree_Serialize, EnvironmentNameItem, FileProblemItem, FolderItem, TeamFolderItem } from "./bindings";
+import type {
+  ClusterItem_Serialize,
+  ClusterKeyItem_Serialize,
+  ConnectionTree_Serialize,
+  EnvironmentNameItem,
+  FileProblemItem,
+  FolderItem,
+  TeamFolderItem,
+} from "./bindings";
 import { type Connection, type ConnectionKey, displayName, keyText, sameKey } from "./connections.ts";
 
 export type Folder = {
@@ -30,7 +38,22 @@ export type Tree = {
   readonly teams: readonly Team[];
   /** The list of open team folders does not load: why. */
   readonly teamsProblem: FileProblemItem | null;
+  /** The personal cluster entries (SSH-199), after the personal servers. */
+  readonly clusters: readonly Cluster[];
 };
+
+/** A cluster entry of the tree, as the configuration listed it, with where it stands. */
+export type Cluster = ClusterItem_Serialize;
+export type ClusterKey = ClusterKeyItem_Serialize;
+
+export function sameClusterKey(a: ClusterKey, b: ClusterKey): boolean {
+  return a.id === b.id && (a.folder ?? null) === (b.folder ?? null);
+}
+
+/** A cluster entry's name: its own, else its id. */
+export function clusterName(cluster: Cluster): string {
+  return cluster.listing.kind === "cluster" ? cluster.listing.name : cluster.key.id;
+}
 
 /** An open team folder: its `servers/` as a group of the tree, and where its trust stands. */
 export type Team = {
@@ -39,6 +62,8 @@ export type Team = {
   readonly root: Folder;
   /** Every folder by path, the root as `""`. */
   readonly folders: ReadonlyMap<string, Folder>;
+  /** Its cluster entries, after its servers. */
+  readonly clusters: readonly Cluster[];
 };
 
 /** What tells folders apart across layers, for the expanded set: a personal folder's path,
@@ -95,9 +120,59 @@ export function buildTree(
       index,
       typeName,
     );
-    return { item, root: { ...layer.root, name: item.name }, folders: layer.folders };
+    return {
+      item,
+      root: { ...layer.root, name: item.name },
+      folders: layer.folders,
+      clusters: clustersOf(listing, item.root, collator),
+    };
   });
-  return { root: personal.root, index, folders: personal.folders, teams, teamsProblem: listing.teamsProblem ?? null };
+  return {
+    root: personal.root,
+    index,
+    folders: personal.folders,
+    teams,
+    teamsProblem: listing.teamsProblem ?? null,
+    clusters: clustersOf(listing, null, collator),
+  };
+}
+
+/** A layer's cluster entries, sorted by name as `collator` sorts. */
+function clustersOf(listing: ConnectionTree_Serialize, team: string | null, collator: Intl.Collator): Cluster[] {
+  return (listing.clusters ?? [])
+    .filter((cluster) => (cluster.key.folder ?? null) === team)
+    .sort((a, b) => collator.compare(clusterName(a), clusterName(b)) || collator.compare(a.key.id, b.key.id));
+}
+
+/** Whether a cluster entry matches every term: its name, id and namespace are its text; a term
+ *  of another field than its name or type matches none. */
+export function clusterMatches(cluster: Cluster, terms: readonly Term[]): boolean {
+  const listing = cluster.listing;
+  const name = clusterName(cluster).toLowerCase();
+  const text = [name, cluster.key.id.toLowerCase(), listing.kind === "cluster" ? listing.namespace.toLowerCase() : ""];
+  const env =
+    listing.kind === "cluster" && listing.environment !== null
+      ? [listing.environment.kind === "type" ? listing.environment.id.toLowerCase() : listing.environment.label.toLowerCase()]
+      : [];
+  return terms.every((term) => {
+    switch (term.field) {
+      case "any":
+        return text.some((part) => part.includes(term.text));
+      case "name":
+        return name.includes(term.text);
+      case "env":
+        return env.some((part) => part.includes(term.text));
+      case "tag":
+      case "user":
+      case "host":
+      case "folder":
+        return false;
+      default: {
+        const unknown: never = term.field;
+        return unknown;
+      }
+    }
+  });
 }
 
 function buildLayer(
@@ -253,13 +328,15 @@ export function matches(tree: Tree, connection: Connection, terms: readonly Term
 export type Row =
   | { readonly kind: "folder"; readonly folder: Folder; readonly depth: number; readonly expanded: boolean }
   | { readonly kind: "team"; readonly team: Team; readonly depth: number; readonly expanded: boolean }
-  | { readonly kind: "server"; readonly connection: Connection; readonly depth: number };
+  | { readonly kind: "server"; readonly connection: Connection; readonly depth: number }
+  | { readonly kind: "cluster"; readonly cluster: Cluster; readonly depth: number };
 
 /** What is selected: a folder by its layer and path (a team's group is its path `""`), or a
  *  server by key. */
 export type Selection =
   | { readonly kind: "folder"; readonly team: string | null; readonly path: string }
-  | { readonly kind: "server"; readonly key: ConnectionKey };
+  | { readonly kind: "server"; readonly key: ConnectionKey }
+  | { readonly kind: "cluster"; readonly key: ClusterKey };
 
 /** The rows on screen. Without a filter, a folder's content shows when it is expanded; with
  *  one, only the servers that match show, inside every folder above them, open. A team folder's
@@ -284,12 +361,26 @@ export function visibleRows(tree: Tree, expanded: ReadonlySet<string>, terms: re
     }
     return any;
   };
+  // A layer's cluster entries follow its servers (SSH-199).
+  const clusters = (layer: readonly Cluster[], depth: number): boolean => {
+    let any = false;
+    for (const cluster of layer) {
+      if (filtering && !clusterMatches(cluster, terms)) continue;
+      rows.push({ kind: "cluster", cluster, depth });
+      any = true;
+    }
+    return any;
+  };
   walk(tree.root, 0);
+  clusters(tree.clusters, 0);
   for (const team of tree.teams) {
     const at = rows.length;
     const open = filtering || expanded.has(folderKey(team.item.root, ""));
     rows.push({ kind: "team", team, depth: 0, expanded: open });
-    if (open && !walk(team.root, 1) && filtering) rows.length = at;
+    if (!open) continue;
+    const servers = walk(team.root, 1);
+    const entries = clusters(team.clusters, 1);
+    if (filtering && !servers && !entries) rows.length = at;
   }
   return rows;
 }
@@ -307,6 +398,7 @@ export function rowFolder(row: Row): Folder | null {
     case "team":
       return row.team.root;
     case "server":
+    case "cluster":
       return null;
     default: {
       const unknown: never = row;
@@ -319,12 +411,14 @@ export function isSelected(row: Row, selection: Selection | null): boolean {
   if (selection === null) return false;
   const folder = rowFolder(row);
   if (folder !== null) return selection.kind === "folder" && selection.team === folder.team && selection.path === folder.path;
+  if (row.kind === "cluster") return selection.kind === "cluster" && sameClusterKey(selection.key, row.cluster.key);
   return row.kind === "server" && selection.kind === "server" && sameKey(selection.key, row.connection.key);
 }
 
 export function selectionOf(row: Row): Selection {
   const folder = rowFolder(row);
   if (folder !== null) return { kind: "folder", team: folder.team, path: folder.path };
+  if (row.kind === "cluster") return { kind: "cluster", key: row.cluster.key };
   return row.kind === "server" ? { kind: "server", key: row.connection.key } : { kind: "folder", team: null, path: "" };
 }
 
@@ -333,7 +427,7 @@ export function parentIndex(rows: readonly Row[], index: number): number {
   const depth = rows[index]?.depth ?? 0;
   for (let at = index - 1; at >= 0; at -= 1) {
     const row = rows[at];
-    if (row && row.kind !== "server" && row.depth < depth) return at;
+    if (row && (row.kind === "folder" || row.kind === "team") && row.depth < depth) return at;
   }
   return -1;
 }

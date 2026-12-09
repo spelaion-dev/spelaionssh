@@ -399,6 +399,26 @@ impl Core {
         crate::onboarding::give_values(&config, key, &*self.shared.keychain, given)
     }
 
+    /// The `${user.*}` variables cluster `key` misses (SSH-199), or why it cannot be asked.
+    pub fn cluster_missing_values(
+        &self,
+        key: &spelaionssh_config::ClusterKey,
+    ) -> Result<Vec<String>, spelaionssh_config::ClusterError> {
+        let config = self.shared.config();
+        crate::onboarding::cluster_missing_values(&config, key)
+    }
+
+    /// Saves what the person typed for cluster `key`'s missing variables; only variables `key`
+    /// misses now are taken, or nothing is saved. Reload the configuration afterwards.
+    pub fn give_cluster_values(
+        &self,
+        key: &spelaionssh_config::ClusterKey,
+        variables: &std::collections::BTreeMap<String, String>,
+    ) -> Result<(), crate::onboarding::OnboardingError> {
+        let config = self.shared.config();
+        crate::onboarding::give_cluster_values(&config, key, variables)
+    }
+
     /// Every named secret this person's connections use, with whether the keychain holds it.
     pub fn named_secrets(&self) -> Vec<crate::onboarding::StoredSecret> {
         let config = self.shared.config();

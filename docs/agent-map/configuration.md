@@ -267,7 +267,11 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   field for `check`. `server` is a server of the entry's own layer. Snapshots are in
   `TrustedFolder::clusters`; `ReviewItem::Cluster` in the folder review and `accept_items`;
   `check_team_folder` checks each entry with a stand-in per variable (`CheckReport::clusters`).
-  Nothing saves a cluster yet: the app's editor for them comes with the window's entries.
+  `Config::save_cluster(key, file)` (SSH-199) writes one as `save_server` does: the same gates
+  in a team folder (open, writable, trusted, the entry `cluster_unchanged`), then that entry's
+  snapshot only; `save::save_cluster` keeps the file's comments and writes `selector` and
+  `workload` inline. `new_cluster_id_in` picks a free id under the layer's `clusters/`.
+  `tests/saving_clusters.rs` tries each refusal.
 
 - **Local shells** (SSH-108, WORK-8): `Protocol::Local`, a server file with no `host` and its
   own `program` and `args` (a folder cannot give them). `parse_server` requires `host` unless the

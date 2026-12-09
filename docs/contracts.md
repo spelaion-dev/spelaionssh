@@ -141,6 +141,8 @@ Rules:
   for a program, a kubeconfig or a credential, so none can come from one; `server` is a
   `ConnectionKey` of the entry's own folder, resolved by `resolve` when it is used. A team
   folder's review has a `ReviewItem::Cluster(id)` per entry that changed, is new or is gone.
+  `Config::save_cluster(key, file)` writes one in its layer under `save_server`'s gates and
+  records that entry's snapshot only (SSH-199); `new_cluster_id_in` picks a free id.
 
 ## Transport → core
 
@@ -900,7 +902,9 @@ impl Core {
   the `kubectl` of the server it names (`on_host`), else the person's (`from_settings`), never
   anything of the entry's file; `Kubectl::cluster_pods(cluster)` lists the pods it means, in
   its context and namespace: all, those of its selector, or its workload's (`NoWorkload` when
-  the namespace has none of that kind and name).
+  the namespace has none of that kind and name). `onboarding::cluster_missing_values` and
+  `give_cluster_values` (`Core::cluster_missing_values`, `give_cluster_values`) ask and save an
+  entry's missing `${user.*}` variables, as a server's are (TEAM-8, SSH-199).
 - **States, with `kubectl`'s own words:** `NotInstalled`, `Unauthorized`, `Forbidden`,
   `Unreachable`, `TimedOut`, `HostUnavailable`, `Failed`, `Unreadable`. A listing is run when asked for, never
   polled.

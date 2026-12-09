@@ -540,6 +540,27 @@ export const commands = {
 	 *  host's `kubectl` would listen on the host, not here, so there is none for it.
 	 */
 	forwardPodPort: (context: string, namespace: string, pod: string, toPort: number, port: number) => typedError<ForwardIdItem, CommandError_Serialize>(__TAURI_INVOKE("forward_pod_port", { context, namespace, pod, toPort, port })),
+	/**  A cluster entry's file, for the editor. */
+	clusterFields: (key: ClusterKeyItem_Deserialize) => typedError<ClusterFields, CommandError_Serialize>(__TAURI_INVOKE("cluster_fields", { key })),
+	/**
+	 *  Saves the editor's values as a new cluster entry in `team` (`null`: the personal folder),
+	 *  with a free id made from its name (its namespace when it has none); its key.
+	 */
+	addCluster: (fields: ClusterFields, team: string | null) => typedError<ClusterKeyItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("add_cluster", { fields, team })),
+	/**  Saves the editor's values into a cluster entry's file, in its layer, keeping its comments. */
+	editCluster: (key: ClusterKeyItem_Deserialize, fields: ClusterFields) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("edit_cluster", { key, fields })),
+	/**
+	 *  Resolves a cluster entry to open it: refused, saying where to act, while its team folder is
+	 *  untrusted or changed, a value is missing or the file is not valid.
+	 */
+	openCluster: (key: ClusterKeyItem_Deserialize) => typedError<OpenedClusterItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("open_cluster", { key })),
+	/**  The `${user.*}` values a cluster entry misses, by name: asked together, once (TEAM-8). */
+	clusterMissingValues: (key: ClusterKeyItem_Deserialize) => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("cluster_missing_values", { key })),
+	/**
+	 *  Saves what the person typed for a cluster entry's missing values to `user.toml`. A value
+	 *  it does not ask for now saves nothing.
+	 */
+	giveClusterValues: (key: ClusterKeyItem_Deserialize, variables: { [key in string]: string }) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("give_cluster_values", { key, variables })),
 	/**
 	 *  Whether the settings' `kubectl` is on this machine (SSH-101): found, not run. The window
 	 *  offers the person's clusters only then.
@@ -964,6 +985,123 @@ export type CheckStepItem_Serialize = {
 };
 
 export type CloseQuestionItem = "liveSession" | "several";
+
+/**
+ *  What the editor shows and saves of a cluster entry: every field of its file but its
+ *  version. Empty texts are fields left out.
+ */
+export type ClusterFields = {
+	name: string,
+	description: string,
+	/**  An environment type's id; empty: none. */
+	env: string,
+	/**  As written: usually `${user.kube_context}`. */
+	context: string,
+	namespace: string,
+	/**
+	 *  A server of the same folder whose `kubectl` reaches the cluster, by id; empty: the
+	 *  person's own `kubectl`.
+	 */
+	server: string,
+	pods: ClusterPodsItem,
+};
+
+/**
+ *  One cluster entry of the tree. Nothing in it is resolved: its namespace may name a
+ *  variable.
+ */
+export type ClusterItem = ClusterItem_Serialize | ClusterItem_Deserialize;
+
+/**
+ *  One cluster entry of the tree. Nothing in it is resolved: its namespace may name a
+ *  variable.
+ */
+export type ClusterItem_Deserialize = {
+	key: ClusterKeyItem_Deserialize,
+	listing: ClusterListingItem_Deserialize,
+};
+
+/**
+ *  One cluster entry of the tree. Nothing in it is resolved: its namespace may name a
+ *  variable.
+ */
+export type ClusterItem_Serialize = {
+	key: ClusterKeyItem_Serialize,
+	listing: ClusterListingItem_Serialize,
+};
+
+/**
+ *  What identifies a cluster entry: its team folder (`null` for a personal one) and its id, the
+ *  path of its file under `clusters/` without the extension.
+ */
+export type ClusterKeyItem = ClusterKeyItem_Serialize | ClusterKeyItem_Deserialize;
+
+/**
+ *  What identifies a cluster entry: its team folder (`null` for a personal one) and its id, the
+ *  path of its file under `clusters/` without the extension.
+ */
+export type ClusterKeyItem_Deserialize = {
+	folder?: string | null,
+	id: string,
+};
+
+/**
+ *  What identifies a cluster entry: its team folder (`null` for a personal one) and its id, the
+ *  path of its file under `clusters/` without the extension.
+ */
+export type ClusterKeyItem_Serialize = {
+	folder: string | null,
+	id: string,
+};
+
+export type ClusterListingItem = ClusterListingItem_Serialize | ClusterListingItem_Deserialize;
+
+export type ClusterListingItem_Deserialize = 
+/**  Its name (its file's when it has none), as written. */
+{ kind: "cluster"; name: string; description?: string | null; 
+/**  As written: it may name a variable. */
+namespace: string; environment?: EnvironmentItem_Deserialize | null; state: ClusterStateItem } | 
+/**  Its file does not load: why, with its file and line. */
+{ kind: "broken"; problem: FileProblemItem_Deserialize } | 
+/**  Its team folder cannot be reached: listed from its last snapshot. */
+{ kind: "unreachable" };
+
+export type ClusterListingItem_Serialize = 
+/**  Its name (its file's when it has none), as written. */
+{ kind: "cluster"; name: string; description: string | null; 
+/**  As written: it may name a variable. */
+namespace: string; environment: EnvironmentItem_Serialize | null; state: ClusterStateItem } | 
+/**  Its file does not load: why, with its file and line. */
+{ kind: "broken"; problem: FileProblemItem_Serialize } | 
+/**  Its team folder cannot be reached: listed from its last snapshot. */
+{ kind: "unreachable" };
+
+/**  Which pods of the namespace an entry means. */
+export type ClusterPodsItem = 
+/**  Every pod of the namespace. */
+{ kind: "all" } | 
+/**  The pods that carry every one of these labels. */
+{ kind: "selector"; labels: { [key in string]: string } } | 
+/**  The pods of one workload. */
+{ kind: "workload"; workloadKind: WorkloadKindItem; name: string };
+
+/**  Where an entry stands now, as resolving it answers. */
+export type ClusterStateItem = 
+/**  It opens. */
+{ kind: "ready" } | 
+/**  Its team folder is not trusted yet: nothing of it is used. */
+{ kind: "untrusted" } | 
+/**
+ *  It changed in its team folder since it was trusted: it opens once the change is
+ *  reviewed.
+ */
+{ kind: "toReview" } | 
+/**  This person has not given these `${user.*}` values yet, by name. */
+{ kind: "missingValues"; names: string[] } | 
+/**  Its file does not make a usable entry: the configuration's own English. */
+{ kind: "invalid"; message: string } | 
+/**  Its team folder cannot be reached now. */
+{ kind: "unreachable" };
 
 /**  Why a command failed. `kind` tells the variants apart on the wire. */
 export type CommandError = CommandError_Serialize | CommandError_Deserialize;
@@ -1483,6 +1621,8 @@ export type ConnectionTree = ConnectionTree_Serialize | ConnectionTree_Deseriali
 export type ConnectionTree_Deserialize = {
 	connections: ConnectionItem_Deserialize[],
 	folders: FolderItem_Deserialize[],
+	/**  Every layer's cluster entries, with where each stands (SSH-199). */
+	clusters: ClusterItem_Deserialize[],
 	/**  In the order they were opened. */
 	teams: TeamFolderItem[],
 	/**
@@ -1499,6 +1639,8 @@ export type ConnectionTree_Deserialize = {
 export type ConnectionTree_Serialize = {
 	connections: ConnectionItem_Serialize[],
 	folders: FolderItem_Serialize[],
+	/**  Every layer's cluster entries, with where each stands (SSH-199). */
+	clusters: ClusterItem_Serialize[],
 	/**  In the order they were opened. */
 	teams: TeamFolderItem[],
 	/**
@@ -2646,6 +2788,43 @@ export type OffsetItem = number;
 
 export type OnOutputItem = "stay" | "end";
 
+/**  A cluster entry resolved, as the Kubernetes browser opens it. */
+export type OpenedClusterItem = OpenedClusterItem_Serialize | OpenedClusterItem_Deserialize;
+
+/**  A cluster entry resolved, as the Kubernetes browser opens it. */
+export type OpenedClusterItem_Deserialize = {
+	key: ClusterKeyItem_Deserialize,
+	name: string,
+	/**  This person's context. */
+	context: string,
+	namespace: string,
+	pods: ClusterPodsItem,
+	/**  The server whose `kubectl` reaches it; `null`: the person's own. */
+	server?: ConnectionKeyItem_Deserialize | null,
+	/**
+	 *  Its environment type's name when that type asks before an action on many sessions
+	 *  (ADR-009); `null` when it does not, or it has none.
+	 */
+	guardedType?: EnvironmentNameItem | null,
+};
+
+/**  A cluster entry resolved, as the Kubernetes browser opens it. */
+export type OpenedClusterItem_Serialize = {
+	key: ClusterKeyItem_Serialize,
+	name: string,
+	/**  This person's context. */
+	context: string,
+	namespace: string,
+	pods: ClusterPodsItem,
+	/**  The server whose `kubectl` reaches it; `null`: the person's own. */
+	server: ConnectionKeyItem_Serialize | null,
+	/**
+	 *  Its environment type's name when that type asks before an action on many sessions
+	 *  (ADR-009); `null` when it does not, or it has none.
+	 */
+	guardedType: EnvironmentNameItem | null,
+};
+
 /**  One pod of a workload opened at once, and its session. */
 export type OpenedPodItem = OpenedPodItem_Serialize | OpenedPodItem_Deserialize;
 
@@ -3065,6 +3244,11 @@ export type ReasonItem_Deserialize =
 { kind: "missingVariables"; names: string[] } | 
 /**  The files do not make a usable connection: why, with its values. */
 { kind: "invalidConnection"; connection: string; problem: InvalidConnectionItem_Deserialize } | 
+/**
+ *  The file does not make a usable cluster entry (SSH-199): the configuration's own
+ *  English, not typed yet.
+ */
+{ kind: "invalidCluster"; cluster: string; message: string } | 
 /**  It is a shell of this computer, not a server. */
 { kind: "localShellNotServer"; connection: string } | 
 /**  A Telnet device: what this needs is reached over SSH only. */
@@ -3220,6 +3404,11 @@ export type ReasonItem_Serialize =
 { kind: "missingVariables"; names: string[] } | 
 /**  The files do not make a usable connection: why, with its values. */
 { kind: "invalidConnection"; connection: string; problem: InvalidConnectionItem_Serialize } | 
+/**
+ *  The file does not make a usable cluster entry (SSH-199): the configuration's own
+ *  English, not typed yet.
+ */
+{ kind: "invalidCluster"; cluster: string; message: string } | 
 /**  It is a shell of this computer, not a server. */
 { kind: "localShellNotServer"; connection: string } | 
 /**  A Telnet device: what this needs is reached over SSH only. */

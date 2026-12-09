@@ -180,6 +180,15 @@ function hostName(host, port) {
 /** The team folder's server, before a pull changes its host. */
 const TEAM_HOST_BEFORE = "smoke-before.invalid";
 
+/** The team folder's cluster entry (SSH-199): the smoke kubeconfig's context, at `namespace`. */
+function teamCluster(namespace) {
+  return `schema_version = 1
+name = "Panes"
+context = "admin"
+namespace = "${namespace}"
+`;
+}
+
 function teamServer(host, legacy = false) {
   const switched = legacy ? "legacy_algorithms = true\n" : "";
   return `schema_version = 1\nname = "Team web"\nhost = "${host}"\nport = ${config.port}\nuser = "${config.user}"\nauth = ["password"]\n${switched}`;
@@ -233,13 +242,25 @@ function folders() {
   writeFileSync(teamFile, teamServer(TEAM_HOST_BEFORE));
   writeFileSync(join(team, ".spelaion", "servers", "named.toml"), namedServer("Team named"));
   writeFileSync(join(team, ".spelaion", "servers", "named2.toml"), namedServer("Team second"));
+  // SSH-199: a team folder's cluster entry, at the namespace of testing/docker's trio.
+  mkdirSync(join(team, ".spelaion", "clusters"), { recursive: true });
+  writeFileSync(join(team, ".spelaion", "clusters", "panes.toml"), teamCluster("spelaion-panes"));
   // Linux's Downloads folder, for the app's `user-dirs.dirs` (`env` below).
   const configHome = join(top, "config");
   mkdirSync(join(top, "downloads"), { recursive: true });
   mkdirSync(configHome, { recursive: true });
   writeFileSync(join(configHome, "user-dirs.dirs"), `XDG_DOWNLOAD_DIR="${join(top, "downloads")}"\n`);
   // The root as the app names it: its canonical path.
-  return { top, personal, data, configHome, team, teamFile, teamRoot: realpathSync.native(team) };
+  return {
+    top,
+    personal,
+    data,
+    configHome,
+    team,
+    teamFile,
+    teamCluster: join(team, ".spelaion", "clusters", "panes.toml"),
+    teamRoot: realpathSync.native(team),
+  };
 }
 
 const dirs = folders();
@@ -1237,7 +1258,8 @@ async function settingsLive(page) {
  *  green one), each says "Connected" in its icon's name and its tooltip, every other server has
  *  no dot and says "Not connected", and the panel's last line counts the open sessions. */
 async function connectedDots(current, names, what) {
-  const read = `[...document.querySelectorAll('[role=treeitem]')].filter((row) => row.querySelector('.connection-icon')).map((row) => ({
+  // The servers' rows: a cluster entry's (SSH-199) has no session to be connected.
+  const read = `[...document.querySelectorAll('[role=treeitem]')].filter((row) => row.id.startsWith('tree-server') && row.querySelector('.connection-icon')).map((row) => ({
     name: row.querySelector('.connection-name').textContent,
     dot: !!row.querySelector('.connection-icon .status-dot'),
     said: row.querySelector('.connection-icon').getAttribute('aria-label'),
@@ -1875,11 +1897,80 @@ async function titleBar(page) {
 
 /** What every run does first, whichever steps it runs. */
 async function start(page) {
-  await page.waitFor("the connections", `document.querySelectorAll('[role=treeitem]').length === 2`);
+  // Two personal servers, and the personal cluster entry after them (SSH-199).
+  await page.waitFor(
+    "the connections",
+    `document.querySelectorAll('[role=treeitem]').length === 3 && document.querySelectorAll('[role=treeitem]')[2].textContent.startsWith('shop')`,
+  );
   await page.shot("01-started");
   // SSH-197: with no tab open, the welcome screen, its first command the primary one.
   await page.waitFor("the welcome screen", `document.querySelector('.welcome .welcome-actions .button-primary')?.textContent.startsWith('New connection')`);
   await page.accessible("the welcome screen");
+}
+
+/** SSH-199: a team folder's cluster entry, in the tree under the folder's group, opens in the
+ *  Kubernetes view at its context and namespace; a pulled change to its namespace shows the
+ *  review before it opens, and once accepted it opens at the new one. Without a kubectl or a
+ *  cluster answering, the view is checked by its heading alone, and the log says so. */
+async function teamClusterEntry(page) {
+  const panel = "#kubernetes-panel";
+  const row = `[...document.querySelectorAll('[role=treeitem]')].find((e) => e.textContent.startsWith('Panes'))`;
+  // The side panel opened again has the team folder's group closed: open it as the keyboard does.
+  const showGroup = async () => {
+    if (await driver.evaluate(`!!${row}`)) return;
+    const group = await page.mark("the team folder's group", `[...document.querySelectorAll('[role=treeitem]')].find((e) => e.textContent.startsWith('smoke-team'))`);
+    await driver.evaluate(
+      `(() => { document.querySelector(${JSON.stringify(group)}).click(); const tree = document.querySelector('[role=tree]'); tree.focus();
+                tree.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })); })()`,
+    );
+    await page.waitFor("the team folder's group open", `!!${row}`);
+  };
+  await showGroup();
+  await page.waitFor("the team folder's cluster in the tree, at its namespace", `${row}?.textContent.includes('spelaion-panes')`);
+  const [host, port] = (process.env.SMOKE_K3S ?? "127.0.0.1:24260").split(":");
+  const kube = (await driver.evaluate(`!!document.querySelector('.activity-button[aria-controls="kubernetes-panel"]')`)) && (await listening(host, port));
+  if (!kube) log("SKIPPED in part: no kubectl or no cluster answering: the cluster's view is checked by its heading alone");
+  const opensAt = async (namespace) => {
+    await page.waitFor("the cluster's view", `document.querySelector('${panel} h2')?.textContent === 'Kubernetes: Panes'`);
+    if (!kube) return;
+    await page.waitFor("the entry's context", `document.querySelector('${panel} select[aria-label="Context"]')?.value === 'admin'`);
+    await page.waitFor(`the entry's namespace, ${namespace}`, `document.querySelector('${panel} select[aria-label="Namespace"]')?.value === ${JSON.stringify(namespace)}`);
+  };
+  const back = async () => {
+    await page.clickButton("Connections", { label: true });
+    await page.waitFor("the connections", `!!document.querySelector('#connections-panel')`);
+  };
+  await menuOn(page, "Panes");
+  await page.clickButton("Open in Kubernetes");
+  await opensAt("spelaion-panes");
+  if (kube) {
+    await page.waitFor(
+      "trio's three pods",
+      `document.querySelectorAll('${panel} .pods-list[aria-label="Pods"] .containers-row').length === 3`,
+    );
+  }
+  await page.shot("11e-team-cluster");
+  await back();
+  // A pull changes its namespace: the review comes before it opens.
+  writeFileSync(dirs.teamCluster, teamCluster("default"));
+  await page.waitFor("the folder saying it has a change to review", groupSays("Changes to review: 1"));
+  await showGroup();
+  await page.waitFor("the entry saying it is to review", `${row}?.textContent.includes('To review')`);
+  await menuOn(page, "Panes");
+  await page.clickButton("Open in Kubernetes");
+  const review = await page.waitForDialog("spelaion-panes");
+  if (!review.startsWith("Changes in smoke-team") || !review.includes("default")) {
+    throw new Error(`the review does not show the namespace before and after: ${review}`);
+  }
+  if (await driver.evaluate(`!!document.querySelector('${panel}')`)) throw new Error("the cluster opened before its change was reviewed");
+  await page.clickButton("Accept all (1)");
+  await page.waitForDialog("Nothing changed since you trusted this folder.");
+  await page.clickButton("Close");
+  await opensAt("default");
+  log("the team folder's cluster opened at its namespace, and at the new one once its change was reviewed");
+  await back();
+  // The tree as the next steps found it: the team folder's group open.
+  await showGroup();
 }
 
 /** SSH-101: the person's own clusters, a view of the side panel through the settings' kubectl,
@@ -2061,7 +2152,7 @@ function steps() {
         await page.shot("02-add-connection");
         await page.accessible("the connection editor");
         await page.clickButton("Add connection");
-        await page.waitFor("the new connection in the tree", `document.querySelectorAll('[role=treeitem]').length === 3`);
+        await page.waitFor("the new connection in the tree", `document.querySelectorAll('[role=treeitem]').length === 4`);
       },
     },
     {
@@ -2507,6 +2598,13 @@ function steps() {
         await page.waitForStatus("Connected");
         log("the title bar's Servers menu opened the pinned server");
         await page.closeTab("Team web", { asks: true });
+      },
+    },
+    {
+      name: "a team folder's cluster opens in the Kubernetes view, its pulled change reviewed first (SSH-199)",
+      needs: ["trust the team folder"],
+      run: async (page) => {
+        await teamClusterEntry(page);
       },
     },
     {

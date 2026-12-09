@@ -95,6 +95,7 @@ const reasons = [
     { kind: "invalidConnection", connection: "shells/pwsh", problem: { kind: "programNotOnPath", program: "pwsh" } },
     ["shells/pwsh", "pwsh"],
   ],
+  [{ kind: "invalidCluster", cluster: "panes", message: "`namespace` is not a DNS label" }, ["panes", "`namespace` is not a DNS label"]],
   [{ kind: "localShellNotServer", connection: "shells/pwsh" }, ["shells/pwsh"]],
   [{ kind: "notSsh" }, []],
   [{ kind: "programNotFile", program: "/opt/x/vncviewer" }, ["/opt/x/vncviewer"]],

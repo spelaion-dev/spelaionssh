@@ -59,8 +59,25 @@ one goes to all of them, and every pane's header says "Input group · N sessions
 first; on a production or other guarded server it says that every line reaches all of them at
 once. A pod's session is not kept in the saved workspace.
 
-This computer's own `kubectl`, a cluster's contexts browsed without a server, and port forwards
-to a pod are not in the window yet.
+Where your settings name a `kubectl` (Settings, **Kubernetes**), the activity bar also has
+**Kubernetes**: the same view of your own kubeconfig's clusters, without a server, where a pod's
+port can also be forwarded to this computer.
+
+## Cluster entries
+
+A cluster entry is a file under `clusters/` that names one context, one namespace and which of
+its pods it means (see `docs/configuration.md`). The tree lists each one after its folder's
+servers: your own after your servers, a team folder's inside its group. Its row shows its
+environment type and namespace, and says when it cannot open as it is: **Not trusted**, **To
+review**, **N values missing**, **Not valid** or **Unreachable**.
+
+**Open in Kubernetes** (or Enter, or a double click) opens it in the Kubernetes view at its
+context, namespace and pods, through the `kubectl` of the server it names, else your own. A team
+folder's entry whose file changed since you trusted it shows the review first, and opens once you
+accept; a value it needs and you have not given (such as `${user.kube_context}`) is asked first,
+once. **New cluster…**, in the menu beside **New connection**, and **Edit…** save one in your
+personal folder or a team folder you may save in, as a server is saved. There is no field for a
+`kubectl`, a kubeconfig or a credential: those stay in your own settings and kubeconfig.
 
 ## A container's files
 

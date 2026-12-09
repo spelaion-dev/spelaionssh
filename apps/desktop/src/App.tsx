@@ -14,7 +14,9 @@ const PADLOCKS: Record<ExchangeTone, IconName> = {
 import { problemText } from "./problems";
 import { openerOf } from "./tools";
 import { folderHasConnected, groupOf, joinOrder, sessionsInFolder } from "./inputGroups";
-import { asksBeforeOpening, columnOf, gathered, inTurns, OPEN_AT_ONCE, openable, type OpenAs, type OpenMany, openedMany, rowOf, settled, spread } from "./openMany";
+import { asksBeforeOpening, columnOf, gathered, inTurns, OPEN_AT_ONCE, openable, type OpenAs, type OpenMany, openedMany, rowOf, serversUnder, settled, spread } from "./openMany";
+import { clusterHost } from "./clusters";
+import type { Cluster } from "./tree";
 import type { MenuItem } from "./components/Menu";
 import {
   type CommandError,
@@ -45,7 +47,7 @@ import { Sidebar } from "./components/Sidebar";
 import { TabStrip } from "./components/TabStrip";
 import { ContainersPanel, type OpenIn } from "./components/ContainersPanel";
 import { PodsPanel } from "./components/PodsPanel";
-import { groupMark, LOCAL_KUBE_HOST, type PodsOf, type PodTab, podFilesTab, podKey, podTab, workloadOpened } from "./pods";
+import { groupMark, hostOf, type PodsOf, type PodTab, podFilesTab, podKey, podTab, workloadOpened } from "./pods";
 import { type ContainersOf, type ContainerTab, containerFilesTab, containerTab, localContainerTab } from "./containers";
 import { UpdateDialog, UpdateNotice } from "./components/Updates";
 import { TransfersPanel, useTransfers } from "./components/TransfersPanel";
@@ -101,7 +103,7 @@ import {
 import { followSettings, type Settings, type SettingsCategory } from "./settings";
 import { PANE_KEYS, paneKey } from "./shortcuts";
 import { type Direction, focusedOf, neighbour, panesOf, resized, swapped, tiled, withSizes } from "./panes";
-import { CONNECTIONS, HIDDEN, pressed, type SidePanel, TRANSFERS, toggled } from "./sidePanel";
+import { CONNECTIONS, HIDDEN, KUBERNETES, pressed, type SidePanel, TRANSFERS, toggled } from "./sidePanel";
 import { activeCount } from "./transfers";
 import { bindings, type CommandId, commandFor, isShellKey, keysOf, keysText, needsTab, onMac, setKeysInForce, setSnippetKeysInForce } from "./keymap";
 import { moveRegion, rememberFocus } from "./regions";
@@ -113,7 +115,6 @@ import { CommandBar } from "./components/CommandBar";
 import { useAtHand } from "./components/AtHand";
 import { ReviewChanges } from "./components/ReviewChanges";
 import { openingOf, serversMenu, teamOfServer } from "./atHand";
-import type { Team } from "./tree";
 import type { SidebarRequest } from "./components/Sidebar";
 import { chooseTheme } from "./theme";
 import { checksOnStart, type Offer, offered, type UpdateState } from "./updates";
@@ -540,7 +541,48 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   // The pinned and recent servers (SSH-137): the side panel, the palette and the Servers menu
   // open them the same way, after the review of a team folder with changes waiting.
   const { tree: serversTree, atHand } = useAtHand();
-  const [reviewing, setReviewing] = useState<{ readonly team: Team; readonly connection: Connection } | null>(null);
+  // A team folder's changes, reviewed before what waits on them opens: a server, or a cluster
+  // entry (SSH-199).
+  const [reviewing, setReviewing] = useState<{ readonly root: string; readonly name: string; readonly then: () => void } | null>(null);
+  // The side panel's Kubernetes view: the person's clusters, or a cluster entry opened from the
+  // tree, at its context, namespace and pods (SSH-199). `opened` counts openings, so opening an
+  // entry again starts it afresh.
+  const [kubeOf, setKubeOf] = useState<PodsOf>(THIS_MACHINE_KUBE_PANEL);
+  const [kubeOpened, setKubeOpened] = useState(0);
+  // Leaving the view leaves the entry: the activity bar and the palette show the person's own.
+  useEffect(() => {
+    if (panel.kind !== "kubernetes") setKubeOf(THIS_MACHINE_KUBE_PANEL);
+  }, [panel.kind]);
+  // A cluster entry's missing values, asked before it opens (TEAM-8).
+  const [askingCluster, setAskingCluster] = useState<{ readonly cluster: Cluster; readonly names: readonly string[] } | null>(null);
+  /** Opens a cluster entry in the Kubernetes view once it resolves: a change of its team folder
+   *  is reviewed first, and the values it misses are asked first; then it opens. Says why it did
+   *  not open, or `null`. */
+  const openCluster = async (cluster: Cluster): Promise<string | null> => {
+    const result = await commands.openCluster(cluster.key);
+    if (result.status === "ok") {
+      const servers = serversTree ? [serversTree.root, ...serversTree.teams.map((team) => team.root)].flatMap(serversUnder) : [];
+      setKubeOf({ kind: "cluster", tab: clusterHost(result.data, servers), opened: result.data });
+      setKubeOpened((n) => n + 1);
+      setPanel(KUBERNETES);
+      return null;
+    }
+    const error = result.error;
+    if (error.kind === "teamFolderChanged") {
+      const team = serversTree?.teams.find((candidate) => candidate.item.root === error.folder);
+      setReviewing({ root: error.folder, name: team?.item.name ?? error.folder, then: () => void openCluster(cluster) });
+      return null;
+    }
+    if (error.kind === "notOpened" && error.reason.kind === "missingVariables") {
+      // Asked by name, as `user.toml` keeps them: the core's own list, not the reason's text.
+      const missing = await commands.clusterMissingValues(cluster.key);
+      if (missing.status === "ok" && missing.data.length > 0) {
+        setAskingCluster({ cluster, names: missing.data });
+        return null;
+      }
+    }
+    return errorText(t, "openCluster", error);
+  };
   /** Starts a server's tool (SSH-128) in the connections' panel, which says why when the core
    *  refuses it. */
   const startToolOf = (key: ConnectionKeyItem_Serialize, tool: string) => {
@@ -566,7 +608,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         openServer(connection);
         return;
       case "review":
-        setReviewing({ team: opening.team, connection });
+        setReviewing({ root: opening.team.item.root, name: opening.team.item.name, then: () => openServer(connection) });
         return;
       default: {
         const unknown: never = opening;
@@ -1461,6 +1503,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           folderHasConnected={(team, path) => folderHasConnected(connected, team, path)}
           atHand={atHand}
           onOpenAtHand={(connection) => void openAtHand(connection)}
+          onOpenCluster={openCluster}
         />
       )}
       {panel.kind === "transfers" && <TransfersPanel transfers={transfers} onHide={() => setPanel(HIDDEN)} />}
@@ -1468,11 +1511,12 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       {panel.kind === "containers" && localEngine && (
         <ContainersPanel of={THIS_MACHINE_PANEL} onOpen={(container) => openLocalContainer(container)} onClose={() => setPanel(HIDDEN)} />
       )}
-      {panel.kind === "kubernetes" && localKubectl && (
+      {panel.kind === "kubernetes" && (localKubectl || kubeOf.kind === "cluster") && (
         <PodsPanel
-          of={THIS_MACHINE_KUBE_PANEL}
-          onOpenPod={(pod) => openPod(LOCAL_KUBE_HOST, pod, "tab")}
-          onOpenAll={(context, namespace, workload) => openWorkload(LOCAL_KUBE_HOST, context, namespace, workload, false)}
+          key={kubeOf.kind === "cluster" ? `cluster-${kubeOpened}` : "local"}
+          of={kubeOf}
+          onOpenPod={(pod) => openPod(hostOf(kubeOf), pod, "tab")}
+          onOpenAll={(context, namespace, workload, agreed) => openWorkload(hostOf(kubeOf), context, namespace, workload, agreed)}
           onClose={() => setPanel(HIDDEN)}
         />
       )}
@@ -1703,17 +1747,30 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       )}
       {reviewing && (
         <ReviewChanges
-          root={reviewing.team.item.root}
-          name={reviewing.team.item.name}
+          root={reviewing.root}
+          name={reviewing.name}
           onClose={(accepted) => {
             setReviewing(null);
-            if (accepted) openServer(reviewing.connection);
+            if (accepted) reviewing.then();
+          }}
+        />
+      )}
+      {askingCluster && (
+        <MissingValues
+          of={{ kind: "cluster", key: askingCluster.cluster.key }}
+          name={askingCluster.cluster.listing.kind === "cluster" ? askingCluster.cluster.listing.name : askingCluster.cluster.key.id}
+          missing={{ variables: [...askingCluster.names], secrets: [] }}
+          onCancel={() => setAskingCluster(null)}
+          onSaved={() => {
+            const { cluster } = askingCluster;
+            setAskingCluster(null);
+            void openCluster(cluster);
           }}
         />
       )}
       {asking && (
         <MissingValues
-          connectionKey={asking.connection.key}
+          of={{ kind: "connection", key: asking.connection.key }}
           name={displayName(asking.connection)}
           missing={asking.missing}
           onCancel={() => setAsking(null)}

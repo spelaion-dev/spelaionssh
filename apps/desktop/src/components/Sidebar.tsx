@@ -28,6 +28,8 @@ import { LIST_KEYS } from "../shortcuts";
 import { canWrite, savePlaces, teamNeed } from "../teams";
 import {
   buildTree,
+  type Cluster,
+  clusterName,
   folderKey,
   folderOf,
   isSelected,
@@ -45,6 +47,7 @@ import {
   visibleRows,
 } from "../tree";
 import { AtHandList } from "./AtHand";
+import { ClusterDialog, type ClusterDialogMode } from "./ClusterDialog";
 import { ConnectionDialog } from "./ConnectionDialog";
 import { DeleteConnection } from "./DeleteConnection";
 import { EmptyState } from "./EmptyState";
@@ -71,7 +74,8 @@ type DialogState =
   | { readonly kind: "move"; readonly connection: Connection }
   | { readonly kind: "openFolder" }
   | { readonly kind: "import"; readonly source: ImportSourceItem }
-  | { readonly kind: "review"; readonly team: Team };
+  | { readonly kind: "review"; readonly team: Team }
+  | { readonly kind: "cluster"; readonly mode: ClusterDialogMode };
 
 type MenuState = { readonly row: Row; readonly x: number; readonly y: number };
 
@@ -125,6 +129,7 @@ export function Sidebar({
   onOpenMany,
   atHand,
   onOpenAtHand,
+  onOpenCluster,
 }: {
   onHide: () => void;
   onOpen: (connection: Connection) => void;
@@ -162,6 +167,9 @@ export function Sidebar({
   atHand: AtHand;
   /** Opens one of them: a team folder's server with changes to review shows the review first. */
   onOpenAtHand: (connection: Connection) => void;
+  /** Opens a cluster entry in the Kubernetes browser (SSH-199): a change to review, or a value
+   *  to give, is asked first. Says why it did not open, or `null`. */
+  onOpenCluster: (cluster: Cluster) => Promise<string | null>;
 }) {
   const { t, i18n } = useTranslation("shell");
   const [state, setState] = useState<TreeState>({ kind: "loading" });
@@ -347,6 +355,25 @@ export function Sidebar({
   /** The team folder of a connection, `null` for a personal one. */
   const teamOf = (connection: Connection): Team | null =>
     connection.key.folder === null ? null : (tree?.teams.find((team) => team.item.root === connection.key.folder) ?? null);
+  /** Whether a cluster entry's file may be changed from here, as a connection's: a personal
+   *  one, or one of a team folder the app may save in, whose file loads. */
+  const clusterChangeable = (cluster: Cluster): boolean => {
+    if (cluster.listing.kind !== "cluster") return false;
+    const team = cluster.key.folder === null ? null : tree?.teams.find((candidate) => candidate.item.root === cluster.key.folder);
+    return cluster.key.folder === null || (team !== undefined && team !== null && canWrite(team.item));
+  };
+  const openCluster = (cluster: Cluster) => {
+    setNotice(null);
+    void onOpenCluster(cluster).then((why) => {
+      if (why !== null) setNotice(why);
+    });
+  };
+  const editCluster = async (cluster: Cluster) => {
+    setNotice(null);
+    const result = await commands.clusterFields(cluster.key);
+    if (result.status === "ok") setDialog({ kind: "cluster", mode: { kind: "edit", key: cluster.key, fields: result.data } });
+    else setNotice(errorText(t, "readCluster", result.error));
+  };
   /** Whether a connection's file may be changed from here: a personal one, or one of a team
    *  folder the app may save in (the configuration checks again). */
   const changeable = (connection: Connection): boolean => {
@@ -490,6 +517,12 @@ export function Sidebar({
       }
       return items;
     }
+    if (row.kind === "cluster") {
+      return [
+        { id: "openCluster", label: t("clusters.open"), disabled: row.cluster.listing.kind !== "cluster", onSelect: () => openCluster(row.cluster) },
+        { id: "editCluster", label: t("clusters.edit"), disabled: !clusterChangeable(row.cluster), onSelect: () => void editCluster(row.cluster) },
+      ];
+    }
     const connection = row.connection;
     const loads = connection.listing.kind === "server";
     // A server that opens in a tool: its "Open" is that tool's, first among its tools.
@@ -551,13 +584,13 @@ export function Sidebar({
     }
     if (!current) return;
     const next = rows[index + 1];
-    if (event.key === "ArrowRight" && current.kind !== "server") {
+    if (event.key === "ArrowRight" && (current.kind === "folder" || current.kind === "team")) {
       event.preventDefault();
       if (!current.expanded) toggleRow(current, true);
       else if (next && next.depth > current.depth) goTo(index + 1, "only");
     } else if (event.key === "ArrowLeft") {
       event.preventDefault();
-      if (current.kind !== "server" && current.expanded && terms.length === 0) {
+      if ((current.kind === "folder" || current.kind === "team") && current.expanded && terms.length === 0) {
         toggleRow(current, false);
       } else {
         const parent = parentIndex(rows, index);
@@ -569,6 +602,7 @@ export function Sidebar({
     } else if (event.key === LIST_KEYS.open) {
       event.preventDefault();
       if (current.kind === "server") open(current.connection);
+      else if (current.kind === "cluster") openCluster(current.cluster);
       else toggleRow(current);
     } else if (
       event.key === LIST_KEYS.edit &&
@@ -578,6 +612,9 @@ export function Sidebar({
     ) {
       event.preventDefault();
       void edit(current.connection);
+    } else if (event.key === LIST_KEYS.edit && current.kind === "cluster" && clusterChangeable(current.cluster)) {
+      event.preventDefault();
+      void editCluster(current.cluster);
     } else if (event.key === LIST_KEYS.delete && current.kind === "server" && changeable(current.connection)) {
       event.preventDefault();
       setDialog({ kind: "delete", connection: current.connection });
@@ -847,6 +884,7 @@ export function Sidebar({
               onToggle={() => toggleRow(row)}
               onOpen={() => {
                 if (row.kind === "server") open(row.connection);
+                else if (row.kind === "cluster") openCluster(row.cluster);
               }}
               onMenu={(x, y) => {
                 // On one of the servers chosen, their menu; elsewhere the row's own, it alone selected.
@@ -914,6 +952,11 @@ export function Sidebar({
               onSelect: () => setDialog({ kind: "import", source }),
             })),
             {
+              id: "newCluster",
+              label: t("clusters.add"),
+              onSelect: () => setDialog({ kind: "cluster", mode: { kind: "add", places: savePlaces(tree?.teams.map((team) => team.item) ?? []) } }),
+            },
+            {
               id: "quick",
               label: t("quick.label"),
               onSelect: () => {
@@ -948,7 +991,12 @@ export function Sidebar({
           x={menu.x}
           y={menu.y}
           label={t("connections.actions", {
-            name: menu.row.kind === "server" ? displayName(menu.row.connection) : (rowFolder(menu.row)?.name ?? ""),
+            name:
+              menu.row.kind === "server"
+                ? displayName(menu.row.connection)
+                : menu.row.kind === "cluster"
+                  ? clusterName(menu.row.cluster)
+                  : (rowFolder(menu.row)?.name ?? ""),
           })}
           items={menuItems(menu.row)}
           onClose={() => setMenu(null)}
@@ -994,6 +1042,18 @@ export function Sidebar({
         />
       )}
       {dialog.kind === "import" && <ImportFrom key={dialog.source} source={dialog.source} onCancel={closeDialog} onImported={() => void reload()} />}
+      {dialog.kind === "cluster" && (
+        <ClusterDialog
+          mode={dialog.mode}
+          onCancel={closeDialog}
+          onSaved={(key) => {
+            closeDialog();
+            if (key.folder !== null) setExpanded((now) => new Set([...now, folderKey(key.folder, "")]));
+            setSelection({ kind: "cluster", key });
+            void reload();
+          }}
+        />
+      )}
       {dialog.kind === "openFolder" && (
         <OpenTeamFolder
           onCancel={closeDialog}
@@ -1031,13 +1091,22 @@ export function Sidebar({
 }
 
 function rowId(row: Row): string {
-  const folder = rowFolder(row);
-  const text =
-    folder !== null
-      ? `folder:${folderKey(folder.team, folder.path)}`
-      : row.kind === "server"
-        ? `server:${keyText(row.connection.key)}`
-        : "";
+  const text = (() => {
+    switch (row.kind) {
+      case "folder":
+        return `folder:${folderKey(row.folder.team, row.folder.path)}`;
+      case "team":
+        return `folder:${folderKey(row.team.root.team, row.team.root.path)}`;
+      case "server":
+        return `server:${keyText(row.connection.key)}`;
+      case "cluster":
+        return `cluster:${row.cluster.key.folder ?? ""}\u0000${row.cluster.key.id}`;
+      default: {
+        const unknown: never = row;
+        return unknown;
+      }
+    }
+  })();
   return `tree-${encodeURIComponent(text)}`;
 }
 
@@ -1188,6 +1257,8 @@ function TreeRow({
       </li>
     );
   }
+  // A cluster entry is never among the servers chosen together: a click selects it alone.
+  if (row.kind === "cluster") return <ClusterRow row={row} selected={selected} onSelect={() => onSelect("only")} onOpen={onOpen} onMenu={onMenu} />;
   const connection = row.connection;
   const listing = connection.listing;
   // A server that opens in a tool instead of a terminal says which (SSH-128).
@@ -1243,6 +1314,106 @@ function TreeRow({
         aria-label={t("connections.actions", { name: displayName(connection) })}
         title={t("connections.actions", { name: displayName(connection) })}
         onPointerDown={(event) => event.stopPropagation()}
+        onClick={(event) => {
+          event.stopPropagation();
+          const box = event.currentTarget.getBoundingClientRect();
+          onMenu(box.left, box.bottom);
+        }}
+      >
+        <Icon name="more" />
+      </button>
+    </li>
+  );
+}
+
+/** A cluster entry's row (SSH-199): its name, its environment type and, when it does not open
+ *  as it is, where it stands in words, as the configuration answered. */
+function ClusterRow({
+  row,
+  selected,
+  onSelect,
+  onOpen,
+  onMenu,
+}: {
+  row: Extract<Row, { kind: "cluster" }>;
+  selected: boolean;
+  onSelect: () => void;
+  onOpen: () => void;
+  onMenu: (x: number, y: number) => void;
+}) {
+  const { t } = useTranslation("shell");
+  const indent = (element: HTMLLIElement | null) => element?.style.setProperty("--depth", String(row.depth));
+  const cluster = row.cluster;
+  const listing = cluster.listing;
+  const name = clusterName(cluster);
+  const state = (() => {
+    switch (listing.kind) {
+      case "broken":
+        return t("connections.broken");
+      case "unreachable":
+        return t("clusters.state.unreachable");
+      case "cluster":
+        switch (listing.state.kind) {
+          case "ready":
+            return null;
+          case "untrusted":
+            return t("clusters.state.untrusted");
+          case "toReview":
+            return t("clusters.state.toReview");
+          case "missingValues":
+            return t("clusters.state.missingValues", { count: String(listing.state.names.length) });
+          case "invalid":
+            return t("clusters.state.invalid");
+          case "unreachable":
+            return t("clusters.state.unreachable");
+          default: {
+            const unknown: never = listing.state;
+            return unknown;
+          }
+        }
+      default: {
+        const unknown: never = listing;
+        return unknown;
+      }
+    }
+  })();
+  const detail = listing.kind === "cluster" && listing.state.kind === "invalid" ? listing.state.message : listing.kind === "broken" ? problemText(t, listing.problem) : null;
+  return (
+    <li
+      id={rowId(row)}
+      ref={indent}
+      role="treeitem"
+      aria-level={row.depth + 1}
+      aria-selected={selected}
+      className="tree-row"
+      title={listing.kind === "cluster" ? t("clusters.rowTitle", { name, namespace: listing.namespace }) : (detail ?? undefined)}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        onMenu(event.clientX, event.clientY);
+      }}
+      onClick={onSelect}
+      onDoubleClick={onOpen}
+    >
+      <span className="tree-spacer" aria-hidden="true" />
+      <span className="connection-icon" role="img" aria-label={t("clusters.kind")}>
+        <Icon name={listing.kind === "broken" ? "broken" : "pods"} />
+      </span>
+      <span className="connection-text">
+        <span className="connection-name">{name}</span>
+        {listing.kind === "cluster" && listing.environment && <EnvironmentBadge environment={listing.environment} />}
+        {listing.kind === "cluster" && <span className="connection-host">{listing.namespace}</span>}
+        {state !== null && (
+          <span className="connection-broken" title={detail ?? undefined}>
+            {state}
+          </span>
+        )}
+      </span>
+      <button
+        type="button"
+        className="icon-button row-action"
+        tabIndex={-1}
+        aria-label={t("connections.actions", { name })}
+        title={t("connections.actions", { name })}
         onClick={(event) => {
           event.stopPropagation();
           const box = event.currentTarget.getBoundingClientRect();

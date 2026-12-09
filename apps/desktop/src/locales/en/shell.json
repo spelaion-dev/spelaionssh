@@ -169,7 +169,10 @@
       "importSnippets": "import snippets",
       "run": "run the command",
       "saveRun": "save the results",
-      "send": "send the line"
+      "send": "send the line",
+      "readCluster": "read the cluster entry",
+      "saveCluster": "save the cluster entry",
+      "openCluster": "open the cluster entry"
     },
     "internal": "an internal error in {{command}}. Try again; if it happens again, please report it.",
     "noPersonalFolder": "the personal folder was not found. Set SPELAION_USER_DIR to the folder to use.",
@@ -224,6 +227,7 @@
       "folderUnreachable": "{{path}} cannot be reached: {{detail}}",
       "missingVariables": "these values are not given yet: {{names}}. Give them when the connection asks for them.",
       "invalidConnection": "the files of {{connection}} do not make a connection that can be used: {{problem}}",
+      "invalidCluster": "the file of the cluster {{cluster}} does not make an entry that can be used: {{message}}",
       "localShellNotServer": "{{connection}} is a shell of this computer, not a server.",
       "notSsh": "this is reached over SSH only, and the server is a Telnet device.",
       "programNotFile": "{{program}} is not on this machine.",
@@ -2339,5 +2343,43 @@
     "joinColumn": "Add this column to the input group",
     "leaveRow": "Take this row out of its input group",
     "leaveColumn": "Take this column out of its input group"
+  },
+  "clusters": {
+    "add": "New cluster…",
+    "addTitle": "New cluster",
+    "editTitle": "Edit cluster",
+    "open": "Open in Kubernetes",
+    "edit": "Edit…",
+    "save": "Save cluster",
+    "kind": "Cluster",
+    "rowTitle": "{{name}}: namespace {{namespace}}",
+    "panelTitle": "Kubernetes: {{name}}",
+    "name": "Name",
+    "nameHelp": "Optional. How the tree shows it; its file is named after it.",
+    "description": "Description",
+    "env": "Environment type",
+    "envHelp": "Optional. A type's id, such as prod or staging.",
+    "context": "Context",
+    "contextHelp": "The kubeconfig context. ${user.kube_context} lets each person name their own.",
+    "namespace": "Namespace",
+    "server": "Server",
+    "serverHelp": "Optional. The id of a server of the same folder whose kubectl reaches the cluster; empty: your own kubectl.",
+    "pods": "Pods",
+    "podsAll": "Every pod of the namespace",
+    "podsSelector": "Pods with these labels",
+    "podsWorkload": "The pods of one workload",
+    "labels": "Labels",
+    "labelsHelp": "key=value, separated by commas.",
+    "labelsProblem": "Write each label as key=value.",
+    "workloadKind": "Workload kind",
+    "workloadName": "Workload name",
+    "required": "This value is needed.",
+    "state": {
+      "untrusted": "Not trusted",
+      "toReview": "To review",
+      "missingValues": "{{count}} values missing",
+      "invalid": "Not valid",
+      "unreachable": "Unreachable"
+    }
   }
 }
