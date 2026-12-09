@@ -1,8 +1,22 @@
 // The snippets' logic that needs no window (src/snippets.ts, SSH-73, WORK-9).
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { test } from "node:test";
+import { flatten } from "./check-i18n.mjs";
 import { bindings } from "../src/keymap.ts";
-import { boundSnippets, buttons, draftOf, EMPTY_SNIPPET, formOf, keysProblem, lineProblem, matching, sessionsFor } from "../src/snippets.ts";
+import {
+  boundSnippets,
+  buttons,
+  draftOf,
+  EMPTY_SNIPPET,
+  formOf,
+  keysProblem,
+  lineProblem,
+  matching,
+  sessionsFor,
+  valueRefusalText,
+} from "../src/snippets.ts";
 
 const snippet = (id, name, line = "uptime", keys = null, button = false) => ({ id, name, description: null, line, keys, button });
 const commands = bindings({});
@@ -80,4 +94,34 @@ test("the form saves trimmed, or says its first problem", () => {
   });
   const saved = snippet("a", "Up", "uptime", "Ctrl+Alt+U", true);
   assert.deepEqual(formOf(saved), { name: "Up", description: "", line: "uptime", keys: "Ctrl+Alt+U", button: true });
+});
+
+/** A `t` of one language, as i18next fills `{{placeholders}}`; a missing key or value fails. */
+function translator(locale) {
+  const texts = flatten(JSON.parse(readFileSync(resolve(import.meta.dirname, `../src/locales/${locale}/shell.json`), "utf8")));
+  return (key, values = {}) => {
+    const text = texts[key.replace(/^shell:/, "")];
+    assert.ok(text, `${locale}: ${key}`);
+    return text.replace(/\{\{(\w+)\}\}/g, (_, name) => {
+      assert.ok(name in values, `${locale}: ${key} has no value for {{${name}}}`);
+      return String(values[name]);
+    });
+  };
+}
+
+test("a value someone else wrote that cannot go into a line names the server, the variable and why, in each language (SSH-238)", () => {
+  for (const locale of ["en", "es"]) {
+    const t = translator(locale);
+    const said = valueRefusalText(t, "x; id", "name", { kind: "character", codePoint: 0x3b });
+    assert.ok(said.includes("x; id") && said.includes("${server.name}") && said.includes("U+003B"), said);
+    for (const reason of [{ kind: "empty" }, { kind: "leadingDash" }, { kind: "character", codePoint: 0x435 }]) {
+      const text = valueRefusalText(t, "web-1", "tags", reason);
+      assert.ok(text.includes("web-1") && text.includes("${server.tags}"), text);
+    }
+    assert.ok(valueRefusalText(t, "w", "host", { kind: "character", codePoint: 0x435 }).includes("U+0435"));
+  }
+  assert.notEqual(
+    valueRefusalText(translator("en"), "w", "name", { kind: "empty" }),
+    valueRefusalText(translator("es"), "w", "name", { kind: "empty" }),
+  );
 });

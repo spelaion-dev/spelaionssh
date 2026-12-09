@@ -6,10 +6,10 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_config::{
     SCHEMA_VERSION, SNIPPETS_DIR, ServerField, SnippetFile, SnippetFileError, SnippetImport,
-    personal_folder,
+    ValueRefusal, personal_folder,
 };
-use spelaionssh_core::snippets::SnippetSendError;
-use spelaionssh_core::{LineSent, Sending, SessionId};
+use spelaionssh_core::snippets::{SnippetFor, SnippetSendError, SnippetSent};
+use spelaionssh_core::{Sending, SessionId};
 use spelaionssh_desktop_macros::command;
 use tauri::State;
 
@@ -79,15 +79,74 @@ impl From<ServerField> for ServerFieldItem {
     }
 }
 
+/// Why a value someone else wrote (a team folder's server's, a container's name) cannot go into
+/// a line (SSH-238).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ValueRefusalItem {
+    Empty,
+    /// It would be read as an option.
+    LeadingDash,
+    /// It holds a character that is not an ASCII letter or digit nor one of `. _ - : @ /`: the
+    /// first one, by its code point.
+    Character {
+        code_point: u32,
+    },
+}
+
+impl From<ValueRefusal> for ValueRefusalItem {
+    fn from(reason: ValueRefusal) -> Self {
+        match reason {
+            ValueRefusal::Empty => ValueRefusalItem::Empty,
+            ValueRefusal::LeadingDash => ValueRefusalItem::LeadingDash,
+            ValueRefusal::Character(c) => ValueRefusalItem::Character {
+                code_point: u32::from(c),
+            },
+        }
+    }
+}
+
+/// What one chosen session would get.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum SnippetGetsItem {
+    Line {
+        line: String,
+    },
+    /// Nothing: this value of its server cannot go into a line.
+    Refused {
+        field: ServerFieldItem,
+        reason: ValueRefusalItem,
+    },
+}
+
 /// The line one chosen session would get.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SnippetLineItem {
     pub session: SessionIdItem,
     pub name: String,
-    pub line: String,
+    pub gets: SnippetGetsItem,
     /// It is not connected: it would be skipped.
     pub connected: bool,
+}
+
+/// A chosen session that got no line: a value of its server cannot go into one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RefusedValueItem {
+    pub session: SessionIdItem,
+    pub name: String,
+    pub field: ServerFieldItem,
+    pub reason: ValueRefusalItem,
 }
 
 /// Why a snippet goes to none of the chosen sessions.
@@ -129,9 +188,11 @@ pub enum SnippetPreview {
     rename_all_fields = "camelCase"
 )]
 pub enum SnippetOutcome {
-    /// As the command bar's line: sent, or the names of the sessions that ask first.
+    /// As the command bar's line: sent, or the names of the sessions that ask first; and the
+    /// chosen sessions that get no line (SSH-238), sent or not.
     Line {
         outcome: LineOutcome,
+        refused: Vec<RefusedValueItem>,
     },
     Refused {
         refusal: SnippetRefusal,
@@ -243,7 +304,13 @@ pub async fn preview_snippet(
                     .map(|one| SnippetLineItem {
                         session: SessionIdItem(one.session.0),
                         name: one.name,
-                        line: one.line,
+                        gets: match one.line {
+                            SnippetFor::Line(line) => SnippetGetsItem::Line { line },
+                            SnippetFor::Refused { field, reason } => SnippetGetsItem::Refused {
+                                field: field.into(),
+                                reason: reason.into(),
+                            },
+                        },
                         connected: one.connected,
                     })
                     .collect(),
@@ -274,19 +341,30 @@ pub async fn send_snippet(
     };
     Ok(
         match core(&state)?.send_snippet(&sessions_of(&sessions), &line, sending) {
-            Ok(LineSent {
+            Ok(SnippetSent {
                 sent,
                 not_connected,
+                refused,
             }) => SnippetOutcome::Line {
                 outcome: LineOutcome::Sent {
                     sent: items(sent),
                     not_connected: items(not_connected),
                 },
+                refused: refused
+                    .into_iter()
+                    .map(|one| RefusedValueItem {
+                        session: SessionIdItem(one.session.0),
+                        name: one.name,
+                        field: one.field.into(),
+                        reason: one.reason.into(),
+                    })
+                    .collect(),
             },
             Err(error) => match refusal(error) {
                 Ok(refusal) => SnippetOutcome::Refused { refusal },
                 Err(names) => SnippetOutcome::Line {
                     outcome: LineOutcome::MustAsk { names },
+                    refused: Vec::new(),
                 },
             },
         },

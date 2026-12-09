@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_core::agents::{CommandExit, CommandLimits};
 use spelaionssh_core::runner::{
-    Asking, Confirmation, PlanError, PlannedServer, RunId, RunOptions, RunState, RunSummary,
-    ServerState, StartError,
+    Asking, Confirmation, PlanError, PlannedServer, RefusedServer, RunId, RunOptions, RunState,
+    RunSummary, ServerState, StartError,
 };
 use spelaionssh_core::{ConnectionKey, Interaction};
 use spelaionssh_desktop_macros::command;
@@ -19,7 +19,7 @@ use tauri_specta::Event;
 use crate::connections::ConnectionKeyItem;
 use crate::error::{CmdResult, CommandError};
 use crate::sessions::{Sessions, core};
-use crate::snippets::ServerFieldItem;
+use crate::snippets::{ServerFieldItem, ValueRefusalItem};
 
 /// A run, for as long as the window that started it keeps it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -86,11 +86,38 @@ impl From<PlannedServer> for PlannedServerItem {
     }
 }
 
+/// A server that gets no line (SSH-238): a value of it that a team folder wrote cannot go into
+/// one. It never connects nor runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct RefusedServerItem {
+    pub key: ConnectionKeyItem,
+    pub name: String,
+    pub field: ServerFieldItem,
+    pub reason: ValueRefusalItem,
+}
+
+impl From<RefusedServer> for RefusedServerItem {
+    fn from(server: RefusedServer) -> Self {
+        RefusedServerItem {
+            key: ConnectionKeyItem::from(&server.key),
+            name: server.name,
+            field: server.field.into(),
+            reason: server.reason.into(),
+        }
+    }
+}
+
 /// Why a line cannot run on the servers chosen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PlanRefusal {
     NoServers,
+    /// No server chosen gets a line: this one's value was refused (the first of them).
+    Refused {
+        server: String,
+        field: ServerFieldItem,
+        reason: ValueRefusalItem,
+    },
     Invalid {
         message: String,
     },
@@ -111,6 +138,15 @@ impl From<PlanError> for PlanRefusal {
     fn from(error: PlanError) -> Self {
         match error {
             PlanError::NoServers => PlanRefusal::NoServers,
+            PlanError::Refused {
+                server,
+                field,
+                reason,
+            } => PlanRefusal::Refused {
+                server,
+                field: field.into(),
+                reason: reason.into(),
+            },
             PlanError::Invalid(message) => PlanRefusal::Invalid { message },
             PlanError::NoValue { server, field } => PlanRefusal::NoValue {
                 server,
@@ -125,8 +161,14 @@ impl From<PlanError> for PlanRefusal {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PlanOutcome {
-    Planned { servers: Vec<PlannedServerItem> },
-    Refused { refusal: PlanRefusal },
+    /// The servers the line runs on, and those that get no line.
+    Planned {
+        servers: Vec<PlannedServerItem>,
+        refused: Vec<RefusedServerItem>,
+    },
+    Refused {
+        refusal: PlanRefusal,
+    },
 }
 
 /// What the person confirmed.
@@ -365,8 +407,17 @@ pub async fn plan_run(
     state: State<'_, Option<Sessions>>,
 ) -> CmdResult<PlanOutcome> {
     Ok(match core(&state)?.plan_run(&keys(servers), &line) {
-        Ok(planned) => PlanOutcome::Planned {
-            servers: planned.into_iter().map(PlannedServerItem::from).collect(),
+        Ok(plan) => PlanOutcome::Planned {
+            servers: plan
+                .servers
+                .into_iter()
+                .map(PlannedServerItem::from)
+                .collect(),
+            refused: plan
+                .refused
+                .into_iter()
+                .map(RefusedServerItem::from)
+                .collect(),
         },
         Err(error) => PlanOutcome::Refused {
             refusal: error.into(),

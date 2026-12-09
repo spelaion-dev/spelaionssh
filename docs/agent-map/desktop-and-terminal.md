@@ -348,7 +348,9 @@ once something is typed; choosing one opens `SnippetDialog` (the session in fron
 group from `input_group_of`, or ticked sessions, with `preview_snippet`'s line for each before
 Send). A snippet's button (`.snippet-bar`, above the workspace) or keys send it to the session
 in front at once; anything but a plain send (a production server, a value it lacks, nothing in
-front) opens the dialog instead. `boundSnippets` gives keys only to snippets no command, pane or
+front) opens the dialog instead. A session whose value the core refused (SSH-238,
+`SnippetGetsItem::refused`) shows `valueRefusalText` in the preview instead of a line, Send
+needs one session with a line, and the sent outcome's `refused` is said after sending. `boundSnippets` gives keys only to snippets no command, pane or
 earlier snippet has, and `setSnippetKeysInForce` lets them through a focused terminal. The
 editor's "Login commands" is a text of one command per line (`loginCommandsOf`).
 
@@ -383,7 +385,8 @@ right button), except Ctrl+Space. Nothing chosen is saved.
 The command runner (SSH-139, `src/runner.ts`, `components/RunnerDialog.tsx`,
 `src-tauri/src/runner.rs`): opened from the palette (`run_commands`) or a folder's menu in the
 tree, which ticks that folder's SSH servers. It plans with `plan_run`, shows each server's line
-with the guarded ones apart, and starts with `start_run` (`servers`); a `mustConfirmGuarded`
+with the guarded ones apart and the refused ones (SSH-238, `refused`, with `valueRefusalText`)
+in their own list, and starts with `start_run` (`servers`); a `mustConfirmGuarded`
 answer opens the second question, and only its yes starts with `serversAndGuarded`. The table
 reads `run_state` again on each `RunChanged` for its run; a row's output (`run_output`) is
 read once its command ended. Run again, Stop, Save (`save_run`, a path typed) and Close

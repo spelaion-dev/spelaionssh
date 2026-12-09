@@ -1837,7 +1837,11 @@
     "send": "Send",
     "invalid": "The snippet cannot be sent: {{detail}}",
     "noValue": "{{session}} has no {{variable}}: the snippet goes to no session.",
-    "gone": "A chosen session is not there any more."
+    "gone": "A chosen session is not there any more.",
+    "refused": "{{session}} gets no line: its {{variable}}, which you did not write, {{why}}. Such a value goes into a line only with ASCII letters, digits and . _ - : @ /.",
+    "refusedEmpty": "is empty",
+    "refusedDash": "starts with “-”",
+    "refusedCharacter": "has the character {{code}}"
   },
   "titleBar": {
     "label": "Title bar",
@@ -1870,6 +1874,7 @@
     "reviewIntro": "The command as each server will get it (servers: {{count}}). Nothing has run yet.",
     "reviewServers": "Servers",
     "reviewGuarded": "Servers that ask first: confirmed apart",
+    "reviewRefused": "Servers that get no line: they will not run",
     "back": "Back",
     "run": "Run it ({{count}})",
     "guardedTitle": "Run on servers that ask first",

@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use spelaionssh_config::ConnectionId;
+use spelaionssh_core::snippets::SnippetFor;
 use spelaionssh_core::{
     Config, ConnectionKey, Core, InputOrigin, Joining, KnownHosts, NonInteractive, OutputBatch,
     Sending, SessionId, SessionState, TerminalSize, ViewGone, ViewId, ViewSink,
@@ -152,7 +153,13 @@ async fn a_snippet_with_the_host_reaches_every_member_of_a_group_with_its_own_ho
     // `$$` is a `$` for the shell: its own arithmetic shows the line ran there, as a whole.
     let line = "echo at-${server.host}:${server.port}-$$((6*7))";
     let preview = core.preview_snippet(&members, line).expect("a preview");
-    let lines: Vec<&str> = preview.iter().map(|one| one.line.as_str()).collect();
+    let lines: Vec<&str> = preview
+        .iter()
+        .map(|one| match &one.line {
+            SnippetFor::Line(line) => line.as_str(),
+            SnippetFor::Refused { .. } => panic!("a personal server's values go as written"),
+        })
+        .collect();
     assert!(lines.contains(&format!("echo at-127.0.0.1:{port}-$((6*7))").as_str()));
     assert!(lines.contains(&format!("echo at-localhost:{port}-$((6*7))").as_str()));
 
