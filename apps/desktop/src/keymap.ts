@@ -41,7 +41,9 @@ export type CommandId =
   | "new_local_shell"
   | "local_shell_beside"
   | "group_tab"
-  | "leave_group";
+  | "leave_group"
+  | "next_region"
+  | "previous_region";
 
 /** A command: its id and its key by default (`""` for none, offered in the palette only). */
 export type CommandSpec = { readonly id: CommandId; readonly keys: string };
@@ -60,6 +62,9 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: "new_connection", keys: "" },
   { id: "quick_connect", keys: "" },
   { id: "filter_connections", keys: "Ctrl+Shift+E" },
+  // Not F6: a focused terminal's programs keep the plain function keys (SSH-209).
+  { id: "next_region", keys: "Ctrl+F6" },
+  { id: "previous_region", keys: "Ctrl+Shift+F6" },
   { id: "servers_menu", keys: "" },
   { id: "open_team_folder", keys: "" },
   { id: "network_profiles", keys: "" },
@@ -305,6 +310,8 @@ export function needsTab(id: CommandId): boolean {
     case "keys_page":
     case "known_hosts":
     case "new_local_shell":
+    case "next_region":
+    case "previous_region":
       return false;
     default: {
       const unknown: never = id;

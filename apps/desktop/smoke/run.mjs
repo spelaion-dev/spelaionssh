@@ -1184,6 +1184,41 @@ async function oneTabStop(page) {
   log("Settings' categories are one tab stop: the arrows choose one, Tab goes to its first field");
 }
 
+/** SSH-209: from a focused terminal, Ctrl+F6 reaches every region of the window in order and
+ *  comes back to the same terminal, and Ctrl+Shift+F6 goes the other way. The keys are pressed
+ *  as a person presses them, so the terminal has to let them through. */
+async function regionKeys(page) {
+  const region = `(() => { const e = document.activeElement;
+    return e.closest('.activity-bar') ? 'activity bar' : e.closest('aside.sidebar') ? 'side panel'
+      : e.closest('.tab-strip') ? 'tab strip' : e.closest('.xterm') ? 'terminal' : e.closest('.files') ? 'files'
+      : e.closest('.containers-panel') ? 'containers' : 'elsewhere: ' + e.tagName + '.' + e.className; })()`;
+  const terminal = await page.mark("the session's terminal", `document.querySelector('.tab-panel:not([hidden]) .xterm-helper-textarea')`);
+  // Kept apart: marking the focused element below moves the mark off it.
+  await driver.evaluate(`(window.smokeTerminal = document.querySelector(${JSON.stringify(terminal)}), window.smokeTerminal.focus(), true)`);
+  const press = async (shift) => {
+    const at = await page.mark("the focused element", "document.activeElement !== document.body ? document.activeElement : null");
+    await driver.pressKey(at, "F6", { ctrl: true, shift });
+    return driver.evaluate(region);
+  };
+  const forward = [];
+  for (let i = 0; i < 8; i++) {
+    const now = await press(false);
+    forward.push(now);
+    if (now === "terminal") break;
+  }
+  if (forward.at(-1) !== "terminal") throw new Error(`Ctrl+F6 from the terminal did not come back to it: ${forward.join(" → ")}`);
+  for (const expected of ["activity bar", "side panel", "tab strip"]) {
+    if (!forward.includes(expected)) throw new Error(`Ctrl+F6 did not reach the ${expected}: ${forward.join(" → ")}`);
+  }
+  const same = await driver.evaluate(`document.activeElement === window.smokeTerminal`);
+  if (!same) throw new Error("Ctrl+F6 came back to another element than the terminal it left");
+  const backward = [];
+  for (let i = 0; i < forward.length; i++) backward.push(await press(true));
+  const expected = [...forward.slice(0, -1).reverse(), "terminal"];
+  if (backward.join() !== expected.join()) throw new Error(`Ctrl+Shift+F6 went ${backward.join(" → ")}, not ${expected.join(" → ")}`);
+  log(`Ctrl+F6 from the terminal: ${forward.join(" → ")}; Ctrl+Shift+F6 the other way`);
+}
+
 /** SSH-128: a tool of the person's, written in Settings' Tools, opens a server whose file says it
  *  opens in it, with Enter in the tree, instead of a terminal. The stand-in is this Node, running
  *  a script that writes the arguments it was given: the server's values arrive each as one
@@ -1337,6 +1372,9 @@ async function scenario(page) {
 
   step = "the activity bar and Settings' categories are one tab stop each, moved with the arrows";
   await oneTabStop(page);
+
+  step = "Ctrl+F6 and Ctrl+Shift+F6 move the focus from region to region, out of a terminal and back";
+  await regionKeys(page);
 
   step = "a connected connection has a dot on its icon, said in words, and the others none";
   // SSH-196 (SpelaionDB's ADR-106): the tree reads it from the core's sessions.

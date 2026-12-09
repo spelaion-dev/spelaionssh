@@ -1055,6 +1055,8 @@
       "local_shell_beside": "Shell local junto al panel",
       "group_tab": "Nuevo grupo de entrada con la pestaña",
       "leave_group": "Salir del grupo de entrada",
+      "next_region": "Llevar el foco a la región siguiente",
+      "previous_region": "Llevar el foco a la región anterior",
       "servers_menu": "Menú de servidores",
       "pods": "Mostrar u ocultar el Kubernetes del servidor"
     },

@@ -395,7 +395,7 @@ in. A new action is added to this table in the same change.
 
 | Where | Keys |
 |---|---|
-| Anywhere, a terminal focused or not (the person can change them) | Ctrl+Shift+P the command palette; F11 full screen; Ctrl+, open Settings; Ctrl+Shift+N a new, empty window; Ctrl+Shift+M move the focused pane (the tab, when it is not split) to a new window, its session kept (SSH-41, SSH-179); Ctrl+Shift+E the connections' filter (the side panel shows them if it showed something else) |
+| Anywhere, a terminal focused or not (the person can change them) | Ctrl+Shift+P the command palette; F11 full screen; Ctrl+, open Settings; Ctrl+Shift+N a new, empty window; Ctrl+Shift+M move the focused pane (the tab, when it is not split) to a new window, its session kept (SSH-41, SSH-179); Ctrl+Shift+E the connections' filter (the side panel shows them if it showed something else); Ctrl+F6 and Ctrl+Shift+F6 the next and previous region (SSH-209: the activity bar, the side panel, the tab strip or the welcome screen, then the focused pane's terminal, files, this computer's files, containers or Kubernetes, around the ends; each region takes the focus back where it had it last; not while a dialog is open). Not F6: a focused terminal keeps the plain function keys for its programs (Midnight Commander's Move, htop's sort), and that matters more than matching VS Code and the browsers. F6 can be chosen in Settings' Shortcuts |
 | Anywhere but a focused terminal (the person can change them) | Ctrl+B hide the side panel, or bring it back; Ctrl+W close the tab in front (asking first when its session is live); Ctrl+PageDown and Ctrl+PageUp the next and previous tab |
 | Commands with no keys by default, in the palette | New connection, Quick connect, Servers menu (it pops the menu bar's Servers menu up), Open a team folder, Network profiles, Import from OpenSSH, Rename, Duplicate and Reconnect the tab, Tile the panes, Keys and agents, Known hosts, Show or hide the server's files, Show or hide the transfers, Show or hide the forwards, Show or hide this machine's containers (only where it has an engine) (each can be given keys); Search the scrollback, with the terminal's own Ctrl+Shift+F (⌘F), which no command can take |
 | The command palette | before anything is typed, the pinned and recent servers first (SSH-137); type to filter the commands by words; ↑ ↓ select; Enter runs or opens; Escape closes |
@@ -486,9 +486,10 @@ Connecting through hops, transfers and listing a remote folder follow the same r
   categories, the tab strip, the connection tree, the containers' list and the segmented
   control are such groups; a new toolbar or tablist takes the arrows, Home and End from
   `src/roving.ts`.
-- **A focused terminal keeps Tab** for the shell. The keyboard leaves it through a command's
-  keys: Ctrl+Shift+E (the connections' filter, from which Tab goes on to the tree, the tab
-  strip and the pane), Ctrl+Shift+P or Ctrl+,.
+- **A focused terminal keeps Tab** for the shell. The keyboard leaves it, and comes back to it,
+  with Ctrl+F6 and Ctrl+Shift+F6, which move the focus from region to region (SSH-209), or
+  through a command's keys: Ctrl+Shift+E (the connections' filter, from which Tab goes on to the
+  tree, the tab strip and the pane), Ctrl+Shift+P or Ctrl+,.
 - Respect reduced motion. Do not use color as the sole indicator of status or risk.
 - **Every text of the interface has a key in English and Spanish** (PLAT-3), under
   `apps/desktop/src/locales/{en,es}/`, one file per namespace. No text is written in a
