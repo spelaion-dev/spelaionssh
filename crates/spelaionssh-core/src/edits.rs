@@ -590,6 +590,26 @@ mod tests {
         }
     }
 
+    /// Starts the stand-in editor, again while Linux says its script is busy (`ETXTBSY`, os
+    /// error 26): another test's thread can fork while this one still holds the script open
+    /// for writing, and the child keeps that descriptor until it runs its own program. The
+    /// race is the test's, which writes a program and starts it at once; the person's editor
+    /// is not written a moment before it starts.
+    fn open_stand_in(editor: &Path, file: &Path) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            match open_in_program(&editor.display().to_string(), file) {
+                Ok(()) => return,
+                Err(EditorError::DidNotStart { detail, .. })
+                    if detail.contains("(os error 26)") && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(other) => panic!("{other:?}"),
+            }
+        }
+    }
+
     #[test]
     fn the_chosen_editor_gets_the_files_path_as_its_one_argument() {
         let dir = tempfile::tempdir().unwrap();
@@ -598,7 +618,7 @@ mod tests {
         let file = dir.path().join("my nginx.conf");
         std::fs::write(&file, "server {}\n").unwrap();
 
-        open_in_program(&editor.display().to_string(), &file).unwrap();
+        open_stand_in(&editor, &file);
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
         let said = loop {
             match std::fs::read_to_string(&marker) {
