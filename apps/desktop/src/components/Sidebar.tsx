@@ -19,6 +19,8 @@ import {
 import { badgeClass, environmentName } from "../environment";
 import { errorText } from "../errorText";
 import { openable, type OpenAs, serversUnder } from "../openMany";
+import { type Chosen, type Choosing, chose, chosenServers, menuOfChosen, NOTHING_CHOSEN, showsSelected } from "../chosen";
+import { platformOf } from "../paste";
 import { openerOf, setupText, toolName, toolsOf } from "../tools";
 import { shownKeys } from "../keymap";
 import { LIST_KEYS } from "../shortcuts";
@@ -175,6 +177,9 @@ export function Sidebar({
   const [addMenu, setAddMenu] = useState<{ readonly x: number; readonly y: number } | null>(null);
   /** The menu that opens every server the filter shows (SSH-138). */
   const [shownMenu, setShownMenu] = useState<{ readonly x: number; readonly y: number } | null>(null);
+  /** The servers chosen beyond the row in focus (SSH-230), and the menu that opens them. */
+  const [chosen, setChosen] = useState<Chosen>(NOTHING_CHOSEN);
+  const [chosenMenu, setChosenMenu] = useState<{ readonly x: number; readonly y: number } | null>(null);
   // A command of the palette opens one of this panel's dialogs, or the quick connect field.
   useEffect(() => {
     if (!request) return;
@@ -287,6 +292,13 @@ export function Sidebar({
   const current = index >= 0 ? rows[index] : undefined;
   const selectedServer = current?.kind === "server" ? current.connection : undefined;
   const currentId = current ? rowId(current) : null;
+  /** Moves the focus to the row `target`, choosing as `how` says (SSH-230). */
+  const goTo = (target: number, how: Choosing) => {
+    const row = rows[target];
+    if (!row) return;
+    setChosen(chose(chosen, rows, index, target, how));
+    setSelection(selectionOf(row));
+  };
 
   useEffect(() => {
     if (currentId) document.getElementById(currentId)?.scrollIntoView({ block: "nearest" });
@@ -527,8 +539,7 @@ export function Sidebar({
     const moved = movedSelection(event.key, index, rows.length);
     if (moved !== null) {
       event.preventDefault();
-      const target = rows[moved];
-      if (target) setSelection(selectionOf(target));
+      goTo(moved, event.shiftKey ? "range" : toggles(event) ? "move" : "only");
       return;
     }
     if (!current) return;
@@ -536,15 +547,18 @@ export function Sidebar({
     if (event.key === "ArrowRight" && current.kind !== "server") {
       event.preventDefault();
       if (!current.expanded) toggleRow(current, true);
-      else if (next && next.depth > current.depth) setSelection(selectionOf(next));
+      else if (next && next.depth > current.depth) goTo(index + 1, "only");
     } else if (event.key === "ArrowLeft") {
       event.preventDefault();
       if (current.kind !== "server" && current.expanded && terms.length === 0) {
         toggleRow(current, false);
       } else {
-        const parent = rows[parentIndex(rows, index)];
-        if (parent) setSelection(selectionOf(parent));
+        const parent = parentIndex(rows, index);
+        if (parent >= 0) goTo(parent, "only");
       }
+    } else if (event.key === " " && event.ctrlKey) {
+      event.preventDefault();
+      goTo(index, "toggle");
     } else if (event.key === LIST_KEYS.open) {
       event.preventDefault();
       if (current.kind === "server") open(current.connection);
@@ -562,7 +576,12 @@ export function Sidebar({
       setDialog({ kind: "delete", connection: current.connection });
     } else if (event.key === LIST_KEYS.menu || (event.shiftKey && event.key === LIST_KEYS.menuWithShift)) {
       event.preventDefault();
-      menuAtRow(current);
+      if (menuOfChosen(current, chosen, rows)) {
+        const box = currentId ? document.getElementById(currentId)?.getBoundingClientRect() : undefined;
+        setChosenMenu({ x: box ? box.left + box.width / 2 : 0, y: box ? box.bottom : 0 });
+      } else {
+        menuAtRow(current);
+      }
     }
   };
 
@@ -799,6 +818,7 @@ export function Sidebar({
           className="connection-tree"
           role="tree"
           aria-label={t("connections.listLabel")}
+          aria-multiselectable="true"
           tabIndex={0}
           aria-activedescendant={currentId ?? undefined}
           data-drop-folder=""
@@ -809,21 +829,27 @@ export function Sidebar({
             if (!current && rows[0]) setSelection(selectionOf(rows[0]));
           }}
         >
-          {rows.map((row) => (
+          {rows.map((row, at) => (
             <TreeRow
               key={rowId(row)}
               row={row}
-              selected={isSelected(row, selection)}
+              selected={showsSelected(row, chosen, isSelected(row, selection))}
               connected={row.kind === "server" && connected.has(keyText(row.connection.key))}
               dropTarget={row.kind === "folder" && row.folder.team === null && drag?.target === row.folder.path}
-              onSelect={() => setSelection(selectionOf(row))}
+              onSelect={(how) => goTo(at, how)}
               onToggle={() => toggleRow(row)}
               onOpen={() => {
                 if (row.kind === "server") open(row.connection);
               }}
               onMenu={(x, y) => {
-                setSelection(selectionOf(row));
-                setMenu({ row, x, y });
+                // On one of the servers chosen, their menu; elsewhere the row's own, it alone selected.
+                if (menuOfChosen(row, chosen, rows)) {
+                  setSelection(selectionOf(row));
+                  setChosenMenu({ x, y });
+                } else {
+                  goTo(at, "only");
+                  setMenu({ row, x, y });
+                }
               }}
               onDragStart={(x, y) => {
                 if (row.kind === "server" && row.connection.key.folder === null) {
@@ -895,6 +921,15 @@ export function Sidebar({
           label={t("openMany.shown")}
           items={openManyItems(rows.flatMap((row) => (row.kind === "server" ? [row.connection] : [])))}
           onClose={() => setShownMenu(null)}
+        />
+      )}
+      {chosenMenu && (
+        <Menu
+          x={chosenMenu.x}
+          y={chosenMenu.y}
+          label={t("openMany.chosen", { count: String(chosenServers(chosen, rows).length) })}
+          items={openManyItems(chosenServers(chosen, rows))}
+          onClose={() => setChosenMenu(null)}
         />
       )}
       {menu && (
@@ -1037,6 +1072,20 @@ function TeamBanner({ team, onTrust, onReview }: { team: Team; onTrust: () => vo
   }
 }
 
+const PLATFORM = platformOf(navigator.userAgent);
+
+/** Whether a click or an arrow carries the key that adds to what is chosen (SSH-230): Ctrl, ⌘ on
+ *  macOS, where Ctrl+click is the right button. */
+function toggles(event: { readonly ctrlKey: boolean; readonly metaKey: boolean }): boolean {
+  return PLATFORM === "macos" ? event.metaKey : event.ctrlKey;
+}
+
+/** How a click on a server chooses: Shift ranges from the anchor, Ctrl (⌘) adds or takes away. */
+function choosingOf(event: React.MouseEvent): Choosing {
+  if (event.shiftKey) return "range";
+  return toggles(event) ? "toggle" : "only";
+}
+
 function TreeRow({
   row,
   selected,
@@ -1053,7 +1102,9 @@ function TreeRow({
   /** A server with a connected session: a dot on its icon, and said in words (SSH-196). */
   connected: boolean;
   dropTarget: boolean;
-  onSelect: () => void;
+  /** A click on the row: a server's is chosen as its modifier keys say (SSH-230); a folder's
+   *  is always a plain one. */
+  onSelect: (how: Choosing) => void;
   onToggle: () => void;
   onOpen: () => void;
   onMenu: (x: number, y: number) => void;
@@ -1081,7 +1132,7 @@ function TreeRow({
         title={team.item.root}
         onContextMenu={onContextMenu}
         onClick={() => {
-          onSelect();
+          onSelect("only");
           onToggle();
         }}
       >
@@ -1113,7 +1164,7 @@ function TreeRow({
         title={folder.description ?? undefined}
         onContextMenu={onContextMenu}
         onClick={() => {
-          onSelect();
+          onSelect("only");
           onToggle();
         }}
       >
@@ -1145,7 +1196,7 @@ function TreeRow({
       className="tree-row"
       title={listing.kind === "server" ? t("tree.serverTitle", { name, host: listing.host, state }) : undefined}
       onContextMenu={onContextMenu}
-      onClick={onSelect}
+      onClick={(event) => onSelect(choosingOf(event))}
       onDoubleClick={onOpen}
       onPointerDown={(event) => {
         if (event.button === 0) onDragStart(event.clientX, event.clientY);

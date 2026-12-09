@@ -1876,6 +1876,7 @@
     "grid": "Abrir todos en una cuadrícula ({{count}})",
     "gridGroup": "Abrir todos en una cuadrícula, escribiendo en todos ({{count}})",
     "shown": "Abrir los servidores mostrados",
+    "chosen": "Los {{count}} servidores elegidos",
     "askTitle": "¿Abrir {{count}} servidores?",
     "askBody": "Se abren como {{as}}, unos pocos cada vez:",
     "asTabs": "pestañas",

@@ -1876,6 +1876,7 @@
     "grid": "Open all as a grid ({{count}})",
     "gridGroup": "Open all as a grid, typing into all ({{count}})",
     "shown": "Open the servers shown",
+    "chosen": "The {{count}} servers chosen",
     "askTitle": "Open {{count}} servers?",
     "askBody": "They open as {{as}}, a few at a time:",
     "asTabs": "tabs",

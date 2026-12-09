@@ -1077,6 +1077,80 @@ async function openSeveral(page) {
   await page.waitFor("the cluster folder gone from the tree", `![...document.querySelectorAll('[role=treeitem]')].some((e) => e.textContent.trim().startsWith('cluster'))`);
 }
 
+/** SSH-230: servers chosen one by one in the tree, with Ctrl+click, open together as a grid from
+ *  their menu; the one left out of a folder of four stays out, and a plain click chooses one
+ *  again. */
+async function chooseSeveral(page) {
+  const picked = join(dirs.personal, "servers", "picked");
+  mkdirSync(picked, { recursive: true });
+  for (let n = 1; n <= 4; n += 1) {
+    writeFileSync(
+      join(picked, `node-${n}.toml`),
+      `schema_version = 1\nname = "Picked ${n}"\nhost = "${config.host}"\nport = ${config.port}\nuser = "${config.user}"\n` +
+        `auth = ["key", "password"]\nidentity_file = '${config.key}'\n`,
+    );
+  }
+  const ROW = (name) => `[...document.querySelectorAll('[role=treeitem]')].find((e) => e.textContent.trim().startsWith(${JSON.stringify(name)}))`;
+  const click = async (name, modifiers = {}) => {
+    const row = await page.mark(`the tree row "${name}"`, ROW(name));
+    await driver.evaluate(
+      `(document.querySelector(${JSON.stringify(row)}).dispatchEvent(new MouseEvent('click', { bubbles: true, ...${JSON.stringify(modifiers)} })), true)`,
+    );
+  };
+  const SELECTED = `[...document.querySelectorAll('[role=tree] [role=treeitem][aria-selected=true]')].map((e) => e.querySelector('.connection-name')?.textContent ?? '')`;
+  try {
+    const TABS = `document.querySelectorAll('[role=tab]').length`;
+    const tabsBefore = await driver.evaluate(TABS);
+    await click("picked");
+    await page.waitFor("the folder's servers", `!!(${ROW("Picked 4")})`);
+    await click("Picked 1");
+    await click("Picked 2", { ctrlKey: true });
+    await click("Picked 4", { ctrlKey: true });
+    const chosen = await page.waitFor("three servers chosen", `(() => { const s = ${SELECTED}; return s.length === 3 && s; })()`);
+    if (chosen.join() !== "Picked 1,Picked 2,Picked 4") throw new Error(`the servers chosen are not the three clicked: ${chosen.join()}`);
+    await page.shot("07f-chosen");
+    await page.accessible("the servers chosen");
+    const on = await page.mark('the tree row "Picked 2"', ROW("Picked 2"));
+    await driver.evaluate(
+      `(() => { const e = document.querySelector(${JSON.stringify(on)}); const b = e.getBoundingClientRect();
+                e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: b.left + 10, clientY: b.top + 5 })); return true; })()`,
+    );
+    await page.clickButton("Open all as a grid (3)");
+    const PANES = `[...document.querySelectorAll('.tab-panel:not([hidden]) .pane')]`;
+    await page.waitFor("three panes in one new tab", `${TABS} === ${tabsBefore + 1} && ${PANES}.length === 3`);
+    // Each asks what it needs, one question at a time, as when a folder opens.
+    const CONNECTED = `window.__TAURI_INTERNALS__.invoke('list_sessions').then((all) => { const s = all.filter((x) => x.name.startsWith('Picked'));
+      return s.length === 3 && s.every((x) => x.state.state === 'connected') && s.map((x) => x.name).sort().join(); })`;
+    let names = false;
+    for (const deadline = Date.now() + 60_000; !names; ) {
+      if (Date.now() > deadline) throw new Error("the three did not connect");
+      const open = await driver.evaluate(`document.querySelector('dialog[open]')?.innerText ?? ''`);
+      const secret = open.startsWith("Password") ? [config.password, "Log in"] : open.startsWith("Unlock private key") ? [config.passphrase, "Unlock key"] : null;
+      if (secret) {
+        await page.answerSecret(...secret);
+        await page.waitFor("the answered question gone", `(document.querySelector('dialog[open]')?.innerText ?? '') !== ${JSON.stringify(open)}`);
+      } else {
+        names = await driver.evaluate(CONNECTED);
+        if (!names) await new Promise((done) => setTimeout(done, 300));
+      }
+    }
+    if (names !== "Picked 1,Picked 2,Picked 4") throw new Error(`the grid's sessions are not the three chosen: ${names}`);
+    await page.shot("07g-chosen-grid");
+    log("three servers chosen with Ctrl+click opened as a grid from their menu");
+
+    // A plain click chooses one again.
+    await click("Picked 3");
+    const one = await page.waitFor("one server selected", `(() => { const s = ${SELECTED}; return s.length === 1 && s; })()`);
+    if (one[0] !== "Picked 3") throw new Error(`a plain click did not choose one again: ${one.join()}`);
+    const name = await driver.evaluate(`document.querySelector('[role=tab][aria-selected=true]').textContent.trim()`);
+    await page.closeTab(name.match(/Picked \d/)?.[0] ?? name, { asks: true });
+    await page.waitFor("the grid's tab closed", `${TABS} === ${tabsBefore}`);
+  } finally {
+    rmSync(picked, { recursive: true, force: true });
+  }
+  await page.waitFor("the picked folder gone from the tree", `!(${ROW("picked")})`);
+}
+
 /** SSH-149 (SSH-48): settings saved in one window apply at once in another, and in the session
  *  already open, without reopening it or restarting. */
 async function settingsLive(page) {
@@ -2236,6 +2310,13 @@ function steps() {
       needs: ["answer the password, type a command, read its output"],
       run: async (page) => {
         await openSeveral(page);
+      },
+    },
+    {
+      name: "servers chosen one by one with Ctrl+click open together as a grid (SSH-230)",
+      needs: ["answer the password, type a command, read its output"],
+      run: async (page) => {
+        await chooseSeveral(page);
       },
     },
     {

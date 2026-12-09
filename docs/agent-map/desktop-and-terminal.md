@@ -367,6 +367,16 @@ terminal attaches again. The same menu adds the focused pane's row or column (`r
 `columnOf`: the panes level with its middle) to the tab's input group, or a new one, and takes
 it out.
 
+Several servers chosen in the tree (SSH-230): `src/chosen.ts`. The side panel keeps the row in
+focus as its `Selection`, and beside it a `Chosen`: the servers' `keyText`s and the anchor a
+range starts from. `chose` is the one place a click or key changes it (`only`, `toggle`,
+`range`, `move`); a folder is never chosen. While any is chosen the rows show selected as
+chosen (`showsSelected`), the tree is `aria-multiselectable`, and a menu opened on one of them,
+when they are more than one of those shown (`menuOfChosen`), is the three "Open all…" items of
+`openManyItems` for `chosenServers`, in the tree's order. Enter, F2, Delete, dragging and every
+other menu act on the row in focus. The modifier is Ctrl, ⌘ on macOS (where Ctrl+click is the
+right button), except Ctrl+Space. Nothing chosen is saved.
+
 Local shells (SSH-108): `open_local_shell` (the settings' shell, reloading the configuration
 first) and `local_shells` (the shells found, for Settings' list). A tab of the settings' shell
 has the key `LOCAL_SHELL_KEY` (`local:`, which no file's id can be); `isLocalShellTab` makes

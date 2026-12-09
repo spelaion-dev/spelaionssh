@@ -32,11 +32,18 @@ load**, with the reason.
   and may save in; the server's file moves there and takes that folder's defaults. A personal
   server can also be dragged onto a personal folder, or onto the tree's empty space for the top.
 - **Deleting** asks first: the server is removed and its file deleted. It cannot be undone.
+- **Choosing several servers**: Ctrl+click (⌘+click on macOS) adds a server to the ones
+  chosen, with the one selected before, or takes it away; Shift+click chooses every server from
+  the last one clicked to this one. The menu of any of them opens them all at once: **Open all
+  as tabs**, **as a grid**, or **as a grid, typing into all** (one input group). A plain click
+  chooses one again. Enter, dragging and a server's other actions still act on the row in focus.
 - **A folder's menu** expands or collapses it. Folders are made, renamed and removed in the
   files themselves: a folder is a directory under `servers/`, with an optional `_folder.toml`.
 - **Keys**, with the tree focused: ↑ ↓ Home End select; → opens a folder, then goes into it;
   ← closes it, or goes to the folder above; Enter opens; F2 edits; Delete deletes, after its
   confirmation; the menu key or Shift+F10 opens the row's menu; Escape cancels a drag.
+  Shift+↑ ↓ (Home End) choose every server from the anchor to the row; Ctrl+↑ ↓ (⌘ on macOS)
+  move without changing what is chosen, and Ctrl+Space adds or takes away the server in focus.
 
 With **Settings → Appearance → The connection tree follows the active tab** on, the server of
 the session in front is selected in the tree and scrolled into view.
