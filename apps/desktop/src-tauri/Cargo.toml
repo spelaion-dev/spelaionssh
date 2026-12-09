@@ -52,11 +52,7 @@ fontdb = "0.24"
 enigo = { version = "0.6", optional = true, default-features = false, features = ["x11rb"] }
 # Catches a panic of an async command (src/panics.rs).
 futures-util = "0.3"
-# Opens a link of a terminal's output in the system's browser (SSH-49), from Rust: the page never
-# opens anything itself, and only http and https links are opened. It also opens a file being
-# edited with the system's editor for its kind (SSH-56, src/edits.rs), as one argument, never a
-# shell line. (tauri-plugin-opener brings zbus on Linux, whose crates `cargo deny` reports as
-# unmaintained.)
+# Opens approved web links with the default browser.
 open = "5"
 serde = { workspace = true }
 # Every file of the connections is read and written by the configuration (ADR-008, ADR-017).

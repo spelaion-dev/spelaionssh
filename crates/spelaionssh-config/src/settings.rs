@@ -215,12 +215,12 @@ impl KubernetesSettings {
 pub struct FileSettings {
     /// The program a server's file is edited in: a path, or a name found on the `PATH` (on
     /// Windows, with an extension of `PATHEXT`), run with the local copy's path as its one
-    /// argument, never through a shell. Empty: the system's editor for the file's kind.
+    /// argument, never through a shell. Empty: a local text editor.
     pub editor: String,
 }
 
 impl FileSettings {
-    /// The program the settings name; `None`: the system's editor for the file's kind.
+    /// The program the settings name; `None`: a local text editor.
     pub fn editor_program(&self) -> Option<&str> {
         match self.editor.trim() {
             "" => None,

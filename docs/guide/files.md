@@ -94,10 +94,11 @@ If the file changed on the server since you opened it, your save is not uploaded
 asks (**Changed on the server**): **Upload mine over it**, **Take the server's copy** (your
 changes are lost), or **Decide later**, which leaves **Resolve…** in the list.
 
-The editor is **Settings → Files → Editor**: **The system's, for the file's kind**, or **A
+The editor is **Settings → Files → Editor**: **Local text editor**, or **A
 program**, by its path (such as `C:/Program Files/Notepad++/notepad++.exe`) or a name on the
 `PATH` (such as `code`). It is run with the file's path as its one argument; no shell reads it.
-Only you choose it: a team folder cannot.
+Windows defaults to Notepad and macOS to TextEdit. On Linux the app looks for GNOME Text Editor,
+Kate, gedit, Mousepad or Xed. If none is installed, select a program in Settings.
 
 ## How the files are reached
 

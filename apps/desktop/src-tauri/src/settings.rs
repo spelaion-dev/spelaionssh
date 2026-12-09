@@ -146,7 +146,7 @@ pub struct SettingsItem {
     /// The kubeconfig it reads; empty for kubectl's own default.
     pub kubeconfig: String,
     /// The program a server's file is edited in (SSH-170): a path or a name on the `PATH`;
-    /// empty for the system's editor for the file's kind.
+    /// empty for a local text editor.
     pub editor: String,
     /// The local shell tab's program (SSH-108): a path or a name on the `PATH`; empty for this
     /// computer's own shell.
