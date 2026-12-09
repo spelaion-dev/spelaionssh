@@ -221,6 +221,25 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
           command: check
+      # The same for the page's npm packages, which are bundled into the app (SSH-226): an
+      # advisory in a package the app ships fails, as a RustSec one does. `npm audit` reads the
+      # lock file and needs nothing installed.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Advisories of the page's npm packages
+        working-directory: apps/desktop
+        run: npm audit --omit=dev
+      # The build's own tools (Vite, TypeScript, the smoke test's drivers) never reach the app:
+      # an advisory there is shown on the run, and does not fail it.
+      - name: Advisories of the build's npm tools (reported, not failing)
+        working-directory: apps/desktop
+        shell: bash
+        run: |
+          if ! npm audit --include=dev > audit.txt; then
+            echo "::warning title=npm advisory in a build tool::$(tail -n 1 audit.txt)"
+            cat audit.txt >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   frontend:
     name: App · ${{ matrix.name }} · frontend build
