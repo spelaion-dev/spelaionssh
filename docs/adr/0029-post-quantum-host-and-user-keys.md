@@ -1,7 +1,10 @@
 # ADR-029: Post-quantum hybrid keys (ML-DSA) for hosts and users
 
-- **Status:** Proposed
+- **Status:** Accepted, conditional on SpelaionDB's change (point 2: nothing hybrid is
+  written to a shared `known_hosts` until a SpelaionDB release verifies such a line by point
+  1's rule)
 - **Date:** 2026-12-09
+- **Accepted by the owner:** 2026-12-09, in chat
 - **Amends:** ADR-007 (which host key types are asked, how a known host gains a new one, and
   what a pinned hybrid key that is not presented means) and AUTH-10 (what the padlock says)
 
