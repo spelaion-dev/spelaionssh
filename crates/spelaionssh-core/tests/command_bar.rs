@@ -5,6 +5,9 @@
 //! Two of the three are an input group, to show that the line does not go round the group
 //! while what is typed in a member does. The question before a production server, and the
 //! refusals, use servers on a port nothing listens on.
+//!
+//! Snippets (WORK-9, SSH-73) go the same way, with `${server.…}` replaced by each session's own
+//! values.
 
 use std::io::BufRead;
 use std::path::Path;
@@ -12,7 +15,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use spelaionssh_config::ConnectionId;
+use spelaionssh_config::ServerField;
 use spelaionssh_core::local::LocalProgram;
+use spelaionssh_core::snippets::{SnippetLine, SnippetSendError};
 use spelaionssh_core::{
     Config, ConnectionKey, Core, InputOrigin, Joining, KnownHosts, LineError, NonInteractive,
     OutputBatch, Sending, SessionId, SessionState, TerminalSize, ViewGone, ViewId, ViewSink,
@@ -72,7 +77,7 @@ fn core() -> (Core, tempfile::TempDir) {
     write(
         root,
         "servers/nowhere.toml",
-        "schema_version = 1\nhost = \"127.0.0.1\"\nport = 1\nuser = \"u\"\n",
+        "schema_version = 1\nhost = \"127.0.0.1\"\nport = 1\nuser = \"u\"\ntags = [\"lab\", \"eu\"]\n",
     );
     write(
         root,
@@ -256,4 +261,124 @@ async fn a_line_with_a_break_or_an_unknown_session_goes_nowhere() {
         Err(LineError::NoSession(9999))
     );
     assert!(core.command_history().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_snippet_reaches_each_chosen_session_with_its_own_values_and_never_their_group() {
+    let (core, _dir) = core();
+    let core = Arc::new(core);
+    let [alone, grouped, other_member] = ["alone", "grouped", "other-member"]
+        .map(|name| watch(&core, core.open_local(echo_program(name), SIZE).unwrap()));
+    for watched in [&alone, &grouped, &other_member] {
+        watched.until("ready").await;
+    }
+    let group = core.join(None, grouped.session, Joining::NotAsked).unwrap();
+    core.join(Some(group), other_member.session, Joining::NotAsked)
+        .unwrap();
+
+    let line = "hello ${server.name} $$((1+1))";
+    let preview = core
+        .preview_snippet(&[alone.session, grouped.session], line)
+        .unwrap();
+    assert_eq!(
+        preview,
+        [
+            SnippetLine {
+                session: alone.session,
+                name: "alone".into(),
+                line: "hello alone $((1+1))".into(),
+                connected: true,
+            },
+            SnippetLine {
+                session: grouped.session,
+                name: "grouped".into(),
+                line: "hello grouped $((1+1))".into(),
+                connected: true,
+            },
+        ]
+    );
+    let sent = core
+        .send_snippet(&[alone.session, grouped.session], line, Sending::NotAsked)
+        .unwrap();
+    assert_eq!(sent.sent, [alone.session, grouped.session]);
+    alone.until("got:hello alone $((1+1))").await;
+    grouped.until("got:hello grouped $((1+1))").await;
+    core.write(
+        grouped.session,
+        b"after\r".to_vec(),
+        InputOrigin::View(grouped.view),
+    );
+    other_member.until("got:after").await;
+    assert!(
+        !other_member.shown().contains("hello"),
+        "the snippet reached a member of the group that was not chosen: {:?}",
+        other_member.shown()
+    );
+    // A snippet is not a line of the command bar's history.
+    assert!(core.command_history().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_snippet_one_chosen_session_cannot_have_goes_to_none() {
+    let (core, _dir) = core();
+    let core = Arc::new(core);
+    let personal = |id: &str| ConnectionKey::personal(ConnectionId::new(id));
+    let local = watch(&core, core.open_local(echo_program("pwsh"), SIZE).unwrap());
+    local.until("ready").await;
+    let nowhere = core
+        .open(&personal("nowhere"), SIZE, Arc::new(NonInteractive))
+        .await
+        .unwrap();
+    let prod = core
+        .open(&personal("prod-nowhere"), SIZE, Arc::new(NonInteractive))
+        .await
+        .unwrap();
+
+    // A server's values: its last hop's host, port and user, and its tags.
+    let line = "ssh -p ${server.port} ${server.user}@${server.host} # ${server.tags}";
+    let preview = core.preview_snippet(&[nowhere], line).unwrap();
+    assert_eq!(preview[0].line, "ssh -p 1 u@127.0.0.1 # lab,eu");
+    assert!(!preview[0].connected);
+
+    // A local shell has no port: refused, naming it, and sent to no one.
+    assert_eq!(
+        core.send_snippet(&[nowhere, local.session], line, Sending::PersonAgreed),
+        Err(SnippetSendError::NoValue {
+            session: "pwsh".into(),
+            field: ServerField::Port,
+        })
+    );
+    assert_eq!(
+        core.preview_snippet(&[local.session], "echo ${server.host}"),
+        Err(SnippetSendError::NoValue {
+            session: "pwsh".into(),
+            field: ServerField::Host,
+        })
+    );
+    // A production server is named before anything is sent.
+    assert_eq!(
+        core.send_snippet(&[nowhere, prod], "uptime", Sending::NotAsked),
+        Err(SnippetSendError::MustAsk {
+            names: vec!["Prod nowhere".into()]
+        })
+    );
+    // A line that is not a snippet's, or a session that is not there.
+    assert!(matches!(
+        core.send_snippet(&[local.session], "echo ${HOME}", Sending::PersonAgreed),
+        Err(SnippetSendError::Invalid(_))
+    ));
+    assert_eq!(
+        core.send_snippet(&[local.session, SessionId(9999)], "ls", Sending::NotAsked),
+        Err(SnippetSendError::NoSession(9999))
+    );
+    // The local shell got nothing of all that: the next line it gets is the first.
+    core.send_snippet(&[local.session], "first ${server.name}", Sending::NotAsked)
+        .unwrap();
+    local.until("got:first pwsh").await;
+    assert_eq!(
+        local.shown().matches("got:").count(),
+        1,
+        "{:?}",
+        local.shown()
+    );
 }

@@ -683,6 +683,16 @@ export function ConnectionDialog({
                 help={inheritedHelp("session.start_directory", t("editor.startDirectoryHelp"))}
                 code
               />
+              <TextField
+                id={field("sessionLoginCommands")}
+                label={t("editor.loginCommands")}
+                value={form.sessionLoginCommands}
+                onChange={(value) => set("sessionLoginCommands", value)}
+                placeholder={placeholder("session.login_commands")}
+                help={inheritedHelp("session.login_commands", t("editor.loginCommandsHelp"))}
+                lines={3}
+                code
+              />
               <fieldset className="row-list">
                 <legend>{t("editor.environmentVariables")}</legend>
                 {inherited

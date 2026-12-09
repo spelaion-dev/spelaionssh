@@ -605,7 +605,7 @@ fn is_command_id(id: &str) -> bool {
 /// Why `keys` cannot be a shortcut, if it cannot: `""` (none), or `Ctrl`, `Shift` and `Alt`,
 /// each at most once, then one key. Without Ctrl or Alt only a function key can be one: a
 /// plain letter or Shift and a letter is what a person types.
-fn shortcut_problem(keys: &str) -> Result<(), String> {
+pub(crate) fn shortcut_problem(keys: &str) -> Result<(), String> {
     if keys.is_empty() {
         return Ok(());
     }

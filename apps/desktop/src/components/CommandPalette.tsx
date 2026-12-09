@@ -3,7 +3,8 @@ import { useTranslation } from "react-i18next";
 import type { AtHand } from "../atHand";
 import { type ConnectionItem_Serialize, type ConnectionKeyItem_Serialize, commands } from "../bindings";
 import { type Connection, displayName, keyText } from "../connections";
-import { type CommandId, filtered, needsTab, shownKeys } from "../keymap";
+import { type CommandId, filtered, keysText, needsTab, onMac, shownKeys } from "../keymap";
+import { matching, type Snippet } from "../snippets";
 import { paletteEntries, setupText, toolName } from "../tools";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
@@ -20,7 +21,8 @@ type Entry =
       readonly key: ConnectionKeyItem_Serialize;
       readonly tool: string;
       readonly missing: string | null;
-    };
+    }
+  | { readonly kind: "snippet"; readonly id: string; readonly snippet: Snippet };
 
 /** The command palette (SSH-47, WORK-7): every command of the app this machine can run, found
  *  by the words typed, each with its keys. Before anything is typed, the pinned and recent
@@ -36,6 +38,8 @@ export function CommandPalette({
   onRun,
   onTool,
   onOpenServer,
+  snippets,
+  onSnippet,
 }: {
   hasTab: boolean;
   /** Commands this machine has nothing for, left out (this machine's containers without an
@@ -47,6 +51,10 @@ export function CommandPalette({
   onRun: (id: CommandId) => void;
   onTool: (key: ConnectionKeyItem_Serialize, tool: string) => void;
   onOpenServer: (connection: Connection) => void;
+  /** The person's snippets (SSH-73): once something is typed, those whose names match follow,
+   *  each opening its dialog to choose where it goes. */
+  snippets: readonly Snippet[];
+  onSnippet: (snippet: Snippet) => void;
 }) {
   const { t } = useTranslation("shell");
   const id = useId();
@@ -89,6 +97,7 @@ export function CommandPalette({
         missing: missing === null ? null : t(missing.key, { ...missing.values }),
       };
     }),
+    ...(query.trim() === "" ? [] : matching(snippets, query)).map((snippet): Entry => ({ kind: "snippet", id: snippet.id, snippet })),
   ];
   const found = [...servers, ...rest];
   const index = Math.min(selected, Math.max(found.length - 1, 0));
@@ -100,6 +109,8 @@ export function CommandPalette({
         return hasTab || !needsTab(entry.command);
       case "tool":
         return entry.missing === null;
+      case "snippet":
+        return true;
       default: {
         const unknown: never = entry;
         return unknown;
@@ -118,6 +129,9 @@ export function CommandPalette({
         return;
       case "tool":
         onTool(entry.key, entry.tool);
+        return;
+      case "snippet":
+        onSnippet(entry.snippet);
         return;
       default: {
         const unknown: never = entry;
@@ -170,6 +184,13 @@ export function CommandPalette({
           <li key={`${entry.kind}-${entry.id}`} {...common}>
             <span className="palette-title">{entry.title}</span>
             <span className="palette-keys">{entry.missing ?? ""}</span>
+          </li>
+        );
+      case "snippet":
+        return (
+          <li key={`${entry.kind}-${entry.id}`} {...common}>
+            <span className="palette-title">{t("snippets.paletteEntry", { name: entry.snippet.name })}</span>
+            <span className="palette-keys">{entry.snippet.keys ? keysText(entry.snippet.keys, onMac()) : ""}</span>
           </li>
         );
       default: {

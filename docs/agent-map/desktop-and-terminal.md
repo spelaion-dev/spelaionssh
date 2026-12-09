@@ -302,6 +302,17 @@ the production servers, and only its yes sends with `agreed`. ↑ ↓ walk `comm
 (put back in the field, never sent on their own); Escape closes it. Nothing of a session's
 output passes through it.
 
+Snippets (SSH-73, `src/snippets.ts`, `components/SnippetDialog.tsx`,
+`components/SnippetsPage.tsx`, `src-tauri/src/snippets.rs`): App loads `list_snippets` and
+again when Settings' Snippets changes them. The palette lists the snippets whose names match
+once something is typed; choosing one opens `SnippetDialog` (the session in front, its input
+group from `input_group_of`, or ticked sessions, with `preview_snippet`'s line for each before
+Send). A snippet's button (`.snippet-bar`, above the workspace) or keys send it to the session
+in front at once; anything but a plain send (a production server, a value it lacks, nothing in
+front) opens the dialog instead. `boundSnippets` gives keys only to snippets no command, pane or
+earlier snippet has, and `setSnippetKeysInForce` lets them through a focused terminal. The
+editor's "Login commands" is a text of one command per line (`loginCommandsOf`).
+
 Local shells (SSH-108): `open_local_shell` (the settings' shell, reloading the configuration
 first) and `local_shells` (the shells found, for Settings' list). A tab of the settings' shell
 has the key `LOCAL_SHELL_KEY` (`local:`, which no file's id can be); `isLocalShellTab` makes

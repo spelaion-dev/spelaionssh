@@ -8,8 +8,9 @@
 //! someone who types at the prompt as it appears loses what they typed, over SSH, Telnet or a
 //! local pseudo-terminal alike.
 //!
-//! So after a view sends a cursor position answer, the next input of that session waits until
-//! [`SETTLE`] has passed since the answer, then goes. Nothing is dropped, reordered, repeated or
+//! So after a view sends a cursor position answer, the next input of that session (a view's, the
+//! command bar's, a snippet's or an agent's) waits until [`SETTLE`] has passed since the
+//! answer, then goes. Only a view's input can be the answer. Nothing is dropped, reordered, repeated or
 //! added: only that one moment, once per prompt, waits. Input that is not right after an answer
 //! never waits.
 //!
@@ -76,6 +77,12 @@ impl AfterAnswer {
         if is_focus_report(bytes) {
             return Duration::ZERO;
         }
+        self.wait_after(now)
+    }
+
+    /// How long input that is not a view's (the command bar's, a snippet, an agent's), written
+    /// at `now`, waits: as a view's that is not an answer does. It is never an answer itself.
+    pub(crate) fn wait_after(&mut self, now: Instant) -> Duration {
         self.answered.take().map_or(Duration::ZERO, |at| {
             SETTLE.saturating_sub(now.saturating_duration_since(at))
         })
@@ -140,6 +147,23 @@ impl AfterConPtyOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn input_that_is_not_a_view_s_waits_after_an_answer_and_is_never_one() {
+        let now = Instant::now();
+        let mut after = AfterAnswer::default();
+        assert_eq!(after.wait_for(b"[1;5R", now), Duration::ZERO);
+        // The command bar's line, 10 ms after the answer: it waits the rest.
+        assert_eq!(
+            after.wait_after(now + Duration::from_millis(10)),
+            SETTLE - Duration::from_millis(10)
+        );
+        // Once per answer.
+        assert_eq!(
+            after.wait_after(now + Duration::from_millis(20)),
+            Duration::ZERO
+        );
+    }
 
     #[test]
     fn only_a_whole_cursor_position_answer_counts() {

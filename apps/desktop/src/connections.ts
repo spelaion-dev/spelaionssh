@@ -186,6 +186,8 @@ export type Form = {
   /** `[session] start_directory` (SSH-120); empty for a folder's, else the home directory. */
   readonly sessionStartDirectory: string;
   readonly sessionEnv: readonly EnvRow[];
+  /** `[session] login_commands` (TERM-11, SSH-73), one per line; empty for a folder's. */
+  readonly sessionLoginCommands: string;
   readonly agentForwarding: Switch;
   readonly x11: Switch;
   /** `default` lets the app choose: SFTP, then commands with SCP. */
@@ -235,6 +237,7 @@ export const EMPTY_FORM: Form = {
   sessionCommand: "",
   sessionStartDirectory: "",
   sessionEnv: [],
+  sessionLoginCommands: "",
   agentForwarding: "default",
   x11: "default",
   filesProtocol: "default",
@@ -320,6 +323,7 @@ export function formOf(fields: ConnectionFields_Serialize): Form {
     sessionCommand: text(fields.sessionCommand),
     sessionStartDirectory: text(fields.sessionStartDirectory),
     sessionEnv: (fields.sessionEnv ?? []).map((variable) => ({ name: variable.name, value: variable.value })),
+    sessionLoginCommands: (fields.sessionLoginCommands ?? []).join("\n"),
     agentForwarding: switchOf(fields.agentForwarding),
     x11: switchOf(fields.x11),
     filesProtocol: fields.filesProtocol ?? "default",
@@ -330,6 +334,14 @@ export function formOf(fields: ConnectionFields_Serialize): Form {
     program: text(fields.program),
     args: argumentsText(fields.args ?? []),
   };
+}
+
+/** The login commands a text holds: one per line, the empty lines left out. */
+export function loginCommandsOf(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim() !== "");
 }
 
 /** A field the person must change before saving, and which one of a list when it is a row. */
@@ -417,6 +429,7 @@ export function fieldsOf(form: Form): { readonly ok: ConnectionFields_Deserializ
     env.push(variable);
   }
   const ssh = form.protocol === "ssh";
+  const loginCommands = loginCommandsOf(form.sessionLoginCommands);
   const tags = form.tags
     .split(",")
     .map((tag) => tag.trim())
@@ -450,6 +463,7 @@ export function fieldsOf(form: Form): { readonly ok: ConnectionFields_Deserializ
       sessionCommand: ssh ? said(form.sessionCommand) : null,
       sessionStartDirectory: ssh ? said(form.sessionStartDirectory) : null,
       sessionEnv: ssh && env.length > 0 ? env.map((v) => ({ name: v.name.trim(), value: v.value })) : null,
+      sessionLoginCommands: ssh && loginCommands.length > 0 ? loginCommands : null,
       agentForwarding: ssh ? flagOf(form.agentForwarding) : null,
       x11: ssh ? flagOf(form.x11) : null,
       filesProtocol: ssh && form.filesProtocol !== "default" ? form.filesProtocol : null,
@@ -495,6 +509,7 @@ function localFieldsOf(form: Form): ConnectionFields_Deserialize {
     terminalScheme: said(form.terminalScheme),
     sessionCommand: null,
     sessionEnv: null,
+    sessionLoginCommands: null,
     agentForwarding: null,
     x11: null,
     filesProtocol: null,
@@ -590,6 +605,7 @@ export function sectionsSaid(fields: ConnectionFields_Serialize): Set<Section> {
     fields.sessionCommand !== null ||
     (fields.sessionStartDirectory ?? null) !== null ||
     fields.sessionEnv !== null ||
+    (fields.sessionLoginCommands ?? null) !== null ||
     fields.agentForwarding !== null ||
     fields.x11 !== null ||
     fields.sessionLog !== null ||

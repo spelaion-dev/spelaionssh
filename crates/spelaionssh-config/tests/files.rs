@@ -245,6 +245,11 @@ fn the_kept_json_schemas_are_the_generated_ones() {
         ("folder.schema.json", folder_schema()),
         ("cluster.schema.json", spelaionssh_config::cluster_schema()),
         ("settings.schema.json", settings_schema()),
+        ("snippet.schema.json", spelaionssh_config::snippet_schema()),
+        (
+            "snippets-export.schema.json",
+            spelaionssh_config::snippets_export_schema(),
+        ),
     ] {
         let generated = serde_json::to_string_pretty(&schema).unwrap() + "\n";
         let kept = crate_dir().join("schema").join(name);

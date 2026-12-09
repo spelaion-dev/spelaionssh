@@ -431,6 +431,11 @@ pub struct SessionSection {
     /// `true` turns it on, `false` off. Absent, the settings' `every_session` decides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log: Option<bool>,
+    /// Lines sent after each login the person asked for (TERM-11, SSH-73): opening the server,
+    /// or reconnecting it on request. In this order, each one line followed by Enter, and never
+    /// again on their own. A list replaces a folder's. SSH only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_commands: Option<Vec<String>>,
 }
 
 /// `[files]` (FILE-9): how the file explorer and transfers reach the server.

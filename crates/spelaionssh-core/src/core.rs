@@ -199,6 +199,9 @@ struct Entry {
     /// Its connection asks before it joins an input group (`ResolvedConnection::guarded`), as
     /// last resolved.
     guarded: bool,
+    /// What a snippet's `${server.…}` takes for it (SSH-73), from the connection it last opened
+    /// with.
+    values: spelaionssh_config::ServerValues,
 }
 
 /// A server's session connected, or its last one closed: what its with-session forwards do
@@ -672,6 +675,7 @@ impl Core {
         let session = SessionId(self.shared.next_session.fetch_add(1, Ordering::Relaxed));
         let (commands, receiver) = mpsc::unbounded_channel();
         let log: Lines = Arc::default();
+        let values = crate::snippets::local_values(&self.shared.config(), &name, key.as_ref());
         let state = crate::session::SessionState::Connecting {
             stage: crate::session::ConnectStage::Opening,
         };
@@ -704,6 +708,7 @@ impl Core {
                     log: log.clone(),
                     container: None,
                     guarded,
+                    values,
                 },
             );
         }
@@ -773,6 +778,8 @@ impl Core {
         let log: Lines = Arc::default();
         let state = actor::first_state(&connection);
         let guarded = connection.guarded();
+        let values =
+            crate::snippets::server_values(&self.shared.config(), &connection, container.is_some());
         let summary = SessionSummary {
             session,
             kind,
@@ -802,6 +809,7 @@ impl Core {
                     log: log.clone(),
                     container: container.clone(),
                     guarded,
+                    values,
                 },
             );
         }
@@ -986,8 +994,10 @@ impl Core {
             },
             None => connection,
         };
+        let values = crate::snippets::server_values(&config, &connection, container.is_some());
         if let Some(entry) = self.shared.directory().sessions.get_mut(&session) {
             entry.guarded = connection.guarded();
+            entry.values = values;
         }
         self.shared.send(
             session,
@@ -1881,6 +1891,96 @@ impl Core {
             sent,
             not_connected,
         })
+    }
+
+    /// The lines a snippet's `line` (WORK-9, SSH-73) would send to each of `sessions` (each
+    /// once, in the order given), `${server.…}` replaced by that session's own values, for the
+    /// window to show before it sends. Nothing is sent. Refused, as [`Core::send_snippet`]
+    /// would be, when the line is not a snippet's, a session is not there, or one cannot have
+    /// it.
+    pub fn preview_snippet(
+        &self,
+        sessions: &[SessionId],
+        line: &str,
+    ) -> Result<Vec<crate::snippets::SnippetLine>, crate::snippets::SnippetSendError> {
+        let directory = self.shared.directory();
+        Ok(Self::snippet_lines(&directory, sessions, line)?.0)
+    }
+
+    /// Sends a snippet's `line` (WORK-9, SSH-73) as [`Core::send_line`] sends the command bar's,
+    /// with `${server.…}` replaced by each session's own values: to each of `sessions`, each
+    /// once, as [`InputOrigin::CommandBar`], never to an input group. Everything is checked and
+    /// every line made before anything is sent; a session that is not connected is skipped and
+    /// never gets it later. Not kept in the command bar's history.
+    pub fn send_snippet(
+        &self,
+        sessions: &[SessionId],
+        line: &str,
+        sending: Sending,
+    ) -> Result<LineSent, crate::snippets::SnippetSendError> {
+        use crate::snippets::SnippetSendError;
+        let directory = self.shared.directory();
+        let (lines, asks) = Self::snippet_lines(&directory, sessions, line)?;
+        match sending {
+            Sending::PersonAgreed => {}
+            Sending::NotAsked => {
+                if !asks.is_empty() {
+                    return Err(SnippetSendError::MustAsk { names: asks });
+                }
+            }
+        }
+        let mut sent = Vec::new();
+        let mut not_connected = Vec::new();
+        for line in lines {
+            if !line.connected {
+                not_connected.push(line.session);
+                continue;
+            }
+            if let Some(entry) = directory.sessions.get(&line.session) {
+                // An actor that has ended has removed its entry already, or is about to.
+                let _ = entry.commands.send(Command::Write {
+                    bytes: format!("{}\r", line.line).into_bytes(),
+                    origin: InputOrigin::CommandBar,
+                });
+            }
+            sent.push(line.session);
+        }
+        Ok(LineSent {
+            sent,
+            not_connected,
+        })
+    }
+
+    /// Each chosen session's line, and the names of those whose connection asks first.
+    fn snippet_lines(
+        directory: &Directory,
+        sessions: &[SessionId],
+        line: &str,
+    ) -> Result<(Vec<crate::snippets::SnippetLine>, Vec<String>), crate::snippets::SnippetSendError>
+    {
+        use crate::snippets::{SnippetLine, SnippetSendError};
+        spelaionssh_config::check_snippet_line(line).map_err(SnippetSendError::Invalid)?;
+        let mut lines: Vec<SnippetLine> = Vec::with_capacity(sessions.len());
+        let mut asks = Vec::new();
+        for session in sessions {
+            if lines.iter().any(|line| line.session == *session) {
+                continue;
+            }
+            let entry = directory
+                .sessions
+                .get(session)
+                .ok_or(SnippetSendError::NoSession(session.0))?;
+            if entry.guarded {
+                asks.push(entry.summary.name.clone());
+            }
+            lines.push(SnippetLine {
+                session: *session,
+                name: entry.summary.name.clone(),
+                line: spelaionssh_config::expand_snippet(line, &entry.values)?,
+                connected: entry.summary.state == SessionState::Connected,
+            });
+        }
+        Ok((lines, asks))
     }
 
     /// The command bar's lines, the newest last ([`command_bar::HISTORY_LINES`] at most), for

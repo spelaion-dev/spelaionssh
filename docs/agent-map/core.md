@@ -222,6 +222,21 @@ before joining.
   member of a group reaches those two and not the other member, while typing in the group
   still reaches every member; the production question and the refusals use servers on a port
   nothing listens on.
+- Snippets (SSH-73, `src/snippets.rs`): `Entry::values` (`ServerValues`) is set when a session
+  opens (`server_values`, `local_values`) and again on `reconnect`; tags come from the
+  configuration's listing. `Core::snippet_lines` checks and expands every line under the lock
+  before `send_snippet` queues one `Command::Write` (`InputOrigin::CommandBar`) each; the
+  expansion itself is the config crate's `expand_snippet`. `tests/command_bar.rs` covers it
+  with local stand-ins; `tests/snippets.rs` (the target as `127.0.0.1` and `localhost`) sends
+  `${server.host}` to a group's two members and each gets its own host.
+- Login commands (SSH-73, `src/login_commands.rs`): `Actor::login` is set by each SSH login in
+  `live_ssh` and by nothing else; `connected` wakes at `LoginCommands::due` (first output, then
+  `SETTLE` of quiet; while `Queries::waiting`, the cursor answer first; `SILENT` and
+  `UNANSWERED` as fallbacks) and writes them all once. `tests/login_commands.rs` (the target's
+  BusyBox shell): once on opening, nothing on attach, detach or time passing, nothing after the
+  shell ends, once more after `reconnect`.
+- `settle`: input that is not a view's waits after a cursor answer too (`AfterAnswer::wait_after`),
+  so the command bar's and a snippet's first characters are not dropped by BusyBox.
 - `tests/groups.rs`: membership and the production question with no server; against the
   target, 50 members with three typists at once (the same order in all, PERF-8 measured from
   when the core hands each view the echo), a member skipped and reconnected, and an agent's,

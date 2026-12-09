@@ -512,6 +512,10 @@ pub struct ConnectionFields {
     /// `[session] start_directory` (SSH-120): where the shell starts and the explorer opens.
     pub session_start_directory: Option<String>,
     pub session_env: Option<Vec<EnvVarItem>>,
+    /// `[session] login_commands` (TERM-11, SSH-73): the lines sent after each login the person
+    /// asked for; `null` for a folder's.
+    #[serde(default)]
+    pub session_login_commands: Option<Vec<String>>,
     pub agent_forwarding: Option<bool>,
     pub x11: Option<bool>,
     /// `null` lets the app choose: SFTP, then commands with SCP.
@@ -588,6 +592,7 @@ impl ConnectionFields {
                     .map(|(name, value)| EnvVarItem { name, value })
                     .collect()
             }),
+            session_login_commands: session.login_commands,
             agent_forwarding: session.agent_forwarding,
             x11: session.x11,
             files_protocol: files.protocol.map(Into::into),
@@ -675,6 +680,15 @@ impl ConnectionFields {
                         .filter_map(|var| said(Some(var.name)).map(|name| (name, var.value)))
                         .collect()
                 }),
+            login_commands: self
+                .session_login_commands
+                .map(|lines| {
+                    lines
+                        .into_iter()
+                        .filter(|line| !line.trim().is_empty())
+                        .collect::<Vec<_>>()
+                })
+                .filter(|lines| !lines.is_empty()),
             agent_forwarding: self.agent_forwarding,
             x11: self.x11,
             log: self.session_log,
@@ -792,6 +806,7 @@ fn shown(server: &ServerFile, field: &Field) -> Option<String> {
         Field::SessionEnv(name) => session.env.and_then(|env| env.get(name).cloned()),
         Field::SessionAgentForwarding => flag(session.agent_forwarding),
         Field::SessionX11 => flag(session.x11),
+        Field::SessionLoginCommands => session.login_commands.map(|lines| lines.join("; ")),
         Field::FilesProtocol => files.protocol.map(|protocol| match protocol {
             FilesProtocol::Sftp => "sftp".to_owned(),
             FilesProtocol::Scp => "scp".to_owned(),

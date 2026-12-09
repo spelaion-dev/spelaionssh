@@ -102,6 +102,9 @@ const SHELLS = {
   sh: {
     setMark: "SMOKE_MARK=mark-$((40 + 1))",
     bar: "echo bar-$((40 + 2))",
+    // A snippet's `$$` is the shell's `$`: the line sent is `echo snip-$((40 + 3))`.
+    snip: "echo snip-$$((40 + 3))",
+    snipSent: "echo snip-$((40 + 3))",
     echoMark: "echo $SMOKE_MARK",
     program: "top -d 1",
     // procps' top, or busybox's.
@@ -117,6 +120,8 @@ const SHELLS = {
   cmd: {
     setMark: "set SMOKE_MARK=mark-4^1",
     bar: "echo bar^-42",
+    snip: "echo snip^-43",
+    snipSent: "echo snip^-43",
     echoMark: "echo %SMOKE_MARK%",
     program: "ping -t 127.0.0.1",
     running: String.raw`/^Reply from/`,
@@ -838,6 +843,70 @@ async function commandBar(page) {
     const until = Date.now() + 2_000;
     while ((await answered()) === before && Date.now() < until) await new Promise((done) => setTimeout(done, 100));
   }
+}
+
+/** SSH-73 (WORK-9): a snippet written in Settings' Snippets, pinned as a button, goes to the
+ *  session in front with its button; from the palette, its dialog shows the line the session
+ *  will get (its `$$` made a `$`) before Send. */
+async function snippets(page) {
+  const PANES = `[...document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host')]`;
+  const ANSWERS = `[...(${PANES}[0]?.querySelectorAll('.xterm-rows > div') ?? [])].filter((r) => r.textContent.trim() === 'snip-43').length`;
+  const setValue = async (label, value) => {
+    const field = await page.field(label);
+    await driver.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(field)});
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, ${JSON.stringify(value)});
+      e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  };
+  await page.clickButton("Settings", { label: true });
+  await page.clickButton("Snippets");
+  await page.waitForDialog("Saved lines");
+  await page.clickButton("Add a snippet");
+  await setValue("Name", "Smoke snip");
+  await setValue("Line", SHELL.snip);
+  const pin = await page.mark(
+    "the snippet's button box",
+    `[...document.querySelectorAll('dialog[open] .field-check')].find((e) => e.textContent.includes('A button above the terminal'))?.querySelector('input')`,
+  );
+  await driver.evaluate(`document.querySelector(${JSON.stringify(pin)}).click()`);
+  await page.clickButton("Save snippet");
+  await page.waitFor("the snippet listed", `[...document.querySelectorAll('dialog[open] .host-row')].some((e) => e.textContent.startsWith('Smoke snip'))`);
+  const file = join(dirs.personal, "ssh", "snippets", "Smoke snip.toml");
+  if (!existsSync(file) || !readFileSync(file, "utf8").includes("button = true")) {
+    throw new Error("Settings' Snippets did not write ssh/snippets/Smoke snip.toml");
+  }
+  await page.shot("05l-snippets-settings");
+  await page.clickButton("Close settings", { label: true });
+  await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
+
+  // Its button sends it to the session in front.
+  const before = await driver.evaluate(ANSWERS);
+  const button = await page.mark("the snippet's button", `[...document.querySelectorAll('.snippet-bar .snippet-button')].find((e) => e.textContent === 'Smoke snip')`);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(button)}).click()`);
+  await page.waitFor(`"snip-43" in the terminal`, `${ANSWERS} === ${before + 1}`);
+  await page.shot("05m-snippet-button");
+  log("the snippet's button sent it to the session in front");
+
+  // From the palette: its dialog, the line the session will get, then Send.
+  await driver.evaluate(
+    `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'P', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`,
+  );
+  await page.waitForDialog("Show all commands");
+  await driver.typeInto(await page.mark("the palette's field", `document.querySelector('dialog[open] .palette-search')`), "smoke snip");
+  const entry = await page.mark(
+    "the palette's snippet",
+    `[...document.querySelectorAll('dialog[open] .palette-item')].find((item) => item.textContent.startsWith('Send snippet: Smoke snip'))`,
+  );
+  await driver.evaluate(`document.querySelector(${JSON.stringify(entry)}).click()`);
+  await page.waitFor(
+    "the snippet's dialog, with the line the session gets",
+    `[...document.querySelectorAll('dialog[open] .snippet-preview-line')].map((e) => e.textContent).join('|') === ${JSON.stringify(SHELL.snipSent)}`,
+  );
+  await page.shot("05n-snippet-dialog");
+  const send = await page.mark("the dialog's Send", `[...document.querySelectorAll('dialog[open] .button-primary')].find((e) => e.textContent === 'Send')`);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(send)}).click()`);
+  await page.waitFor("the dialog closed", `!document.querySelector('dialog[open]')`);
+  await page.waitFor(`"snip-43" again`, `${ANSWERS} === ${before + 2}`);
+  log("the palette's snippet showed its line, then sent it");
 }
 
 /** SSH-149 (SSH-48): settings saved in one window apply at once in another, and in the session
@@ -1607,6 +1676,9 @@ async function scenario(page) {
 
   step = "the command bar sends a line to exactly the sessions ticked (SSH-44)";
   await commandBar(page);
+
+  step = "a snippet goes to the session in front from its button, and from the palette after its preview (SSH-73)";
+  await snippets(page);
 
   step = "move a running top to a new window and back, with no reconnect";
   await moveTopAndBack(page);

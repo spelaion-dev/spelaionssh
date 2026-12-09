@@ -141,6 +141,17 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   named by a missing variable is not known yet: its secrets come on the next ask.
   `remove_user_variable` drops one key of `[vars]` with `toml_edit`, keeping the rest of the
   file (SpelaionDB's too) and never rewriting one that does not load.
+- `snippets.rs` (SSH-73, WORK-9): `ssh/snippets/` of the personal folder, walked as `servers/`
+  is (`find_servers`; a `_folder.toml` there is a problem). `SnippetFile` is
+  `deny_unknown_fields`; `parse_snippet` checks the line (one line, only `${server.*}` and
+  `$$`) and the keys (`settings::shortcut_problem`). `expand_snippet` replaces the variables for
+  one session's `ServerValues` and refuses a value that would add a control character.
+  `save_snippet`, `delete_snippet`, `export_snippets` and `import_snippets` (free ids only) write
+  whole files atomically. Schemas: `snippet.schema.json`, `snippets-export.schema.json`.
+  `tests/snippets.rs`.
+- `[session] login_commands` (SSH-73, TERM-11): `Field::SessionLoginCommands`, inherited as a
+  whole list, SSH only, variables replaced (`texts_mut`), each line checked in resolution.
+  `tests/login_commands.rs`.
 - `tools.rs` (SSH-127, ADR-018): `ssh/tools.toml` in the personal folder only (`load_tools`,
   `deny_unknown_fields`, names and placeholders checked, `{password}` and the like refused),
   and `built_in()`: `rdp`, `vnc` and `browser` for each system. A person's tool of the same

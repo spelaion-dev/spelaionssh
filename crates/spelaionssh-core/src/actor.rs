@@ -24,6 +24,7 @@ use crate::charset::Charset;
 use crate::connection_log::{self, Lines, Recorder};
 use crate::core::CoreRef;
 use crate::event::{CoreEvent, SessionNotice};
+use crate::login_commands::LoginCommands;
 use crate::output::RecentOutput;
 use crate::pacing::{self, Typing};
 use crate::route::{self, Plan};
@@ -199,6 +200,7 @@ pub(crate) async fn run(start: Start) {
         after_conpty: crate::settle::AfterConPtyOutput::default(),
         container,
         group_typed: None,
+        login: LoginCommands::after_login(&[], Instant::now()),
     };
     let mut connection = connection;
     let mut interaction = interaction;
@@ -281,6 +283,7 @@ pub(crate) async fn run_local(start: StartLocal) {
         after_conpty: crate::settle::AfterConPtyOutput::default(),
         container: None,
         group_typed: None,
+        login: LoginCommands::after_login(&[], Instant::now()),
     };
     while let Some(stopped) = actor
         .live_local(&program, &args, &env, directory.as_deref())
@@ -335,6 +338,9 @@ struct Actor {
     /// When its input group last gave it what the person typed: for a moment after, it is
     /// typed into as much as the member typed in, and keeps its full pace (SSH-112).
     group_typed: Option<Instant>,
+    /// This life's login commands (TERM-11, SSH-73), until they are sent: set by each SSH
+    /// login, and by nothing else.
+    login: LoginCommands,
 }
 
 impl Actor {
@@ -594,6 +600,9 @@ impl Actor {
                 .await;
         }
         self.set_state(SessionState::Connected);
+        // This login's commands, and only this one's: a view that attaches, a window that
+        // moves or a reconnect nobody asked for (there is none) sends nothing.
+        self.login = LoginCommands::after_login(&connection.session.login_commands, Instant::now());
         let stopped = self.connected(&shared, channel).await;
         let stopped = match (stopped, &self.container) {
             (
@@ -811,6 +820,7 @@ impl Actor {
             // which is what slows the server.
             let held_back = self.views.held_back(self.output.end());
             let (elsewhere, wait) = self.pace();
+            let login_due = self.login.due(self.screen.queries().waiting());
             tokio::select! {
                 biased;
                 command = self.commands.recv() => match command {
@@ -820,6 +830,9 @@ impl Actor {
                     }
                     Some(command) => self.with_the_program(command, &channel).await,
                 },
+                () = tokio::time::sleep_until(login_due.unwrap_or_else(Instant::now).into()), if login_due.is_some() => {
+                    self.send_login_commands(&channel).await;
+                }
                 () = tokio::time::sleep_until(wait.unwrap_or_else(Instant::now).into()), if !held_back && wait.is_some() => {}
                 event = channel.next(), if !held_back && wait.is_none() => {
                     let mut next = event;
@@ -843,6 +856,21 @@ impl Actor {
         }
         let reason = why_it_ended(connection, exit_status).await;
         Some(SessionState::Disconnected { reason })
+    }
+
+    /// The login's commands, if they are due now: each line with Enter, once, written as the
+    /// server's own and repeated to no group.
+    async fn send_login_commands(&mut self, channel: &SessionChannel) {
+        let waiting = self.screen.queries().waiting();
+        let Some(bytes) = self.login.take_if_due(Instant::now(), waiting) else {
+            return;
+        };
+        let count = bytes.iter().filter(|byte| **byte == b'\r').count();
+        self.recorder
+            .line(format!("the server's {count} login commands were sent"));
+        // A failed write is the connection ending, which the channel reports next.
+        let encoded = self.charset.encode(&bytes);
+        let _ = channel.write(&encoded).await;
     }
 
     /// The Telnet stream is open: what the device sends goes through the negotiation, then
@@ -1160,12 +1188,14 @@ impl Actor {
                     return;
                 };
                 self.settle(&bytes, origin.is_view()).await;
+                self.login.activity(Instant::now());
                 // A failed write is the connection ending, which the channel reports next.
                 let encoded = self.charset.encode(&bytes);
                 let _ = channel.write(&encoded).await;
             }
             Command::FromGroup { bytes } => {
                 self.group_typed_in(&bytes).await;
+                self.login.activity(Instant::now());
                 let encoded = self.charset.encode(&bytes);
                 let _ = channel.write(&encoded).await;
             }
@@ -1250,18 +1280,20 @@ impl Actor {
     /// moment (SSH-112). An agent's input or the command bar's does not count.
     /// A view's input right after its terminal answered where the cursor is waits out the
     /// moment in which BusyBox's shell drops keys (SSH-184), and so does, behind ConPTY, the
-    /// first one after the start or an Enter, after the program's output (SSH-214); any other
-    /// goes at once. It is held, never dropped: what comes after it waits behind it.
-    /// `from_a_view` is input from a person's terminal: a view's own, or its group's.
+    /// first one after the start or an Enter, after the program's output (SSH-214). Input that
+    /// is not a view's (the command bar's, a snippet's, an agent's) waits after a cursor answer
+    /// too, but is never taken as one, and ConPTY does not hold it. Any other goes at once. It
+    /// is held, never dropped: what comes after it waits behind it. `from_a_view` is input from
+    /// a person's terminal: a view's own, or its group's.
     async fn settle(&mut self, bytes: &[u8], from_a_view: bool) {
-        if !from_a_view {
-            return;
-        }
         let now = Instant::now();
-        let wait = self
-            .after_answer
-            .wait_for(bytes, now)
-            .max(self.after_conpty.wait_for(bytes, now));
+        let wait = if from_a_view {
+            self.after_answer
+                .wait_for(bytes, now)
+                .max(self.after_conpty.wait_for(bytes, now))
+        } else {
+            self.after_answer.wait_after(now)
+        };
         if !wait.is_zero() {
             tokio::time::sleep(wait).await;
         }
@@ -1314,6 +1346,7 @@ impl Actor {
     /// it may still hold of a character the lost session cut.
     fn emit_utf8(&mut self, bytes: &[u8]) {
         self.last_sent = Some(Instant::now());
+        self.login.activity(Instant::now());
         self.screen.feed(self.output.end(), bytes);
         for batch in self.output.push(bytes) {
             let gone = self.views.output(&batch);

@@ -360,6 +360,19 @@ impl Core {
     ) -> Result<LineSent, LineError>; // LineSent { sent, not_connected }
                                       // LineError: NotOneLine | NoSession | MustAsk { names }
     pub fn command_history(&self) -> Vec<String>;
+    /// Snippets (WORK-9, SSH-73): each chosen session's line, then the line sent.
+    pub fn preview_snippet(
+        &self,
+        sessions: &[SessionId],
+        line: &str,
+    ) -> Result<Vec<SnippetLine>, SnippetSendError>; // SnippetLine { session, name, line, connected }
+    pub fn send_snippet(
+        &self,
+        sessions: &[SessionId],
+        line: &str,
+        sending: Sending,
+    ) -> Result<LineSent, SnippetSendError>;
+    // SnippetSendError: Invalid | NoValue { session, field } | NoSession | MustAsk { names }
 }
 ```
 
@@ -509,6 +522,19 @@ Rules:
     never gets it later. `command_history` gives the last 100 lines sent, the newest last,
     with no repeat in a row: kept in memory only, never written, and never sent again but by
     the person.
+  - **Snippets** (WORK-9, SSH-73): `send_snippet` sends as `send_line` does, each session's
+    line made from its own values (`${server.name|host|port|user|tags}`, kept in its entry from
+    the connection it last opened with; `$$` is a `$`). Every line is made, and every session
+    checked, before anything is sent: a line that is not a snippet's, a session without a value
+    the line uses (`NoValue`, naming it), a session that is not there, or one that asks first
+    without `PersonAgreed`, and none gets it. Not kept in the command bar's history.
+  - **Login commands** (TERM-11, SSH-73): `ResolvedConnection::session.login_commands`, sent by
+    the session's actor once per SSH login (opening, or `reconnect`), once the shell's output
+    has settled and no cursor answer is awaited; never on an attach, a move or by the core on
+    its own, and never repeated to a group.
+  - Input that is not a view's (the command bar's, a snippet's, an agent's) right after a
+    view's cursor position answer waits out the same moment a view's does (SSH-184), and is
+    never taken as that answer.
   - A member receiving a group's input keeps its full pace while it is typed into (SSH-112),
     and waits after a cursor answer as a view's input does (SSH-184).
 - **One view speaks** (ADR-020). Input with `InputOrigin::View(v)` reaches the session only
