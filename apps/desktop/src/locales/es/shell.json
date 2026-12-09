@@ -214,7 +214,6 @@
     "intro": "Los cambios se guardan al hacerlos, en tu carpeta personal, y se aplican a la vez en todas las ventanas.",
     "fileProblem": "Tu fichero de ajustes no se carga, así que se aplican los predeterminados y no se guarda nada hasta que se arregle: {{detail}}",
     "unavailable": "No se pudieron leer los ajustes: no se encontró la carpeta personal. Indica en SPELAION_USER_DIR qué carpeta usar.",
-    "laterNote": "Estos ajustes se guardan ya y surten efecto cuando llegan las funciones que los usan.",
     "appearance": "Apariencia",
     "theme": "Tema",
     "themeSystem": "Como el sistema",

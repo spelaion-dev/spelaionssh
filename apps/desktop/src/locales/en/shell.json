@@ -214,7 +214,6 @@
     "intro": "Changes are saved as you make them, in your personal folder, and apply to every window at once.",
     "fileProblem": "Your settings file does not load, so the defaults apply and nothing is saved until it is fixed: {{detail}}",
     "unavailable": "The settings could not be read: the personal folder was not found. Set SPELAION_USER_DIR to the folder to use.",
-    "laterNote": "These settings are saved now and take effect as the features that use them arrive.",
     "appearance": "Appearance",
     "theme": "Theme",
     "themeSystem": "As the system",
