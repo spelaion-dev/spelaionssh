@@ -78,7 +78,7 @@ pub struct UserValuesItem {
     pub variables_problem: Option<crate::problems::FileProblemItem>,
 }
 
-fn reloaded(state: &State<'_, Option<Sessions>>) -> CmdResult<spelaionssh_core::Core> {
+pub(crate) fn reloaded(state: &State<'_, Option<Sessions>>) -> CmdResult<spelaionssh_core::Core> {
     let core = core(state)?;
     let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
     core.reload(load_config(&personal));

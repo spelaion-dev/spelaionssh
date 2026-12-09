@@ -169,7 +169,10 @@
       "importSnippets": "importar fragmentos",
       "run": "ejecutar el comando",
       "saveRun": "guardar los resultados",
-      "send": "enviar la línea"
+      "send": "enviar la línea",
+      "readCluster": "leer la entrada del clúster",
+      "saveCluster": "guardar la entrada del clúster",
+      "openCluster": "abrir la entrada del clúster"
     },
     "internal": "un error interno en {{command}}. Vuelve a intentarlo; si se repite, avísanos.",
     "noPersonalFolder": "no se encontró la carpeta personal. Indica en SPELAION_USER_DIR qué carpeta usar.",
@@ -224,6 +227,7 @@
       "folderUnreachable": "no se puede acceder a {{path}}: {{detail}}",
       "missingVariables": "aún faltan estos valores: {{names}}. Indícalos cuando la conexión los pida.",
       "invalidConnection": "los archivos de {{connection}} no forman una conexión que se pueda usar: {{problem}}",
+      "invalidCluster": "el archivo del clúster {{cluster}} no forma una entrada que se pueda usar: {{message}}",
       "localShellNotServer": "{{connection}} es una shell de este ordenador, no un servidor.",
       "notSsh": "a esto solo se llega por SSH, y el servidor es un dispositivo Telnet.",
       "programNotFile": "{{program}} no está en este equipo.",
@@ -2339,5 +2343,43 @@
     "joinColumn": "Añadir esta columna al grupo de entrada",
     "leaveRow": "Sacar esta fila de su grupo de entrada",
     "leaveColumn": "Sacar esta columna de su grupo de entrada"
+  },
+  "clusters": {
+    "add": "Nuevo clúster…",
+    "addTitle": "Nuevo clúster",
+    "editTitle": "Editar clúster",
+    "open": "Abrir en Kubernetes",
+    "edit": "Editar…",
+    "save": "Guardar clúster",
+    "kind": "Clúster",
+    "rowTitle": "{{name}}: espacio de nombres {{namespace}}",
+    "panelTitle": "Kubernetes: {{name}}",
+    "name": "Nombre",
+    "nameHelp": "Opcional. Cómo lo muestra el árbol; su archivo se nombra a partir de él.",
+    "description": "Descripción",
+    "env": "Tipo de entorno",
+    "envHelp": "Opcional. El id de un tipo, como prod o staging.",
+    "context": "Contexto",
+    "contextHelp": "El contexto del kubeconfig. ${user.kube_context} deja que cada persona ponga el suyo.",
+    "namespace": "Espacio de nombres",
+    "server": "Servidor",
+    "serverHelp": "Opcional. El id de un servidor de la misma carpeta cuyo kubectl llega al clúster; vacío: tu propio kubectl.",
+    "pods": "Pods",
+    "podsAll": "Todos los pods del espacio de nombres",
+    "podsSelector": "Los pods con estas etiquetas",
+    "podsWorkload": "Los pods de una carga de trabajo",
+    "labels": "Etiquetas",
+    "labelsHelp": "clave=valor, separadas por comas.",
+    "labelsProblem": "Escribe cada etiqueta como clave=valor.",
+    "workloadKind": "Tipo de carga de trabajo",
+    "workloadName": "Nombre de la carga de trabajo",
+    "required": "Hace falta este valor.",
+    "state": {
+      "untrusted": "Sin confianza",
+      "toReview": "Por revisar",
+      "missingValues": "Faltan {{count}} valores",
+      "invalid": "No válido",
+      "unreachable": "Inaccesible"
+    }
   }
 }

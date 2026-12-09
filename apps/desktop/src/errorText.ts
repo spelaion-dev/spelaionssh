@@ -67,7 +67,10 @@ export type Action =
   | "exportSnippets"
   | "importSnippets"
   | "run"
-  | "saveRun";
+  | "saveRun"
+  | "readCluster"
+  | "saveCluster"
+  | "openCluster";
 
 function actionText(t: TFunction<"shell">, action: Action): string {
   switch (action) {
@@ -195,6 +198,12 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.unpin");
     case "joinGroup":
       return t("shell:errors.actions.joinGroup");
+    case "readCluster":
+      return t("shell:errors.actions.readCluster");
+    case "saveCluster":
+      return t("shell:errors.actions.saveCluster");
+    case "openCluster":
+      return t("shell:errors.actions.openCluster");
     default: {
       const unknown: never = action;
       return unknown;

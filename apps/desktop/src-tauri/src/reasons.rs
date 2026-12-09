@@ -12,9 +12,9 @@
 use serde::Serialize;
 use specta::Type;
 use spelaionssh_config::{
-    AddedKeysError, FolderRoot, OpenFolderError, ProfileError, ProfileResolveError, QuickError,
-    ResolveError, SchemeError, SettingProblem, SettingsError, ShortcutProblem, ToolsWriteError,
-    TransferFileError, TrustError, UserFileError,
+    AddedKeysError, ClusterError, FolderRoot, OpenFolderError, ProfileError, ProfileResolveError,
+    QuickError, ResolveError, SchemeError, SettingProblem, SettingsError, ShortcutProblem,
+    ToolsWriteError, TransferFileError, TrustError, UserFileError,
 };
 use spelaionssh_core::agents::AgentAccessError;
 use spelaionssh_core::containers::{ContainerError, ContainerNameProblem};
@@ -226,6 +226,12 @@ pub enum ReasonItem {
     InvalidConnection {
         connection: String,
         problem: InvalidConnectionItem,
+    },
+    /// The file does not make a usable cluster entry (SSH-199): the configuration's own
+    /// English, not typed yet.
+    InvalidCluster {
+        cluster: String,
+        message: String,
     },
     /// It is a shell of this computer, not a server.
     LocalShellNotServer {
@@ -810,6 +816,31 @@ pub fn resolve(error: ResolveError) -> Reasoned {
     }
 }
 
+/// A cluster entry that does not resolve (SSH-199), as [`resolve`] words a connection: a team
+/// folder to trust, to review or to reach, and an entry not there, are variants of their own.
+pub fn cluster(error: ClusterError) -> Reasoned {
+    match error {
+        ClusterError::NotFound { .. } => Reasoned::Own(CommandError::NotFound),
+        ClusterError::Untrusted { folder } => Reasoned::Own(CommandError::TeamFolderUntrusted {
+            folder: root_text(&folder),
+        }),
+        ClusterError::Unreachable { folder } => {
+            Reasoned::Own(CommandError::TeamFolderUnreachable {
+                folder: root_text(&folder),
+            })
+        }
+        ClusterError::NeedsReview { key, .. } => Reasoned::Own(CommandError::TeamFolderChanged {
+            folder: key.folder.as_ref().map(root_text).unwrap_or_default(),
+        }),
+        ClusterError::MissingVariables { names } => ReasonItem::MissingVariables { names }.into(),
+        ClusterError::Invalid { key, message } => ReasonItem::InvalidCluster {
+            cluster: key.id,
+            message,
+        }
+        .into(),
+    }
+}
+
 /// A profile that does not make a route.
 pub fn profile_resolve(error: ProfileResolveError) -> ReasonItem {
     match error {
@@ -1159,6 +1190,7 @@ pub fn user_file(error: UserFileError) -> ReasonItem {
 pub fn onboarding(error: OnboardingError) -> Reasoned {
     match error {
         OnboardingError::Resolve(error) => resolve(error),
+        OnboardingError::Cluster(error) => cluster(error),
         OnboardingError::NotAsked { what } => ReasonItem::NotAsked { what }.into(),
         OnboardingError::Variables(error) => user_file(error).into(),
         OnboardingError::Keychain { source, .. } => keychain(source).into(),

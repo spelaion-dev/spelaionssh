@@ -300,6 +300,8 @@ export function reasonSaid(reason: ReasonItem): StateText {
       return { key, values: { connection: reason.connection }, lists: { problem: [invalidConnectionText(reason.problem)] } };
     case "notImportable":
       return { key, values: { file: reason.file }, lists: { problem: [importProblemText(reason.problem)] } };
+    case "invalidCluster":
+      return { key, values: { cluster: reason.cluster, message: reason.message } };
     case "localShellNotServer":
       return { key, values: { connection: reason.connection } };
     case "programNotFile":

@@ -8,6 +8,7 @@
 
 mod agents;
 mod at_hand;
+mod clusters;
 mod command_bar;
 mod connections;
 mod containers;
@@ -207,6 +208,12 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             kube::open_pod_session,
             kube::open_workload,
             kube::forward_pod_port,
+            clusters::cluster_fields,
+            clusters::add_cluster,
+            clusters::edit_cluster,
+            clusters::open_cluster,
+            clusters::cluster_missing_values,
+            clusters::give_cluster_values,
             kube::local_kubectl,
             kube::input_groups,
             settings::get_settings,

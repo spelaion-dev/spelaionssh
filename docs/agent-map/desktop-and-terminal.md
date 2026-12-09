@@ -268,6 +268,20 @@ filter is tested in `scripts/pods.test.mjs` to take under 4 ms. The smoke step w
 kubeconfig for testing/docker's k3s (`SMOKE_K3S`) and names `SMOKE_KUBECTL` in the settings, and
 drives the view from the keyboard; without a `kubectl` or the cluster it says it was skipped.
 Not here: a pod's files (SSH-97).
+Cluster entries in the tree (SSH-199, CONT-11): `ConnectionTree::clusters` lists each layer's
+entries with a state the configuration answers (`ClusterStateItem`: ready, untrusted, to review,
+missing values, invalid, unreachable; a file that does not load is `Broken`), read as generated;
+`tree.ts` puts them after each layer's servers as `cluster` rows. Opening one is `open_cluster`
+(through `reloaded`, so a pulled change is seen): `teamFolderChanged` shows `ReviewChanges` and
+retries on accept, a `missingVariables` reason asks with `MissingValues` (`of: { kind: "cluster" }`,
+`give_cluster_values`), and a resolved entry becomes `PodsOf { kind: "cluster", tab, opened }`:
+`clusterHost` (`src/clusters.ts`) makes the tab its pods open from, the server's or
+`THIS_MACHINE_KUBE`, with the entry's guarded type; `PodsPanel` starts at its context and
+namespace, keeping them even when unlisted so `kubectl` says what is wrong, and at its workload
+(`startWorkload`). Leaving the view goes back to the person's own clusters. `ClusterDialog` edits
+`ClusterFields`, which has no field for a `kubectl`, a kubeconfig or a credential, and saves
+with `add_cluster` (where, by `savePlaces`) or `edit_cluster`. The smoke step opens a team
+folder's entry at its namespace, then pulls a namespace change and expects the review first.
 Copy and paste (SSH-24): each system's keys, the terminal's menu, the mouse's buttons and
 select-to-copy as the settings say, and a paste of several lines that waits for the person,
 saying so on a guarded environment. A session on legacy algorithms names them in an amber

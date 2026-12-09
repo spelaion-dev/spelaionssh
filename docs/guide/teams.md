@@ -50,7 +50,7 @@ A new server's **Save in** offers your personal folder and every team folder you
 save in; **Move to…** moves a server between them. What you save from the app is yours, so it
 needs no review on your machine; your teammates review it in the repository. A server that
 changed in the folder since you trusted it is never saved over, deleted or moved out until you
-review the change.
+review the change. Cluster entries are saved the same way (**New cluster…**, **Edit…**).
 
 **Open read-only** keeps a folder from ever being offered as a place to save: its servers open
 in the editor with nothing to change (**View…**). **Allow saving here** undoes it.

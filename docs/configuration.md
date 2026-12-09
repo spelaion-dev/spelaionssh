@@ -1187,6 +1187,10 @@ app = "payments-api"
   (`clusters/payments.toml: namespace`). Its display name and description are not reviewed.
 - At most one of `[selector]` and `[workload]`; with neither, the entry means every pod of the
   namespace.
+- The app lists each entry in its folder's part of the tree and opens it in its Kubernetes view
+  (SSH-199); its editor saves one in your personal folder or a team folder you may save in, as
+  a server is saved: written as `[selector]` or `[workload]` inline tables, with the folder's
+  comments kept, and recorded as reviewed on your machine.
 
 ## Variables
 

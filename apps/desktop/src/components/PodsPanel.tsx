@@ -4,7 +4,8 @@ import { type CommandError, type ContainerSessionItem, commands, type PodItem, t
 import { environmentName } from "../environment";
 import { errorText } from "../errorText";
 import { shownKeys } from "../keymap";
-import { type PodsOf, type PodTab, podsFiltered, portOf, workloadKindKey } from "../pods";
+import { startWorkload } from "../clusters";
+import { hostOf, podKey, type PodsOf, type PodTab, podsFiltered, portOf, workloadKindKey } from "../pods";
 import type { OpenIn } from "./ContainersPanel";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
@@ -45,16 +46,20 @@ export function PodsPanel({
 }) {
   const { t } = useTranslation("shell");
   const id = useId();
-  const key = of.kind === "host" ? of.tab.key : null;
-  const guardedType = of.kind === "host" ? of.tab.guardedType : null;
+  const key = podKey(hostOf(of));
+  const guardedType = hostOf(of).guardedType;
+  // A cluster entry's view starts at its context, namespace and pods (SSH-199); the person may
+  // browse on from there.
+  const start = of.kind === "cluster" ? of.opened : null;
+  const startPending = useRef(start !== null);
   const [filter, setFilter] = useState("");
   const podList = useRef<HTMLUListElement>(null);
-  const loadingKey = of.kind === "host" ? "pods.loading" : "pods.loadingLocal";
+  const loadingKey = key === null ? "pods.loadingLocal" : "pods.loading";
   const [forwarding, setForwarding] = useState<{ readonly pod: string; readonly toPort: string; readonly port: string } | null>(null);
   const [contexts, setContexts] = useState<Listing<string>>({ kind: "loading" });
-  const [context, setContext] = useState<string | null>(null);
+  const [context, setContext] = useState<string | null>(start?.context ?? null);
   const [namespaces, setNamespaces] = useState<Listing<string>>({ kind: "loading" });
-  const [namespace, setNamespace] = useState<string | null>(null);
+  const [namespace, setNamespace] = useState<string | null>(start?.namespace ?? null);
   const [workloads, setWorkloads] = useState<Listing<WorkloadItem>>({ kind: "loading" });
   const [workload, setWorkload] = useState(0);
   const [pods, setPods] = useState<Listing<PodItem>>({ kind: "loading" });
@@ -78,7 +83,11 @@ export function PodsPanel({
         return;
       }
       setContexts({ kind: "loaded", items: result.data });
-      setContext((current) => (current !== null && result.data.includes(current) ? current : (result.data[0] ?? null)));
+      // An entry's context is kept even when the kubeconfig does not list it: `kubectl` then
+      // says so, rather than another cluster being shown in its place.
+      setContext((current) =>
+        current !== null && (result.data.includes(current) || current === start?.context) ? current : (result.data[0] ?? null),
+      );
     });
     return () => {
       live = false;
@@ -96,7 +105,11 @@ export function PodsPanel({
       }
       setNamespaces({ kind: "loaded", items: result.data });
       setNamespace((current) =>
-        current !== null && result.data.includes(current) ? current : result.data.includes("default") ? "default" : (result.data[0] ?? null),
+        current !== null && (result.data.includes(current) || current === start?.namespace)
+          ? current
+          : result.data.includes("default")
+            ? "default"
+            : (result.data[0] ?? null),
       );
     });
     return () => {
@@ -110,7 +123,9 @@ export function PodsPanel({
     void commands.hostKubeWorkloads(key, context, namespace).then((result) => {
       if (!live) return;
       setWorkloads(result.status === "ok" ? { kind: "loaded", items: result.data } : failed(result.error));
-      setWorkload(0);
+      const first = startPending.current && start !== null && result.status === "ok";
+      setWorkload(first ? startWorkload(result.data, start.pods) : 0);
+      if (first) startPending.current = false;
     });
     return () => {
       live = false;
@@ -277,7 +292,7 @@ export function PodsPanel({
   const forwardTo = forwarding ? portOf(forwarding.toPort, 1) : null;
   const forwardFrom = forwarding ? portOf(forwarding.port === "" ? "0" : forwarding.port, 0) : null;
   const content = contexts.kind === "failed" ? (
-    note(contexts, loadingKey, of.kind === "host" ? "pods.noContexts" : "pods.noContextsLocal", () => <></>)
+    note(contexts, loadingKey, key !== null ? "pods.noContexts" : "pods.noContextsLocal", () => <></>)
   ) : (
     <>
       {select("pods.context", contexts, context, (value) => {
@@ -384,7 +399,7 @@ export function PodsPanel({
         <button type="button" className="button" disabled={!currentPod} onClick={() => void openPod("logs")}>
           {t("containers.logs")}
         </button>
-        {of.kind === "local" && (
+        {key === null && (
           <button
             type="button"
             className="button"
@@ -498,6 +513,20 @@ export function PodsPanel({
             {header}
           </div>
           {content}
+          {dialogs}
+        </aside>
+      );
+    case "cluster":
+      // A cluster entry's view of the side panel, named after it.
+      return (
+        <aside id="kubernetes-panel" className="sidebar pods-panel" aria-labelledby={`${id}-title`} onKeyDown={onPanelKey}>
+          <div className="sidebar-header">
+            <h2 id={`${id}-title`} className="sidebar-title">
+              {t("clusters.panelTitle", { name: of.opened.name })}
+            </h2>
+            {header}
+          </div>
+          <div className="containers-side">{content}</div>
           {dialogs}
         </aside>
       );
