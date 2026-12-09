@@ -19,7 +19,8 @@
 // system's own shell opens in a pane beside the remote session and in a tab, and answers. And a
 // terminal's paths (SSH-58): the explorer beside it follows its shell's `cd` once the shell has the
 // snippet the explorer shows, and a name selected in it opens in the explorer and downloads to the
-// Downloads folder (a file of its own name, removed once it arrived).
+// Downloads folder (a file of its own name, removed once it arrived; on Linux, a Downloads folder
+// in the test's own folder).
 //
 //   node smoke/run.mjs
 //
@@ -176,8 +177,13 @@ function folders() {
   writeFileSync(teamFile, teamServer(TEAM_HOST_BEFORE));
   writeFileSync(join(team, ".spelaion", "servers", "named.toml"), namedServer("Team named"));
   writeFileSync(join(team, ".spelaion", "servers", "named2.toml"), namedServer("Team second"));
+  // Linux's Downloads folder, for the app's `user-dirs.dirs` (`env` below).
+  const configHome = join(top, "config");
+  mkdirSync(join(top, "downloads"), { recursive: true });
+  mkdirSync(configHome, { recursive: true });
+  writeFileSync(join(configHome, "user-dirs.dirs"), `XDG_DOWNLOAD_DIR="${join(top, "downloads")}"\n`);
   // The root as the app names it: its canonical path.
-  return { top, personal, data, team, teamFile, teamRoot: realpathSync.native(team) };
+  return { top, personal, data, configHome, team, teamFile, teamRoot: realpathSync.native(team) };
 }
 
 const dirs = folders();
@@ -189,6 +195,9 @@ const env = {
   // switches refuses to start ("the resource is in use").
   WEBVIEW2_USER_DATA_FOLDER: dirs.data,
   XDG_DATA_HOME: dirs.data,
+  // On Linux the Downloads folder is the one `user-dirs.dirs` names, and a runner has none: the
+  // app gets a configuration folder of its own whose Downloads folder is in the test's folder.
+  ...(process.platform === "linux" ? { XDG_CONFIG_HOME: dirs.configHome } : {}),
 };
 log(`app ${config.app}, driver ${config.driver}, server ${config.user}@${config.host}:${config.port}`);
 
