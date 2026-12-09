@@ -161,6 +161,10 @@ with `SPELAION_TEST_REQUIRE=1`.
   The MCP wire test `malformed_tool_arguments_are_audited_once_without_the_payload` covers each handler.
 - Host file reads check the byte limit again as content arrives. Directory reads stop on the
   first excess entry. A 60-second deadline includes opening the route and receiving the result.
+- A file read opens only a regular file, judged by what a link points at, as the open follows
+  it: a link to a file reads, and a link to a device or a folder is refused before anything is
+  opened, over SFTP and over commands.
+  - `crates/spelaionssh-mcp/tests/files.rs: read_file_follows_a_link_to_a_file_and_refuses_one_to_a_device_or_a_folder`
 - The person reads the audit in the app, filtered by server, tool and outcome.
   - `crates/spelaionssh-store/tests/audit.rs: entries_are_filtered_by_connection_tool_and_outcome`
   - `crates/spelaionssh-core/tests/agents_access.rs: the_audit_is_read_by_connection_tool_and_outcome`
