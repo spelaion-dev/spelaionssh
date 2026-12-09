@@ -2,7 +2,7 @@
 // name a server, what the Servers menu holds, and what opening one from it asks first.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { atHandOf, isEmpty, isPinned, menuItemsOf, NOTHING_AT_HAND, openingOf, serversMenu } from "../src/atHand.ts";
+import { atHandOf, isEmpty, isPinned, menuItemsOf, NOTHING_AT_HAND, openingOf, serversMenu, teamOfServer } from "../src/atHand.ts";
 import { buildTree } from "../src/tree.ts";
 import { typeNameIn } from "./texts.mjs";
 
@@ -37,14 +37,25 @@ test("a pinned or recent key whose file is gone or does not load is left out", (
 });
 
 test("a team folder's server with changes to review shows the review first; any other opens as from the tree", () => {
-  const changed = buildTree(listing(2), "en", typeNameIn("en"));
-  const opening = openingOf(teamDb, changed.teams);
+  const teams = buildTree(listing(2), "en", typeNameIn("en")).teams;
+  assert.equal(teamOfServer(teamDb, teams)?.item.root, TEAM);
+  assert.equal(teamOfServer(web, teams), null);
+  const opening = openingOf(teamDb, teams, 2);
   assert.equal(opening.kind, "review");
   assert.equal(opening.team.item.root, TEAM);
-  assert.deepEqual(openingOf(web, changed.teams), { kind: "open" });
+  assert.deepEqual(openingOf(web, teams, null), { kind: "open" });
   // As it is, or not trusted at all: it opens, and the core says why it does not connect.
-  assert.deepEqual(openingOf(teamDb, buildTree(listing(0), "en", typeNameIn("en")).teams), { kind: "open" });
-  assert.deepEqual(openingOf(teamDb, buildTree(listing(null), "en", typeNameIn("en")).teams), { kind: "open" });
+  assert.deepEqual(openingOf(teamDb, teams, 0), { kind: "open" });
+  assert.deepEqual(openingOf(teamDb, teams, null), { kind: "open" });
+});
+
+test("what the core says now decides, not the window's copy of the tree (SSH-242)", () => {
+  // Accepted a moment ago: the tree still counts two changes, the core none.
+  const stale = buildTree(listing(2), "en", typeNameIn("en")).teams;
+  assert.deepEqual(openingOf(teamDb, stale, 0), { kind: "open" });
+  // Changed a moment ago: the tree has none yet, the core one.
+  const behind = buildTree(listing(0), "en", typeNameIn("en")).teams;
+  assert.equal(openingOf(teamDb, behind, 1).kind, "review");
 });
 
 test("the Servers menu holds the pinned, the recent and then the whole tree, each group apart", () => {

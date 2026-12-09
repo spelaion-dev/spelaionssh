@@ -2429,11 +2429,6 @@ function steps() {
         // The dialog reads the review after it opens: wait for its item.
         const reviewed = await page.waitForDialog("legacy_algorithms");
         if (!reviewed.startsWith("Changes in smoke-team")) throw new Error(`the review is not the team folder's: ${reviewed}`);
-        // The window reads the tree again, the folder trusted, when the core says its files changed:
-        // the Servers menu below opens the server once it has (SSH-235).
-        await driver.evaluate(`(() => { const tauri = window.__TAURI_INTERNALS__; window.__smokeTreeChanged = false;
-          const handler = tauri.transformCallback(() => { window.__smokeTreeChanged = true; });
-          return tauri.invoke('plugin:event|listen', { event: 'connections-changed', target: { kind: 'Any' }, handler }).then(() => true); })()`);
         await page.clickButton("Accept all (1)");
         await page.waitForDialog("Nothing changed since you trusted this folder.");
         await page.clickButton("Close");
@@ -2442,11 +2437,8 @@ function steps() {
         await page.answerSecret(config.password, "Log in");
         await page.waitForStatus("Connected");
         await page.closeTab("Team web", { asks: true });
-        // The title bar's Servers menu has it first too (SSH-235), and opens it the same way, once
-        // the window has read the accepted folder: one more read of the tree after the core's
-        // event, and a frame, put the window's own read before it.
-        await page.waitFor("the tree read again after the accept", `window.__smokeTreeChanged`);
-        await driver.evaluate(`window.__TAURI_INTERNALS__.invoke('list_connections').then(() => new Promise((drawn) => requestAnimationFrame(() => drawn(true))))`);
+        // The title bar's Servers menu has it first too (SSH-235), and opens it the same way, at once:
+        // the change was just accepted, and it is not asked about again (SSH-242).
         await page.clickButton("Servers");
         const atTop = await page.waitFor("the Servers menu", `document.querySelector('.title-bar .menu [role=menuitem]')?.textContent.trim()`);
         if (atTop !== "Team web") throw new Error(`the Servers menu does not start with the pinned server: ${atTop}`);

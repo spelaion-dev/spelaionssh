@@ -541,3 +541,25 @@ fn a_pull_that_turns_the_legacy_algorithms_on_is_marked() {
         .weakens_connection()
     );
 }
+
+/// SSH-242: the window asks for the folder's review when a server of it is opened, straight
+/// after the person accepted its change: that next load reads nothing to review and the server
+/// resolves, with no wait for the files' watcher.
+#[test]
+fn a_server_opened_straight_after_its_change_is_accepted_is_not_reviewed_again() {
+    let fx = Fixture::new();
+    fx.trust();
+    fx.team_file(
+        "servers/prod/web.toml",
+        "schema_version = 1\nname = \"Web\"\nhost = \"web2.internal\"\n",
+    );
+    let shown = fx.review();
+    assert_eq!(shown.len(), 1);
+    assert!(matches!(
+        fx.resolve("prod/web"),
+        Err(ResolveError::NeedsReview { .. })
+    ));
+    fx.accept(&shown).unwrap();
+    assert!(fx.review().is_empty());
+    fx.resolve("prod/web").unwrap();
+}

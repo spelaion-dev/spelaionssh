@@ -297,7 +297,10 @@ server that loads, lays out the Servers menu (`serversMenu`, and `menuItemsOf` f
 title bar's Servers menu; the "Servers menu" command opens it from the keyboard. All three open
 through App's `openAtHand`:
 a team folder's server with changes to review shows `ReviewChanges` first and opens once
-something was accepted; any other opens as from the tree. Not built: the taskbar's jump list and
+something was accepted; any other opens as from the tree. Whether there are changes is asked of
+the core when the server is opened (`team_folder_review`, `openingOf`), never read from the
+window's tree, which is read again only when the files' watcher says so (every 2 s) and so may
+say a change just accepted is still there (SSH-242). Not built: the taskbar's jump list and
 the dock's menu, which need `unsafe` code or a dependency nobody has reviewed (SSH-205 decides
 how), and with them the setting that keeps recent servers out of those places.
 
