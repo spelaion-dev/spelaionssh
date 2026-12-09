@@ -922,6 +922,10 @@ prompt `Question::ToolBeforeConnecting` (SSH-129).
   never a value.
 - A `Secret` is not serializable and prints as `***`. No error message, log line, audit
   entry, event or MCP result holds one; a test in each of those places says so.
+- A `Secret` is wiped (`zeroize`) when dropped, each clone too. A buffer built from one (a
+  proxy's handshake, the line written to `sudo`, a password program's output) is a
+  `Zeroizing` buffer sized before it is filled, so growing it leaves no copy behind. What is
+  handed to russh or the keychain is theirs: those copies are not ours to wipe.
 
 ## Store and MCP
 

@@ -646,7 +646,10 @@ async fn start_sudo(
         .await
         .map_err(|error| FilesError::Unavailable(error.to_string()))?;
     if let Some(password) = password {
-        let mut line = password.expose().as_bytes().to_vec();
+        // Wiped once written; sized first, so growing it leaves no copy behind.
+        let text = password.expose().as_bytes();
+        let mut line = zeroize::Zeroizing::new(Vec::with_capacity(text.len() + 1));
+        line.extend_from_slice(text);
         line.push(b'\n');
         channel
             .write(&line)

@@ -490,6 +490,9 @@ fn capture(program: &str, mut command: std::process::Command) -> Result<String, 
     let value = String::from_utf8(output.stdout).map_err(|_| {
         ProgramFailure::new(format!("{program} printed something that is not text"))
     })?;
+
+    // The password with its line end: wiped once the password is copied out of it.
+    let value = zeroize::Zeroizing::new(value);
     Ok(value.trim_end_matches(['\r', '\n']).to_owned())
 }
 
