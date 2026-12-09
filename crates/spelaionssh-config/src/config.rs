@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use crate::agents::{AgentTarget, AgentsState, load_agents};
 use crate::atomic;
 use crate::clusters::{
-    CLUSTERS_DIR, ClusterEntry, ClusterKey, ClusterState, cluster_label, find_clusters,
-    snapshot_of_cluster,
+    CLUSTERS_DIR, ClusterEntry, ClusterFile, ClusterKey, ClusterState, cluster_label,
+    find_clusters, snapshot_of_cluster,
 };
 use crate::folder::{self, SERVERS_DIR, TEAM_DIR};
 use crate::inherit::{Field, InheritedServer, inherit};
@@ -2045,6 +2045,74 @@ impl Config {
         Self::record(&mut trust, key, Some(server));
         save_trust(&self.personal, &trust)?;
         Ok(file)
+    }
+
+    /// Saves `cluster` as `key`, in its layer, as [`save_server`](Self::save_server) saves a
+    /// server (SSH-199): a new file, or an existing one keeping its comments and order. In a
+    /// team folder it is refused unless the folder is open, writable and trusted and the entry
+    /// is as it was trusted (or new); the snapshot of what was written is recorded, so the
+    /// person's own save needs no review.
+    pub fn save_cluster(
+        &self,
+        key: &ClusterKey,
+        cluster: &ClusterFile,
+    ) -> Result<PathBuf, LayerError> {
+        let Some(root) = &key.folder else {
+            return Ok(save::save_cluster(
+                &self.clusters_dir(None),
+                &key.id,
+                cluster,
+            )?);
+        };
+        let mut trust = self.writable(root)?;
+        self.cluster_unchanged(&trust, key)?;
+        let file = save::save_cluster(&self.clusters_dir(Some(root)), &key.id, cluster)?;
+        let text = root.as_path().display().to_string();
+        if let Some(folder) = trust.folders.iter_mut().find(|folder| folder.root == text) {
+            set_snapshot(
+                &mut folder.clusters,
+                key.id.clone(),
+                Some(snapshot_of_cluster(cluster)),
+            );
+        }
+        save_trust(&self.personal, &trust)?;
+        Ok(file)
+    }
+
+    /// The `clusters/` of the layer `folder`: the personal folder (`None`) or a team folder's.
+    pub(crate) fn clusters_dir(&self, folder: Option<&FolderRoot>) -> PathBuf {
+        match folder {
+            None => self.personal.join(CLUSTERS_DIR),
+            Some(root) => root.as_path().join(TEAM_DIR).join(CLUSTERS_DIR),
+        }
+    }
+
+    /// Refuses a team cluster that is not as it was trusted, as [`Self::unchanged`] refuses a
+    /// server: one that changed, or is new and never reviewed. One that is not there is free.
+    fn cluster_unchanged(&self, trust: &TrustFile, key: &ClusterKey) -> Result<(), LayerError> {
+        let Some(root) = &key.folder else {
+            return Ok(());
+        };
+        let Some(entry) = self.cluster_entry(key) else {
+            return Ok(());
+        };
+        let snapshot = trust
+            .folders
+            .iter()
+            .find(|folder| folder.root == root.as_path().display().to_string())
+            .and_then(|folder| folder.clusters.get(&key.id));
+        let as_trusted = match &entry.state {
+            ClusterState::Loaded(cluster) => snapshot == Some(&snapshot_of_cluster(cluster)),
+            ClusterState::Broken(_) => snapshot.is_none(),
+            ClusterState::Unreachable => return Err(LayerError::Unreachable(root.clone())),
+        };
+        if as_trusted {
+            Ok(())
+        } else {
+            Err(LayerError::NeedsReview {
+                item: ReviewItem::Cluster(key.id.clone()).label(),
+            })
+        }
     }
 
     /// Deletes server `key`'s file, in its layer; in a team folder, its snapshot too.
