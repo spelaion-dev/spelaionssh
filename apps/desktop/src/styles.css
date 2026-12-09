@@ -1808,7 +1808,7 @@ button {
 .settings-nav-item:hover {
   background: var(--hover);
 }
-.settings-nav-item[aria-current="page"] {
+.settings-nav-item[aria-selected="true"] {
   color: var(--fg);
   background: var(--accent-soft);
   font-weight: 600;

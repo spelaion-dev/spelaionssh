@@ -367,6 +367,12 @@ only for the personal folder and hides host, route, session, files and forwards 
   (`docs/website/ssh/`) are made by `smoke/guide-shots.mjs`, in both themes, over CDP like the
   smoke test (Windows only). A change that moves what a picture shows makes them again; a page
   of the guide that names a control the app renames changes with it.
+- One tab stop per group (SSH-210): the activity bar is a `role="toolbar"` and Settings'
+  categories a vertical `role="tablist"` whose tabs control one `role="tabpanel"`, each with a
+  roving tabindex. `src/roving.ts` (`scripts/roving.test.mjs`) says where ↑ ↓ Home End move and
+  which control holds the tab stop; choosing a category with the arrows chooses it at once.
+  The smoke test presses the keys as a person does (`driver.pressKey`, CDP's key events and
+  WebDriver's keys) and checks that Tab leaves each group in one step.
 - A session's environment type (SSH-131, CONN-3): `Tab::environment` (name and tone, from the
   listing's `EnvironmentItem::Type`), a badge in the tab strip and in `.pane-header` above the
   terminal. The name is an `EnvironmentNameItem` (ADR-027, SSH-187): every place that shows
