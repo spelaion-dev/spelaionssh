@@ -123,16 +123,17 @@ enum Kill {
 /// one holds open), but their command lines and parents can be read. It kills that process, or
 /// its parent, and prints `killed <pid>`; with none, or more than one, it kills nothing and says
 /// so.
-fn killer(partial: &str, kill: Kill) -> String {
+fn killer(directory: &str, kill: Kill) -> String {
     let victim = match kill {
         Kill::Channel => "$pid",
         Kill::Connection => "$(awk '/^PPid:/ { print $2 }' /proc/$pid/status)",
     };
     format!(
-        "f='{partial}'; end=$(($(date +%s) + 50))\n\
+        "end=$(($(date +%s) + 50))\n\
          base=$(ls /proc | grep -E '^[0-9]+$' | sort -n | tail -n 1)\n\
          echo watching\n\
          while [ $(date +%s) -lt $end ]; do\n\
+           set -- '{directory}'/.spelaion-upload-*/part-*; f=$1\n\
            s=$(stat -c %s \"$f\" 2>/dev/null || echo 0)\n\
            if [ \"$s\" -gt {KILL_AFTER} ]; then\n\
              found=''\n\
@@ -144,6 +145,7 @@ fn killer(partial: &str, kill: Kill) -> String {
              set -- $found\n\
              if [ $# -ne 1 ]; then echo \"sftp-servers started meanwhile: $found\"; exit 1; fi\n\
              pid=$1; victim={victim}; kill -KILL $victim && echo killed $victim\n\
+             printf 'file %s\\n' \"$f\"\n\
              exit 0\n\
            fi\n\
            sleep 0.01\n\
@@ -244,12 +246,11 @@ async fn upload_and_kill(
     setup: &Setup,
     kill: Kill,
     local: &Path,
-) -> (TransferFailure, RemotePath, std::path::PathBuf) {
+) -> (TransferFailure, RemotePath, TransferId) {
     let source = local.join("big.bin");
     big_file(&source, MEGABYTES);
     let remote = RemotePath::from(format!("{}/big.bin", setup.base).as_str());
-    let partial = format!("{}/big.bin.spelaion-part", setup.base);
-    let killing = start_on_target(&setup.keys, &killer(&partial, kill), "watching").await;
+    let killing = start_on_target(&setup.keys, &killer(&setup.base, kill), "watching").await;
     let id = setup.core.transfers().add(
         setup.key.clone(),
         setup.files.clone(),
@@ -262,13 +263,17 @@ async fn upload_and_kill(
     let state = finished(setup.core.transfers(), id).await;
     let said = killing.await.unwrap();
     assert!(said.contains("\nkilled "), "the script: {said:?}");
+    let partial = said
+        .lines()
+        .find_map(|line| line.strip_prefix("file "))
+        .unwrap();
     let TransferState::Failed { failure } = state else {
         panic!("the upload went on: {state:?}");
     };
     let message = failure.to_string();
     assert!(!message.contains("sender dropped"), "{message}");
     assert!(!message.contains("session closed"), "{message}");
-    (failure, RemotePath::from(partial.as_str()), source)
+    (failure, RemotePath::from(partial), id)
 }
 
 /// The transfer's `sftp-server` killed: the server closed the file channel, the message says so
@@ -280,17 +285,18 @@ async fn a_closed_file_channel_says_so_and_resuming_continues() {
         return;
     };
     let local = tempfile::tempdir().unwrap();
-    let (failure, partial, source) = upload_and_kill(&setup, Kill::Channel, local.path()).await;
+    let (failure, partial, id) = upload_and_kill(&setup, Kill::Channel, local.path()).await;
+    let remote = RemotePath::from(format!("{}/big.bin", setup.base).as_str());
     assert_eq!(
         failure,
         TransferFailure::ChannelClosed {
-            path: partial.display(),
+            path: remote.display(),
             server: "target".into(),
         }
     );
     assert_eq!(
         failure.to_string(),
-        format!("{}: target closed the file channel", partial.display())
+        format!("{}: target closed the file channel", remote.display())
     );
 
     let had = setup
@@ -301,16 +307,11 @@ async fn a_closed_file_channel_says_so_and_resuming_continues() {
         .size
         .unwrap();
     assert!(had > KILL_AFTER, "{had}");
-    let remote = RemotePath::from(format!("{}/big.bin", setup.base).as_str());
-    let id = setup.core.transfers().add(
-        setup.key.clone(),
-        setup.files.clone(),
-        Job::Upload {
-            local: source,
-            remote: remote.clone(),
-        },
-        WhenExists::Resume,
-    );
+    setup
+        .core
+        .resume_transfer(id, Arc::new(NonInteractive))
+        .await
+        .unwrap();
     let total = MEGABYTES * 1024 * 1024;
     assert_eq!(
         finished(setup.core.transfers(), id).await,
@@ -320,6 +321,10 @@ async fn a_closed_file_channel_says_so_and_resuming_continues() {
         }
     );
     assert_eq!(setup.files.stat(&remote).await.unwrap().size, Some(total));
+    assert!(matches!(
+        setup.files.lstat(&partial).await,
+        Err(spelaionssh_core::files::FilesError::NoSuchFile { .. })
+    ));
     run_on_target(&setup.keys, &format!("rm -rf {}", setup.base)).await;
 }
 
@@ -332,17 +337,18 @@ async fn a_lost_connection_says_so() {
         return;
     };
     let local = tempfile::tempdir().unwrap();
-    let (failure, partial, _) = upload_and_kill(&setup, Kill::Connection, local.path()).await;
+    let (failure, _, _) = upload_and_kill(&setup, Kill::Connection, local.path()).await;
+    let remote = RemotePath::from(format!("{}/big.bin", setup.base).as_str());
     assert_eq!(
         failure,
         TransferFailure::ConnectionLost {
-            path: partial.display(),
+            path: remote.display(),
             server: "target".into(),
         }
     );
     assert_eq!(
         failure.to_string(),
-        format!("{}: the connection to target was lost", partial.display())
+        format!("{}: the connection to target was lost", remote.display())
     );
     run_on_target(&setup.keys, &format!("rm -rf {}", setup.base)).await;
 }

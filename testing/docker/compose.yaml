@@ -88,6 +88,10 @@ services:
     environment:
       ROLE: target
       HOSTKEY: target
+    # A team's shared folder on a filesystem of its own: setgid, and its group ("team", which
+    # "spelaion" is in) may write in it.
+    tmpfs:
+      - /srv/team:mode=2775,gid=4242
     ports:
       - "127.0.0.1:24222:22"
       # The same server with MaxSessions 1.

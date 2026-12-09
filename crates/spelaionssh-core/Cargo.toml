@@ -69,8 +69,9 @@ spelaionssh-config.workspace = true
 log = { version = "0.4", features = ["std"] }
 # Only to check that the secrets read cannot be serialized.
 serde.workspace = true
-# tests/download_names.rs: an SSH server of the test's own, whose SFTP server lists names
-# that are paths. The version spelaion-transport uses, so it stays one copy.
+# tests/download_names.rs and tests/upload_staging.rs: an SSH server of the test's own, whose
+# SFTP server lists names that are paths, answers as Windows' OpenSSH does, or plays another
+# account acting at the worst moment. The version spelaion-transport uses, so it stays one copy.
 russh = { version = "0.66", default-features = false }
 # The addresses of testing/docker, or a loud skip.
 spelaionssh-testing.workspace = true

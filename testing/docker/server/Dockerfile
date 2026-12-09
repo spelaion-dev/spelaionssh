@@ -12,6 +12,9 @@ RUN apk add --no-cache openssh-server openssh-keygen openssh-sftp-server busybox
  && adduser -D -s /bin/sh spelaion \
  # The target's password; the bastions refuse passwords. Also the Telnet login.
  && echo 'spelaion:spelaion-test' | chpasswd \
+ # A team's group: the target's /srv/team is its shared folder, setgid, on a filesystem of its
+ # own (compose.yaml), where an upload is staged and renamed (SSH-255).
+ && addgroup -g 4242 team && addgroup spelaion team \
  # Browsing files as another user (SSH-59): "spelaion" may start the SFTP program as root with
  # no password, "spelaion-sudo" (the same keys, the same password) only with its password;
  # neither may run anything else through sudo. root's own file is what neither reads as itself.

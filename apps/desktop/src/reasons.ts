@@ -354,6 +354,7 @@ export function reasonSaid(reason: ReasonItem): StateText {
     case "noSuchFile":
     case "permissionDenied":
     case "notARegularFile":
+    case "uploadNotProtected":
     case "fileTimedOut":
     case "notAFolder":
     case "nameNotLocal":

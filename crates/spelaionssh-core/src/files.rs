@@ -34,8 +34,10 @@ use crate::routes::{Asker, BeforeRun, Lease, Routes, Unavailable};
 
 mod for_agent;
 mod in_container;
+mod upload;
 
 pub use in_container::{FileAction, Inside};
+pub(crate) use upload::{SftpUpload, Source};
 
 /// Seconds an SFTP request may wait for its reply before its channel is replaced.
 const REQUEST_TIMEOUT_SECS: u64 = 15;
@@ -203,6 +205,13 @@ pub enum FilesError {
     PermissionDenied { path: String },
     #[error("{path}: {message}")]
     Failed { path: String, message: String },
+    /// An upload's temporary file could not be kept to itself on the server: its private
+    /// staging folder was not, or stopped being, a folder of this account's that no one else
+    /// may enter. Nothing was renamed over `path`.
+    #[error(
+        "{path}: the server could not keep the upload's temporary file to itself, so nothing was replaced"
+    )]
+    UploadNotProtected { path: String },
     /// A folder being downloaded lists a name that cannot be one name of this computer's (a
     /// `/`, `..`, a Windows device or stream), so nothing of it is written.
     #[error(
@@ -1608,46 +1617,27 @@ impl Files {
         let mut input = tokio::fs::File::open(local)
             .await
             .map_err(|error| local_error(local, &error))?;
-        let mut partial = remote.as_bytes().to_vec();
-        partial.extend_from_slice(b".spelaion-part");
-        let partial = RemotePath(partial);
+        let source = Source::of(&input, local).await?;
         let session = self.transfer_session().await?;
+        let (stage, mut file) = SftpUpload::create(self, &session, remote, source).await?;
         let written = async {
-            let mut file = match session
-                .sftp
-                .open_with_flags(
-                    partial.as_bytes(),
-                    OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE,
-                )
-                .await
-            {
-                Ok(file) => file,
-                Err(error) => return Err(session.sftp_failed(&partial, error).await),
-            };
             let copied = match tokio::io::copy(&mut input, &mut file).await {
                 Ok(copied) => copied,
-                Err(error) => return Err(session.io_failed(&partial, &error).await),
+                Err(error) => return Err(session.io_failed(remote, &error).await),
             };
             if let Err(error) = file.shutdown().await {
-                return Err(session.io_failed(&partial, &error).await);
+                return Err(session.io_failed(remote, &error).await);
             }
+            stage.publish(self, true, copied).await?;
             Ok::<u64, FilesError>(copied)
         }
         .await;
+        drop(file);
         let _ = session.sftp.close().await;
-        match written {
-            Ok(copied) => {
-                if let Err(error) = self.rename(&partial, remote, true).await {
-                    let _ = self.remove_file(&partial).await;
-                    return Err(error);
-                }
-                Ok(copied)
-            }
-            Err(error) => {
-                let _ = self.remove_file(&partial).await;
-                Err(error)
-            }
+        if written.is_err() {
+            stage.cleanup(self).await;
         }
+        written
     }
 }
 
@@ -1901,7 +1891,7 @@ fn directory_entries(name: russh_sftp::protocol::Name) -> impl Iterator<Item = E
 
 /// Every script, for the test that checks what they hold.
 #[cfg(test)]
-const SCRIPTS: [&str; 14] = [
+const SCRIPTS: [&str; 18] = [
     LIST,
     STAT,
     STAT_FOLLOWED,
@@ -1916,6 +1906,10 @@ const SCRIPTS: [&str; 14] = [
     CHANGE_MODE,
     MAKE_SYMLINK,
     MAKE_HARDLINK,
+    upload::MAKE_PRIVATE,
+    upload::SCP_IN_PRIVATE,
+    upload::PUBLISH_PRIVATE,
+    upload::REMOVE_PAYLOAD,
 ];
 
 /// One line of `stat -c '%f %s %Y %X %u %g …'`: the metadata, and what follows (the name).
@@ -2305,34 +2299,29 @@ impl Files {
             .await
             .map_err(|error| local_error(local, &error))?
             .len();
-        let mut partial = remote.as_bytes().to_vec();
-        partial.extend_from_slice(b".spelaion-part");
-        let partial = RemotePath::new(partial);
+        let stage = upload::ShellUpload::create(self, remote).await?;
+        let command = self
+            .opener
+            .command(&stage.command(upload::SCP_IN_PRIVATE)?, true);
         let result = async {
             let opened = self.opener.session(self.opener.route()?, asker).await?;
             let mut channel = opened.channel;
             channel
-                .exec(&format!("scp -t -- {}", quote(&partial)?))
+                .exec(&command)
                 .await
                 .map_err(|error| FilesError::Unavailable(crate::Unreached::transport(&error)))?;
             let mut reader = ScpReader {
                 channel,
                 buffer: std::collections::VecDeque::new(),
             };
-            reader.answer(&partial).await?;
-            let name = partial
-                .as_bytes()
-                .rsplit(|byte| *byte == b'/')
-                .next()
-                .map(|name| String::from_utf8_lossy(name).into_owned())
-                .unwrap_or_default();
-            let header = format!("C0644 {size} {name}\n");
+            reader.answer(remote).await?;
+            let header = format!("C0644 {size} {}\n", stage.name);
             reader
                 .channel
                 .write(header.as_bytes())
                 .await
                 .map_err(|e| FilesError::Unavailable(crate::Unreached::transport(&e)))?;
-            reader.answer(&partial).await?;
+            reader.answer(remote).await?;
             let mut buffer = vec![0u8; 256 * 1024];
             let mut sent = 0u64;
             while sent < size {
@@ -2355,7 +2344,7 @@ impl Files {
                     // The server's scp ended before reading the file (SSH-228): what it said
                     // is the reason, and the upload fails either way.
                     spelaion_transport::Sent::FarEnded => {
-                        reader.answer(&partial).await?;
+                        reader.answer(remote).await?;
                         return Err(FilesError::Failed {
                             path: remote.display(),
                             message: format!(
@@ -2372,27 +2361,14 @@ impl Files {
                 .write(&[0])
                 .await
                 .map_err(|e| FilesError::Unavailable(crate::Unreached::transport(&e)))?;
-            reader.answer(&partial).await?;
+            reader.answer(remote).await?;
             let _ = reader.channel.eof().await;
             drop(reader);
             drop(opened.lease);
             Ok::<(u64, bool), FilesError>((sent, false))
         }
         .await;
-        match result {
-            Ok((sent, false)) => {
-                self.rename(&partial, remote, true).await?;
-                Ok((sent, false))
-            }
-            Ok((sent, true)) => {
-                let _ = self.remove_file(&partial).await;
-                Ok((sent, true))
-            }
-            Err(error) => {
-                let _ = self.remove_file(&partial).await;
-                Err(error)
-            }
-        }
+        stage.finish(self, result).await
     }
 }
 

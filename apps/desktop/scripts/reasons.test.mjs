@@ -333,6 +333,7 @@ const reasons = [
   [{ kind: "permissionDenied", path: "/etc/x" }, ["/etc/x"]],
   [{ kind: "fileFailed", path: "/etc/x", detail: "Failure" }, ["/etc/x", "Failure"]],
   [{ kind: "notARegularFile", path: "/dev/null" }, ["/dev/null"]],
+  [{ kind: "uploadNotProtected", path: "/srv/team/plan.txt" }, ["/srv/team/plan.txt"]],
   [{ kind: "unsafeName", folder: "/srv/shared", name: "NUL.txt" }, ["/srv/shared", "NUL.txt"]],
   [{ kind: "fileTimedOut", path: "/etc/x" }, ["/etc/x"]],
   [{ kind: "connectionLost", path: "/etc/x", server: "web" }, ["/etc/x", "web"]],
