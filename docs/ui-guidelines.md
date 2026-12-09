@@ -381,8 +381,8 @@ in. A new action is added to this table in the same change.
 | Settings' Color schemes | the schemes | Duplicate, a scheme's colors, Save scheme, Undo changes, Delete… |
 | The command bar (SSH-44), under the workspace | one line for the sessions ticked, in any window, without a group | a box per session; Send line (asks first, naming them, when a production server is ticked); Close the command bar |
 | The snippet bar (SSH-73), above the workspace, when a snippet is pinned | the snippets pinned as buttons | a snippet's button sends it to the session in front (its dialog opens when it cannot go straight) |
-| A snippet's dialog (SSH-73), from the palette | where one snippet goes | This session / Its input group / Sessions I choose; the line each session will get, or why it gets none (a value someone else wrote, SSH-238); Send (asks first, naming them, for a production server) |
-| The command runner (SSH-139), from the palette or a folder's menu | one command on many servers | filter, Tick those shown, Untick all; a snippet; Review (each server's line, those that ask first apart, those that get no line apart with why); Run it (asks apart for those); a row's Output and Run again; Save; Stop; Close (its results are let go) |
+| A snippet's dialog (SSH-73), from the palette | where one snippet goes | This session / Its input group / Sessions I choose; the line each session will get, or why none gets it (a value someone else wrote, SSH-245); Send (asks first, naming them, for a production server) |
+| The command runner (SSH-139), from the palette or a folder's menu | one command on many servers | filter, Tick those shown, Untick all; a snippet; Review (each server's line, those that ask first apart; a value someone else wrote refuses the whole run, saying which and why); Run it (asks apart for those); a row's Output and Run again; Save; Stop; Close (its results are let go) |
 | Settings' Snippets | the person's snippets | search; Add a snippet; a snippet's Edit and Delete…; Export, Import |
 
 - An option of one connection belongs in its form, one of one session in that session's tab,

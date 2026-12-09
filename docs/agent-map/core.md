@@ -230,11 +230,13 @@ before joining.
   set here and nowhere else: `server_values` marks a team folder's connection (`key.folder`)
   and any container's or pod's name `Elsewhere`; `LocalStart::name_from` is `Elsewhere` for
   `open_local` (a local container's engine names it) and for a team folder's saved shell's
-  name, the person's for a shell named by settings or by its program. A session whose value is
-  refused gets `SnippetFor::Refused` (shown in the preview, listed in `SnippetSent::refused`,
-  never asked about as a production server, never sent); the others still get theirs.
+  name, the person's for a shell named by settings or by its program. When any chosen
+  session's value is refused (SSH-245), `snippet_lines` checks every session first and returns
+  `SnippetSendError::Refused` naming each one, before the production question: the preview and
+  the send both refuse, and no session gets the line.
   `tests/command_bar.rs` covers it with local stand-ins, and a trusted team folder with a
-  server per hostile value and one renamed after trust; `tests/snippets.rs` (the target as `127.0.0.1` and `localhost`) sends
+  server per hostile value (each beside clean sessions, one of them connected and watched to
+  get nothing) and one renamed after trust; `tests/snippets.rs` (the target as `127.0.0.1` and `localhost`) sends
   `${server.host}` to a group's two members and each gets its own host.
 - The command runner (SSH-139, `src/runner.rs`, ADR-011's code): `Runs` (in `Shared`, every
   window's) keeps each run's `RunSummary`, outputs and a `watch` stop; `Runs::set` is the one
@@ -247,10 +249,10 @@ before joining.
   it runs on twelve names of it (`s01`…`s10`, `fails`, a port nothing listens on), stops a run
   with two of six running (2 `Stopped`, 4 `NotRun`), checks that a production server's mark
   is written only after `ServersAndGuarded`, and the time limit (a terminal's `read`) and the
-  output cut. `plan_run` keeps a server whose value fails the allowlist (SSH-238) in
-  `Plan::refused`; `runnable` leaves it out of `start_run` and `run_again`, and refuses with
-  `PlanError::Refused` when none is left. Its test, with no server, plans every hostile value
-  through a trusted team folder and starts a run of a clean server and a renamed one.
+  output cut. `plan_run` refuses the whole plan with `PlanError::Refused` (every server whose
+  value fails the allowlist, SSH-238 and SSH-245), so `start_run` and `run_again` start
+  nothing. Its test, with no server, plans and starts every hostile value beside clean servers
+  through a trusted team folder, and a renamed server.
 - Login commands (SSH-73, `src/login_commands.rs`): `Actor::login` is set by each SSH login in
   `live_ssh` and by nothing else; `connected` wakes at `LoginCommands::due` (first output, then
   `SETTLE` of quiet; while `Queries::waiting`, the cursor answer first; `SILENT` and

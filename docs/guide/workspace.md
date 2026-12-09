@@ -241,8 +241,9 @@ servers. Tick servers with the filter and **Tick those shown**, write one line o
 snippet, and press **Review**. `${server.name}`, `${server.host}`, `${server.port}`,
 `${server.user}` and `${server.tags}` are each server's own, as in a snippet; `$$` writes a `$`.
 A value a team folder wrote goes in only when it holds nothing but ASCII letters, digits and
-`. _ - : @ /` and does not start with `-`. A server with any other value gets no line. The
-review lists it apart and says which value and why, and the command never runs on it.
+`. _ - : @`, does not start with `-` or `@`, and is not only dots. When one server's value is
+anything else, the command runs on no server: **Review** says which server, which value and
+why. Your own servers' values go as you wrote them.
 
 The review shows the command as each server will get it. Nothing has run yet. Servers whose
 environment type asks first, such as Production, are listed apart. **Run it** asks about those

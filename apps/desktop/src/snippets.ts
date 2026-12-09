@@ -3,13 +3,13 @@
 // configuration reads and writes the files and checks every line; the core makes each
 // session's line and sends it. Nothing here sends anything.
 import type { TFunction } from "i18next";
-import type { ServerFieldItem, SnippetDraft, SnippetItem, ValueRefusalItem } from "./bindings";
+import type { RefusedValueItem, ServerFieldItem, SnippetDraft, SnippetItem, ValueRefusalItem } from "./bindings";
 import { type CommandId, isShortcut, RESERVED } from "./keymap.ts";
 
 export type Snippet = SnippetItem;
 
-/** Why `session` gets no line (SSH-238): its `field`, which the person did not write (a team
- *  folder's, a container's), cannot go into one. The core decided it; this only words it. */
+/** Why `session`'s `field`, which the person did not write (a team folder's, a container's),
+ *  cannot go into a line (SSH-238, SSH-245). The core decided it; this only words it. */
 export function valueRefusalText(
   t: TFunction<"shell">,
   session: string,
@@ -22,6 +22,10 @@ export function valueRefusalText(
         return t("shell:snippets.refusedEmpty");
       case "leadingDash":
         return t("shell:snippets.refusedDash");
+      case "leadingAt":
+        return t("shell:snippets.refusedAt");
+      case "onlyDots":
+        return t("shell:snippets.refusedDots");
       case "character":
         return t("shell:snippets.refusedCharacter", {
           code: `U+${reason.codePoint.toString(16).toUpperCase().padStart(4, "0")}`,
@@ -32,7 +36,14 @@ export function valueRefusalText(
       }
     }
   })();
-  return t("shell:snippets.refused", { session, variable: `\${server.${field}}`, why });
+  return t("shell:snippets.refusedValue", { session, variable: `\${server.${field}}`, why });
+}
+
+/** Why a snippet goes to no session (SSH-245): every chosen session whose value was refused. */
+export function refusedSnippetText(t: TFunction<"shell">, refused: readonly RefusedValueItem[]): string {
+  return t("shell:snippets.refused", {
+    refused: refused.map((one) => valueRefusalText(t, one.name, one.field, one.reason)).join(" "),
+  });
 }
 
 /** The snippets whose names hold every word typed, in the library's order. */

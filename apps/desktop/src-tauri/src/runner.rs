@@ -86,8 +86,7 @@ impl From<PlannedServer> for PlannedServerItem {
     }
 }
 
-/// A server that gets no line (SSH-238): a value of it that a team folder wrote cannot go into
-/// one. It never connects nor runs.
+/// A chosen server whose value a team folder wrote cannot go into a line (SSH-238, SSH-245).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct RefusedServerItem {
     pub key: ConnectionKeyItem,
@@ -112,11 +111,9 @@ impl From<RefusedServer> for RefusedServerItem {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PlanRefusal {
     NoServers,
-    /// No server chosen gets a line: this one's value was refused (the first of them).
+    /// Values someone else wrote cannot go into a line: every such server. Nothing runs.
     Refused {
-        server: String,
-        field: ServerFieldItem,
-        reason: ValueRefusalItem,
+        servers: Vec<RefusedServerItem>,
     },
     Invalid {
         message: String,
@@ -138,14 +135,8 @@ impl From<PlanError> for PlanRefusal {
     fn from(error: PlanError) -> Self {
         match error {
             PlanError::NoServers => PlanRefusal::NoServers,
-            PlanError::Refused {
-                server,
-                field,
-                reason,
-            } => PlanRefusal::Refused {
-                server,
-                field: field.into(),
-                reason: reason.into(),
+            PlanError::Refused { servers } => PlanRefusal::Refused {
+                servers: servers.into_iter().map(RefusedServerItem::from).collect(),
             },
             PlanError::Invalid(message) => PlanRefusal::Invalid { message },
             PlanError::NoValue { server, field } => PlanRefusal::NoValue {
@@ -161,14 +152,8 @@ impl From<PlanError> for PlanRefusal {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PlanOutcome {
-    /// The servers the line runs on, and those that get no line.
-    Planned {
-        servers: Vec<PlannedServerItem>,
-        refused: Vec<RefusedServerItem>,
-    },
-    Refused {
-        refusal: PlanRefusal,
-    },
+    Planned { servers: Vec<PlannedServerItem> },
+    Refused { refusal: PlanRefusal },
 }
 
 /// What the person confirmed.
@@ -407,17 +392,8 @@ pub async fn plan_run(
     state: State<'_, Option<Sessions>>,
 ) -> CmdResult<PlanOutcome> {
     Ok(match core(&state)?.plan_run(&keys(servers), &line) {
-        Ok(plan) => PlanOutcome::Planned {
-            servers: plan
-                .servers
-                .into_iter()
-                .map(PlannedServerItem::from)
-                .collect(),
-            refused: plan
-                .refused
-                .into_iter()
-                .map(RefusedServerItem::from)
-                .collect(),
+        Ok(planned) => PlanOutcome::Planned {
+            servers: planned.into_iter().map(PlannedServerItem::from).collect(),
         },
         Err(error) => PlanOutcome::Refused {
             refusal: error.into(),

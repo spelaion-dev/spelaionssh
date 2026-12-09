@@ -365,22 +365,21 @@ impl Core {
         &self,
         sessions: &[SessionId],
         line: &str,
-    ) -> Result<Vec<SnippetLine>, SnippetSendError>; // SnippetLine { session, name, line: SnippetFor, connected }
-    // SnippetFor: Line(String) | Refused { field, reason: ValueRefusal } (SSH-238: a value
-    // someone else wrote fails the allowlist; that session gets nothing, the others theirs)
+    ) -> Result<Vec<SnippetLine>, SnippetSendError>; // SnippetLine { session, name, line, connected }
     pub fn send_snippet(
         &self,
         sessions: &[SessionId],
         line: &str,
         sending: Sending,
-    ) -> Result<SnippetSent, SnippetSendError>; // SnippetSent { sent, not_connected, refused }
+    ) -> Result<LineSent, SnippetSendError>;
+    // SnippetSendError: … | Refused { refused: [RefusedValue { session, name, field, reason }] }
+    // (SSH-238, SSH-245: a value someone else wrote fails the allowlist; no session gets it)
     // SnippetSendError: Invalid | NoValue { session, field } | NoSession | MustAsk { names }
     /// The command runner (WORK-11, SSH-139, `runner`): the line each server gets, then the
     /// run, refused whole unless confirmed (and confirmed apart for a guarded server).
     pub fn plan_run(&self, servers: &[ConnectionKey], line: &str)
-        -> Result<Plan, PlanError>; // Plan { servers: [PlannedServer { key, name, line, guarded }],
-                                    //        refused: [RefusedServer { key, name, field, reason }] }
-    // PlanError: NoServers | Refused { server, field, reason } (start: none left to run)
+        -> Result<Vec<PlannedServer>, PlanError>; // PlannedServer { key, name, line, guarded }
+    // PlanError: NoServers | Refused { servers: [RefusedServer { key, name, field, reason }] }
     //            | Invalid | NoValue { server, field } | NotSsh { server } | Unknown
     pub fn start_run(
         &self,

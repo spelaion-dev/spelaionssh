@@ -1838,9 +1838,12 @@
     "invalid": "El fragmento no se puede enviar: {{detail}}",
     "noValue": "{{session}} no tiene {{variable}}: el fragmento no va a ninguna sesión.",
     "gone": "Una de las sesiones elegidas ya no está.",
-    "refused": "{{session}} no recibe la línea: su {{variable}}, que no escribiste tú, {{why}}. Un valor así solo entra en una línea con letras y cifras ASCII y . _ - : @ /.",
+    "refused": "El fragmento no va a ninguna sesión. Un valor que no escribiste tú solo entra en una línea con letras y cifras ASCII y . _ - : @, sin empezar por - ni por @ y sin ser solo puntos. {{refused}}",
+    "refusedValue": "{{session}}: su {{variable}}, que no escribiste tú, {{why}}.",
     "refusedEmpty": "está vacío",
     "refusedDash": "empieza por «-»",
+    "refusedAt": "empieza por «@»",
+    "refusedDots": "está formado solo por puntos",
     "refusedCharacter": "tiene el carácter {{code}}"
   },
   "titleBar": {
@@ -1874,7 +1877,6 @@
     "reviewIntro": "El comando tal como lo recibirá cada servidor (servidores: {{count}}). Aún no se ha ejecutado nada.",
     "reviewServers": "Servidores",
     "reviewGuarded": "Servidores que preguntan antes: se confirman aparte",
-    "reviewRefused": "Servidores sin línea: no se ejecutan en ellos",
     "back": "Atrás",
     "run": "Ejecutarlo ({{count}})",
     "guardedTitle": "Ejecutar en servidores que preguntan antes",
@@ -1922,7 +1924,8 @@
     "invalid": "El comando no se puede ejecutar: {{detail}}",
     "noValue": "{{server}} no tiene {{variable}}: el comando no se ejecuta en ningún servidor.",
     "notSsh": "{{server}} no es un servidor SSH: los comandos se ejecutan solo por SSH.",
-    "unknown": "{{server}} no se puede leer: {{detail}}"
+    "unknown": "{{server}} no se puede leer: {{detail}}",
+    "refused": "El comando no se ejecuta en ningún servidor. Un valor que no escribiste tú solo entra en una línea con letras y cifras ASCII y . _ - : @, sin empezar por - ni por @ y sin ser solo puntos. {{refused}}"
   },
   "atHand": {
     "list": "Servidores fijados y recientes",

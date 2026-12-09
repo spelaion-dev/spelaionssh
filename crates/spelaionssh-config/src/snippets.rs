@@ -9,11 +9,12 @@
 //! terminal; it is sent only when the person sends it.
 //!
 //! A value the person did not write (a team folder's server's, a container's or a pod's name)
-//! goes into a line only when [`value_refusal`] finds nothing wrong with it (SSH-238, ADR-022's
-//! allowlist): it is not empty, does not start with `-`, and holds only ASCII letters, digits
-//! and `. _ - : @ /`. Each tag is checked alone. Nothing is changed, trimmed or quoted to make a
-//! value pass: the line is not made for that session, naming the server, the variable and why.
-//! A personal server's values are the person's own and go as written.
+//! goes into a line only when [`value_refusal`] finds nothing wrong with it (SSH-238, SSH-245,
+//! ADR-022's allowlist): it is not empty, does not start with `-` or `@`, is not only dots, and
+//! holds only ASCII letters, digits and `. _ - : @`. Each tag is checked alone. Nothing is
+//! changed, trimmed or quoted to make a value pass: the line is not made, naming the server, the
+//! variable and why, and the core sends it to none of the chosen sessions. A personal server's
+//! values are the person's own and go as written.
 //!
 //! A team folder's snippets wait for ADR-031.
 
@@ -125,7 +126,11 @@ pub enum ValueRefusal {
     Empty,
     /// It starts with `-`: it would be read as an option.
     LeadingDash,
-    /// It holds a character that is not an ASCII letter or digit nor one of `. _ - : @ /`: the
+    /// It starts with `@`: a host or an account where one was not meant.
+    LeadingAt,
+    /// It is only dots: `.` or `..` in a path is the folder itself or its parent.
+    OnlyDots,
+    /// It holds a character that is not an ASCII letter or digit nor one of `. _ - : @`: the
     /// first such character.
     Character(char),
 }
@@ -135,6 +140,8 @@ impl fmt::Display for ValueRefusal {
         match self {
             ValueRefusal::Empty => f.write_str("it is empty"),
             ValueRefusal::LeadingDash => f.write_str("it starts with `-`"),
+            ValueRefusal::LeadingAt => f.write_str("it starts with `@`"),
+            ValueRefusal::OnlyDots => f.write_str("it is only dots"),
             ValueRefusal::Character(c) => write!(f, "it has the character U+{:04X}", u32::from(*c)),
         }
     }
@@ -150,10 +157,19 @@ pub fn value_refusal(value: &str) -> Option<ValueRefusal> {
     if value.starts_with('-') {
         return Some(ValueRefusal::LeadingDash);
     }
-    value
+    if value.starts_with('@') {
+        return Some(ValueRefusal::LeadingAt);
+    }
+    if let Some(c) = value
         .chars()
-        .find(|c| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':' | '@' | '/')))
-        .map(ValueRefusal::Character)
+        .find(|c| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':' | '@')))
+    {
+        return Some(ValueRefusal::Character(c));
+    }
+    if value.chars().all(|c| c == '.') {
+        return Some(ValueRefusal::OnlyDots);
+    }
+    None
 }
 
 /// Why a snippet's line cannot be made for a session.
@@ -695,6 +711,13 @@ mod tests {
         "x=y",
         "x,y",
         "x!y",
+        "x/y",
+        "/etc",
+        "@evil",
+        "@",
+        ".",
+        "..",
+        "...",
         "\u{2010}x",
         "x\u{037e}id",
         "\u{ff1b}id",
@@ -757,7 +780,13 @@ mod tests {
             value_refusal("web\u{0435}"),
             Some(ValueRefusal::Character('\u{0435}'))
         );
-        assert_eq!(value_refusal("deploy@web-1.prod:/srv_2"), None);
+        assert_eq!(value_refusal("@x"), Some(ValueRefusal::LeadingAt));
+        assert_eq!(value_refusal(".."), Some(ValueRefusal::OnlyDots));
+        assert_eq!(value_refusal("a/b"), Some(ValueRefusal::Character('/')));
+        assert_eq!(value_refusal("deploy@web-1.prod:srv_2"), None);
+        // Dots among other characters are a name's or a domain's.
+        assert_eq!(value_refusal(".hidden"), None);
+        assert_eq!(value_refusal("web.1"), None);
         assert_eq!(
             ValueRefusal::Character('\u{037e}').to_string(),
             "it has the character U+037E"
@@ -773,15 +802,15 @@ mod tests {
             ),
             Ok("ssh -p 22 deploy@web-1.prod.example # web-1 web,eu".into())
         );
-        // A personal server's values are the person's own, spaces and all.
+        // A personal server's values are the person's own, spaces, slashes and dots and all.
         let mine = ServerValues {
-            name: "My web; box".into(),
-            tags: vec!["two words".into()],
+            name: "My web/box".into(),
+            tags: vec!["two words".into(), "..".into()],
             ..values()
         };
         assert_eq!(
             expand_snippet("echo '${server.name}' ${server.tags}", &mine),
-            Ok("echo 'My web; box' two words".into())
+            Ok("echo 'My web/box' two words,..".into())
         );
     }
 

@@ -62,7 +62,9 @@ export function planRefusalText(t: TFunction<"shell">, refusal: PlanRefusal): st
     case "noServers":
       return t("shell:runner.noServers");
     case "refused":
-      return valueRefusalText(t, refusal.server, refusal.field, refusal.reason);
+      return t("shell:runner.refused", {
+        refused: refusal.servers.map((one) => valueRefusalText(t, one.name, one.field, one.reason)).join(" "),
+      });
     case "invalid":
       return t("shell:runner.invalid", { detail: refusal.message });
     case "noValue":

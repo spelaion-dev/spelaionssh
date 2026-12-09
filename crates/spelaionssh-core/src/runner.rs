@@ -71,8 +71,8 @@ pub struct PlannedServer {
     pub guarded: bool,
 }
 
-/// A server that gets no line: a value of it that someone else wrote (a team folder's server's
-/// name, host, user or a tag) cannot go into one (SSH-238). It never connects nor runs.
+/// A chosen server whose value someone else wrote (a team folder's server's name, host, user or
+/// a tag) cannot go into a line (SSH-238, SSH-245).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefusedServer {
     pub key: ConnectionKey,
@@ -81,27 +81,22 @@ pub struct RefusedServer {
     pub reason: ValueRefusal,
 }
 
-/// What `line` becomes on the servers chosen: the servers it runs on, and those that get no
-/// line. Each in the order chosen.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Plan {
-    pub servers: Vec<PlannedServer>,
-    pub refused: Vec<RefusedServer>,
-}
-
 /// Why a line cannot run on the servers chosen. Nothing ran.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PlanError {
     #[error("no server was chosen")]
     NoServers,
-    /// No server chosen gets a line: a value of each was refused. Only starting a run (or
-    /// running a server again) says this; the plan itself lists them as [`Plan::refused`].
-    #[error("the `{field}` of {server} cannot go into a line: {reason}")]
-    Refused {
-        server: String,
-        field: ServerField,
-        reason: ValueRefusal,
-    },
+    /// Values someone else wrote cannot go into a line: every chosen server whose value is
+    /// refused, in the order chosen. The line runs on none of them.
+    #[error(
+        "{}: the line runs on no server",
+        servers
+            .iter()
+            .map(|one| format!("the `{}` of {} cannot go into a line ({})", one.field, one.name, one.reason))
+            .collect::<Vec<_>>()
+            .join("; ")
+    )]
+    Refused { servers: Vec<RefusedServer> },
     /// The line is not one line, or uses a `${…}` that is not a server's value.
     #[error("{0}")]
     Invalid(String),
@@ -447,9 +442,14 @@ impl Core {
     /// What `line` becomes on each of `servers`, in the order chosen (each once), for the
     /// person to see before anything runs. `${server.name}`, `host`, `port`, `user` and
     /// `tags` are each server's own, as a snippet's are (WORK-9); `$$` is a `$`. A value a team
-    /// folder wrote goes in only as [`spelaionssh_config::value_refusal`] allows (SSH-238): a
-    /// server whose value is refused is listed in [`Plan::refused`], and never runs.
-    pub fn plan_run(&self, servers: &[ConnectionKey], line: &str) -> Result<Plan, PlanError> {
+    /// folder wrote goes in only as [`spelaionssh_config::value_refusal`] allows (SSH-238,
+    /// SSH-245): when any server's is refused, the line runs on none, and every such server is
+    /// named in [`PlanError::Refused`].
+    pub fn plan_run(
+        &self,
+        servers: &[ConnectionKey],
+        line: &str,
+    ) -> Result<Vec<PlannedServer>, PlanError> {
         spelaionssh_config::check_snippet_line(line).map_err(PlanError::Invalid)?;
         let config = self.config_now();
         let mut planned: Vec<PlannedServer> = Vec::new();
@@ -494,21 +494,21 @@ impl Core {
                 }
             }
         }
-        if planned.is_empty() && refused.is_empty() {
+        if !refused.is_empty() {
+            return Err(PlanError::Refused { servers: refused });
+        }
+        if planned.is_empty() {
             return Err(PlanError::NoServers);
         }
-        Ok(Plan {
-            servers: planned,
-            refused,
-        })
+        Ok(planned)
     }
 
     /// Runs `line` on `servers` (WORK-11), once the person confirmed it: planned again here,
     /// so what runs is what the configuration says now, and refused whole when a server that
-    /// asks first was not confirmed apart. A server whose value was refused (SSH-238) is not
-    /// part of the run; when no server is left, nothing runs. Every server is connected first,
-    /// asking through `asking` (the usual prompts), then the commands run, `options.at_once`
-    /// at a time. Follow it with [`Runs::subscribe`] and [`Runs::get`].
+    /// asks first was not confirmed apart, or when a server's value is refused (SSH-245). Every
+    /// server is connected first, asking through `asking` (the usual prompts), then the
+    /// commands run, `options.at_once` at a time. Follow it with [`Runs::subscribe`] and
+    /// [`Runs::get`].
     pub fn start_run(
         &self,
         servers: &[ConnectionKey],
@@ -517,7 +517,7 @@ impl Core {
         confirmation: Confirmation,
         asking: Asking,
     ) -> Result<RunId, StartError> {
-        let planned = runnable(self.plan_run(servers, line)?)?;
+        let planned = self.plan_run(servers, line)?;
         confirmed(&planned, confirmation)?;
         let options = RunOptions {
             at_once: options.at_once.clamp(1, MOST_AT_ONCE),
@@ -554,7 +554,7 @@ impl Core {
             .server
             .key
             .clone();
-        let planned = runnable(self.plan_run(std::slice::from_ref(&key), &summary.line)?)?;
+        let planned = self.plan_run(std::slice::from_ref(&key), &summary.line)?;
         confirmed(&planned, confirmation)?;
         let server = planned
             .into_iter()
@@ -585,20 +585,6 @@ impl Core {
             asking,
         ));
         Ok(())
-    }
-}
-
-/// The servers of `plan` that run; refused, naming the first server refused, when none does.
-fn runnable(plan: Plan) -> Result<Vec<PlannedServer>, PlanError> {
-    let Plan { servers, refused } = plan;
-    match (servers.is_empty(), refused.into_iter().next()) {
-        (true, Some(first)) => Err(PlanError::Refused {
-            server: first.name,
-            field: first.field,
-            reason: first.reason,
-        }),
-        (true, None) => Err(PlanError::NoServers),
-        (false, _) => Ok(servers),
     }
 }
 

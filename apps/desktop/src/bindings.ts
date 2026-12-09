@@ -304,9 +304,9 @@ export const commands = {
 	 *  Runs `line` on `servers`, once the person confirmed it (`confirmation`); what they are asked
 	 *  while connecting appears in `window`.
 	 */
-	startRun: (servers: ConnectionKeyItem_Deserialize[], line: string, options: RunOptionsItem, confirmation: ConfirmationItem) => typedError<StartOutcome, CommandError_Serialize>(__TAURI_INVOKE("start_run", { servers, line, options, confirmation })),
+	startRun: (servers: ConnectionKeyItem_Deserialize[], line: string, options: RunOptionsItem, confirmation: ConfirmationItem) => typedError<StartOutcome_Serialize, CommandError_Serialize>(__TAURI_INVOKE("start_run", { servers, line, options, confirmation })),
 	/**  Runs row `row` of `run` again, and only it, once the run has ended. */
-	runAgain: (run: RunIdItem, row: number, confirmation: ConfirmationItem) => typedError<StartOutcome, CommandError_Serialize>(__TAURI_INVOKE("run_again", { run, row, confirmation })),
+	runAgain: (run: RunIdItem, row: number, confirmation: ConfirmationItem) => typedError<StartOutcome_Serialize, CommandError_Serialize>(__TAURI_INVOKE("run_again", { run, row, confirmation })),
 	/**  The run as it is now, or `None` once it was let go. */
 	runState: (run: RunIdItem) => typedError<RunItem_Serialize | null, CommandError_Serialize>(__TAURI_INVOKE("run_state", { run })),
 	/**  What row `row`'s command said, once it ended. */
@@ -2474,18 +2474,22 @@ export type PersonActionItem = "acceptKey" | "giveSecret" | "checkKey";
 
 export type PlanOutcome = PlanOutcome_Serialize | PlanOutcome_Deserialize;
 
-export type PlanOutcome_Deserialize = 
-/**  The servers the line runs on, and those that get no line. */
-{ kind: "planned"; servers: PlannedServerItem_Deserialize[]; refused: RefusedServerItem_Deserialize[] } | { kind: "refused"; refusal: PlanRefusal };
+export type PlanOutcome_Deserialize = { kind: "planned"; servers: PlannedServerItem_Deserialize[] } | { kind: "refused"; refusal: PlanRefusal_Deserialize };
 
-export type PlanOutcome_Serialize = 
-/**  The servers the line runs on, and those that get no line. */
-{ kind: "planned"; servers: PlannedServerItem_Serialize[]; refused: RefusedServerItem_Serialize[] } | { kind: "refused"; refusal: PlanRefusal };
+export type PlanOutcome_Serialize = { kind: "planned"; servers: PlannedServerItem_Serialize[] } | { kind: "refused"; refusal: PlanRefusal_Serialize };
 
 /**  Why a line cannot run on the servers chosen. */
-export type PlanRefusal = { kind: "noServers" } | 
-/**  No server chosen gets a line: this one's value was refused (the first of them). */
-{ kind: "refused"; server: string; field: ServerFieldItem; reason: ValueRefusalItem } | { kind: "invalid"; message: string } | { kind: "noValue"; server: string; field: ServerFieldItem } | { kind: "notSsh"; server: string } | { kind: "unknown"; server: string; message: string };
+export type PlanRefusal = PlanRefusal_Serialize | PlanRefusal_Deserialize;
+
+/**  Why a line cannot run on the servers chosen. */
+export type PlanRefusal_Deserialize = { kind: "noServers" } | 
+/**  Values someone else wrote cannot go into a line: every such server. Nothing runs. */
+{ kind: "refused"; servers: RefusedServerItem_Deserialize[] } | { kind: "invalid"; message: string } | { kind: "noValue"; server: string; field: ServerFieldItem } | { kind: "notSsh"; server: string } | { kind: "unknown"; server: string; message: string };
+
+/**  Why a line cannot run on the servers chosen. */
+export type PlanRefusal_Serialize = { kind: "noServers" } | 
+/**  Values someone else wrote cannot go into a line: every such server. Nothing runs. */
+{ kind: "refused"; servers: RefusedServerItem_Serialize[] } | { kind: "invalid"; message: string } | { kind: "noValue"; server: string; field: ServerFieldItem } | { kind: "notSsh"; server: string } | { kind: "unknown"; server: string; message: string };
 
 /**  What a server will get. */
 export type PlannedServerItem = PlannedServerItem_Serialize | PlannedServerItem_Deserialize;
@@ -3117,16 +3121,10 @@ export type RefusalItem_Serialize =
 /**  The system refused to read or write a file: which, and the system's words. */
 { kind: "io"; file: string; detail: string };
 
-/**
- *  A server that gets no line (SSH-238): a value of it that a team folder wrote cannot go into
- *  one. It never connects nor runs.
- */
+/**  A chosen server whose value a team folder wrote cannot go into a line (SSH-238, SSH-245). */
 export type RefusedServerItem = RefusedServerItem_Serialize | RefusedServerItem_Deserialize;
 
-/**
- *  A server that gets no line (SSH-238): a value of it that a team folder wrote cannot go into
- *  one. It never connects nor runs.
- */
+/**  A chosen server whose value a team folder wrote cannot go into a line (SSH-238, SSH-245). */
 export type RefusedServerItem_Deserialize = {
 	key: ConnectionKeyItem_Deserialize,
 	name: string,
@@ -3134,10 +3132,7 @@ export type RefusedServerItem_Deserialize = {
 	reason: ValueRefusalItem,
 };
 
-/**
- *  A server that gets no line (SSH-238): a value of it that a team folder wrote cannot go into
- *  one. It never connects nor runs.
- */
+/**  A chosen server whose value a team folder wrote cannot go into a line (SSH-238, SSH-245). */
 export type RefusedServerItem_Serialize = {
 	key: ConnectionKeyItem_Serialize,
 	name: string,
@@ -3145,7 +3140,7 @@ export type RefusedServerItem_Serialize = {
 	reason: ValueRefusalItem,
 };
 
-/**  A chosen session that got no line: a value of its server cannot go into one. */
+/**  A chosen session whose server's value cannot go into a line. */
 export type RefusedValueItem = {
 	session: SessionIdItem,
 	name: string,
@@ -3829,11 +3824,6 @@ export type SnippetDraft = {
 	button: boolean,
 };
 
-/**  What one chosen session would get. */
-export type SnippetGetsItem = { kind: "line"; line: string } | 
-/**  Nothing: this value of its server cannot go into a line. */
-{ kind: "refused"; field: ServerFieldItem; reason: ValueRefusalItem };
-
 /**  What became of one snippet of an import. */
 export type SnippetImportItem = { kind: "imported"; id: string } | 
 /**  One of that id is here: left as it is. */
@@ -3893,18 +3883,15 @@ export type SnippetLibrary_Serialize = {
 export type SnippetLineItem = {
 	session: SessionIdItem,
 	name: string,
-	gets: SnippetGetsItem,
+	line: string,
 	/**  It is not connected: it would be skipped. */
 	connected: boolean,
 };
 
 /**  What became of a snippet sent. */
 export type SnippetOutcome = 
-/**
- *  As the command bar's line: sent, or the names of the sessions that ask first; and the
- *  chosen sessions that get no line (SSH-238), sent or not.
- */
-{ kind: "line"; outcome: LineOutcome; refused: RefusedValueItem[] } | { kind: "refused"; refusal: SnippetRefusal };
+/**  As the command bar's line: sent, or the names of the sessions that ask first. */
+{ kind: "line"; outcome: LineOutcome } | { kind: "refused"; refusal: SnippetRefusal };
 
 /**  The lines a snippet would send, or why it cannot be sent. */
 export type SnippetPreview = { kind: "lines"; lines: SnippetLineItem[] } | { kind: "refused"; refusal: SnippetRefusal };
@@ -3916,7 +3903,9 @@ export type SnippetRefusal =
 /**  This session's server has no value the line uses (a local shell has no host). */
 { kind: "noValue"; session: string; field: ServerFieldItem } | 
 /**  A chosen session is not there any more. */
-{ kind: "noSession"; session: SessionIdItem };
+{ kind: "noSession"; session: SessionIdItem } | 
+/**  Values someone else wrote cannot go into a line (SSH-245): every such session. */
+{ kind: "refused"; refused: RefusedValueItem[] };
 
 /**  Why a shell did not start in its start directory (SSH-120). */
 export type StartDirectoryProblemItem = 
@@ -3933,7 +3922,17 @@ export type StartDirectoryProblemItem =
 { kind: "unwritable" };
 
 /**  What became of a start, or of running a server again. */
-export type StartOutcome = { kind: "started"; run: RunIdItem } | { kind: "refused"; refusal: PlanRefusal } | { kind: "notConfirmed" } | 
+export type StartOutcome = StartOutcome_Serialize | StartOutcome_Deserialize;
+
+/**  What became of a start, or of running a server again. */
+export type StartOutcome_Deserialize = { kind: "started"; run: RunIdItem } | { kind: "refused"; refusal: PlanRefusal_Deserialize } | { kind: "notConfirmed" } | 
+/**  Servers that ask first, which the person has not confirmed apart. */
+{ kind: "mustConfirmGuarded"; names: string[] } | 
+/**  The run is gone, still runs, or has no such server: the window reads it again. */
+{ kind: "notNow" };
+
+/**  What became of a start, or of running a server again. */
+export type StartOutcome_Serialize = { kind: "started"; run: RunIdItem } | { kind: "refused"; refusal: PlanRefusal_Serialize } | { kind: "notConfirmed" } | 
 /**  Servers that ask first, which the person has not confirmed apart. */
 { kind: "mustConfirmGuarded"; names: string[] } | 
 /**  The run is gone, still runs, or has no such server: the window reads it again. */
@@ -4326,9 +4325,11 @@ export type UserValuesItem_Serialize = {
  */
 export type ValueRefusalItem = { kind: "empty" } | 
 /**  It would be read as an option. */
-{ kind: "leadingDash" } | 
+{ kind: "leadingDash" } | { kind: "leadingAt" } | 
+/**  `.` or `..`: a folder itself or its parent in a path. */
+{ kind: "onlyDots" } | 
 /**
- *  It holds a character that is not an ASCII letter or digit nor one of `. _ - : @ /`: the
+ *  It holds a character that is not an ASCII letter or digit nor one of `. _ - : @`: the
  *  first one, by its code point.
  */
 { kind: "character"; codePoint: number };

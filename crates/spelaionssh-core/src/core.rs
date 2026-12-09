@@ -2007,9 +2007,9 @@ impl Core {
     /// The lines a snippet's `line` (WORK-9, SSH-73) would send to each of `sessions` (each
     /// once, in the order given), `${server.…}` replaced by that session's own values, for the
     /// window to show before it sends. Nothing is sent. Refused, as [`Core::send_snippet`]
-    /// would be, when the line is not a snippet's, a session is not there, or one has no value
-    /// the line uses. A session whose value someone else wrote and cannot go into a line
-    /// (SSH-238) is shown refused, with the variable and why; the others keep their lines.
+    /// would be, when the line is not a snippet's, a session is not there, one has no value the
+    /// line uses, or a value someone else wrote cannot go into a line (SSH-238, SSH-245: every
+    /// such session named, with the variable and why).
     pub fn preview_snippet(
         &self,
         sessions: &[SessionId],
@@ -2023,16 +2023,15 @@ impl Core {
     /// with `${server.…}` replaced by each session's own values: to each of `sessions`, each
     /// once, as [`InputOrigin::CommandBar`], never to an input group. Everything is checked and
     /// every line made before anything is sent; a session that is not connected is skipped and
-    /// never gets it later. A session whose value cannot go into a line (SSH-238) gets nothing,
-    /// now or later, and is named in [`SnippetSent::refused`](crate::snippets::SnippetSent);
-    /// the others still get theirs. Not kept in the command bar's history.
+    /// never gets it later. When a chosen session's value cannot go into a line (SSH-238,
+    /// SSH-245), no session gets it, now or later. Not kept in the command bar's history.
     pub fn send_snippet(
         &self,
         sessions: &[SessionId],
         line: &str,
         sending: Sending,
-    ) -> Result<crate::snippets::SnippetSent, crate::snippets::SnippetSendError> {
-        use crate::snippets::{RefusedValue, SnippetFor, SnippetSendError, SnippetSent};
+    ) -> Result<LineSent, crate::snippets::SnippetSendError> {
+        use crate::snippets::SnippetSendError;
         let directory = self.shared.directory();
         let (lines, asks) = Self::snippet_lines(&directory, sessions, line)?;
         match sending {
@@ -2045,20 +2044,7 @@ impl Core {
         }
         let mut sent = Vec::new();
         let mut not_connected = Vec::new();
-        let mut refused = Vec::new();
         for line in lines {
-            let text = match line.line {
-                SnippetFor::Line(text) => text,
-                SnippetFor::Refused { field, reason } => {
-                    refused.push(RefusedValue {
-                        session: line.session,
-                        name: line.name,
-                        field,
-                        reason,
-                    });
-                    continue;
-                }
-            };
             if !line.connected {
                 not_connected.push(line.session);
                 continue;
@@ -2066,49 +2052,63 @@ impl Core {
             if let Some(entry) = directory.sessions.get(&line.session) {
                 // An actor that has ended has removed its entry already, or is about to.
                 let _ = entry.commands.send(Command::Write {
-                    bytes: format!("{text}\r").into_bytes(),
+                    bytes: format!("{}\r", line.line).into_bytes(),
                     origin: InputOrigin::CommandBar,
                 });
             }
             sent.push(line.session);
         }
-        Ok(SnippetSent {
+        Ok(LineSent {
             sent,
             not_connected,
-            refused,
         })
     }
 
-    /// Each chosen session's line, and the names of those whose connection asks first and
-    /// would get one.
+    /// Each chosen session's line, and the names of those whose connection asks first; or why
+    /// none gets one (every session whose value is refused, named).
     fn snippet_lines(
         directory: &Directory,
         sessions: &[SessionId],
         line: &str,
     ) -> Result<(Vec<crate::snippets::SnippetLine>, Vec<String>), crate::snippets::SnippetSendError>
     {
-        use crate::snippets::{SnippetLine, SnippetSendError};
+        use crate::snippets::{RefusedValue, SnippetFor, SnippetLine, SnippetSendError};
         spelaionssh_config::check_snippet_line(line).map_err(SnippetSendError::Invalid)?;
         let mut lines: Vec<SnippetLine> = Vec::with_capacity(sessions.len());
+        let mut refused: Vec<RefusedValue> = Vec::new();
         let mut asks = Vec::new();
         for session in sessions {
-            if lines.iter().any(|line| line.session == *session) {
+            if lines.iter().any(|line| line.session == *session)
+                || refused.iter().any(|one| one.session == *session)
+            {
                 continue;
             }
             let entry = directory
                 .sessions
                 .get(session)
                 .ok_or(SnippetSendError::NoSession(session.0))?;
-            let made = crate::snippets::snippet_for(line, &entry.values)?;
-            if entry.guarded && matches!(made, crate::snippets::SnippetFor::Line(_)) {
-                asks.push(entry.summary.name.clone());
+            match crate::snippets::snippet_for(line, &entry.values)? {
+                SnippetFor::Line(made) => {
+                    if entry.guarded {
+                        asks.push(entry.summary.name.clone());
+                    }
+                    lines.push(SnippetLine {
+                        session: *session,
+                        name: entry.summary.name.clone(),
+                        line: made,
+                        connected: entry.summary.state == SessionState::Connected,
+                    });
+                }
+                SnippetFor::Refused { field, reason } => refused.push(RefusedValue {
+                    session: *session,
+                    name: entry.summary.name.clone(),
+                    field,
+                    reason,
+                }),
             }
-            lines.push(SnippetLine {
-                session: *session,
-                name: entry.summary.name.clone(),
-                line: made,
-                connected: entry.summary.state == SessionState::Connected,
-            });
+        }
+        if !refused.is_empty() {
+            return Err(SnippetSendError::Refused { refused });
         }
         Ok((lines, asks))
     }
