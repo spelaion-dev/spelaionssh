@@ -122,7 +122,14 @@ export type TunnelChoice =
 
 export type KnockRow = { readonly port: string; readonly udp: boolean };
 /** One of a server's forwards, as typed (SSH-68). */
-export type ForwardRow = { readonly kind: "local" | "remote" | "dynamic"; readonly port: string; readonly toHost: string; readonly toPort: string };
+export type ForwardRow = {
+  readonly kind: "local" | "remote" | "dynamic";
+  readonly port: string;
+  readonly toHost: string;
+  readonly toPort: string;
+  /** It starts with the server's sessions and stops with the last (SSH-174). */
+  readonly withSession: boolean;
+};
 export type EnvRow = { readonly name: string; readonly value: string };
 /** One of a server's tools, as chosen (ADR-018, SSH-128): a tool by its name, never a program.
  *  `scheme` is `""` for the default (`http`); `path` empty for `/`. */
@@ -288,6 +295,7 @@ export function formOf(fields: ConnectionFields_Serialize): Form {
       port: String(forward.port),
       toHost: forward.toHost ?? "",
       toPort: forward.toPort === null ? "" : String(forward.toPort),
+      withSession: forward.withSession,
     })),
     forwardsNone: fields.forwards !== undefined && fields.forwards !== null && fields.forwards.length === 0,
     tools: (fields.tools ?? []).map((tool) => ({
@@ -374,17 +382,17 @@ export function fieldsOf(form: Form): { readonly ok: ConnectionFields_Deserializ
     if (knockPort === null || Number.isNaN(knockPort)) return { problem: { field: "knock", row } };
     knock.push({ port: knockPort, udp: step.udp });
   }
-  const forwards: { kind: ForwardRow["kind"]; port: number; toHost: string | null; toPort: number | null }[] = [];
+  const forwards: { kind: ForwardRow["kind"]; port: number; toHost: string | null; toPort: number | null; withSession: boolean }[] = [];
   for (const [row, forward] of form.forwards.entries()) {
     const listen = wholeNumber(forward.port, 0, 65535);
     if (listen === null || Number.isNaN(listen)) return { problem: { field: "forward", row } };
     if (forward.kind === "dynamic") {
-      forwards.push({ kind: forward.kind, port: listen, toHost: null, toPort: null });
+      forwards.push({ kind: forward.kind, port: listen, toHost: null, toPort: null, withSession: forward.withSession });
       continue;
     }
     const toPort = wholeNumber(forward.toPort, 1, 65535);
     if (forward.toHost.trim() === "" || toPort === null || Number.isNaN(toPort)) return { problem: { field: "forward", row } };
-    forwards.push({ kind: forward.kind, port: listen, toHost: forward.toHost.trim(), toPort });
+    forwards.push({ kind: forward.kind, port: listen, toHost: forward.toHost.trim(), toPort, withSession: forward.withSession });
   }
   // A tool's name and port; its path a web address's, starting with `/`. The configuration
   // checks them again, and the core decides what each tool starts.

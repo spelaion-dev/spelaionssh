@@ -563,7 +563,8 @@ knock_pause_ms = 200
 ## Port forwards
 
 A server's forwards are started from its menu in the tree, "Start forwards", with no terminal
-needed, and listed in the window's Forwards view with their state, until stopped:
+needed, and listed in the window's Forwards view with their state, until stopped. One with
+`with_session = true` also starts on its own when a session of the server connects:
 
 ```toml
 [[forwards]]
@@ -571,6 +572,7 @@ type = "local"        # 127.0.0.1:15432 here → db.internal:5432, from the serv
 port = 15432
 to_host = "db.internal"
 to_port = 5432
+with_session = true   # starts with the server's sessions, stops with the last
 
 [[forwards]]
 type = "remote"       # the server's 127.0.0.1:8080 → 127.0.0.1:3000, from this computer
@@ -592,6 +594,11 @@ port = 1080
 - A folder's `[[forwards]]` reach every server in it and below, unless one says its own: a list
   replaces, and `forwards = []` says none. A Telnet server has none.
 - A forward whose connection ends fails, saying why, and is not opened again on its own.
+- `with_session = true`: the forward starts when a session of the server connects, on that
+  session's connection, unless it is running already; a second session does not start it
+  again. It stops when the server's last session closes. A session connected again (the person
+  reconnects it) starts it again. Absent or `false`, it starts only from the menu. The
+  editor's Forwards section sets it as "Starts: With a session".
 - `knock` is a list: a server's own replaces a folder's whole, and `knock = []` knocks nothing
   whatever a folder says. From a team folder, the sequence is one more field of the review of
   its changes.

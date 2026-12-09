@@ -155,6 +155,8 @@ pub(crate) struct Shared {
     transfers: crate::transfers::Transfers,
     /// Port forwards, for every window (SSH-67).
     forwards: crate::forwards::Forwards,
+    /// The forwards each server's sessions started (FWD-2, SSH-174).
+    session_forwards: crate::session_forwards::SessionForwards,
     /// External tools started, for every window (SSH-127).
     tools: crate::tools::Tools,
     /// The person's own X server, which the app may start and stop (SSH-133).
@@ -194,6 +196,25 @@ struct Entry {
     /// Its connection asks before it joins an input group (`ResolvedConnection::guarded`), as
     /// last resolved.
     guarded: bool,
+}
+
+/// A server's session connected, or its last one closed: what its with-session forwards do
+/// (SSH-174).
+enum WithSession {
+    Connected(ConnectionKey),
+    LastClosed(ConnectionKey),
+}
+
+/// The server a session is a shell of: an SSH session of a saved connection. A quick
+/// connection, a Telnet device, a container's or a local session starts no server's forwards.
+fn server_session(summary: &SessionSummary) -> Option<ConnectionKey> {
+    match summary.kind {
+        SessionKind::Ssh => summary.connection.clone(),
+        SessionKind::Telnet
+        | SessionKind::Local
+        | SessionKind::ContainerShell
+        | SessionKind::ContainerLogs => None,
+    }
 }
 
 /// The command "Install on a server" runs (SSH-136): fixed, the key read from its standard
@@ -237,6 +258,7 @@ impl Core {
                 routes: Routes::new(known_hosts),
                 transfers: crate::transfers::Transfers::new(),
                 forwards: crate::forwards::Forwards::new(),
+                session_forwards: crate::session_forwards::SessionForwards::default(),
                 tools: crate::tools::Tools::new(),
                 x_server: crate::x_server::XServer::default(),
                 edits: crate::edits::Edits::default(),
@@ -1440,6 +1462,43 @@ impl Core {
         Ok(id)
     }
 
+    /// Starts, on `server`'s connection, the forwards of its files that start with its
+    /// sessions (`with_session`, SSH-174), for the turn `turn`; nothing is asked, since a
+    /// session of it has just connected. What the turn no longer needs is stopped at once.
+    async fn start_session_forwards(&self, server: ConnectionKey, turn: u64) {
+        let forwards: Vec<crate::forwards::Forward> = self
+            .shared
+            .config()
+            .resolve(&server)
+            .map(|connection| {
+                connection
+                    .forwards
+                    .iter()
+                    .filter(|entry| entry.starts_with_session())
+                    .filter_map(crate::forwards::Forward::of_entry)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut ids = Vec::new();
+        for forward in forwards {
+            // Refused before it starts only when the server no longer resolves or its
+            // passwords cannot be read: its session shows why already.
+            if let Ok(id) = self
+                .open_forward(
+                    &server,
+                    forward,
+                    Arc::new(spelaion_transport::NonInteractive),
+                )
+                .await
+            {
+                ids.push(id);
+            }
+        }
+        for id in self.shared.session_forwards.started(&server, turn, ids) {
+            self.shared.forwards.stop(id);
+        }
+    }
+
     /// A server's files for an agent (SSH-63): the connection resolved and checked by
     /// [`Core::agent_call`], its secrets read as for the person, nothing asked.
     pub(crate) async fn agent_files(
@@ -1719,16 +1778,21 @@ impl Shared {
     }
 
     /// The session's state changed: every subscriber is told, and the list shows it.
-    pub(crate) fn changed(&self, event: CoreEvent) {
+    pub(crate) fn changed(self: &Arc<Self>, event: CoreEvent) {
         let mut directory = self.directory();
         // A group whose member connected or stopped being connected says so after the session.
         let mut group_changed = None;
+        // The server whose session connected, or whose last session closed (SSH-174).
+        let mut with_session = None;
         match &event {
             CoreEvent::SessionChanged { session, state } => {
                 if let Some(entry) = directory.sessions.get_mut(session) {
                     let was = entry.summary.state == SessionState::Connected;
                     let is = *state == SessionState::Connected;
                     entry.summary.state = state.clone();
+                    if is && !was {
+                        with_session = server_session(&entry.summary).map(WithSession::Connected);
+                    }
                     if was != is {
                         group_changed = directory.groups.group_of(*session);
                     }
@@ -1758,9 +1822,20 @@ impl Shared {
                 }
             }
             CoreEvent::SessionRemoved { session } => {
-                directory.sessions.remove(session);
+                let server = directory
+                    .sessions
+                    .remove(session)
+                    .and_then(|entry| server_session(&entry.summary));
                 directory.views.retain(|_, owner| owner != session);
                 group_changed = directory.groups.leave(*session);
+                with_session = server
+                    .filter(|server| {
+                        !directory
+                            .sessions
+                            .values()
+                            .any(|entry| server_session(&entry.summary).as_ref() == Some(server))
+                    })
+                    .map(WithSession::LastClosed);
             }
             CoreEvent::SessionOpened { .. }
             | CoreEvent::GroupChanged { .. }
@@ -1771,6 +1846,23 @@ impl Shared {
         directory.announce(event);
         if let Some(group) = group_changed {
             directory.announce_group(group);
+        }
+        drop(directory);
+        match with_session {
+            Some(WithSession::Connected(server)) => {
+                if let Some(turn) = self.session_forwards.connected(&server, &self.forwards) {
+                    let core = Core {
+                        shared: self.clone(),
+                    };
+                    tokio::spawn(async move { core.start_session_forwards(server, turn).await });
+                }
+            }
+            Some(WithSession::LastClosed(server)) => {
+                for id in self.session_forwards.closed(&server) {
+                    self.forwards.stop(id);
+                }
+            }
+            None => {}
         }
     }
 

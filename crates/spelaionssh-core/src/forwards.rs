@@ -61,6 +61,28 @@ pub enum Forward {
     },
 }
 
+impl Forward {
+    /// The forward a checked entry of a server's files gives: a local or remote one where it
+    /// goes, a dynamic one nothing more. `None` for an entry the files did not check.
+    pub fn of_entry(entry: &spelaionssh_config::ForwardEntry) -> Option<Self> {
+        use spelaionssh_config::ForwardKind;
+        match (entry.kind, entry.to_host.clone(), entry.to_port) {
+            (ForwardKind::Local, Some(to_host), Some(to_port)) => Some(Self::Local {
+                port: entry.port,
+                to_host,
+                to_port,
+            }),
+            (ForwardKind::Remote, Some(to_host), Some(to_port)) => Some(Self::Remote {
+                port: u32::from(entry.port),
+                to_host,
+                to_port,
+            }),
+            (ForwardKind::Dynamic, _, _) => Some(Self::Dynamic { port: entry.port }),
+            (ForwardKind::Local | ForwardKind::Remote, _, _) => None,
+        }
+    }
+}
+
 /// What a Kubernetes forward reaches.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KubeTarget {
@@ -90,6 +112,16 @@ pub enum ForwardState {
     Failed { message: String },
     /// Stopped by the person.
     Stopped,
+}
+
+impl ForwardState {
+    /// Opening or listening: not finished.
+    pub fn is_live(&self) -> bool {
+        match self {
+            Self::Opening | Self::Listening { .. } => true,
+            Self::Failed { .. } | Self::Stopped => false,
+        }
+    }
 }
 
 /// A forward, as a window lists it.

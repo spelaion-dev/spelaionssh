@@ -364,6 +364,18 @@ pub struct ForwardEntry {
     pub to_host: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_port: Option<u16>,
+    /// `true`: it starts when a session of the server connects, on that session's connection,
+    /// and stops when the server's last session closes (FWD-2, SSH-174). Absent or `false`: it
+    /// starts only on its own, from the server's menu.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with_session: Option<bool>,
+}
+
+impl ForwardEntry {
+    /// It starts with the server's sessions (`with_session = true`).
+    pub fn starts_with_session(&self) -> bool {
+        self.with_session == Some(true)
+    }
 }
 
 /// One port of `knock`: `{ port = 7000 }`, a TCP knock, or `{ port = 7001, protocol = "udp" }`.
@@ -854,6 +866,29 @@ x11 = false
         assert_eq!(forwards[0].kind, ForwardKind::Local);
         assert_eq!(forwards[0].to_host.as_deref(), Some("db"));
         assert_eq!(forwards[1].kind, ForwardKind::Dynamic);
+        assert!(
+            !forwards[0].starts_with_session(),
+            "absent: only from the menu"
+        );
+        // `with_session` (SSH-174): `true` starts it with the server's sessions.
+        let with = parse(
+            "schema_version = 1
+host = \"h\"
+[[forwards]]
+type = \"dynamic\"
+port = 1
+             with_session = true
+[[forwards]]
+type = \"dynamic\"
+port = 2
+with_session = false
+",
+        )
+        .unwrap()
+        .forwards
+        .unwrap();
+        assert!(with[0].starts_with_session());
+        assert!(!with[1].starts_with_session());
         // Listening on another address than 127.0.0.1 is not a field (FWD-3).
         assert!(
             parse(

@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use spelaionssh_config::{ForwardEntry, ForwardKind, personal_folder};
+use spelaionssh_config::{ForwardEntry, personal_folder};
 use spelaionssh_core::forwards::{
     Forward, ForwardEvent, ForwardId, ForwardOwner, ForwardState, ForwardSummary, KubeTarget,
 };
@@ -109,6 +109,8 @@ pub struct ForwardRunItem {
     pub state: ForwardStateItem,
 }
 
+/// What a running forward does. Its item does not say whether a session started it: the
+/// Forwards view shows it as any other (SSH-174).
 fn item(forward: &Forward) -> RunningForwardItem {
     let server = |forward| RunningForwardItem::Server { forward };
     match forward {
@@ -121,6 +123,7 @@ fn item(forward: &Forward) -> RunningForwardItem {
             port: *port,
             to_host: Some(to_host.clone()),
             to_port: Some(*to_port),
+            with_session: false,
         }),
         Forward::Remote {
             port,
@@ -131,12 +134,14 @@ fn item(forward: &Forward) -> RunningForwardItem {
             port: u16::try_from(*port).unwrap_or(0),
             to_host: Some(to_host.clone()),
             to_port: Some(*to_port),
+            with_session: false,
         }),
         Forward::Dynamic { port } => server(ForwardItem {
             kind: ForwardKindItem::Dynamic,
             port: *port,
             to_host: None,
             to_port: None,
+            with_session: false,
         }),
         Forward::Kubernetes {
             port,
@@ -167,23 +172,9 @@ impl From<ForwardSummary> for ForwardRunItem {
     }
 }
 
-/// A forward the core can run, from a checked entry of a server's files: the configuration
-/// gives a local or remote one where it goes, and a dynamic one nothing more.
+/// A forward the core can run, from a checked entry of a server's files.
 pub(crate) fn forward_of(entry: &ForwardEntry) -> Option<Forward> {
-    match (entry.kind, entry.to_host.clone(), entry.to_port) {
-        (ForwardKind::Local, Some(to_host), Some(to_port)) => Some(Forward::Local {
-            port: entry.port,
-            to_host,
-            to_port,
-        }),
-        (ForwardKind::Remote, Some(to_host), Some(to_port)) => Some(Forward::Remote {
-            port: u32::from(entry.port),
-            to_host,
-            to_port,
-        }),
-        (ForwardKind::Dynamic, _, _) => Some(Forward::Dynamic { port: entry.port }),
-        (ForwardKind::Local | ForwardKind::Remote, _, _) => None,
-    }
+    Forward::of_entry(entry)
 }
 
 /// A forward changed, told to every window.
@@ -296,6 +287,7 @@ pub async fn forwards_clear_finished(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use spelaionssh_config::ForwardKind;
 
     fn entry(kind: ForwardKind, to: Option<(&str, u16)>) -> ForwardEntry {
         ForwardEntry {
@@ -303,6 +295,7 @@ mod tests {
             port: 8080,
             to_host: to.map(|(host, _)| host.to_owned()),
             to_port: to.map(|(_, port)| port),
+            with_session: None,
         }
     }
 
