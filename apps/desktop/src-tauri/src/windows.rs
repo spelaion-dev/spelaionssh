@@ -20,6 +20,7 @@ use tauri_specta::Event;
 use crate::connections::{ConnectionKeyItem, EnvironmentNameItem, ProtocolItem, ToneItem};
 use crate::containers::{ContainerEngineItem, ContainerPlaceItem, ContainerSessionItem};
 use crate::error::{CmdResult, CommandError};
+use crate::kube::PodTargetItem;
 use crate::sessions::{QuickItem, SessionIdItem};
 
 /// The label every window but the first takes, followed by a number never used twice.
@@ -46,6 +47,8 @@ pub struct MovedTab {
     pub quick: Option<QuickItem>,
     /// A container's session (SSH-95): the container it opens again on a split or a duplicate.
     pub container: Option<MovedContainer>,
+    /// A pod's session (SSH-100): the pod it opens again, through its host's `kubectl`.
+    pub pod: Option<PodTargetItem>,
     /// Its server's files were shown beside the terminal (SSH-53): the other window opens its
     /// own file channel for them.
     pub files_panel: bool,

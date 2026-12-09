@@ -16,6 +16,7 @@ mod files;
 mod forwards;
 mod keys;
 mod known_hosts;
+mod kube;
 mod links;
 #[cfg(feature = "measure")]
 mod measure;
@@ -164,6 +165,13 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             containers::local_containers,
             containers::local_container_action,
             containers::open_local_container_session,
+            kube::host_kube_contexts,
+            kube::host_kube_namespaces,
+            kube::host_kube_workloads,
+            kube::host_kube_pods,
+            kube::open_pod_session,
+            kube::open_workload,
+            kube::input_groups,
             settings::get_settings,
             settings::settings_limits,
             settings::save_settings,

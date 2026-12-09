@@ -51,6 +51,9 @@
 //   SMOKE_LOCAL_CONTAINER this machine's container whose shell opens from the side panel
 //                         (default: testing/docker's target, of compose project
 //                         SMOKE_COMPOSE_PROJECT, spelaionssh-testing by default, when it runs)
+//   SMOKE_KUBE            a host with kubectl whose workload trio's three pods open in panes
+//                         (testing/docker's kubehost, 127.0.0.1:24261 by default, with
+//                         `--profile kube`; where none answers, that step says it was skipped)
 //   SMOKE_ARTIFACTS       where screenshots and the log go (default smoke/out)
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
@@ -864,6 +867,87 @@ async function localContainers(page) {
   await page.waitFor("the connections", `!!document.querySelector('#connections-panel')`);
 }
 
+/** SSH-100: a whole workload in panes. From the Kubernetes panel beside a host that has kubectl,
+ *  "Open all" on testing/docker's three-pod workload trio opens each pod's shell in a pane of
+ *  one tab, every pane marked as a member of one input group of three, and one line typed in
+ *  one pane reaches all three pods. Against kubehost (SMOKE_KUBE, 127.0.0.1:24261 by default,
+ *  with testing/docker's `--profile kube`); where none answers it says it was skipped. */
+async function workloadPanes(page) {
+  const [host, port] = (process.env.SMOKE_KUBE ?? "127.0.0.1:24261").split(":");
+  if (!(await listening(host, port))) {
+    log(`SKIPPED: no host with kubectl answers at ${host}:${port} (SMOKE_KUBE, testing/docker's --profile kube)`);
+    return;
+  }
+  const key = join(root, "testing", "docker", "keys", "id_ed25519");
+  writeFileSync(
+    join(dirs.personal, "servers", "kube.toml"),
+    `schema_version = 1
+name = "Smoke kube"
+host = "${host}"
+port = ${port}
+user = "spelaion"
+auth = ["key"]
+identity_file = '${key}'
+`,
+  );
+  await page.waitFor("the Kubernetes host in the tree", `[...document.querySelectorAll('[role=treeitem]')].some((e) => e.textContent.startsWith('Smoke kube'))`);
+  await page.open("Smoke kube");
+  await page.waitForDialog("Trust this server's key?");
+  await page.clickButton("Trust and connect");
+  await page.waitForStatus("Connected");
+  // The palette's command shows the host's Kubernetes beside the pane.
+  await driver.evaluate(
+    `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'P', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`,
+  );
+  await page.waitForDialog("Show all commands");
+  const command = await page.mark(
+    "the palette's Show or hide the server's Kubernetes",
+    `[...document.querySelectorAll('dialog[open] .palette-item')].find((item) => item.textContent.startsWith("Show or hide the server's Kubernetes"))`,
+  );
+  await driver.evaluate(`document.querySelector(${JSON.stringify(command)}).click()`);
+  await page.waitFor("the host's context", `document.querySelector('.pods-panel select[aria-label="Context"]')?.value === 'test'`);
+  await page.waitFor("the namespace spelaion-panes offered", `[...(document.querySelector('.pods-panel select[aria-label="Namespace"]')?.options ?? [])].some((o) => o.value === 'spelaion-panes')`);
+  await driver.evaluate(
+    `(() => { const e = document.querySelector('.pods-panel select[aria-label="Namespace"]');
+              Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, 'spelaion-panes');
+              e.dispatchEvent(new Event('change', { bubbles: true })); })()`,
+  );
+  const trio = await page.mark(
+    "the workload trio, three of three ready",
+    `[...document.querySelectorAll('.pods-panel .containers-row')].find((r) => r.querySelector('.containers-name')?.textContent === 'trio' && r.textContent.includes('3/3 ready'))`,
+  );
+  await driver.evaluate(`document.querySelector(${JSON.stringify(trio)}).click()`);
+  await page.waitFor("trio's three pods, running", `[...document.querySelectorAll('.pods-panel .containers-row')].filter((r) => r.querySelector('.containers-name')?.textContent.startsWith('trio-') && r.textContent.includes('Running')).length === 3`);
+  await page.shot("21-pods-panel");
+  await page.clickButton("Open all (3)");
+  const panes = `document.querySelectorAll('.tab-panel:not([hidden]) .pane')`;
+  await page.waitFor(
+    "three panes in one tab, each marked as one of an input group of three",
+    `${panes}.length === 3 && document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host').length === 3 &&
+     [...${panes}].every((p) => p.querySelector('.group-mark')?.textContent === 'Input group · 3 sessions')`,
+  );
+  // What is typed before a pod's shell prints its prompt is lost there: wait for all three.
+  await page.waitFor(
+    "the three pods' prompts",
+    `[...${panes}].every((p) => [...p.querySelectorAll('.xterm-rows > div')].some((r) => /[#$] *$/.test(r.textContent.trimEnd())))`,
+  );
+  const input = await page.mark("the focused pod pane's input", `document.querySelector('.tab-panel:not([hidden]) .pane[data-focused] .xterm-helper-textarea')`);
+  await driver.typeInto(input, "echo together-$((6*7)) $HOSTNAME");
+  await driver.pressEnter(input);
+  const answers = await page.waitFor(
+    "the line's answer in each of the three panes, from three different pods",
+    `(() => { const names = [...${panes}].map((p) => [...p.querySelectorAll('.xterm-rows > div')].map((r) => r.textContent.trim()).find((t) => /^together-42 trio-/.test(t)));
+              return names.every(Boolean) && new Set(names).size === 3 && names.join(' | '); })()`,
+  );
+  log(`one line typed in one pane reached the three pods: ${answers}`);
+  await page.shot("22-workload-panes");
+  // The tab shows its focused pane, the first pod's: closing it closes the three, asking first.
+  const name = await driver.evaluate(`document.querySelector('[role=tab][aria-selected=true]')?.textContent.trim().match(/trio-[a-z0-9-]+/)?.[0] ?? ''`);
+  if (!name) throw new Error("the workload's tab is not named after a pod");
+  await page.closeTab(name, { asks: true });
+  await page.closeTab("Smoke kube", { asks: true });
+}
+
 /** SSH-128: a tool of the person's, written in Settings' Tools, opens a server whose file says it
  *  opens in it, with Enter in the tree, instead of a terminal. The stand-in is this Node, running
  *  a script that writes the arguments it was given: the server's values arrive each as one
@@ -1434,6 +1518,9 @@ async function scenario(page) {
 
   step = "this machine's containers in the side panel, and one's shell in a tab";
   await localContainers(page);
+
+  step = "a workload's three pods in three panes of one input group, one line reaching all three";
+  await workloadPanes(page);
 
   step = "the app is still running";
   if (!driver.alive()) throw new Error("the app ended on its own");

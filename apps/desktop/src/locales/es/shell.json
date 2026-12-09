@@ -541,7 +541,8 @@
     "guarded": "{{name}} es un servidor de {{type}}: revisa cada línea antes de que se ejecute allí.",
     "preview": "Las líneas que pegar",
     "more": "Y {{count}} líneas más.",
-    "confirm": "Pegar {{count}} líneas"
+    "confirm": "Pegar {{count}} líneas",
+    "group": "Llega a todas las sesiones de su grupo de entrada: {{count}} sesiones."
   },
   "editor": {
     "general": "General",
@@ -1047,7 +1048,8 @@
       "local_containers": "Mostrar u ocultar los contenedores de este equipo",
       "new_local_shell": "Nueva shell local",
       "local_shell_beside": "Shell local junto al panel",
-      "servers_menu": "Menú de servidores"
+      "servers_menu": "Menú de servidores",
+      "pods": "Mostrar u ocultar el Kubernetes del servidor"
     },
     "servers": "Servidores fijados y recientes",
     "commandsGroup": "Comandos",
@@ -1318,6 +1320,50 @@
       "none": "Este equipo no tiene contenedores.",
       "body": "El contenedor {{name}} de este equipo cambia para todos los que lo usan."
     }
+  },
+  "pods": {
+    "menu": "Kubernetes",
+    "heading": "Kubernetes",
+    "title": "Kubernetes a través de {{name}}",
+    "refresh": "Preguntar de nuevo",
+    "close": "Cerrar Kubernetes",
+    "context": "Contexto",
+    "namespace": "Espacio de nombres",
+    "workloads": "Cargas de trabajo",
+    "pods": "Pods",
+    "podsOf": "Pods de {{name}}",
+    "loading": "Preguntando al kubectl del servidor…",
+    "loadingWorkloads": "Preguntando por las cargas de trabajo…",
+    "loadingPods": "Preguntando por los pods…",
+    "noContexts": "El kubeconfig del servidor no tiene contextos.",
+    "noNamespaces": "Este contexto no tiene espacios de nombres.",
+    "noWorkloads": "Este espacio de nombres no tiene cargas de trabajo.",
+    "noPods": "No hay pods.",
+    "ready": "{{ready}}/{{desired}} listos",
+    "openAll": "Abrir todos ({{count}})",
+    "kind": {
+      "deployment": "Deployment",
+      "statefulSet": "Stateful set",
+      "daemonSet": "Daemon set",
+      "job": "Job"
+    },
+    "phase": {
+      "pending": "Pendiente",
+      "running": "En marcha",
+      "succeeded": "Terminado bien",
+      "failed": "Falló",
+      "unknown": "Desconocido"
+    },
+    "ask": {
+      "title": "¿Abrir {{count}} pods de {{name}} en un grupo de entrada?",
+      "body": "Cada uno se abre en un panel de una pestaña, y lo que se escribe en uno llega a los {{count}}.",
+      "guarded": "{{host}} es un servidor de {{type}}: cada línea llega a todos a la vez.",
+      "confirm": "Abrir {{count}} pods"
+    }
+  },
+  "groups": {
+    "mark": "Grupo de entrada · {{count}} sesiones",
+    "markNotConnected": "Grupo de entrada · {{count}} sesiones, {{notConnected}} sin conectar"
   },
   "forwards": {
     "title": "Reenvíos",

@@ -183,6 +183,22 @@ no environment type). A shell or the logs open in a tab of their own, a `Tab` wi
 `"local"`, so a split, a duplicate or a moved tab opens it again on this machine. The smoke step
 opens testing/docker's target (`SMOKE_LOCAL_CONTAINER`, `SMOKE_COMPOSE_PROJECT`) where the runner
 has an engine, and checks that neither the activity bar nor the palette offers it where none is.
+A host's Kubernetes (SSH-100, CONT-8): `components/PodsPanel.tsx` beside a pane's session, from
+the tab's menu ("Kubernetes") or the palette's `pods`, over `src-tauri/src/kube.rs`
+(`host_kube_contexts`, `host_kube_namespaces`, `host_kube_workloads`, `host_kube_pods`,
+`open_pod_session`, `open_workload`), all through the host's own `kubectl` (`Kubectl::on_host`);
+the page passes a workload's selector back, never a command. A pod's session is a `Tab` whose
+`pod` says which one (`src/pods.ts`), so a split, a duplicate or a moved tab
+(`MovedTab.pod`) opens it again, and it is left out of the saved workspace. "Open all" is
+`open_workload`: the core's `open_pods_grouped` over the workload's running pods, which the page
+lays out as one tab of tiled panes (`workloadOpened`); on a guarded server the panel asks first
+and passes `agreed`. Input groups (ADR-009): the page reads `input_groups` at start and again
+at each `groupChanged` event (the latest answer wins), and `groupMark` puts the marker, with
+the group's size and how many are not connected, in every member's pane header; a paste of
+several lines in a member names the group's size. Only what SSH-100 needs of groups is here:
+joining, leaving and the group's own controls are SSH-43's. The smoke step needs testing/docker's
+`--profile kube` (`SMOKE_KUBE`, kubehost); without it the step says it was skipped. Not here: a
+pod's session through this machine's own `kubectl` (the core has none yet).
 Copy and paste (SSH-24): each system's keys, the terminal's menu, the mouse's buttons and
 select-to-copy as the settings say, and a paste of several lines that waits for the person,
 saying so on a guarded environment. A session on legacy algorithms names them in an amber

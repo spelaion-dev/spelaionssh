@@ -1,7 +1,7 @@
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { FileProblemItem, KeyExchangeItem } from "./bindings";
+import type { FileProblemItem, InputGroupItem, KeyExchangeItem, WorkloadItem } from "./bindings";
 import { type ExchangeTone, exchangeIndicator } from "./keyExchange";
 import type { IconName } from "./components/Icons";
 
@@ -40,6 +40,8 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
 import { TabStrip } from "./components/TabStrip";
 import { ContainersPanel, type OpenIn } from "./components/ContainersPanel";
+import { PodsPanel } from "./components/PodsPanel";
+import { groupMark, type PodTab, podTab, workloadOpened } from "./pods";
 import { type ContainersOf, type ContainerTab, containerFilesTab, containerTab, localContainerTab } from "./containers";
 import { UpdateDialog, UpdateNotice } from "./components/Updates";
 import { TransfersPanel, useTransfers } from "./components/TransfersPanel";
@@ -325,9 +327,26 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     [],
   );
 
+  /** The core's input groups (ADR-009), read again at each change it announces: the latest
+   *  answer wins. Every member's pane is marked from them. */
+  const [inputGroups, setInputGroups] = useState<readonly InputGroupItem[]>([]);
+  const groupsAsked = useRef(0);
+  const readGroups = useRef(() => {
+    groupsAsked.current += 1;
+    const asked = groupsAsked.current;
+    void commands.inputGroups().then((result) => {
+      if (result.status === "ok" && asked === groupsAsked.current) setInputGroups(result.data);
+    });
+  });
+  useEffect(() => readGroups.current(), []);
+
   // The core's sessions: the list once, then every change it announces.
   useEffect(() => {
     const listening = events.sessionEvent.listen(({ payload }) => {
+      if (payload.event === "groupChanged") {
+        readGroups.current();
+        return;
+      }
       if (payload.event === "legacyAlgorithms") {
         setLegacy((current) => new Map(current).set(payload.session, payload.algorithms));
         return;
@@ -412,7 +431,6 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             next.delete(payload.session);
             break;
           case "onConnection":
-          case "groupChanged":
             break;
           default: {
             const unknown: never = payload;
@@ -573,6 +591,29 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
 
   /** The pane whose host's containers are shown beside it (SSH-95), if any. */
   const [containersFor, setContainersFor] = useState<number | null>(null);
+  /** The pane whose host's Kubernetes is shown beside it (SSH-100), if any. */
+  const [podsFor, setPodsFor] = useState<number | null>(null);
+
+  /** Opens a pod's session through the host of `host`'s connection (SSH-100), in a pane beside
+   *  it or in a tab of its own: its shell or its logs. Says why it did not open. */
+  const openPod = async (host: Tab, pod: PodTab, where: OpenIn): Promise<CommandError | null> => {
+    const result = await commands.openPodSession(host.key, pod, OPENING_SIZE);
+    if (result.status === "error") return result.error;
+    const tab = podTab(host, pod, result.data, newTabId());
+    setTabs((now) => (where === "pane" ? splitTab(now, host.id, "row", tab) : addedTab(now, tab)));
+    return null;
+  };
+
+  /** Opens every running pod of `workload` (SSH-100, CONT-8): one tab, a pane each, all in one
+   *  input group, so a line typed in one reaches every one. Says why it did not open. */
+  const openWorkload = async (host: Tab, context: string, namespace: string, workload: WorkloadItem, agreed: boolean): Promise<CommandError | null> => {
+    const result = await commands.openWorkload(host.key, context, namespace, workload.selector, agreed, OPENING_SIZE);
+    if (result.status === "error") return result.error;
+    const ids = result.data.pods.map(() => newTabId());
+    setTabs((now) => workloadOpened(now, host, result.data, ids));
+    readGroups.current();
+    return null;
+  };
 
   /** Whether this machine has Docker or Podman (SSH-183): asked once, without running it. Its
    *  containers are shown nowhere without one. */
@@ -656,6 +697,10 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       void openContainer(tab, tab.container, "tab");
       return;
     }
+    if (tab.pod) {
+      void openPod(tab, tab.pod, "tab");
+      return;
+    }
     if (tab.quick) {
       // A quick connection is opened again from what was typed.
       void openQuick(tab.quick.text, tab.quick.legacyAlgorithms);
@@ -685,6 +730,16 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         if (result.status !== "ok") return;
         const id = newTabId();
         setTabs((now) => splitTab(now, focused, direction, containerTab(of, container, result.data, id)));
+      });
+      return;
+    }
+    if (of.pod) {
+      // A pod's pane opens the same pod again, in no group: a group is made by "Open all".
+      const pod = of.pod;
+      void commands.openPodSession(of.key, pod, OPENING_SIZE).then((result) => {
+        if (result.status !== "ok") return;
+        const id = newTabId();
+        setTabs((now) => splitTab(now, focused, direction, podTab(of, pod, result.data, id)));
       });
       return;
     }
@@ -979,6 +1034,12 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       case "local_shell_beside":
         if (active !== null) openLocalShell({ leader: active, direction: "row" });
         return;
+      case "pods":
+        if (active !== null) {
+          const pane = focusedOf(tabsRef.current.groups, active);
+          setPodsFor((open) => (open === pane ? null : pane));
+        }
+        return;
       default: {
         const unknown: never = id;
         return unknown;
@@ -1088,6 +1149,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           onLocalShellBeside={(leader) => openLocalShell({ leader, direction: "row" })}
           onTile={tilePanes}
           onContainers={(id) => setContainersFor(focusedOf(tabsRef.current.groups, id))}
+          onPods={(id) => setPodsFor(focusedOf(tabsRef.current.groups, id))}
           splitTabs={new Set(tabs.groups.keys())}
           windows={windows}
           onMoveToWindow={(id, to) => void moveToWindow(panesOf(tabsRef.current.groups, id), to)}
@@ -1100,6 +1162,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             const focused = group?.focused ?? id;
             const content = (paneId: number, shown: boolean) => {
               const pane = tabs.tabs.find((candidate) => candidate.id === paneId);
+              const mark = pane ? groupMark(inputGroups, sessionOf(pane)) : null;
               return pane ? (
                 // The pane the pointer goes down in takes the focus.
                 <div
@@ -1109,10 +1172,21 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                   data-environment-border={(pane.environment && settings?.environmentBorder) || undefined}
                   onPointerDownCapture={() => paneId !== focused && setTabs((now) => focusedPane(now, paneId))}
                 >
-                  {/* The server's environment type, always written (SSH-131, CONN-3). */}
-                  {pane.environment && (
+                  {/* The server's environment type, always written (SSH-131, CONN-3), and its input
+                      group's marker on every member (ADR-009). */}
+                  {(pane.environment || mark) && (
                     <div className="pane-header">
-                      <span className={badgeClass(pane.environment)}>{environmentName(t, pane.environment.name)}</span>
+                      {pane.environment && <span className={badgeClass(pane.environment)}>{environmentName(t, pane.environment.name)}</span>}
+                      {mark && (
+                        <span className="badge tone-blue group-mark" role="status">
+                          <Icon name="inputGroup" />
+                          <span>
+                            {mark.notConnected > 0
+                              ? t("groups.markNotConnected", { count: String(mark.size), notConnected: String(mark.notConnected) })
+                              : t("groups.mark", { count: String(mark.size) })}
+                          </span>
+                        </span>
+                      )}
                     </div>
                   )}
                   <div className="pane-content">
@@ -1141,14 +1215,23 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                         onKnownHosts={openKnownHosts}
                         onConnect={() => connectWaiting(paneId)}
                         onShowFiles={() => setTabs((current) => withFilesPanel(current, paneId, true))}
+                        groupSize={mark?.size ?? null}
                       />
                     </div>
-                    {containersFor === paneId && !pane.container && (
+                    {containersFor === paneId && !pane.container && !pane.pod && (
                       <ContainersPanel
                         of={{ kind: "host", tab: pane }}
                         onOpen={(container, where) => openContainer(pane, container, where)}
                         onFiles={(container, where) => openContainerFiles(pane, container, where)}
                         onClose={() => setContainersFor(null)}
+                      />
+                    )}
+                    {podsFor === paneId && !pane.container && !pane.pod && pane.quick === null && pane.protocol === "ssh" && (
+                      <PodsPanel
+                        tab={pane}
+                        onOpenPod={(pod, where) => openPod(pane, pod, where)}
+                        onOpenAll={(context, namespace, workload, agreed) => openWorkload(pane, context, namespace, workload, agreed)}
+                        onClose={() => setPodsFor(null)}
                       />
                     )}
                   </div>
@@ -1422,6 +1505,7 @@ function TabContent({
   onKnownHosts,
   onConnect,
   onShowFiles,
+  groupSize,
 }: {
   tab: Tab;
   visible: boolean;
@@ -1458,6 +1542,9 @@ function TabContent({
   onConnect: () => void;
   /** Shows the files panel beside its terminal (SSH-58). */
   onShowFiles: () => void;
+  /** How many sessions its input group has, when it is in one (ADR-009): a paste of several
+   *  lines says so. */
+  groupSize: number | null;
 }) {
   const { t } = useTranslation("shell");
   const session = tab.session;
@@ -1579,6 +1666,7 @@ function TabContent({
               settings={settings}
               label={tab.name}
               guardedType={tab.guardedType}
+              groupSize={groupSize}
               tint={settings.environmentTint ? (tab.environment?.tone ?? null) : null}
               searchAsked={searchAsked}
               onTitle={(title) => onTitle(session.session, title)}

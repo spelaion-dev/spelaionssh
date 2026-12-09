@@ -725,8 +725,8 @@ impl Core {
 ### Kubernetes
 
 In code: `spelaionssh_core::kube::{Kubectl, KubeError, Namespace, NamespacePhase, Workload,
-WorkloadKind, Pod, PodPhase, Container, ContainerState, PodTarget}`, `Core::open_pod_on_host`
-and the settings'
+WorkloadKind, Pod, PodPhase, Container, ContainerState, PodTarget, OpenAllError}`,
+`Core::open_pod_on_host`, `Core::open_pods_grouped` and the settings'
 `spelaionssh_config::KubernetesSettings` (CONT-7, SSH-99, ADR-015).
 
 ```rust
@@ -748,6 +748,11 @@ impl Core {
     /// logs (CONT-10, SSH-104).
     pub fn open_pod_on_host(&self, key: &ConnectionKey, target: PodTarget,
         size: TerminalSize, interaction: Arc<dyn Interaction>) -> Result<SessionId, KubeError>;
+    /// A session in each of `targets` through the host's kubectl, all in one new input group
+    /// (SSH-100, CONT-8, ADR-009): a workload's pods, in the order of `targets`.
+    pub fn open_pods_grouped(&self, key: &ConnectionKey, targets: Vec<PodTarget>,
+        size: TerminalSize, joining: Joining, interaction: Arc<dyn Interaction>)
+        -> Result<(GroupId, Vec<SessionId>), OpenAllError>;
 }
 ```
 
@@ -776,6 +781,14 @@ impl Core {
   session, which then ends. When its program ends the core asks `kubectl get pod … --output=
   jsonpath={.status.phase}{.metadata.deletionTimestamp}`: anything but `Running` (a pod gone,
   finished or being deleted) is `ContainerEnded`. Reconnecting opens the same pod again.
+- **A workload's pods together** (`open_pods_grouped`, SSH-100): every target's names are
+  checked, and the host's connection resolved, before any session opens; a guarded (production)
+  host with `Joining::NotAsked` is `OpenAllError::Group(GroupError::MustAsk)` and opens nothing,
+  as is an empty list (`NoPods`) or a bad name (`Kube(BadName)`). Each pod then opens as
+  `open_pod_on_host` does and joins the group the first one made; when one fails, every session
+  already opened is closed and nothing is left in a group. A pod that ends shows it in its own
+  session (`ContainerEnded`), stays in the group (skipped while not connected) and is never
+  replaced.
 - **A cluster entry** (SSH-102, CONT-11): `Core::resolve_cluster(key)` gives the configuration's
   `ResolvedCluster` (below); `Kubectl::for_cluster(core, cluster, settings, interaction)` is
   the `kubectl` of the server it names (`on_host`), else the person's (`from_settings`), never

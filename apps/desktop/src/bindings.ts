@@ -420,6 +420,27 @@ export const commands = {
 	 *  this machine (SSH-183).
 	 */
 	openLocalContainerSession: (engine: ContainerEngineItem, name: string, session: ContainerSessionItem, size: TerminalSizeItem) => typedError<SessionIdItem, CommandError>(__TAURI_INVOKE("open_local_container_session", { engine, name, session, size })),
+	/**  The contexts of the host's kubeconfig. */
+	hostKubeContexts: (key: ConnectionKeyItem_Deserialize) => typedError<string[], CommandError>(__TAURI_INVOKE("host_kube_contexts", { key })),
+	/**  The namespaces of `context`, by name. */
+	hostKubeNamespaces: (key: ConnectionKeyItem_Deserialize, context: string) => typedError<string[], CommandError>(__TAURI_INVOKE("host_kube_namespaces", { key, context })),
+	/**  The workloads of `namespace`. */
+	hostKubeWorkloads: (key: ConnectionKeyItem_Deserialize, context: string, namespace: string) => typedError<WorkloadItem[], CommandError>(__TAURI_INVOKE("host_kube_workloads", { key, context, namespace })),
+	/**  The pods `selector` selects in `namespace`: a workload's. An empty selector selects none. */
+	hostKubePods: (key: ConnectionKeyItem_Deserialize, context: string, namespace: string, selector: { [key in string]: string }) => typedError<PodItem[], CommandError>(__TAURI_INVOKE("host_kube_pods", { key, context, namespace, selector })),
+	/**  Opens a pod's shell or its followed logs as a session, through the host's `kubectl`. */
+	openPodSession: (key: ConnectionKeyItem_Deserialize, target: PodTargetItem_Deserialize, size: TerminalSizeItem) => typedError<SessionIdItem, CommandError>(__TAURI_INVOKE("open_pod_session", { key, target, size })),
+	/**
+	 *  Opens a shell in every running pod `selector` selects, all in one new input group (SSH-100):
+	 *  what is typed in one reaches every one. `agreed`: the page asked the person first, as a
+	 *  production host needs; without it such a host opens nothing.
+	 */
+	openWorkload: (key: ConnectionKeyItem_Deserialize, context: string, namespace: string, selector: { [key in string]: string }, agreed: boolean, size: TerminalSizeItem) => typedError<OpenedWorkloadItem_Serialize, CommandError>(__TAURI_INVOKE("open_workload", { key, context, namespace, selector, agreed, size })),
+	/**
+	 *  The input groups the core has now (ADR-009): the page reads them again at each change, and
+	 *  marks every member's pane.
+	 */
+	inputGroups: () => typedError<InputGroupItem[], CommandError>(__TAURI_INVOKE("input_groups")),
 	getSettings: () => typedError<SettingsState_Serialize, CommandError>(__TAURI_INVOKE("get_settings")),
 	settingsLimits: () => typedError<SettingsLimits, CommandError>(__TAURI_INVOKE("settings_limits")),
 	/**
@@ -1726,6 +1747,16 @@ export type InheritedItem = {
 	from: string,
 };
 
+/**
+ *  An input group as the core has it (ADR-009): its members, in the order they joined, and those
+ *  that are not connected now, which the group skips.
+ */
+export type InputGroupItem = {
+	group: number,
+	members: SessionIdItem[],
+	notConnected: SessionIdItem[],
+};
+
 /**  Which kind of personal file an item is. */
 export type ItemKindItem = "server" | "folder" | "profile";
 
@@ -1924,6 +1955,8 @@ export type MovedTab_Deserialize = {
 	quick?: QuickItem_Deserialize | null,
 	/**  A container's session (SSH-95): the container it opens again on a split or a duplicate. */
 	container?: MovedContainer | null,
+	/**  A pod's session (SSH-100): the pod it opens again, through its host's `kubectl`. */
+	pod?: PodTargetItem_Deserialize | null,
 	/**
 	 *  Its server's files were shown beside the terminal (SSH-53): the other window opens its
 	 *  own file channel for them.
@@ -1952,6 +1985,8 @@ export type MovedTab_Serialize = {
 	quick: QuickItem_Serialize | null,
 	/**  A container's session (SSH-95): the container it opens again on a split or a duplicate. */
 	container: MovedContainer | null,
+	/**  A pod's session (SSH-100): the pod it opens again, through its host's `kubectl`. */
+	pod: PodTargetItem_Serialize | null,
 	/**
 	 *  Its server's files were shown beside the terminal (SSH-53): the other window opens its
 	 *  own file channel for them.
@@ -1971,6 +2006,36 @@ export type NamedSecretItem = {
 export type OffsetItem = number;
 
 export type OnOutputItem = "stay" | "end";
+
+/**  One pod of a workload opened at once, and its session. */
+export type OpenedPodItem = OpenedPodItem_Serialize | OpenedPodItem_Deserialize;
+
+/**  One pod of a workload opened at once, and its session. */
+export type OpenedPodItem_Deserialize = {
+	target: PodTargetItem_Deserialize,
+	session: SessionIdItem,
+};
+
+/**  One pod of a workload opened at once, and its session. */
+export type OpenedPodItem_Serialize = {
+	target: PodTargetItem_Serialize,
+	session: SessionIdItem,
+};
+
+/**  A workload opened at once: its input group and its pods' sessions, in the pods' order. */
+export type OpenedWorkloadItem = OpenedWorkloadItem_Serialize | OpenedWorkloadItem_Deserialize;
+
+/**  A workload opened at once: its input group and its pods' sessions, in the pods' order. */
+export type OpenedWorkloadItem_Deserialize = {
+	group: number,
+	pods: OpenedPodItem_Deserialize[],
+};
+
+/**  A workload opened at once: its input group and its pods' sessions, in the pods' order. */
+export type OpenedWorkloadItem_Serialize = {
+	group: number,
+	pods: OpenedPodItem_Serialize[],
+};
 
 /**  One of the person's own tools, as Settings' Tools edits it (`OwnTool`). */
 export type OwnToolItem = OwnToolItem_Serialize | OwnToolItem_Deserialize;
@@ -1997,6 +2062,45 @@ export type OwnToolItem_Serialize = {
 	port: number | null,
 	/**  Seconds it may run before a session connects; `null` for the default. */
 	timeLimit: number | null,
+};
+
+/**  A pod: its phase and its containers' names. */
+export type PodItem = {
+	name: string,
+	phase: PodPhaseItem,
+	containers: string[],
+};
+
+export type PodPhaseItem = "pending" | "running" | "succeeded" | "failed" | "unknown";
+
+/**
+ *  A pod's container a session opens in, through its tab's host: kept with the tab, so a split,
+ *  a duplicate or a moved tab opens the same pod again. No container: the pod's default.
+ */
+export type PodTargetItem = PodTargetItem_Serialize | PodTargetItem_Deserialize;
+
+/**
+ *  A pod's container a session opens in, through its tab's host: kept with the tab, so a split,
+ *  a duplicate or a moved tab opens the same pod again. No container: the pod's default.
+ */
+export type PodTargetItem_Deserialize = {
+	context: string,
+	namespace: string,
+	pod: string,
+	container?: string | null,
+	session: ContainerSessionItem,
+};
+
+/**
+ *  A pod's container a session opens in, through its tab's host: kept with the tab, so a split,
+ *  a duplicate or a moved tab opens the same pod again. No container: the pod's default.
+ */
+export type PodTargetItem_Serialize = {
+	context: string,
+	namespace: string,
+	pod: string,
+	container: string | null,
+	session: ContainerSessionItem,
 };
 
 export type PreviewItemView = PreviewItemView_Serialize | PreviewItemView_Deserialize;
@@ -3230,6 +3334,20 @@ export type WindowItem = {
 
 /**  A window opened, closed or changed its title: the list a tab's menu offers changed. */
 export type WindowsChanged = null;
+
+/**
+ *  A workload: how many of its pods are ready of how many it wants, and the labels that select
+ *  its pods, which the page hands back to list or open them.
+ */
+export type WorkloadItem = {
+	kind: WorkloadKindItem,
+	name: string,
+	desired: number,
+	ready: number,
+	selector: { [key in string]: string },
+};
+
+export type WorkloadKindItem = "deployment" | "statefulSet" | "daemonSet" | "job";
 
 export type XServerStartItem = "never" | "withApp" | "firstSession";
 

@@ -23,6 +23,7 @@ export function TerminalView({
   settings,
   label,
   guardedType,
+  groupSize,
   tint,
   searchAsked,
   onTitle,
@@ -40,6 +41,9 @@ export function TerminalView({
   label: string;
   /** The name of the server's environment type when it is guarded (asks first), else `null`. */
   guardedType: EnvironmentNameItem | null;
+  /** How many sessions its input group has, when it is in one (ADR-009): a paste of several
+   *  lines goes to every one, and its question names how many. */
+  groupSize: number | null;
   /** The environment type's tone its background takes, when the settings say so (SSH-131). */
   tint: ToneItem | null;
   /** Counts the times the palette asked this terminal to search (SSH-49): each opens the search
@@ -214,6 +218,7 @@ export function TerminalView({
           text={question.text}
           name={label}
           guardedType={guardedType}
+          groupSize={groupSize}
           onCancel={closeQuestion}
           onPaste={() => {
             question.paste();
@@ -234,12 +239,14 @@ function PasteQuestion({
   text,
   name,
   guardedType,
+  groupSize,
   onCancel,
   onPaste,
 }: {
   text: string;
   name: string;
   guardedType: EnvironmentNameItem | null;
+  groupSize: number | null;
   onCancel: () => void;
   onPaste: () => void;
 }) {
@@ -248,6 +255,12 @@ function PasteQuestion({
   return (
     <Dialog title={t("pasteQuestion.title", { count: String(preview.count) })} size="md" onCancel={onCancel}>
       <p className="dialog-text">{t("pasteQuestion.body", { name })}</p>
+      {groupSize !== null && (
+        <p className="dialog-warning paste-warning" role="alert">
+          <Icon name="inputGroup" />
+          <span>{t("pasteQuestion.group", { count: String(groupSize) })}</span>
+        </p>
+      )}
       {guardedType !== null && (
         <p className="dialog-warning paste-warning" role="alert">
           <Icon name="error" />

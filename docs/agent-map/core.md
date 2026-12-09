@@ -619,7 +619,14 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   `tests/kube_clusters.rs` (two people, two kubeconfigs naming the same cluster with
   different contexts, one shared entry; a pulled namespace change runs nothing) and
   `tests/kube_host.rs` (an entry through `kubehost`, with a `kubectl` this machine has not).
-- Not here yet: a pod's session on this machine and a whole workload in panes (SSH-100).
+- A workload's pods together (SSH-100): `Core::open_pods_grouped` checks every target and asks
+  `guarded()` of the host's connection before anything opens, then opens each with
+  `open_pod_on_host` and `join`s them into one group, closing what it opened when one fails.
+  Tested without a server (`tests/groups.rs`: a production host, no pods and a hostile name open
+  nothing; ports nothing listens on still make a group) and through both bastions
+  (`tests/kube_host.rs`: testing/docker's three-pod `trio` in `spelaion-panes`, one line typed in
+  one session reaching the three pods).
+- Not here yet: a pod's session through this machine's own `kubectl`.
 
 ## How the actor works
 - Typing at a BusyBox prompt (SSH-184, `src/settle.rs`): BusyBox's `ash` asks the terminal

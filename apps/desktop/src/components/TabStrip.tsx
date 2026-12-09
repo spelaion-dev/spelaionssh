@@ -40,6 +40,7 @@ export function TabStrip({
   onLocalShellBeside,
   onTile,
   onContainers,
+  onPods,
   splitTabs,
   windows,
   onMoveToWindow,
@@ -70,6 +71,8 @@ export function TabStrip({
   onTile: (id: number) => void;
   /** Shows its host's containers beside the tab's focused pane (SSH-95). */
   onContainers: (id: number) => void;
+  /** Shows its host's Kubernetes beside the tab's focused pane (SSH-100). */
+  onPods: (id: number) => void;
   /** The tabs that are split into panes. */
   splitTabs: ReadonlySet<number>;
   /** The app's other windows, which a tab can be moved to. */
@@ -125,7 +128,8 @@ export function TabStrip({
     { id: "splitDown", label: t("panes.splitDown"), onSelect: () => onSplit(tab.id, "column") },
     { id: "localShellBeside", label: t("localShell.beside"), onSelect: () => onLocalShellBeside(tab.id) },
     { id: "tile", label: t("panes.tile"), disabled: !splitTabs.has(tab.id), onSelect: () => onTile(tab.id) },
-    { id: "containers", label: t("containers.menu"), disabled: tab.quick !== null || tab.container !== null || tab.protocol !== "ssh", onSelect: () => onContainers(tab.id) },
+    { id: "containers", label: t("containers.menu"), disabled: tab.quick !== null || tab.container !== null || tab.pod !== null || tab.protocol !== "ssh", onSelect: () => onContainers(tab.id) },
+    { id: "pods", label: t("pods.menu"), disabled: tab.quick !== null || tab.container !== null || tab.pod !== null || tab.protocol !== "ssh", onSelect: () => onPods(tab.id) },
     {
       id: "reconnect",
       label: t("tabs.reconnect"),
