@@ -61,7 +61,7 @@ turns a missing variable into a failure.
 | `SPELAION_TEST_SSH_SNTRUP` | `127.0.0.1:24225` | the target's server offering only the post-quantum key exchange `sntrup761x25519-sha512` |
 | `SPELAION_TEST_SSH_CLASSICAL_KEX` | `127.0.0.1:24226` | the target's server offering only the classical key exchange `curve25519-sha256` |
 | `SPELAION_TEST_TELNET` | `127.0.0.1:24230` | the Telnet server |
-| `SPELAION_TEST_SSH_KNOCK` | `127.0.0.1:24240` | the knock host: SSH only after the knock sequence |
+| `SPELAION_TEST_SSH_KNOCK` | `127.0.0.1:24240` | the knock host: SSH only after the knock sequence, knocked at the three ports after this one (24241/tcp, 24242/udp, 24243/tcp). A compose project that moves the host's ports keeps them together: `127.0.0.1:29240:22`, then `29241:24241/tcp`, `29242:24242/udp` and `29243:24243/tcp`, and this variable says `127.0.0.1:29240` |
 | `SPELAION_TEST_SOCKS` | `127.0.0.1:24280` | the SOCKS5 proxy |
 | `SPELAION_TEST_HTTP_PROXY` | `127.0.0.1:24281` | the HTTP `CONNECT` proxy |
 | `SPELAION_TEST_SOCKS_OPEN` | `127.0.0.1:24282` | the SOCKS5 proxy without authentication |
@@ -115,7 +115,7 @@ and the Telnet server logs in.
 | `target`, one key exchange | `127.0.0.1:24225` (`target:2230` behind) and `127.0.0.1:24226` (`target:2231`) | the target's server (same host key, users and password) offering one key exchange (AUTH-10): 2230 only the post-quantum `sntrup761x25519-sha512`, as OpenSSH 9.0 to 9.8, which have no ML-KEM; 2231 only the classical `curve25519-sha256` |
 | `target-nosftp` | `127.0.0.1:24223`; `target-nosftp:22` behind | the target without the SFTP subsystem; its health check fails if sshd offers one |
 | `telnet` | `127.0.0.1:24230`; `telnet:23` behind | BusyBox `telnetd`, with option negotiation and a login prompt |
-| `knock` | `127.0.0.1:24240`, knocked at `127.0.0.1:24241`/tcp, `:24242`/udp, `:24243`/tcp | the target's sshd (same host key, password and key) behind a gate: port 22 lets one connection through after the three knocks in that order, the last less than 30 s before, and closes any other before sshd sees it. `KNOCK_SEQUENCE` in `spelaionssh-testing` |
+| `knock` | `127.0.0.1:24240`, knocked at `127.0.0.1:24241`/tcp, `:24242`/udp, `:24243`/tcp | the target's sshd (same host key, password and key) behind a gate: port 22 lets one connection through after the three knocks in that order, the last less than 30 s before, and closes any other before sshd sees it. `knock_sequence` in `spelaionssh-testing` |
 | `proxy` | `127.0.0.1:24280` (SOCKS5), `127.0.0.1:24281` (HTTP); without authentication `127.0.0.1:24282` (SOCKS5), `127.0.0.1:24283` (HTTP) | Dante and tinyproxy, with a user and a password, and each again without; they resolve names on their side. On `127.0.0.1:24284`, SOCKS4/SOCKS4a without authentication: OpenSSH's dynamic forward through the target (`proxy/start.sh`) |
 
 - Each hop sees only the next one: `bastion2` does not resolve from the host, and `target`
