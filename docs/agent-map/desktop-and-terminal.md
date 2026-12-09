@@ -756,6 +756,29 @@ before the prompt) and reads its output, then closes each. An input group across
 group and the new window's joins it from its tab menu, both show the marker in their pane and
 tab, a line typed in the new window is answered in both terminals, and each leaves with its
 marker's button. Screenshots and a log go to `smoke/out` (CI keeps them).
+- Its steps are one list (`steps()` in `run.mjs`), each `{ name, needs, run }`; `smoke/steps.mjs`
+  reads `--list`, `--from`, `--only` and `--skip` (SSH-194, ported from SpelaionDB's
+  `e2e/steps.mjs`, but over a list, so no source is rewritten). With no flag every step runs
+  (CI). A step that starts from what an earlier one leaves (the "Smoke password" connection, its
+  trusted key, its open session, the trusted team folder, the newcomer's keychain answer in
+  `newcomer`) names that step in `needs`, by its whole name: a chosen step brings its needs,
+  which run with all their checks. Every step passed alone on Windows when this was written;
+  a new step is run with `--only` before it is called done. Window labels count up
+  (`window-1`…): a step uses the label `open_window` returns, never a number it assumes.
+- `scripts/full-smoke.ps1` (SSH-194, after SpelaionDB's): the whole Windows smoke with one
+  command that builds, starts the testing/docker services whose host ports `run.mjs` names,
+  runs it with every argument it does not know, and always removes only the containers,
+  networks and artifacts that run created (a run lock, and a killed run's cleanup finished by
+  the next). The build and the smoke get a temporary folder of their own
+  (`target/full-smoke/tmp-<time>` as `TEMP` and `TMP`), removed whole: other sessions make
+  `spelaion-smoke-*` folders in `%TEMP%` at the same time, so the script never looks there (the
+  first version, after SpelaionDB's, removed the ones that appeared during its run, and so one
+  of another session's). WebView2's debugging port is inside the build (`smoke/build.mjs`) and
+  `run.mjs` drives whatever answers there: with every worktree on the default 9555, one
+  session's smoke drove another's app. The script builds with a free port picked from the
+  worktree's path (or `SMOKE_CDP_PORT`), records it in `build.json` and runs with it, and
+  `drivers.mjs` refuses to start the app while something already answers on its port. Pure
+  ASCII, so Windows PowerShell 5.1 reads it.
 - `smoke/build.mjs`: the debug build with the page inside; on Windows its window's
   `additionalBrowserArgs` opens WebView2's debugging port. GitHub's Windows runners ignore
   `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` and WebView2's per-app policy (seen in CI: neither
