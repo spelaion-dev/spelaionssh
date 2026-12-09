@@ -493,7 +493,11 @@ fn plan(
                         .and_then(|session| session.agent_forwarding)
                         .unwrap_or(false);
                     let text = reference_text(used.server.password.as_ref());
-                    if used.names_environment {
+                    if used.server.protocol == Some(spelaionssh_config::Protocol::Local) {
+                        plan.refused = Some(
+                            "the imported server would open this computer's configured local shell: add it again on this machine".into(),
+                        );
+                    } else if used.names_environment {
                         plan.refused = Some(
                             "a folder file above it on this machine names an environment \
                              variable, which would send this machine's environment to a server \

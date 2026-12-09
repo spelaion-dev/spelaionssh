@@ -1415,17 +1415,9 @@ impl Config {
         );
         push_review(&mut review, item, found);
         let item = ReviewItem::KnownHosts;
-        let found = changes(
-            &item.label(),
-            trusted
-                .known_hosts
-                .as_deref()
-                .map(entries_snapshot)
-                .as_ref(),
-            team_known_hosts_entries(root)
-                .as_deref()
-                .map(entries_snapshot)
-                .as_ref(),
+        let found = known_hosts_changes(
+            trusted.known_hosts.as_deref(),
+            team_known_hosts_entries(root).as_deref(),
         );
         push_review(&mut review, item, found);
         review
@@ -1509,7 +1501,25 @@ impl Config {
                 ReviewItem::ConnectionTypes => {
                     folder.connection_types = self.team_types(root).and_then(safeguards_snapshot);
                 }
-                ReviewItem::KnownHosts => folder.known_hosts = team_known_hosts_entries(root),
+                ReviewItem::KnownHosts => {
+                    // The review is the authority for what was approved. Do not reread the
+                    // repository file here: it may have changed since the person saw it.
+                    let mut entries = folder.known_hosts.clone().unwrap_or_default();
+                    if let Some(review) = current.iter().find(|review| review.item == item.item) {
+                        for change in &review.changes {
+                            if let Some(old) = &change.before {
+                                entries.retain(|entry| entry != old);
+                            }
+                            if let Some(new) = &change.after
+                                && !entries.contains(new)
+                            {
+                                entries.push(new.clone());
+                            }
+                        }
+                    }
+                    entries.sort();
+                    folder.known_hosts = Some(entries);
+                }
             }
         }
         save_trust(&self.personal, &trust)
@@ -2161,14 +2171,6 @@ fn push_named(into: &mut Vec<NamedSecret>, text: &str, owner: &SecretOwner) {
             entry,
         });
     }
-}
-
-/// `known_hosts`' entries as a snapshot: each entry a field, so a change names the line.
-fn entries_snapshot(entries: &[String]) -> Snapshot {
-    entries
-        .iter()
-        .map(|entry| (entry.clone(), "listed".to_owned()))
-        .collect()
 }
 
 fn push_review(review: &mut Vec<ItemReview>, item: ReviewItem, changes: Vec<FieldChange>) {

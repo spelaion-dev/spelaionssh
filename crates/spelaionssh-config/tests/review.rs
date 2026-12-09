@@ -169,13 +169,13 @@ fn every_changed_new_and_gone_item_is_listed_field_by_field() {
         review[5].changes,
         [
             change(
-                "known_hosts: bastion ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINewKey",
+                "known_hosts: bastion",
                 None,
-                Some("listed")
+                Some("bastion ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINewKey")
             ),
             change(
-                "known_hosts: bastion ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOldKey",
-                Some("listed"),
+                "known_hosts: bastion",
+                Some("bastion ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOldKey"),
                 None
             ),
         ]
