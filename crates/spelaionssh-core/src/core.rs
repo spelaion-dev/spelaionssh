@@ -104,6 +104,24 @@ pub(crate) enum Unopened {
     Unreached(crate::Unreached),
 }
 
+/// Why a channel the person asked for was not opened on a server's connection.
+#[derive(Debug)]
+pub(crate) enum NotOpened {
+    /// The server could not be reached: why, as a session's failure says it.
+    Unavailable(crate::Unreached),
+    /// The server took no more sessions on its connection: its own words.
+    NoFreeSession(String),
+}
+
+impl From<NotOpened> for crate::files::FilesError {
+    fn from(not_opened: NotOpened) -> Self {
+        match not_opened {
+            NotOpened::Unavailable(unreached) => Self::Unavailable(unreached),
+            NotOpened::NoFreeSession(said) => Self::NoFreeSession(said),
+        }
+    }
+}
+
 impl From<Unopened> for crate::files::FilesError {
     fn from(unopened: Unopened) -> Self {
         match unopened {
@@ -1424,8 +1442,7 @@ impl Core {
         connection: &spelaionssh_config::ResolvedConnection,
         route: spelaion_transport::RouteSpec,
         interaction: Arc<dyn Interaction>,
-    ) -> Result<crate::routes::Opened, crate::files::FilesError> {
-        use crate::files::FilesError;
+    ) -> Result<crate::routes::Opened, NotOpened> {
         self.shared
             .routes
             .session(
@@ -1439,8 +1456,8 @@ impl Core {
             .await
             .map_err(
                 |unavailable| match crate::Unreached::unavailable(unavailable) {
-                    Ok(unreached) => FilesError::Unavailable(unreached),
-                    Err(refused) => FilesError::NoFreeSession(refused.message),
+                    Ok(unreached) => NotOpened::Unavailable(unreached),
+                    Err(refused) => NotOpened::NoFreeSession(refused.message),
                 },
             )
     }

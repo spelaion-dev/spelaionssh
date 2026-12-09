@@ -21,7 +21,9 @@ use spelaionssh_config::{
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 
-use crate::agents::{CommandExit, CommandLimits, CommandOutput, Ran, run_on_channel};
+use crate::agents::{
+    ChannelFailed, CommandExit, CommandLimits, CommandOutput, Ran, run_on_channel,
+};
 use crate::core::Core;
 use spelaion_transport::Interaction;
 
@@ -99,7 +101,10 @@ pub enum PlanError {
     Refused { servers: Vec<RefusedServer> },
     /// The line is not one line, or uses a `${…}` that is not a server's value.
     #[error("{0}")]
-    Invalid(String),
+    Invalid(spelaionssh_config::SnippetProblem),
+    /// A value of a server would put a control character in the line.
+    #[error("a value of {server} would put a control character in the line")]
+    ControlCharacter { server: String },
     /// A server has no value for a variable the line uses.
     #[error("{server} has no `{field}`: the line cannot run on it")]
     NoValue { server: String, field: ServerField },
@@ -107,9 +112,12 @@ pub enum PlanError {
     /// connection.
     #[error("{server} is not an SSH server: the command runner runs commands over SSH only")]
     NotSsh { server: String },
-    /// A server could not be read from the configuration.
-    #[error("{server}: {message}")]
-    Unknown { server: String, message: String },
+    /// A server does not resolve now: its id, and why.
+    #[error("{server}: {error}")]
+    Unknown {
+        server: String,
+        error: Box<spelaionssh_config::ResolveError>,
+    },
 }
 
 /// What the person confirmed, after the window showed them the line each server gets.
@@ -143,6 +151,30 @@ pub enum StartError {
     NoServer(usize),
 }
 
+/// Why a server's command never started (SSH-246): values the window words in the person's
+/// language. It prints in English for a saved run.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum NotReached {
+    /// A Telnet device: it has no channels.
+    #[error("a Telnet device has no channels to run a command on")]
+    NotSsh,
+    /// It does not resolve now (its team folder not trusted or not there).
+    #[error("{0}")]
+    Unresolved(spelaionssh_config::ResolveError),
+    /// It could not be reached: why, as a session's failure says it.
+    #[error("{0}")]
+    Unreached(crate::Unreached),
+    /// The server took no more sessions on its connection: its own words.
+    #[error("the server allows no more sessions on this connection: {said}")]
+    NoFreeSession { said: String },
+    /// Its channel was opened, but the server gave it no terminal ([`RunOptions::terminal`]).
+    #[error("the server gave no terminal: {0}")]
+    NoTerminal(crate::Unreached),
+    /// Its channel was opened, but the command did not start on it.
+    #[error("the command could not start: {0}")]
+    NotStarted(crate::Unreached),
+}
+
 /// Where one server of a run is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServerState {
@@ -157,7 +189,7 @@ pub enum ServerState {
     /// Its command ended: by itself, or at the time limit.
     Finished(Finished),
     /// It could not be reached, or refused: its command never started.
-    Unreachable { message: String },
+    Unreachable { why: NotReached },
     /// The run was stopped before its command started: it did not run.
     NotRun,
     /// The run was stopped while its command ran: it may have done part of its work.
@@ -430,7 +462,7 @@ fn state_words(state: &ServerState) -> String {
             };
             format!("{exit}, {} ms{timed_out}", finished.took.as_millis())
         }
-        ServerState::Unreachable { message } => format!("not reached: {message}"),
+        ServerState::Unreachable { why } => format!("not reached: {why}"),
         ServerState::NotRun => "not run: the run was stopped first".to_owned(),
         ServerState::Stopped { took } => {
             format!("stopped after {} ms, while it ran", took.as_millis())
@@ -462,7 +494,7 @@ impl Core {
             }
             let connection = config.resolve(key).map_err(|error| PlanError::Unknown {
                 server: key.id.to_string(),
-                message: error.to_string(),
+                error: Box::new(error),
             })?;
             if connection.container.is_some()
                 || !matches!(connection.endpoint, ResolvedEndpoint::Ssh { .. })
@@ -485,7 +517,10 @@ impl Core {
                     field,
                     reason,
                 }),
-                Err(SnippetError::Invalid(message)) => return Err(PlanError::Invalid(message)),
+                Err(SnippetError::Invalid(problem)) => return Err(PlanError::Invalid(problem)),
+                Err(SnippetError::ControlCharacter { session }) => {
+                    return Err(PlanError::ControlCharacter { server: session });
+                }
                 Err(SnippetError::NoValue { session, field }) => {
                     return Err(PlanError::NoValue {
                         server: session,
@@ -641,8 +676,8 @@ async fn drive(
                             runs.set(id, rows[index], ServerState::Connected, None);
                             opened[index] = Some(channel);
                         }
-                        Err(message) => {
-                            runs.set(id, rows[index], ServerState::Unreachable { message }, None);
+                        Err(why) => {
+                            runs.set(id, rows[index], ServerState::Unreachable { why }, None);
                         }
                     }
                 }
@@ -698,7 +733,7 @@ async fn drive(
                     runs.set(id, row, state, Some(kept));
                 }
                 Ok(Ran::Stopped) => runs.set(id, row, ServerState::Stopped { took }, None),
-                Err(message) => runs.set(id, row, ServerState::Unreachable { message }, None),
+                Err(why) => runs.set(id, row, ServerState::Unreachable { why }, None),
             }
         }
     }
@@ -720,14 +755,22 @@ async fn connect(
     core: &Core,
     key: &ConnectionKey,
     interaction: Arc<dyn Interaction>,
-) -> Result<crate::routes::Opened, String> {
-    let (connection, route) = core
-        .connection_and_route(key)
-        .await
-        .map_err(|unopened| crate::files::FilesError::from(unopened).to_string())?;
+) -> Result<crate::routes::Opened, NotReached> {
+    use crate::core::{NotOpened, Unopened};
+    let (connection, route) =
+        core.connection_and_route(key)
+            .await
+            .map_err(|unopened| match unopened {
+                Unopened::NotSsh => NotReached::NotSsh,
+                Unopened::Unresolved(error) => NotReached::Unresolved(error),
+                Unopened::Unreached(unreached) => NotReached::Unreached(unreached),
+            })?;
     core.person_channel(&connection, route, interaction)
         .await
-        .map_err(|error| error.to_string())
+        .map_err(|error| match error {
+            NotOpened::Unavailable(unreached) => NotReached::Unreached(unreached),
+            NotOpened::NoFreeSession(said) => NotReached::NoFreeSession { said },
+        })
 }
 
 /// Runs `line` on its opened channel.
@@ -736,7 +779,7 @@ async fn run(
     line: &str,
     options: RunOptions,
     stop: watch::Receiver<bool>,
-) -> Result<Ran, String> {
+) -> Result<Ran, NotReached> {
     let crate::routes::Opened {
         mut channel, lease, ..
     } = opened;
@@ -744,11 +787,15 @@ async fn run(
         channel
             .request_pty("xterm-256color", 120, 40)
             .await
-            .map_err(|error| format!("the server gave no terminal: {error}"))?;
+            .map_err(|error| NotReached::NoTerminal(crate::Unreached::transport(&error)))?;
     }
     let ran = run_on_channel(channel, line, &[], options.limits, Some(stop)).await;
     drop(lease);
-    ran
+    ran.map_err(|failed| match failed {
+        ChannelFailed::Start(unreached) | ChannelFailed::Input(unreached) => {
+            NotReached::NotStarted(unreached)
+        }
+    })
 }
 
 fn finished(output: CommandOutput, took: Duration) -> (ServerState, RunOutput) {
@@ -779,6 +826,56 @@ mod tests {
             name: name.to_owned(),
             line: "true".to_owned(),
             guarded,
+        }
+    }
+
+    #[test]
+    fn why_a_server_was_not_reached_is_a_value_and_prints_for_a_saved_run() {
+        use crate::session::FailureKind;
+        use spelaion_transport::TransportError;
+        let rejected = || {
+            crate::Unreached::transport(&TransportError::HostKeyRejected {
+                hop: 1,
+                host: "bastion".into(),
+            })
+        };
+        let key = ConnectionKey::personal(ConnectionId::new("web"));
+        let cases = [
+            (NotReached::NotSsh, "a Telnet device has no channels"),
+            (
+                NotReached::Unresolved(spelaionssh_config::ResolveError::NotFound { key }),
+                "there is no connection",
+            ),
+            (NotReached::Unreached(rejected()), "hop 2 (bastion)"),
+            (
+                NotReached::NoFreeSession {
+                    said: "administratively prohibited".into(),
+                },
+                "no more sessions on this connection: administratively prohibited",
+            ),
+            (
+                NotReached::NoTerminal(rejected()),
+                "the server gave no terminal: hop 2",
+            ),
+            (
+                NotReached::NotStarted(rejected()),
+                "the command could not start: hop 2",
+            ),
+        ];
+        for (why, english) in cases {
+            // The window gets the value; a saved run, its English.
+            if let NotReached::Unreached(unreached)
+            | NotReached::NoTerminal(unreached)
+            | NotReached::NotStarted(unreached) = &why
+            {
+                assert!(matches!(
+                    unreached.kind(),
+                    FailureKind::HostKeyRejected { hop } if hop.host == "bastion"
+                ));
+            }
+            let said = state_words(&ServerState::Unreachable { why });
+            assert!(said.starts_with("not reached: "), "{said}");
+            assert!(said.contains(english), "{said}");
         }
     }
 

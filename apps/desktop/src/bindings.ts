@@ -2590,6 +2590,57 @@ export type NamedSecretItem = {
 	entry: string,
 };
 
+/**
+ *  Why a server's command never started (`spelaionssh_core::runner::NotReached`, SSH-246):
+ *  typed, worded by the page in the person's language. `detail` and `said` are a server's or
+ *  another program's own words.
+ */
+export type NotReachedItem = NotReachedItem_Serialize | NotReachedItem_Deserialize;
+
+/**
+ *  Why a server's command never started (`spelaionssh_core::runner::NotReached`, SSH-246):
+ *  typed, worded by the page in the person's language. `detail` and `said` are a server's or
+ *  another program's own words.
+ */
+export type NotReachedItem_Deserialize = 
+/**  A Telnet device: it has no channels. */
+{ kind: "notSsh" } | 
+/**  It does not resolve now: why, as a command's error. */
+{ kind: "unresolved"; error: CommandError_Deserialize } | 
+/**
+ *  It could not be reached: why, as a session's failure says it, and the last of what the
+ *  tool that runs before connecting printed when it stopped it.
+ */
+{ kind: "unreached"; failure: FailureKindItem_Deserialize; said?: string | null } | 
+/**  The server took no more sessions on its connection. */
+{ kind: "noFreeSession"; detail: string } | 
+/**  The server gave its channel no terminal. */
+{ kind: "noTerminal"; failure: FailureKindItem_Deserialize } | 
+/**  The command did not start on its channel. */
+{ kind: "notStarted"; failure: FailureKindItem_Deserialize };
+
+/**
+ *  Why a server's command never started (`spelaionssh_core::runner::NotReached`, SSH-246):
+ *  typed, worded by the page in the person's language. `detail` and `said` are a server's or
+ *  another program's own words.
+ */
+export type NotReachedItem_Serialize = 
+/**  A Telnet device: it has no channels. */
+{ kind: "notSsh" } | 
+/**  It does not resolve now: why, as a command's error. */
+{ kind: "unresolved"; error: CommandError_Serialize } | 
+/**
+ *  It could not be reached: why, as a session's failure says it, and the last of what the
+ *  tool that runs before connecting printed when it stopped it.
+ */
+{ kind: "unreached"; failure: FailureKindItem_Serialize; said: string | null } | 
+/**  The server took no more sessions on its connection. */
+{ kind: "noFreeSession"; detail: string } | 
+/**  The server gave its channel no terminal. */
+{ kind: "noTerminal"; failure: FailureKindItem_Serialize } | 
+/**  The command did not start on its channel. */
+{ kind: "notStarted"; failure: FailureKindItem_Serialize };
+
 /**  An offset in a session's output stream, counted from 0. Exact up to 2^53 bytes (8 PiB). */
 export type OffsetItem = number;
 
@@ -2667,12 +2718,20 @@ export type PlanRefusal = PlanRefusal_Serialize | PlanRefusal_Deserialize;
 /**  Why a line cannot run on the servers chosen. */
 export type PlanRefusal_Deserialize = { kind: "noServers" } | 
 /**  Values someone else wrote cannot go into a line: every such server. Nothing runs. */
-{ kind: "refused"; servers: RefusedServerItem_Deserialize[] } | { kind: "invalid"; message: string } | { kind: "noValue"; server: string; field: ServerFieldItem } | { kind: "notSsh"; server: string } | { kind: "unknown"; server: string; message: string };
+{ kind: "refused"; servers: RefusedServerItem_Deserialize[] } | { kind: "invalid"; problem: SnippetProblemItem } | 
+/**  A value of this server would put a control character in the line. */
+{ kind: "controlCharacter"; server: string } | { kind: "noValue"; server: string; field: ServerFieldItem } | { kind: "notSsh"; server: string } | 
+/**  The server does not resolve now: its id, and why. */
+{ kind: "unknown"; server: string; error: CommandError_Deserialize };
 
 /**  Why a line cannot run on the servers chosen. */
 export type PlanRefusal_Serialize = { kind: "noServers" } | 
 /**  Values someone else wrote cannot go into a line: every such server. Nothing runs. */
-{ kind: "refused"; servers: RefusedServerItem_Serialize[] } | { kind: "invalid"; message: string } | { kind: "noValue"; server: string; field: ServerFieldItem } | { kind: "notSsh"; server: string } | { kind: "unknown"; server: string; message: string };
+{ kind: "refused"; servers: RefusedServerItem_Serialize[] } | { kind: "invalid"; problem: SnippetProblemItem } | 
+/**  A value of this server would put a control character in the line. */
+{ kind: "controlCharacter"; server: string } | { kind: "noValue"; server: string; field: ServerFieldItem } | { kind: "notSsh"; server: string } | 
+/**  The server does not resolve now: its id, and why. */
+{ kind: "unknown"; server: string; error: CommandError_Serialize };
 
 /**  What a server will get. */
 export type PlannedServerItem = PlannedServerItem_Serialize | PlannedServerItem_Deserialize;
@@ -3506,12 +3565,12 @@ export type RunRowItem = RunRowItem_Serialize | RunRowItem_Deserialize;
 
 export type RunRowItem_Deserialize = {
 	server: PlannedServerItem_Deserialize,
-	state: ServerStateItem,
+	state: ServerStateItem_Deserialize,
 };
 
 export type RunRowItem_Serialize = {
 	server: PlannedServerItem_Serialize,
-	state: ServerStateItem,
+	state: ServerStateItem_Serialize,
 };
 
 export type RunStateItem = "connecting" | "running" | "stopping" | "ended";
@@ -3695,7 +3754,13 @@ export type ServerProblemItem_Serialize = { kind: "localInTeamFolder" } | { kind
 { kind: "forwardNeedsTarget"; number: number } | { kind: "dynamicForwardTarget"; number: number } | { kind: "knockPause"; max: number } | { kind: "knockPortZero" } | { kind: "knockThroughProxy" } | { kind: "knockByCommand" } | { kind: "connectTimeoutZero" } | { kind: "tunnel"; problem: TunnelProblemItem_Serialize } | { kind: "route"; file: string; problem: RouteProblemItem };
 
 /**  Where one server of a run is (`spelaionssh_core::runner::ServerState`). */
-export type ServerStateItem = { state: "waiting" } | { state: "connecting" } | { state: "connected" } | { state: "running" } | { state: "finished"; exit: ExitItem; tookMs: number; outputBytes: number; errorBytes: number; truncated: boolean; timedOut: boolean } | { state: "unreachable"; message: string } | { state: "notRun" } | { state: "stopped"; tookMs: number };
+export type ServerStateItem = ServerStateItem_Serialize | ServerStateItem_Deserialize;
+
+/**  Where one server of a run is (`spelaionssh_core::runner::ServerState`). */
+export type ServerStateItem_Deserialize = { state: "waiting" } | { state: "connecting" } | { state: "connected" } | { state: "running" } | { state: "finished"; exit: ExitItem; tookMs: number; outputBytes: number; errorBytes: number; truncated: boolean; timedOut: boolean } | { state: "unreachable"; why: NotReachedItem_Deserialize } | { state: "notRun" } | { state: "stopped"; tookMs: number };
+
+/**  Where one server of a run is (`spelaionssh_core::runner::ServerState`). */
+export type ServerStateItem_Serialize = { state: "waiting" } | { state: "connecting" } | { state: "connected" } | { state: "running" } | { state: "finished"; exit: ExitItem; tookMs: number; outputBytes: number; errorBytes: number; truncated: boolean; timedOut: boolean } | { state: "unreachable"; why: NotReachedItem_Serialize } | { state: "notRun" } | { state: "stopped"; tookMs: number };
 
 /**  One tool a server names, for its menu, the palette and the tree. */
 export type ServerToolItem = {
@@ -4200,7 +4265,9 @@ export type SnippetProblemItem = { kind: "lineEmpty" } | { kind: "lineControlCha
 /**  Why a snippet goes to none of the chosen sessions. */
 export type SnippetRefusal = 
 /**  The line is not a snippet's: why. */
-{ kind: "invalid"; detail: string } | 
+{ kind: "invalid"; problem: SnippetProblemItem } | 
+/**  A value of this session's server would put a control character in the line. */
+{ kind: "controlCharacter"; session: string } | 
 /**  This session's server has no value the line uses (a local shell has no host). */
 { kind: "noValue"; session: string; field: ServerFieldItem } | 
 /**  A chosen session is not there any more. */

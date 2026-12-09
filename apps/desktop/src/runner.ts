@@ -3,9 +3,11 @@
 // check that matters is the core's: it plans each server's line, refuses what the person did
 // not confirm and runs the commands.
 import type { TFunction } from "i18next";
-import type { ExitItem, PlanRefusal, ServerStateItem } from "./bindings";
-import { type Connection, type ConnectionKey, displayName, keyText } from "./connections";
-import { valueRefusalText } from "./snippets";
+import type { ExitItem, NotReachedItem, PlanRefusal, ServerStateItem } from "./bindings";
+import { type Connection, type ConnectionKey, displayName, errorDetail, keyText } from "./connections.ts";
+import { snippetLineSaid } from "./reasons.ts";
+import { failureText, type StateText, sayText } from "./sessionState.ts";
+import { valueRefusalText } from "./snippets.ts";
 
 /** A server the runner can offer: an SSH server whose file loads. */
 export type Candidate = { readonly key: ConnectionKey; readonly name: string; readonly detail: string };
@@ -66,15 +68,42 @@ export function planRefusalText(t: TFunction<"shell">, refusal: PlanRefusal): st
         refused: refusal.servers.map((one) => valueRefusalText(t, one.name, one.field, one.reason)).join(" "),
       });
     case "invalid":
-      return t("shell:runner.invalid", { detail: refusal.message });
+      return t("shell:runner.invalid", { detail: sayText(t, snippetLineSaid(refusal.problem)) });
+    case "controlCharacter":
+      return t("shell:runner.controlCharacter", { server: refusal.server });
     case "noValue":
       return t("shell:runner.noValue", { server: refusal.server, variable: `\${server.${refusal.field}}` });
     case "notSsh":
       return t("shell:runner.notSsh", { server: refusal.server });
     case "unknown":
-      return t("shell:runner.unknown", { server: refusal.server, detail: refusal.message });
+      return t("shell:runner.unknown", { server: refusal.server, detail: sayText(t, errorDetail(refusal.error)) });
     default: {
       const unknown: never = refusal;
+      return unknown;
+    }
+  }
+}
+
+/** Why a server's command never started (SSH-246): the core's reason, worded here. What a
+ *  server or another program said is shown as it was said. */
+export function notReachedSaid(why: NotReachedItem): StateText {
+  const key = `runner.notReached.${why.kind}`;
+  switch (why.kind) {
+    case "notSsh":
+      return { key, values: {} };
+    case "unresolved":
+      return { key, values: {}, lists: { why: [errorDetail(why.error)] } };
+    case "unreached":
+      return why.said === null || why.said === undefined
+        ? { key, values: {}, lists: { why: [failureText(why.failure)] } }
+        : { key: `${key}Said`, values: { said: why.said }, lists: { why: [failureText(why.failure)] } };
+    case "noFreeSession":
+      return { key, values: { detail: why.detail } };
+    case "noTerminal":
+    case "notStarted":
+      return { key, values: {}, lists: { why: [failureText(why.failure)] } };
+    default: {
+      const unknown: never = why;
       return unknown;
     }
   }
@@ -123,7 +152,7 @@ export function rowText(t: TFunction<"shell">, state: ServerStateItem): RowText 
       };
     }
     case "unreachable":
-      return { state: t("shell:runner.unreachable", { detail: state.message }), exit: "", took: "", failed: true };
+      return { state: t("shell:runner.unreachable", { detail: sayText(t, notReachedSaid(state.why)) }), exit: "", took: "", failed: true };
     case "notRun":
       return { state: t("shell:runner.notRun"), exit: "", took: "", failed: true };
     case "stopped":

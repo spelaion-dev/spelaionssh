@@ -509,12 +509,22 @@ impl Core {
         let (channel, lease) = self.agent_channel(connection).await?;
         let ran = run_on_channel(channel, command, &input, limits, None).await;
         drop(lease);
-        match ran? {
+        match ran.map_err(|failed| failed.to_string())? {
             Ran::Ended(output) => Ok(output),
             // Nothing stops an agent's call but its time limit.
             Ran::Stopped => Err("the command was stopped".to_owned()),
         }
     }
+}
+
+/// Why a command on a channel of its own did not run: a step of its channel failed, as a
+/// session's failure says it.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum ChannelFailed {
+    #[error("the command could not start: {0}")]
+    Start(crate::Unreached),
+    #[error("the command's input could not be sent: {0}")]
+    Input(crate::Unreached),
 }
 
 /// How a command on a channel of its own ended: on its own (or at its time limit), or
@@ -536,16 +546,16 @@ pub(crate) async fn run_on_channel(
     input: &[u8],
     limits: CommandLimits,
     mut stop: Option<tokio::sync::watch::Receiver<bool>>,
-) -> Result<Ran, String> {
+) -> Result<Ran, ChannelFailed> {
     channel
         .exec(command)
         .await
-        .map_err(|error| format!("the command could not start: {error}"))?;
+        .map_err(|error| ChannelFailed::Start(crate::Unreached::transport(&error)))?;
     if !input.is_empty() {
         channel
             .write(input)
             .await
-            .map_err(|error| format!("the command's input could not be sent: {error}"))?;
+            .map_err(|error| ChannelFailed::Input(crate::Unreached::transport(&error)))?;
     }
     // Then the end of its input: it reads end of file.
     let _ = channel.eof().await;

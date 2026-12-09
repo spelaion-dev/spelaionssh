@@ -379,13 +379,15 @@ impl Core {
     ) -> Result<LineSent, SnippetSendError>;
     // SnippetSendError: … | Refused { refused: [RefusedValue { session, name, field, reason }] }
     // (SSH-238, SSH-245: a value someone else wrote fails the allowlist; no session gets it)
-    // SnippetSendError: Invalid | NoValue { session, field } | NoSession | MustAsk { names }
+    // SnippetSendError: Invalid(SnippetProblem) | ControlCharacter { session }
+    //                   | NoValue { session, field } | NoSession | MustAsk { names }
     /// The command runner (WORK-11, SSH-139, `runner`): the line each server gets, then the
     /// run, refused whole unless confirmed (and confirmed apart for a guarded server).
     pub fn plan_run(&self, servers: &[ConnectionKey], line: &str)
         -> Result<Vec<PlannedServer>, PlanError>; // PlannedServer { key, name, line, guarded }
     // PlanError: NoServers | Refused { servers: [RefusedServer { key, name, field, reason }] }
-    //            | Invalid | NoValue { server, field } | NotSsh { server } | Unknown
+    //            | Invalid(SnippetProblem) | ControlCharacter { server } | NoValue { server, field }
+    //            | NotSsh { server } | Unknown { server, error: Box<ResolveError> }
     pub fn start_run(
         &self,
         servers: &[ConnectionKey],
@@ -395,6 +397,8 @@ impl Core {
         asking: Asking, // Fn(&ConnectionKey) -> Arc<dyn Interaction>: each server's prompts
     ) -> Result<RunId, StartError>;
     // StartError: Plan | NotConfirmed | MustConfirmGuarded { names } | NoRun | StillRunning | NoServer
+    // A row's ServerState::Unreachable { why: NotReached } (SSH-246): NotSsh | Unresolved(ResolveError)
+    //   | Unreached(Unreached) | NoFreeSession { said } | NoTerminal(Unreached) | NotStarted(Unreached)
     /// One row again, once the run has ended: only that server, asked for by the person.
     pub fn run_again(&self, run: RunId, row: usize, confirmation: Confirmation, asking: Asking)
         -> Result<(), StartError>;
@@ -1141,8 +1145,10 @@ app records a session the person opened (`open_session`), and a server's move an
     from, `InvalidProfile` (`ProfileResolveError::Invalid`), `ProfileProblem`,
     `ToolsProblem`, `SchemeProblem`, `SnippetProblem`, `VariableProblem`, `TunnelProblem`,
     `RouteProblem` and `SecretReferenceProblem`.
-  Still English on purpose: the snippet sending and import messages (`SnippetError::Invalid`,
-  `SnippetImport::Refused`), `ClusterError::Invalid`, `ProblemReason::Other`, a forward's or an
+  The command runner's and a snippet's line (SSH-246) are values too: `NotReached`,
+  `SnippetError::Invalid(SnippetProblem)` and `ControlCharacter`, `PlanError::Unknown`'s
+  `ResolveError`.
+  Still English on purpose: the snippet import messages (`SnippetImport::Refused`), `ClusterError::Invalid`, `ProblemReason::Other`, a forward's or an
   external tool's `Failed { message }`, `ConnectionState::Down`, `DisconnectReason::Lost`, and
   the agent-only `Unreached::for_agent`; none of them reaches a `ReasonItem`.
 
