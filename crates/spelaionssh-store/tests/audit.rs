@@ -12,6 +12,8 @@ fn entry(request: &str, outcome: AuditOutcome) -> AuditEntry {
         at: SystemTime::UNIX_EPOCH + Duration::from_millis(1_700_000_000_123),
         client: "codex-cli 0.146".into(),
         connection: Some(ConnectionRef::in_folder("/teams/ops", "prod/web-1")),
+        cluster: None,
+        inside: None,
         action: AuditAction::RunCommand,
         request: request.into(),
         outcome,
@@ -167,4 +169,51 @@ async fn entries_are_filtered_by_connection_tool_and_outcome() {
         ..all
     };
     assert!(read(injected).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_call_in_a_container_or_a_pod_says_where_it_ran() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join(FILE_NAME)).await.unwrap();
+    let in_container = AuditEntry {
+        inside: Some("container web-1".into()),
+        ..entry("ls /", AuditOutcome::Done)
+    };
+    let in_pod = AuditEntry {
+        connection: None,
+        cluster: Some(ConnectionRef::in_folder("/teams/ops", "shop")),
+        inside: Some("pod shop-7d9 (container app)".into()),
+        ..entry("uptime", AuditOutcome::Done)
+    };
+    let pods = AuditEntry {
+        connection: None,
+        cluster: Some(ConnectionRef::personal("lab")),
+        action: AuditAction::ListPods,
+        request: String::new(),
+        ..entry("", AuditOutcome::Done)
+    };
+    for each in [&in_container, &in_pod, &pods] {
+        store.append_audit(each.clone()).await.unwrap();
+    }
+    let read: Vec<AuditEntry> = store
+        .audit(10)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|record| record.entry)
+        .collect();
+    assert_eq!(read, [pods.clone(), in_pod.clone(), in_container.clone()]);
+
+    let of_cluster = AuditQuery {
+        cluster: Some(ConnectionRef::in_folder("/teams/ops", "shop")),
+        ..AuditQuery::latest(10)
+    };
+    let found: Vec<AuditEntry> = store
+        .audit_query(of_cluster)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|record| record.entry)
+        .collect();
+    assert_eq!(found, [in_pod]);
 }

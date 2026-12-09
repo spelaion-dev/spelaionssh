@@ -15,6 +15,10 @@ pub enum AuditAction {
     ListDirectory,
     ReadFile,
     WriteFile,
+    /// The containers of a host (CONT-12).
+    ListContainers,
+    /// The pods of a cluster entry (CONT-12).
+    ListPods,
 }
 
 impl AuditAction {
@@ -25,6 +29,8 @@ impl AuditAction {
             AuditAction::ListDirectory => "list_directory",
             AuditAction::ReadFile => "read_file",
             AuditAction::WriteFile => "write_file",
+            AuditAction::ListContainers => "list_containers",
+            AuditAction::ListPods => "list_pods",
         }
     }
 
@@ -35,6 +41,8 @@ impl AuditAction {
             AuditAction::ListDirectory,
             AuditAction::ReadFile,
             AuditAction::WriteFile,
+            AuditAction::ListContainers,
+            AuditAction::ListPods,
         ]
         .into_iter()
         .find(|action| action.as_text() == text)
@@ -79,8 +87,15 @@ pub struct AuditEntry {
     pub at: SystemTime,
     /// The agent's client, as it named itself (`codex-cli 0.146`).
     pub client: String,
-    /// The connection it was about; none for a call about none (listing connections).
+    /// The connection it was about, or the host of the container it ran in; none for a call
+    /// about none (listing connections) or about a cluster entry.
     pub connection: Option<ConnectionRef>,
+    /// The cluster entry it was about (its folder, and its id under `clusters/`); at most one
+    /// of `connection` and `cluster`.
+    pub cluster: Option<ConnectionRef>,
+    /// The container or pod it ran in, in the core's words (`container web-1`); none for a
+    /// call on a server itself, or a listing.
+    pub inside: Option<String>,
     pub action: AuditAction,
     /// What it asked: the command line, the path. As the agent sent it.
     pub request: String,
@@ -101,8 +116,10 @@ pub struct AuditRecord {
 /// Which audit entries to read: the latest `limit` of those that match every filter given.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuditQuery {
-    /// Only the calls about this connection.
+    /// Only the calls about this connection, or in its containers.
     pub connection: Option<ConnectionRef>,
+    /// Only the calls about this cluster entry.
+    pub cluster: Option<ConnectionRef>,
     /// Only the calls of this tool.
     pub action: Option<AuditAction>,
     /// Only the calls that ended so.
@@ -115,6 +132,7 @@ impl AuditQuery {
     pub fn latest(limit: usize) -> Self {
         Self {
             connection: None,
+            cluster: None,
             action: None,
             outcome: None,
             limit,

@@ -35,6 +35,18 @@ base64 both ways (`encoding`). A transfer goes through a scratch file in the sys
 folder, removed when it ends. The threat model is `docs/mcp-security.md` (SSH-65): every claim names its test, so a
 change that breaks one breaks its test; a new tool or rule adds its claim and its test there.
 
+Containers and pods (SSH-106, CONT-12): `list_containers`, `run_in_container`,
+`read_container_file` and `write_container_file` take a connection (the host) and a container
+(and `engine`, else the host's `docker`, else its `podman`); `list_clusters`, `list_pods`,
+`run_in_pod`, `read_pod_file` and `write_pod_file` take a cluster entry and a pod (and
+`container`, else the pod's default). `list_connections` adds `containers_can` beside `can`.
+Each is a thin call of the core's `agent_*` in `agents_inside.rs`, gated by the person's
+`containers = true` or `cluster = …` entries, which are turned on apart from the server; the
+person's `kubectl` and kubeconfig come from their `ssh/settings.toml` (`McpServer::kubernetes`).
+Their test is `tests/inside.rs`, against dockerhost and the k3s with `--profile kube`. The
+agents page does not show these entries yet: they are written by hand in `ssh/agents.toml` (or
+by `Core::set_agent_target_access`); the audit view shows where each call ran.
+
 The app's agents page (SSH-64) is a category of Settings (`AgentsPage.tsx`, logic in
 `src/agents.ts`, commands in `src-tauri/src/agents.rs`): a box per capability per server,
 written by `Core::set_agent_access`; a guarded server asks twice in the page and the core

@@ -93,6 +93,13 @@ const MIGRATIONS: &[&str] = &[
         pinned_ms INTEGER NOT NULL,
         PRIMARY KEY (folder, id)
     ) STRICT, WITHOUT ROWID;",
+    // 5: agents in containers and pods (SSH-106, CONT-12). A call may be about a cluster entry
+    // (`cluster_folder` and `cluster_id`, '' for a personal entry's folder) instead of a
+    // server, and may have run inside a container or a pod (`inside`, in the core's words).
+    // Entries appended before have neither.
+    "ALTER TABLE audit_entry ADD COLUMN cluster_folder TEXT;
+    ALTER TABLE audit_entry ADD COLUMN cluster_id TEXT;
+    ALTER TABLE audit_entry ADD COLUMN inside TEXT;",
 ];
 
 /// The schema version this build writes, and the newest it reads.

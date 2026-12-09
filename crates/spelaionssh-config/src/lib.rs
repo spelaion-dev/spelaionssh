@@ -71,7 +71,9 @@ mod vars;
 pub use added_keys::{
     AddedKeysError, KEYS_FILE, add_key_file, added_keys, expand_home, remove_key_file,
 };
-pub use agents::{AGENTS_FILE, AgentsWriteError, set_agent_access};
+pub use agents::{
+    AGENTS_FILE, AgentTarget, AgentsWriteError, set_agent_access, set_agent_target_access,
+};
 pub use before_connect::{
     BEFORE_CONNECT_FILE, BeforeConnectError, allow_before_connect, before_connect_allowed,
 };
@@ -451,6 +453,20 @@ impl AgentAccess {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentServer {
     pub key: ConnectionKey,
+    pub access: AgentAccess,
+    /// What agents may do in its containers (CONT-12): turned on apart from `access`.
+    pub containers: AgentAccess,
+    /// Turning agent access on asks twice (MCP-8): its environment type is guarded, or it
+    /// cannot be told now.
+    pub guarded: bool,
+    /// Its environment type's name, when it resolves to one.
+    pub environment: Option<EnvironmentName>,
+}
+
+/// A cluster entry as the agents page lists it (CONT-12): what agents may do in its pods.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentCluster {
+    pub key: ClusterKey,
     pub access: AgentAccess,
     /// Turning agent access on asks twice (MCP-8): its environment type is guarded, or it
     /// cannot be told now.
