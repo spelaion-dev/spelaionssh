@@ -6,7 +6,8 @@
     "transfers": "Transfers",
     "transfersActive": "Transfers ({{count}} in progress)",
     "forwardsRunning": "Forwards ({{count}} running)",
-    "localContainers": "This machine's containers"
+    "localContainers": "This machine's containers",
+    "kubernetes": "Kubernetes"
   },
   "sidePanel": {
     "hide": "Hide side panel"
@@ -1316,7 +1317,8 @@
       "pods": "Show or hide the server's Kubernetes",
       "command_bar": "Show or hide the command bar",
       "gather_tabs": "Gather all tabs into a grid",
-      "spread_panes": "Spread the grid into tabs"
+      "spread_panes": "Spread the grid into tabs",
+      "kubernetes_panel": "Show or hide your Kubernetes clusters"
     },
     "servers": "Pinned and recent servers",
     "commandsGroup": "Commands",
@@ -1633,6 +1635,19 @@
       "body": "Each opens in a pane of one tab, and what is typed in one goes to all {{count}}.",
       "guarded": "{{host}} is a {{type}} server: every line reaches all of them at once.",
       "confirm": "Open {{count}} pods"
+    },
+    "loadingLocal": "Asking kubectl…",
+    "noContextsLocal": "Your kubeconfig has no contexts.",
+    "filter": "Filter pods",
+    "noMatch": "Nothing matches the filter.",
+    "forward": {
+      "action": "Forward a port…",
+      "title": "Forward a port of {{pod}}",
+      "toPort": "Pod's port",
+      "port": "Port on this computer",
+      "portHelp": "Empty or 0: a free one. Forwards shows it, and stops it.",
+      "confirm": "Forward",
+      "started": "Port {{port}} of {{pod}} is being forwarded: Forwards shows where."
     }
   },
   "groups": {

@@ -252,8 +252,22 @@ at each `groupChanged` event (the latest answer wins), and `groupMark` puts the 
 the group's size and how many are not connected, in every member's pane header; a paste of
 several lines in a member names the group's size. Only what SSH-100 needs of groups is here:
 joining, leaving and the group's own controls are SSH-43's. The smoke step needs testing/docker's
-`--profile kube` (`SMOKE_KUBE`, kubehost); without it the step says it was skipped. Not here: a
-pod's session through this machine's own `kubectl` (the core has none yet).
+`--profile kube` (`SMOKE_KUBE`, kubehost); without it the step says it was skipped.
+The person's own clusters (SSH-101, CONT-7): the same `PodsPanel`, given `of: { kind: "local" }`
+(`PodsOf` in `src/pods.ts`), as the side panel's view "Kubernetes", offered (activity bar and
+palette's `kubernetes_panel`) only where `local_kubectl` finds the settings' program, asked again
+when the settings change. Every `kube.rs` command takes `key: null` for the person's `kubectl`
+(`Kubectl::from_settings` over `settings::current()`), which opens pods with the core's
+`open_local_pod` / `open_local_pods_grouped`; their tabs carry `THIS_MACHINE_KUBE`
+(`local:kubernetes`, which no configuration id can be), so `podKey` reopens them through the
+same `kubectl` on a split, a duplicate or a move. A pod's port is forwarded only there
+(`forward_pod_port`, `Kubectl::port_forward` into the core's `Forwards`, shown in Forwards): a
+host's `kubectl` would listen on the host. The filter (`podsFiltered`) searches each listing's
+text, lowered once per listing, and `.pods-row` has `content-visibility: auto`: a 2,000-pod
+filter is tested in `scripts/pods.test.mjs` to take under 4 ms. The smoke step writes its own
+kubeconfig for testing/docker's k3s (`SMOKE_K3S`) and names `SMOKE_KUBECTL` in the settings, and
+drives the view from the keyboard; without a `kubectl` or the cluster it says it was skipped.
+Not here: a pod's files (SSH-97).
 Copy and paste (SSH-24): each system's keys, the terminal's menu, the mouse's buttons and
 select-to-copy as the settings say, and a paste of several lines that waits for the person,
 saying so on a guarded environment. A session on legacy algorithms names them in an amber

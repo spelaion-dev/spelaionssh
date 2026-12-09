@@ -195,6 +195,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             kube::host_kube_pods,
             kube::open_pod_session,
             kube::open_workload,
+            kube::forward_pod_port,
+            kube::local_kubectl,
             kube::input_groups,
             settings::get_settings,
             settings::settings_limits,

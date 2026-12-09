@@ -1,10 +1,12 @@
-// A host's Kubernetes in the window, the logic that needs no window (src/pods.ts, SSH-100): the
-// tab a pod's session becomes, a whole workload as one tab of panes, and an input group's mark.
+// Kubernetes in the window, the logic that needs no window (src/pods.ts, SSH-100, SSH-101): the
+// tab a pod's session becomes, a whole workload as one tab of panes, an input group's mark,
+// whose kubectl reopens a pod, which pods a filter keeps, and a typed port.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { filesInside, hasFiles, NO_TABS, stripTabs } from "../src/connections.ts";
 import { paneIds } from "../src/panes.ts";
-import { groupMark, podFilesTab, podTab, workloadKindKey, workloadOpened } from "../src/pods.ts";
+import { performance } from "node:perf_hooks";
+import { groupMark, hostOf, isLocalPodTab, LOCAL_KUBE_HOST, podFilesTab, podKey, podsFiltered, podTab, portOf, workloadKindKey, workloadOpened } from "../src/pods.ts";
 
 const host = {
   kind: "connection",
@@ -109,4 +111,78 @@ test("a pod's files are a tab of their own with no terminal, which splits into t
   });
   assert.equal(hasFiles(tab), true);
   assert.equal(podFilesTab(host, { ...target("trio-a"), container: "sidecar" }, 42).name, "trio-a/sidecar", "a named container is in its name");
+});
+
+test("a pod of the person's own kubectl reopens with no connection; a host's, with its own", () => {
+  const local = podTab(hostOf({ kind: "local" }), target("trio-a"), 9, 30);
+  assert.equal(isLocalPodTab(local), true);
+  assert.equal(podKey(local), null);
+  assert.equal(local.guardedType, null);
+  assert.equal(local.environment, null);
+  assert.equal(local.name, "trio-a");
+  const remote = podTab(hostOf({ kind: "host", tab: host }), target("trio-a"), 9, 31);
+  assert.equal(isLocalPodTab(remote), false);
+  assert.deepEqual(podKey(remote), host.key);
+  // A file's id can never be the local key: the configuration's ids hold no ':'.
+  assert.equal(LOCAL_KUBE_HOST.key.id.includes(":"), true);
+});
+
+const pods = (count) =>
+  Array.from({ length: count }, (_, index) => ({
+    name: `web-${index.toString(36).padStart(4, "0")}-${index % 7 === 0 ? "canary" : "stable"}`,
+    phase: index % 13 === 0 ? "pending" : "running",
+    containers: index % 5 === 0 ? ["main", "sidecar"] : ["main"],
+  }));
+
+test("a filter keeps the pods whose name, phase or containers hold every word, case aside", () => {
+  const all = pods(40);
+  assert.equal(podsFiltered(all, "").length, 40);
+  assert.equal(podsFiltered(all, "   ").length, 40);
+  assert.deepEqual(
+    podsFiltered(all, "CANARY").map((pod) => pod.name),
+    all.filter((pod) => pod.name.includes("canary")).map((pod) => pod.name),
+  );
+  assert.equal(podsFiltered(all, "pending sidecar").length, all.filter((pod) => pod.phase === "pending" && pod.containers.includes("sidecar")).length);
+  assert.equal(podsFiltered(all, "nothing-like-this").length, 0);
+});
+
+test("a namespace of 2,000 pods filters well within one frame", () => {
+  const all = pods(2000);
+  const words = ["c", "ca", "can", "cana", "canar", "canary", "canary s", "canary sidecar", "web-00", "pending"];
+  // The first filter of a listing makes its text; each keystroke after it only searches. The
+  // best of a few runs leaves out a busy machine's pauses: making the text is measured on a new
+  // listing each time (a listing keeps its text), and `all`'s own is made by the last run.
+  let making = Infinity;
+  for (let run = 0; run < 5; run++) {
+    const listing = run === 4 ? all : [...all];
+    const start = performance.now();
+    podsFiltered(listing, "c");
+    making = Math.min(making, performance.now() - start);
+  }
+  let slowest = 0;
+  for (const filter of words) {
+    let best = Infinity;
+    for (let run = 0; run < 5; run++) {
+      const start = performance.now();
+      podsFiltered(all, filter);
+      best = Math.min(best, performance.now() - start);
+    }
+    slowest = Math.max(slowest, best);
+  }
+  // One frame at 60 Hz is 16.7 ms; the list is left most of it.
+  assert.ok(making < 16, `making the listing's text took ${making.toFixed(2)} ms`);
+  assert.ok(slowest < 4, `the slowest filter took ${slowest.toFixed(2)} ms`);
+});
+
+test("a typed port is a whole number up to 65535; 0 only where a free one may be picked", () => {
+  assert.equal(portOf("8080", 1), 8080);
+  assert.equal(portOf(" 80 ", 1), 80);
+  assert.equal(portOf("0", 1), null);
+  assert.equal(portOf("0", 0), 0);
+  assert.equal(portOf("65535", 1), 65535);
+  assert.equal(portOf("65536", 1), null);
+  assert.equal(portOf("80a", 1), null);
+  assert.equal(portOf("-1", 0), null);
+  assert.equal(portOf("", 1), null);
+  assert.equal(portOf("1e3", 1), null);
 });

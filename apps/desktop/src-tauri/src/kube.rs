@@ -1,7 +1,9 @@
-//! A host's Kubernetes in the window (SSH-100, CONT-8): its contexts, namespaces, workloads and
-//! pods through the host's own `kubectl` (SSH-104), a pod's shell or followed logs as a session,
-//! and a whole workload opened at once, each pod in a pane of one tab, in one input group
-//! (ADR-009). The core checks every name and builds every command (ADR-022): these commands only
+//! Kubernetes in the window (SSH-100, SSH-101, CONT-7, CONT-8): contexts, namespaces, workloads
+//! and pods through a host's own `kubectl` (SSH-104) or the person's own (the settings'
+//! `[kubernetes]`, SSH-99), a pod's shell or followed logs as a session, a pod's port forwarded
+//! here (the person's `kubectl` only), and a whole workload opened at once, each pod in a pane
+//! of one tab, in one input group (ADR-009). It shows and opens: nothing edits, deletes or
+//! deploys (ADR-015). The core checks every name and builds every command (ADR-022): these commands only
 //! carry the person's choice, and the questions go to the window that asked.
 
 use std::collections::BTreeMap;
@@ -9,6 +11,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_core::Joining;
+use spelaionssh_core::forwards::KubeTarget;
 use spelaionssh_core::kube::{
     KubeError, Kubectl, Pod, PodPhase, PodTarget, Workload, WorkloadKind,
 };
@@ -18,6 +21,7 @@ use tauri::{State, WebviewWindow};
 use crate::connections::ConnectionKeyItem;
 use crate::containers::{ContainerSessionItem, asking};
 use crate::error::{CmdResult, CommandError};
+use crate::forwards::ForwardIdItem;
 use crate::sessions::{SessionIdItem, Sessions, TerminalSizeItem};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -159,25 +163,50 @@ fn failed(error: KubeError) -> CommandError {
     crate::reasons::kube(error).into_error(crate::reasons::not_opened)
 }
 
-/// The `kubectl` of `key`'s host, asking in the window that called.
+/// The `kubectl` of `key`'s host, asking in the window that called; with no key, the person's
+/// own, from the settings as they are now.
 fn kubectl(
-    key: &ConnectionKeyItem,
+    key: Option<&ConnectionKeyItem>,
     window: &WebviewWindow,
     state: &State<'_, Option<Sessions>>,
 ) -> CmdResult<Kubectl> {
-    let key: spelaionssh_core::ConnectionKey = key.clone().into();
-    let (core, interaction) = asking(&key, window, state)?;
-    Ok(Kubectl::on_host(&core, key, interaction))
+    match key {
+        Some(key) => {
+            let key: spelaionssh_core::ConnectionKey = key.clone().into();
+            let (core, interaction) = asking(&key, window, state)?;
+            Ok(Kubectl::on_host(&core, key, interaction))
+        }
+        None => personal(),
+    }
 }
 
-/// The contexts of the host's kubeconfig.
+/// The person's own `kubectl` (SSH-99): the settings' program and kubeconfig.
+fn personal() -> CmdResult<Kubectl> {
+    Kubectl::from_settings(&crate::settings::current().kubernetes).map_err(failed)
+}
+
+fn core_of(state: &State<'_, Option<Sessions>>) -> CmdResult<spelaionssh_core::Core> {
+    state
+        .as_ref()
+        .map(|sessions| sessions.core.clone())
+        .ok_or(CommandError::NoPersonalFolder)
+}
+
+/// Whether the settings' `kubectl` is on this machine (SSH-101): found, not run. The window
+/// offers the person's clusters only then.
+#[command]
+pub async fn local_kubectl() -> CmdResult<bool> {
+    Ok(personal().is_ok())
+}
+
+/// The contexts of the host's kubeconfig, or of the person's.
 #[command]
 pub async fn host_kube_contexts(
-    key: ConnectionKeyItem,
+    key: Option<ConnectionKeyItem>,
     window: WebviewWindow,
     state: State<'_, Option<Sessions>>,
 ) -> CmdResult<Vec<String>> {
-    kubectl(&key, &window, &state)?
+    kubectl(key.as_ref(), &window, &state)?
         .contexts()
         .await
         .map_err(failed)
@@ -186,12 +215,12 @@ pub async fn host_kube_contexts(
 /// The namespaces of `context`, by name.
 #[command]
 pub async fn host_kube_namespaces(
-    key: ConnectionKeyItem,
+    key: Option<ConnectionKeyItem>,
     context: String,
     window: WebviewWindow,
     state: State<'_, Option<Sessions>>,
 ) -> CmdResult<Vec<String>> {
-    Ok(kubectl(&key, &window, &state)?
+    Ok(kubectl(key.as_ref(), &window, &state)?
         .namespaces(&context)
         .await
         .map_err(failed)?
@@ -203,13 +232,13 @@ pub async fn host_kube_namespaces(
 /// The workloads of `namespace`.
 #[command]
 pub async fn host_kube_workloads(
-    key: ConnectionKeyItem,
+    key: Option<ConnectionKeyItem>,
     context: String,
     namespace: String,
     window: WebviewWindow,
     state: State<'_, Option<Sessions>>,
 ) -> CmdResult<Vec<WorkloadItem>> {
-    Ok(kubectl(&key, &window, &state)?
+    Ok(kubectl(key.as_ref(), &window, &state)?
         .workloads(&context, &namespace)
         .await
         .map_err(failed)?
@@ -221,7 +250,7 @@ pub async fn host_kube_workloads(
 /// The pods `selector` selects in `namespace`: a workload's. An empty selector selects none.
 #[command]
 pub async fn host_kube_pods(
-    key: ConnectionKeyItem,
+    key: Option<ConnectionKeyItem>,
     context: String,
     namespace: String,
     selector: BTreeMap<String, String>,
@@ -231,7 +260,7 @@ pub async fn host_kube_pods(
     if selector.is_empty() {
         return Ok(Vec::new());
     }
-    Ok(kubectl(&key, &window, &state)?
+    Ok(kubectl(key.as_ref(), &window, &state)?
         .pods(&context, &namespace, Some(&selector))
         .await
         .map_err(failed)?
@@ -240,30 +269,62 @@ pub async fn host_kube_pods(
         .collect())
 }
 
-/// Opens a pod's shell or its followed logs as a session, through the host's `kubectl`.
+/// Opens a pod's shell or its followed logs as a session, through the host's `kubectl` or, with
+/// no key, the person's own (a session on this machine).
 #[command]
 pub async fn open_pod_session(
-    key: ConnectionKeyItem,
+    key: Option<ConnectionKeyItem>,
     target: PodTargetItem,
     size: TerminalSizeItem,
     window: WebviewWindow,
     state: State<'_, Option<Sessions>>,
 ) -> CmdResult<SessionIdItem> {
-    let key: spelaionssh_core::ConnectionKey = key.into();
-    let (core, interaction) = asking(&key, &window, &state)?;
-    let session = core
-        .open_pod_on_host(&key, target.into(), size.into(), interaction)
-        .map_err(failed)?;
+    let session = match key {
+        Some(key) => {
+            let key: spelaionssh_core::ConnectionKey = key.into();
+            let (core, interaction) = asking(&key, &window, &state)?;
+            core.open_pod_on_host(&key, target.into(), size.into(), interaction)
+        }
+        None => core_of(&state)?.open_local_pod(&personal()?, target.into(), size.into()),
+    }
+    .map_err(failed)?;
     Ok(SessionIdItem(session.0))
+}
+
+/// Forwards `port` of this machine (0: a free one) to `to_port` of a pod, through the person's
+/// own `kubectl` (CONT-9, SSH-101): listed with the other forwards, where it is stopped. A
+/// host's `kubectl` would listen on the host, not here, so there is none for it.
+#[command]
+pub async fn forward_pod_port(
+    context: String,
+    namespace: String,
+    pod: String,
+    to_port: u16,
+    port: u16,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<ForwardIdItem> {
+    let core = core_of(&state)?;
+    let id = personal()?
+        .port_forward(
+            core.forwards(),
+            &context,
+            &namespace,
+            KubeTarget::Pod(pod),
+            port,
+            to_port,
+        )
+        .map_err(failed)?;
+    Ok(ForwardIdItem(id.0))
 }
 
 /// Opens a shell in every running pod `selector` selects, all in one new input group (SSH-100):
 /// what is typed in one reaches every one. `agreed`: the page asked the person first, as a
-/// production host needs; without it such a host opens nothing.
+/// production host needs; without it such a host opens nothing. With no key, through the
+/// person's own `kubectl`, as sessions on this machine.
 #[command]
 #[allow(clippy::too_many_arguments)]
 pub async fn open_workload(
-    key: ConnectionKeyItem,
+    key: Option<ConnectionKeyItem>,
     context: String,
     namespace: String,
     selector: BTreeMap<String, String>,
@@ -272,12 +333,11 @@ pub async fn open_workload(
     window: WebviewWindow,
     state: State<'_, Option<Sessions>>,
 ) -> CmdResult<OpenedWorkloadItem> {
-    let core_key: spelaionssh_core::ConnectionKey = key.clone().into();
-    let (core, interaction) = asking(&core_key, &window, &state)?;
+    let kubectl = kubectl(key.as_ref(), &window, &state)?;
     let pods = if selector.is_empty() {
         Vec::new()
     } else {
-        Kubectl::on_host(&core, core_key.clone(), interaction.clone())
+        kubectl
             .pods(&context, &namespace, Some(&selector))
             .await
             .map_err(failed)?
@@ -298,14 +358,16 @@ pub async fn open_workload(
     } else {
         Joining::NotAsked
     };
-    let (group, sessions) = core
-        .open_pods_grouped(
-            &core_key,
-            targets.iter().cloned().map(Into::into).collect(),
-            size.into(),
-            joining,
-            interaction,
-        )
+    let opening = targets.iter().cloned().map(Into::into).collect();
+    let opened = match key {
+        Some(key) => {
+            let key: spelaionssh_core::ConnectionKey = key.into();
+            let (core, interaction) = asking(&key, &window, &state)?;
+            core.open_pods_grouped(&key, opening, size.into(), joining, interaction)
+        }
+        None => core_of(&state)?.open_local_pods_grouped(&kubectl, opening, size.into()),
+    };
+    let (group, sessions) = opened
         .map_err(|error| crate::reasons::open_all(error).into_error(crate::reasons::not_opened))?;
     Ok(OpenedWorkloadItem {
         group: u32::try_from(group.0).unwrap_or(u32::MAX),

@@ -45,7 +45,7 @@ import { Sidebar } from "./components/Sidebar";
 import { TabStrip } from "./components/TabStrip";
 import { ContainersPanel, type OpenIn } from "./components/ContainersPanel";
 import { PodsPanel } from "./components/PodsPanel";
-import { groupMark, type PodTab, podFilesTab, podTab, workloadOpened } from "./pods";
+import { groupMark, LOCAL_KUBE_HOST, type PodsOf, type PodTab, podFilesTab, podKey, podTab, workloadOpened } from "./pods";
 import { type ContainersOf, type ContainerTab, containerFilesTab, containerTab, localContainerTab } from "./containers";
 import { UpdateDialog, UpdateNotice } from "./components/Updates";
 import { TransfersPanel, useTransfers } from "./components/TransfersPanel";
@@ -128,6 +128,7 @@ const OPENING_SIZE = { cols: 120, rows: 32 };
 
 /** The side panel's containers are this machine's (SSH-183). */
 const THIS_MACHINE_PANEL: ContainersOf = { kind: "local" };
+const THIS_MACHINE_KUBE_PANEL: PodsOf = { kind: "local" };
 
 /** The window: the activity bar, the side panel, and the tab strip over the sessions. The
  *  settings it applies are what the configuration last saved, from any window (SSH-48); the
@@ -634,10 +635,11 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   /** The pane whose host's Kubernetes is shown beside it (SSH-100), if any. */
   const [podsFor, setPodsFor] = useState<number | null>(null);
 
-  /** Opens a pod's session through the host of `host`'s connection (SSH-100), in a pane beside
-   *  it or in a tab of its own: its shell or its logs. Says why it did not open. */
+  /** Opens a pod's session through the host of `host`'s connection (SSH-100), or the person's
+   *  own `kubectl` for `LOCAL_KUBE_HOST` (SSH-101), in a pane beside it or in a tab of its own:
+   *  its shell or its logs. Says why it did not open. */
   const openPod = async (host: Tab, pod: PodTab, where: OpenIn): Promise<CommandError | null> => {
-    const result = await commands.openPodSession(host.key, pod, OPENING_SIZE);
+    const result = await commands.openPodSession(podKey(host), pod, OPENING_SIZE);
     if (result.status === "error") return result.error;
     const tab = podTab(host, pod, result.data, newTabId());
     setTabs((now) => (where === "pane" ? splitTab(now, host.id, "row", tab) : addedTab(now, tab)));
@@ -654,7 +656,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   /** Opens every running pod of `workload` (SSH-100, CONT-8): one tab, a pane each, all in one
    *  input group, so a line typed in one reaches every one. Says why it did not open. */
   const openWorkload = async (host: Tab, context: string, namespace: string, workload: WorkloadItem, agreed: boolean): Promise<CommandError | null> => {
-    const result = await commands.openWorkload(host.key, context, namespace, workload.selector, agreed, OPENING_SIZE);
+    const result = await commands.openWorkload(podKey(host), context, namespace, workload.selector, agreed, OPENING_SIZE);
     if (result.status === "error") return result.error;
     const ids = result.data.pods.map(() => newTabId());
     setTabs((now) => workloadOpened(now, host, result.data, ids));
@@ -668,6 +670,14 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   useEffect(() => {
     void commands.localEngine().then((result) => setLocalEngine(result.status === "ok" && result.data !== null));
   }, []);
+  /** Whether the settings' `kubectl` is on this machine (SSH-101): the person's clusters have a
+   *  view only then. Asked again when the settings change, since they name it. */
+  const [localKubectl, setLocalKubectl] = useState(false);
+  const kubectlSettings = settings ? JSON.stringify([settings.kubectl, settings.kubeconfig]) : null;
+  useEffect(() => {
+    if (kubectlSettings === null) return;
+    void commands.localKubectl().then((result) => setLocalKubectl(result.status === "ok" && result.data));
+  }, [kubectlSettings]);
 
   /** Opens `container`'s session where it runs: on the host of `of`'s connection, or on this
    *  machine (SSH-183). */
@@ -982,7 +992,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     if (of.pod) {
       // A pod's pane opens the same pod again, in no group: a group is made by "Open all".
       const pod = of.pod;
-      void commands.openPodSession(of.key, pod, OPENING_SIZE).then((result) => {
+      void commands.openPodSession(podKey(of), pod, OPENING_SIZE).then((result) => {
         if (result.status !== "ok") return;
         const id = newTabId();
         setTabs((now) => splitTab(now, focused, direction, podTab(of, pod, result.data, id)));
@@ -1190,6 +1200,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         return;
       case "local_containers":
         if (localEngine) setPanel((current) => pressed(current, "containers"));
+        return;
+      case "kubernetes_panel":
+        if (localKubectl) setPanel((current) => pressed(current, "kubernetes"));
         return;
       case "full_screen":
         void commands.toggleFullScreen();
@@ -1404,6 +1417,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         activeTransfers={activeCount(transfers)}
         runningForwards={runningCount(forwards)}
         localEngine={localEngine}
+        localKubectl={localKubectl}
         onPress={(view) => setPanel((current) => pressed(current, view))}
         onSettings={() => openSettings()}
       />
@@ -1431,6 +1445,14 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       {panel.kind === "forwards" && <ForwardsPanel forwards={forwards} tools={tools} onHide={() => setPanel(HIDDEN)} />}
       {panel.kind === "containers" && localEngine && (
         <ContainersPanel of={THIS_MACHINE_PANEL} onOpen={(container) => openLocalContainer(container)} onClose={() => setPanel(HIDDEN)} />
+      )}
+      {panel.kind === "kubernetes" && localKubectl && (
+        <PodsPanel
+          of={THIS_MACHINE_KUBE_PANEL}
+          onOpenPod={(pod) => openPod(LOCAL_KUBE_HOST, pod, "tab")}
+          onOpenAll={(context, namespace, workload) => openWorkload(LOCAL_KUBE_HOST, context, namespace, workload, false)}
+          onClose={() => setPanel(HIDDEN)}
+        />
       )}
       <main className="main" aria-label={t("sessions.label")}>
         {(() => {
@@ -1576,7 +1598,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                     )}
                     {podsFor === paneId && !pane.container && !pane.pod && pane.quick === null && pane.protocol === "ssh" && (
                       <PodsPanel
-                        tab={pane}
+                        of={{ kind: "host", tab: pane }}
                         onOpenPod={(pod, where) => openPod(pane, pod, where)}
                         onFiles={(pod, where) => openPodFiles(pane, pod, where)}
                         onOpenAll={(context, namespace, workload, agreed) => openWorkload(pane, context, namespace, workload, agreed)}
@@ -1638,7 +1660,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             requestAnimationFrame(() => setSendingSnippet(snippet));
           }}
           hasTab={tabs.active !== null}
-          hidden={localEngine ? [] : ["local_containers"]}
+          hidden={[...(localEngine ? [] : (["local_containers"] as const)), ...(localKubectl ? [] : (["kubernetes_panel"] as const))]}
           atHand={atHand}
           onCancel={() => setPaletteOpen(false)}
           onOpenServer={(connection) => {

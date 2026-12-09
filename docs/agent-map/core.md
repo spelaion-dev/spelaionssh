@@ -710,7 +710,16 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   nothing; ports nothing listens on still make a group) and through both bastions
   (`tests/kube_host.rs`: testing/docker's three-pod `trio` in `spelaion-panes`, one line typed in
   one session reaching the three pods).
-- Not here yet: a pod's session through this machine's own `kubectl`.
+- A pod's session through the person's own `kubectl` (SSH-101): `Kubectl::local_program` builds
+  the `LocalProgram` (the settings' program, `--kubeconfig=` and `KUBECONFIG`, the checked
+  arguments of `PodTarget::local_arguments`), and `Core::open_local_pod` /
+  `open_local_pods_grouped` open it with `open_local`, the second checking every target before
+  any opens and sharing `grouped` with `open_pods_grouped`. Tested in `tests/kube_local.rs`
+  against testing/docker's k3s (`SPELAION_TEST_KUBE`, `SPELAION_TEST_KUBECTL`): trio's three
+  pods in one group, one line reaching the three, a hostile name or no pods opening nothing, and
+  a pod's followed logs. Its view answers the cursor question as xterm.js does, since ConPTY
+  asks before the program starts; on Windows it waits a second before typing, since ConPTY
+  answers BusyBox's own question and the core sees no answer to settle after (SSH-207).
 
 ## How the actor works
 - Typing at a BusyBox prompt (SSH-184, `src/settle.rs`): BusyBox's `ash` asks the terminal

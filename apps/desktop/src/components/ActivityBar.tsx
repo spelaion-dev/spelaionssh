@@ -19,6 +19,7 @@ export function ActivityBar({
   activeTransfers,
   runningForwards,
   localEngine,
+  localKubectl,
   onPress,
   onSettings,
 }: {
@@ -29,6 +30,8 @@ export function ActivityBar({
   runningForwards: number;
   /** Whether this machine has a container engine: no button without one. */
   localEngine: boolean;
+  /** This machine has the settings' `kubectl` (SSH-101): the person's clusters have a view. */
+  localKubectl: boolean;
   onPress: (view: View) => void;
   onSettings: () => void;
 }) {
@@ -43,10 +46,18 @@ export function ActivityBar({
       ? t("views.forwardsRunning", { count: runningForwards.toLocaleString(i18n.language) })
       : t("forwards.title");
   const containers = t("views.localContainers");
+  const kubernetes = t("views.kubernetes");
   const settings = t("settings.title");
   // The one tab stop: the button last focused, else the open view's, else the first.
   const [focused, setFocused] = useState<Item | null>(null);
-  const items: Item[] = ["connections", "transfers", "forwards", ...(localEngine ? (["containers"] as const) : []), "settings"];
+  const items: Item[] = [
+    "connections",
+    "transfers",
+    "forwards",
+    ...(localEngine ? (["containers"] as const) : []),
+    ...(localKubectl ? (["kubernetes"] as const) : []),
+    "settings",
+  ];
   const chosen: Item | null = settingsOpen ? "settings" : panel.kind === "hidden" ? null : panel.kind;
   const stop = rovingStop(items, focused, chosen);
   const tabStop = (item: Item) => ({
@@ -124,6 +135,22 @@ export function ActivityBar({
           onClick={() => onPress("containers")}
         >
           <Icon name="containers" size="lg" />
+        </button>
+      )}
+      {localKubectl && (
+        <button
+          type="button"
+          className="activity-button"
+          aria-label={kubernetes}
+          title={
+            shownKeys("kubernetes_panel") === "" ? kubernetes : t("withShortcut", { label: kubernetes, shortcut: shownKeys("kubernetes_panel") })
+          }
+          aria-pressed={panel.kind === "kubernetes"}
+          aria-controls="kubernetes-panel"
+          {...tabStop("kubernetes")}
+          onClick={() => onPress("kubernetes")}
+        >
+          <Icon name="pods" size="lg" />
         </button>
       )}
       <button
