@@ -1457,6 +1457,11 @@ export type ForwardItem_Deserialize = {
 	port: number,
 	toHost?: string | null,
 	toPort?: number | null,
+	/**
+	 *  Its files say it starts with the server's sessions and stops with the last
+	 *  (`with_session`, SSH-174). A running forward's item leaves it `false`.
+	 */
+	withSession: boolean,
 };
 
 /**
@@ -1468,6 +1473,11 @@ export type ForwardItem_Serialize = {
 	port: number,
 	toHost: string | null,
 	toPort: number | null,
+	/**
+	 *  Its files say it starts with the server's sessions and stops with the last
+	 *  (`with_session`, SSH-174). A running forward's item leaves it `false`.
+	 */
+	withSession: boolean,
 };
 
 /**  What a forward does (SSH-68). */

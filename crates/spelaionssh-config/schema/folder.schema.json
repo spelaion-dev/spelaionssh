@@ -302,6 +302,13 @@
         },
         "type": {
           "$ref": "#/$defs/ForwardKind"
+        },
+        "with_session": {
+          "description": "`true`: it starts when a session of the server connects, on that session's connection,\nand stops when the server's last session closes (FWD-2, SSH-174). Absent or `false`: it\nstarts only on its own, from the server's menu.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,

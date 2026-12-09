@@ -326,6 +326,14 @@ mod tests {
             text.contains("forwards = [{ type = \"dynamic\", port = 1080 }]"),
             "{text}"
         );
+        // One that starts with the session keeps saying so (SSH-174).
+        server.forwards.as_mut().unwrap()[0].with_session = Some(true);
+        save_server(dir.path(), &id("web"), &server).unwrap();
+        let text = read(&file);
+        assert!(
+            text.contains("forwards = [{ type = \"dynamic\", port = 1080, with_session = true }]"),
+            "{text}"
+        );
     }
 
     /// The lines of `before` that are not in `after`, and those of `after` not in `before`,

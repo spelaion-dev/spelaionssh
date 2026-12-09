@@ -15,8 +15,10 @@
 // where the person chooses (SSH-88): a personal connection moved into the team folder is one new
 // file there and needs no review; a team folder opened read-only is not offered as a place to
 // save. A pinned server (SSH-137) is at the top of the side panel and first in the palette,
-// which opens it with the keyboard alone, its team folder's change reviewed first. And agents (SSH-64): a server's capability turned on in the settings is written to
-// the person's `ssh/agents.toml`, and the audit view is shown. And a local shell (SSH-108): the
+// which opens it with the keyboard alone, its team folder's change reviewed first. A server's
+// forward with `with_session` (SSH-174) listens once its session connects, and stops when the
+// tab closes. And agents (SSH-64): a server's capability turned on in the settings is written
+// to the person's `ssh/agents.toml`, and the audit view is shown. And a local shell (SSH-108): the
 // system's own shell opens in a pane beside the remote session and in a tab, and answers. And a
 // terminal's paths (SSH-58): the explorer beside it follows its shell's `cd` once the shell has the
 // snippet the explorer shows, and a name selected in it opens in the explorer and downloads to the
@@ -165,7 +167,9 @@ function folders() {
   writeFileSync(
     join(personal, "servers", "keyed.toml"),
     `schema_version = 1\nname = "Smoke key"\nhost = "${config.host}"\nport = ${config.port}\nuser = "${config.user}"\n` +
-      `auth = ["key", "password"]\nidentity_file = ${quote(config.key)}\nenv = "prod"\n`,
+      `auth = ["key", "password"]\nidentity_file = ${quote(config.key)}\nenv = "prod"\n` +
+      // SSH-174: a forward that starts with the server's sessions and stops with the last.
+      `\n[[forwards]]\ntype = "dynamic"\nport = 0\nwith_session = true\n`,
   );
   writeFileSync(
     join(personal, "servers", "changed.toml"),
@@ -1076,7 +1080,16 @@ async function scenario(page) {
     await page.waitForStatus("Connected");
   }
   await page.noSecretInPage(config.passphrase);
+  // SSH-174: its forward with `with_session` started with the session, listed with any other.
+  const STATES = `[...document.querySelectorAll('#forwards-panel .transfer-state')].map((s) => s.textContent)`;
+  await driver.evaluate(`document.querySelector('[aria-controls=forwards-panel]').click()`);
+  await page.waitFor("the forward that started with the session, listening", `${STATES}.some((s) => s.startsWith('Listening on 127.0.0.1:'))`);
+  await page.shot("06b-forward-with-session");
   await page.closeTab("Smoke key");
+  await page.waitFor("the forward stopped with the last session", `${STATES}.length === 1 && ${STATES}[0] === 'Stopped'`);
+  await page.clickButton("Clear stopped and failed", { label: true });
+  await driver.evaluate(`document.querySelector('[aria-controls=connections-panel]').click()`);
+  await page.waitFor("the connections again", `!!document.querySelector('#connections-panel')`);
 
   step = "a changed key is a blocking error";
   await page.open("Smoke changed");

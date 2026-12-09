@@ -432,18 +432,19 @@ test("a server's tools round-trip by name, are checked by row, open their sectio
 
 test("a server's forwards round-trip, are checked by row, open their section, and never go on a Telnet server", () => {
   const forwards = [
-    { kind: "local", port: 15432, toHost: "db", toPort: 5432 },
-    { kind: "dynamic", port: 1080, toHost: null, toPort: null },
+    { kind: "local", port: 15432, toHost: "db", toPort: 5432, withSession: true },
+    { kind: "dynamic", port: 1080, toHost: null, toPort: null, withSession: false },
   ];
   const fields = { ...NOTHING_SAID, forwards };
   const form = formOf(fields);
-  assert.deepEqual(form.forwards[1], { kind: "dynamic", port: "1080", toHost: "", toPort: "" });
+  assert.deepEqual(form.forwards[1], { kind: "dynamic", port: "1080", toHost: "", toPort: "", withSession: false });
+  assert.equal(form.forwards[0].withSession, true, "one that starts with the session says so");
   assert.deepEqual(fieldsOf({ ...form, host: "h" }).ok.forwards, forwards);
   assert.ok(sectionsSaid(fields).has("forwards"));
   assert.ok(!sectionsSaid(NOTHING_SAID).has("forwards"));
-  const missing = { ...form, host: "h", forwards: [{ kind: "remote", port: "8080", toHost: "", toPort: "80" }] };
+  const missing = { ...form, host: "h", forwards: [{ kind: "remote", port: "8080", toHost: "", toPort: "80", withSession: false }] };
   assert.deepEqual(fieldsOf(missing).problem, { field: "forward", row: 0 });
-  assert.deepEqual(fieldsOf({ ...form, host: "h", forwards: [{ kind: "local", port: "70000", toHost: "a", toPort: "1" }] }).problem, { field: "forward", row: 0 });
+  assert.deepEqual(fieldsOf({ ...form, host: "h", forwards: [{ kind: "local", port: "70000", toHost: "a", toPort: "1", withSession: false }] }).problem, { field: "forward", row: 0 });
   assert.equal(fieldsOf({ ...form, host: "h", protocol: "telnet" }).ok.forwards, null);
   assert.deepEqual(fieldsOf({ ...formOf({ ...NOTHING_SAID, forwards: [] }), host: "h" }).ok.forwards, [], "forwards = [] is kept");
 });

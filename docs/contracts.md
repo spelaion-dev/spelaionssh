@@ -81,7 +81,8 @@ Rules:
 - **`ResolvedConnection` is complete**: inheritance applied, variables replaced, the route
   written in full (ADR-006). The core asks the configuration nothing else to open it. Its
   `forwards` (SSH-68) are the server's `[[forwards]]`, checked; the app starts them with
-  `Core::open_forward`.
+  `Core::open_forward`, and the core itself starts those with `with_session` when a session of
+  the server connects, and stops them when its last session closes (SSH-174).
 - For SSH the server is the `ResolvedEndpoint`, not a hop of `ResolvedRoute`: the route is
   only how to get near it.
 - **What asks first is `ResolvedConnection::guarded`**, never the tone: the core and the

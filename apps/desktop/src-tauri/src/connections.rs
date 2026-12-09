@@ -380,6 +380,9 @@ pub struct ForwardItem {
     pub port: u16,
     pub to_host: Option<String>,
     pub to_port: Option<u16>,
+    /// Its files say it starts with the server's sessions and stops with the last
+    /// (`with_session`, SSH-174). A running forward's item leaves it `false`.
+    pub with_session: bool,
 }
 
 impl From<&spelaionssh_config::ForwardEntry> for ForwardItem {
@@ -389,6 +392,7 @@ impl From<&spelaionssh_config::ForwardEntry> for ForwardItem {
             port: entry.port,
             to_host: entry.to_host.clone(),
             to_port: entry.to_port,
+            with_session: entry.starts_with_session(),
         }
     }
 }
@@ -642,6 +646,8 @@ impl ConnectionFields {
                         .map(|host| host.trim().to_owned())
                         .filter(|host| !host.is_empty()),
                     to_port: forward.to_port,
+                    // Written only when on: absent is off.
+                    with_session: forward.with_session.then_some(true),
                 })
                 .collect()
         });

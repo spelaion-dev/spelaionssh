@@ -885,6 +885,18 @@ export function ConnectionDialog({
                     numeric
                     code
                   />
+                  <SelectField
+                    id={field(`forward-starts-${index}`)}
+                    label={t("forwards.starts")}
+                    value={row.withSession ? "session" : "alone"}
+                    options={[
+                      { value: "alone", label: t("forwards.startsAlone") },
+                      { value: "session", label: t("forwards.startsWithSession") },
+                    ]}
+                    onChange={(value) =>
+                      setForwards(form.forwards.map((r, i) => (i === index ? { ...r, withSession: value === "session" } : r)))
+                    }
+                  />
                   {row.kind !== "dynamic" && (
                     <>
                       <TextField
@@ -921,7 +933,7 @@ export function ConnectionDialog({
                 <button
                   type="button"
                   className="button"
-                  onClick={() => setForwards([...form.forwards, { kind: "local", port: "", toHost: "127.0.0.1", toPort: "" }])}
+                  onClick={() => setForwards([...form.forwards, { kind: "local", port: "", toHost: "127.0.0.1", toPort: "", withSession: false }])}
                 >
                   <Icon name="add" />
                   {t("forwards.add")}

@@ -454,6 +454,16 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   `forward_remote` (remote), raced against `Connection::ended`. Stopping aborts the task, which
   drops the listener and the hold. `tests/forwards.rs` reaches the target's loopback echo
   through both bastions with each kind, the remote one through the SOCKS proxy.
+- **With a session** (`src/session_forwards.rs`, SSH-174): `Shared::changed` sees an SSH session
+  of a saved connection become `Connected`, or the last such session of a server removed (a
+  container's, a local or a quick session counts for neither). Connected:
+  `SessionForwards::connected` gives a turn unless a start is going on or one of the server's
+  started forwards is still live, and `Core::start_session_forwards` opens the server's
+  `with_session` forwards with `open_forward` and nothing asked (the session's connection is
+  up). Last closed: `closed` gives what to stop. A start that ends after its turn was replaced
+  or closed stops what it started (`started`), so a forward never outlives its sessions.
+  `tests/session_forwards.rs` runs it against the target: started once, kept while a session
+  is left, stopped with the last, started again by a new session.
 
 ## A server's connections (`src/routes.rs`, ADR-021)
 - One task per saved connection (a route actor), made on first use and kept for the run. It
