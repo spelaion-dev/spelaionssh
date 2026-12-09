@@ -134,3 +134,21 @@ for (const [name, theme] of THEMES) {
     }
   });
 }
+
+for (const [name, theme] of THEMES) {
+  test(`a dialog's footer and the welcome screen keep their text at 4.5:1 (${name})`, () => {
+    // The footer's secondary path is a text button in --accent on the footer's --panel (SSH-197):
+    // on --sidebar it would fall under 4.5:1 in the light theme, which is why the footer is --panel.
+    atLeast(theme, "--accent", "--panel", 4.5, "a dialog footer's text button");
+    atLeast(theme, "--muted", "--panel", 4.5, "a dialog's description");
+    // The welcome screen stands on the window: its sentence and its line of keys are --muted.
+    atLeast(theme, "--muted", "--bg", 4.5, "the welcome screen's sentence");
+    atLeast(theme, "--accent-text", "--accent", 4.5, "the welcome screen's primary action and its keys");
+  });
+}
+
+test("the dialog footer's text button is --accent on --panel, not on --sidebar", () => {
+  const start = css.indexOf("\n.dialog-body .dialog-actions,");
+  assert.ok(start >= 0, "no rule for the dialog footer");
+  assert.match(css.slice(start, css.indexOf("}", start)), /background:\s*var\(--panel\)/);
+});

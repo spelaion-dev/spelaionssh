@@ -259,6 +259,14 @@ only for the personal folder and hides host, route, session, files and forwards 
   and then focuses it (`quickFocus`). `filter_connections` (Ctrl+Shift+E) focuses the filter.
   `badgeClass` in `environment.ts` is the one place a badge's classes are made: Production
   (`BuiltInTypeItem` `prod`) is solid there, in the tree, the tab and the pane's header.
+- Dialogs on one frame, and the welcome screen (SSH-197, SpelaionDB's ADR-100 points 3 and 4,
+  ADR-102): `Dialog` draws every modal's frame (header, optional `description`, scrolling body,
+  close button). A dialog adds nothing for it: its `.dialog-actions`, kept as the body's last
+  element, become the sticky footer bar. The close button is the dialog's last element so the
+  first focus does not move; it calls `onCancel`, as Escape does. Settings (`closeLabel`) keeps
+  its panel header. `WelcomeScreen` is the workspace with no tab: its buttons run
+  `runCommand` with palette ids, so their labels and keys come from `palette.commands.*` and
+  the keymap, never from texts of their own.
 - A session's environment type (SSH-131, CONN-3): `Tab::environment` (name and tone, from the
   listing's `EnvironmentItem::Type`), a badge in the tab strip and in `.pane-header` above the
   terminal. The name is an `EnvironmentNameItem` (ADR-027, SSH-187): every place that shows

@@ -192,7 +192,7 @@ the tab strip over the sessions.
   the pointer, dragged to resize, and Alt+Shift+arrows resize the focused pane from the
   keyboard. What sits beside a session inside its pane (its server's files, its host's
   containers, its log) is part of that panel, set apart by a `--line`, not a panel of its own.
-  With no tab open the workspace draws no border: the empty state stands on the window.
+  With no tab open the workspace draws no border: the welcome screen stands on the window.
 - **Empty regions** say what will be there and how to get it (see "Empty states").
 
 ## What a terminal adds
@@ -284,19 +284,41 @@ the tab strip over the sessions.
   error under the field in red with an icon, saying what is wrong and how to fix it, keeping
   what was typed. A compact technical control without a visible label has an accessible name.
   Group fields with a heading and space rather than boxes.
-- **Dialogs.** 400, 560 or 760px wide, 20–24px of padding, a `--text-lg` title and at most one
-  sentence of context before the content; the actions at the bottom right, Cancel before the
-  primary action.
+- **Dialogs** (SSH-197, SpelaionDB's ADR-100 point 4 and ADR-102): every modal and
+  confirmation has the one frame `Dialog` draws (`.dialog-frame`): 400, 560 (a short form) or
+  760px wide, `--radius-lg`, `--shadow-dialog` over `--backdrop`. Its header holds the
+  `--text-lg` title, at most one muted sentence of context (`description`) and a close button at
+  the top right that does what Escape does (it comes last in the DOM, so the first field or the
+  safe choice keeps the focus). The body, 24px from the edges, scrolls; it is grouped by space,
+  a 1px `--line` between groups (`DialogGroup`), never boxes or bordered fieldsets; a few
+  exclusive options are the segmented control. Its `.dialog-actions` are the footer bar: the
+  dialog's width, under a `--line` on `--panel`, kept in sight while the body scrolls, with a
+  secondary path at the left as a text button (`.dialog-actions-start`, `--accent` on `--panel`)
+  and Cancel then the action at the right. The connection editor and Settings keep their size
+  (ADR-102 point 3); Settings keeps its own panel header. A security prompt (a host key, a team
+  folder's review, a password) keeps every word, choice and default: only its frame is this one.
 - **Settings** is a floating dialog, as in SpelaionDB (SSH-154): 760px wide over the backdrop, a
   header with its title and a close button, the categories in a list on the left and the chosen
   one on the right. Changes apply and save as they are made: there is no Save button. Escape and
   Ctrl+W close it; while it is open the app's shortcuts do not act behind it. It opens on the
   category last shown, or on one a command or link asks for.
+- **Full pages.** The app has none today: the keys and agents, known hosts and agents' audit
+  views are Settings' categories, and Settings stays a modal (SpelaionDB's ADR-102 point 3). A
+  view that opens in place of the workspace would follow SpelaionDB's ADR-100 point 5: a header
+  with its `--text-xl` title, one sentence and its state at the right; its sections as the
+  segmented control; its content in `--line` panels without shadow, each with a 40px header.
 - **Menus.** `--radius-lg`, `--shadow-popover`, 4px of padding, 26px items with a
   `--radius-md` hover, shortcuts right-aligned in `--muted`, 1px separators; destructive items
   come last, in red. Items come in groups by task, the most used first.
 - **Empty states.** Centered in their region: an optional 24px icon in `--muted`, a one-line
   title, one sentence and at most one primary action. No illustrations.
+- **The welcome screen** (SSH-197, SpelaionDB's ADR-100 point 3 and ADR-106 point 3) is the
+  workspace with no tab open: a column of `--welcome-w` (520px) centered straight on the window,
+  with no panel. The title in `--text-2xl`, one sentence, the welcome commands at
+  `--control-lg` (New connection primary, then Quick connect and Open a team folder, each run as
+  the palette runs it, with its keys inside the button when it has some) and one muted line of
+  the palette's and the side panel's keys. It lists nothing: the app keeps no recent
+  connections.
 - **Scrollbars.** Thin and themed in every scrolling region: a transparent track and a thumb
   from a token that widens on hover. One global rule in `styles.css` draws them from the
   `--scrollbar-*` tokens; a region never sets its own `scrollbar-width` or `scrollbar-color`,

@@ -158,6 +158,8 @@
   /* The transfers panel (SSH-55): a progress bar's height. */
   --progress-h: 4px;
   --empty-max-w: 360px;
+  /* The welcome screen's column (SpelaionDB's ADR-100, point 3). */
+  --welcome-w: 520px;
   /* Dialogs (docs/ui-guidelines.md: 400, 560 or 760px wide), menus and a few fields. */
   --dialog-sm: 400px;
   --dialog-md: 560px;
@@ -516,6 +518,46 @@ button {
   line-height: var(--leading-md);
 }
 
+/* The welcome screen: the workspace with no tab open, a column straight on the window with no
+   panel (SpelaionDB's ADR-100 point 3, ADR-106 point 3). */
+.welcome {
+  display: flex;
+  flex-direction: column;
+  width: min(var(--welcome-w), 100%);
+  margin: auto;
+  padding: var(--space-3xl) var(--space-2xl);
+  color: var(--muted);
+}
+.welcome-title {
+  margin: 0;
+  color: var(--fg);
+  font-size: var(--text-2xl);
+  font-weight: 600;
+  line-height: var(--leading-2xl);
+}
+.welcome-text {
+  margin: var(--space-md) 0 0;
+  line-height: var(--leading-lg);
+}
+.welcome-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-md);
+  margin-top: var(--space-xl);
+}
+/* A command's keys, inside its button in the button's own text color. */
+.welcome-key {
+  font-family: inherit;
+  font-size: var(--text-sm);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.welcome-keys {
+  margin: var(--space-xl) 0 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
 /* ---------------------------------------------------------------- buttons and fields */
 .button {
   display: inline-flex;
@@ -688,8 +730,8 @@ button {
 .dialog {
   max-width: calc(100vw - 2 * var(--space-2xl));
   max-height: calc(100vh - 2 * var(--space-2xl));
-  padding: var(--space-2xl);
-  overflow: auto;
+  padding: 0;
+  overflow: hidden;
   border: var(--hairline) solid var(--line);
   border-radius: var(--radius-lg);
   color: var(--fg);
@@ -706,10 +748,55 @@ button {
   width: var(--dialog-md);
 }
 .dialog-title {
-  margin: 0 0 var(--space-xl);
+  margin: 0;
   font-size: var(--text-lg);
   font-weight: 600;
   line-height: var(--leading-lg);
+}
+/* Every dialog's frame (SpelaionDB's ADR-100, point 4): the header (its title, one muted
+   sentence, the close button at the top right), the body, which scrolls, and the footer bar
+   under a --line. */
+.dialog-frame[open] {
+  display: flex;
+  flex-direction: column;
+}
+.dialog-head {
+  flex: none;
+  padding: var(--space-xl) calc(var(--space-2xl) + var(--control-sm)) var(--space-lg) var(--space-2xl);
+}
+.dialog-description {
+  max-width: var(--measure-prose);
+  margin: var(--space-xs) 0 0;
+  color: var(--muted);
+  line-height: var(--leading-prose);
+}
+.dialog-close {
+  position: absolute;
+  top: var(--space-lg);
+  right: var(--space-lg);
+}
+.dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0 var(--space-2xl) var(--space-2xl);
+  overflow: auto;
+}
+/* The actions are the footer bar: the body's width, under a --line, kept in sight at the bottom
+   while the body scrolls; a secondary path at the left (`.dialog-actions-start`). */
+.dialog-body .dialog-actions,
+.dialog-body .form .dialog-actions {
+  position: sticky;
+  bottom: calc(-1 * var(--space-2xl));
+  margin: var(--space-2xl) calc(-1 * var(--space-2xl)) calc(-1 * var(--space-2xl));
+  padding: var(--space-lg) var(--space-2xl);
+  border-top: var(--hairline) solid var(--line);
+  background: var(--panel);
+}
+/* A group of the body, divided from the one before by a line: never a box. */
+.dialog-group + .dialog-group {
+  margin-top: var(--space-xl);
+  padding-top: var(--space-xl);
+  border-top: var(--hairline) solid var(--line);
 }
 .dialog-text,
 .dialog-note {
@@ -1933,8 +2020,17 @@ button {
   flex: 1;
   font-weight: 600;
 }
+/* The footer's secondary path, at its left: a text button. */
 .dialog-actions-start {
   margin-right: auto;
+}
+.dialog-actions .dialog-actions-start:not(.button-primary):not(.button-danger) {
+  border-color: transparent;
+  background: transparent;
+  color: var(--accent);
+}
+.dialog-actions .dialog-actions-start:not(.button-primary):not(.button-danger):hover {
+  background: var(--hover);
 }
 .check-results {
   display: flex;

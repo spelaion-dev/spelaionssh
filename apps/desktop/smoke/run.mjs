@@ -837,6 +837,8 @@ async function scenario(page) {
   step = "start";
   await page.waitFor("the connections", `document.querySelectorAll('[role=treeitem]').length === 2`);
   await page.shot("01-started");
+  // SSH-197: with no tab open, the welcome screen, its first command the primary one.
+  await page.waitFor("the welcome screen", `document.querySelector('.welcome .welcome-actions .button-primary')?.textContent.startsWith('New connection')`);
 
   step = "add a connection";
   await page.clickButton("New connection…", { label: true });
