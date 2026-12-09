@@ -1,7 +1,7 @@
 // The keys and agents page's logic (src/keysPage.ts, SSH-135): what each key and agent says, in
 // both languages, and which agents a key may be loaded into.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { flatten, LOCALES } from "./check-i18n.mjs";
@@ -147,4 +147,22 @@ test("a new passphrase is typed twice the same, unless the key is to have none",
   assert.equal(passphraseProblem("s3cret", "s3cret ", false)?.key, "keys.passphraseMismatch");
   assert.equal(passphraseProblem("s3cret", "s3cret", false), null);
   assert.ok(validVariableName("deploy_key") && validVariableName("work.key") && !validVariableName("1key") && !validVariableName("a b") && !validVariableName(""));
+});
+
+// No password field of the page is a controlled input: its text would be in React state, kept
+// until the component goes, and seen by React's tools (SSH-223). Each one is read when its form
+// is submitted, then emptied (`takeField` in KeyActions.tsx, the same in PromptDialog.tsx).
+test("no password field of the page keeps its text in React state", () => {
+  const dir = resolve(import.meta.dirname, "../src/components");
+  const found = [];
+  for (const name of readdirSync(dir).filter((file) => file.endsWith(".tsx"))) {
+    const source = readFileSync(resolve(dir, name), "utf8");
+    for (const element of source.match(/<input\b[^>]*>/gs) ?? []) {
+      if (/type="password"/.test(element) && /\bvalue=\{/.test(element)) found.push(`${name}: ${element.replace(/\s+/g, " ")}`);
+    }
+  }
+  assert.deepEqual(found, []);
+  // The scan sees the fields it is meant to see.
+  const keyActions = readFileSync(resolve(dir, "KeyActions.tsx"), "utf8");
+  assert.ok((keyActions.match(/type="password"/g) ?? []).length >= 4);
 });

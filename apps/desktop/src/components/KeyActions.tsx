@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type FormEvent, type RefObject, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { CommandError, ConnectionItem_Serialize, ConnectionTree_Serialize, MadeKeyItem } from "../bindings";
 import { commands } from "../bindings";
@@ -26,22 +26,47 @@ function Failure({ text }: { text: string | null }) {
   );
 }
 
-/** A new passphrase, twice, or none, with what having none means. */
+/** A passphrase field's text, read when the dialog is submitted, then the field emptied: a
+ *  passphrase never enters React state (`docs/agent-map/desktop-and-terminal.md`). */
+function takeField(field: RefObject<HTMLInputElement | null>): string {
+  const input = field.current;
+  if (input === null) return "";
+  const value = input.value;
+  input.value = "";
+  return value;
+}
+
+/** The two fields of a new passphrase: read together, and emptied together. */
+function usePassphraseFields() {
+  const first = useRef<HTMLInputElement>(null);
+  const second = useRef<HTMLInputElement>(null);
+  return {
+    first,
+    second,
+    /** Whether they are filled and match, from the fields, without keeping their text. */
+    problem: (none: boolean) => passphraseProblem(first.current?.value ?? "", second.current?.value ?? "", none),
+    /** The passphrase, and both fields emptied. */
+    take: () => {
+      const value = takeField(first);
+      takeField(second);
+      return value;
+    },
+  };
+}
+
+/** A new passphrase, twice, or none, with what having none means. The fields are not
+ *  controlled: their text is read when the dialog is submitted. */
 function NewPassphrase({
-  first,
-  second,
+  fields,
   none,
-  onFirst,
-  onSecond,
   onNone,
+  onInput,
   problem,
 }: {
-  first: string;
-  second: string;
+  fields: ReturnType<typeof usePassphraseFields>;
   none: boolean;
-  onFirst: (value: string) => void;
-  onSecond: (value: string) => void;
   onNone: (value: boolean) => void;
+  onInput: () => void;
   problem: Text | null;
 }) {
   const { t } = useTranslation("shell");
@@ -59,18 +84,18 @@ function NewPassphrase({
         <>
           <div className="field">
             <label htmlFor={`${id}-1`}>{t("keys.passphrase")}</label>
-            <input id={`${id}-1`} className="input" type="password" autoComplete="new-password" value={first} onChange={(event) => onFirst(event.target.value)} />
+            <input id={`${id}-1`} ref={fields.first} className="input" type="password" autoComplete="new-password" onInput={onInput} />
           </div>
           <div className="field">
             <label htmlFor={`${id}-2`}>{t("keys.passphraseAgain")}</label>
             <input
               id={`${id}-2`}
+              ref={fields.second}
               className="input"
               type="password"
               autoComplete="new-password"
-              value={second}
               aria-invalid={problem ? true : undefined}
-              onChange={(event) => onSecond(event.target.value)}
+              onInput={onInput}
             />
             {problem && (
               <p className="field-error">
@@ -151,9 +176,9 @@ export function GenerateKey({ onCancel, onDone }: { onCancel: () => void; onDone
   const id = useId();
   const [path, setPath] = useState("");
   const [comment, setComment] = useState("");
-  const [first, setFirst] = useState("");
-  const [second, setSecond] = useState("");
+  const passphrase = usePassphraseFields();
   const [none, setNone] = useState(false);
+  const [problem, setProblem] = useState<Text | null>(null);
   const [tried, setTried] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [made, setMade] = useState<MadeKeyItem | null>(null);
@@ -163,16 +188,19 @@ export function GenerateKey({ onCancel, onDone }: { onCancel: () => void; onDone
       if (result.status === "ok") setPath((now) => (now === "" ? result.data : now));
     });
   }, []);
-  const problem = tried ? passphraseProblem(first, second, none) : null;
+  const recheck = (noneNow: boolean = none) => {
+    if (tried) setProblem(passphrase.problem(noneNow));
+  };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
-    if (path.trim() === "" || passphraseProblem(first, second, none) !== null) return;
+    const found = passphrase.problem(none);
+    setProblem(found);
+    if (path.trim() === "" || found !== null) return;
+    const chosen = passphrase.take();
     setSending(true);
-    const result = await commands.generateKeyFile(path, none ? null : first, comment);
+    const result = await commands.generateKeyFile(path, none ? null : chosen, comment);
     setSending(false);
-    setFirst("");
-    setSecond("");
     if (result.status === "ok") setMade(result.data);
     else setFailure(t("keys.notChanged", { detail: detail(result.error) }));
   };
@@ -193,7 +221,16 @@ export function GenerateKey({ onCancel, onDone }: { onCancel: () => void; onDone
             <label htmlFor={`${id}-comment`}>{t("keys.generateComment")}</label>
             <input id={`${id}-comment`} className="input" value={comment} placeholder={t("keys.generateCommentPlaceholder")} onChange={(event) => setComment(event.target.value)} />
           </div>
-          <NewPassphrase first={first} second={second} none={none} onFirst={setFirst} onSecond={setSecond} onNone={setNone} problem={problem} />
+          <NewPassphrase
+            fields={passphrase}
+            none={none}
+            onNone={(value) => {
+              setNone(value);
+              recheck(value);
+            }}
+            onInput={() => recheck()}
+            problem={problem}
+          />
           <Failure text={failure} />
           <div className="dialog-actions">
             <button type="button" className="button" onClick={onCancel}>
@@ -215,24 +252,27 @@ export function ChangePassphrase({ path, onCancel, onDone }: { path: string; onC
   const { t } = useTranslation("shell");
   const detail = useDetail();
   const id = useId();
-  const [current, setCurrent] = useState("");
-  const [first, setFirst] = useState("");
-  const [second, setSecond] = useState("");
+  const current = useRef<HTMLInputElement>(null);
+  const passphrase = usePassphraseFields();
   const [none, setNone] = useState(false);
+  const [problem, setProblem] = useState<Text | null>(null);
   const [tried, setTried] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const problem = tried ? passphraseProblem(first, second, none) : null;
+  const recheck = (noneNow: boolean = none) => {
+    if (tried) setProblem(passphrase.problem(noneNow));
+  };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
-    if (passphraseProblem(first, second, none) !== null) return;
+    const found = passphrase.problem(none);
+    setProblem(found);
+    if (found !== null) return;
+    const old = takeField(current);
+    const chosen = passphrase.take();
     setSending(true);
-    const result = await commands.changeKeyPassphrase(path, current === "" ? null : current, none ? null : first);
+    const result = await commands.changeKeyPassphrase(path, old === "" ? null : old, none ? null : chosen);
     setSending(false);
-    setCurrent("");
-    setFirst("");
-    setSecond("");
     if (result.status === "ok") onDone(t("keys.changed", { file: path }));
     else setFailure(t("keys.notChanged", { detail: detail(result.error) }));
   };
@@ -242,10 +282,19 @@ export function ChangePassphrase({ path, onCancel, onDone }: { path: string; onC
         <p className="dialog-text input-code">{path}</p>
         <div className="field">
           <label htmlFor={`${id}-current`}>{t("keys.currentPassphrase")}</label>
-          <input id={`${id}-current`} className="input" type="password" autoComplete="current-password" data-autofocus value={current} onChange={(event) => setCurrent(event.target.value)} />
+          <input id={`${id}-current`} ref={current} className="input" type="password" autoComplete="current-password" data-autofocus />
           <p className="field-help">{t("keys.currentPassphraseHelp")}</p>
         </div>
-        <NewPassphrase first={first} second={second} none={none} onFirst={setFirst} onSecond={setSecond} onNone={setNone} problem={problem} />
+        <NewPassphrase
+          fields={passphrase}
+          none={none}
+          onNone={(value) => {
+            setNone(value);
+            recheck(value);
+          }}
+          onInput={() => recheck()}
+          problem={problem}
+        />
         <Failure text={failure} />
         <div className="dialog-actions">
           <button type="button" className="button" onClick={onCancel}>
@@ -266,17 +315,17 @@ export function SaveAsOpenSsh({ path, onCancel, onDone }: { path: string; onCanc
   const detail = useDetail();
   const id = useId();
   const [to, setTo] = useState(openSshPathFor(path));
-  const [passphrase, setPassphrase] = useState("");
+  const passphrase = useRef<HTMLInputElement>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [made, setMade] = useState<MadeKeyItem | null>(null);
   const [sending, setSending] = useState(false);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (to.trim() === "") return;
+    const typed = takeField(passphrase);
     setSending(true);
-    const result = await commands.saveKeyAsOpenssh(path, passphrase === "" ? null : passphrase, to);
+    const result = await commands.saveKeyAsOpenssh(path, typed === "" ? null : typed, to);
     setSending(false);
-    setPassphrase("");
     if (result.status === "ok") setMade(result.data);
     else setFailure(t("keys.notChanged", { detail: detail(result.error) }));
   };
@@ -296,7 +345,7 @@ export function SaveAsOpenSsh({ path, onCancel, onDone }: { path: string; onCanc
           </div>
           <div className="field">
             <label htmlFor={`${id}-passphrase`}>{t("keys.currentPassphrase")}</label>
-            <input id={`${id}-passphrase`} className="input" type="password" autoComplete="current-password" value={passphrase} onChange={(event) => setPassphrase(event.target.value)} />
+            <input id={`${id}-passphrase`} ref={passphrase} className="input" type="password" autoComplete="current-password" />
             <p className="field-help">{t("keys.currentPassphraseHelp")}</p>
           </div>
           <Failure text={failure} />
