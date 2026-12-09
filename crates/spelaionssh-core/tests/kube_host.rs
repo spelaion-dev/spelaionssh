@@ -649,7 +649,12 @@ async fn transfer_ended(
         }
     })
     .await
-    .expect("the transfer ended in time")
+    .unwrap_or_else(|_| {
+        panic!(
+            "transfer {id:?} did not end in 120 s: {:?}",
+            transfers.state(id)
+        )
+    })
 }
 
 fn sha256(bytes: &[u8]) -> String {
