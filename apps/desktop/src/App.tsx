@@ -102,6 +102,7 @@ import { activeCount } from "./transfers";
 import { bindings, type CommandId, commandFor, isShellKey, keysOf, needsTab, setKeysInForce } from "./keymap";
 import { moveRegion, rememberFocus } from "./regions";
 import { CommandPalette } from "./components/CommandPalette";
+import { CommandBar } from "./components/CommandBar";
 import { useAtHand } from "./components/AtHand";
 import { ReviewChanges } from "./components/ReviewChanges";
 import { openingOf, serversMenu } from "./atHand";
@@ -221,6 +222,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const [renaming, setRenaming] = useState<number | null>(null);
   /** The command palette (SSH-47). */
   const [paletteOpen, setPaletteOpen] = useState(false);
+  /** The command bar (SSH-44, WORK-5), under the workspace while it is open. */
+  const [commandBarOpen, setCommandBarOpen] = useState(false);
   /** A dialog of the connections' panel a command asked for; `n` makes each ask a new one. */
   const [sidebarRequest, setSidebarRequest] = useState<SidebarRequest | null>(null);
   const askSidebar = (kind: Exclude<SidebarRequest["kind"], "tool">) => {
@@ -1131,6 +1134,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           setPodsFor((open) => (open === pane ? null : pane));
         }
         return;
+      case "command_bar":
+        setCommandBarOpen((open) => !open);
+        return;
       default: {
         const unknown: never = id;
         return unknown;
@@ -1379,6 +1385,12 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           })}
           {!active && <WelcomeScreen onCommand={runCommand} />}
         </div>
+        {commandBarOpen && (
+          <CommandBar
+            sessions={[...states].map(([session, state]) => `${session}:${state.state}`).join(",")}
+            onClose={() => setCommandBarOpen(false)}
+          />
+        )}
       </main>
       <Prompts />
       {paletteOpen && (

@@ -24,6 +24,7 @@ use spelaionssh_config::{
 use tokio::sync::mpsc;
 
 use crate::actor::{self, Again, Command, Start};
+use crate::command_bar::{self, History, LineError, LineSent, Sending};
 use crate::connection_log::{Lines, LogLine};
 use crate::containers::InContainer;
 use crate::event::CoreEvent;
@@ -179,6 +180,8 @@ struct Directory {
     /// Who is in which input group. Changed and read only under this lock, which is what
     /// gives every member a group's inputs in the same order.
     groups: Groups,
+    /// The command bar's lines (WORK-5), for every window; in memory only.
+    command_history: History,
     subscribers: Vec<mpsc::UnboundedSender<CoreEvent>>,
 }
 
@@ -1813,6 +1816,77 @@ impl Core {
             .all()
             .map(|(group, _)| directory.group(group))
             .collect()
+    }
+
+    /// The command bar (WORK-5, ADR-009): `line`, then Enter, written to each of `sessions`
+    /// (each once, in the order given) as [`InputOrigin::CommandBar`], which never reaches an
+    /// input group: only the chosen sessions get it. Everything is checked before anything is
+    /// sent: the line has no control character but a tab, every session exists, and one whose
+    /// connection asks first (a production server) was agreed to with
+    /// [`Sending::PersonAgreed`]; otherwise no session gets it. A chosen session that is not
+    /// connected is skipped and never gets the line later. The line is kept in the history.
+    pub fn send_line(
+        &self,
+        sessions: &[SessionId],
+        line: &str,
+        sending: Sending,
+    ) -> Result<LineSent, LineError> {
+        if !command_bar::is_one_line(line) {
+            return Err(LineError::NotOneLine);
+        }
+        let mut chosen: Vec<SessionId> = Vec::with_capacity(sessions.len());
+        for session in sessions {
+            if !chosen.contains(session) {
+                chosen.push(*session);
+            }
+        }
+        let mut directory = self.shared.directory();
+        let mut asks = Vec::new();
+        let mut sent = Vec::new();
+        let mut not_connected = Vec::new();
+        for session in &chosen {
+            let entry = directory
+                .sessions
+                .get(session)
+                .ok_or(LineError::NoSession(session.0))?;
+            if entry.guarded {
+                asks.push(entry.summary.name.clone());
+            }
+            if entry.summary.state == SessionState::Connected {
+                sent.push(*session);
+            } else {
+                not_connected.push(*session);
+            }
+        }
+        match sending {
+            Sending::PersonAgreed => {}
+            Sending::NotAsked => {
+                if !asks.is_empty() {
+                    return Err(LineError::MustAsk { names: asks });
+                }
+            }
+        }
+        directory.command_history.keep(line);
+        let bytes = format!("{line}\r").into_bytes();
+        for session in &sent {
+            if let Some(entry) = directory.sessions.get(session) {
+                // An actor that has ended has removed its entry already, or is about to.
+                let _ = entry.commands.send(Command::Write {
+                    bytes: bytes.clone(),
+                    origin: InputOrigin::CommandBar,
+                });
+            }
+        }
+        Ok(LineSent {
+            sent,
+            not_connected,
+        })
+    }
+
+    /// The command bar's lines, the newest last ([`command_bar::HISTORY_LINES`] at most), for
+    /// the window to offer again: never sent again on their own, and never written anywhere.
+    pub fn command_history(&self) -> Vec<String> {
+        self.shared.directory().command_history.lines()
     }
 }
 

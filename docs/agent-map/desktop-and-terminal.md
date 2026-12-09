@@ -292,6 +292,15 @@ gathers them and asks once, naming each and the group's size, and joins them wit
 on yes; the core decides who must ask. Every member's pane header says its group's number and
 size (`groupMark`) with the one action to leave it, and its tab says the group.
 
+The command bar (SSH-44, `components/CommandBar.tsx`, `src/commandBar.ts`): the palette's
+"Show or hide the command bar" opens it under the workspace. It lists every session that takes
+input (`list_sessions`, read again whenever a session's state changes; a container's logs left
+out; two of the same name numbered), each with a box to tick, then the line. `send_line`
+(`src-tauri/src/command_bar.rs`) answers a `LineOutcome`; `mustAsk` opens the question naming
+the production servers, and only its yes sends with `agreed`. ↑ ↓ walk `command_history`
+(put back in the field, never sent on their own); Escape closes it. Nothing of a session's
+output passes through it.
+
 Local shells (SSH-108): `open_local_shell` (the settings' shell, reloading the configuration
 first) and `local_shells` (the shells found, for Settings' list). A tab of the settings' shell
 has the key `LOCAL_SHELL_KEY` (`local:`, which no file's id can be); `isLocalShellTab` makes

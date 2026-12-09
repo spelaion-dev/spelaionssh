@@ -351,6 +351,15 @@ impl Core {
     ) -> Result<GroupId, GroupError>; // NoSession | NoGroup | MustAsk { name }
     pub fn leave(&self, session: SessionId);
     pub fn groups(&self) -> Vec<InputGroup>; // { group, members, not_connected }
+    /// The command bar (WORK-5, SSH-44): `line`, then Enter, to each chosen session.
+    pub fn send_line(
+        &self,
+        sessions: &[SessionId],
+        line: &str,
+        sending: Sending, // NotAsked | PersonAgreed
+    ) -> Result<LineSent, LineError>; // LineSent { sent, not_connected }
+                                      // LineError: NotOneLine | NoSession | MustAsk { names }
+    pub fn command_history(&self) -> Vec<String>;
 }
 ```
 
@@ -490,6 +499,16 @@ Rules:
     `Joining::PersonAgreed`, which the window passes once it asked, naming the session, and the
     person said yes; otherwise `GroupError::MustAsk`. Asking before a paste of several lines
     is the window's (ADR-009).
+  - **The command bar** (WORK-5, SSH-44): `send_line` checks everything before it sends
+    anything: the line has no control character but a tab (no line break), every session
+    exists, and every one whose connection asks first was agreed to with
+    `Sending::PersonAgreed` (else `LineError::MustAsk`, naming them in the order chosen). It
+    then writes the line and `` to each chosen session (each once) as
+    `InputOrigin::CommandBar`, which never reaches a group: a chosen member of a group gets it,
+    the others do not. A chosen session that is not connected is skipped (`not_connected`) and
+    never gets it later. `command_history` gives the last 100 lines sent, the newest last,
+    with no repeat in a row: kept in memory only, never written, and never sent again but by
+    the person.
   - A member receiving a group's input keeps its full pace while it is typed into (SSH-112),
     and waits after a cursor answer as a view's input does (SSH-184).
 - **One view speaks** (ADR-020). Input with `InputOrigin::View(v)` reaches the session only

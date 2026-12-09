@@ -260,6 +260,14 @@ export const commands = {
 	 */
 	openLocalShell: (size: TerminalSizeItem) => typedError<LocalShellOpened, CommandError_Serialize>(__TAURI_INVOKE("open_local_shell", { size })),
 	localShells: () => typedError<LocalShells, CommandError_Serialize>(__TAURI_INVOKE("local_shells")),
+	/**
+	 *  Sends `line`, then Enter, to `sessions` as the command bar (never to their input groups).
+	 *  `agreed`: the person was asked, naming every session whose connection asks first, and said
+	 *  yes.
+	 */
+	sendLine: (sessions: SessionIdItem[], line: string, agreed: boolean) => typedError<LineOutcome, CommandError_Serialize>(__TAURI_INVOKE("send_line", { sessions, line, agreed })),
+	/**  The command bar's lines, the newest last: offered again, never sent on their own. */
+	commandHistory: () => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("command_history")),
 	/**  A session's connection log so far (TERM-12), each line as the panel shows it. */
 	sessionLog: (session: SessionIdItem) => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("session_log", { session })),
 	/**
@@ -2067,6 +2075,21 @@ export type KubeTargetItem = { kind: "pod"; name: string } | { kind: "service"; 
 export type LanguageItem = "system" | "en" | "es";
 
 export type LineKindItem = "key" | "revoked" | "certAuthority" | "unknown";
+
+/**  What became of a line, for the page to say where it was taken. */
+export type LineOutcome = 
+/**  Written to `sent`; `notConnected` were skipped and never get it later. */
+{ kind: "sent"; sent: SessionIdItem[]; notConnected: SessionIdItem[] } | 
+/**
+ *  Sent to none: these chosen sessions' connections ask first (a production server), by
+ *  name, in the order they were chosen. The page asks, naming them, and sends again with
+ *  `agreed` once the person said yes.
+ */
+{ kind: "mustAsk"; names: string[] } | 
+/**  Sent to none: the line has a line break or another control character. */
+{ kind: "notOneLine" } | 
+/**  Sent to none: a chosen session is not there any more. */
+{ kind: "noSession"; session: SessionIdItem };
 
 /**  A local shell tab's session (SSH-108), and the name its program gives it. */
 export type LocalShellOpened = {

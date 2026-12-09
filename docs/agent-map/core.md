@@ -213,6 +213,15 @@ before joining.
   `Shared::changed` when a member's connectedness changes, and when a removed session leaves.
 - A member given a group's input keeps full pace for `TYPING_WINDOW` (`Actor::group_typed`),
   or `pacing` would hold its echo a frame as "another session" (SSH-112).
+- The command bar (SSH-44, `src/command_bar.rs`): `Core::send_line` checks under the
+  directory's lock (`is_one_line`, each session there, `Entry::guarded` unless
+  `Sending::PersonAgreed`), keeps the line in `Directory::command_history` (`History`, 100
+  lines, in memory), then queues `Command::Write` with `InputOrigin::CommandBar` for each
+  connected one: an all-or-nothing check, then one write each. `tests/command_bar.rs` runs on
+  every system (local stand-ins answering `got:<line>`): a line to one session alone and one
+  member of a group reaches those two and not the other member, while typing in the group
+  still reaches every member; the production question and the refusals use servers on a port
+  nothing listens on.
 - `tests/groups.rs`: membership and the production question with no server; against the
   target, 50 members with three typists at once (the same order in all, PERF-8 measured from
   when the core hands each view the echo), a member skipped and reconnected, and an agent's,
