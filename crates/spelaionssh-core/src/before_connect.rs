@@ -48,13 +48,25 @@ impl Stopped {
     /// as text (the explorer, a transfer, a forward, a tool).
     pub(crate) fn described(&self) -> String {
         let message = failure_message(&self.kind);
-        let Some(ran) = &self.ran else {
+        let Some((said, tail)) = self.tail() else {
             return message;
         };
+        format!("{message}; {said}:\n{tail}")
+    }
+
+    /// The last of what it printed, when it ran and printed something (SSH-236): its own
+    /// words, for the window to show after its sentence.
+    pub(crate) fn output_tail(&self) -> Option<String> {
+        self.tail().map(|(_, tail)| tail)
+    }
+
+    /// How much of its output is shown, and that output's end.
+    fn tail(&self) -> Option<(&'static str, String)> {
+        let ran = self.ran.as_ref()?;
         let text = String::from_utf8_lossy(&ran.output);
         let text = text.trim();
         if text.is_empty() {
-            return message;
+            return None;
         }
         let cut = text.len() > OUTPUT_IN_A_MESSAGE;
         let tail = if cut {
@@ -71,7 +83,7 @@ impl Stopped {
         } else {
             "it said"
         };
-        format!("{message}; {said}:\n{tail}")
+        Some((said, tail.to_owned()))
     }
 }
 
@@ -177,18 +189,18 @@ pub(crate) fn values_of(connection: &ResolvedConnection) -> ToolValues {
 
 /// Runs the tool to its end, within its time limit. Dropping the future kills it.
 pub(crate) async fn run(definition: &ToolDefinition, values: &ToolValues) -> Ran {
-    let failed = |detail: String| Ran {
+    let failed = |problem: BeforeConnectProblem| Ran {
         output: Vec::new(),
         truncated: false,
-        result: Err(BeforeConnectProblem::NotStarted { detail }),
+        result: Err(problem),
     };
     let program = match crate::tools::find_program(&definition.program) {
         Ok(program) => program,
-        Err(missing) => return failed(missing.to_string()),
+        Err(missing) => return failed(BeforeConnectProblem::ProgramMissing { missing }),
     };
     let arguments = match tool_arguments(&definition.args, values) {
         Ok(arguments) => arguments,
-        Err(detail) => return failed(detail),
+        Err(problem) => return failed(BeforeConnectProblem::Arguments { problem }),
     };
     let mut command = tokio::process::Command::new(&program);
     command
@@ -202,7 +214,12 @@ pub(crate) async fn run(definition: &ToolDefinition, values: &ToolValues) -> Ran
     command.creation_flags(0x0800_0000);
     let mut child = match command.spawn() {
         Ok(child) => child,
-        Err(error) => return failed(format!("{}: {error}", program.display())),
+        Err(error) => {
+            return failed(BeforeConnectProblem::DidNotStart {
+                program: program.display().to_string(),
+                detail: error.to_string(),
+            });
+        }
     };
     let kept = Arc::new(Mutex::new(Kept::default()));
     let mut readers = Vec::new();
@@ -266,6 +283,17 @@ pub(crate) fn failure_message(kind: &FailureKind) -> String {
             format!("did not end within {seconds} s, and was stopped")
         }
         BeforeConnectProblem::NotStarted { detail } => format!("could not start: {detail}"),
+        BeforeConnectProblem::ProgramMissing { missing } => format!("could not start: {missing}"),
+        BeforeConnectProblem::DidNotStart { program, detail } => {
+            format!("could not start: {program}: {detail}")
+        }
+        BeforeConnectProblem::Arguments { problem } => format!("could not start: {problem}"),
+        BeforeConnectProblem::OnlyWhenStarted { connection } => {
+            return format!(
+                "{connection} runs your tool `{tool}` before connecting, which only something \
+                 you start does: open it yourself first"
+            );
+        }
         BeforeConnectProblem::AnswerNotKept { detail } => {
             format!("was allowed, and the answer could not be kept: {detail}")
         }

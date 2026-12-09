@@ -1,10 +1,9 @@
 //! Why a command did not save, delete, open, test, trust, export or load something, as the page
 //! words it (SSH-206): a typed reason with its values (the file and its line, the host, the
 //! name), never a sentence in English. What the system, a server or another program said comes
-//! as their words (`detail`), shown as given. A `message` is an English sentence of this
-//! program that is not typed yet (a connection's or a profile's validation, a reason carried
-//! as text from deeper down): it is named so, never `detail`, so nobody takes it for words the
-//! app does not own.
+//! as their words (`detail`), shown as given. Since SSH-236 no reason carries this program's
+//! English: a connection's or a profile's validation, a route's failure, a password not read
+//! all come typed (`invalid.rs`, `failures.rs`, and a session's failure kind).
 //!
 //! Each source error maps through one exhaustive function: what has a variant of its own (a team
 //! folder to trust, a connection that is not there, a question to ask) becomes it; every other
@@ -21,7 +20,7 @@ use spelaionssh_core::agents::AgentAccessError;
 use spelaionssh_core::containers::{ContainerError, ContainerNameProblem};
 use spelaionssh_core::files::FilesError;
 use spelaionssh_core::forwards::OpenForwardError;
-use spelaionssh_core::kube::{KubeError, KubeName, OpenAllError};
+use spelaionssh_core::kube::{KubeError, KubeName, KubectlMissing, OpenAllError};
 use spelaionssh_core::local_files::LocalFilesError;
 use spelaionssh_core::onboarding::OnboardingError;
 use spelaionssh_core::secrets::KeychainError;
@@ -34,9 +33,15 @@ use spelaionssh_core::{
 
 use crate::connections::EnvironmentNameItem;
 use crate::error::CommandError;
+use crate::failures::{KeyFailureItem, ProgramMissingItem, SecretFailureItem};
+use crate::invalid::{
+    InvalidConnectionItem, InvalidProfileItem, ProfileProblemItem, SchemeProblemItem,
+    SnippetProblemItem, ToolsProblemItem,
+};
 use crate::keys::AgentKindItem;
 use crate::problems::FileProblemItem;
 use crate::refusals::IdProblemItem;
+use crate::sessions::FailureKindItem;
 
 /// Why the hosts given for an authority are not host patterns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
@@ -157,9 +162,22 @@ pub enum SettingProblemItem {
     },
 }
 
+/// Why `kubectl` could not be run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum KubectlMissingItem {
+    /// The settings name something that cannot be a program.
+    NotAProgram { program: String },
+    /// It is not on this machine.
+    Missing { missing: ProgramMissingItem },
+    /// The host that runs it has no `kubectl` on its `PATH`.
+    NotOnHost,
+    /// The system did not start it: its words.
+    DidNotStart { program: String, detail: String },
+}
+
 /// Why something was not saved, deleted, opened, tested, trusted, exported or loaded, with its
-/// values. `detail` is what the system, a server or another program said; `message` is this
-/// program's English not typed yet (see the module's documentation).
+/// values. `detail` is what the system, a server or another program said.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ReasonItem {
@@ -203,11 +221,10 @@ pub enum ReasonItem {
     MissingVariables {
         names: Vec<String>,
     },
-    /// The files do not make a usable connection: the configuration's own English, not typed
-    /// yet.
+    /// The files do not make a usable connection: why, with its values.
     InvalidConnection {
         connection: String,
-        message: String,
+        problem: InvalidConnectionItem,
     },
     /// It is a shell of this computer, not a server.
     LocalShellNotServer {
@@ -232,9 +249,9 @@ pub enum ReasonItem {
     },
 
     // Passwords and the keychain.
-    /// A password of the route could not be read: the core's English, not typed yet.
+    /// A password of the route could not be read: whose, and why.
     SecretsNotRead {
-        message: String,
+        problem: SecretFailureItem,
     },
     /// Reading the route's passwords stopped before it ended.
     SecretsStopped,
@@ -261,10 +278,19 @@ pub enum ReasonItem {
     KeyWrongPassphrase {
         path: String,
     },
-    /// It is not a key this program reads: the transport's English, not typed yet.
+    /// It is not a key this program reads, or it could not be written: the key library's
+    /// words.
     NotAKey {
         path: String,
-        message: String,
+        detail: String,
+    },
+    /// Its public half is in no `.pub`, and the key has a passphrase.
+    KeyNeedsPassphrase {
+        path: String,
+    },
+    /// The text given is not a public key: the key library's words.
+    NotAPublicKey {
+        detail: String,
     },
     /// What was written does not read back, so nothing was replaced.
     KeyNotReadBack {
@@ -274,9 +300,9 @@ pub enum ReasonItem {
     KeyNotListed {
         path: String,
     },
-    /// The key could not be read: the transport's English, not typed yet.
+    /// The key file gave no key: why, with its path.
     KeyUnreadable {
-        message: String,
+        problem: KeyFailureItem,
     },
     /// The agent is not running: its own or the system's words.
     AgentNotRunning {
@@ -354,9 +380,13 @@ pub enum ReasonItem {
         name: String,
         problem: IdProblemItem,
     },
-    /// The profile does not make a usable route: the configuration's English, not typed yet.
+    /// The profile does not make a usable route: why, with its values.
     InvalidProfile {
-        message: String,
+        problem: InvalidProfileItem,
+    },
+    /// The profile is not one its file can hold.
+    ProfileNotValid {
+        problem: ProfileProblemItem,
     },
     /// Servers name the profile as their route.
     ProfileInUse {
@@ -383,9 +413,9 @@ pub enum ReasonItem {
     BuiltInScheme {
         id: String,
     },
-    /// The scheme is not one the file can hold: the configuration's English, not typed yet.
+    /// The scheme is not one the file can hold.
     InvalidScheme {
-        message: String,
+        problem: SchemeProblemItem,
     },
     NoScheme {
         id: String,
@@ -396,16 +426,15 @@ pub enum ReasonItem {
     },
 
     // The person's tools.
-    /// The tools are not a list the file can hold: the configuration's English, not typed yet.
+    /// The tools are not a list the file can hold.
     InvalidTools {
-        message: String,
+        problem: ToolsProblemItem,
     },
 
     // The person's snippets.
-    /// A snippet, or a file of snippets, is not one the app takes: the configuration's
-    /// English, not typed yet.
+    /// A snippet, or a file of snippets, is not one the app takes.
     InvalidSnippet {
-        message: String,
+        problem: SnippetProblemItem,
     },
     /// There is no snippet of that id.
     NoSnippet {
@@ -467,9 +496,11 @@ pub enum ReasonItem {
     NoFreeSession {
         detail: String,
     },
-    /// The host could not be reached: the core's English, not typed yet.
+    /// The host could not be reached: why, as a session's failure says it, and the last of what
+    /// the tool that runs before connecting printed when it stopped it.
     HostUnavailable {
-        message: String,
+        failure: Box<FailureKindItem>,
+        said: Option<String>,
     },
     EngineNotHere {
         engine: String,
@@ -483,9 +514,9 @@ pub enum ReasonItem {
     },
 
     // Kubernetes.
-    /// `kubectl` is not on the machine that runs it: the core's English, not typed yet.
+    /// `kubectl` could not be run on the machine that runs it.
     KubectlMissing {
-        message: String,
+        why: KubectlMissingItem,
     },
     KubeBadName {
         what: KubeNameItem,
@@ -528,14 +559,16 @@ pub enum ReasonItem {
     },
 
     // Files of a server or of this machine.
-    /// The server could not be reached for its files: the core's English, not typed yet.
+    /// The server could not be reached for its files: why, as a session's failure says it, and
+    /// the last of what the tool that runs before connecting printed when it stopped it.
     FilesUnavailable {
-        message: String,
+        failure: Box<FailureKindItem>,
+        said: Option<String>,
     },
     /// The server could not be reached, for a reason only the person settles in the app.
     FilesNeedPerson {
         action: PersonActionItem,
-        message: String,
+        failure: Box<FailureKindItem>,
     },
     /// The server has no SFTP subsystem: its words.
     NoSftp {
@@ -609,9 +642,9 @@ pub enum ReasonItem {
         name: String,
         problem: IdProblemItem,
     },
-    /// An item does not load: the configuration's English, not typed yet.
-    ItemDoesNotLoad {
-        message: String,
+    /// An item could not be written as a file: the TOML writer's words.
+    ItemNotWritten {
+        detail: String,
     },
 
     // Links.
@@ -755,9 +788,9 @@ pub fn resolve(error: ResolveError) -> Reasoned {
             folder: key.folder.as_ref().map(root_text).unwrap_or_default(),
         }),
         ResolveError::MissingVariables { names } => ReasonItem::MissingVariables { names }.into(),
-        ResolveError::Invalid { key, message } => ReasonItem::InvalidConnection {
+        ResolveError::Invalid { key, problem } => ReasonItem::InvalidConnection {
             connection: key.id.to_string(),
-            message,
+            problem: problem.into(),
         }
         .into(),
         ResolveError::LocalShell { key } => ReasonItem::LocalShellNotServer {
@@ -772,7 +805,9 @@ pub fn profile_resolve(error: ProfileResolveError) -> ReasonItem {
     match error {
         ProfileResolveError::NotFound { name } => ReasonItem::NoProfile { name },
         ProfileResolveError::MissingVariables { names } => ReasonItem::MissingVariables { names },
-        ProfileResolveError::Invalid { message } => ReasonItem::InvalidProfile { message },
+        ProfileResolveError::Invalid { problem } => ReasonItem::InvalidProfile {
+            problem: problem.into(),
+        },
     }
 }
 
@@ -781,7 +816,11 @@ pub fn check(error: CheckError) -> Reasoned {
     match error {
         CheckError::Resolve(error) => resolve(error),
         CheckError::Profile(error) => profile_resolve(error).into(),
-        CheckError::Secrets { message } => ReasonItem::SecretsNotRead { message }.into(),
+        CheckError::Secrets(error) => ReasonItem::SecretsNotRead {
+            problem: error.failure().into(),
+        }
+        .into(),
+        CheckError::SecretsStopped => ReasonItem::SecretsStopped.into(),
     }
 }
 
@@ -830,7 +869,10 @@ pub fn profile(error: ProfileError) -> Reasoned {
             problem: reason.into(),
         }
         .into(),
-        ProfileError::Invalid(message) => ReasonItem::InvalidProfile { message }.into(),
+        ProfileError::Invalid(problem) => ReasonItem::ProfileNotValid {
+            problem: problem.into(),
+        }
+        .into(),
         ProfileError::Refused(problem) => file_does_not_load(&problem).into(),
         ProfileError::InUse { name, servers } => ReasonItem::ProfileInUse { name, servers }.into(),
         ProfileError::NotFound { .. } => Reasoned::Own(CommandError::NotFound),
@@ -843,7 +885,7 @@ pub fn profile(error: ProfileError) -> Reasoned {
     }
 }
 
-fn shortcut_problem(problem: ShortcutProblem) -> ShortcutProblemItem {
+pub(crate) fn shortcut_problem(problem: ShortcutProblem) -> ShortcutProblemItem {
     match problem {
         ShortcutProblem::NoKey => ShortcutProblemItem::NoKey,
         ShortcutProblem::Modifiers { keys } => ShortcutProblemItem::Modifiers { keys },
@@ -913,7 +955,9 @@ pub fn settings(error: SettingsError) -> Reasoned {
 /// The person's tools not saved.
 pub fn tools_write(error: ToolsWriteError) -> ReasonItem {
     match error {
-        ToolsWriteError::Invalid(message) => ReasonItem::InvalidTools { message },
+        ToolsWriteError::Invalid(problem) => ReasonItem::InvalidTools {
+            problem: problem.into(),
+        },
         ToolsWriteError::Broken(problem) => file_does_not_load(&problem),
         ToolsWriteError::Io { file, source } => io(&file, &source),
     }
@@ -923,7 +967,9 @@ pub fn tools_write(error: ToolsWriteError) -> ReasonItem {
 pub fn snippet_file(error: spelaionssh_config::SnippetFileError) -> ReasonItem {
     use spelaionssh_config::SnippetFileError;
     match error {
-        SnippetFileError::Invalid(message) => ReasonItem::InvalidSnippet { message },
+        SnippetFileError::Invalid(problem) => ReasonItem::InvalidSnippet {
+            problem: problem.into(),
+        },
         SnippetFileError::NotFound(id) => ReasonItem::NoSnippet { id },
         SnippetFileError::Io { path, source } => io(&path, &source),
         SnippetFileError::Problem(problem) => file_does_not_load(&problem),
@@ -935,7 +981,9 @@ pub fn scheme(error: SchemeError) -> ReasonItem {
     match error {
         SchemeError::InvalidId(id) => ReasonItem::InvalidSchemeId { id },
         SchemeError::Builtin(id) => ReasonItem::BuiltInScheme { id },
-        SchemeError::Invalid(message) => ReasonItem::InvalidScheme { message },
+        SchemeError::Invalid(problem) => ReasonItem::InvalidScheme {
+            problem: problem.into(),
+        },
         SchemeError::NotFound(id) => ReasonItem::NoScheme { id },
         SchemeError::Io { file, source } => io(&file, &source),
     }
@@ -959,7 +1007,9 @@ pub fn key_file(error: KeyFileError) -> ReasonItem {
             detail: message,
         },
         KeyFileError::WrongPassphrase { path } => ReasonItem::KeyWrongPassphrase { path },
-        KeyFileError::NotAKey { path, message } => ReasonItem::NotAKey { path, message },
+        KeyFileError::NotAKey { path, detail } => ReasonItem::NotAKey { path, detail },
+        KeyFileError::NeedsPassphrase { path } => ReasonItem::KeyNeedsPassphrase { path },
+        KeyFileError::NotAPublicKey { detail } => ReasonItem::NotAPublicKey { detail },
         KeyFileError::NotReadBack { path } => ReasonItem::KeyNotReadBack { path },
     }
 }
@@ -967,7 +1017,10 @@ pub fn key_file(error: KeyFileError) -> ReasonItem {
 /// A key not loaded into an agent. A passphrase not given is a variant of its own.
 pub fn agent(error: AgentError) -> Reasoned {
     match error {
-        AgentError::Key(message) => ReasonItem::KeyUnreadable { message }.into(),
+        AgentError::Key(problem) => ReasonItem::KeyUnreadable {
+            problem: KeyFailureItem::from(spelaionssh_core::key_failure(&problem)),
+        }
+        .into(),
         AgentError::Cancelled => Reasoned::Own(CommandError::PromptCancelled),
         AgentError::NotRunning { agent, why } => ReasonItem::AgentNotRunning {
             agent: agent.into(),
@@ -1134,7 +1187,12 @@ fn container_name_problem(problem: ContainerNameProblem) -> ContainerNameProblem
 /// A host's containers not listed, changed or opened.
 pub fn container(error: ContainerError) -> Reasoned {
     match error {
-        ContainerError::Unavailable(message) => ReasonItem::HostUnavailable { message }.into(),
+        ContainerError::Unavailable(unreached) => ReasonItem::HostUnavailable {
+            failure: Box::new(unreached.kind().clone().into()),
+            said: unreached.said().map(str::to_owned),
+        }
+        .into(),
+        ContainerError::Kube(error) => kube(*error),
         ContainerError::NotSsh => ReasonItem::NotSsh.into(),
         ContainerError::NotHere { engine } => ReasonItem::EngineNotHere {
             engine: engine.program().to_owned(),
@@ -1181,7 +1239,21 @@ fn kube_name(name: KubeName) -> KubeNameItem {
 /// A cluster's listing, or a pod's session, not given.
 pub fn kube(error: KubeError) -> Reasoned {
     match error {
-        KubeError::NotInstalled { why } => ReasonItem::KubectlMissing { message: why }.into(),
+        KubeError::NotInstalled { why } => ReasonItem::KubectlMissing {
+            why: match why {
+                KubectlMissing::NotAProgram { program } => {
+                    KubectlMissingItem::NotAProgram { program }
+                }
+                KubectlMissing::Missing(missing) => KubectlMissingItem::Missing {
+                    missing: missing.into(),
+                },
+                KubectlMissing::NotOnHost => KubectlMissingItem::NotOnHost,
+                KubectlMissing::DidNotStart { program, detail } => {
+                    KubectlMissingItem::DidNotStart { program, detail }
+                }
+            },
+        }
+        .into(),
         KubeError::BadName { what, name } => ReasonItem::KubeBadName {
             what: kube_name(what),
             name,
@@ -1200,7 +1272,13 @@ pub fn kube(error: KubeError) -> Reasoned {
             seconds: small64(spelaionssh_core::kube::LIMIT.as_secs()),
         }
         .into(),
-        KubeError::HostUnavailable { message } => ReasonItem::HostUnavailable { message }.into(),
+        KubeError::HostUnavailable { unreached } => ReasonItem::HostUnavailable {
+            failure: Box::new(unreached.kind().clone().into()),
+            said: unreached.said().map(str::to_owned),
+        }
+        .into(),
+        KubeError::HostFull { message } => ReasonItem::NoFreeSession { detail: message }.into(),
+        KubeError::Container(error) => container(*error),
         KubeError::Failed { message } => ReasonItem::KubectlFailed { detail: message }.into(),
         KubeError::PortForwardOnHost => ReasonItem::PortForwardOnHost.into(),
         KubeError::Unreadable { why } => ReasonItem::KubectlUnreadable { detail: why }.into(),
@@ -1263,10 +1341,15 @@ pub fn files(error: FilesError) -> Reasoned {
             })
         }
         FilesError::NotSsh => ReasonItem::NotSsh.into(),
-        FilesError::Unavailable(message) => ReasonItem::FilesUnavailable { message }.into(),
-        FilesError::NeedsPerson { message, action } => ReasonItem::FilesNeedPerson {
+        FilesError::Unavailable(unreached) => ReasonItem::FilesUnavailable {
+            failure: Box::new(unreached.kind().clone().into()),
+            said: unreached.said().map(str::to_owned),
+        }
+        .into(),
+        FilesError::Unresolved(error) => resolve(error),
+        FilesError::NeedsPerson { unreached, action } => ReasonItem::FilesNeedPerson {
             action: person_action(action),
-            message,
+            failure: Box::new(unreached.kind().clone().into()),
         }
         .into(),
         FilesError::NoFreeSession(detail) => ReasonItem::NoFreeSession { detail }.into(),
@@ -1318,7 +1401,8 @@ fn transfer_file(error: TransferFileError) -> ReasonItem {
             name,
             problem: reason.into(),
         },
-        TransferFileError::DoesNotLoad(message) => ReasonItem::ItemDoesNotLoad { message },
+        TransferFileError::DoesNotLoad(problem) => file_does_not_load(&problem),
+        TransferFileError::Unserializable { detail } => ReasonItem::ItemNotWritten { detail },
         TransferFileError::Io { file, source } => io(&file, &source),
     }
 }
@@ -1368,7 +1452,10 @@ pub fn start_tool(error: StartToolError) -> Reasoned {
         StartToolError::NotSetUp { name } => ReasonItem::ToolNotSetUp { name }.into(),
         StartToolError::Program(missing) => program_missing(missing).into(),
         StartToolError::NoPort { name } => ReasonItem::ToolNoPort { name }.into(),
-        StartToolError::Secrets { message } => ReasonItem::SecretsNotRead { message }.into(),
+        StartToolError::Secrets(error) => ReasonItem::SecretsNotRead {
+            problem: error.failure().into(),
+        }
+        .into(),
         StartToolError::SecretsStopped => ReasonItem::SecretsStopped.into(),
         StartToolError::NoHops => ReasonItem::RouteNoHops.into(),
     }
@@ -1379,7 +1466,10 @@ pub fn open_forward(error: OpenForwardError) -> Reasoned {
     match error {
         OpenForwardError::Kubernetes => ReasonItem::KubernetesForward.into(),
         OpenForwardError::Resolve(error) => resolve(error),
-        OpenForwardError::Secrets { message } => ReasonItem::SecretsNotRead { message }.into(),
+        OpenForwardError::Secrets(error) => ReasonItem::SecretsNotRead {
+            problem: error.failure().into(),
+        }
+        .into(),
         OpenForwardError::SecretsStopped => ReasonItem::SecretsStopped.into(),
         OpenForwardError::Telnet => ReasonItem::NotSsh.into(),
     }
@@ -1536,15 +1626,419 @@ mod tests {
                 folder: root_text(&root())
             }
         );
-        // The configuration's validation is not typed yet: its English, named `message`.
+    }
+
+    /// A connection's validation (SSH-236): its file, each problem with its field and the
+    /// folder file a value came from, never the configuration's sentence.
+    #[test]
+    fn an_invalid_connection_is_its_problems_with_their_values() {
+        use spelaionssh_config::{
+            ConnectionProblem, Field, InvalidConnection, SecretReferenceProblem, ServerProblem,
+        };
+        let error = ResolveError::Invalid {
+            key: key("web"),
+            problem: InvalidConnection::Problems {
+                file: PathBuf::from("/p/servers/web.toml"),
+                problems: vec![
+                    ConnectionProblem {
+                        field: Some(Field::Port),
+                        from: None,
+                        problem: ServerProblem::Zero { field: Field::Port },
+                    },
+                    ConnectionProblem {
+                        field: Some(Field::Password),
+                        from: Some(PathBuf::from("/p/servers/_defaults.toml")),
+                        problem: ServerProblem::Password(SecretReferenceProblem::Vault),
+                    },
+                ],
+            },
+        };
+        let english = error.to_string();
+        let got = reason(resolve(error));
+        no_sentence(&got, &english);
         assert_eq!(
-            reason(resolve(ResolveError::Invalid {
-                key: key("web"),
-                message: "/p/servers/web.toml: `port` is 0".into()
-            })),
+            got,
             ReasonItem::InvalidConnection {
                 connection: "web".into(),
-                message: "/p/servers/web.toml: `port` is 0".into()
+                problem: InvalidConnectionItem::Problems {
+                    file: "/p/servers/web.toml".into(),
+                    problems: vec![
+                        crate::invalid::ConnectionProblemItem {
+                            problem: crate::invalid::ServerProblemItem::Zero {
+                                field: "port".into()
+                            },
+                            from: None,
+                        },
+                        crate::invalid::ConnectionProblemItem {
+                            problem: crate::invalid::ServerProblemItem::Password {
+                                problem: crate::invalid::SecretReferenceProblemItem::Vault
+                            },
+                            from: Some("/p/servers/_defaults.toml".into()),
+                        },
+                    ],
+                },
+            }
+        );
+
+        // A local shell's program that is not on this machine: the program, as written.
+        let error = ResolveError::Invalid {
+            key: key("pwsh"),
+            problem: InvalidConnection::ProgramNotOnPath {
+                program: "pwsh".into(),
+            },
+        };
+        let english = error.to_string();
+        let got = reason(resolve(error));
+        no_sentence(&got, &english);
+        assert_eq!(
+            got,
+            ReasonItem::InvalidConnection {
+                connection: "pwsh".into(),
+                problem: InvalidConnectionItem::ProgramNotOnPath {
+                    program: "pwsh".into()
+                },
+            }
+        );
+    }
+
+    /// A network profile's route, its validation, the tools, a scheme and a snippet: typed
+    /// problems with their values.
+    #[test]
+    fn profiles_tools_schemes_and_snippets_are_their_problems() {
+        use spelaionssh_config::{
+            InvalidProfile, ProfileProblem, RouteProblem, SchemeProblem, SnippetFileError,
+            SnippetProblem, ToolsProblem,
+        };
+        let error = ProfileResolveError::Invalid {
+            problem: InvalidProfile::Route {
+                file: PathBuf::from("/p/ssh/networks/vpn.toml"),
+                problems: vec![RouteProblem::HopNoHost { hop: 2 }],
+            },
+        };
+        let english = error.to_string();
+        let got = profile_resolve(error);
+        no_sentence(&got, &english);
+        assert_eq!(
+            got,
+            ReasonItem::InvalidProfile {
+                problem: InvalidProfileItem::Route {
+                    file: "/p/ssh/networks/vpn.toml".into(),
+                    problems: vec![crate::invalid::RouteProblemItem::HopNoHost { hop: 2 }],
+                }
+            }
+        );
+
+        let error = ProfileError::Invalid(ProfileProblem::KeepaliveCount { max: 100 });
+        let english = error.to_string();
+        let got = reason(profile(error));
+        no_sentence(&got, &english);
+        assert_eq!(
+            got,
+            ReasonItem::ProfileNotValid {
+                problem: ProfileProblemItem::KeepaliveCount { max: 100 }
+            }
+        );
+
+        let error = ToolsWriteError::Invalid(ToolsProblem::DefinedTwice {
+            name: "winscp".into(),
+        });
+        let english = error.to_string();
+        let got = tools_write(error);
+        no_sentence(&got, &english);
+        assert_eq!(
+            got,
+            ReasonItem::InvalidTools {
+                problem: ToolsProblemItem::DefinedTwice {
+                    name: "winscp".into()
+                }
+            }
+        );
+
+        let error = SchemeError::Invalid(SchemeProblem::NotAColor {
+            field: "background".into(),
+            color: "#12345".into(),
+        });
+        let english = error.to_string();
+        let got = scheme(error);
+        no_sentence(&got, &english);
+        assert_eq!(
+            got,
+            ReasonItem::InvalidScheme {
+                problem: SchemeProblemItem::NotAColor {
+                    field: "background".into(),
+                    color: "#12345".into()
+                }
+            }
+        );
+
+        let error = SnippetFileError::Invalid(SnippetProblem::LineNotAVariable {
+            name: "HOME".into(),
+        });
+        let english = error.to_string();
+        let got = snippet_file(error);
+        no_sentence(&got, &english);
+        assert_eq!(
+            got,
+            ReasonItem::InvalidSnippet {
+                problem: SnippetProblemItem::LineNotAVariable {
+                    name: "HOME".into()
+                }
+            }
+        );
+    }
+
+    /// A password not read: whose, which program, how it failed in the system's words, and
+    /// what it wrote to its error output; never the core's sentence nor a value.
+    #[test]
+    fn a_password_not_read_is_whose_and_how() {
+        use spelaionssh_core::secrets::{
+            ProgramFailure, ProgramHow, SecretError, SecretProgram, SecretWhose,
+        };
+        let error = SecretError::Program {
+            whose: SecretWhose::Hop {
+                number: 2,
+                host: "bastion".into(),
+            },
+            place: SecretProgram::Command,
+            failure: ProgramFailure {
+                how: ProgramHow::Exited {
+                    program: "sh".into(),
+                    status: SYSTEM.into(),
+                },
+                error_output: Some(SYSTEM.into()),
+            },
+        };
+        let expected = ReasonItem::SecretsNotRead {
+            problem: SecretFailureItem::Program {
+                whose: crate::failures::SecretWhoseItem::Hop {
+                    number: 2,
+                    host: "bastion".into(),
+                },
+                program: crate::failures::SecretProgramItem::Command,
+                how: crate::failures::ProgramHowItem::Exited {
+                    program: "sh".into(),
+                    status: SYSTEM.into(),
+                },
+                output: Some(SYSTEM.into()),
+            },
+        };
+        let english = error.for_person();
+        let got = reason(check(CheckError::Secrets(error.clone())));
+        no_sentence(&got, &english);
+        assert_eq!(got, expected);
+        assert_eq!(
+            reason(start_tool(StartToolError::Secrets(error.clone()))),
+            expected
+        );
+        assert_eq!(
+            reason(open_forward(OpenForwardError::Secrets(error))),
+            expected
+        );
+        assert_eq!(
+            reason(check(CheckError::SecretsStopped)),
+            ReasonItem::SecretsStopped
+        );
+    }
+
+    /// A key file: its path, and the key library's or the system's words.
+    #[test]
+    fn a_key_that_gives_no_key_is_its_path_and_why() {
+        let error = KeyFileError::NeedsPassphrase {
+            path: "/p/.ssh/id_ed25519".into(),
+        };
+        let english = error.to_string();
+        let got = key_file(error);
+        no_sentence(&got, &english);
+        assert_eq!(
+            got,
+            ReasonItem::KeyNeedsPassphrase {
+                path: "/p/.ssh/id_ed25519".into()
+            }
+        );
+        let error = KeyFileError::NotAPublicKey {
+            detail: SYSTEM.into(),
+        };
+        let english = error.to_string();
+        let got = key_file(error);
+        no_sentence(&got, &english);
+        assert_eq!(
+            got,
+            ReasonItem::NotAPublicKey {
+                detail: SYSTEM.into()
+            }
+        );
+
+        let error = AgentError::Key(spelaionssh_core::KeyProblem::WrongPassphrase {
+            path: PathBuf::from("/p/.ssh/id_rsa"),
+            asked: 3,
+        });
+        let english = error.to_string();
+        let got = reason(agent(error));
+        no_sentence(&got, &english);
+        assert_eq!(
+            got,
+            ReasonItem::KeyUnreadable {
+                problem: KeyFailureItem::WrongPassphrase {
+                    path: "/p/.ssh/id_rsa".into(),
+                    asked: 3
+                }
+            }
+        );
+    }
+
+    /// A host or a server not reached for its containers, its pods or its files: why, as a
+    /// session's failure kind, never the core's sentence.
+    #[test]
+    fn a_host_not_reached_is_its_failure_kind() {
+        let closing = spelaionssh_core::Unreached::closing();
+        let english = closing.to_string();
+        let cases = [
+            reason(container(ContainerError::Unavailable(closing.clone()))),
+            reason(kube(KubeError::HostUnavailable {
+                unreached: closing.clone(),
+            })),
+        ];
+        for got in cases {
+            no_sentence(&got, &english);
+            assert_eq!(
+                got,
+                ReasonItem::HostUnavailable {
+                    failure: Box::new(FailureKindItem::CoreClosing),
+                    said: None
+                }
+            );
+        }
+        let got = reason(files(FilesError::Unavailable(closing.clone())));
+        no_sentence(&got, &english);
+        assert_eq!(
+            got,
+            ReasonItem::FilesUnavailable {
+                failure: Box::new(FailureKindItem::CoreClosing),
+                said: None
+            }
+        );
+        let got = reason(files(FilesError::NeedsPerson {
+            unreached: closing,
+            action: PersonAction::CheckKey,
+        }));
+        assert_eq!(
+            got,
+            ReasonItem::FilesNeedPerson {
+                action: PersonActionItem::CheckKey,
+                failure: Box::new(FailureKindItem::CoreClosing),
+            }
+        );
+        assert_eq!(
+            reason(files(FilesError::Unresolved(
+                ResolveError::MissingVariables {
+                    names: vec!["user.name".into()]
+                }
+            ))),
+            ReasonItem::MissingVariables {
+                names: vec!["user.name".into()]
+            }
+        );
+        assert_eq!(
+            reason(kube(KubeError::HostFull {
+                message: SYSTEM.into()
+            })),
+            ReasonItem::NoFreeSession {
+                detail: SYSTEM.into()
+            }
+        );
+        assert_eq!(
+            reason(kube(KubeError::Container(Box::new(ContainerError::NotSsh)))),
+            ReasonItem::NotSsh
+        );
+    }
+
+    /// `kubectl` not run: the program as written, or that the host has none.
+    #[test]
+    fn kubectl_missing_is_which_program_and_where() {
+        use spelaionssh_core::kube::KubectlMissing;
+        let error = KubeError::NotInstalled {
+            why: KubectlMissing::Missing(ProgramMissing::NotOnPath {
+                program: "kubectl".into(),
+            }),
+        };
+        let english = error.to_string();
+        let got = reason(kube(error));
+        no_sentence(&got, &english);
+        assert_eq!(
+            got,
+            ReasonItem::KubectlMissing {
+                why: KubectlMissingItem::Missing {
+                    missing: ProgramMissingItem::NotOnPath {
+                        program: "kubectl".into()
+                    }
+                }
+            }
+        );
+        let error = KubeError::NotInstalled {
+            why: KubectlMissing::NotOnHost,
+        };
+        let english = error.to_string();
+        let got = reason(kube(error));
+        no_sentence(&got, &english);
+        assert_eq!(
+            got,
+            ReasonItem::KubectlMissing {
+                why: KubectlMissingItem::NotOnHost
+            }
+        );
+        let error = KubeError::NotInstalled {
+            why: KubectlMissing::NotAProgram {
+                program: "C:/tools".into(),
+            },
+        };
+        let english = error.to_string();
+        let got = reason(kube(error));
+        no_sentence(&got, &english);
+        assert_eq!(
+            got,
+            ReasonItem::KubectlMissing {
+                why: KubectlMissingItem::NotAProgram {
+                    program: "C:/tools".into()
+                }
+            }
+        );
+        // Through a container's error, as the pods' files reach it: the same reason.
+        let error = ContainerError::Kube(Box::new(KubeError::NotInstalled {
+            why: KubectlMissing::DidNotStart {
+                program: "/usr/bin/kubectl".into(),
+                detail: SYSTEM.into(),
+            },
+        }));
+        let english = error.to_string();
+        let got = reason(container(error));
+        no_sentence(&got, &english);
+        assert_eq!(
+            got,
+            ReasonItem::KubectlMissing {
+                why: KubectlMissingItem::DidNotStart {
+                    program: "/usr/bin/kubectl".into(),
+                    detail: SYSTEM.into()
+                }
+            }
+        );
+    }
+
+    /// An exported item's file that does not load is the file's problem; one that cannot be
+    /// written, the TOML writer's words.
+    #[test]
+    fn an_item_that_does_not_load_is_its_file_problem() {
+        assert_eq!(
+            transfer(TransferError::Files(TransferFileError::DoesNotLoad(
+                Box::new(problem())
+            ))),
+            file_does_not_load(&problem())
+        );
+        assert_eq!(
+            transfer(TransferError::Files(TransferFileError::Unserializable {
+                detail: SYSTEM.into()
+            })),
+            ReasonItem::ItemNotWritten {
+                detail: SYSTEM.into()
             }
         );
     }

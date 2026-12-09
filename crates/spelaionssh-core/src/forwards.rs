@@ -101,8 +101,8 @@ pub enum OpenForwardError {
     #[error(transparent)]
     Resolve(spelaionssh_config::ResolveError),
     /// A password of the route could not be read: why, for the person (it never holds one).
-    #[error("{message}")]
-    Secrets { message: String },
+    #[error("{}", .0.for_person())]
+    Secrets(crate::secrets::SecretError),
     /// Reading the route's passwords stopped before it ended.
     #[error("reading the route's passwords stopped")]
     SecretsStopped,

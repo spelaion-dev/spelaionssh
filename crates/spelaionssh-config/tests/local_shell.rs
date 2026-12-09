@@ -57,7 +57,7 @@ fn personal(id: &str) -> ConnectionKey {
 
 fn invalid_message(result: Result<ResolvedLocal, ResolveError>) -> String {
     match result {
-        Err(ResolveError::Invalid { message, .. }) => message,
+        Err(ResolveError::Invalid { problem, .. }) => problem.to_string(),
         other => panic!("not refused as invalid: {other:?}"),
     }
 }

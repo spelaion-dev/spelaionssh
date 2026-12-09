@@ -119,7 +119,8 @@ fn what_a_server_names_is_checked() {
     let config = Config::load(dir.path(), &[]);
     for (id, _, expected) in cases {
         match config.resolve(&personal(id)) {
-            Err(ResolveError::Invalid { message, .. }) => {
+            Err(ResolveError::Invalid { problem, .. }) => {
+                let message = problem.to_string();
                 assert!(message.contains(expected), "{id}: {message}");
             }
             other => panic!("{id}: {other:?}"),
@@ -284,7 +285,8 @@ fn a_browser_takes_a_scheme_and_a_checked_path() {
             ),
         );
         match Config::load(dir.path(), &[]).resolve(&personal(id)) {
-            Err(ResolveError::Invalid { message, .. }) => {
+            Err(ResolveError::Invalid { problem, .. }) => {
+                let message = problem.to_string();
                 assert!(message.contains(expected), "{id}: {message}");
             }
             other => panic!("{id}: {other:?}"),

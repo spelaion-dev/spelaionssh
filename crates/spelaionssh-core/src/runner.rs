@@ -738,7 +738,7 @@ async fn connect(
     let (connection, route) = core
         .connection_and_route(key)
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|unopened| crate::files::FilesError::from(unopened).to_string())?;
     core.person_channel(&connection, route, interaction)
         .await
         .map_err(|error| error.to_string())

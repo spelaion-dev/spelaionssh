@@ -19,8 +19,9 @@ use crate::auth::authenticate;
 use crate::hostkeys::{self, HostKeyTypes, KnownHosts};
 use crate::log::Log;
 use crate::{
-    Algorithms, ConnectionState, HopSpec, HostInfo, Interaction, KnockSequence, LogEvent,
-    ProxySpec, RouteSpec, RouteStage, SecretRequest, Target, TransportError, Via,
+    AlgorithmKind, Algorithms, CommandProblem, ConnectProblem, ConnectionState, HopProblem,
+    HopSpec, HostInfo, Interaction, KnockSequence, LegacySwitch, LogEvent, NoCommonAlgorithm,
+    ProxySpec, RouteProblem, RouteSpec, RouteStage, SecretRequest, Target, TransportError, Via,
 };
 
 /// How many questions a hop's handshake is waiting on a person to answer. The hop's connect
@@ -194,13 +195,13 @@ impl ConnectionState {
 struct Loss {
     hop: usize,
     host: String,
-    detail: String,
+    problem: HopProblem,
 }
 
 impl Loss {
     /// The reason a route down for it shows.
     fn reason(&self) -> String {
-        format!("hop {} ({}): {}", self.hop + 1, self.host, self.detail)
+        format!("hop {} ({}): {}", self.hop + 1, self.host, self.problem)
     }
 
     /// Whether it comes before `hop` in the chain.
@@ -212,7 +213,7 @@ impl Loss {
         TransportError::Hop {
             hop: self.hop,
             host: self.host,
-            message: self.detail,
+            problem: self.problem,
         }
     }
 }
@@ -306,13 +307,20 @@ impl Lifecycle {
 
     /// Why nothing can go through the route, if it cannot.
     fn usable(&self) -> Result<(), TransportError> {
-        match &*self.state.borrow() {
-            ConnectionState::Up => Ok(()),
-            ConnectionState::Down { reason } => Err(TransportError::Other(format!(
-                "the route is down: {reason}"
-            ))),
-            ConnectionState::Closed => Err(TransportError::Other("the route is closed".into())),
-        }
+        let down = match &*self.state.borrow() {
+            ConnectionState::Up => return Ok(()),
+            ConnectionState::Down { .. } => true,
+            ConnectionState::Closed => false,
+        };
+        // The loss is set in the same change that makes the route down: a route down has one.
+        Err(TransportError::Route(match self.loss().filter(|_| down) {
+            Some(loss) => RouteProblem::Down {
+                hop: loss.hop,
+                host: loss.host,
+                problem: loss.problem,
+            },
+            None => RouteProblem::Closed,
+        }))
     }
 }
 
@@ -509,16 +517,18 @@ impl client::Handler for HopHandler {
         &mut self,
         reason: DisconnectReason<Self::Error>,
     ) -> Result<(), Self::Error> {
-        let detail = match &reason {
-            DisconnectReason::ReceivedDisconnect(info) => {
-                format!("the server closed the session ({info:?})")
-            }
-            DisconnectReason::Error(e) => e.to_string(),
+        let problem = match &reason {
+            DisconnectReason::ReceivedDisconnect(info) => HopProblem::ServerClosed {
+                detail: format!("{info:?}"),
+            },
+            DisconnectReason::Error(e) => HopProblem::Said {
+                detail: e.to_string(),
+            },
         };
         self.lifecycle.lose(Loss {
             hop: self.hop,
             host: self.host.clone(),
-            detail,
+            problem,
         });
         match reason {
             DisconnectReason::ReceivedDisconnect(_) => Ok(()),
@@ -536,7 +546,7 @@ impl Drop for HopHandler {
         self.lifecycle.lose(Loss {
             hop: self.hop,
             host: self.host.clone(),
-            detail: "the connection ended".into(),
+            problem: HopProblem::ConnectionEnded,
         });
     }
 }
@@ -559,19 +569,13 @@ enum Shape {
 /// command is reached by that command, not from here. Both are refused.
 async fn knock_first_hop(spec: &RouteSpec, sequence: &KnockSequence) -> Result<(), TransportError> {
     if spec.proxy.is_some() {
-        return Err(TransportError::Other(
-            "ports cannot be knocked through a proxy: the knocks would open the port to \
-             everyone behind it"
-                .into(),
-        ));
+        return Err(TransportError::Route(RouteProblem::KnockThroughProxy));
     }
     let Some(first) = spec.hops.first() else {
-        return Err(TransportError::Other("the route has no hops".into()));
+        return Err(TransportError::Route(RouteProblem::NoHops));
     };
     if first.command.is_some() {
-        return Err(TransportError::Other(
-            "ports cannot be knocked before a hop reached by an external command (command)".into(),
-        ));
+        return Err(TransportError::Route(RouteProblem::KnockBeforeCommand));
     }
     crate::knock::knock(&first.host, sequence).await;
     Ok(())
@@ -628,13 +632,10 @@ impl Route {
         log: Log,
     ) -> Result<Route, TransportError> {
         if spec.hops.is_empty() && spec.proxy.is_none() {
-            return Err(TransportError::Other("the route has no hops".into()));
+            return Err(TransportError::Route(RouteProblem::NoHops));
         }
         if spec.proxy.is_some() && spec.hops.first().is_some_and(|h| h.command.is_some()) {
-            return Err(TransportError::Other(
-                "the first hop's command already is the way to it: it cannot go through a proxy too"
-                    .into(),
-            ));
+            return Err(TransportError::Route(RouteProblem::CommandBehindProxy));
         }
         if let Some(sequence) = &spec.knock {
             knock_first_hop(spec, sequence).await?;
@@ -644,9 +645,7 @@ impl Route {
             return Self::proxy_only(spec, &ui).await;
         }
         if spec.hops.iter().skip(1).any(|h| h.command.is_some()) {
-            return Err(TransportError::Other(
-                "only the first hop can use an external command (command)".into(),
-            ));
+            return Err(TransportError::Route(RouteProblem::CommandNotFirst));
         }
         if spec.proxy.is_some() {
             observe(RouteStage::Proxy);
@@ -765,7 +764,10 @@ impl Route {
                                 Ok(Err(if said.is_empty() {
                                     e
                                 } else {
-                                    format!("{e} — the command said: {said}")
+                                    ConnectProblem::CommandSaid {
+                                        problem: Box::new(e),
+                                        said,
+                                    }
                                 }))
                             }
                         }
@@ -831,13 +833,13 @@ impl Route {
                 };
                 let mut session = match connected {
                     Ok(session) => session,
-                    Err(message) => {
+                    Err(problem) => {
                         // The detailed reason (changed key, rejected…) is left by the handler.
                         let detailed = outcome.lock().expect("lock poisoned").take();
                         return Err(detailed.unwrap_or(TransportError::Connect {
                             hop,
                             host: hop_spec.host.clone(),
-                            message,
+                            problem,
                         }));
                     }
                 };
@@ -873,12 +875,12 @@ impl Route {
         // A hop lost after its own opening, while a later one opened.
         if !lifecycle.opened() {
             return Err(lifecycle.loss().map_or_else(
-                || TransportError::Other("the route was closed while it opened".into()),
+                || TransportError::Route(RouteProblem::ClosedWhileOpening),
                 Loss::into_error,
             ));
         }
         let Some(last) = sessions.pop() else {
-            return Err(TransportError::Other("the route has no hops".into()));
+            return Err(TransportError::Route(RouteProblem::NoHops));
         };
         let mut route = Route::new(
             lifecycle,
@@ -1309,9 +1311,11 @@ enum Switch {
 
 /// A handshake's failure in the person's terms. With nothing in common it names what the
 /// server offered and what this app offered, and says when the switch would let it connect.
-fn handshake_failed(error: &russh::Error, switch: Switch) -> String {
+fn handshake_failed(error: &russh::Error, switch: Switch) -> ConnectProblem {
     let russh::Error::NoCommonAlgo { kind, ours, theirs } = error else {
-        return error.to_string();
+        return ConnectProblem::Said {
+            detail: error.to_string(),
+        };
     };
     // The client's error has its own list as `ours` and the server's as `theirs`; the
     // extension announcements are no algorithm.
@@ -1323,39 +1327,30 @@ fn handshake_failed(error: &russh::Error, switch: Switch) -> String {
             .collect()
     };
     let (ours, theirs) = (real(ours), real(theirs));
-    let what = match kind {
-        russh::AlgorithmKind::Kex => "key exchange",
-        russh::AlgorithmKind::Key => "host key type",
-        russh::AlgorithmKind::Cipher => "cipher",
-        russh::AlgorithmKind::Mac => "MAC",
-        russh::AlgorithmKind::Compression => "compression",
+    let kind = match kind {
+        russh::AlgorithmKind::Kex => AlgorithmKind::KeyExchange,
+        russh::AlgorithmKind::Key => AlgorithmKind::HostKeyType,
+        russh::AlgorithmKind::Cipher => AlgorithmKind::Cipher,
+        russh::AlgorithmKind::Mac => AlgorithmKind::Mac,
+        russh::AlgorithmKind::Compression => AlgorithmKind::Compression,
     };
-    let mut message = format!(
-        "no {what} in common: the server offers {}; this app offers {}",
-        theirs.join(", "),
-        ours.join(", ")
-    );
-    let legacy: Vec<&str> = theirs
+    let legacy: Vec<String> = theirs
         .iter()
-        .map(String::as_str)
         .filter(|name| is_legacy(name))
+        .cloned()
         .collect();
-    if !legacy.is_empty() {
-        match switch {
-            Switch::Off => message.push_str(&format!(
-                ". It offers legacy algorithms ({}), which `legacy_algorithms = true` in the \
-                 server's file would let this app use",
-                legacy.join(", ")
-            )),
-            Switch::NotForAHop => message.push_str(&format!(
-                ". It offers legacy algorithms ({}), but it is a jump server, and the \
-                 `legacy_algorithms` switch is only for the route's server",
-                legacy.join(", ")
-            )),
-            Switch::On => {}
-        }
-    }
-    message
+    let legacy = match switch {
+        _ if legacy.is_empty() => None,
+        Switch::Off => Some((legacy, LegacySwitch::Off)),
+        Switch::NotForAHop => Some((legacy, LegacySwitch::JumpServer)),
+        Switch::On => None,
+    };
+    ConnectProblem::NoCommonAlgorithm(Box::new(NoCommonAlgorithm {
+        kind,
+        server: theirs,
+        ours,
+        legacy,
+    }))
 }
 
 /// The host key types a hop asks its server for: russh's defaults, with those `known_hosts`
@@ -1410,7 +1405,7 @@ impl CommandStderr {
 /// a shell exists: no variables, pipes, redirections or globbing. A command that needs them
 /// names its shell itself (`sh -c "…"`), and then `%h` is one argument of it, not text of its
 /// line.
-pub(crate) fn command_words(command: &str) -> Result<Vec<String>, String> {
+pub(crate) fn command_words(command: &str) -> Result<Vec<String>, CommandProblem> {
     let mut words = Vec::new();
     let mut word = String::new();
     let mut in_word = false;
@@ -1436,13 +1431,13 @@ pub(crate) fn command_words(command: &str) -> Result<Vec<String>, String> {
         }
     }
     if quote.is_some() {
-        return Err("a quote is not closed".into());
+        return Err(CommandProblem::QuoteNotClosed);
     }
     if in_word {
         words.push(word);
     }
     if words.is_empty() {
-        return Err("the command is empty".into());
+        return Err(CommandProblem::Empty);
     }
     Ok(words)
 }
@@ -1451,7 +1446,7 @@ pub(crate) fn command_words(command: &str) -> Result<Vec<String>, String> {
 /// is never split into several arguments, nor joined to another word's. A host that begins
 /// with `-` is refused where it would be substituted: a program would read it as an option
 /// (`nc -e…`), and no host name begins with one.
-pub(crate) fn substitute(word: &str, host: &str, port: u16) -> Result<String, String> {
+pub(crate) fn substitute(word: &str, host: &str, port: u16) -> Result<String, CommandProblem> {
     let mut out = String::new();
     let mut chars = word.chars();
     while let Some(c) = chars.next() {
@@ -1462,9 +1457,9 @@ pub(crate) fn substitute(word: &str, host: &str, port: u16) -> Result<String, St
         match chars.next() {
             Some('h') => {
                 if host.starts_with('-') {
-                    return Err(format!(
-                        "the host {host:?} begins with '-', which the command would read as an option"
-                    ));
+                    return Err(CommandProblem::HostIsOption {
+                        host: host.to_owned(),
+                    });
                 }
                 out.push_str(host);
             }
@@ -1529,10 +1524,10 @@ fn spawn_command(
     spec: &HopSpec,
     hop: usize,
 ) -> Result<(CommandStream, HopProcess, CommandStderr), TransportError> {
-    let refused = |message: String| TransportError::Connect {
+    let refused = |problem: CommandProblem| TransportError::Connect {
         hop,
         host: spec.host.clone(),
-        message: format!("the hop's command: {message}"),
+        problem: ConnectProblem::Command(problem),
     };
     let words = command_words(command)
         .and_then(|words| {
@@ -1554,7 +1549,12 @@ fn spawn_command(
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|e| refused(format!("could not launch {program}: {e}")))?;
+        .map_err(|e| {
+            refused(CommandProblem::NotLaunched {
+                program: program.clone(),
+                detail: e.to_string(),
+            })
+        })?;
     #[cfg(windows)]
     let job = {
         let tied = (|| {
@@ -1571,9 +1571,10 @@ fn spawn_command(
             Ok(job) => Some(job),
             Err(e) => {
                 let _ = child.start_kill();
-                return Err(refused(format!(
-                    "could not tie {program} to the session: {e}"
-                )));
+                return Err(refused(CommandProblem::NotTied {
+                    program: program.clone(),
+                    detail: e.to_string(),
+                }));
             }
         }
     };
@@ -1667,7 +1668,7 @@ mod tests {
         );
         assert_eq!(sub("100%% %h %x %", "h").unwrap(), "100% h %x %");
         for host in ["-oProxyCommand=evil", "-e/bin/sh"] {
-            let refused = sub("%h", host).unwrap_err();
+            let refused = sub("%h", host).unwrap_err().to_string();
             assert!(refused.contains("begins with '-'"), "{refused}");
         }
         // Only where it is substituted: a word without `%h` is left alone.
@@ -2120,7 +2121,7 @@ mod tests {
                 "ext-info-s",
             ],
         );
-        let off = handshake_failed(&legacy_only, Switch::Off);
+        let off = handshake_failed(&legacy_only, Switch::Off).to_string();
         assert!(
             off.starts_with(
                 "no key exchange in common: the server offers diffie-hellman-group1-sha1, \
@@ -2132,12 +2133,12 @@ mod tests {
             off.contains("`legacy_algorithms = true` in the server's file"),
             "{off}"
         );
-        let hop = handshake_failed(&legacy_only, Switch::NotForAHop);
+        let hop = handshake_failed(&legacy_only, Switch::NotForAHop).to_string();
         assert!(
             hop.contains("jump server") && !hop.contains("= true"),
             "{hop}"
         );
-        let on = handshake_failed(&legacy_only, Switch::On);
+        let on = handshake_failed(&legacy_only, Switch::On).to_string();
         assert!(!on.contains("legacy_algorithms"), "{on}");
         // A server whose offer the switch would not fix: no hint.
         let md5 = no_common(
@@ -2145,14 +2146,14 @@ mod tests {
             &["hmac-sha2-256", "hmac-sha1"],
             &["hmac-md5"],
         );
-        let message = handshake_failed(&md5, Switch::Off);
+        let message = handshake_failed(&md5, Switch::Off).to_string();
         assert_eq!(
             message,
             "no MAC in common: the server offers hmac-md5; this app offers hmac-sha2-256, hmac-sha1"
         );
         // Any other error is russh's own words.
         assert_eq!(
-            handshake_failed(&russh::Error::Disconnect, Switch::Off),
+            handshake_failed(&russh::Error::Disconnect, Switch::Off).to_string(),
             russh::Error::Disconnect.to_string()
         );
     }
@@ -2220,7 +2221,9 @@ mod tests {
         lifecycle.lose(Loss {
             hop: 0,
             host: "a".into(),
-            detail: "gone".into(),
+            problem: HopProblem::Said {
+                detail: "gone".into(),
+            },
         });
         assert!(!lifecycle.opened());
         lifecycle.close();
@@ -2236,7 +2239,9 @@ mod tests {
         let hop = |hop| Loss {
             hop,
             host: "bastion".into(),
-            detail: "early eof".into(),
+            problem: HopProblem::Said {
+                detail: "early eof".into(),
+            },
         };
         // Its own hop lost: its own, more detailed error stands.
         let lifecycle = Lifecycle::new();
@@ -2273,7 +2278,9 @@ mod tests {
                 Err(TransportError::Connect {
                     hop: 1,
                     host: "bastion2".into(),
-                    message: "early eof".into(),
+                    problem: ConnectProblem::Said {
+                        detail: "early eof".into(),
+                    },
                 })
             })
             .await;

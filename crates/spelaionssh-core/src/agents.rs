@@ -630,6 +630,7 @@ pub(crate) fn files_say(error: crate::files::FilesError) -> String {
         FilesError::NeedsPerson { action, .. } => format!("{error}: {}", action.words()),
         FilesError::NotSsh
         | FilesError::Unavailable(_)
+        | FilesError::Unresolved(_)
         | FilesError::NoFreeSession(_)
         | FilesError::NoSftp(_)
         | FilesError::NoSuchFile { .. }

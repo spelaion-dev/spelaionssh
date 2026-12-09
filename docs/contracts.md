@@ -609,7 +609,9 @@ Rules:
   were open) name their hop as a `FailedHop`, counted from 1, with its host; `Unreachable`
   names a `FailedPlace` (a hop, or a Telnet device's host and port); `Proxy` names the proxy
   and its `ProxyProblem`; `SavedContainer` its `SavedContainerProblem`. What a server, a proxy or the system said is a `detail` kept in its
-  own words, and `Other` carries only that. `Failure::message` stays the transport's English
+  own words, and `Other` carries only that. A hop's, the route's, a connection's and a
+  password's failures are `Hop`, `Route`, `Connect` and `Secrets` with their typed problems
+  (SSH-236). `Failure::message` stays the transport's English
   sentence, for logs and details. The transport's `TransportError::Auth` lists its attempts as
   `AuthAttempt`s, whose text is the message's.
 - **A server's connections** (ADR-003, ADR-021). The sessions of a saved connection share
@@ -1111,11 +1113,33 @@ app records a session the person opened (`open_session`), and a server's move an
   `EditorError`. A session that did not connect because the hop before could not open the
   channel is `TransportError::Tunnel` and `FailureKind::NotForwarded`; an unknown
   `terminal.encoding`, the route's secrets that stopped being read and a local shell that did
-  not start have kinds of their own. Still English, shown as given until typed: a resolved
-  connection's or a profile's validation (`ResolveError::Invalid`, `ProfileError::Invalid`), a
-  secret that could not be read (`SecretError::for_person`), a key file that is not a key, the
-  files and Kubernetes errors that wrap a route's failure, and the transport's
-  `TransportError::Hop` and `Other`.
+  not start have kinds of their own.
+- **The last English is typed** (SSH-236). Each error keeps its `Display`, the same English
+  as before, for the command line, `check`, the MCP server and the logs; what the window words
+  is its typed problem:
+  - The transport's `TransportError::Hop { hop, host, problem: HopProblem }` (a `KeyProblem`,
+    a certificate, a `known_hosts` line's `HostLineProblem`, a channel's `ChannelStep` and
+    `ChannelRequest`), `Connect { hop, host, problem: ConnectProblem }` (what the server or the
+    SSH library said, a `NoCommonAlgorithm` with its `AlgorithmKind`, lists and
+    `LegacySwitch`, a first hop's `CommandProblem`) and `Route(RouteProblem)`, which replaces
+    `Other`. `AgentError::Key` carries a `KeyProblem`; `KeyFileError` adds `NeedsPassphrase`
+    and `NotAPublicKey`.
+  - The core's `FailureKind` adds `Hop`, `Route`, `Connect`, `Secrets` (a `SecretFailure`:
+    whose password, a `SecretWhose`, and why: the keychain's `KeychainFailure`, an environment
+    variable, or a program's `ProgramHow` and its output) and `CoreClosing`;
+    `BeforeConnectProblem` adds `ProgramMissing`, `DidNotStart`, `Arguments` (an
+    `ArgumentProblem`) and `OnlyWhenStarted`. A route's failure behind the files, the
+    containers and Kubernetes is an `Unreached`: its `FailureKind`, and what a tool run before
+    connecting said. `KubeError::NotInstalled` says why in a `KubectlMissing`.
+  - The configuration's validation is `InvalidConnection` (`ResolveError::Invalid`), whose
+    `ConnectionProblem`s are a `ServerProblem` with the field and the folder file it came
+    from, `InvalidProfile` (`ProfileResolveError::Invalid`), `ProfileProblem`,
+    `ToolsProblem`, `SchemeProblem`, `SnippetProblem`, `VariableProblem`, `TunnelProblem`,
+    `RouteProblem` and `SecretReferenceProblem`.
+  Still English on purpose: the snippet sending and import messages (`SnippetError::Invalid`,
+  `SnippetImport::Refused`), `ClusterError::Invalid`, `ProblemReason::Other`, a forward's or an
+  external tool's `Failed { message }`, `ConnectionState::Down`, `DisconnectReason::Lost`, and
+  the agent-only `Unreached::for_agent`; none of them reaches a `ReasonItem`.
 
 ## Not fixed yet
 

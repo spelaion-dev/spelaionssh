@@ -673,7 +673,8 @@ impl Config {
         let mut replaced = (**cluster).clone();
         let mut replacer = Replacer::new(self.user_state(), environment);
         for (field, text) in texts_mut(&mut replaced) {
-            if let Some(value) = replacer.replace(&field, "", text) {
+            if let Some(value) = replacer.replace(crate::VariableLabel::Cluster(field), None, text)
+            {
                 *text = value;
             }
         }
@@ -683,7 +684,14 @@ impl Config {
             });
         }
         if !replacer.problems.is_empty() {
-            return Err(invalid(replacer.problems.join("; ")));
+            return Err(invalid(
+                replacer
+                    .problems
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            ));
         }
         let teams: Vec<&TypesLayer> = key
             .folder

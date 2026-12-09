@@ -675,8 +675,9 @@ async fn a_server_with_no_mac_in_common_names_both_sides() {
     .await
     {
         Err(TransportError::Connect {
-            hop: 1, message, ..
+            hop: 1, problem, ..
         }) => {
+            let message = problem.to_string();
             // Its MACs and ours, so the person sees what the server would need.
             assert!(
                 message.starts_with("no MAC in common: the server offers"),
@@ -756,7 +757,7 @@ async fn closing_marks_closed_and_ends_its_streams() {
         "a stream of a closed route must end, not hang"
     );
     assert!(
-        matches!(route.stream(&target()).await, Err(TransportError::Other(m)) if m.contains("closed")),
+        matches!(route.stream(&target()).await, Err(TransportError::Route(m)) if m.to_string().contains("closed")),
         "a closed route opens no stream"
     );
 }
@@ -829,7 +830,7 @@ async fn only_the_first_hop_may_use_a_command() {
     let mut spec = two_hops("127.0.0.1", 1);
     spec.hops[1].command = Some("ssh -W %h:%p x".into());
     let result = Route::connect(&spec, &known.known(), Arc::new(NonInteractive)).await;
-    assert!(matches!(result, Err(TransportError::Other(m)) if m.contains("first hop")));
+    assert!(matches!(result, Err(TransportError::Route(m)) if m.to_string().contains("first hop")));
 }
 
 /// A real SSH agent with testing/docker's agent key loaded
@@ -1278,7 +1279,7 @@ async fn keepalives_notice_a_session_a_firewall_dropped() {
     let ended = tokio::time::timeout(Duration::from_secs(10), open.read_to_end(&mut rest)).await;
     assert!(ended.is_ok(), "a stream of a dead route must end, not hang");
     assert!(
-        matches!(route.stream(&target()).await, Err(TransportError::Other(m)) if m.contains("down")),
+        matches!(route.stream(&target()).await, Err(TransportError::Route(m)) if m.to_string().contains("down")),
         "a route that is down opens no stream"
     );
 }
@@ -1739,7 +1740,7 @@ async fn a_proxy_and_a_command_hop_do_not_mix() {
     };
     assert!(matches!(
         Route::connect(&spec, &known.known(), Arc::new(NonInteractive)).await,
-        Err(TransportError::Other(m)) if m.contains("proxy")
+        Err(TransportError::Route(m)) if m.to_string().contains("proxy")
     ));
 }
 
@@ -1771,10 +1772,12 @@ async fn a_failing_hop_command_says_why() {
     {
         match result {
             Err(TransportError::Connect {
-                hop: 0, message, ..
+                hop: 0, problem, ..
             }) => assert!(
-                message.contains(&format!("the command said: {said}")),
-                "attempt {attempt}: {message}"
+                problem
+                    .to_string()
+                    .contains(&format!("the command said: {said}")),
+                "attempt {attempt}: {problem}"
             ),
             other => panic!("expected a connection error at hop 1: {:?}", other.err()),
         }

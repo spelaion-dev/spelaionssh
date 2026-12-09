@@ -35,6 +35,7 @@ pub mod containers;
 mod core;
 pub mod edits;
 pub mod event;
+mod failures;
 pub mod files;
 pub mod forwards;
 pub mod groups;
@@ -74,13 +75,16 @@ pub use check::{CheckOutcome, CheckPart, CheckStep, ConnectionCheck};
 pub use command_bar::{LineError, LineSent, Sending};
 pub use connection_log::LogLine;
 pub use event::{CoreEvent, SessionNotice, StartDirectoryProblem};
+pub use failures::{Unreached, key_failure};
 pub use groups::{GroupError, InputGroup, Joining};
 pub use prompt::{Answer, AnswerError, Asker, AskerGone, Prompt, PromptId, Prompts, Question};
 pub use session::{
-    BeforeConnectProblem, ConnectStage, DisconnectReason, FailedHop, FailedPlace, Failure,
-    FailureKind, GroupId, HopKeyExchange, LoginTried, ProxyProblem, SavedContainerBy,
-    SavedContainerProblem, SessionId, SessionKind, SessionState, SessionSummary, StoredKey,
-    TerminalSize, ViewId,
+    AlgorithmFailure, BeforeConnectProblem, CertificateFailure, ChannelAsked, ChannelStepFailure,
+    ConnectFailure, ConnectStage, DisconnectReason, FailedHop, FailedPlace, Failure, FailureKind,
+    GroupId, HopCommandFailure, HopFailure, HopKeyExchange, HostLineFailure, KeyFailure,
+    KeychainFailure, LegacySwitchFailure, LoginTried, ProgramHow, ProxyProblem, RouteFailure,
+    SavedContainerBy, SavedContainerProblem, SecretFailure, SecretProgram, SecretWhose, SessionId,
+    SessionKind, SessionState, SessionSummary, StoredKey, TerminalSize, ViewId,
 };
 pub use typed::{KeptForServer, TypedPasswords};
 pub use unlocked::UnlockedKeys;
@@ -93,9 +97,9 @@ pub use view::{
 pub use spelaion_transport::{
     AgentError, AgentKey, AgentKind, AgentState, AnotherConnection, AuthorityKeyProblem, HostInfo,
     HostPatterns, HostsFile, HostsProblem, Interaction, KeyFile, KeyFileError, KeyPassphraseAnswer,
-    KnownHostLine, KnownHosts, KnownHostsError, KnownHostsListing, LineKind, NonInteractive,
-    PasswordHop, Secret, SecretRequest, ToolBeforeConnecting, add_key_file, agent_state,
-    change_passphrase, generate_key, public_line, save_as_openssh,
+    KeyProblem, KnownHostLine, KnownHosts, KnownHostsError, KnownHostsListing, LineKind,
+    NonInteractive, PasswordHop, Secret, SecretRequest, ToolBeforeConnecting, add_key_file,
+    agent_state, change_passphrase, generate_key, public_line, save_as_openssh,
 };
 pub use spelaionssh_config::{Config, ConnectionKey, FieldChange, ResolveError};
 pub use spelaionssh_store::StoreError;

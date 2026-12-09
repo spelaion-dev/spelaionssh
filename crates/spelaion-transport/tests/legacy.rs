@@ -101,8 +101,9 @@ async fn a_legacy_only_server_needs_the_switch_and_says_what_it_used() {
         .expect_err("nothing legacy is offered without the switch");
     match &error {
         TransportError::Connect {
-            hop: 1, message, ..
+            hop: 1, problem, ..
         } => {
+            let message = problem.to_string();
             assert!(
                 message.starts_with("no key exchange in common: the server offers"),
                 "{message}"
@@ -216,8 +217,9 @@ async fn the_switch_never_reaches_a_jump_server() {
         .expect_err("a legacy-only jump server is not reached");
     match &error {
         TransportError::Connect {
-            hop: 1, message, ..
+            hop: 1, problem, ..
         } => {
+            let message = problem.to_string();
             assert!(message.contains("jump server"), "{message}");
             assert!(!message.contains("= true"), "{message}");
         }

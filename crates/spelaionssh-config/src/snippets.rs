@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::atomic;
 use crate::folder::{self, invalid_id_reason};
+use crate::invalid::SnippetProblem;
 use crate::model::{SCHEMA_VERSION, check_version};
 use crate::naming::id_from_name;
 use crate::problem::{FileProblem, ProblemKind};
@@ -183,15 +184,12 @@ enum Piece {
 }
 
 /// The pieces of `line`, or why it is not a snippet's line.
-fn pieces(line: &str) -> Result<Vec<Piece>, String> {
+fn pieces(line: &str) -> Result<Vec<Piece>, SnippetProblem> {
     if line.trim().is_empty() {
-        return Err("a snippet's `line` is empty".into());
+        return Err(SnippetProblem::LineEmpty);
     }
     if line.chars().any(|c| c.is_control() && c != '\t') {
-        return Err(
-            "a snippet's `line` has a line break or another control character: it is one line"
-                .into(),
-        );
+        return Err(SnippetProblem::LineControlCharacter);
     }
     let mut pieces = Vec::new();
     let mut text = String::new();
@@ -204,7 +202,7 @@ fn pieces(line: &str) -> Result<Vec<Piece>, String> {
             rest = more;
         } else if let Some(open) = after.strip_prefix('{') {
             let Some(close) = open.find('}') else {
-                return Err("a `${` in the snippet's `line` is never closed by `}`".into());
+                return Err(SnippetProblem::LineUnclosed);
             };
             let field = match &open[..close] {
                 "server.name" => ServerField::Name,
@@ -213,12 +211,9 @@ fn pieces(line: &str) -> Result<Vec<Piece>, String> {
                 "server.user" => ServerField::User,
                 "server.tags" => ServerField::Tags,
                 other => {
-                    return Err(format!(
-                        "`${{{other}}}` is not a snippet's variable: `${{server.name}}`, \
-                         `${{server.host}}`, `${{server.port}}`, `${{server.user}}` and \
-                         `${{server.tags}}` are, and `$$` writes a `$` (a shell's `${{{other}}}` \
-                         is written `$${{{other}}}`)"
-                    ));
+                    return Err(SnippetProblem::LineNotAVariable {
+                        name: other.to_owned(),
+                    });
                 }
             };
             if !text.is_empty() {
@@ -240,7 +235,9 @@ fn pieces(line: &str) -> Result<Vec<Piece>, String> {
 
 /// Whether `line` is a snippet's line; why not when it is not.
 pub fn check_snippet_line(line: &str) -> Result<(), String> {
-    pieces(line).map(|_| ())
+    pieces(line)
+        .map(|_| ())
+        .map_err(|problem| problem.to_string())
 }
 
 /// The variables `line` uses, each once, in order.
@@ -261,7 +258,7 @@ pub fn snippet_fields(line: &str) -> Vec<ServerField> {
 /// ([`value_refusal`]; each tag alone, and no tags at all is an empty value).
 pub fn expand_snippet(line: &str, values: &ServerValues) -> Result<String, SnippetError> {
     let mut expanded = String::new();
-    for piece in pieces(line).map_err(SnippetError::Invalid)? {
+    for piece in pieces(line).map_err(|problem| SnippetError::Invalid(problem.to_string()))? {
         match piece {
             Piece::Text(text) => expanded.push_str(&text),
             Piece::Value(field) => {
@@ -334,22 +331,22 @@ pub fn parse_snippet(file: &Path, text: &str) -> Result<SnippetFile, FileProblem
         toml::from_str(text).map_err(|error| FileProblem::from_toml(file, text, &error))?;
     let spans = toml::from_str::<Spans>(text).ok();
     let span = |pick: fn(&Spans) -> Option<Range<usize>>| spans.as_ref().and_then(pick);
-    if let Err(message) = check_snippet_line(&snippet.line) {
+    if let Err(problem) = pieces(&snippet.line) {
         return Err(FileProblem::at(
             file,
             text,
             span(|s| s.line.as_ref().map(toml::Spanned::span)),
             ProblemKind::Invalid,
-            message,
+            problem.to_string(),
         ));
     }
-    if let Err(message) = keys_problem(snippet.keys.as_deref()) {
+    if let Err(problem) = keys_problem(snippet.keys.as_deref()) {
         return Err(FileProblem::at(
             file,
             text,
             span(|s| s.keys.as_ref().map(toml::Spanned::span)),
             ProblemKind::Invalid,
-            message,
+            problem.to_string(),
         ));
     }
     Ok(snippet)
@@ -418,7 +415,7 @@ pub fn load_snippets(personal: &Path) -> (Vec<Snippet>, Vec<FileProblem>) {
 #[derive(Debug, thiserror::Error)]
 pub enum SnippetFileError {
     #[error("{0}")]
-    Invalid(String),
+    Invalid(SnippetProblem),
     #[error("there is no snippet `{0}`")]
     NotFound(String),
     #[error("{path}: {source}")]
@@ -437,28 +434,30 @@ fn snippet_path(personal: &Path, id: &str) -> PathBuf {
 
 /// The text of a snippet file: its `#:schema` comment, then its fields.
 fn snippet_text(snippet: &SnippetFile) -> Result<String, SnippetFileError> {
-    let body =
-        toml::to_string(snippet).map_err(|error| SnippetFileError::Invalid(error.to_string()))?;
+    let body = toml::to_string(snippet).map_err(would_not_write)?;
     Ok(format!("#:schema {SNIPPET_SCHEMA_URL}\n{body}"))
 }
 
 /// Checks `snippet` as a file of it would be read.
 fn check_snippet(snippet: &SnippetFile) -> Result<(), SnippetFileError> {
-    check_snippet_line(&snippet.line).map_err(SnippetFileError::Invalid)?;
+    pieces(&snippet.line).map_err(SnippetFileError::Invalid)?;
     keys_problem(snippet.keys.as_deref()).map_err(SnippetFileError::Invalid)
+}
+
+/// What the TOML writer said when a snippet could not be written as TOML.
+fn would_not_write(error: toml::ser::Error) -> SnippetFileError {
+    SnippetFileError::Invalid(SnippetProblem::WouldNotWrite {
+        detail: error.to_string(),
+    })
 }
 
 /// Why a snippet's `keys` cannot be its shortcut, written as the app's shortcuts are
 /// (`ssh/settings.toml`'s `[shortcuts]`): never empty, since none is said by leaving it out.
-fn keys_problem(keys: Option<&str>) -> Result<(), String> {
+fn keys_problem(keys: Option<&str>) -> Result<(), SnippetProblem> {
     match keys {
         None => Ok(()),
-        Some(keys) if keys.trim().is_empty() => {
-            Err("a snippet's `keys` is empty: leave it out for none".into())
-        }
-        Some(keys) => {
-            crate::settings::shortcut_problem(keys).map_err(|problem| problem.to_string())
-        }
+        Some(keys) if keys.trim().is_empty() => Err(SnippetProblem::KeysEmpty),
+        Some(keys) => crate::settings::shortcut_problem(keys).map_err(SnippetProblem::Keys),
     }
 }
 
@@ -485,10 +484,11 @@ pub fn save_snippet(
     check_snippet(snippet)?;
     let id = match id {
         Some(id) => {
-            if let Some(reason) = invalid_id_reason(id) {
-                return Err(SnippetFileError::Invalid(format!(
-                    "`{id}` cannot be a snippet's id: {reason}"
-                )));
+            if let Some(reason) = crate::folder::invalid_id(id) {
+                return Err(SnippetFileError::Invalid(SnippetProblem::InvalidId {
+                    id: id.to_owned(),
+                    reason,
+                }));
             }
             id.to_owned()
         }
@@ -578,8 +578,7 @@ pub fn export_snippets(snippets: &[Snippet]) -> Result<String, SnippetFileError>
             })
             .collect(),
     };
-    let body =
-        toml::to_string(&export).map_err(|error| SnippetFileError::Invalid(error.to_string()))?;
+    let body = toml::to_string(&export).map_err(would_not_write)?;
     Ok(format!("#:schema {SNIPPETS_EXPORT_SCHEMA_URL}\n{body}"))
 }
 

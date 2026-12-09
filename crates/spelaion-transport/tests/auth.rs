@@ -277,11 +277,11 @@ async fn a_wrong_passphrase_is_asked_three_times_then_named() {
             .expect_err("three wrong passphrases do not log in");
         match &error {
             TransportError::Hop {
-                hop: 0, message, ..
+                hop: 0, problem, ..
             } => {
                 assert_eq!(
-                    message,
-                    &format!("wrong passphrase for {} (asked 3 times)", path.display()),
+                    problem.to_string(),
+                    format!("wrong passphrase for {} (asked 3 times)", path.display()),
                     "{name}"
                 );
             }
@@ -440,8 +440,8 @@ async fn a_refused_key_is_named_in_the_error() {
         .await
         .expect_err("a missing key file");
     assert!(
-        matches!(&error, TransportError::Hop { message, .. }
-            if message.starts_with(&format!("reading {}", missing.display()))),
+        matches!(&error, TransportError::Hop { problem, .. }
+            if problem.to_string().starts_with(&format!("reading {}", missing.display()))),
         "{error:?}"
     );
 }

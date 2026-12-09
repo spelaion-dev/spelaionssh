@@ -207,7 +207,8 @@ async fn a_team_folders_local_shell_never_runs() {
     let key = ConnectionKey::in_folder(root, ConnectionId::new("shell"));
     let refused = core.open(&key, SIZE, Arc::new(NonInteractive)).await;
     match refused {
-        Err(ResolveError::Invalid { message, .. }) => {
+        Err(ResolveError::Invalid { problem, .. }) => {
+            let message = problem.to_string();
             assert!(message.contains("team folder"), "{message}");
         }
         other => panic!("not refused: {other:?}"),
@@ -226,7 +227,8 @@ async fn a_saved_shell_whose_program_is_not_here_says_so() {
     let core = core_over(dir.path(), &[]);
     let key = ConnectionKey::personal(ConnectionId::new("gone"));
     match core.open(&key, SIZE, Arc::new(NonInteractive)).await {
-        Err(ResolveError::Invalid { message, .. }) => {
+        Err(ResolveError::Invalid { problem, .. }) => {
+            let message = problem.to_string();
             assert!(message.contains("not on this machine"), "{message}");
         }
         other => panic!("not refused: {other:?}"),

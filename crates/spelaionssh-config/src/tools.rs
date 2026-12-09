@@ -14,6 +14,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::invalid::{ArgumentProblem, ToolsProblem, WebPathProblem};
 use crate::model::SCHEMA_VERSION;
 use crate::problem::{FileProblem, ProblemKind};
 
@@ -129,25 +130,25 @@ pub fn valid_tool_name(name: &str) -> bool {
 
 /// What is wrong with `argument`'s placeholders: an unknown one, a `{` left open, or one that
 /// would hand over a secret.
-pub fn argument_problem(argument: &str) -> Option<String> {
+pub fn argument_problem(argument: &str) -> Option<ArgumentProblem> {
     let mut rest = argument;
     while let Some(open) = rest.find('{') {
         let after = &rest[open + 1..];
         let Some(close) = after.find('}') else {
-            return Some(format!("`{argument}`: a `{{` is not closed"));
+            return Some(ArgumentProblem::Unclosed {
+                argument: argument.to_owned(),
+            });
         };
         let name = &after[..close];
         if !PLACEHOLDERS.contains(&name) {
             let secret = ["password", "secret", "passphrase", "key", "token"]
                 .iter()
                 .any(|word| name.to_ascii_lowercase().contains(word));
+            let name = name.to_owned();
             return Some(if secret {
-                format!("`{{{name}}}`: no secret is ever handed to a tool")
+                ArgumentProblem::Secret { name }
             } else {
-                format!(
-                    "`{{{name}}}` is not a placeholder: {{name}}, {{host}}, {{port}}, {{user}}, \
-                     {{tags}}, {{scheme}} or {{path}}"
-                )
+                ArgumentProblem::NotAPlaceholder { name }
             });
         }
         rest = &after[close + 1..];
@@ -179,8 +180,12 @@ pub(crate) fn load_tools(personal: &Path) -> ToolsState {
     };
     debug_assert_eq!(parsed.schema_version, SCHEMA_VERSION);
     let own: Vec<OwnTool> = parsed.tool.into_iter().map(OwnTool::from).collect();
-    if let Some(message) = own_tools_problem(&own) {
-        return ToolsState::Broken(FileProblem::new(&file, ProblemKind::Invalid, message));
+    if let Some(problem) = own_tools_problem(&own) {
+        return ToolsState::Broken(FileProblem::new(
+            &file,
+            ProblemKind::Invalid,
+            problem.to_string(),
+        ));
     }
     ToolsState::Loaded(
         own.into_iter()
@@ -227,34 +232,42 @@ impl From<ToolEntry> for OwnTool {
 /// What is wrong with a list of the person's tools, the first thing found: a name a tool cannot
 /// have or one given twice, no program, a placeholder that is not one (or a secret), or a time
 /// limit out of range.
-fn own_tools_problem(tools: &[OwnTool]) -> Option<String> {
+fn own_tools_problem(tools: &[OwnTool]) -> Option<ToolsProblem> {
     let mut names: Vec<&str> = Vec::new();
     for tool in tools {
         let name = tool.name.trim();
         if !valid_tool_name(name) {
-            return Some(format!(
-                "`{name}` cannot name a tool: lower-case letters, digits, `-` and `_`"
-            ));
+            return Some(ToolsProblem::ToolName {
+                name: name.to_owned(),
+            });
         }
         if tool.program.trim().is_empty() {
-            return Some(format!("the tool `{name}` names no program"));
+            return Some(ToolsProblem::NoProgram {
+                name: name.to_owned(),
+            });
         }
         if tool.program.chars().any(char::is_control) {
-            return Some(format!(
-                "the tool `{name}`: its program has a control character"
-            ));
+            return Some(ToolsProblem::ProgramControlCharacter {
+                name: name.to_owned(),
+            });
         }
         if let Some(problem) = tool.args.iter().find_map(|arg| argument_problem(arg)) {
-            return Some(format!("the tool `{name}`: {problem}"));
+            return Some(ToolsProblem::Argument {
+                name: name.to_owned(),
+                problem,
+            });
         }
         if names.contains(&name) {
-            return Some(format!("the tool `{name}` is defined twice"));
+            return Some(ToolsProblem::DefinedTwice {
+                name: name.to_owned(),
+            });
         }
         let time_limit = tool.time_limit.unwrap_or(DEFAULT_TIME_LIMIT);
         if !(1..=MAX_TIME_LIMIT).contains(&time_limit) {
-            return Some(format!(
-                "the tool `{name}`: `time_limit` is seconds, from 1 to {MAX_TIME_LIMIT}"
-            ));
+            return Some(ToolsProblem::TimeLimit {
+                name: name.to_owned(),
+                max: MAX_TIME_LIMIT,
+            });
         }
         names.push(name);
     }
@@ -286,7 +299,7 @@ pub fn read_own_tools(personal: &Path) -> Result<Vec<OwnTool>, FileProblem> {
 pub enum ToolsWriteError {
     /// What was given is not a list of tools the file can hold.
     #[error("{0}")]
-    Invalid(String),
+    Invalid(ToolsProblem),
     /// The file there does not load: it is never overwritten.
     #[error("{0}")]
     Broken(FileProblem),
@@ -302,8 +315,8 @@ pub enum ToolsWriteError {
 /// kept. A file that does not load is refused, never overwritten. Only the person's folder is
 /// written: a team folder never defines a tool (ADR-018).
 pub fn save_own_tools(personal: &Path, tools: &[OwnTool]) -> Result<(), ToolsWriteError> {
-    if let Some(message) = own_tools_problem(tools) {
-        return Err(ToolsWriteError::Invalid(message));
+    if let Some(problem) = own_tools_problem(tools) {
+        return Err(ToolsWriteError::Invalid(problem));
     }
     let file = personal.join(TOOLS_FILE);
     let io_error = |source| ToolsWriteError::Io {
@@ -354,7 +367,9 @@ pub fn save_own_tools(personal: &Path, tools: &[OwnTool]) -> Result<(), ToolsWri
     let written = document.to_string();
     // What is written must load back as what was given, or nothing is written.
     let back: ToolsFile = toml::from_str(&written).map_err(|error| {
-        ToolsWriteError::Invalid(format!("it would not read back: {}", error.message()))
+        ToolsWriteError::Invalid(ToolsProblem::WouldNotReadBack {
+            detail: error.message().to_owned(),
+        })
     })?;
     debug_assert_eq!(back.tool.len(), tools.len());
     if let Some(parent) = file.parent() {
@@ -367,22 +382,22 @@ pub fn save_own_tools(personal: &Path, tools: &[OwnTool]) -> Result<(), ToolsWri
 /// `/`, is at most [`MAX_WEB_PATH`] long, and holds only what a web address may (letters,
 /// digits and `-._~!$&'()*+,;=:@/?#%`), so no space, quote, backslash or control character
 /// ever reaches a program's argument.
-pub fn web_path_problem(path: &str) -> Option<String> {
+pub fn web_path_problem(path: &str) -> Option<WebPathProblem> {
     if !path.starts_with('/') {
-        return Some(format!("the path `{path}` must start with `/`"));
+        return Some(WebPathProblem::NoLeadingSlash {
+            path: path.to_owned(),
+        });
     }
     if path.len() > MAX_WEB_PATH {
-        return Some(format!("the path is longer than {MAX_WEB_PATH} characters"));
+        return Some(WebPathProblem::TooLong { max: MAX_WEB_PATH });
     }
     let allowed = |c: char| c.is_ascii_alphanumeric() || "-._~!$&'()*+,;=:@/?#%".contains(c);
-    path.chars().find(|c| !allowed(*c)).map(|c| {
-        format!(
-            "the path `{}` has `{}`, which a web address does not hold: write it encoded \
-             (`%20` for a space)",
-            path.escape_debug(),
-            c.escape_debug()
-        )
-    })
+    path.chars()
+        .find(|c| !allowed(*c))
+        .map(|character| WebPathProblem::Character {
+            path: path.to_owned(),
+            character,
+        })
 }
 
 /// The server's port a tool reaches when the server's file names none: the tool's own, and for
@@ -458,19 +473,27 @@ mod tests {
         assert!(
             argument_problem("{password}")
                 .unwrap()
+                .to_string()
                 .contains("no secret")
         );
         assert!(
             argument_problem("{PassPhrase}")
                 .unwrap()
+                .to_string()
                 .contains("no secret")
         );
         assert!(
             argument_problem("{hostname}")
                 .unwrap()
+                .to_string()
                 .contains("not a placeholder")
         );
-        assert!(argument_problem("{host").unwrap().contains("not closed"));
+        assert!(
+            argument_problem("{host")
+                .unwrap()
+                .to_string()
+                .contains("not closed")
+        );
         for name in ["rdp", "my-tool_2"] {
             assert!(valid_tool_name(name), "{name}");
         }

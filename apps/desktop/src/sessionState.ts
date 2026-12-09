@@ -11,6 +11,15 @@ import type {
   StoredKeyItem,
 } from "./bindings";
 import { type ConnectionKey, keyText } from "./connections.ts";
+import {
+  argumentProblemText,
+  connectFailureText,
+  hopFailureText,
+  hopValues,
+  programMissingText,
+  routeFailureText,
+  secretFailureText,
+} from "./failureParts.ts";
 
 /** A translation key and its values, in the `shell` namespace; a value that is a list of texts
  *  (`lists`) is translated item by item and joined (`sayText`). */
@@ -151,6 +160,17 @@ export function failureText(kind: FailureKindItem): StateText {
         case "answerNotKept":
         case "answersUnreadable":
           return { key: `session.failure.beforeConnect.${problem.kind}`, values: { tool, detail: problem.detail } };
+        case "programMissing":
+          return { key: "session.failure.beforeConnect.why", values: { tool }, lists: { why: [programMissingText(problem.missing)] } };
+        case "didNotStart":
+          return {
+            key: "session.failure.beforeConnect.didNotStart",
+            values: { tool, program: problem.program, detail: problem.detail },
+          };
+        case "arguments":
+          return { key: "session.failure.beforeConnect.why", values: { tool }, lists: { why: [argumentProblemText(problem.problem)] } };
+        case "onlyWhenStarted":
+          return { key: "session.failure.beforeConnect.onlyWhenStarted", values: { tool, connection: problem.connection } };
         default: {
           const unknown: never = problem;
           return unknown;
@@ -172,6 +192,20 @@ export function failureText(kind: FailureKindItem): StateText {
       return { key: "session.failure.noTerminal", values: { detail: kind.detail } };
     case "programDidNotStart":
       return { key: "session.failure.programDidNotStart", values: { program: kind.program, detail: kind.detail } };
+    case "hop":
+      return { key: "session.failure.hop", values: hopValues(kind.hop), lists: { problem: [hopFailureText(kind.problem)] } };
+    case "route":
+      return { key: "session.failure.route", values: {}, lists: { problem: [routeFailureText(kind.problem)] } };
+    case "connect":
+      return {
+        key: "session.failure.connect",
+        values: hopValues(kind.hop),
+        lists: { problem: [connectFailureText(kind.problem)] },
+      };
+    case "secrets":
+      return { key: "session.failure.secrets", values: {}, lists: { problem: [secretFailureText(kind.problem)] } };
+    case "coreClosing":
+      return { key: "session.failure.coreClosing", values: {} };
     case "other":
       return { key: "session.failure.other", values: { detail: kind.detail } };
     default: {
@@ -272,6 +306,11 @@ export function refusedKey(state: SessionStateItem): {
     case "secretsStopped":
     case "noTerminal":
     case "programDidNotStart":
+    case "hop":
+    case "route":
+    case "connect":
+    case "secrets":
+    case "coreClosing":
     case "other":
       return null;
     default: {

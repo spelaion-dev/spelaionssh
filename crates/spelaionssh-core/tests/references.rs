@@ -250,7 +250,8 @@ fn a_file_cannot_name_an_entry_that_is_not_its_own() {
         server(dir.path(), id, &format!("keychain:{name}"));
         let config = Config::load(dir.path(), &[]);
         match resolve(&config, id) {
-            Err(ResolveError::Invalid { message, .. }) => {
+            Err(ResolveError::Invalid { problem, .. }) => {
+                let message = problem.to_string();
                 assert!(message.contains("other entries' names"), "{id}: {message}");
             }
             other => panic!("{id}: {other:?}"),

@@ -259,9 +259,27 @@ async fn a_failing_tool_stops_the_explorer_and_a_forward_with_its_output() {
     let Err(error) = core.open_files(&key, Arc::new(NonInteractive)).await else {
         panic!("the explorer does not open");
     };
-    let FilesError::Unavailable(message) = &error else {
+    let FilesError::Unavailable(unreached) = &error else {
         panic!("unavailable: {error:?}");
     };
+    // The window reads its kind and the tool's own words; the CLI and agents its English.
+    assert!(
+        matches!(
+            unreached.kind(),
+            spelaionssh_core::FailureKind::BeforeConnect {
+                problem: spelaionssh_core::BeforeConnectProblem::Exited { code: 4 },
+                ..
+            }
+        ),
+        "{unreached:?}"
+    );
+    assert!(
+        unreached
+            .said()
+            .is_some_and(|said| said.contains("no route to the vpn")),
+        "{unreached:?}"
+    );
+    let message = unreached.to_string();
     assert!(message.contains("`broken`"), "{message}");
     assert!(message.contains("exit status 4"), "{message}");
     assert!(message.contains("no route to the vpn"), "{message}");

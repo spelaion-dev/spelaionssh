@@ -146,7 +146,7 @@ pub fn read_lines(text: &str) -> Vec<KnownHostLine> {
             let key = entry.key();
             let problem = match (&entry.marker, &key) {
                 (Err(marker), _) => Some(format!("unknown marker {marker}")),
-                (Ok(_), Err(problem)) => Some((*problem).to_owned()),
+                (Ok(_), Err(problem)) => Some(problem.to_string()),
                 (Ok(_), Ok(_)) => None,
             };
             KnownHostLine {

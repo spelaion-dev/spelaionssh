@@ -103,7 +103,8 @@ fn forwards_resolve_checked_and_a_folder_s_reach_its_servers() {
         ("switch", "a Telnet server has no forwards"),
     ] {
         match config.resolve(&key(id)) {
-            Err(ResolveError::Invalid { message, .. }) => {
+            Err(ResolveError::Invalid { problem, .. }) => {
+                let message = problem.to_string();
                 assert!(message.contains(says), "{id}: {message}")
             }
             other => panic!("{id}: expected Invalid, got {other:?}"),

@@ -1,8 +1,7 @@
 // Why something was not saved, deleted, opened, tested, trusted, exported or loaded, worded in
-// the interface's language from the typed reason the core gives (SSH-206). Every value stays as
-// it came; only what the system, a server or another program said (`detail`) is shown in its own
-// words, inside a sentence of ours. A `message` is this program's English not typed yet, shown
-// as it is.
+// the interface's language from the typed reason the core gives (SSH-206, SSH-236). Every value
+// stays as it came; only what the system, a server or another program said (`detail`) is shown
+// in its own words, inside a sentence of ours.
 import type {
   AgentKindItem,
   AuthorityKeyProblemItem,
@@ -11,13 +10,23 @@ import type {
   HostsProblemItem,
   IdProblemItem,
   KubeNameItem,
+  KubectlMissingItem,
   PersonActionItem,
   ReasonItem,
   SettingProblemItem,
   ShortcutProblemItem,
 } from "./bindings";
+import { keyFailureText, programMissingText, secretFailureText } from "./failureParts.ts";
+import {
+  invalidConnectionText,
+  invalidProfileText,
+  profileProblemText,
+  schemeProblemText,
+  snippetProblemText,
+  toolsProblemText,
+} from "./invalid.ts";
 import { problemSaid } from "./problems.ts";
-import type { StateText } from "./sessionState.ts";
+import { failureText, type StateText } from "./sessionState.ts";
 
 const R = "errors.reason";
 
@@ -208,6 +217,25 @@ export function settingProblemSaid(problem: SettingProblemItem): StateText {
   }
 }
 
+/** Why `kubectl` could not be run, as a text. */
+function kubectlMissingSaid(why: KubectlMissingItem): StateText {
+  const key = `${R}.kubectlWhy.${why.kind}`;
+  switch (why.kind) {
+    case "notAProgram":
+      return { key, values: { program: why.program } };
+    case "missing":
+      return programMissingText(why.missing);
+    case "notOnHost":
+      return bare(key);
+    case "didNotStart":
+      return { key, values: { program: why.program, detail: why.detail } };
+    default: {
+      const unknown: never = why;
+      return unknown;
+    }
+  }
+}
+
 /** Why, as a text of the interface's language: its key, its values as they came, and the parts
  *  said in their own texts. */
 export function reasonSaid(reason: ReasonItem): StateText {
@@ -261,7 +289,7 @@ export function reasonSaid(reason: ReasonItem): StateText {
         lists: { names: reason.names.map((name) => ({ key: "errors.asGiven", values: { detail: name } })) },
       };
     case "invalidConnection":
-      return { key, values: { connection: reason.connection, message: reason.message } };
+      return { key, values: { connection: reason.connection }, lists: { problem: [invalidConnectionText(reason.problem)] } };
     case "localShellNotServer":
       return { key, values: { connection: reason.connection } };
     case "programNotFile":
@@ -270,16 +298,31 @@ export function reasonSaid(reason: ReasonItem): StateText {
     case "programDidNotStart":
       return { key, values: { program: reason.program, detail: reason.detail } };
     case "secretsNotRead":
+      return { key, values: {}, lists: { problem: [secretFailureText(reason.problem)] } };
     case "keyUnreadable":
+      return { key, values: {}, lists: { problem: [keyFailureText(reason.problem)] } };
     case "invalidProfile":
+      return { key, values: {}, lists: { problem: [invalidProfileText(reason.problem)] } };
+    case "profileNotValid":
+      return { key, values: {}, lists: { problem: [profileProblemText(reason.problem)] } };
     case "invalidScheme":
+      return { key, values: {}, lists: { problem: [schemeProblemText(reason.problem)] } };
     case "invalidTools":
+      return { key, values: {}, lists: { problem: [toolsProblemText(reason.problem)] } };
     case "invalidSnippet":
+      return { key, values: {}, lists: { problem: [snippetProblemText(reason.problem, shortcutSaid, idProblemSaid)] } };
     case "hostUnavailable":
-    case "kubectlMissing":
     case "filesUnavailable":
-    case "itemDoesNotLoad":
-      return { key, values: { message: reason.message } };
+      return reason.said === null || reason.said === undefined
+        ? { key, values: {}, lists: { why: [failureText(reason.failure)] } }
+        : { key: `${key}Said`, values: { said: reason.said }, lists: { why: [failureText(reason.failure)] } };
+    case "kubectlMissing":
+      return { key, values: {}, lists: { why: [kubectlMissingSaid(reason.why)] } };
+    case "itemNotWritten":
+    case "notAPublicKey":
+      return { key, values: { detail: reason.detail } };
+    case "keyNeedsPassphrase":
+      return { key, values: { path: reason.path } };
     case "keychainFailed":
       return { key, values: { entry: reason.entry, detail: reason.detail } };
     case "keychainNotKept":
@@ -298,7 +341,7 @@ export function reasonSaid(reason: ReasonItem): StateText {
     case "nameNotRemote":
       return { key, values: { path: reason.path } };
     case "notAKey":
-      return { key, values: { path: reason.path, message: reason.message } };
+      return { key, values: { path: reason.path, detail: reason.detail } };
     case "agentNotRunning":
     case "agentRefused":
       return { key, values: { detail: reason.detail }, lists: { agent: [agentSaid(reason.agent)] } };
@@ -388,7 +431,7 @@ export function reasonSaid(reason: ReasonItem): StateText {
     case "groupGone":
       return { key, values: { group: String(reason.group) } };
     case "filesNeedPerson":
-      return { key, values: { message: reason.message }, lists: { action: [personActionSaid(reason.action)] } };
+      return { key, values: {}, lists: { why: [failureText(reason.failure)], action: [personActionSaid(reason.action)] } };
     case "fileFailed":
       return { key, values: { path: reason.path, detail: reason.detail } };
     case "connectionLost":

@@ -211,13 +211,16 @@ impl Files {
             .map_err(|unavailable| match unavailable {
                 Unavailable::Failed(error) => match crate::core::PersonAction::of(&error) {
                     Some(action) => FilesError::NeedsPerson {
-                        message: error.to_string(),
+                        unreached: crate::Unreached::transport(&error),
                         action,
                     },
-                    None => FilesError::Unavailable(error.to_string()),
+                    None => FilesError::Unavailable(crate::Unreached::transport(&error)),
                 },
                 Unavailable::Refused(refused) => FilesError::NoFreeSession(refused.message),
-                Unavailable::BeforeConnect(stopped) => FilesError::Unavailable(stopped.described()),
+                Unavailable::BeforeConnect(stopped) => {
+                    FilesError::Unavailable(crate::Unreached::stopped(&stopped))
+                }
+                Unavailable::Closing => FilesError::Unavailable(crate::Unreached::closing()),
             })?;
         let (status, out, _, _) = run_on(&opener, SHELL_PROBE).await?;
         if !reads_quotes_as_posix(status, &out) {
@@ -325,7 +328,7 @@ impl Files {
         channel
             .exec(&command)
             .await
-            .map_err(|error| FilesError::Unavailable(error.to_string()))?;
+            .map_err(|error| FilesError::Unavailable(crate::Unreached::transport(&error)))?;
         let mut out = tokio::fs::File::create(local)
             .await
             .map_err(|error| local_error(local, &error))?;
@@ -390,7 +393,7 @@ impl Files {
             channel
                 .exec(&command)
                 .await
-                .map_err(|error| FilesError::Unavailable(error.to_string()))?;
+                .map_err(|error| FilesError::Unavailable(crate::Unreached::transport(&error)))?;
             let mut buffer = vec![0u8; 256 * 1024];
             let mut sent = 0u64;
             // The command can end before it has read everything (it could not create the
@@ -409,7 +412,7 @@ impl Files {
                 match channel
                     .send(&buffer[..read])
                     .await
-                    .map_err(|e| FilesError::Unavailable(e.to_string()))?
+                    .map_err(|e| FilesError::Unavailable(crate::Unreached::transport(&e)))?
                 {
                     spelaion_transport::Sent::All => {}
                     spelaion_transport::Sent::FarEnded => {
@@ -424,7 +427,7 @@ impl Files {
                 channel
                     .eof()
                     .await
-                    .map_err(|e| FilesError::Unavailable(e.to_string()))?;
+                    .map_err(|e| FilesError::Unavailable(crate::Unreached::transport(&e)))?;
             }
             let (mut err, mut status) = (Vec::new(), None);
             while let Some(event) = channel.next().await {

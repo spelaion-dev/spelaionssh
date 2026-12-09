@@ -24,7 +24,7 @@ fn resolve(config: &Config, id: &str) -> Result<ResolvedConnection, ResolveError
 
 fn invalid_message(error: ResolveError) -> String {
     match error {
-        ResolveError::Invalid { message, .. } => message,
+        ResolveError::Invalid { problem, .. } => problem.to_string(),
         other => panic!("expected Invalid, got {other:?}"),
     }
 }

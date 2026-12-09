@@ -179,12 +179,15 @@ pub enum FilesError {
     #[error("a Telnet device has no files")]
     NotSsh,
     #[error("the server could not be reached for its files: {0}")]
-    Unavailable(String),
+    Unavailable(crate::Unreached),
+    /// The server does not resolve now.
+    #[error("the server could not be reached for its files: {0}")]
+    Unresolved(spelaionssh_config::ResolveError),
     /// It could not be reached, for a reason only the person can settle in the app: an unknown
     /// key, a secret nobody keeps, a changed key (MCP-4).
-    #[error("the server could not be reached for its files: {message}")]
+    #[error("the server could not be reached for its files: {unreached}")]
     NeedsPerson {
-        message: String,
+        unreached: crate::Unreached,
         action: crate::core::PersonAction,
     },
     /// The server refused one more session on its connection, and nothing asked for a second
@@ -429,7 +432,7 @@ impl Opener {
             .map_err(|error: TransportError| FilesError::NoSftp(error.to_string()))?;
         let stream = channel
             .into_stream()
-            .map_err(|error| FilesError::Unavailable(error.to_string()))?;
+            .map_err(|error| FilesError::Unavailable(crate::Unreached::transport(&error)))?;
         Ok(Channel {
             stream,
             number: opened.number,
@@ -465,15 +468,18 @@ impl Opener {
             .map_err(|unavailable| match unavailable {
                 Unavailable::Failed(error) => match crate::core::PersonAction::of(&error) {
                     Some(action) => FilesError::NeedsPerson {
-                        message: error.to_string(),
+                        unreached: crate::Unreached::transport(&error),
                         action,
                     },
-                    None => FilesError::Unavailable(error.to_string()),
+                    None => FilesError::Unavailable(crate::Unreached::transport(&error)),
                 },
                 Unavailable::Refused(refused) => FilesError::NoFreeSession(refused.message),
                 // With the tool's output: shown where the explorer or the transfer shows its
                 // error.
-                Unavailable::BeforeConnect(stopped) => FilesError::Unavailable(stopped.described()),
+                Unavailable::BeforeConnect(stopped) => {
+                    FilesError::Unavailable(crate::Unreached::stopped(&stopped))
+                }
+                Unavailable::Closing => FilesError::Unavailable(crate::Unreached::closing()),
             })
     }
 
@@ -579,7 +585,7 @@ impl Opener {
             channel
                 .exec(&format!("test -x {program}"))
                 .await
-                .map_err(|error| FilesError::Unavailable(error.to_string()))?;
+                .map_err(|error| FilesError::Unavailable(crate::Unreached::transport(&error)))?;
             let mut status = None;
             while let Some(event) = channel.next().await {
                 if let spelaion_transport::ChannelEvent::ExitStatus(code) = event {
@@ -605,7 +611,7 @@ fn running(
 ) -> Result<Channel, FilesError> {
     let stream = channel
         .into_stream()
-        .map_err(|error| FilesError::Unavailable(error.to_string()))?;
+        .map_err(|error| FilesError::Unavailable(crate::Unreached::transport(&error)))?;
     Ok(Channel {
         stream,
         number,
@@ -644,7 +650,7 @@ async fn start_sudo(
     channel
         .exec(command)
         .await
-        .map_err(|error| FilesError::Unavailable(error.to_string()))?;
+        .map_err(|error| FilesError::Unavailable(crate::Unreached::transport(&error)))?;
     if let Some(password) = password {
         // Wiped once written; sized first, so growing it leaves no copy behind.
         let text = password.expose().as_bytes();
@@ -654,7 +660,7 @@ async fn start_sudo(
         channel
             .write(&line)
             .await
-            .map_err(|error| FilesError::Unavailable(error.to_string()))?;
+            .map_err(|error| FilesError::Unavailable(crate::Unreached::transport(&error)))?;
     }
     Ok(match settle(&mut channel).await {
         Some(stderr) => Started::Ended(stderr),
@@ -1955,7 +1961,7 @@ async fn run_on_route(
     channel
         .exec(command)
         .await
-        .map_err(|error| FilesError::Unavailable(error.to_string()))?;
+        .map_err(|error| FilesError::Unavailable(crate::Unreached::transport(&error)))?;
     let (mut out, mut err, mut status) = (Vec::new(), Vec::new(), 255);
     while let Some(event) = channel.next().await {
         match event {
@@ -2170,11 +2176,11 @@ impl Files {
         channel
             .exec(&format!("scp -f -- {}", quote(remote)?))
             .await
-            .map_err(|error| FilesError::Unavailable(error.to_string()))?;
+            .map_err(|error| FilesError::Unavailable(crate::Unreached::transport(&error)))?;
         channel
             .write(&[0])
             .await
-            .map_err(|e| FilesError::Unavailable(e.to_string()))?;
+            .map_err(|e| FilesError::Unavailable(crate::Unreached::transport(&e)))?;
         let mut reader = ScpReader {
             channel,
             buffer: std::collections::VecDeque::new(),
@@ -2206,7 +2212,7 @@ impl Files {
             .channel
             .write(&[0])
             .await
-            .map_err(|e| FilesError::Unavailable(e.to_string()))?;
+            .map_err(|e| FilesError::Unavailable(crate::Unreached::transport(&e)))?;
         let mut out = tokio::fs::File::create(local)
             .await
             .map_err(|error| local_error(local, &error))?;
@@ -2234,7 +2240,7 @@ impl Files {
             .channel
             .write(&[0])
             .await
-            .map_err(|e| FilesError::Unavailable(e.to_string()))?;
+            .map_err(|e| FilesError::Unavailable(crate::Unreached::transport(&e)))?;
         drop(reader);
         drop(opened.lease);
         Ok((size, false))
@@ -2273,7 +2279,7 @@ impl Files {
             channel
                 .exec(&format!("scp -t -- {}", quote(&partial)?))
                 .await
-                .map_err(|error| FilesError::Unavailable(error.to_string()))?;
+                .map_err(|error| FilesError::Unavailable(crate::Unreached::transport(&error)))?;
             let mut reader = ScpReader {
                 channel,
                 buffer: std::collections::VecDeque::new(),
@@ -2290,7 +2296,7 @@ impl Files {
                 .channel
                 .write(header.as_bytes())
                 .await
-                .map_err(|e| FilesError::Unavailable(e.to_string()))?;
+                .map_err(|e| FilesError::Unavailable(crate::Unreached::transport(&e)))?;
             reader.answer(&partial).await?;
             let mut buffer = vec![0u8; 256 * 1024];
             let mut sent = 0u64;
@@ -2308,7 +2314,7 @@ impl Files {
                     .channel
                     .send(&buffer[..read])
                     .await
-                    .map_err(|e| FilesError::Unavailable(e.to_string()))?
+                    .map_err(|e| FilesError::Unavailable(crate::Unreached::transport(&e)))?
                 {
                     spelaion_transport::Sent::All => {}
                     // The server's scp ended before reading the file (SSH-228): what it said
@@ -2330,7 +2336,7 @@ impl Files {
                 .channel
                 .write(&[0])
                 .await
-                .map_err(|e| FilesError::Unavailable(e.to_string()))?;
+                .map_err(|e| FilesError::Unavailable(crate::Unreached::transport(&e)))?;
             reader.answer(&partial).await?;
             let _ = reader.channel.eof().await;
             drop(reader);

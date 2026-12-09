@@ -74,7 +74,8 @@ fn a_telnet_server_cannot_turn_it_on() {
     );
     let config = Config::load(dir.path(), &[]);
     match resolve(&config, "panel") {
-        Err(ResolveError::Invalid { message, .. }) => {
+        Err(ResolveError::Invalid { problem, .. }) => {
+            let message = problem.to_string();
             assert!(message.contains("legacy_algorithms"), "{message}");
         }
         other => panic!("expected Invalid, got {other:?}"),

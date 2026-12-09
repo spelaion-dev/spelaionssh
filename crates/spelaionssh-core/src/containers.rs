@@ -15,8 +15,7 @@ use spelaion_transport::{ChannelEvent, Interaction, SessionChannel};
 use spelaionssh_config::ConnectionKey;
 
 use crate::core::Core;
-use crate::files::FilesError;
-use crate::routes::{Asker, Lease, Unavailable};
+use crate::routes::{Asker, Lease};
 use crate::session::{SavedContainerBy, SavedContainerProblem};
 
 /// The container engines a host may have, tried in this order.
@@ -303,7 +302,10 @@ pub enum InContainerError {
 pub enum ContainerError {
     /// The host could not be reached: what failed.
     #[error("{0}")]
-    Unavailable(String),
+    Unavailable(crate::Unreached),
+    /// A pod's name or command was refused where a container's was expected.
+    #[error("{0}")]
+    Kube(Box<crate::kube::KubeError>),
     /// The host is not an SSH server: containers are reached over SSH only.
     #[error("containers are reached over SSH only")]
     NotSsh,
@@ -534,7 +536,7 @@ impl Core {
     ) -> Result<Ran, ContainerError> {
         let (mut channel, lease) = self.host_channel(key, interaction).await?;
         let unavailable = |error: spelaion_transport::TransportError| {
-            ContainerError::Unavailable(error.to_string())
+            ContainerError::Unavailable(crate::Unreached::transport(&error))
         };
         channel.exec(command).await.map_err(unavailable)?;
         // No input: the engine reads end of file at once.
@@ -567,8 +569,11 @@ impl Core {
             .shell_connection_and_route(key)
             .await
             .map_err(|error| match error {
-                FilesError::NotSsh => ContainerError::NotSsh,
-                other => ContainerError::Unavailable(other.to_string()),
+                crate::core::Unopened::NotSsh => ContainerError::NotSsh,
+                crate::core::Unopened::Unresolved(error) => ContainerError::Unresolved(error),
+                crate::core::Unopened::Unreached(unreached) => {
+                    ContainerError::Unavailable(unreached)
+                }
             })?;
         let opened = self
             .routes()
@@ -581,13 +586,12 @@ impl Core {
                 crate::routes::Watch::default(),
             )
             .await
-            .map_err(|unavailable| match unavailable {
-                Unavailable::Failed(error) => ContainerError::Unavailable(error.to_string()),
-                Unavailable::Refused(refused) => ContainerError::NoFreeSession(refused.message),
-                Unavailable::BeforeConnect(stopped) => {
-                    ContainerError::Unavailable(stopped.described())
-                }
-            })?;
+            .map_err(
+                |unavailable| match crate::Unreached::unavailable(unavailable) {
+                    Ok(unreached) => ContainerError::Unavailable(unreached),
+                    Err(refused) => ContainerError::NoFreeSession(refused.message),
+                },
+            )?;
         Ok((opened.channel, opened.lease))
     }
 }

@@ -78,7 +78,8 @@ fn a_folder_cannot_name_one_and_telnet_cannot_have_one() {
         );
     }
     match resolve(&config, "panel") {
-        Err(ResolveError::Invalid { message, .. }) => {
+        Err(ResolveError::Invalid { problem, .. }) => {
+            let message = problem.to_string();
             assert!(message.contains("certificate"), "{message}")
         }
         other => panic!("expected Invalid, got {other:?}"),

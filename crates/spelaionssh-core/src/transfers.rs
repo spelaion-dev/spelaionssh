@@ -119,6 +119,7 @@ impl From<FilesError> for TransferFailure {
             }
             other @ (FilesError::NotSsh
             | FilesError::Unavailable(_)
+            | FilesError::Unresolved(_)
             | FilesError::NeedsPerson { .. }
             | FilesError::NoFreeSession(_)
             | FilesError::NoSftp(_)

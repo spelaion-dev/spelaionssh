@@ -64,7 +64,7 @@ impl PersonAction {
             | TransportError::SessionRefused { .. }
             | TransportError::Tunnel { .. }
             | TransportError::Hop { .. }
-            | TransportError::Other(_) => None,
+            | TransportError::Route(_) => None,
         }
     }
 
@@ -90,6 +90,27 @@ fn agent_says(error: &spelaion_transport::TransportError) -> String {
     match PersonAction::of(error) {
         Some(action) => format!("{error}: {}", action.words()),
         None => error.to_string(),
+    }
+}
+
+/// Why a server's route was not made, to open a channel on it.
+#[derive(Debug)]
+pub(crate) enum Unopened {
+    /// A Telnet device: it has no channels.
+    NotSsh,
+    /// It does not resolve now.
+    Unresolved(spelaionssh_config::ResolveError),
+    /// Its passwords were not read.
+    Unreached(crate::Unreached),
+}
+
+impl From<Unopened> for crate::files::FilesError {
+    fn from(unopened: Unopened) -> Self {
+        match unopened {
+            Unopened::NotSsh => Self::NotSsh,
+            Unopened::Unresolved(error) => Self::Unresolved(error),
+            Unopened::Unreached(unreached) => Self::Unavailable(unreached),
+        }
     }
 }
 
@@ -139,8 +160,11 @@ pub enum CheckError {
     #[error(transparent)]
     Profile(ProfileResolveError),
     /// A password reference could not be read (a keychain, `op`, a command).
-    #[error("{message}")]
-    Secrets { message: String },
+    #[error("{}", .0.for_person())]
+    Secrets(crate::secrets::SecretError),
+    /// Reading the route's passwords stopped before it ended.
+    #[error("reading the route's passwords stopped")]
+    SecretsStopped,
 }
 
 /// What every handle of the core and every session's actor share.
@@ -437,7 +461,14 @@ impl Core {
                 .start_shell(shell, size)
                 .map_err(|missing| ResolveError::Invalid {
                     key: key.clone(),
-                    message: missing.to_string(),
+                    problem: match missing {
+                        crate::tools::ProgramMissing::NoFile { program } => {
+                            spelaionssh_config::InvalidConnection::ProgramNotAFile { program }
+                        }
+                        crate::tools::ProgramMissing::NotOnPath { program } => {
+                            spelaionssh_config::InvalidConnection::ProgramNotOnPath { program }
+                        }
+                    },
                 }),
         }
     }
@@ -468,7 +499,7 @@ impl Core {
             crate::containers::InContainerError::NotSsh => ContainerError::NotSsh,
             crate::containers::InContainerError::Container(error) => error,
             crate::containers::InContainerError::Kube(error) => {
-                ContainerError::Unavailable(error.to_string())
+                ContainerError::Kube(Box::new(error))
             }
         })?;
         Ok(self.start(
@@ -521,9 +552,9 @@ impl Core {
         let connection = in_container(connection, &target).map_err(|error| match error {
             crate::containers::InContainerError::NotSsh => KubeError::NotSsh,
             crate::containers::InContainerError::Kube(error) => error,
-            crate::containers::InContainerError::Container(error) => KubeError::HostUnavailable {
-                message: error.to_string(),
-            },
+            crate::containers::InContainerError::Container(error) => {
+                KubeError::Container(Box::new(error))
+            }
         })?;
         Ok(self.start(
             connection,
@@ -591,8 +622,8 @@ impl Core {
     ) -> Result<SessionId, crate::kube::KubeError> {
         let program = kubectl.local_program(&target)?;
         self.open_local(program, size)
-            .map_err(|why| crate::kube::KubeError::NotInstalled {
-                why: why.to_string(),
+            .map_err(|missing| crate::kube::KubeError::NotInstalled {
+                why: crate::kube::KubectlMissing::Missing(missing),
             })
     }
 
@@ -938,12 +969,8 @@ impl Core {
             )
         })
         .await
-        .map_err(|_| CheckError::Secrets {
-            message: "reading the route's passwords stopped".into(),
-        })?
-        .map_err(|error| CheckError::Secrets {
-            message: error.for_person(),
-        })?;
+        .map_err(|_| CheckError::SecretsStopped)?
+        .map_err(CheckError::Secrets)?;
         let subject = check::of_connection(&connection, read.secrets);
         Ok(check::run(subject, self.shared.routes.known_hosts(), interaction).await)
     }
@@ -976,12 +1003,8 @@ impl Core {
             )
         })
         .await
-        .map_err(|_| CheckError::Secrets {
-            message: "reading the route's passwords stopped".into(),
-        })?
-        .map_err(|error| CheckError::Secrets {
-            message: error.to_string(),
-        })?;
+        .map_err(|_| CheckError::SecretsStopped)?
+        .map_err(|error| CheckError::Secrets(error.without_output()))?;
         let subject = check::of_profile(&route, network, read.secrets);
         Ok(check::run(subject, self.shared.routes.known_hosts(), interaction).await)
     }
@@ -1238,7 +1261,7 @@ impl Core {
             spelaionssh_config::ResolvedConnection,
             spelaion_transport::RouteSpec,
         ),
-        crate::files::FilesError,
+        Unopened,
     > {
         self.route_of(key, true).await
     }
@@ -1253,7 +1276,7 @@ impl Core {
             spelaionssh_config::ResolvedConnection,
             spelaion_transport::RouteSpec,
         ),
-        crate::files::FilesError,
+        Unopened,
     > {
         self.route_of(key, false).await
     }
@@ -1272,16 +1295,15 @@ impl Core {
             spelaionssh_config::ResolvedConnection,
             spelaion_transport::RouteSpec,
         ),
-        crate::files::FilesError,
+        Unopened,
     > {
-        use crate::files::FilesError;
         let mut connection = self
             .shared
             .config
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .resolve(key)
-            .map_err(|error| FilesError::Unavailable(error.to_string()))?;
+            .map_err(Unopened::Unresolved)?;
         // A port for files (`files.port`, FILE-9): the same route and credentials to another
         // port of the server, so a connection of the files' own, in the same route actor.
         if let (true, Some(port), spelaionssh_config::ResolvedEndpoint::Ssh { server }) =
@@ -1303,12 +1325,12 @@ impl Core {
             )
         })
         .await
-        .map_err(|_| FilesError::Unavailable("reading the route's passwords stopped".into()))?
-        .map_err(|error| FilesError::Unavailable(error.for_person()))?;
+        .map_err(|_| Unopened::Unreached(crate::Unreached::secrets_stopped()))?
+        .map_err(|error| Unopened::Unreached(crate::Unreached::secrets(&error)))?;
         let crate::route::Plan::Connection { route } =
             crate::route::plan(&connection, read.secrets)
         else {
-            return Err(FilesError::NotSsh);
+            return Err(Unopened::NotSsh);
         };
         Ok((connection, route))
     }
@@ -1334,8 +1356,9 @@ impl Core {
             }
         })?;
         let (connection, route) = self.connection_and_route(key).await?;
-        let unavailable =
-            |error: spelaion_transport::TransportError| FilesError::Unavailable(error.to_string());
+        let unavailable = |error: spelaion_transport::TransportError| {
+            FilesError::Unavailable(crate::Unreached::transport(&error))
+        };
         // The command is a script in POSIX `sh`: it is sent only to a login shell that reads
         // it so (ADR-022), asked first with a fixed probe on a channel of its own.
         let probe = self
@@ -1414,17 +1437,12 @@ impl Core {
                 crate::routes::Watch::default(),
             )
             .await
-            .map_err(|unavailable| match unavailable {
-                crate::routes::Unavailable::Failed(error) => {
-                    FilesError::Unavailable(error.to_string())
-                }
-                crate::routes::Unavailable::BeforeConnect(stopped) => {
-                    FilesError::Unavailable(stopped.described())
-                }
-                crate::routes::Unavailable::Refused(refused) => {
-                    FilesError::NoFreeSession(refused.message)
-                }
-            })
+            .map_err(
+                |unavailable| match crate::Unreached::unavailable(unavailable) {
+                    Ok(unreached) => FilesError::Unavailable(unreached),
+                    Err(refused) => FilesError::NoFreeSession(refused.message),
+                },
+            )
     }
 
     /// A session channel on `connection`'s server for an agent (ADR-011, ADR-021): its secrets
@@ -1472,6 +1490,7 @@ impl Core {
             .map_err(|unavailable| match unavailable {
                 crate::routes::Unavailable::Failed(error) => agent_says(&error),
                 crate::routes::Unavailable::BeforeConnect(stopped) => stopped.described(),
+                crate::routes::Unavailable::Closing => "the core is closing".to_owned(),
                 crate::routes::Unavailable::Refused(refused) => format!(
                     "{}; the server takes no more sessions now, held by other calls or \
                      sessions: call again when one ends",
@@ -1546,9 +1565,7 @@ impl Core {
             })
             .await
             .map_err(|_| StartToolError::SecretsStopped)?
-            .map_err(|error| StartToolError::Secrets {
-                message: error.for_person(),
-            })?;
+            .map_err(StartToolError::Secrets)?;
             // The route's jump servers, and the server's port as the stream's target: the
             // server itself needs no SSH (ADR-018).
             let (spec, host) = match crate::route::plan(&connection, read.secrets) {
@@ -1628,9 +1645,7 @@ impl Core {
         })
         .await
         .map_err(|_| OpenForwardError::SecretsStopped)?
-        .map_err(|error| OpenForwardError::Secrets {
-            message: error.for_person(),
-        })?;
+        .map_err(OpenForwardError::Secrets)?;
         let crate::route::Plan::Connection { route } =
             crate::route::plan(&connection, read.secrets)
         else {
@@ -1668,6 +1683,12 @@ impl Core {
                     },
                 );
             }
+            Err(crate::routes::Unavailable::Closing) => forwards.set(
+                id,
+                crate::forwards::ForwardState::Failed {
+                    message: crate::Unreached::closing().to_string(),
+                },
+            ),
             // With the tool's output: the forward's row shows it.
             Err(crate::routes::Unavailable::BeforeConnect(stopped)) => forwards.set(
                 id,

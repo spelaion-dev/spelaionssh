@@ -81,6 +81,8 @@ pub(crate) enum Unavailable {
     Refused(Refusal),
     /// The server's tool that runs before connecting stopped the connection (ADR-018).
     BeforeConnect(Box<crate::before_connect::Stopped>),
+    /// The core is closing: nothing more connects.
+    Closing,
 }
 
 /// What a server said when it refused one more session: its hop (0-based) and host, how many
@@ -182,14 +184,10 @@ impl Routes {
             wanted: Box::new(wanted),
             reply,
         };
-        self.actor(&connection.key).send(request).map_err(|_| {
-            Unavailable::Failed(TransportError::Other("the core is closing".into()))
-        })?;
-        answer.await.unwrap_or_else(|_| {
-            Err(Unavailable::Failed(TransportError::Other(
-                "the core is closing".into(),
-            )))
-        })
+        self.actor(&connection.key)
+            .send(request)
+            .map_err(|_| Unavailable::Closing)?;
+        answer.await.unwrap_or(Err(Unavailable::Closing))
     }
 
     /// Holds `connection`'s route open with no session channel (a forward's, SSH-67),
@@ -216,14 +214,10 @@ impl Routes {
             wanted: Box::new(wanted),
             reply,
         };
-        self.actor(&connection.key).send(request).map_err(|_| {
-            Unavailable::Failed(TransportError::Other("the core is closing".into()))
-        })?;
-        answer.await.unwrap_or_else(|_| {
-            Err(Unavailable::Failed(TransportError::Other(
-                "the core is closing".into(),
-            )))
-        })
+        self.actor(&connection.key)
+            .send(request)
+            .map_err(|_| Unavailable::Closing)?;
+        answer.await.unwrap_or(Err(Unavailable::Closing))
     }
 
     /// Whether `connection`'s route has a connection up that serves it: a terminal then does
@@ -364,11 +358,17 @@ async fn before_connecting(wanted: &Wanted) -> Result<(), Unavailable> {
     };
     match &wanted.before {
         BeforeRun::Ran => Ok(()),
-        BeforeRun::Never => Err(Unavailable::Failed(TransportError::Other(format!(
-            "{} runs your tool `{}` before connecting, which only something you start does: \
-             open it yourself first",
-            wanted.connection.name, before.name
-        )))),
+        BeforeRun::Never => Err(Unavailable::BeforeConnect(Box::new(
+            crate::before_connect::Stopped {
+                kind: crate::session::FailureKind::BeforeConnect {
+                    tool: before.name.clone(),
+                    problem: crate::session::BeforeConnectProblem::OnlyWhenStarted {
+                        connection: wanted.connection.name.clone(),
+                    },
+                },
+                ran: None,
+            },
+        ))),
         BeforeRun::Runs { personal } => crate::before_connect::prepare(
             &wanted.connection,
             personal,

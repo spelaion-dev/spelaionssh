@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use toml_edit::DocumentMut;
 
 use crate::atomic;
+use crate::invalid::VariableError;
 use crate::model::SCHEMA_VERSION;
 use crate::problem::{FileProblem, ProblemKind};
 
@@ -39,7 +40,7 @@ pub(crate) enum Piece<'a> {
 
 /// A text value cut into its pieces, or why it is malformed. `$$` is a `$`; a `$` followed by
 /// anything but `{` or `$` is itself, as SpelaionDB reads it.
-pub(crate) fn parse(text: &str) -> Result<Vec<Piece<'_>>, String> {
+pub(crate) fn parse(text: &str) -> Result<Vec<Piece<'_>>, VariableError> {
     let mut pieces = Vec::new();
     let mut rest = text;
     while let Some(at) = rest.find('$') {
@@ -51,27 +52,25 @@ pub(crate) fn parse(text: &str) -> Result<Vec<Piece<'_>>, String> {
             pieces.push(Piece::Text("$"));
             rest = &rest[2..];
         } else if let Some(after) = rest.strip_prefix("${") {
-            let end = after
-                .find('}')
-                .ok_or("a `${` is not closed with `}` (write `$$` for a `$`)")?;
+            let end = after.find('}').ok_or(VariableError::Unclosed)?;
             let inside = &after[..end];
             let piece = if let Some(name) = inside.strip_prefix("user.") {
                 Piece::User(name)
             } else if let Some(name) = inside.strip_prefix("env:") {
                 Piece::Env(name)
             } else {
-                return Err(format!(
-                    "`${{{inside}}}` is not a variable: write `${{user.<name>}}` or `${{env:<NAME>}}`"
-                ));
+                return Err(VariableError::NotAVariable {
+                    inside: inside.to_owned(),
+                });
             };
             let name = match piece {
                 Piece::User(name) | Piece::Env(name) => name,
                 Piece::Text(_) => unreachable!("a variable was just made"),
             };
             if !valid_variable_name(name) {
-                return Err(format!(
-                    "`${{{inside}}}` has no valid name: letters, digits, `_`, `-` and `.`"
-                ));
+                return Err(VariableError::InvalidName {
+                    inside: inside.to_owned(),
+                });
             }
             pieces.push(piece);
             rest = &after[end + 1..];
@@ -402,7 +401,7 @@ mod tests {
             ("${user.a b}", "no valid name"),
             ("${user.ä}", "no valid name"),
         ] {
-            let error = parse(text).unwrap_err();
+            let error = parse(text).unwrap_err().to_string();
             assert!(error.contains(expected), "{text}: {error}");
         }
     }

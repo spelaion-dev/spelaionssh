@@ -276,8 +276,28 @@ pub enum FailureKindItem {
         /// What the system said, as it said it.
         detail: String,
     },
+    /// Something failed at a hop that was reached.
+    Hop {
+        hop: FailedHopItem,
+        problem: crate::failures::HopFailureItem,
+    },
+    /// The route could not be opened or used.
+    Route {
+        problem: crate::failures::RouteFailureItem,
+    },
+    /// A hop could not be connected to, for a reason of this program's.
+    Connect {
+        hop: FailedHopItem,
+        problem: crate::failures::ConnectFailureItem,
+    },
+    /// A password of the route could not be read.
+    Secrets {
+        problem: crate::failures::SecretFailureItem,
+    },
+    /// The core is closing.
+    CoreClosing,
     Other {
-        /// What failed, in the transport's or the system's words.
+        /// What failed, in the system's or another program's words.
         detail: String,
     },
 }
@@ -298,6 +318,23 @@ pub enum BeforeConnectProblemItem {
     },
     NotStarted {
         detail: String,
+    },
+    /// Its program is not on this machine.
+    ProgramMissing {
+        missing: crate::failures::ProgramMissingItem,
+    },
+    /// The system did not start its program: its words.
+    DidNotStart {
+        program: String,
+        detail: String,
+    },
+    /// Its arguments could not be made from the server's values.
+    Arguments {
+        problem: crate::failures::ArgumentProblemItem,
+    },
+    /// It runs only for something the person starts: the connection to open first.
+    OnlyWhenStarted {
+        connection: String,
     },
     /// Allowed for a team folder, and the answer could not be kept.
     AnswerNotKept {
@@ -388,6 +425,18 @@ impl From<BeforeConnectProblem> for BeforeConnectProblemItem {
             BeforeConnectProblem::Ended => Self::Ended,
             BeforeConnectProblem::TimedOut { seconds } => Self::TimedOut { seconds },
             BeforeConnectProblem::NotStarted { detail } => Self::NotStarted { detail },
+            BeforeConnectProblem::ProgramMissing { missing } => Self::ProgramMissing {
+                missing: missing.into(),
+            },
+            BeforeConnectProblem::DidNotStart { program, detail } => {
+                Self::DidNotStart { program, detail }
+            }
+            BeforeConnectProblem::Arguments { problem } => Self::Arguments {
+                problem: problem.into(),
+            },
+            BeforeConnectProblem::OnlyWhenStarted { connection } => {
+                Self::OnlyWhenStarted { connection }
+            }
             BeforeConnectProblem::AnswerNotKept { detail } => Self::AnswerNotKept { detail },
             BeforeConnectProblem::AnswersUnreadable { detail } => {
                 Self::AnswersUnreadable { detail }
@@ -512,6 +561,21 @@ impl From<FailureKind> for FailureKindItem {
             FailureKind::ProgramDidNotStart { program, detail } => {
                 Self::ProgramDidNotStart { program, detail }
             }
+            FailureKind::Hop { hop, problem } => Self::Hop {
+                hop: hop.into(),
+                problem: problem.into(),
+            },
+            FailureKind::Route { problem } => Self::Route {
+                problem: problem.into(),
+            },
+            FailureKind::Connect { hop, problem } => Self::Connect {
+                hop: hop.into(),
+                problem: problem.into(),
+            },
+            FailureKind::Secrets { problem } => Self::Secrets {
+                problem: problem.into(),
+            },
+            FailureKind::CoreClosing => Self::CoreClosing,
             FailureKind::Other { detail } => Self::Other { detail },
         }
     }
