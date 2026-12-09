@@ -12,11 +12,25 @@
 //! [`SETTLE`] has passed since the answer, then goes. Nothing is dropped, reordered, repeated or
 //! added: only that one moment, once per prompt, waits. Input that is not right after an answer
 //! never waits.
+//!
+//! Behind ConPTY (a local session on Windows) no view ever answers: ConPTY answers the program's
+//! question itself, and the question never reaches the core (SSH-214, measured through `docker
+//! exec -it` and `kubectl exec -it`: the first 10 bytes typed as the prompt appeared were lost
+//! every time, none from 60 ms after it). The only sign of that moment is the program's output,
+//! which ConPTY draws right after it has answered. So there [`AfterConPtyOutput`] holds the
+//! first input after the session starts, or after an Enter, until [`CONPTY_PROMPT_HOLD`] has
+//! passed since the program's last output, when that output is more recent.
 
 use std::time::{Duration, Instant};
 
 /// How long after a cursor position answer the next input waits for, at most.
 pub(crate) const SETTLE: Duration = Duration::from_millis(100);
+
+/// How long after the program's output, behind ConPTY, the first input after the start or an
+/// Enter waits for, at most (SSH-214). Keys reached BusyBox's shell whole from 60 ms after its
+/// prompt in every run measured (`docs/agent-map/core.md`, "Typing at a BusyBox prompt"); this
+/// leaves room for a slower engine.
+pub(crate) const CONPTY_PROMPT_HOLD: Duration = Duration::from_millis(150);
 
 /// Whether `bytes`, a view's input as one write, is a terminal's cursor position answer:
 /// `ESC [ row ; col R`, or `ESC [ ? row ; col R`, whole. A key that happens to have that form
@@ -53,6 +67,60 @@ impl AfterAnswer {
         self.answered.take().map_or(Duration::ZERO, |at| {
             SETTLE.saturating_sub(now.saturating_duration_since(at))
         })
+    }
+}
+
+/// Behind ConPTY: when the program last wrote, and whether the next input is the first since
+/// the start or an Enter. Everywhere else (a server's session, or a local one on a system
+/// without ConPTY) it never holds anything.
+#[derive(Debug, Default)]
+pub(crate) struct AfterConPtyOutput {
+    behind_conpty: bool,
+    first: bool,
+    output: Option<Instant>,
+}
+
+impl AfterConPtyOutput {
+    /// A local session's: it holds only on Windows, where its pseudo-terminal is ConPTY.
+    pub(crate) fn local() -> Self {
+        Self::new(cfg!(windows))
+    }
+
+    pub(crate) fn new(behind_conpty: bool) -> Self {
+        Self {
+            behind_conpty,
+            first: true,
+            output: None,
+        }
+    }
+
+    /// The program wrote, at `now`.
+    pub(crate) fn output(&mut self, now: Instant) {
+        if self.behind_conpty {
+            self.output = Some(now);
+        }
+    }
+
+    /// How long a view's input `bytes`, written at `now`, waits before it goes: nothing, but for
+    /// the first input since the start or an Enter, until [`CONPTY_PROMPT_HOLD`] has passed
+    /// since the program last wrote. A terminal's own cursor answer is not the person's input:
+    /// it neither waits nor counts as the first.
+    pub(crate) fn wait_for(&mut self, bytes: &[u8], now: Instant) -> Duration {
+        if !self.behind_conpty || is_cursor_answer(bytes) {
+            return Duration::ZERO;
+        }
+        let wait = if std::mem::take(&mut self.first) {
+            self.output.map_or(Duration::ZERO, |at| {
+                CONPTY_PROMPT_HOLD.saturating_sub(now.saturating_duration_since(at))
+            })
+        } else {
+            Duration::ZERO
+        };
+        // Enter brings the next prompt, and with it the next question.
+        if bytes.iter().any(|byte| matches!(byte, b'\r' | b'\n')) {
+            self.first = true;
+        }
+        wait
     }
 }
 
@@ -97,5 +165,82 @@ mod tests {
             after.wait_for(b"h", start + Duration::from_secs(1)),
             Duration::ZERO
         );
+    }
+
+    #[test]
+    fn behind_conpty_the_first_input_after_output_waits_at_most_the_hold() {
+        let start = Instant::now();
+        let mut after = AfterConPtyOutput::new(true);
+        // The prompt drawn; the first key 20 ms after it waits the rest of the hold.
+        after.output(start);
+        let key = start + Duration::from_millis(20);
+        assert_eq!(
+            after.wait_for(b"e", key),
+            CONPTY_PROMPT_HOLD - Duration::from_millis(20)
+        );
+        // The keys after it, and their echo, go at once: typing is never slowed.
+        after.output(key);
+        assert_eq!(after.wait_for(b"c", key), Duration::ZERO);
+        assert_eq!(after.wait_for(b"h", key), Duration::ZERO);
+        // Enter brings a prompt: the first key after it waits again, never longer than the hold.
+        assert_eq!(after.wait_for(b"o\r", key), Duration::ZERO);
+        let prompt = key + Duration::from_millis(5);
+        after.output(prompt);
+        assert_eq!(after.wait_for(b"l", prompt), CONPTY_PROMPT_HOLD);
+        assert_eq!(after.wait_for(b"s", prompt), Duration::ZERO);
+    }
+
+    #[test]
+    fn behind_conpty_nothing_waits_long_after_the_output_or_with_no_output() {
+        let start = Instant::now();
+        // No output yet: the first key goes at once.
+        let mut after = AfterConPtyOutput::new(true);
+        assert_eq!(after.wait_for(b"e", start), Duration::ZERO);
+        // Output long before the first key after an Enter: it goes at once.
+        let mut after = AfterConPtyOutput::new(true);
+        after.output(start);
+        assert_eq!(
+            after.wait_for(b"e", start + CONPTY_PROMPT_HOLD),
+            Duration::ZERO
+        );
+        assert_eq!(after.wait_for(b"\r", start), Duration::ZERO);
+        after.output(start);
+        assert_eq!(
+            after.wait_for(b"x", start + Duration::from_secs(1)),
+            Duration::ZERO
+        );
+    }
+
+    #[test]
+    fn a_cursor_answer_behind_conpty_neither_waits_nor_counts_as_the_first_key() {
+        let start = Instant::now();
+        let mut after = AfterConPtyOutput::new(true);
+        after.output(start);
+        assert_eq!(after.wait_for(b"\x1b[1;1R", start), Duration::ZERO);
+        assert_eq!(after.wait_for(b"e", start), CONPTY_PROMPT_HOLD);
+    }
+
+    #[test]
+    fn nothing_waits_where_there_is_no_conpty() {
+        let start = Instant::now();
+        let mut after = AfterConPtyOutput::new(false);
+        after.output(start);
+        assert_eq!(after.wait_for(b"e", start), Duration::ZERO);
+        assert_eq!(after.wait_for(b"\r", start), Duration::ZERO);
+        after.output(start);
+        assert_eq!(after.wait_for(b"l", start), Duration::ZERO);
+        // A server's session never feeds it, and holds nothing either.
+        let mut server = AfterConPtyOutput::default();
+        server.output(start);
+        assert_eq!(server.wait_for(b"e", start), Duration::ZERO);
+        // A local session holds only where its pseudo-terminal is ConPTY.
+        let mut local = AfterConPtyOutput::local();
+        local.output(start);
+        let expected = if cfg!(windows) {
+            CONPTY_PROMPT_HOLD
+        } else {
+            Duration::ZERO
+        };
+        assert_eq!(local.wait_for(b"e", start), expected);
     }
 }

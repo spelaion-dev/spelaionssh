@@ -223,30 +223,17 @@ async fn a_local_container_s_shell_opens_behind_a_pseudo_terminal_and_answers() 
         .open_local_container(&engines, target("app", ContainerSession::Shell), SIZE)
         .expect("the shell opens");
     let view = View::attach(&core, session);
-    view.until("the container's prompt", |view| {
-        let text = view.text();
-        text.contains("# ") || text.contains("$ ")
-    })
-    .await;
-    // `docker exec -it` loses what is typed in its first moments, its prompt already shown
-    // (its output is attached before its input): Enter again, as a person would, until the
-    // shell answers with a second prompt; then the command.
-    let prompts = |view: &View| {
-        let text = view.text();
-        text.matches("# ").count() + text.matches("$ ").count()
-    };
-    let answered = tokio::time::timeout(LIMIT, async {
-        while prompts(&view) < 2 {
-            core.write(session, b"\r".to_vec(), InputOrigin::View(view.id));
-            tokio::time::sleep(Duration::from_millis(500)).await;
+    // Looked at every few milliseconds: a key typed within 60 ms of the prompt was the one lost.
+    let prompt = tokio::time::timeout(LIMIT, async {
+        while !(view.text().contains("# ") || view.text().contains("$ ")) {
+            tokio::time::sleep(Duration::from_millis(2)).await;
         }
     })
     .await;
-    assert!(
-        answered.is_ok(),
-        "the shell never answered: {:?}",
-        view.text()
-    );
+    assert!(prompt.is_ok(), "no prompt: {:?}", view.text());
+    // Typed the moment the prompt shows, at once: BusyBox drops keys that reach it with its
+    // cursor answer, which ConPTY gives it on Windows; the core holds the first key a moment
+    // after the prompt (SSH-214), so none is lost and nothing is typed again.
     core.write(
         session,
         b"echo in-container-$((6*7))\r".to_vec(),

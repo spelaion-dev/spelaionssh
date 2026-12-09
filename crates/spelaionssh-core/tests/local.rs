@@ -5,8 +5,10 @@
 //!
 //! What they check: output and the exit status; a resize the program sees; a flood with a view
 //! that acknowledges slowly; that a session with no view gets past ConPTY's cursor query; and
-//! that closing the session leaves no process behind, not even one the program started; and
-//! that its connection log tells what started and how it ended.
+//! that closing the session leaves no process behind, not even one the program started; that
+//! its connection log tells what started and how it ended; and that keys typed the moment a
+//! prompt appears arrive whole and in order, the first one held at most a moment behind
+//! ConPTY (SSH-214).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -69,6 +71,16 @@ fn stand_in() {
             print!("started-grandchild\r\n");
             std::io::stdout().flush().unwrap();
             std::thread::sleep(Duration::from_secs(600));
+        }
+        // A prompt, then the line typed after it, as it arrived.
+        Some("prompt") => {
+            print!("ready> ");
+            std::io::stdout().flush().unwrap();
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line).unwrap();
+            print!("got:{}:end\r\n", line.trim_end());
+            std::io::stdout().flush().unwrap();
+            std::thread::sleep(Duration::from_secs(5));
         }
         Some("heartbeat") => {
             let file = &rest[1];
@@ -195,6 +207,52 @@ async fn read_until(core: &Core, session: SessionId, wanted: &str, pause: Durati
         bytes,
         batches,
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_typed_as_the_prompt_appears_arrive_whole_and_in_order() {
+    let (core, _dir) = core();
+    let session = core
+        .open_local(stand_in_program(&["prompt"]), SIZE)
+        .expect("the stand-in starts");
+    let (sender, mut received) = mpsc::unbounded_channel();
+    let view = core
+        .attach(session, Arc::new(View { sender }))
+        .expect("the session exists");
+    let mut text = String::new();
+    let mut typed: Option<Instant> = None;
+    tokio::time::timeout(LIMIT, async {
+        while let Some(batch) = received.recv().await {
+            // As xterm.js does: a terminal answers where its cursor is (ConPTY asks first).
+            if batch.bytes.windows(4).any(|w| w == b"\x1b[6n") {
+                core.write(session, b"\x1b[1;1R".to_vec(), InputOrigin::View(view));
+            }
+            text.push_str(&String::from_utf8_lossy(&batch.bytes));
+            core.acknowledge(view, batch.end());
+            // Typed the moment the prompt shows, key by key, as a terminal sends them: behind
+            // ConPTY the first waits a moment after the prompt (SSH-214), and the others wait
+            // behind it, never before it.
+            if typed.is_none() && text.contains("ready> ") {
+                typed = Some(Instant::now());
+                for key in ["e", "c", "h", "o", " ", "4", "2", "\r"] {
+                    core.write(session, key.as_bytes().to_vec(), InputOrigin::View(view));
+                }
+            }
+            if text.contains(":end") {
+                return;
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no answer to the typed line in time: {text:?}"));
+    assert!(
+        text.contains("got:echo 42:end"),
+        "the keys arrived as {text:?}"
+    );
+    // Held a moment at most, however slow the machine.
+    let took = typed.expect("typed").elapsed();
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    core.close(session);
 }
 
 /// The state `session` stops in, once it is not connecting or connected.

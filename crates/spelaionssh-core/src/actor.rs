@@ -196,6 +196,7 @@ pub(crate) async fn run(start: Start) {
         typing,
         last_sent: None,
         after_answer: crate::settle::AfterAnswer::default(),
+        after_conpty: crate::settle::AfterConPtyOutput::default(),
         container,
         group_typed: None,
     };
@@ -277,6 +278,7 @@ pub(crate) async fn run_local(start: StartLocal) {
         typing,
         last_sent: None,
         after_answer: crate::settle::AfterAnswer::default(),
+        after_conpty: crate::settle::AfterConPtyOutput::default(),
         container: None,
         group_typed: None,
     };
@@ -324,6 +326,9 @@ struct Actor {
     /// The last cursor position answer a view sent: the input right after it waits a moment,
     /// so a shell that drops keys right after it (BusyBox's) gets them (SSH-184).
     after_answer: crate::settle::AfterAnswer,
+    /// Behind ConPTY, the program's last output: the first input after the start or an Enter
+    /// waits a moment after it, as after an answer ConPTY gave itself (SSH-214).
+    after_conpty: crate::settle::AfterConPtyOutput,
     /// A container or pod session's container (SSH-94, SSH-104): asked about when its program
     /// ends.
     container: Option<crate::containers::InContainer>,
@@ -972,6 +977,7 @@ impl Actor {
             }
         };
         self.set_state(SessionState::Connected);
+        self.after_conpty = crate::settle::AfterConPtyOutput::local();
         let exit_status = loop {
             // The slowest view holds the session back, and with it the program.
             let held_back = self.views.held_back(self.output.end());
@@ -1010,6 +1016,7 @@ impl Actor {
     /// What the local program wrote. ConPTY's cursor query is answered here while no view
     /// is attached to answer it (ADR-015): with none, ConPTY would send nothing more.
     fn local_output(&mut self, bytes: &[u8], pty: &mut crate::local::LocalPty) {
+        self.after_conpty.output(Instant::now());
         self.emit(bytes);
         if self.views.is_empty() && crate::local::asks_for_the_cursor(bytes) {
             let (row, col) = self.screen.cursor();
@@ -1242,13 +1249,19 @@ impl Actor {
     /// The person typed into this session from a view: the other sessions slow down for a
     /// moment (SSH-112). An agent's input or the command bar's does not count.
     /// A view's input right after its terminal answered where the cursor is waits out the
-    /// moment in which BusyBox's shell drops keys (SSH-184); any other goes at once.
+    /// moment in which BusyBox's shell drops keys (SSH-184), and so does, behind ConPTY, the
+    /// first one after the start or an Enter, after the program's output (SSH-214); any other
+    /// goes at once. It is held, never dropped: what comes after it waits behind it.
     /// `from_a_view` is input from a person's terminal: a view's own, or its group's.
     async fn settle(&mut self, bytes: &[u8], from_a_view: bool) {
         if !from_a_view {
             return;
         }
-        let wait = self.after_answer.wait_for(bytes, Instant::now());
+        let now = Instant::now();
+        let wait = self
+            .after_answer
+            .wait_for(bytes, now)
+            .max(self.after_conpty.wait_for(bytes, now));
         if !wait.is_zero() {
             tokio::time::sleep(wait).await;
         }
