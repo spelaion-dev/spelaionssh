@@ -111,7 +111,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { CommandBar } from "./components/CommandBar";
 import { useAtHand } from "./components/AtHand";
 import { ReviewChanges } from "./components/ReviewChanges";
-import { openingOf, serversMenu } from "./atHand";
+import { openingOf, serversMenu, teamOfServer } from "./atHand";
 import type { Team } from "./tree";
 import type { SidebarRequest } from "./components/Sidebar";
 import { chooseTheme } from "./theme";
@@ -547,8 +547,13 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     if (opener !== null) startToolOf(connection.key, opener.name);
     else openConnection(connection);
   };
-  const openAtHand = (connection: Connection) => {
-    const opening = openingOf(connection, serversTree?.teams ?? []);
+  const openAtHand = async (connection: Connection) => {
+    const teams = serversTree?.teams ?? [];
+    const team = teamOfServer(connection, teams);
+    // A team folder's changes as the core reads them now (SSH-242): an untrusted or unreachable
+    // folder has none to review, and the core says why its server does not connect.
+    const review = team === null ? null : await commands.teamFolderReview(team.item.root);
+    const opening = openingOf(connection, teams, review?.status === "ok" ? review.data.length : null);
     switch (opening.kind) {
       case "open":
         openServer(connection);
@@ -1404,7 +1409,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       <TitleBar
         servers={menuNodes}
         serversRequest={serversRequest}
-        onOpenServer={(connection) => openAtHandRef.current(connection)}
+        onOpenServer={(connection) => void openAtHandRef.current(connection)}
         onSearch={() => setPaletteOpen(true)}
         onNewConnection={() => askSidebar("add")}
         onImport={() => askSidebar("import")}
@@ -1438,7 +1443,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           onOpenMany={requestOpenMany}
           folderHasConnected={(team, path) => folderHasConnected(connected, team, path)}
           atHand={atHand}
-          onOpenAtHand={openAtHand}
+          onOpenAtHand={(connection) => void openAtHand(connection)}
         />
       )}
       {panel.kind === "transfers" && <TransfersPanel transfers={transfers} onHide={() => setPanel(HIDDEN)} />}
@@ -1665,7 +1670,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           onCancel={() => setPaletteOpen(false)}
           onOpenServer={(connection) => {
             setPaletteOpen(false);
-            requestAnimationFrame(() => openAtHandRef.current(connection));
+            requestAnimationFrame(() => void openAtHandRef.current(connection));
           }}
           onRun={(id) => {
             setPaletteOpen(false);

@@ -4,7 +4,6 @@
 import type { AtHandItem_Serialize } from "./bindings";
 import type { MenuItem } from "./components/Menu";
 import { type Connection, type ConnectionKey, displayName, sameKey } from "./connections.ts";
-import { teamNeed } from "./teams.ts";
 import type { Folder, Team, Tree } from "./tree.ts";
 
 /** The pinned servers in the order they were pinned, then the recent ones, the latest first;
@@ -32,26 +31,20 @@ export function isEmpty(atHand: AtHand): boolean {
 /** What opening a server from a place other than its tree row asks first: a team folder's server
  *  with changes to review shows the review, and opens once something was accepted; any other
  *  opens as from the tree, where the core says why one of an untrusted folder does not
- *  connect. */
+ *  connect. Whether there are changes is what the core says when the server is opened, never the
+ *  window's copy of the tree, which may be a moment old (SSH-242). */
 export type Opening = { readonly kind: "open" } | { readonly kind: "review"; readonly team: Team };
 
-export function openingOf(connection: Connection, teams: readonly Team[]): Opening {
-  if (connection.key.folder === null) return { kind: "open" };
-  const team = teams.find((candidate) => candidate.item.root === connection.key.folder);
-  if (!team) return { kind: "open" };
-  const need = teamNeed(team.item);
-  switch (need.kind) {
-    case "review":
-      return { kind: "review", team };
-    case "none":
-    case "trust":
-    case "unreachable":
-      return { kind: "open" };
-    default: {
-      const unknown: never = need;
-      return unknown;
-    }
-  }
+export function openingOf(connection: Connection, teams: readonly Team[], toReview: number | null): Opening {
+  const team = teamOfServer(connection, teams);
+  return team !== null && toReview !== null && toReview > 0 ? { kind: "review", team } : { kind: "open" };
+}
+
+/** The team folder a server is of, `null` for a personal one (or a folder no longer open): the
+ *  one whose state the core is asked before it opens. */
+export function teamOfServer(connection: Connection, teams: readonly Team[]): Team | null {
+  if (connection.key.folder === null) return null;
+  return teams.find((candidate) => candidate.item.root === connection.key.folder) ?? null;
 }
 
 /** One entry of the Servers menu (the title bar's, SSH-235): a server, a folder of the tree (a
