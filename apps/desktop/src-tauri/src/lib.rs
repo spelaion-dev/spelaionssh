@@ -8,6 +8,7 @@
 
 mod agents;
 mod at_hand;
+mod command_bar;
 mod connections;
 mod containers;
 mod edits;
@@ -122,6 +123,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             sessions::open_quick_session,
             sessions::open_local_shell,
             sessions::local_shells,
+            command_bar::send_line,
+            command_bar::command_history,
             sessions::session_log,
             sessions::save_session_log,
             schemes::color_schemes,

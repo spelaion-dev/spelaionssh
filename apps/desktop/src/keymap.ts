@@ -43,7 +43,8 @@ export type CommandId =
   | "group_tab"
   | "leave_group"
   | "next_region"
-  | "previous_region";
+  | "previous_region"
+  | "command_bar";
 
 /** A command: its id and its key by default (`""` for none, offered in the palette only). */
 export type CommandSpec = { readonly id: CommandId; readonly keys: string };
@@ -90,6 +91,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: "local_shell_beside", keys: "" },
   { id: "group_tab", keys: "" },
   { id: "leave_group", keys: "" },
+  { id: "command_bar", keys: "" },
 ];
 
 /** The panes' own keys (SSH-40, as Windows Terminal has them), which work whatever the
@@ -312,6 +314,7 @@ export function needsTab(id: CommandId): boolean {
     case "new_local_shell":
     case "next_region":
     case "previous_region":
+    case "command_bar":
       return false;
     default: {
       const unknown: never = id;

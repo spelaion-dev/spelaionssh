@@ -16,6 +16,23 @@
     "telnet": "Telnet",
     "local": "Local shell"
   },
+  "commandBar": {
+    "label": "Command bar",
+    "sendTo": "Send to",
+    "noSessions": "No session is open.",
+    "notConnected": "not connected",
+    "line": "The line to send",
+    "placeholder": "A line, then Enter: it goes to the sessions ticked, and to nobody else",
+    "send": "Send line",
+    "close": "Close the command bar",
+    "sent": "Sent to {{sent}}.",
+    "sentSkipped": "Sent to {{sent}}. Not connected, so skipped (they will not get it later): {{skipped}}.",
+    "notOneLine": "Not sent: the command bar sends one line, with no line break or control character.",
+    "gone": "Not sent: a session ticked has closed. Check the list and send again.",
+    "askTitle": "Send to production servers?",
+    "askBody": "These ask first, as their environment type says: {{names}}. The line runs on each of them, and on the other sessions ticked.",
+    "askConfirm": "Send line"
+  },
   "localShell": {
     "title": "Local shell",
     "name": "Local shell",
@@ -143,7 +160,8 @@
       "startTool": "open the server in the tool",
       "changeTool": "change the tool",
       "readTools": "read your tools",
-      "saveTools": "save your tools"
+      "saveTools": "save your tools",
+      "send": "send the line"
     },
     "internal": "an internal error in {{command}}. Try again; if it happens again, please report it.",
     "noPersonalFolder": "the personal folder was not found. Set SPELAION_USER_DIR to the folder to use.",
@@ -1091,7 +1109,8 @@
       "next_region": "Move the focus to the next region",
       "previous_region": "Move the focus to the previous region",
       "servers_menu": "Servers menu",
-      "pods": "Show or hide the server's Kubernetes"
+      "pods": "Show or hide the server's Kubernetes",
+      "command_bar": "Show or hide the command bar"
     },
     "servers": "Pinned and recent servers",
     "commandsGroup": "Commands",

@@ -29,6 +29,7 @@ pub mod at_hand;
 mod before_connect;
 mod charset;
 pub mod check;
+pub mod command_bar;
 mod connection_log;
 pub mod containers;
 mod core;
@@ -67,6 +68,7 @@ pub mod x_server;
 
 pub use crate::core::{CheckError, Core, PersonAction, Subscription};
 pub use check::{CheckOutcome, CheckPart, CheckStep, ConnectionCheck};
+pub use command_bar::{LineError, LineSent, Sending};
 pub use connection_log::LogLine;
 pub use event::{CoreEvent, SessionNotice, StartDirectoryProblem};
 pub use groups::{GroupError, InputGroup, Joining};

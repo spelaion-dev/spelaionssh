@@ -16,6 +16,23 @@
     "telnet": "Telnet",
     "local": "Shell local"
   },
+  "commandBar": {
+    "label": "Barra de comandos",
+    "sendTo": "Enviar a",
+    "noSessions": "No hay ninguna sesión abierta.",
+    "notConnected": "sin conexión",
+    "line": "La línea que enviar",
+    "placeholder": "Una línea y Enter: va a las sesiones marcadas, y a nadie más",
+    "send": "Enviar línea",
+    "close": "Cerrar la barra de comandos",
+    "sent": "Enviada a {{sent}}.",
+    "sentSkipped": "Enviada a {{sent}}. Sin conexión, así que se omiten (no la recibirán después): {{skipped}}.",
+    "notOneLine": "No se ha enviado: la barra de comandos envía una sola línea, sin saltos de línea ni caracteres de control.",
+    "gone": "No se ha enviado: una de las sesiones marcadas se ha cerrado. Revisa la lista y vuelve a enviarla.",
+    "askTitle": "¿Enviar a servidores de producción?",
+    "askBody": "Estos preguntan antes, como dice su tipo de entorno: {{names}}. La línea se ejecuta en cada uno, y en las demás sesiones marcadas.",
+    "askConfirm": "Enviar línea"
+  },
   "localShell": {
     "title": "Shell local",
     "name": "Shell local",
@@ -143,7 +160,8 @@
       "startTool": "abrir el servidor en la herramienta",
       "changeTool": "cambiar la herramienta",
       "readTools": "leer tus herramientas",
-      "saveTools": "guardar tus herramientas"
+      "saveTools": "guardar tus herramientas",
+      "send": "enviar la línea"
     },
     "internal": "un error interno en {{command}}. Vuelve a intentarlo; si se repite, avísanos.",
     "noPersonalFolder": "no se encontró la carpeta personal. Indica en SPELAION_USER_DIR qué carpeta usar.",
@@ -1091,7 +1109,8 @@
       "next_region": "Llevar el foco a la región siguiente",
       "previous_region": "Llevar el foco a la región anterior",
       "servers_menu": "Menú de servidores",
-      "pods": "Mostrar u ocultar el Kubernetes del servidor"
+      "pods": "Mostrar u ocultar el Kubernetes del servidor",
+      "command_bar": "Mostrar u ocultar la barra de comandos"
     },
     "servers": "Servidores fijados y recientes",
     "commandsGroup": "Comandos",

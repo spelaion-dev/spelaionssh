@@ -59,7 +59,8 @@ export type Action =
   | "startTool"
   | "changeTool"
   | "readTools"
-  | "saveTools";
+  | "saveTools"
+  | "send";
 
 function actionText(t: TFunction<"shell">, action: Action): string {
   switch (action) {
@@ -158,7 +159,9 @@ function actionText(t: TFunction<"shell">, action: Action): string {
     case "readTools":
       return t("shell:errors.actions.readTools");
     case "saveTools":
-      return t("shell:errors.actions.saveTools");
+      return t("shell:errors.actions.saveTools")
+    case "send":
+      return t("shell:errors.actions.send");
     case "download":
       return t("shell:errors.actions.download");
     case "upload":

@@ -101,6 +101,7 @@ const BIG_FILE = "spelaion-smoke-big.bin";
 const SHELLS = {
   sh: {
     setMark: "SMOKE_MARK=mark-$((40 + 1))",
+    bar: "echo bar-$((40 + 2))",
     echoMark: "echo $SMOKE_MARK",
     program: "top -d 1",
     // procps' top, or busybox's.
@@ -115,6 +116,7 @@ const SHELLS = {
   },
   cmd: {
     setMark: "set SMOKE_MARK=mark-4^1",
+    bar: "echo bar^-42",
     echoMark: "echo %SMOKE_MARK%",
     program: "ping -t 127.0.0.1",
     running: String.raw`/^Reply from/`,
@@ -787,6 +789,55 @@ async function inputGroupAcrossWindows(page) {
   await page.waitFor("the new window closed", `window.__TAURI_INTERNALS__.invoke('other_windows').then((w) => w.length === 0)`);
   await page.clickButton(leave, { label: true });
   await page.waitFor("no marker on the first member", `!${MARKER}`);
+}
+
+/** SSH-44 (WORK-5): the command bar sends a line to exactly the sessions ticked. Two panes of
+ *  the same server; only the second is ticked; its output shows the line's, and the first
+ *  pane's never does. */
+async function commandBar(page) {
+  const PANES = `[...document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host')]`;
+  const rowsOf = (n) => `[...(${PANES}[${n}]?.querySelectorAll('.xterm-rows > div') ?? [])].map((r) => r.textContent.trim())`;
+  await driver.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: '+', altKey: true, shiftKey: true, bubbles: true }))`);
+  await page.waitFor(
+    "a second pane of the same server, both connected",
+    `${PANES}.length === 2 && (() => { const s = [...document.querySelectorAll('.tab-panel:not([hidden]) .session-status')]; return s.length === 2 && s.every((e) => e.innerText.includes('Connected')); })()`,
+  );
+  await fromPalette(page, "Show or hide the command bar");
+  await page.waitFor("the command bar", `!!document.querySelector('.command-bar')`);
+  // The newest session of the server is the second pane's: the bar lists them in the order
+  // they opened, numbered when they share a name.
+  const TARGET = `[...document.querySelectorAll('.command-bar-target')].filter((t) => t.textContent.startsWith('Smoke password')).at(-1)`;
+  const second = await page.mark("the second pane's session in the bar", `${TARGET}?.querySelector('input')`);
+  const chosen = await driver.evaluate(`${TARGET}.querySelector('label').firstChild.textContent`);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(second)}).click()`);
+  const line = await page.mark("the command bar's line", `document.querySelector('.command-bar-line')`);
+  await driver.typeInto(line, SHELL.bar);
+  await driver.pressEnter(line);
+  await page.waitFor("the bar saying where the line went", `document.querySelector('.command-bar-status')?.textContent === ${JSON.stringify(`Sent to ${chosen}.`)}`);
+  await page.waitFor(`"bar-42" in the second pane`, `${rowsOf(1)}.includes('bar-42')`);
+  await page.shot("05kc-command-bar");
+  const first = await driver.evaluate(rowsOf(0));
+  if (first.includes("bar-42")) throw new Error(`the line reached a session that was not ticked: ${JSON.stringify(first)}`);
+  log("the command bar's line reached the ticked session, and only it");
+  // Escape in its line closes the bar; the second pane closes, asking first.
+  await driver.evaluate(`document.querySelector(${JSON.stringify(line)}).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  await page.waitFor("the command bar closed", `!document.querySelector('.command-bar')`);
+  await pressCtrlShift("W");
+  await page.waitFor("the question before closing a live session", `document.querySelector('dialog[open]')?.innerText`);
+  const confirm = await page.mark("the confirmation's action", `document.querySelector('dialog[open] .button-danger, dialog[open] .button-primary')`);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(confirm)}).click()`);
+  await page.waitFor("one pane again", `${PANES}.length === 1`);
+  // The pane left draws its terminal anew, and what is typed in it goes nowhere until its view
+  // has caught up (ADR-020): the next step types at once, so this one ends when that pane
+  // answers a line typed in it.
+  const answered = () => driver.evaluate(`${rowsOf(0)}.filter((r) => r === 'bar-42').length`);
+  const before = await answered();
+  for (let attempt = 1; (await answered()) === before; attempt += 1) {
+    if (attempt > 10) throw new Error("the pane left never answered a line typed in it");
+    await page.typeInTerminal(SHELL.bar);
+    const until = Date.now() + 2_000;
+    while ((await answered()) === before && Date.now() < until) await new Promise((done) => setTimeout(done, 100));
+  }
 }
 
 /** SSH-149 (SSH-48): settings saved in one window apply at once in another, and in the session
@@ -1553,6 +1604,9 @@ async function scenario(page) {
 
   step = "a local shell opens beside the remote session, and in a tab of its own (SSH-108)";
   await localShell(page);
+
+  step = "the command bar sends a line to exactly the sessions ticked (SSH-44)";
+  await commandBar(page);
 
   step = "move a running top to a new window and back, with no reconnect";
   await moveTopAndBack(page);
