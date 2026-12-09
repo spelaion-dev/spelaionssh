@@ -810,6 +810,16 @@ button {
 .dialog-note {
   color: var(--muted);
 }
+/* The servers "Open N servers?" names (SSH-138): every one, scrolling past ten rows. */
+.open-many-list {
+  max-height: calc(10 * var(--control-sm));
+  margin: 0;
+  padding: var(--space-xs) var(--space-xl);
+  overflow-y: auto;
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+  line-height: var(--control-sm);
+}
 .dialog-error {
   display: flex;
   align-items: flex-start;

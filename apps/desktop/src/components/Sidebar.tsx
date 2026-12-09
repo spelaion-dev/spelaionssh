@@ -18,6 +18,7 @@ import {
 } from "../connections";
 import { badgeClass, environmentName } from "../environment";
 import { errorText } from "../errorText";
+import { openable, type OpenAs, serversUnder } from "../openMany";
 import { openerOf, setupText, toolName, toolsOf } from "../tools";
 import { shownKeys } from "../keymap";
 import { LIST_KEYS } from "../shortcuts";
@@ -114,6 +115,7 @@ export function Sidebar({
   openSessions,
   onGroupFolder,
   folderHasConnected,
+  onOpenMany,
   atHand,
   onOpenAtHand,
 }: {
@@ -141,6 +143,9 @@ export function Sidebar({
   onGroupFolder: (team: string | null, path: string) => void;
   /** Whether that folder has a connected session to put in a group. */
   folderHasConnected: (team: string | null, path: string) => boolean;
+  /** Opens several servers at once (SSH-138): a folder's, or what the filter shows; as tabs or
+   *  as a grid, and in one input group when `group` says so. */
+  onOpenMany: (servers: readonly Connection[], as: OpenAs, group: boolean) => void;
   /** The pinned and recent servers, shown above the tree (SSH-137). */
   atHand: AtHand;
   /** Opens one of them: a team folder's server with changes to review shows the review first. */
@@ -164,6 +169,8 @@ export function Sidebar({
   }, [quickFocus]);
   // The menu of New connection's arrow: the other ways to add one.
   const [addMenu, setAddMenu] = useState<{ readonly x: number; readonly y: number } | null>(null);
+  /** The menu that opens every server the filter shows (SSH-138). */
+  const [shownMenu, setShownMenu] = useState<{ readonly x: number; readonly y: number } | null>(null);
   // A command of the palette opens one of this panel's dialogs, or the quick connect field.
   useEffect(() => {
     if (!request) return;
@@ -415,6 +422,18 @@ export function Sidebar({
   /** Saved while its editor stays open (to test it): the tree shows it as it is now. */
   const afterChanged = (key: ConnectionKeyItem_Serialize) => void reload(key);
 
+  /** "Open all…" for these servers (SSH-138): as tabs, as a grid, or as a grid typing together.
+   *  Only those that open in a terminal count; with none, the items are off. */
+  const openManyItems = (servers: readonly Connection[]): MenuItem[] => {
+    const count = openable(servers, (connection) => openerOf(connection) !== null).length;
+    const many = String(count);
+    return [
+      { id: "openAllTabs", label: t("openMany.tabs", { count: many }), disabled: count === 0, onSelect: () => onOpenMany(servers, "tabs", false) },
+      { id: "openAllGrid", label: t("openMany.grid", { count: many }), disabled: count === 0, onSelect: () => onOpenMany(servers, "grid", false) },
+      { id: "openAllGroup", label: t("openMany.gridGroup", { count: many }), disabled: count === 0, onSelect: () => onOpenMany(servers, "grid", true) },
+    ];
+  };
+
   const menuItems = (row: Row): MenuItem[] => {
     if (row.kind === "folder" || row.kind === "team") {
       const items: MenuItem[] = [
@@ -423,6 +442,7 @@ export function Sidebar({
           : { id: "expand", label: t("tree.expand"), onSelect: () => toggleRow(row, true) },
       ];
       const [team, path] = row.kind === "team" ? [row.team.item.root, ""] : [row.folder.team, row.folder.path];
+      items.push(...openManyItems(serversUnder(row.kind === "team" ? row.team.root : row.folder)));
       items.push({
         id: "groupOpen",
         label: t("groups.folder"),
@@ -730,6 +750,23 @@ export function Sidebar({
               {filterKeys}
             </kbd>
           )}
+          {/* What the filter shows, opened at once (SSH-138). */}
+          {terms.length > 0 && serverCount(rows) > 0 && (
+            <button
+              type="button"
+              className="icon-button tree-filter-open"
+              aria-label={t("openMany.shown")}
+              title={t("openMany.shown")}
+              aria-haspopup="menu"
+              aria-expanded={shownMenu !== null}
+              onClick={(event) => {
+                const box = event.currentTarget.getBoundingClientRect();
+                setShownMenu({ x: box.left, y: box.bottom });
+              }}
+            >
+              <Icon name="openMany" />
+            </button>
+          )}
         </div>
       )}
       {state.kind === "loading" && <p className="sidebar-status">{t("connections.loading")}</p>}
@@ -844,6 +881,15 @@ export function Sidebar({
             },
           ]}
           onClose={() => setAddMenu(null)}
+        />
+      )}
+      {shownMenu && (
+        <Menu
+          x={shownMenu.x}
+          y={shownMenu.y}
+          label={t("openMany.shown")}
+          items={openManyItems(rows.flatMap((row) => (row.kind === "server" ? [row.connection] : [])))}
+          onClose={() => setShownMenu(null)}
         />
       )}
       {menu && (

@@ -324,6 +324,10 @@ reopen_sessions = false         # restored tabs connect at start, only after a c
 [closing]
 ask = "live_session"            # live_session or several
 
+[opening]
+ask_above = 10                  # opening more servers than this at once (a folder, what the
+                                # filter shows) asks first, with their list; 1 to 500
+
 [connection]
 keepalive_interval = 15         # seconds, for a server that sets none; 0 sends none
 lock_unused_keys_after = 0      # minutes a key unlocked until the app closes may go unused

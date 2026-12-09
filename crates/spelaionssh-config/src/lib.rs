@@ -130,11 +130,12 @@ pub use settings::{
     Appearance, Bell, CloseQuestion, Closing, ConnectionDefaults, CursorShape, FONT_SIZES,
     FileSettings, INTERFACE_SIZES, InvalidSetting, KubernetesSettings, LanguageChoice,
     LocalShellSettings, MAX_KEEPALIVE_INTERVAL, MAX_LOCK_UNUSED_KEYS_AFTER, MAX_SCROLLBACK,
-    MAX_WINDOW_TITLE, MiddleButton, Mouse, OnOutput, Renderer, RightButton, SETTINGS_FILE,
-    SETTINGS_SCHEMA_URL, SETTINGS_SCHEMA_VERSION, Scrolling, SettingProblem, Settings,
-    SettingsError, ShortcutProblem, SidebarSide, TabSettings, TerminalSettings, Theme,
-    TreeSettings, UpdateSettings, WINDOW_TITLE_PLACEHOLDERS, XServerSettings, XServerStart,
-    load_settings, parse_settings, save_settings, settings_path, settings_schema,
+    MAX_WINDOW_TITLE, MiddleButton, Mouse, OPEN_ASK_ABOVE, OnOutput, Opening, Renderer,
+    RightButton, SETTINGS_FILE, SETTINGS_SCHEMA_URL, SETTINGS_SCHEMA_VERSION, Scrolling,
+    SettingProblem, Settings, SettingsError, ShortcutProblem, SidebarSide, TabSettings,
+    TerminalSettings, Theme, TreeSettings, UpdateSettings, WINDOW_TITLE_PLACEHOLDERS,
+    XServerSettings, XServerStart, load_settings, parse_settings, save_settings, settings_path,
+    settings_schema,
 };
 pub use snippets::{
     ExportedSnippet, SNIPPET_SCHEMA_URL, SNIPPETS_DIR, SNIPPETS_EXPORT_SCHEMA_URL, ServerField,

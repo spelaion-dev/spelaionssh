@@ -14,6 +14,7 @@ const PADLOCKS: Record<ExchangeTone, IconName> = {
 import { problemText } from "./problems";
 import { openerOf } from "./tools";
 import { folderHasConnected, groupOf, joinOrder, sessionsInFolder } from "./inputGroups";
+import { asksBeforeOpening, columnOf, gathered, inTurns, OPEN_AT_ONCE, openable, type OpenAs, type OpenMany, openedMany, rowOf, settled, spread } from "./openMany";
 import type { MenuItem } from "./components/Menu";
 import {
   type CommandError,
@@ -55,6 +56,7 @@ import {
   addedTab,
   closed,
   displayName,
+  keyText,
   NO_TABS,
   opened,
   openedFiles,
@@ -768,7 +770,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   /** Puts `sessions` in the input group `group`, or in a new one (`null`), one after another
    *  (ADR-009, SSH-43). The core refuses a server that asks first until the person agreed:
    *  those are gathered and one question names them all; `agreed` is that question's yes. */
-  const joinSessions = async (sessions: readonly number[], group: number | null, agreed: boolean) => {
+  const joinSessions = async (sessions: readonly number[], group: number | null, agreed: boolean): Promise<number | null> => {
     let into = group;
     let size = group === null ? 0 : (groupsRef.current.find((candidate) => candidate.group === group)?.members.length ?? 0);
     const asking: { readonly session: number; readonly name: string }[] = [];
@@ -781,10 +783,146 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         asking.push({ session, name: result.error.name });
       } else {
         setGrouping({ kind: "failed", text: errorText(t, "joinGroup", result.error) });
-        return;
+        return into;
       }
     }
-    if (asking.length > 0) setGrouping({ kind: "asking", group: into, asking, size: size + asking.length });
+    if (asking.length > 0) setGrouping({ kind: "asking", group: into, asking, next: [], size: size + asking.length });
+    return into;
+  };
+
+  /** Answers the question before a server that asks first joins (ADR-009): a yes joins it; then
+   *  the next server waiting asks its own question, one after another (SSH-138). */
+  const answerJoin = async (yes: boolean) => {
+    if (grouping.kind !== "asking") return;
+    const { asking, group, next, size } = grouping;
+    setGrouping({ kind: "none" });
+    const into = yes ? await joinSessions(asking.map((asked) => asked.session), group, true) : group;
+    const [first, ...rest] = next;
+    if (first) setGrouping({ kind: "asking", group: into, asking: [first], next: rest, size: yes ? size + 1 : size });
+  };
+
+  /** The servers asked to open at once, above the number the settings say: their list, before
+   *  anything opens (SSH-138). */
+  const [openingMany, setOpeningMany] = useState<OpenMany | null>(null);
+  /** Opens several servers at once (SSH-138, WORK-10): only those that open in a terminal, and
+   *  above the settings' number only once the person said yes to their list. */
+  const requestOpenMany = (servers: readonly Connection[], as: OpenAs, group: boolean) => {
+    const list = openable(servers, (connection) => openerOf(connection) !== null);
+    if (list.length === 0) return;
+    if (asksBeforeOpening(list.length, settingsRef.current?.openAskAbove ?? 10)) setOpeningMany({ servers: list, as, group });
+    else void openMany({ servers: list, as, group });
+  };
+  /** The state session `session` reaches once its connecting is over (SSH-138): the core opens a
+   *  session at once and connects it after, so a turn of "open several" lasts until this. */
+  const whenSettled = (session: number) =>
+    new Promise<SessionStateItem>((resolve) => {
+      let done = false;
+      const finish = (state: SessionStateItem) => {
+        if (done || !settled(state)) return;
+        done = true;
+        void listening.then((stop) => stop());
+        resolve(state);
+      };
+      const listening = events.sessionEvent.listen(({ payload }) => {
+        if (payload.event === "changed" && payload.session === session) finish(payload.state);
+        else if (payload.event === "removed" && payload.session === session) finish({ state: "closed" });
+      });
+      // What it is already, once the events are heard: it may have settled before.
+      void listening
+        .then(() => commands.listSessions())
+        .then((result) => {
+          const found = result.status === "ok" ? result.data.find((item) => item.session === session) : undefined;
+          finish(found ? found.state : { state: "closed" });
+        });
+    });
+  /** Every tab or pane is there at once, each showing its own state; their sessions start a
+   *  few at a time, so one that fails or waits for a question holds only its pane. In one input
+   *  group, each joins as it connects; a server that asks first is asked once all have opened,
+   *  one after another, so its question never stacks on a connection's. Nothing is retried. */
+  const openMany = async ({ servers, as, group }: OpenMany) => {
+    const ids = servers.map(() => newTabId());
+    setTabs((now) => openedMany(now, servers, ids, as));
+    let into: number | null = null;
+    let joined = 0;
+    const asking: { readonly session: number; readonly name: string }[] = [];
+    // Joins go one after another: the first one makes the group the others join.
+    let joins: Promise<void> = Promise.resolve();
+    const join = (session: number) => {
+      joins = joins.then(async () => {
+        const result = await commands.joinGroup(session, into, false);
+        if (result.status === "ok") {
+          into = result.data;
+          joined += 1;
+        } else if (result.error.kind === "groupMustAsk") {
+          asking.push({ session, name: result.error.name });
+        }
+        // A session that ended before it joined stays out; its pane says why.
+      });
+      return joins;
+    };
+    const items = servers.map((connection, index) => ({ connection, id: ids[index] ?? -1 }));
+    await inTurns(items, OPEN_AT_ONCE, async ({ connection, id }) => {
+      const result = await commands.openSession(connection.key, OPENING_SIZE);
+      setTabs((now) =>
+        withSession(
+          now,
+          id,
+          result.status === "ok" ? { kind: "open", session: result.data } : { kind: "refused", message: errorText(t, "open", result.error) },
+        ),
+      );
+      if (result.status !== "ok") return;
+      // The turn lasts until it connected or failed. One that did not connect (its host
+      // unreachable) stays out of the group: its pane says why, and the person may add it later.
+      const state = await whenSettled(result.data);
+      if (group && state.state === "connected") await join(result.data);
+    });
+    await joins;
+    if (!group) return;
+    readGroups.current();
+    const [first, ...next] = asking;
+    if (first) setGrouping({ kind: "asking", group: into, asking: [first], next, size: joined + 1 });
+  };
+
+  /** The sessions of the row or column of the focused pane of tab `leader` (SSH-138). */
+  const lineSessions = (leader: number, line: "row" | "column"): number[] => {
+    const group = tabsRef.current.groups.get(leader);
+    if (!group) return [];
+    const ids = line === "row" ? rowOf(group.layout, group.focused) : columnOf(group.layout, group.focused);
+    return ids.flatMap((id) => {
+      const pane = tabsRef.current.tabs.find((candidate) => candidate.id === id);
+      const session = pane ? sessionOf(pane) : null;
+      return session === null ? [] : [session];
+    });
+  };
+  /** A row or column joins the input group of its tab's panes, or a new one when none is in
+   *  one; a server that asks first asks, as always. */
+  const joinLine = (leader: number, line: "row" | "column") => {
+    const sessions = lineSessions(leader, line);
+    const target = sessionsOfTab(leader).map((session) => groupOf(groupsRef.current, session)).find((found) => found !== null) ?? null;
+    void joinSessions(sessions, target?.group ?? null, false);
+  };
+
+  /** The tab menu's items for a grid (SSH-138): gathering every tab into it, spreading it into
+   *  tabs, and its focused pane's row or column joining or leaving the input group. */
+  const gridMenu = (leader: number): MenuItem[] => {
+    const current = tabsRef.current;
+    const split = current.groups.has(leader);
+    const strip = stripTabs(current).length;
+    const items: MenuItem[] = [
+      { id: "gather", label: t("grid.gather"), disabled: strip < 2, onSelect: () => setTabs((now) => gathered(now, leader)) },
+      { id: "spread", label: t("grid.spread"), disabled: !split, onSelect: () => setTabs((now) => spread(now, leader)) },
+    ];
+    if (!split) return items;
+    const row = lineSessions(leader, "row");
+    const column = lineSessions(leader, "column");
+    const inGroup = (sessions: readonly number[]) => sessions.some((session) => groupOf(inputGroups, session) !== null);
+    items.push(
+      { id: "joinRow", label: t("grid.joinRow"), disabled: row.length === 0, onSelect: () => joinLine(leader, "row") },
+      { id: "joinColumn", label: t("grid.joinColumn"), disabled: column.length === 0, onSelect: () => joinLine(leader, "column") },
+      { id: "leaveRow", label: t("grid.leaveRow"), disabled: !inGroup(row), onSelect: () => leaveGroup(row) },
+      { id: "leaveColumn", label: t("grid.leaveColumn"), disabled: !inGroup(column), onSelect: () => leaveGroup(column) },
+    );
+    return items;
   };
 
   /** Takes each of `sessions` out of its input group: one action (WORK-4). */
@@ -1151,6 +1289,12 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         // Not out of a dialog: what is behind it cannot take the focus.
         if (document.querySelector("dialog[open]") === null) moveRegion(document, id === "next_region" ? 1 : -1, regionFocus.current);
         return;
+      case "gather_tabs":
+        if (active !== null) setTabs((now) => gathered(now, active));
+        return;
+      case "spread_panes":
+        if (active !== null) setTabs((now) => spread(now, active));
+        return;
       case "pods":
         if (active !== null) {
           const pane = focusedOf(tabsRef.current.groups, active);
@@ -1264,6 +1408,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           connected={connected}
           openSessions={openSessions}
           onGroupFolder={groupFolder}
+          onOpenMany={requestOpenMany}
           folderHasConnected={(team, path) => folderHasConnected(connected, team, path)}
           atHand={atHand}
           onOpenAtHand={openAtHand}
@@ -1308,6 +1453,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           onToggleFiles={(id) => setTabs((current) => withFilesPanel(current, id, !current.tabs.find((tab) => tab.id === id)?.filesPanel))}
           onMove={(id, to) => setTabs((current) => moved(current, id, to))}
           groupMenu={groupMenu}
+          gridMenu={gridMenu}
           groupOfTab={(id) => {
             for (const session of sessionsOfTab(id)) {
               const group = groupOf(inputGroups, session);
@@ -1587,14 +1733,18 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         <GroupQuestion
           names={grouping.asking.map((asked) => asked.name)}
           size={grouping.size}
-          onCancel={() => setGrouping({ kind: "none" })}
-          onJoin={() => {
-            setGrouping({ kind: "none" });
-            void joinSessions(
-              grouping.asking.map((asked) => asked.session),
-              grouping.group,
-              true,
-            );
+          onCancel={() => void answerJoin(false)}
+          onJoin={() => void answerJoin(true)}
+        />
+      )}
+      {openingMany !== null && (
+        <OpenManyQuestion
+          asked={openingMany}
+          onCancel={() => setOpeningMany(null)}
+          onOpen={() => {
+            const asked = openingMany;
+            setOpeningMany(null);
+            void openMany(asked);
           }}
         />
       )}
@@ -1631,6 +1781,8 @@ type Grouping =
       readonly kind: "asking";
       readonly group: number | null;
       readonly asking: readonly { readonly session: number; readonly name: string }[];
+      /** Servers that ask their own question after this one, in turn (SSH-138). */
+      readonly next: readonly { readonly session: number; readonly name: string }[];
       readonly size: number;
     }
   | { readonly kind: "failed"; readonly text: string };
@@ -1648,6 +1800,32 @@ function GroupQuestion({ names, size, onCancel, onJoin }: { names: readonly stri
         </button>
         <button type="button" className="button button-danger" onClick={onJoin}>
           {t("groups.askJoin")}
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
+/** "Open N servers?" above the number the settings say (SSH-138): how they open, and the list
+ *  of every one. Cancel has the focus. */
+function OpenManyQuestion({ asked, onCancel, onOpen }: { asked: OpenMany; onCancel: () => void; onOpen: () => void }) {
+  const { t } = useTranslation("shell");
+  const count = String(asked.servers.length);
+  const as = asked.as === "tabs" ? t("openMany.asTabs") : asked.group ? t("openMany.asGroup") : t("openMany.asGrid");
+  return (
+    <Dialog title={t("openMany.askTitle", { count })} size="sm" onCancel={onCancel}>
+      <p className="dialog-text">{t("openMany.askBody", { as })}</p>
+      <ul className="open-many-list">
+        {asked.servers.map((connection) => (
+          <li key={keyText(connection.key)}>{displayName(connection)}</li>
+        ))}
+      </ul>
+      <div className="dialog-actions">
+        <button type="button" className="button" data-autofocus onClick={onCancel}>
+          {t("dialog.cancel")}
+        </button>
+        <button type="button" className="button button-primary" onClick={onOpen}>
+          {t("openMany.open", { count })}
         </button>
       </div>
     </Dialog>

@@ -3408,7 +3408,7 @@ export type SessionStateItem_Deserialize = { state: "connecting"; stage: Connect
 export type SessionStateItem_Serialize = { state: "connecting"; stage: ConnectStageItem } | { state: "connected" } | { state: "disconnected"; reason: DisconnectReasonItem_Serialize } | { state: "failed"; failure: FailureItem_Serialize } | { state: "closed" };
 
 /**  Why a setting cannot have its value; the setting itself is named beside it. */
-export type SettingProblemItem = { kind: "interfaceSize"; found: number } | { kind: "fontName" } | { kind: "fontSize"; found: number } | { kind: "scrollback"; found: number } | { kind: "termType" } | { kind: "schemeName" } | { kind: "windowTitle" } | { kind: "unknownPlaceholder"; placeholder: string } | { kind: "keepaliveInterval"; found: number } | { kind: "x11Display"; display: string } | { kind: "lockUnusedKeys"; found: number } | { kind: "controlCharacter" } | { kind: "argumentsWithoutProgram" } | { kind: "notFullPath"; path: string } | { kind: "logFolderNotFullPath" } | { kind: "logFileNameLength"; max: number } | { kind: "logFileNameSeparator" } | { kind: "unclosedPlaceholder" } | { kind: "unknownLogPlaceholder"; placeholder: string; known: string[] } | { kind: "notCommandId"; command: string } | { kind: "shortcut"; command: string; problem: ShortcutProblemItem };
+export type SettingProblemItem = { kind: "interfaceSize"; found: number } | { kind: "fontName" } | { kind: "fontSize"; found: number } | { kind: "scrollback"; found: number } | { kind: "termType" } | { kind: "schemeName" } | { kind: "windowTitle" } | { kind: "unknownPlaceholder"; placeholder: string } | { kind: "openAskAbove"; found: number } | { kind: "keepaliveInterval"; found: number } | { kind: "x11Display"; display: string } | { kind: "lockUnusedKeys"; found: number } | { kind: "controlCharacter" } | { kind: "argumentsWithoutProgram" } | { kind: "notFullPath"; path: string } | { kind: "logFolderNotFullPath" } | { kind: "logFileNameLength"; max: number } | { kind: "logFileNameSeparator" } | { kind: "unclosedPlaceholder" } | { kind: "unknownLogPlaceholder"; placeholder: string; known: string[] } | { kind: "notCommandId"; command: string } | { kind: "shortcut"; command: string; problem: ShortcutProblemItem };
 
 /**  The settings were saved: every window applies them. */
 export type SettingsChanged = SettingsChanged_Serialize | SettingsChanged_Deserialize;
@@ -3462,6 +3462,8 @@ export type SettingsItem_Deserialize = {
 	/**  The restored tabs connect at start, when the last run ended cleanly (SSH-46). */
 	reopenSessions: boolean,
 	closeQuestion: CloseQuestionItem,
+	/**  Opening more servers than this at once asks first, with their list (SSH-138). */
+	openAskAbove: number,
 	keepaliveInterval: number,
 	/**  Minutes; 0 keeps an unlocked key until "Lock keys" or the app closes. */
 	lockUnusedKeysAfter: number,
@@ -3544,6 +3546,8 @@ export type SettingsItem_Serialize = {
 	/**  The restored tabs connect at start, when the last run ended cleanly (SSH-46). */
 	reopenSessions: boolean,
 	closeQuestion: CloseQuestionItem,
+	/**  Opening more servers than this at once asks first, with their list (SSH-138). */
+	openAskAbove: number,
 	keepaliveInterval: number,
 	/**  Minutes; 0 keeps an unlocked key until "Lock keys" or the app closes. */
 	lockUnusedKeysAfter: number,
@@ -3599,6 +3603,8 @@ export type SettingsLimits = {
 	maxKeepaliveInterval: number,
 	maxLockUnusedKeysAfter: number,
 	maxWindowTitle: number,
+	openAskAboveMin: number,
+	openAskAboveMax: number,
 	windowTitlePlaceholders: string[],
 	logFilePlaceholders: string[],
 	/**  The folder of the logs when the settings name none. */

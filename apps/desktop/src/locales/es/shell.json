@@ -346,6 +346,7 @@
       "schemeName": "el nombre de un esquema son letras, dígitos, - y _",
       "windowTitle": "el título de la ventana tiene como mucho 200 caracteres, sin caracteres de control",
       "unknownPlaceholder": "{{placeholder}} no es un marcador: usa {name}, {user} o {host}",
+      "openAskAbove": "{{found}} no está entre 1 y 500 servidores",
       "keepaliveInterval": "{{found}} segundos son más de 3.600",
       "x11Display": "{{display}} no es una pantalla: no tiene :<número>, como en :0",
       "lockUnusedKeys": "{{found}} minutos son más de 1.440 (un día)",
@@ -575,7 +576,9 @@
     "agents": "Agentes",
     "schemes": "Esquemas de color",
     "tools": "Herramientas",
-    "snippets": "Fragmentos"
+    "snippets": "Fragmentos",
+    "openAskAbove": "Preguntar antes de abrir más servidores que",
+    "openAskAboveHelp": "Abrir de una vez una carpeta o lo que muestra el filtro pregunta antes, con la lista, cuando son más servidores que este número."
   },
   "tree": {
     "filter": "Filtrar las conexiones",
@@ -1311,7 +1314,9 @@
       "previous_region": "Llevar el foco a la región anterior",
       "servers_menu": "Menú de servidores",
       "pods": "Mostrar u ocultar el Kubernetes del servidor",
-      "command_bar": "Mostrar u ocultar la barra de comandos"
+      "command_bar": "Mostrar u ocultar la barra de comandos",
+      "gather_tabs": "Reunir todas las pestañas en una cuadrícula",
+      "spread_panes": "Repartir la cuadrícula en pestañas"
     },
     "servers": "Servidores fijados y recientes",
     "commandsGroup": "Comandos",
@@ -1842,5 +1847,25 @@
     "whereLabel": "Carpeta en {{name}}",
     "whereInvalid": "Escribe la ruta completa de una carpeta, que empiece por / o ~.",
     "whereSnippet": "Para que la próxima vez no se pregunte nada, añade esto al archivo de inicio de la shell: hace que la shell diga en qué directorio está."
+  },
+  "openMany": {
+    "tabs": "Abrir todos en pestañas ({{count}})",
+    "grid": "Abrir todos en una cuadrícula ({{count}})",
+    "gridGroup": "Abrir todos en una cuadrícula, escribiendo en todos ({{count}})",
+    "shown": "Abrir los servidores mostrados",
+    "askTitle": "¿Abrir {{count}} servidores?",
+    "askBody": "Se abren como {{as}}, unos pocos cada vez:",
+    "asTabs": "pestañas",
+    "asGrid": "una cuadrícula en una pestaña",
+    "asGroup": "una cuadrícula en una pestaña, en un grupo de entrada",
+    "open": "Abrir {{count}}"
+  },
+  "grid": {
+    "gather": "Reunir todas las pestañas en una cuadrícula",
+    "spread": "Repartir la cuadrícula en pestañas",
+    "joinRow": "Añadir esta fila al grupo de entrada",
+    "joinColumn": "Añadir esta columna al grupo de entrada",
+    "leaveRow": "Sacar esta fila de su grupo de entrada",
+    "leaveColumn": "Sacar esta columna de su grupo de entrada"
   }
 }

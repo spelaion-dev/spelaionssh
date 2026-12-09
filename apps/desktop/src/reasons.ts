@@ -179,6 +179,7 @@ export function settingProblemSaid(problem: SettingProblemItem): StateText {
     case "interfaceSize":
     case "fontSize":
     case "scrollback":
+    case "openAskAbove":
     case "keepaliveInterval":
     case "lockUnusedKeys":
       return { key, values: { found: String(problem.found) } };

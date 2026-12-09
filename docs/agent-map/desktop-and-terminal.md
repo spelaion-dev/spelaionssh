@@ -319,6 +319,24 @@ front) opens the dialog instead. `boundSnippets` gives keys only to snippets no 
 earlier snippet has, and `setSnippetKeysInForce` lets them through a focused terminal. The
 editor's "Login commands" is a text of one command per line (`loginCommandsOf`).
 
+Several servers at once (SSH-138, WORK-10): `src/openMany.ts`. A folder's menu in the tree, and
+the button beside the filter for what it shows, open every server that opens in a terminal (not
+one whose file does not load, nor one that opens in its own tool) as tabs, as a grid in one tab,
+or as a grid in one input group. More than `[opening] ask_above` (default 10) asks first with
+their list. Every tab or pane is there at once, its session `opening`; sessions start
+`OPEN_AT_ONCE` (4) at a time through the same `open_session` as one server; it answers at once
+and connects after, so each turn lasts until the session's state leaves `connecting`
+(`whenSettled`). A failure or a question holds only its pane, and the questions are the usual queue. In a group, each session
+joins once it is connected (one join after another, the first making the group; one whose host
+cannot be reached stays out); a server that asks
+first is asked only after every session of the batch has opened, one question per server, in
+turn (`Grouping.next`), so its question never shows over a connection's. Nothing is retried. A
+grid's tab menu gathers every tab of the window into it and spreads it into tabs (palette:
+`gather_tabs`, `spread_panes`): only where the views show changes, the sessions stay and each
+terminal attaches again. The same menu adds the focused pane's row or column (`rowOf`,
+`columnOf`: the panes level with its middle) to the tab's input group, or a new one, and takes
+it out.
+
 Local shells (SSH-108): `open_local_shell` (the settings' shell, reloading the configuration
 first) and `local_shells` (the shells found, for Settings' list). A tab of the settings' shell
 has the key `LOCAL_SHELL_KEY` (`local:`, which no file's id can be); `isLocalShellTab` makes

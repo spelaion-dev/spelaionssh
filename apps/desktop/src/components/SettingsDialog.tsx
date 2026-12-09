@@ -431,6 +431,15 @@ export function SettingsDialog({
               ]}
               onChange={(value) => change("closeQuestion", value)}
             />
+            <TypedNumber
+              id={`${id}-open-ask-above`}
+              label={t("settings.openAskAbove")}
+              help={t("settings.openAskAboveHelp")}
+              value={settings.openAskAbove}
+              range={limits ? numberRange("openAskAbove", limits) : null}
+              error={errorFor("openAskAbove")}
+              onCommit={(value) => change("openAskAbove", value)}
+            />
           </>
         );
       case "connections":

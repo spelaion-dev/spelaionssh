@@ -346,6 +346,7 @@
       "schemeName": "a scheme's name is letters, digits, - and _",
       "windowTitle": "the window title is at most 200 characters, with no control characters",
       "unknownPlaceholder": "{{placeholder}} is not a placeholder: use {name}, {user} or {host}",
+      "openAskAbove": "{{found}} is not from 1 to 500 servers",
       "keepaliveInterval": "{{found}} seconds is more than 3,600",
       "x11Display": "{{display}} is not a display: it has no :<number>, as in :0",
       "lockUnusedKeys": "{{found}} minutes is more than 1,440 (a day)",
@@ -575,7 +576,9 @@
     "agents": "Agents",
     "schemes": "Color schemes",
     "tools": "Tools",
-    "snippets": "Snippets"
+    "snippets": "Snippets",
+    "openAskAbove": "Ask before opening more servers than",
+    "openAskAboveHelp": "Opening a folder or what the filter shows at once asks first, with the list, when it is more servers than this."
   },
   "tree": {
     "filter": "Filter the connections",
@@ -1311,7 +1314,9 @@
       "previous_region": "Move the focus to the previous region",
       "servers_menu": "Servers menu",
       "pods": "Show or hide the server's Kubernetes",
-      "command_bar": "Show or hide the command bar"
+      "command_bar": "Show or hide the command bar",
+      "gather_tabs": "Gather all tabs into a grid",
+      "spread_panes": "Spread the grid into tabs"
     },
     "servers": "Pinned and recent servers",
     "commandsGroup": "Commands",
@@ -1842,5 +1847,25 @@
     "whereLabel": "Folder on {{name}}",
     "whereInvalid": "Write a folder's full path, starting with / or ~.",
     "whereSnippet": "So that the next drop asks nothing, add this to the shell's startup file: it makes the shell say which directory it is in."
+  },
+  "openMany": {
+    "tabs": "Open all as tabs ({{count}})",
+    "grid": "Open all as a grid ({{count}})",
+    "gridGroup": "Open all as a grid, typing into all ({{count}})",
+    "shown": "Open the servers shown",
+    "askTitle": "Open {{count}} servers?",
+    "askBody": "They open as {{as}}, a few at a time:",
+    "asTabs": "tabs",
+    "asGrid": "a grid in one tab",
+    "asGroup": "a grid in one tab, in one input group",
+    "open": "Open {{count}}"
+  },
+  "grid": {
+    "gather": "Gather all tabs into a grid",
+    "spread": "Spread the grid into tabs",
+    "joinRow": "Add this row to the input group",
+    "joinColumn": "Add this column to the input group",
+    "leaveRow": "Take this row out of its input group",
+    "leaveColumn": "Take this column out of its input group"
   }
 }

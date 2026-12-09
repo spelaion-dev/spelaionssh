@@ -18,6 +18,7 @@ export type TypedField =
   | "windowTitle"
   | "keepaliveInterval"
   | "lockUnusedKeysAfter"
+  | "openAskAbove"
   | "logDirectory"
   | "logFileName"
   | "x11Display"
@@ -52,6 +53,8 @@ export function fieldOf(place: string): keyof Settings | null {
       return "keepaliveInterval";
     case "connection.lock_unused_keys_after":
       return "lockUnusedKeysAfter";
+    case "opening.ask_above":
+      return "openAskAbove";
     case "session_log.directory":
       return "logDirectory";
     case "session_log.file_name":
@@ -86,7 +89,7 @@ export function wholeNumber(text: string, min: number, max: number): { readonly 
 
 /** The range of each typed number, from the configuration's limits. */
 export function numberRange(
-  field: "fontSize" | "scrollback" | "keepaliveInterval" | "lockUnusedKeysAfter",
+  field: "fontSize" | "scrollback" | "keepaliveInterval" | "lockUnusedKeysAfter" | "openAskAbove",
   limits: SettingsLimits,
 ): { min: number; max: number } {
   switch (field) {
@@ -98,6 +101,8 @@ export function numberRange(
       return { min: 0, max: limits.maxKeepaliveInterval };
     case "lockUnusedKeysAfter":
       return { min: 0, max: limits.maxLockUnusedKeysAfter };
+    case "openAskAbove":
+      return { min: limits.openAskAboveMin, max: limits.openAskAboveMax };
     default: {
       const unknown: never = field;
       return unknown;

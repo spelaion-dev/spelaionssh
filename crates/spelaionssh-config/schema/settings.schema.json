@@ -60,6 +60,13 @@
         "select_to_copy": false
       }
     },
+    "opening": {
+      "description": "Opening several servers at once (SSH-138, WORK-10).",
+      "$ref": "#/$defs/Opening",
+      "default": {
+        "ask_above": 10
+      }
+    },
     "schema_version": {
       "description": "The version of this file's format. A file of a newer version is refused, never\nrewritten.",
       "type": "integer",
@@ -377,6 +384,21 @@
           "const": "end"
         }
       ]
+    },
+    "Opening": {
+      "description": "`[opening]` (SSH-138).",
+      "type": "object",
+      "properties": {
+        "ask_above": {
+          "description": "Opening more servers than this at once (a folder, what the filter shows) asks first,\nwith their list. From 1 to 500.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 10,
+          "maximum": 500,
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
     },
     "Renderer": {
       "oneOf": [

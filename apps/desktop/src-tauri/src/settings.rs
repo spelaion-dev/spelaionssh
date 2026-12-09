@@ -116,6 +116,8 @@ pub struct SettingsItem {
     /// The restored tabs connect at start, when the last run ended cleanly (SSH-46).
     pub reopen_sessions: bool,
     pub close_question: CloseQuestionItem,
+    /// Opening more servers than this at once asks first, with their list (SSH-138).
+    pub open_ask_above: u32,
     pub keepalive_interval: u32,
     /// Minutes; 0 keeps an unlocked key until "Lock keys" or the app closes.
     pub lock_unused_keys_after: u32,
@@ -184,6 +186,7 @@ impl From<&config::Settings> for SettingsItem {
             window_title: s.tabs.window_title.clone(),
             reopen_sessions: s.tabs.reopen_sessions,
             close_question: s.closing.ask.into(),
+            open_ask_above: s.opening.ask_above,
             keepalive_interval: s.connection.keepalive_interval,
             lock_unused_keys_after: s.connection.lock_unused_keys_after,
             x11_display: s.connection.x11_display.clone(),
@@ -252,6 +255,9 @@ impl From<SettingsItem> for config::Settings {
             closing: config::Closing {
                 ask: s.close_question.into(),
             },
+            opening: config::Opening {
+                ask_above: s.open_ask_above,
+            },
             connection: config::ConnectionDefaults {
                 keepalive_interval: s.keepalive_interval,
                 lock_unused_keys_after: s.lock_unused_keys_after,
@@ -311,6 +317,8 @@ pub struct SettingsLimits {
     pub max_keepalive_interval: u32,
     pub max_lock_unused_keys_after: u32,
     pub max_window_title: u32,
+    pub open_ask_above_min: u32,
+    pub open_ask_above_max: u32,
     pub window_title_placeholders: Vec<String>,
     pub log_file_placeholders: Vec<String>,
     /// The folder of the logs when the settings name none.
@@ -361,6 +369,8 @@ pub async fn settings_limits() -> CmdResult<SettingsLimits> {
         max_scrollback: config::MAX_SCROLLBACK,
         max_keepalive_interval: config::MAX_KEEPALIVE_INTERVAL,
         max_lock_unused_keys_after: config::MAX_LOCK_UNUSED_KEYS_AFTER,
+        open_ask_above_min: *config::OPEN_ASK_ABOVE.start(),
+        open_ask_above_max: *config::OPEN_ASK_ABOVE.end(),
         max_window_title: u32::try_from(config::MAX_WINDOW_TITLE).unwrap_or(u32::MAX),
         window_title_placeholders: config::WINDOW_TITLE_PLACEHOLDERS
             .iter()

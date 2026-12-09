@@ -192,6 +192,7 @@ const settings = [
   [{ kind: "schemeName" }, []],
   [{ kind: "windowTitle" }, []],
   [{ kind: "unknownPlaceholder", placeholder: "{port}" }, ["{port}"]],
+  [{ kind: "openAskAbove", found: 501 }, ["501"]],
   [{ kind: "keepaliveInterval", found: 9000 }, ["9000"]],
   [{ kind: "x11Display", display: "localhost" }, ["localhost"]],
   [{ kind: "lockUnusedKeys", found: 2000 }, ["2000"]],

@@ -44,7 +44,9 @@ export type CommandId =
   | "leave_group"
   | "next_region"
   | "previous_region"
-  | "command_bar";
+  | "command_bar"
+  | "gather_tabs"
+  | "spread_panes";
 
 /** A command: its id and its key by default (`""` for none, offered in the palette only). */
 export type CommandSpec = { readonly id: CommandId; readonly keys: string };
@@ -92,6 +94,8 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: "group_tab", keys: "" },
   { id: "leave_group", keys: "" },
   { id: "command_bar", keys: "" },
+  { id: "gather_tabs", keys: "" },
+  { id: "spread_panes", keys: "" },
 ];
 
 /** The panes' own keys (SSH-40, as Windows Terminal has them), which work whatever the
@@ -300,6 +304,8 @@ export function needsTab(id: CommandId): boolean {
     case "pods":
     case "group_tab":
     case "leave_group":
+    case "gather_tabs":
+    case "spread_panes":
       return true;
     case "command_palette":
     case "toggle_side_panel":
