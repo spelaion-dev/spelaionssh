@@ -32,11 +32,14 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same branch or pull request replaces a run still going; on `main`
-# every run finishes.
+# A newer push to a pull request's branch replaces its run still going. A push to `dev` or
+# `main` runs to the end: it is the only run with macOS, and with the merge queue landing a pull
+# request every few minutes, replacing it meant macOS on `dev` almost never finished (19 of 30
+# push runs cancelled, December 2026). Pushes that arrive meanwhile wait, and only the newest
+# of them runs next.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 # Careful with new variables here: rust-cache makes every one that starts with CARGO, RUST or
 # CC part of its key, so adding one starts the caches from scratch.
