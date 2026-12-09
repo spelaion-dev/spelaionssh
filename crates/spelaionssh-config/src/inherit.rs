@@ -18,8 +18,8 @@ use indexmap::IndexMap;
 
 use crate::AuthMethod;
 use crate::model::{
-    FilesSection, FolderFile, KnockStep, PasswordRef, Protocol, ServerFile, SessionSection,
-    TerminalSection, ToolUse,
+    FilesSection, FolderFile, ForwardEntry, KnockStep, PasswordRef, Protocol, ServerFile,
+    SessionSection, TerminalSection, ToolUse,
 };
 
 /// One field of a server, as [`InheritedServer::origin`] names it. Written as in the file,
@@ -49,16 +49,21 @@ pub enum Field {
     TerminalEncoding,
     TerminalScheme,
     SessionCommand,
+    /// `[session] start_directory` (SSH-120).
+    SessionStartDirectory,
     /// One variable of `[session] env`, by name.
     SessionEnv(String),
     SessionAgentForwarding,
     SessionX11,
+    /// `[session] login_commands` (TERM-11, SSH-73).
+    SessionLoginCommands,
     FilesProtocol,
     FilesPort,
     FilesNameEncoding,
     SessionLog,
     Tools,
     BeforeConnect,
+    Forwards,
 }
 
 impl Field {
@@ -95,11 +100,14 @@ impl Field {
             "files.name_encoding" => Field::FilesNameEncoding,
             "tools" => Field::Tools,
             "before_connect" => Field::BeforeConnect,
+            "forwards" => Field::Forwards,
             "terminal.scheme" => Field::TerminalScheme,
             "session.command" => Field::SessionCommand,
+            "session.start_directory" => Field::SessionStartDirectory,
             "session.agent_forwarding" => Field::SessionAgentForwarding,
             "session.x11" => Field::SessionX11,
             "session.log" => Field::SessionLog,
+            "session.login_commands" => Field::SessionLoginCommands,
             _ => return None,
         };
         Some(field)
@@ -129,14 +137,17 @@ impl Field {
             | Field::TerminalEncoding
             | Field::TerminalScheme
             | Field::SessionCommand
+            | Field::SessionStartDirectory
             | Field::SessionEnv(_)
             | Field::SessionAgentForwarding
             | Field::SessionX11
+            | Field::SessionLoginCommands
             | Field::FilesProtocol
             | Field::FilesPort
             | Field::FilesNameEncoding
             | Field::Tools
-            | Field::BeforeConnect => true,
+            | Field::BeforeConnect
+            | Field::Forwards => true,
             Field::SessionLog => true,
         }
     }
@@ -152,12 +163,15 @@ impl Field {
             | Field::Password
             | Field::LegacyAlgorithms
             | Field::SessionCommand
+            | Field::SessionStartDirectory
             | Field::SessionEnv(_)
             | Field::SessionAgentForwarding
             | Field::SessionX11
+            | Field::SessionLoginCommands
             | Field::FilesProtocol
             | Field::FilesPort
-            | Field::FilesNameEncoding => true,
+            | Field::FilesNameEncoding
+            | Field::Forwards => true,
             Field::SessionLog => true,
             Field::Name
             | Field::Description
@@ -207,14 +221,17 @@ impl Field {
             | Field::TerminalEncoding
             | Field::TerminalScheme
             | Field::SessionCommand
+            | Field::SessionStartDirectory
             | Field::SessionEnv(_)
             | Field::SessionAgentForwarding
             | Field::SessionX11
+            | Field::SessionLoginCommands
             | Field::FilesProtocol
             | Field::FilesPort
             | Field::FilesNameEncoding
             | Field::Tools
-            | Field::BeforeConnect => false,
+            | Field::BeforeConnect
+            | Field::Forwards => false,
             Field::SessionLog => false,
         }
     }
@@ -246,15 +263,18 @@ impl fmt::Display for Field {
             Field::TerminalEncoding => "terminal.encoding",
             Field::TerminalScheme => "terminal.scheme",
             Field::SessionCommand => "session.command",
+            Field::SessionStartDirectory => "session.start_directory",
             Field::SessionEnv(variable) => return write!(f, "session.env.{variable}"),
             Field::SessionAgentForwarding => "session.agent_forwarding",
             Field::SessionX11 => "session.x11",
+            Field::SessionLoginCommands => "session.login_commands",
             Field::FilesProtocol => "files.protocol",
             Field::FilesPort => "files.port",
             Field::FilesNameEncoding => "files.name_encoding",
             Field::SessionLog => "session.log",
             Field::Tools => "tools",
             Field::BeforeConnect => "before_connect",
+            Field::Forwards => "forwards",
         };
         f.write_str(name)
     }
@@ -335,6 +355,7 @@ struct Layer<'a> {
     files: Option<&'a FilesSection>,
     tools: Option<&'a Vec<ToolUse>>,
     before_connect: Option<&'a String>,
+    forwards: Option<&'a Vec<ForwardEntry>>,
 }
 
 impl<'a> Layer<'a> {
@@ -363,6 +384,7 @@ impl<'a> Layer<'a> {
             files: folder.files.as_ref(),
             tools: folder.tools.as_ref(),
             before_connect: folder.before_connect.as_ref(),
+            forwards: folder.forwards.as_ref(),
         }
     }
 
@@ -390,6 +412,7 @@ impl<'a> Layer<'a> {
             files: server.files.as_ref(),
             tools: server.tools.as_ref(),
             before_connect: server.before_connect.as_ref(),
+            forwards: server.forwards.as_ref(),
         }
     }
 
@@ -404,6 +427,7 @@ impl<'a> Layer<'a> {
             legacy_algorithms: None,
             session: None,
             files: None,
+            forwards: None,
             ..self
         }
     }
@@ -438,6 +462,8 @@ pub(crate) fn inherit(
         schema_version: server.schema_version,
         name: server.name.clone(),
         description: server.description.clone(),
+        // The server's own: no folder can say it.
+        container: server.container.clone(),
         ..ServerFile::new(server.host.clone())
     };
     let mut origins = BTreeMap::new();
@@ -499,6 +525,7 @@ pub(crate) fn inherit(
             Field::BeforeConnect,
             layer.before_connect.cloned()
         );
+        replace!(forwards, Field::Forwards, layer.forwards.cloned());
         replace!(knock_pause_ms, Field::KnockPauseMs, layer.knock_pause_ms);
         replace!(
             legacy_algorithms,
@@ -542,6 +569,10 @@ pub(crate) fn inherit(
                 target.command = Some(command.clone());
                 set(Field::SessionCommand);
             }
+            if let Some(directory) = &session.start_directory {
+                target.start_directory = Some(directory.clone());
+                set(Field::SessionStartDirectory);
+            }
             if let Some(env) = &session.env {
                 // A variable keeps the place where it first appeared, going down.
                 let variables = target.env.get_or_insert_with(IndexMap::new);
@@ -561,6 +592,11 @@ pub(crate) fn inherit(
             if let Some(log) = session.log {
                 target.log = Some(log);
                 set(Field::SessionLog);
+            }
+            if let Some(lines) = &session.login_commands {
+                // A list replaces a folder's.
+                target.login_commands = Some(lines.clone());
+                set(Field::SessionLoginCommands);
             }
         }
     }

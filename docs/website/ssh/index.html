@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spelaion — SpelaionSSH</title>
+  <meta name="description" content="SpelaionSSH: an open-source desktop manager of SSH and Telnet connections for teams, with routes through bastions, connections shared through git and an MCP server for AI agents.">
+  <meta name="theme-color" content="#0e1729">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <meta property="og:title" content="SpelaionSSH">
+  <meta property="og:description" content="An open-source desktop manager of SSH and Telnet connections for teams.">
+  <meta property="og:url" content="https://spelaion.dev/ssh/">
+  <style>
+    /* The same look as spelaion.dev's home page, so that the two read as one site. */
+    :root {
+      --bg: #0e1729;
+      --bg-2: #16233f;
+      --card: rgba(255, 255, 255, 0.04);
+      --line: rgba(201, 214, 238, 0.14);
+      --text: #eef3fb;
+      --muted: #9fb0cf;
+      --lamp: #ffcf5c;
+      --lamp-soft: rgba(255, 207, 92, 0.16);
+      --button-text: #1a1406;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f6f8fc;
+        --bg-2: #e8eef9;
+        --card: rgba(14, 23, 41, 0.04);
+        --line: rgba(14, 23, 41, 0.12);
+        --text: #0e1729;
+        --muted: #4a5a78;
+        --lamp-soft: rgba(255, 190, 40, 0.22);
+      }
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; }
+    body {
+      min-height: 100vh;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(60rem 40rem at 85% -10%, var(--lamp-soft), transparent 60%),
+        linear-gradient(180deg, var(--bg-2), var(--bg) 55%);
+      line-height: 1.55;
+      display: flex;
+      flex-direction: column;
+    }
+    a { color: inherit; }
+    .wrap { width: 100%; max-width: 64rem; margin: 0 auto; padding: 0 1.25rem; }
+    header { padding: 1.25rem 0; }
+    header .wrap { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+    .brand { display: flex; align-items: center; gap: .6rem; font-weight: 700; letter-spacing: .02em; text-decoration: none; }
+    .brand img { width: 2rem; height: 2rem; }
+    nav a { color: var(--muted); text-decoration: none; margin-left: 1.25rem; font-size: .95rem; }
+    nav a:hover { color: var(--text); }
+    main { flex: 1; }
+    .hero { display: grid; grid-template-columns: 1.2fr .8fr; gap: 3rem; align-items: center; padding-top: 4rem; padding-bottom: 2rem; }
+    .eyebrow { display: inline-block; font-size: .8rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--lamp); border: 1px solid var(--line); border-radius: 999px; padding: .25rem .7rem; }
+    h1 { font-size: clamp(2.4rem, 5vw, 3.6rem); line-height: 1.05; margin: 1rem 0 1rem; letter-spacing: -.02em; }
+    h1 .lamp { color: var(--lamp); }
+    .lead { font-size: 1.15rem; color: var(--muted); max-width: 34rem; margin: 0 0 2rem; }
+    .actions { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; }
+    .button {
+      display: inline-flex; align-items: center; gap: .55rem;
+      background: var(--lamp); color: var(--button-text);
+      font-weight: 700; text-decoration: none; padding: .85rem 1.3rem; border-radius: .7rem;
+      box-shadow: 0 .5rem 1.5rem rgba(255, 207, 92, .25);
+      transition: transform .12s ease, box-shadow .12s ease;
+    }
+    .button:hover { transform: translateY(-1px); box-shadow: 0 .7rem 1.8rem rgba(255, 207, 92, .35); }
+    .button.secondary { background: transparent; color: var(--text); border: 1px solid var(--line); box-shadow: none; }
+    .button.secondary:hover { border-color: var(--muted); }
+    .button svg { width: 1.1rem; height: 1.1rem; }
+    .meta { margin-top: .9rem; font-size: .9rem; color: var(--muted); min-height: 1.4em; }
+    .meta a { color: var(--muted); }
+    .others { margin-top: .4rem; font-size: .9rem; color: var(--muted); }
+    .others a { color: var(--muted); margin-right: .9rem; }
+    .art { display: flex; justify-content: center; }
+    .art img { width: min(16rem, 60vw); height: auto; filter: drop-shadow(0 1.5rem 3rem rgba(0, 0, 0, .35)); }
+    .shot { padding-bottom: 3rem; }
+    .shot img { display: block; width: 100%; height: auto; border-radius: .9rem; border: 1px solid var(--line); box-shadow: 0 1.5rem 3rem rgba(0, 0, 0, .3); }
+    .features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; padding-bottom: 3rem; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 1rem; padding: 1.25rem; }
+    .card h3 { margin: 0 0 .35rem; font-size: 1.05rem; }
+    .card p { margin: 0; color: var(--muted); font-size: .95rem; }
+    footer { border-top: 1px solid var(--line); padding: 1.5rem 0; color: var(--muted); font-size: .85rem; }
+    footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .75rem; }
+    footer a { color: var(--muted); }
+    @media (max-width: 52rem) {
+      .hero { grid-template-columns: 1fr; padding-top: 2rem; gap: 2rem; }
+      .art { order: -1; }
+      .art img { width: 9rem; }
+      .features { grid-template-columns: 1fr; }
+      nav a { margin-left: .9rem; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <a class="brand" href="/"><img src="/icon.svg" alt="" width="32" height="32">Spelaion</a>
+      <nav>
+        <a href="https://github.com/spelaion-dev/spelaionssh/tree/main/docs/guide">Guide</a>
+        <a href="https://github.com/spelaion-dev/spelaionssh">GitHub</a>
+        <a href="https://github.com/spelaion-dev/spelaionssh/releases">Releases</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="wrap hero">
+      <div>
+        <span class="eyebrow">Open source · Early release</span>
+        <h1>Your servers, <span class="lamp">however deep they sit</span>.</h1>
+        <p class="lead">
+          SpelaionSSH is a desktop manager of SSH and Telnet connections for teams. Routes through
+          any number of bastions and proxies, a team's servers shared through git and reviewed when
+          they change, and an MCP server that lets an AI agent use only the servers you allow.
+          For Windows, macOS and Linux.
+        </p>
+        <div class="actions">
+          <a class="button" id="download" href="https://github.com/spelaion-dev/spelaionssh/releases/latest">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+            <span id="download-label">Download SpelaionSSH</span>
+          </a>
+          <a class="button secondary" href="https://github.com/spelaion-dev/spelaionssh">View on GitHub</a>
+        </div>
+        <div class="meta" id="meta">Free and open source, under the Apache License 2.0.</div>
+        <div class="others" id="others" hidden></div>
+      </div>
+      <div class="art"><img src="icon.svg" alt="The SpelaionSSH logo: a sigma whose bar is cut into the teeth of a key, with a caver's lamp in its ring" width="256" height="256"></div>
+    </section>
+
+    <section class="wrap shot" aria-label="The app">
+      <picture>
+        <source srcset="screenshot-light.png" media="(prefers-color-scheme: light)">
+        <img src="screenshot-dark.png" alt="SpelaionSSH's window: the connections in a tree on the left, a connected session in a tab, and the server's files beside it" width="1280" height="800">
+      </picture>
+    </section>
+
+    <section class="wrap features" aria-label="Features">
+      <div class="card">
+        <h3>Routes that reach</h3>
+        <p>Any number of SSH hops after a SOCKS or HTTP proxy, each with its own user and key. A failure names the hop that failed.</p>
+      </div>
+      <div class="card">
+        <h3>Made for teams</h3>
+        <p>Servers, folders and host keys as files in git. Nothing of a team folder is used until you trust it, and every change is shown before it is.</p>
+      </div>
+      <div class="card">
+        <h3>Safe AI agents</h3>
+        <p>An MCP server that sees no server until you turn it on, per server and per capability, with every call audited.</p>
+      </div>
+      <div class="card">
+        <h3>Strict about host keys</h3>
+        <p>A key seen for the first time is shown with its fingerprint. A key that changed blocks, with no button that accepts it.</p>
+      </div>
+      <div class="card">
+        <h3>Files and containers</h3>
+        <p>A server's files beside its terminal, transfers in a queue, and shells in the containers behind your servers.</p>
+      </div>
+      <div class="card">
+        <h3>Nothing else to install</h3>
+        <p>SSH, Telnet, file transfer and port forwarding are in the app: no PuTTY, no WinSCP, no external program.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <span>σπήλαιον: Greek for “cave”.</span>
+      <span><a href="/">Spelaion</a> · <a href="https://github.com/spelaion-dev">GitHub</a> · <a href="mailto:contact@spelaion.dev">contact@spelaion.dev</a></span>
+    </div>
+  </footer>
+
+  <script>
+    // The download button points at the installer for this visitor's system, taken from the
+    // latest release. Without JavaScript, or if GitHub cannot be reached, it opens the latest
+    // release's page instead. The names are those of docs/releasing.md.
+    (async () => {
+      const button = document.getElementById("download");
+      const label = document.getElementById("download-label");
+      const meta = document.getElementById("meta");
+      const others = document.getElementById("others");
+
+      const ua = navigator.userAgent;
+      let os = "other";
+      if (/Windows/i.test(ua)) os = "windows";
+      else if (/Mac OS X|Macintosh/i.test(ua) && !/iPhone|iPad/i.test(ua)) os = "mac";
+      else if (/Linux/i.test(ua) && !/Android/i.test(ua)) os = "linux";
+
+      let release;
+      try {
+        const response = await fetch("https://api.github.com/repos/spelaion-dev/spelaionssh/releases/latest", {
+          headers: { Accept: "application/vnd.github+json" },
+        });
+        if (!response.ok) return;
+        release = await response.json();
+      } catch (_) {
+        return;
+      }
+
+      const version = (release.tag_name || "").replace(/^v/, "");
+      const assets = release.assets || [];
+      const find = (test) => assets.find((a) => test.test(a.name));
+      const link = (asset, text) => `<a href="${asset.browser_download_url}">${text}</a>`;
+
+      let main = null;
+      const extra = [];
+      if (os === "windows") {
+        main = { asset: find(/_x64-setup\.exe$/), text: "Download for Windows" };
+      } else if (os === "mac") {
+        // One dmg per Mac (ADR-033). Every browser's user agent says "Intel" on a Mac, so the
+        // architecture is taken only from a browser that tells it (Chromium's client hints);
+        // otherwise the button offers Apple Silicon's, which every Mac sold since 2021 has,
+        // with the Intel dmg beside it.
+        let intel = false;
+        try {
+          const hints = navigator.userAgentData ? await navigator.userAgentData.getHighEntropyValues(["architecture"]) : null;
+          intel = !!hints && hints.architecture === "x86";
+        } catch (_) {
+          // Unknown: Apple Silicon.
+        }
+        const silicon = find(/_apple-silicon\.dmg$/);
+        const intelDmg = find(/_intel\.dmg$/);
+        if (silicon || intelDmg) {
+          main = intel
+            ? { asset: intelDmg, text: "Download for Intel Macs" }
+            : { asset: silicon, text: "Download for Apple Silicon Macs" };
+          const other = intel ? silicon : intelDmg;
+          if (other) extra.push(link(other, intel ? "Apple Silicon Macs" : "Intel Macs"));
+        } else {
+          // A release from before ADR-033, with one universal dmg.
+          main = { asset: find(/_universal\.dmg$/), text: "Download for macOS" };
+        }
+      } else if (os === "linux") {
+        main = { asset: find(/\.AppImage$/), text: "Download for Linux (AppImage)" };
+        const deb = find(/\.deb$/);
+        const rpm = find(/\.rpm$/);
+        if (deb) extra.push(link(deb, ".deb"));
+        if (rpm) extra.push(link(rpm, ".rpm"));
+      }
+
+      if (main && main.asset) {
+        button.href = main.asset.browser_download_url;
+        label.textContent = main.text;
+      }
+      extra.push(`<a href="${release.html_url}">All downloads</a>`);
+      others.innerHTML = extra.join("");
+      others.hidden = false;
+      if (version) {
+        meta.innerHTML = `Version ${version} · <a href="${release.html_url}">release notes</a> · free and open source (Apache-2.0).`;
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -12,7 +12,9 @@ use std::sync::{Arc, Mutex};
 use spelaion_transport::{Interaction, KnownHosts, RouteSpec, RouteStage, Target, TransportError};
 use spelaionssh_config::{NetworkOptions, ResolvedConnection, ResolvedEndpoint, ResolvedRoute};
 
+use crate::actor::failure_kind;
 use crate::route::{self, Plan, RouteSecrets};
+use crate::session::FailureKind;
 
 /// One part of a route, in the order the test reaches them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,8 +40,11 @@ pub enum CheckPart {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckOutcome {
     Reached,
-    /// Why, as the transport said it.
+    /// Why, as a kind with its values (the hop counted from 1, its host), worded by whoever
+    /// shows it, exactly as a session that did not connect; `message` is the transport's own
+    /// sentence, in English, for a log.
     Failed {
+        kind: FailureKind,
         message: String,
     },
     /// A part before it failed, so it was not tried.
@@ -213,7 +218,9 @@ pub(crate) async fn run(
             },
         ),
     };
-    let message = result.err().map(|error| error.to_string());
+    let failure = result
+        .err()
+        .map(|error| (failure_kind(&error), error.to_string()));
     let steps = subject
         .parts
         .into_iter()
@@ -222,8 +229,12 @@ pub(crate) async fn run(
             let outcome = match failed_at {
                 None => CheckOutcome::Reached,
                 Some(at) if index < at => CheckOutcome::Reached,
-                Some(at) if index == at => CheckOutcome::Failed {
-                    message: message.clone().unwrap_or_default(),
+                Some(at) if index == at => match &failure {
+                    Some((kind, message)) => CheckOutcome::Failed {
+                        kind: kind.clone(),
+                        message: message.clone(),
+                    },
+                    None => CheckOutcome::NotTried,
                 },
                 Some(_) => CheckOutcome::NotTried,
             };

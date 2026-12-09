@@ -32,6 +32,11 @@ pub const FOLDER_FILE: &str = "_folder.toml";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(title = "SpelaionSSH server")]
+// `host` is required, but for a local shell (SSH-108), which has no server.
+#[schemars(extend(
+    "if" = {"properties": {"protocol": {"const": "local"}}, "required": ["protocol"]},
+    "else" = {"required": ["host"]}
+))]
 pub struct ServerFile {
     /// The version of this file's format. A file of a newer version is refused, never
     /// rewritten.
@@ -52,7 +57,8 @@ pub struct ServerFile {
     /// An environment type of `connection-types.toml`: `dev`, `test`, `prod` or the team's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<String>,
-    /// The server's name or address.
+    /// The server's name or address. Not for a local shell, which has no server.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub host: String,
     /// 22 for SSH and 23 for Telnet when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -127,6 +133,62 @@ pub struct ServerFile {
     /// a folder says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before_connect: Option<String>,
+    /// A container on this server's host (CONT-6, SSH-96): opening the server goes straight
+    /// into it, found by its name or a label when the session opens. This server's own: a
+    /// folder cannot say it. Not for Telnet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container: Option<ContainerSection>,
+    /// Port forwards started from the window, with no terminal needed (FWD-1, FWD-2, SSH-68).
+    /// `[]` for none, whatever a folder says. SSH only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forwards: Option<Vec<ForwardEntry>>,
+    /// A local shell's program (WORK-8, ADR-015): a path, or a name found on this computer's
+    /// `PATH`. Only a local shell of the personal folder may name one: a team folder never
+    /// names a program to run. A folder cannot say it. When absent, the shell of the person's
+    /// settings (`[local_shell]`), else this computer's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
+    /// The program's arguments, each one: no shell reads them. Only with `program`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args: Option<Vec<String>>,
+}
+
+/// `[container]`: which container of the host to open, and what of it. Never a program: the
+/// engine is one of two, run as the host's `PATH` finds it (ADR-015, ADR-022).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ContainerSection {
+    /// `docker` or `podman`; when absent, the host's `docker`, else its `podman`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<ContainerEngineName>,
+    /// The container's name: letters, digits, `_`, `.` and `-`, starting with a letter or a
+    /// digit. One of `name` and `label`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// A label the container carries, `key=value`, so a container that is recreated or renamed
+    /// is still found. One of `name` and `label`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// `shell` (when absent): the first of `bash` and `sh` it has; or `logs`, followed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<ContainerSessionKind>,
+}
+
+/// A container engine `[container]` may name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ContainerEngineName {
+    Docker,
+    Podman,
+}
+
+/// What a saved container opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ContainerSessionKind {
+    #[default]
+    Shell,
+    Logs,
 }
 
 impl ServerFile {
@@ -158,6 +220,10 @@ impl ServerFile {
             files: None,
             tools: None,
             before_connect: None,
+            container: None,
+            forwards: None,
+            program: None,
+            args: None,
         }
     }
 }
@@ -241,6 +307,10 @@ pub struct FolderFile {
     /// own (`""`: none).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before_connect: Option<String>,
+    /// The forwards of every server in it and below, unless a folder below or the server says
+    /// its own (a list replaces). Not applied to a Telnet server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forwards: Option<Vec<ForwardEntry>>,
 }
 
 impl FolderFile {
@@ -259,6 +329,53 @@ pub enum Protocol {
     #[default]
     Ssh,
     Telnet,
+    /// A shell of this computer (WORK-8): no server, no route. Only the personal folder's: a
+    /// team folder cannot hold one.
+    Local,
+}
+
+/// What a forward does (FWD-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ForwardKind {
+    /// Listens on this machine's `127.0.0.1:port` and connects to `to_host:to_port` from the
+    /// server.
+    Local,
+    /// The server listens on its `127.0.0.1:port` and connects to `to_host:to_port` from this
+    /// machine.
+    Remote,
+    /// A SOCKS5 proxy on this machine's `127.0.0.1:port`: each connection goes where it asks,
+    /// from the server.
+    Dynamic,
+}
+
+/// One of `[[forwards]]` (SSH-68): `{ type = "local", port = 8080, to_host = "db",
+/// to_port = 5432 }`, or `{ type = "dynamic", port = 1080 }`. Listening is on `127.0.0.1` only
+/// (FWD-3).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ForwardEntry {
+    #[serde(rename = "type")]
+    pub kind: ForwardKind,
+    /// The port to listen on; 0 lets the system (or, for a remote forward, the server) choose.
+    pub port: u16,
+    /// Where each connection goes: not for a dynamic forward.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_port: Option<u16>,
+    /// `true`: it starts when a session of the server connects, on that session's connection,
+    /// and stops when the server's last session closes (FWD-2, SSH-174). Absent or `false`: it
+    /// starts only on its own, from the server's menu.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with_session: Option<bool>,
+}
+
+impl ForwardEntry {
+    /// It starts with the server's sessions (`with_session = true`).
+    pub fn starts_with_session(&self) -> bool {
+        self.with_session == Some(true)
+    }
 }
 
 /// One port of `knock`: `{ port = 7000 }`, a TCP knock, or `{ port = 7001, protocol = "udp" }`.
@@ -296,6 +413,11 @@ pub struct SessionSection {
     /// A command to run instead of the shell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    /// The directory the shell starts in, and the file explorer opens in (TERM-10): absolute,
+    /// or relative to the home directory; `~` is the home directory, and `~/` at its start stands
+    /// for it. Not used by `command`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_directory: Option<String>,
     /// Environment variables to ask the server to set, in this order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<IndexMap<String, String>>,
@@ -309,6 +431,11 @@ pub struct SessionSection {
     /// `true` turns it on, `false` off. Absent, the settings' `every_session` decides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log: Option<bool>,
+    /// Lines sent after each login the person asked for (TERM-11, SSH-73): opening the server,
+    /// or reconnecting it on request. In this order, each one line followed by Enter, and never
+    /// again on their own. A list replaces a folder's. SSH only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_commands: Option<Vec<String>>,
 }
 
 /// `[files]` (FILE-9): how the file explorer and transfers reach the server.
@@ -345,6 +472,33 @@ pub struct ToolUse {
     /// and such a server needs no SSH on its target.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open: Option<bool>,
+    /// `http` or `https`, for a tool whose arguments say `{scheme}` (the browser): `http` when
+    /// absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheme: Option<ToolScheme>,
+    /// The page's path, for a tool whose arguments say `{path}` (the browser): it starts with
+    /// `/` and holds only what a web address may, with no space or quote. `/` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 2048))]
+    pub path: Option<String>,
+}
+
+/// `tools.scheme`: how a browser reaches the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ToolScheme {
+    #[default]
+    Http,
+    Https,
+}
+
+impl ToolScheme {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ToolScheme::Http => "http",
+            ToolScheme::Https => "https",
+        }
+    }
 }
 
 /// `files.protocol`.
@@ -411,7 +565,23 @@ impl TryFrom<toml::Value> for PasswordRef {
 /// else the file holds, since a newer format may have fields this version does not know.
 pub fn parse_server(file: &Path, text: &str) -> Result<ServerFile, FileProblem> {
     check_version(file, text)?;
-    toml::from_str(text).map_err(|error| FileProblem::from_toml(file, text, &error))
+    let server: ServerFile =
+        toml::from_str(text).map_err(|error| FileProblem::from_toml(file, text, &error))?;
+    // Only a local shell has no server to name (SSH-108); every other file says its host.
+    if !text_has_key(text, "host") && server.protocol != Some(Protocol::Local) {
+        return Err(FileProblem::new(
+            file,
+            ProblemKind::Invalid,
+            "missing field `host`: write the server's name or address (only a local shell, \
+             `protocol = \"local\"`, has none)",
+        ));
+    }
+    Ok(server)
+}
+
+/// Whether `text`'s top level has `key`, whatever its value.
+fn text_has_key(text: &str, key: &str) -> bool {
+    toml::from_str::<toml::Table>(text).is_ok_and(|table| table.contains_key(key))
 }
 
 /// Reads a folder file's text (`_folder.toml`), as [`parse_server`] reads a server's. A `host`
@@ -663,13 +833,74 @@ x11 = false
     }
 
     #[test]
-    fn reserved_tables_are_not_read_yet() {
-        // `[[forwards]]` and `[container]` are fixed by the items that build them.
-        for text in [
-            "schema_version = 1\nhost = \"h\"\n[[forwards]]\nlocal = 1\n",
-            "schema_version = 1\nhost = \"h\"\n[container]\nname = \"x\"\n",
+    fn a_forward_without_its_fields_is_refused() {
+        // `[[forwards]]` needs its fields.
+        let text = "schema_version = 1\nhost = \"h\"\n[[forwards]]\nlocal = 1\n";
+        assert!(parse(text).is_err(), "{text}");
+    }
+
+    #[test]
+    fn a_server_names_its_container_and_a_folder_cannot() {
+        let server = parse(
+            "schema_version = 1\nhost = \"h\"\n[container]\nengine = \"podman\"\nlabel = \"app=web\"\nsession = \"logs\"\n",
+        )
+        .expect("a server with a container");
+        let container = server.container.expect("its container");
+        assert_eq!(container.engine, Some(ContainerEngineName::Podman));
+        assert_eq!(container.label.as_deref(), Some("app=web"));
+        assert_eq!(container.session, Some(ContainerSessionKind::Logs));
+        // Never a program, and nothing it does not know.
+        for refused in [
+            "schema_version = 1\nhost = \"h\"\n[container]\nengine = \"/bin/sh\"\nname = \"x\"\n",
+            "schema_version = 1\nhost = \"h\"\n[container]\nname = \"x\"\nprogram = \"sh\"\n",
         ] {
-            assert!(parse(text).is_err(), "{text}");
+            assert!(parse(refused).is_err(), "{refused}");
         }
+        let folder = "schema_version = 1\n[container]\nname = \"x\"\n";
+        assert!(parse_folder(Path::new("_folder.toml"), folder).is_err());
+    }
+
+    #[test]
+    fn forwards_are_read_with_their_fields_only() {
+        let server = parse(
+            "schema_version = 1\nhost = \"h\"\n[[forwards]]\ntype = \"local\"\nport = 8080\n\
+             to_host = \"db\"\nto_port = 5432\n[[forwards]]\ntype = \"dynamic\"\nport = 1080\n",
+        )
+        .unwrap();
+        let forwards = server.forwards.unwrap();
+        assert_eq!(forwards[0].kind, ForwardKind::Local);
+        assert_eq!(forwards[0].to_host.as_deref(), Some("db"));
+        assert_eq!(forwards[1].kind, ForwardKind::Dynamic);
+        assert!(
+            !forwards[0].starts_with_session(),
+            "absent: only from the menu"
+        );
+        // `with_session` (SSH-174): `true` starts it with the server's sessions.
+        let with = parse(
+            "schema_version = 1
+host = \"h\"
+[[forwards]]
+type = \"dynamic\"
+port = 1
+             with_session = true
+[[forwards]]
+type = \"dynamic\"
+port = 2
+with_session = false
+",
+        )
+        .unwrap()
+        .forwards
+        .unwrap();
+        assert!(with[0].starts_with_session());
+        assert!(!with[1].starts_with_session());
+        // Listening on another address than 127.0.0.1 is not a field (FWD-3).
+        assert!(
+            parse(
+                "schema_version = 1\nhost = \"h\"\n[[forwards]]\ntype = \"local\"\nport = 1\n\
+                 bind = \"0.0.0.0\"\n"
+            )
+            .is_err()
+        );
     }
 }

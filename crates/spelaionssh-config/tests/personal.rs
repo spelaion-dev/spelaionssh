@@ -22,7 +22,7 @@ fn personal(id: &str) -> ConnectionKey {
 
 fn invalid_message(error: ResolveError) -> String {
     match error {
-        ResolveError::Invalid { message, .. } => message,
+        ResolveError::Invalid { problem, .. } => problem.to_string(),
         other => panic!("expected Invalid, got {other:?}"),
     }
 }
@@ -232,6 +232,7 @@ x11 = true
         resolved.session,
         SessionOptions {
             command: Some("sudo -iu app".into()),
+            start_directory: None,
             // In the file's order.
             env: vec![
                 ("LANG".into(), "C.UTF-8".into()),
@@ -241,6 +242,7 @@ x11 = true
             agent_forwarding: true,
             x11: true,
             x11_display: None,
+            login_commands: Vec::new(),
         }
     );
     assert_eq!(

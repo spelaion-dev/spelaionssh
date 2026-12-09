@@ -12,7 +12,7 @@ use spelaion_transport::LogEvent;
 
 use crate::core::CoreRef;
 use crate::event::CoreEvent;
-use crate::session::{DisconnectReason, SessionId, SessionState};
+use crate::session::{DisconnectReason, FailureKind, SecretFailure, SessionId, SessionState};
 
 /// One line of the log.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -93,7 +93,45 @@ impl Recorder {
     /// Why a life of the session stopped.
     pub(crate) fn stopped(&self, state: &SessionState) {
         let text = match state {
-            SessionState::Failed { failure } => format!("not connected: {}", failure.message),
+            SessionState::Failed { failure } => match &failure.kind {
+                // A password helper can print credentials on stderr. Only its typed
+                // status belongs in an exportable log or a SessionLog event.
+                FailureKind::Secrets {
+                    problem:
+                        SecretFailure::Program {
+                            whose,
+                            program,
+                            how,
+                            ..
+                        },
+                } => format!("not connected: {whose}: the password's {program} failed: {how}"),
+                // Every other kind, named: a new one that carries a program's output has to be
+                // weighed here before it can reach the log.
+                FailureKind::Secrets {
+                    problem: SecretFailure::Keychain { .. } | SecretFailure::Env { .. },
+                }
+                | FailureKind::HostKeyChanged { .. }
+                | FailureKind::HostKeyRevoked { .. }
+                | FailureKind::HostKeyRejected { .. }
+                | FailureKind::Authentication { .. }
+                | FailureKind::Unreachable { .. }
+                | FailureKind::Timeout { .. }
+                | FailureKind::Proxy { .. }
+                | FailureKind::SessionRefused { .. }
+                | FailureKind::Cancelled
+                | FailureKind::BeforeConnect { .. }
+                | FailureKind::SavedContainer { .. }
+                | FailureKind::NotForwarded { .. }
+                | FailureKind::UnknownEncoding { .. }
+                | FailureKind::SecretsStopped
+                | FailureKind::NoTerminal { .. }
+                | FailureKind::ProgramDidNotStart { .. }
+                | FailureKind::Hop { .. }
+                | FailureKind::Route { .. }
+                | FailureKind::Connect { .. }
+                | FailureKind::CoreClosing
+                | FailureKind::Other { .. } => format!("not connected: {}", failure.message),
+            },
             SessionState::Disconnected {
                 reason: DisconnectReason::Ended { exit_status },
             } => match exit_status {

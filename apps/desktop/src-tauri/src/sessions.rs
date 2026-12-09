@@ -15,9 +15,10 @@ use specta::Type;
 use spelaionssh_config::personal_folder;
 use spelaionssh_core::{
     BeforeConnectProblem, ConnectStage, Core, CoreEvent, DisconnectReason, FailedHop, FailedPlace,
-    Failure, FailureKind, InputOrigin, KnownHosts, LoginTried, OutputBatch, Prompts, ProxyProblem,
-    ResolveError, SessionId, SessionKind, SessionNotice, SessionState, SessionSummary, StoredKey,
-    TerminalSize, ViewGone, ViewId, ViewSink,
+    Failure, FailureKind, GroupError, GroupId, InputOrigin, Joining, KnownHosts, LoginTried,
+    OutputBatch, Prompts, ProxyProblem, ResolveError, SavedContainerBy, SavedContainerProblem,
+    SessionId, SessionKind, SessionNotice, SessionState, SessionSummary, StartDirectoryProblem,
+    StoredKey, TerminalSize, ViewGone, ViewId, ViewSink,
 };
 use spelaionssh_desktop_macros::command;
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody};
@@ -30,7 +31,7 @@ use crate::error::{CmdResult, CommandError};
 /// The app's core, made once at start over the personal folder, and the questions its sessions
 /// wait on.
 pub struct Sessions {
-    core: Core,
+    pub(crate) core: Core,
     pub(crate) prompts: Prompts,
 }
 
@@ -252,8 +253,51 @@ pub enum FailureKindItem {
         tool: String,
         problem: BeforeConnectProblemItem,
     },
+    /// A container saved as a connection was not opened on its host (SSH-96).
+    SavedContainer {
+        problem: SavedContainerProblemItem,
+    },
+    /// The hop before `hop` could not open the channel that reaches it.
+    NotForwarded {
+        hop: FailedHopItem,
+        /// What the hop or the server said, as it said it.
+        detail: String,
+    },
+    UnknownEncoding {
+        encoding: String,
+    },
+    SecretsStopped,
+    NoTerminal {
+        /// What the system said, as it said it.
+        detail: String,
+    },
+    ProgramDidNotStart {
+        program: String,
+        /// What the system said, as it said it.
+        detail: String,
+    },
+    /// Something failed at a hop that was reached.
+    Hop {
+        hop: FailedHopItem,
+        problem: crate::failures::HopFailureItem,
+    },
+    /// The route could not be opened or used.
+    Route {
+        problem: crate::failures::RouteFailureItem,
+    },
+    /// A hop could not be connected to, for a reason of this program's.
+    Connect {
+        hop: FailedHopItem,
+        problem: crate::failures::ConnectFailureItem,
+    },
+    /// A password of the route could not be read.
+    Secrets {
+        problem: crate::failures::SecretFailureItem,
+    },
+    /// The core is closing.
+    CoreClosing,
     Other {
-        /// What failed, in the transport's or the system's words.
+        /// What failed, in the system's or another program's words.
         detail: String,
     },
 }
@@ -275,6 +319,23 @@ pub enum BeforeConnectProblemItem {
     NotStarted {
         detail: String,
     },
+    /// Its program is not on this machine.
+    ProgramMissing {
+        missing: crate::failures::ProgramMissingItem,
+    },
+    /// The system did not start its program: its words.
+    DidNotStart {
+        program: String,
+        detail: String,
+    },
+    /// Its arguments could not be made from the server's values.
+    Arguments {
+        problem: crate::failures::ArgumentProblemItem,
+    },
+    /// It runs only for something the person starts: the connection to open first.
+    OnlyWhenStarted {
+        connection: String,
+    },
     /// Allowed for a team folder, and the answer could not be kept.
     AnswerNotKept {
         detail: String,
@@ -285,6 +346,77 @@ pub enum BeforeConnectProblemItem {
     },
 }
 
+/// Why a container saved as a connection was not opened. `engine` is `docker` or `podman`;
+/// `containers` the names of those its host has, or of those that matched.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SavedContainerProblemItem {
+    NoAnswer {
+        engine: String,
+    },
+    NoEngine {
+        engine: String,
+    },
+    NoEngines,
+    EngineSaid {
+        engine: String,
+        /// What the engine said, as it said it.
+        detail: String,
+    },
+    NotFound {
+        engine: String,
+        by: SavedContainerByItem,
+        containers: Vec<String>,
+    },
+    Several {
+        by: SavedContainerByItem,
+        containers: Vec<String>,
+    },
+}
+
+/// How a saved container is found: by its name, or by a label `key=value`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SavedContainerByItem {
+    Name { name: String },
+    Label { label: String },
+}
+
+impl From<SavedContainerBy> for SavedContainerByItem {
+    fn from(by: SavedContainerBy) -> Self {
+        match by {
+            SavedContainerBy::Name { name } => Self::Name { name },
+            SavedContainerBy::Label { label } => Self::Label { label },
+        }
+    }
+}
+
+impl From<SavedContainerProblem> for SavedContainerProblemItem {
+    fn from(problem: SavedContainerProblem) -> Self {
+        match problem {
+            SavedContainerProblem::NoAnswer { engine } => Self::NoAnswer { engine },
+            SavedContainerProblem::NoEngine { engine } => Self::NoEngine { engine },
+            SavedContainerProblem::NoEngines => Self::NoEngines,
+            SavedContainerProblem::EngineSaid { engine, detail } => {
+                Self::EngineSaid { engine, detail }
+            }
+            SavedContainerProblem::NotFound {
+                engine,
+                by,
+                containers,
+            } => Self::NotFound {
+                engine,
+                by: by.into(),
+                containers,
+            },
+            SavedContainerProblem::Several { by, containers } => Self::Several {
+                by: by.into(),
+                containers,
+            },
+        }
+    }
+}
+
 impl From<BeforeConnectProblem> for BeforeConnectProblemItem {
     fn from(problem: BeforeConnectProblem) -> Self {
         match problem {
@@ -293,6 +425,18 @@ impl From<BeforeConnectProblem> for BeforeConnectProblemItem {
             BeforeConnectProblem::Ended => Self::Ended,
             BeforeConnectProblem::TimedOut { seconds } => Self::TimedOut { seconds },
             BeforeConnectProblem::NotStarted { detail } => Self::NotStarted { detail },
+            BeforeConnectProblem::ProgramMissing { missing } => Self::ProgramMissing {
+                missing: missing.into(),
+            },
+            BeforeConnectProblem::DidNotStart { program, detail } => {
+                Self::DidNotStart { program, detail }
+            }
+            BeforeConnectProblem::Arguments { problem } => Self::Arguments {
+                problem: problem.into(),
+            },
+            BeforeConnectProblem::OnlyWhenStarted { connection } => {
+                Self::OnlyWhenStarted { connection }
+            }
             BeforeConnectProblem::AnswerNotKept { detail } => Self::AnswerNotKept { detail },
             BeforeConnectProblem::AnswersUnreadable { detail } => {
                 Self::AnswersUnreadable { detail }
@@ -404,6 +548,34 @@ impl From<FailureKind> for FailureKindItem {
                 tool,
                 problem: problem.into(),
             },
+            FailureKind::SavedContainer { problem } => Self::SavedContainer {
+                problem: problem.into(),
+            },
+            FailureKind::NotForwarded { hop, detail } => Self::NotForwarded {
+                hop: hop.into(),
+                detail,
+            },
+            FailureKind::UnknownEncoding { encoding } => Self::UnknownEncoding { encoding },
+            FailureKind::SecretsStopped => Self::SecretsStopped,
+            FailureKind::NoTerminal { detail } => Self::NoTerminal { detail },
+            FailureKind::ProgramDidNotStart { program, detail } => {
+                Self::ProgramDidNotStart { program, detail }
+            }
+            FailureKind::Hop { hop, problem } => Self::Hop {
+                hop: hop.into(),
+                problem: problem.into(),
+            },
+            FailureKind::Route { problem } => Self::Route {
+                problem: problem.into(),
+            },
+            FailureKind::Connect { hop, problem } => Self::Connect {
+                hop: hop.into(),
+                problem: problem.into(),
+            },
+            FailureKind::Secrets { problem } => Self::Secrets {
+                problem: problem.into(),
+            },
+            FailureKind::CoreClosing => Self::CoreClosing,
             FailureKind::Other { detail } => Self::Other { detail },
         }
     }
@@ -472,6 +644,29 @@ pub struct SessionItem {
     pub legacy_algorithms: Vec<String>,
     /// What its options did (SSH-71); empty when they said nothing.
     pub notices: Vec<SessionNoticeItem>,
+    /// The key exchange each hop of its route agreed (AUTH-10); empty until its connection is
+    /// up, and for a session with no SSH connection.
+    pub key_exchanges: Vec<KeyExchangeItem>,
+}
+
+/// What one hop agreed for its key exchange, and whether that is post-quantum (AUTH-10).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyExchangeItem {
+    /// The hop, counted from 1; the last one is the server.
+    pub hop: u32,
+    pub name: String,
+    pub post_quantum: bool,
+}
+
+impl From<spelaionssh_core::HopKeyExchange> for KeyExchangeItem {
+    fn from(exchange: spelaionssh_core::HopKeyExchange) -> Self {
+        Self {
+            hop: exchange.hop,
+            name: exchange.name,
+            post_quantum: exchange.post_quantum,
+        }
+    }
 }
 
 /// Something a session's options did, for the window to say (SSH-71).
@@ -495,6 +690,38 @@ pub enum SessionNoticeItem {
         display: Option<String>,
         why: String,
     },
+    /// The shell did not start in the server's start directory (SSH-120), as its file writes
+    /// it, and why: it started in the home directory.
+    StartDirectoryNotUsed {
+        directory: String,
+        problem: StartDirectoryProblemItem,
+    },
+}
+
+/// Why a shell did not start in its start directory (SSH-120).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum StartDirectoryProblemItem {
+    /// `cd` could not enter it, with the first line of what the server said.
+    Missing { detail: String },
+    /// The account's login shell does not read a quoted path as a POSIX shell does: nothing
+    /// with the directory was sent.
+    ShellNotPosix,
+    /// The server did not answer the questions asked before the shell.
+    NoAnswer,
+    /// The directory cannot be written as a command's word.
+    Unwritable,
+}
+
+impl From<StartDirectoryProblem> for StartDirectoryProblemItem {
+    fn from(problem: StartDirectoryProblem) -> Self {
+        match problem {
+            StartDirectoryProblem::Missing { detail } => Self::Missing { detail },
+            StartDirectoryProblem::ShellNotPosix => Self::ShellNotPosix,
+            StartDirectoryProblem::NoAnswer => Self::NoAnswer,
+            StartDirectoryProblem::Unwritable => Self::Unwritable,
+        }
+    }
 }
 
 impl From<SessionNotice> for SessionNoticeItem {
@@ -506,6 +733,12 @@ impl From<SessionNotice> for SessionNoticeItem {
             SessionNotice::X11Forwarded { display } => Self::X11Forwarded { display },
             SessionNotice::X11Refused => Self::X11Refused,
             SessionNotice::X11Unavailable { display, why } => Self::X11Unavailable { display, why },
+            SessionNotice::StartDirectoryNotUsed { directory, problem } => {
+                Self::StartDirectoryNotUsed {
+                    directory,
+                    problem: problem.into(),
+                }
+            }
         }
     }
 }
@@ -521,6 +754,7 @@ impl From<SessionSummary> for SessionItem {
             connection_number: summary.connection_number,
             legacy_algorithms: summary.legacy_algorithms,
             notices: summary.notices.into_iter().map(Into::into).collect(),
+            key_exchanges: summary.key_exchanges.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -545,6 +779,11 @@ pub enum SessionEvent {
     LegacyAlgorithms {
         session: SessionIdItem,
         algorithms: Vec<String>,
+    },
+    /// The key exchange each hop of the session's route agreed (AUTH-10).
+    KeyExchanges {
+        session: SessionIdItem,
+        exchanges: Vec<KeyExchangeItem>,
     },
     /// What the session's options did (SSH-71): agent forwarding on, or what the server refused.
     Notices {
@@ -597,6 +836,7 @@ impl From<CoreEvent> for SessionEvent {
                     connection_number: None,
                     legacy_algorithms: Vec::new(),
                     notices: Vec::new(),
+                    key_exchanges: Vec::new(),
                 },
             },
             CoreEvent::SessionChanged { session, state } => Self::Changed {
@@ -614,6 +854,10 @@ impl From<CoreEvent> for SessionEvent {
                 session: SessionIdItem(session.0),
                 algorithms,
             },
+            CoreEvent::KeyExchanges { session, exchanges } => Self::KeyExchanges {
+                session: SessionIdItem(session.0),
+                exchanges: exchanges.into_iter().map(Into::into).collect(),
+            },
             CoreEvent::SessionNotices { session, notices } => Self::Notices {
                 session: SessionIdItem(session.0),
                 notices: notices.into_iter().map(Into::into).collect(),
@@ -621,7 +865,8 @@ impl From<CoreEvent> for SessionEvent {
             CoreEvent::SessionRemoved { session } => Self::Removed {
                 session: SessionIdItem(session.0),
             },
-            CoreEvent::GroupChanged { group, members } => Self::GroupChanged {
+            // Which members are not connected is the window's to show with SSH-43.
+            CoreEvent::GroupChanged { group, members, .. } => Self::GroupChanged {
                 group: u32::try_from(group.0).unwrap_or(u32::MAX),
                 members: members.into_iter().map(|m| SessionIdItem(m.0)).collect(),
             },
@@ -698,6 +943,7 @@ pub async fn open_session(
         .open(&key, size.into(), interaction)
         .await
         .map_err(not_opened)?;
+    crate::at_hand::record(window.app_handle(), crate::at_hand::Change::Opened(key)).await;
     Ok(SessionIdItem(session.0))
 }
 
@@ -736,7 +982,7 @@ pub async fn open_quick_session(
 ) -> CmdResult<QuickOpened> {
     let mut target =
         spelaionssh_config::QuickTarget::parse(&text).map_err(|error| CommandError::NotOpened {
-            detail: error.to_string(),
+            reason: crate::reasons::quick(error),
         })?;
     // Only from the person's own tick, never from what was typed (ADR-019).
     target.legacy_algorithms = legacy_algorithms;
@@ -811,13 +1057,13 @@ pub async fn save_session_log(
         .map(|elapsed| elapsed.as_secs())
         .unwrap_or_default();
     let file = folder.join(format!("{safe}-{seconds}.log"));
-    let not_saved = |error: std::io::Error| CommandError::NotSaved {
-        detail: format!("{}: {error}", file.display()),
+    let not_saved = |at: &std::path::Path, error: std::io::Error| {
+        crate::reasons::not_saved(crate::reasons::io(at, &error))
     };
-    std::fs::create_dir_all(&folder).map_err(not_saved)?;
+    std::fs::create_dir_all(&folder).map_err(|error| not_saved(&folder, error))?;
     let mut text = lines.join("\n");
     text.push('\n');
-    std::fs::write(&file, text).map_err(not_saved)?;
+    std::fs::write(&file, text).map_err(|error| not_saved(&file, error))?;
     Ok(file.display().to_string())
 }
 
@@ -830,6 +1076,84 @@ pub(crate) fn load_config(personal: &std::path::Path) -> spelaionssh_config::Con
         .with_terminal_type(&settings.terminal.term_type)
         .with_session_log(settings.session_log)
         .with_x11_display(&settings.connection.x11_display)
+        .with_local_shell(settings.local_shell)
+}
+
+/// A local shell tab's session (SSH-108), and the name its program gives it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct LocalShellOpened {
+    pub session: SessionIdItem,
+    pub name: String,
+}
+
+/// Opens a shell of this computer in a new tab (WORK-8, SSH-108): the settings' `[local_shell]`,
+/// else this computer's own, read again first. No file holds it. Its program not being on this
+/// machine is the error, said in the person's terms.
+#[command]
+pub async fn open_local_shell(
+    size: TerminalSizeItem,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<LocalShellOpened> {
+    let core = core(&state)?;
+    let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
+    core.reload(load_config(&personal));
+    let session = core
+        .open_local_shell(size.into())
+        .map_err(|missing| crate::reasons::not_opened(crate::reasons::program_missing(missing)))?;
+    let name = core
+        .sessions()
+        .into_iter()
+        .find(|summary| summary.session == session)
+        .map(|summary| summary.name)
+        .unwrap_or_default();
+    Ok(LocalShellOpened {
+        session: SessionIdItem(session.0),
+        name,
+    })
+}
+
+/// A shell found on this computer, for the settings to offer (SSH-108).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct FoundShellItem {
+    /// What the settings' program is set to for it.
+    pub program: String,
+    /// Its full path, shown beside it.
+    pub path: String,
+}
+
+/// The shells found on this computer, this computer's own first; and that one's program.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalShells {
+    pub found: Vec<FoundShellItem>,
+    /// What runs when the settings name no program.
+    pub default_program: String,
+}
+
+#[command]
+pub async fn local_shells() -> CmdResult<LocalShells> {
+    let (found, default_program) = tauri::async_runtime::spawn_blocking(|| {
+        (
+            spelaionssh_core::local::found_shells(),
+            spelaionssh_core::local::default_shell().0,
+        )
+    })
+    .await
+    .map_err(|error| CommandError::NotOpened {
+        reason: crate::reasons::ReasonItem::System {
+            detail: error.to_string(),
+        },
+    })?;
+    Ok(LocalShells {
+        found: found
+            .into_iter()
+            .map(|shell| FoundShellItem {
+                program: shell.program,
+                path: shell.path.display().to_string(),
+            })
+            .collect(),
+        default_program,
+    })
 }
 
 /// Connects a disconnected or failed session again, in the same tab: the files are read again
@@ -862,25 +1186,54 @@ pub async fn reconnect_session(
 /// Why the core did not resolve a connection, as the page tells it: a team folder to trust or
 /// to review is a variant of its own, so the page can say where to do it.
 pub(crate) fn not_opened(error: ResolveError) -> CommandError {
+    crate::reasons::resolve(error).into_error(crate::reasons::not_opened)
+}
+
+/// Puts `session` in the input group `group`, or in a new one of its own when `group` is
+/// `None`, and returns the group (ADR-009, SSH-43). `agreed` says the window asked the person,
+/// naming this session, and they said yes: the core refuses a server that asks first without it
+/// (`GroupMustAsk`), and the window asks then.
+#[command]
+pub async fn join_group(
+    session: SessionIdItem,
+    group: Option<u32>,
+    agreed: bool,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<u32> {
+    let joining = if agreed {
+        Joining::PersonAgreed
+    } else {
+        Joining::NotAsked
+    };
+    let joined = core(&state)?
+        .join(
+            group.map(|g| GroupId(u64::from(g))),
+            SessionId(session.0),
+            joining,
+        )
+        .map_err(join_error)?;
+    Ok(u32::try_from(joined.0).unwrap_or(u32::MAX))
+}
+
+/// Why a session did not join, for the window: a server that asks first is a question to ask,
+/// not a failure to show.
+fn join_error(error: GroupError) -> CommandError {
     match error {
-        ResolveError::Untrusted { folder } => CommandError::TeamFolderUntrusted {
-            folder: folder.as_path().to_string_lossy().into_owned(),
-        },
-        ResolveError::NeedsReview { key, .. } => CommandError::TeamFolderChanged {
-            folder: key
-                .folder
-                .map(|folder| folder.as_path().to_string_lossy().into_owned())
-                .unwrap_or_default(),
-        },
-        ResolveError::Unreachable { folder } => CommandError::TeamFolderUnreachable {
-            folder: folder.as_path().to_string_lossy().into_owned(),
-        },
-        ResolveError::NotFound { .. }
-        | ResolveError::MissingVariables { .. }
-        | ResolveError::Invalid { .. } => CommandError::NotOpened {
+        GroupError::MustAsk { name } => CommandError::GroupMustAsk { name },
+        GroupError::NoSession(_) | GroupError::NoGroup(_) => CommandError::NotJoined {
             detail: error.to_string(),
         },
     }
+}
+
+/// Takes `session` out of its input group: one action (WORK-4).
+#[command]
+pub async fn leave_group(
+    session: SessionIdItem,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<()> {
+    core(&state)?.leave(SessionId(session.0));
+    Ok(())
 }
 
 /// Ends the session, whatever its state.
@@ -1061,6 +1414,36 @@ pub fn setup(app: &tauri::App) {
     let sessions = Sessions::start();
     if let Some(sessions) = &sessions {
         sessions.announce_to(app.handle().clone());
+        crate::transfers::announce_to(sessions, app.handle().clone());
+        crate::edits::announce_to(sessions, app.handle().clone());
+        crate::forwards::announce_to(sessions, app.handle().clone());
+        crate::tools::announce_to(sessions, app.handle().clone());
+        crate::runner::announce_to(sessions, app.handle().clone());
     }
     app.manage(sessions);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_server_that_asks_first_is_a_question_and_a_group_gone_a_failure() {
+        assert_eq!(
+            join_error(GroupError::MustAsk {
+                name: "db-prod".into()
+            }),
+            CommandError::GroupMustAsk {
+                name: "db-prod".into()
+            }
+        );
+        assert!(matches!(
+            join_error(GroupError::NoGroup(4)),
+            CommandError::NotJoined { detail } if detail.contains("no input group 4")
+        ));
+        assert!(matches!(
+            join_error(GroupError::NoSession(9)),
+            CommandError::NotJoined { detail } if detail.contains("no session 9")
+        ));
+    }
 }

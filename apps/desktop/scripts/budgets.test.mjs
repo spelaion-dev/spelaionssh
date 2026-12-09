@@ -12,11 +12,22 @@ const launch = (system, ms, mb) => ({
 const tree = (median) => ({ system: "Linux", filterMs: { n: 120, median, min: median / 2, max: median * 2 } });
 const installers = [
   { name: "SpelaionSSH_0.1.0_x64-setup.exe", bytes: 5_100_000 },
-  { name: "SpelaionSSH_0.1.0_universal.dmg", bytes: 14_600_000 },
+  { name: "SpelaionSSH_0.1.0_apple-silicon.dmg", bytes: 9_800_000 },
+  { name: "SpelaionSSH_0.1.0_intel.dmg", bytes: 10_400_000 },
   { name: "SpelaionSSH_0.1.0_amd64.deb", bytes: 8_400_000 },
   { name: "SpelaionSSH_0.1.0_amd64.AppImage", bytes: 86_000_000 },
 ];
 const row = (rows, id) => rows.find((r) => r.id === id);
+const keys = (p50, p95, p99, n = 200) => ({ n, p50, p95, p99, max: p99 * 2 });
+const gaps = (max, over100ms = 0) => ({ n: 600, p50: 16.7, p95: 20, p99: 40, max, over100ms });
+/** What `measure.mjs --out` writes (SSH-181). */
+const measured = ({ perExtraMb = 4.2, columns = 120, idle = keys(2.8, 3.8, 11.7), longestGap = 18.2, during = keys(4, 8.5, 15) } = {}) => ({
+  system: "Linux",
+  perSession: { sessions: 10, columns, rows: 24, firstBytes: 400e6, allBytes: 400e6 + 9 * perExtraMb * 1e6, perExtraBytes: perExtraMb * 1e6 },
+  latencyIdle: { pressToInputMs: idle, lost: 0, stopped: null },
+  flood: [{ seconds: 20, megabytesPerSecond: 5, frameGapMs: gaps(longestGap) }, { seconds: 21, megabytesPerSecond: 4.8, frameGapMs: gaps(17) }],
+  latencyDuringFlood: { pressToInputMs: during, lost: 0, stopped: null, floodStillRunning: true, frameGapMs: gaps(30) },
+});
 const linuxMemory = { budget: "PERF-3", where: "Linux", item: "SSH-141", why: "missed on a real laptop too" };
 
 test("a summary is the middle value and the range", () => {
@@ -50,12 +61,71 @@ test("every budget has a row, and what is not measured here says why", () => {
   assert.match(row(rows, "PERF-2").figure, /AppImage 86\.0 MB \(carries WebKitGTK: not held\)/);
   assert.equal(row(rows, "PERF-3").verdict, "met");
   assert.equal(row(rows, "PERF-7").verdict, "met");
-  for (const id of ["PERF-4", "PERF-5", "PERF-6"]) {
-    assert.match(row(rows, id).figure, /^by hand: .*\d/, `${id} keeps the figure measured by hand, marked as such`);
-    assert.equal(row(rows, id).verdict, "not measured by the release yet");
+  for (const id of ["PERF-4", "PERF-5", "PERF-6", "PERF-8"]) {
+    assert.match(row(rows, id).figure, /^by hand: .*\d/, `${id} with no figure of this run keeps the one measured by hand, marked as such`);
+    assert.equal(row(rows, id).verdict, "not measured by this run");
   }
-  assert.equal(row(rows, "PERF-8").verdict, "not built");
-  assert.match(row(rows, "PERF-8").figure, /SSH-182/);
+  assert.ok(rows.every((r) => r.failing.length === 0));
+});
+
+test("PERF-8 measured by the release holds the median of the spreads, and shows the worst", () => {
+  const perf8 = (spreadsMs) => ({ system: "Linux", members: 50, spreadsMs });
+  const met = row(budgetRows({ perf8: perf8([0.4, 0.2, 9.9, 0.3, 25]) }), "PERF-8");
+  assert.equal(met.verdict, "met", "a slow round alone does not miss it: the median is held");
+  assert.equal(met.figure, "Linux last of 50 sessions 0.40 ms after the first at the median, 25.00 ms at worst (5 lines, each session's echo against testing/docker's target)");
+  const missed = row(budgetRows({ perf8: perf8([12, 11, 0.5]) }), "PERF-8");
+  assert.equal(missed.verdict, "missed");
+  assert.deepEqual(missed.failing, ["Linux"]);
+  const known = [{ budget: "PERF-8", where: "Linux", item: "SSH-1", why: "a test" }];
+  const knownMiss = row(budgetRows({ perf8: perf8([12, 11, 0.5]), known }), "PERF-8");
+  assert.match(knownMiss.verdict, /^missed: known, owner deciding \(SSH-1\)$/);
+  assert.deepEqual(knownMiss.failing, []);
+  assert.equal(row(budgetRows({ perf8: perf8([]) }), "PERF-8").verdict, "not measured");
+});
+
+test("PERF-4, PERF-5 and PERF-6 measured by the release are this run's figures", () => {
+  const rows = budgetRows({ app: measured() });
+  assert.equal(row(rows, "PERF-4").figure, "Linux 4.2 MB per extra session (10 sessions of 120 columns, each with its 2,000 lines kept)");
+  assert.equal(row(rows, "PERF-4").verdict, "met");
+  assert.equal(row(rows, "PERF-5").figure, "Linux median 2.80 ms, 95th 3.80 ms, 99th 11.70 ms (200 keys)");
+  assert.equal(row(rows, "PERF-5").verdict, "within it on the runner; shown, not held");
+  assert.equal(
+    row(rows, "PERF-6").figure,
+    "Linux longest frame gap 18.20 ms over 2 floods (0 over 100 ms); a key in another session 8.50 ms at the 95th (200 keys)",
+  );
+  assert.equal(row(rows, "PERF-6").verdict, "within it on the runner; shown, not held");
+  for (const id of ["PERF-4", "PERF-5", "PERF-6"]) assert.doesNotMatch(row(rows, id).figure, /by hand/);
+  assert.ok(rows.every((r) => r.failing.length === 0));
+});
+
+test("PERF-4 missed on the runner fails the release; PERF-5 and PERF-6 over budget only say so", () => {
+  const rows = budgetRows({ app: measured({ perExtraMb: 18, idle: keys(6, 9, 30), longestGap: 450, during: keys(10, 25, 40) }) });
+  assert.equal(row(rows, "PERF-4").verdict, "missed");
+  assert.deepEqual(row(rows, "PERF-4").failing, ["Linux"], "18 MB is not under 18 MB");
+  for (const id of ["PERF-5", "PERF-6"]) {
+    assert.equal(row(rows, id).verdict, "over it on the runner; shown, not held");
+    assert.deepEqual(row(rows, id).failing, [], `${id} is a runner's timing: it never fails the release`);
+  }
+  assert.match(formatBudgets(rows), /\*\*missed\*\*/);
+});
+
+test("PERF-4 missed and known to the owner does not fail", () => {
+  const known = [{ budget: "PERF-4", where: "Linux", item: "SSH-999", why: "deciding" }];
+  const rows = budgetRows({ app: measured({ perExtraMb: 19 }), known });
+  assert.equal(row(rows, "PERF-4").verdict, "missed: known, owner deciding (SSH-999)");
+  assert.deepEqual(row(rows, "PERF-4").failing, []);
+});
+
+test("a measurement not at 120 columns says so, and keys that never arrived are not a figure", () => {
+  const app = measured({ columns: 132 });
+  app.latencyIdle = { pressToInputMs: { n: 0 }, lost: 3, stopped: "three keys in a row did not reach the page" };
+  app.latencyDuringFlood = { ...app.latencyDuringFlood, pressToInputMs: { n: 0 }, stopped: "the window lost the keyboard focus" };
+  const rows = budgetRows({ app });
+  assert.match(row(rows, "PERF-4").figure, /132 columns.*; not at 120 columns$/);
+  assert.equal(row(rows, "PERF-5").verdict, "not measured");
+  assert.match(row(rows, "PERF-5").figure, /no key arrived \(three keys in a row did not reach the page\)/);
+  assert.equal(row(rows, "PERF-6").verdict, "not measured");
+  assert.match(row(rows, "PERF-6").figure, /no key arrived \(the window lost the keyboard focus\)/);
   assert.ok(rows.every((r) => r.failing.length === 0));
 });
 
@@ -71,6 +141,16 @@ test("a budget missed is said, names where, and fails", () => {
   assert.deepEqual(row(rows, "PERF-7").failing, ["Linux"]);
   for (const id of ["PERF-1", "PERF-2", "PERF-3", "PERF-7"]) assert.equal(row(rows, id).verdict, "missed");
   assert.match(formatBudgets(rows), /\| \*\*missed\*\* \|/);
+});
+
+test("each macOS dmg is measured and held to PERF-2 on its own, named after its Mac", () => {
+  const met = budgetRows({ installers });
+  assert.match(row(met, "PERF-2").figure, /dmg \(Apple Silicon\) 9\.8 MB · dmg \(Intel\) 10\.4 MB/);
+  assert.equal(row(met, "PERF-2").verdict, "met");
+  const intelOver = installers.map((i) => (i.name.endsWith("_intel.dmg") ? { ...i, bytes: 20_100_000 } : i));
+  const rows = budgetRows({ installers: intelOver });
+  assert.deepEqual(row(rows, "PERF-2").failing, ["dmg (Intel)"], "the Intel dmg over does not hide behind the Apple Silicon one");
+  assert.equal(row(rows, "PERF-2").verdict, "missed");
 });
 
 test("a miss the owner knows about is shown as missed and does not fail", () => {

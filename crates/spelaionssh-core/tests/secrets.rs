@@ -190,7 +190,10 @@ fn no_keychain_is_a_clear_error_that_names_the_other_ways() {
     assert_eq!(
         error,
         SecretError::Keychain {
-            whose: "hop 1 (h)".into(),
+            whose: spelaionssh_core::secrets::SecretWhose::Hop {
+                number: 1,
+                host: "h".into()
+            },
             source: KeychainError::Unavailable
         }
     );

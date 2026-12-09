@@ -66,6 +66,13 @@ fn the_target_answers_ssh() {
 }
 
 #[test]
+fn the_target_with_one_key_exchange_answers_ssh() {
+    // Which one each offers is what spelaion-transport's tests/key_exchange.rs checks.
+    ssh_banner_at(env::SSH_SNTRUP);
+    ssh_banner_at(env::SSH_CLASSICAL_KEX);
+}
+
+#[test]
 fn the_target_without_sftp_answers_ssh() {
     // That it has no SFTP subsystem is its health check's job (compose.yaml).
     ssh_banner_at(env::SSH_NOSFTP);

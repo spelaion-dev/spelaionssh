@@ -164,7 +164,7 @@ fn a_guarded_server_is_refused_without_the_second_confirmation() {
         .unwrap_err();
     assert!(
         matches!(&refused, AgentAccessError::NeedsSecondConfirmation { environment, .. }
-            if environment.as_deref() == Some("Production")),
+            if environment.as_ref().map(|name| name.english()) == Some("Production")),
         "{refused}"
     );
     assert!(
@@ -267,6 +267,8 @@ async fn the_audit_is_read_by_connection_tool_and_outcome() {
         at: SystemTime::now(),
         client: "test-client 1".into(),
         connection: Some(ConnectionRef::personal(id)),
+        cluster: None,
+        inside: None,
         action,
         request: "uptime".into(),
         outcome,
@@ -309,4 +311,87 @@ async fn the_audit_is_read_by_connection_tool_and_outcome() {
         refused[0].entry.connection,
         Some(ConnectionRef::personal("prod-db"))
     );
+}
+
+#[test]
+fn a_guarded_servers_containers_and_a_guarded_cluster_ask_twice() {
+    use spelaionssh_config::{AgentTarget, ClusterKey};
+    let fx = Fixture::new();
+    write(
+        fx.personal.path(),
+        "clusters/shop.toml",
+        "schema_version = 1\ncontext = \"c\"\nnamespace = \"n\"\nenv = \"prod\"\n",
+    );
+    write(
+        fx.personal.path(),
+        "clusters/lab.toml",
+        "schema_version = 1\ncontext = \"c\"\nnamespace = \"n\"\n",
+    );
+    fx.reload();
+    // The page lists every cluster entry, which of them asks twice, and nothing on yet.
+    let listed = fx.core.agent_servers().clusters;
+    let guarded: Vec<(&str, bool)> = listed
+        .iter()
+        .map(|cluster| (cluster.key.id.as_str(), cluster.guarded))
+        .collect();
+    assert_eq!(guarded, [("lab", false), ("shop", true)]);
+    assert!(listed.iter().all(|cluster| cluster.access == NOTHING));
+    let shop = AgentTarget::Cluster(ClusterKey::personal("shop"));
+    let containers = AgentTarget::Containers(personal("prod-db"));
+    for target in [&shop, &containers] {
+        assert!(matches!(
+            fx.core
+                .set_agent_target_access(target, RUN, GuardedConfirmation::NotGiven),
+            Err(AgentAccessError::NeedsSecondConfirmation { .. })
+        ));
+        assert!(fx.file().is_empty(), "{}", fx.file());
+    }
+    fx.core
+        .set_agent_target_access(&shop, RUN, GuardedConfirmation::GivenTwice)
+        .unwrap();
+    fx.core
+        .set_agent_target_access(&containers, RUN, GuardedConfirmation::GivenTwice)
+        .unwrap();
+    fx.reload();
+    // The server itself is still off: its containers' access is not its own.
+    assert_eq!(fx.access(&personal("prod-db")), NOTHING);
+    let listed = fx.core.agent_servers();
+    assert_eq!(
+        listed
+            .clusters
+            .iter()
+            .find(|cluster| cluster.key.id == "shop")
+            .unwrap()
+            .access,
+        RUN
+    );
+    assert_eq!(
+        listed
+            .servers
+            .iter()
+            .find(|server| server.key == personal("prod-db"))
+            .unwrap()
+            .containers,
+        RUN
+    );
+    // Turning off never asks.
+    fx.core
+        .set_agent_target_access(&shop, NOTHING, GuardedConfirmation::NotGiven)
+        .unwrap();
+    // A cluster that is not guarded does not ask; one that is not there is refused.
+    fx.core
+        .set_agent_target_access(
+            &AgentTarget::Cluster(ClusterKey::personal("lab")),
+            READ,
+            GuardedConfirmation::NotGiven,
+        )
+        .unwrap();
+    assert!(matches!(
+        fx.core.set_agent_target_access(
+            &AgentTarget::Cluster(ClusterKey::personal("ghost")),
+            READ,
+            GuardedConfirmation::GivenTwice,
+        ),
+        Err(AgentAccessError::UnknownCluster(_))
+    ));
 }

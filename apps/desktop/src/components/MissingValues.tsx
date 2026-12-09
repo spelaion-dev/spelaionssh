@@ -1,24 +1,28 @@
 import { type FormEvent, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { commands, type MissingValuesItem } from "../bindings";
+import { type ClusterKeyItem_Serialize, commands, type MissingValuesItem } from "../bindings";
 import type { ConnectionKey } from "../connections";
 import { errorText } from "../errorText";
 import { typedVariables } from "../values";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
 
-/** Every value a connection needs that the person has not given, asked together, once (SSH-85,
- *  TEAM-8): its `${user.*}` variables, saved in `user.toml`, and its named secrets, saved in the
- *  system keychain. A secret is read from its field when the person saves, the field emptied,
+/** Whose values are asked: a connection's, or a cluster entry's (SSH-199), which names no
+ *  secret. */
+export type ValuesOf = { readonly kind: "connection"; readonly key: ConnectionKey } | { readonly kind: "cluster"; readonly key: ClusterKeyItem_Serialize };
+
+/** Every value a connection or a cluster entry needs that the person has not given, asked
+ *  together, once (SSH-85, TEAM-8): its `${user.*}` variables, saved in `user.toml`, and its
+ *  named secrets, saved in the system keychain. A secret is read from its field when the person saves, the field emptied,
  *  and it never enters React state. Which values are asked and which are saved is the core's. */
 export function MissingValues({
-  connectionKey,
+  of,
   name,
   missing,
   onCancel,
   onSaved,
 }: {
-  connectionKey: ConnectionKey;
+  of: ValuesOf;
   name: string;
   missing: MissingValuesItem;
   onCancel: () => void;
@@ -47,7 +51,7 @@ export function MissingValues({
     });
     setSaving(true);
     setFailure(null);
-    const result = await commands.giveValues(connectionKey, typed, secrets);
+    const result = of.kind === "connection" ? await commands.giveValues(of.key, typed, secrets) : await commands.giveClusterValues(of.key, typed);
     setSaving(false);
     if (result.status === "ok") onSaved();
     else setFailure(errorText(t, "saveValues", result.error));

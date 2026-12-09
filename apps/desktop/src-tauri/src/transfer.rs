@@ -102,9 +102,7 @@ fn count(n: usize) -> u32 {
 }
 
 fn transfer_error(error: TransferError) -> CommandError {
-    CommandError::TransferNotDone {
-        detail: error.to_string(),
-    }
+    crate::reasons::transfer_not_done(crate::reasons::transfer(error))
 }
 
 fn reloaded(state: &State<'_, Option<Sessions>>) -> CmdResult<spelaionssh_core::Core> {

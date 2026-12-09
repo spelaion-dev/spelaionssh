@@ -40,10 +40,10 @@ mod keygen;
 mod knock;
 mod known_hosts_page;
 mod log;
+mod problems;
 mod proxy;
 mod route;
 mod secret;
-mod short_key;
 mod stream;
 mod x11;
 
@@ -57,7 +57,7 @@ pub use agents::{
     default_key_files, key_file,
 };
 pub use connection::{
-    ChannelEvent, Connection, RemoteForward, SessionChannel, connect, connect_logged,
+    ChannelEvent, Connection, RemoteForward, Sent, SessionChannel, connect, connect_logged,
 };
 pub use hostkeys::{KnownHosts, TeamFile};
 pub use keygen::{
@@ -66,9 +66,14 @@ pub use keygen::{
 };
 pub use knock::{Knock, KnockProtocol, KnockSequence, knock};
 pub use known_hosts_page::{
-    HostPatterns, HostsFile, KnownHostLine, KnownHostsError, KnownHostsListing, LineKind,
+    AuthorityKeyProblem, HostPatterns, HostsFile, HostsProblem, KnownHostLine, KnownHostsError,
+    KnownHostsListing, LineKind,
 };
 pub use log::{AuthOutcome, ChannelKind, HostKeyVerdict, LogEvent, Via};
+pub use problems::{
+    AlgorithmKind, CertificateProblem, ChannelRequest, ChannelStep, CommandProblem, ConnectProblem,
+    HopProblem, HostLineProblem, KeyProblem, LegacySwitch, NoCommonAlgorithm, RouteProblem,
+};
 pub use route::{ByteStream, Route};
 pub use secret::Secret;
 pub use stream::{open_stream, open_stream_logged};
@@ -104,20 +109,34 @@ pub struct RouteSpec {
 pub struct Algorithms {
     pub kex: String,
     pub host_key: String,
+    /// The cipher of what this app sends.
     pub cipher: String,
+    /// The cipher of what the server sends: each direction is agreed on its own, and a server
+    /// that lists other ciphers for it can end on another one. Usually the same as `cipher`.
+    pub server_cipher: String,
     /// `None` with a cipher that authenticates itself (AES-GCM, ChaCha20-Poly1305).
     pub mac: Option<String>,
 }
 
 impl Algorithms {
+    /// Whether the key exchange is post-quantum (AUTH-10). Only the key exchange: the host's
+    /// key and the person's are classical, so this never means the connection is safe
+    /// against a quantum computer.
+    pub fn post_quantum_key_exchange(&self) -> bool {
+        route::is_post_quantum(&self.kex)
+    }
+
     /// The ones that only the `legacy_algorithms` switch offers (ADR-019), to name them to the
-    /// person: a session using one says so. Empty for a modern connection.
+    /// person: a session using one says so, in either direction. Empty for a modern
+    /// connection.
     pub fn legacy(&self) -> Vec<String> {
-        [&self.kex, &self.cipher]
-            .into_iter()
-            .filter(|name| route::is_legacy(name))
-            .cloned()
-            .collect()
+        let mut legacy: Vec<String> = Vec::new();
+        for name in [&self.kex, &self.cipher, &self.server_cipher] {
+            if route::is_legacy(name) && !legacy.contains(name) {
+                legacy.push(name.clone());
+            }
+        }
+        legacy
     }
 }
 
@@ -503,11 +522,11 @@ pub enum ConnectionState {
 
 #[derive(Debug, thiserror::Error)]
 pub enum TransportError {
-    #[error("hop {} ({host}): could not connect: {message}", hop + 1)]
+    #[error("hop {} ({host}): could not connect: {problem}", hop + 1)]
     Connect {
         hop: usize,
         host: String,
-        message: String,
+        problem: ConnectProblem,
     },
 
     #[error(
@@ -592,15 +611,26 @@ pub enum TransportError {
         open: usize,
     },
 
-    #[error("hop {} ({host}): {message}", hop + 1)]
-    Hop {
+    /// The hop before `hop` is up, but it could not open the channel that reaches `hop`;
+    /// `message` is what it or the server said.
+    #[error("hop {} ({host}): the previous hop could not open the channel: {message}", hop + 1)]
+    Tunnel {
         hop: usize,
         host: String,
         message: String,
     },
 
+    /// Something failed at a hop that was reached: what, with its values.
+    #[error("hop {} ({host}): {problem}", hop + 1)]
+    Hop {
+        hop: usize,
+        host: String,
+        problem: HopProblem,
+    },
+
+    /// The route could not be opened or used, apart from what a hop said.
     #[error("transport: {0}")]
-    Other(String),
+    Route(RouteProblem),
 }
 
 #[cfg(test)]

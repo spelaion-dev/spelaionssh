@@ -70,15 +70,15 @@ async fn x_server() -> (String, Arc<Mutex<Vec<Vec<u8>>>>) {
     panic!("no free display between 40 and 89");
 }
 
-/// A display where nothing listens.
-async fn silent_display() -> String {
+/// A display where nothing listens, and the socket that holds its port: bound, not listening,
+/// so nothing else can listen there while the test holds it. A port bound and let go of could
+/// be taken in between, or go on answering for a moment from a copy in a child process that
+/// another test is starting.
+fn silent_display() -> (String, tokio::net::TcpSocket) {
     for number in 90..140u16 {
-        if tokio::net::TcpListener::bind(("127.0.0.1", 6000 + number))
-            .await
-            .is_ok()
-        {
-            // Bound and dropped: free, and nothing listens there now.
-            return format!("127.0.0.1:{number}");
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        if socket.bind(([127, 0, 0, 1], 6000 + number).into()).is_ok() {
+            return (format!("127.0.0.1:{number}"), socket);
         }
     }
     panic!("no free display between 90 and 139");
@@ -151,6 +151,7 @@ async fn run(core: &Core) -> (String, Vec<SessionNotice>) {
                     | CoreEvent::SessionOnConnection { .. }
                     | CoreEvent::SessionRemoved { .. }
                     | CoreEvent::LegacyAlgorithms { .. }
+                    | CoreEvent::KeyExchanges { .. }
                     | CoreEvent::GroupChanged { .. }
                     | CoreEvent::SecretNotSaved { .. }
                     | CoreEvent::SessionLogFailed { .. }
@@ -264,7 +265,7 @@ async fn with_no_x_server_the_session_opens_and_says_why() {
     let Some(keys) = env::keys() else {
         return;
     };
-    let display = silent_display().await;
+    let (display, _held) = silent_display();
     let dir = tempfile::tempdir().unwrap();
     let core = core(
         dir.path(),

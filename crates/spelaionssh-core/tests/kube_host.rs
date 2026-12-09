@@ -2,7 +2,8 @@
 //! testing/docker's `kubehost` behind both bastions (`--profile kube`): the host's own
 //! `kubectl` and kubeconfig browse the k3s, its account decides what is allowed, a host with no
 //! `kubectl` says so, and a name that tries to become a command is refused before the host is
-//! asked (ADR-022). A pod's shell and its logs open there as sessions. Without testing/docker's
+//! asked (ADR-022). A pod's shell and its logs open there as sessions, and its container's
+//! files in the explorer and the transfer queue (SSH-105). Without testing/docker's
 //! variables a test says it was skipped, and skipped is not tested.
 
 use std::path::Path;
@@ -13,15 +14,17 @@ use spelaionssh_config::{ConnectionId, ConnectionKey};
 use spelaionssh_core::containers::ContainerSession;
 use spelaionssh_core::files::RemotePath;
 use spelaionssh_core::kube::{
-    KubeError, Kubectl, NamespacePhase, PodPhase, PodTarget, WorkloadKind,
+    KubeError, Kubectl, NamespacePhase, OpenAllError, PodPhase, PodTarget, WorkloadKind,
 };
 use spelaionssh_core::{
-    Config, Core, DisconnectReason, InputOrigin, KnownHosts, NonInteractive, OutputBatch,
-    SessionId, SessionKind, SessionState, TerminalSize, ViewGone, ViewId, ViewSink,
+    Config, Core, DisconnectReason, GroupError, InputOrigin, Joining, KnownHosts, NonInteractive,
+    OutputBatch, SessionId, SessionKind, SessionState, TerminalSize, ViewGone, ViewId, ViewSink,
 };
 use spelaionssh_testing as env;
 
 const APPS: &str = "spelaion-apps";
+/// The namespace of the three-pod workload `trio` (SSH-100).
+const PANES: &str = "spelaion-panes";
 
 /// The names an attacker would try, as contexts and namespaces: each would leave
 /// `/tmp/pwned-<n>` if a shell read it.
@@ -57,17 +60,19 @@ fn core(root: &Path, keys: &Path, bastion: &str) -> Core {
             key = key.display(),
         ),
     );
-    for (id, user) in [
-        ("admin", "spelaion"),
-        ("reader", "spelaion-reader"),
-        ("nokubectl", "spelaion-nokubectl"),
+    for (id, user, env) in [
+        ("admin", "spelaion", ""),
+        ("reader", "spelaion-reader", ""),
+        ("nokubectl", "spelaion-nokubectl", ""),
+        // The admin's account as a production server, which asks before joining a group.
+        ("prodadmin", "spelaion", "env = \"prod\"\n"),
     ] {
         write(
             root,
             &format!("servers/{id}.toml"),
             &format!(
                 "schema_version = 1\nhost = \"{kubehost}\"\nport = {kube_port}\nuser = \"{user}\"\n\
-                 tunnel = \"route\"\nauth = [\"key\"]\nidentity_file = '{}'\n",
+                 tunnel = \"route\"\nauth = [\"key\"]\nidentity_file = '{}'\n{env}",
                 key.display()
             ),
         );
@@ -147,6 +152,54 @@ async fn the_hosts_kubectl_browses_the_cluster_through_both_bastions() {
         on(&core, "nokubectl").namespaces("test").await,
         Err(KubeError::NotInstalled { .. })
     ));
+}
+
+/// A cluster entry that names a server (SSH-102): its pods through that server's `kubectl`,
+/// in the person's own context for it, never the person's own `kubectl`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cluster_entry_that_names_a_server_uses_that_servers_kubectl() {
+    let Some(bastion) = env::address(env::SSH_BASTION) else {
+        return;
+    };
+    let Some(_) = env::address(env::SSH_KUBE) else {
+        return;
+    };
+    let Some(keys) = env::keys() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "user.toml",
+        "[vars]
+kube_context = \"test\"
+",
+    );
+    write(
+        dir.path(),
+        "clusters/apps.toml",
+        "schema_version = 1
+context = \"${user.kube_context}\"
+namespace = \"spelaion-apps\"
+         server = \"admin\"
+[selector]
+app = \"web\"
+",
+    );
+    let core = core(dir.path(), &keys, &bastion);
+    let cluster = core
+        .resolve_cluster(&spelaionssh_config::ClusterKey::personal("apps"))
+        .unwrap();
+    // A program this machine does not have: the entry never runs it.
+    let settings = spelaionssh_config::KubernetesSettings {
+        kubectl: "no-such-kubectl-here".into(),
+        kubeconfig: String::new(),
+    };
+    let kubectl = Kubectl::for_cluster(&core, &cluster, &settings, Arc::new(NonInteractive))
+        .expect("the server's kubectl");
+    let pods = kubectl.cluster_pods(&cluster).await.unwrap();
+    assert_eq!(pods.len(), 2, "{pods:?}");
+    assert!(pods.iter().all(|pod| pod.name.starts_with("web-")));
 }
 
 /// ADR-022's hostile names, as contexts, namespaces and selector values: refused before the
@@ -477,4 +530,398 @@ async fn a_pod_name_that_tries_to_become_a_command_opens_no_session() {
             "{path} exists"
         );
     }
+}
+
+/// SSH-100's "done when", in the core: the three pods of a workload open together, each a
+/// session of the host's `kubectl`, all in one new input group, and one line typed in one of
+/// them reaches the three. A production host joins only once the person agreed: asked for
+/// nothing, none of its sessions is left open.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_workloads_pods_open_together_in_one_input_group() {
+    let Some(bastion) = env::address(env::SSH_BASTION) else {
+        return;
+    };
+    let Some(_) = env::address(env::SSH_KUBE) else {
+        return;
+    };
+    let Some(keys) = env::keys() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), &keys, &bastion);
+    let admin = ConnectionKey::personal(ConnectionId::new("admin"));
+    let kubectl = on(&core, "admin");
+    let workloads = kubectl.workloads("test", PANES).await.unwrap();
+    let trio = workloads.iter().find(|w| w.name == "trio").expect("trio");
+    let pods = kubectl.pods_of("test", PANES, trio).await.unwrap();
+    assert_eq!(pods.len(), 3, "{pods:?}");
+    let targets: Vec<PodTarget> = pods
+        .iter()
+        .map(|p| pod(PANES, &p.name, None, ContainerSession::Shell))
+        .collect();
+
+    // A production host, nobody asked: refused, and nothing is left open.
+    let prod = ConnectionKey::personal(ConnectionId::new("prodadmin"));
+    assert!(
+        matches!(
+            core.open_pods_grouped(
+                &prod,
+                targets.clone(),
+                SIZE,
+                Joining::NotAsked,
+                Arc::new(NonInteractive)
+            ),
+            Err(OpenAllError::Group(GroupError::MustAsk { .. }))
+        ),
+        "a production host asks first"
+    );
+    assert!(core.sessions().is_empty(), "no session was left open");
+    assert!(core.groups().is_empty(), "no group was left");
+    assert!(matches!(
+        core.open_pods_grouped(
+            &admin,
+            Vec::new(),
+            SIZE,
+            Joining::NotAsked,
+            Arc::new(NonInteractive)
+        ),
+        Err(OpenAllError::NoPods)
+    ));
+
+    let (group, sessions) = core
+        .open_pods_grouped(
+            &admin,
+            targets,
+            SIZE,
+            Joining::NotAsked,
+            Arc::new(NonInteractive),
+        )
+        .expect("opens");
+    assert_eq!(sessions.len(), 3);
+    let groups = core.groups();
+    assert_eq!(groups.len(), 1, "{groups:?}");
+    assert_eq!(groups[0].group, group);
+    assert_eq!(groups[0].members, sessions, "in the order of the pods");
+    let views: Vec<View> = sessions
+        .iter()
+        .map(|session| View::attach(&core, *session))
+        .collect();
+    for view in &views {
+        view.until("connected", |view| {
+            view.last_state() == Some(SessionState::Connected)
+        })
+        .await;
+        // What is typed before a shell prints its prompt may be lost (SSH-184).
+        view.until("a prompt", |view| view.text().contains('#'))
+            .await;
+    }
+    core.write(
+        sessions[0],
+        b"echo together-$((6*7)) $HOSTNAME\n".to_vec(),
+        InputOrigin::View(views[0].id),
+    );
+    for (view, pod) in views.iter().zip(&pods) {
+        view.until_text(&format!("together-42 {}", pod.name)).await;
+    }
+    for session in sessions {
+        core.close(session);
+    }
+}
+
+/// Waits until transfer `id` is done, failed or cancelled.
+async fn transfer_ended(
+    transfers: &spelaionssh_core::transfers::Transfers,
+    id: spelaionssh_core::transfers::TransferId,
+) -> spelaionssh_core::transfers::TransferState {
+    use spelaionssh_core::transfers::TransferState;
+    let mut events = transfers.subscribe();
+    tokio::time::timeout(Duration::from_secs(120), async {
+        loop {
+            if let Some(
+                state @ (TransferState::Done { .. }
+                | TransferState::Failed { .. }
+                | TransferState::Cancelled),
+            ) = transfers.state(id)
+            {
+                return state;
+            }
+            let _ = tokio::time::timeout(Duration::from_secs(1), events.recv()).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "transfer {id:?} did not end in 120 s: {:?}",
+            transfers.state(id)
+        )
+    })
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// SSH-105's "done when" (CONT-5 for pods): through both bastions, the files of the web pod's
+/// sidecar, run by the host's `kubectl`, are listed, and a 3 MiB file and a folder go up and
+/// come back through the transfer queue; the container's own `sha256sum` agrees with this
+/// machine's. They are that container's, not the pod's other one. An upload the pod cannot
+/// write fails in time (SSH-228). The host's account decides
+/// (the reader gets no files), and a hostile name opens nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pods_files_are_listed_and_transferred_through_the_hosts_kubectl() {
+    use spelaionssh_core::files::FilesError;
+    use spelaionssh_core::transfers::{Job, TransferState, WhenExists};
+    let Some(bastion) = env::address(env::SSH_BASTION) else {
+        return;
+    };
+    let Some(_) = env::address(env::SSH_KUBE) else {
+        return;
+    };
+    let Some(keys) = env::keys() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), &keys, &bastion);
+    let admin = ConnectionKey::personal(ConnectionId::new("admin"));
+    let workloads = on(&core, "admin").workloads("test", APPS).await.unwrap();
+    let web = workloads.iter().find(|w| w.name == "web").unwrap().clone();
+    let web = on(&core, "admin")
+        .pods_of("test", APPS, &web)
+        .await
+        .unwrap()[0]
+        .name
+        .clone();
+    let sidecar = pod(APPS, &web, Some("sidecar"), ContainerSession::Shell);
+
+    let files = Arc::new(
+        core.open_pod_files(&admin, &sidecar, Arc::new(NonInteractive))
+            .await
+            .unwrap_or_else(|error| panic!("{error}")),
+    );
+    assert_eq!(files.container(), Some(format!("{web}/sidecar").as_str()));
+    assert!(files.unavailable().is_empty(), "alpine has every program");
+    let base = format!("/tmp/spelaion-pod-{}", std::process::id());
+    let at = |name: &str| RemotePath::from(format!("{base}/{name}").as_str());
+    let _ = files.remove_tree(&RemotePath::from(base.as_str())).await;
+    files
+        .make_folder(&RemotePath::from(base.as_str()))
+        .await
+        .unwrap();
+
+    let here = tempfile::tempdir().unwrap();
+    let blob: Vec<u8> = (0..3 * 1024 * 1024u32)
+        .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+        .collect();
+    std::fs::write(here.path().join("blob.bin"), &blob).unwrap();
+    let tree = here.path().join("tree");
+    std::fs::create_dir_all(tree.join("inner")).unwrap();
+    std::fs::write(tree.join("one.txt"), "one\n").unwrap();
+    std::fs::write(tree.join("inner").join("two.txt"), "two\n").unwrap();
+    let transfers = core.transfers();
+    for (local, remote) in [
+        (here.path().join("blob.bin"), at("blob.bin")),
+        (tree.clone(), at("tree")),
+    ] {
+        let id = transfers.add(
+            admin.clone(),
+            files.clone(),
+            Job::Upload { local, remote },
+            WhenExists::Replace,
+        );
+        assert!(
+            matches!(
+                transfer_ended(transfers, id).await,
+                TransferState::Done { .. }
+            ),
+            "{:?}",
+            transfers.state(id)
+        );
+    }
+    let mut names: Vec<String> = files
+        .list_all(&RemotePath::from(base.as_str()))
+        .await
+        .unwrap()
+        .iter()
+        .map(|entry| String::from_utf8_lossy(&entry.name).into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["blob.bin", "tree"]);
+    assert_eq!(
+        files.stat(&at("blob.bin")).await.unwrap().size,
+        Some(blob.len() as u64)
+    );
+
+    // The container's own sha256sum, in a shell of the same container.
+    let shell = core
+        .open_pod_on_host(&admin, sidecar.clone(), SIZE, Arc::new(NonInteractive))
+        .expect("opens");
+    let view = View::attach(&core, shell);
+    view.until("a prompt", |view| view.text().contains('#'))
+        .await;
+    core.write(
+        shell,
+        format!("echo sum-$(sha256sum {base}/blob.bin | cut -c1-64)-end\n").into_bytes(),
+        InputOrigin::View(view.id),
+    );
+    view.until_text(&format!("sum-{}-end", sha256(&blob))).await;
+    core.close(shell);
+
+    // Back down, compared byte for byte.
+    let back = here.path().join("back");
+    std::fs::create_dir_all(&back).unwrap();
+    for name in ["blob.bin", "tree"] {
+        let id = transfers.add(
+            admin.clone(),
+            files.clone(),
+            Job::Download {
+                remote: at(name),
+                local: back.join(name),
+            },
+            WhenExists::Replace,
+        );
+        assert!(
+            matches!(
+                transfer_ended(transfers, id).await,
+                TransferState::Done { .. }
+            ),
+            "{:?}",
+            transfers.state(id)
+        );
+    }
+    assert_eq!(
+        sha256(&std::fs::read(back.join("blob.bin")).unwrap()),
+        sha256(&blob)
+    );
+    assert_eq!(
+        std::fs::read_to_string(back.join("tree").join("inner").join("two.txt")).unwrap(),
+        "two\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(back.join("tree").join("one.txt")).unwrap(),
+        "one\n"
+    );
+
+    // SSH-228: an upload whose command ends before reading it all (the pod cannot create a
+    // file in /proc) fails in time with the reason, larger than a channel's window, and the
+    // files still work afterwards.
+    std::fs::write(
+        here.path().join("big.bin"),
+        blob.iter()
+            .cycle()
+            .take(8 * 1024 * 1024)
+            .copied()
+            .collect::<Vec<u8>>(),
+    )
+    .unwrap();
+    let started = std::time::Instant::now();
+    let id = transfers.add(
+        admin.clone(),
+        files.clone(),
+        Job::Upload {
+            local: here.path().join("big.bin"),
+            remote: RemotePath::from("/proc/spelaion-cannot-write-228"),
+        },
+        WhenExists::Replace,
+    );
+    match transfer_ended(transfers, id).await {
+        TransferState::Failed { failure } => {
+            let said = format!("{failure:?}");
+            assert!(
+                said.contains("spelaion-cannot-write-228")
+                    || said.contains("can't create")
+                    || said.contains("No such file")
+                    || said.contains("Permission denied"),
+                "{said}"
+            );
+        }
+        other => panic!("an upload into /proc: {other:?}"),
+    }
+    assert!(
+        started.elapsed() < Duration::from_secs(30),
+        "it failed in {:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        files
+            .upload(&here.path().join("blob.bin"), &at("after.bin"))
+            .await
+            .unwrap(),
+        blob.len() as u64
+    );
+
+    // The pod's other container has a file system of its own: none of it is there.
+    let main = core
+        .open_pod_files(
+            &admin,
+            &pod(APPS, &web, Some("main"), ContainerSession::Shell),
+            Arc::new(NonInteractive),
+        )
+        .await
+        .unwrap();
+    assert!(main.stat(&at("blob.bin")).await.is_err(), "not in main");
+
+    // The host's account decides: the reader may not exec in a pod.
+    match core
+        .open_pod_files(
+            &ConnectionKey::personal(ConnectionId::new("reader")),
+            &sidecar,
+            Arc::new(NonInteractive),
+        )
+        .await
+    {
+        Err(FilesError::Failed { message, .. }) => {
+            assert!(message.contains("forbidden"), "{message}")
+        }
+        Err(other) => panic!("{other:?}"),
+        Ok(_) => panic!("the reader got a pod's files"),
+    }
+
+    // A name that tries to become a command is refused before anything is sent.
+    for name in HOSTILE {
+        for target in [
+            PodTarget {
+                context: name.into(),
+                ..sidecar.clone()
+            },
+            PodTarget {
+                namespace: name.into(),
+                ..sidecar.clone()
+            },
+            PodTarget {
+                pod: name.into(),
+                ..sidecar.clone()
+            },
+            PodTarget {
+                container: Some(name.into()),
+                ..sidecar.clone()
+            },
+        ] {
+            assert!(
+                core.open_pod_files(&admin, &target, Arc::new(NonInteractive))
+                    .await
+                    .is_err(),
+                "{target:?}"
+            );
+        }
+    }
+    assert_eq!(
+        files
+            .list_all(&RemotePath::from("/tmp"))
+            .await
+            .unwrap()
+            .iter()
+            .filter(|entry| entry.name.starts_with(b"pwned-"))
+            .count(),
+        0,
+        "no hostile name ran in the container"
+    );
+
+    files
+        .remove_tree(&RemotePath::from(base.as_str()))
+        .await
+        .unwrap();
 }

@@ -7,7 +7,7 @@ use std::path::Path;
 
 use spelaionssh_config::{
     AuthMethod, Config, ConnectionId, ConnectionKey, ResolvedEndpoint, USER_FILE, import_openssh,
-    save_openssh_import,
+    save_import,
 };
 
 const CONFIG: &str = include_str!("fixtures/openssh/config");
@@ -197,7 +197,7 @@ fn an_import_written_to_the_personal_folder_resolves_and_is_never_written_over()
     )
     .unwrap();
     let import = import_openssh(CONFIG, "openssh");
-    let written = save_openssh_import(root, &import);
+    let written = save_import(root, &import);
     assert!(written.failed.is_empty(), "{:?}", written.failed);
     assert!(written.kept.is_empty());
     assert_eq!(written.written.len(), 9, "{:?}", written.written);
@@ -229,7 +229,7 @@ fn an_import_written_to_the_personal_folder_resolves_and_is_never_written_over()
         "schema_version = 1\nhost = \"changed\"\nuser = \"u\"\n",
     )
     .unwrap();
-    let again = save_openssh_import(root, &import);
+    let again = save_import(root, &import);
     assert!(again.written.is_empty(), "{:?}", again.written);
     assert_eq!(again.kept.len(), 9);
     let text = std::fs::read_to_string(root.join("servers/openssh/db.toml")).unwrap();
@@ -263,7 +263,7 @@ fn jumps_in_a_circle_and_hostile_names_are_reported_not_imported() {
         "schema_version = 1\n\n[vars]\nname = \"ana\"\n",
     )
     .unwrap();
-    save_openssh_import(dir.path(), &import);
+    save_import(dir.path(), &import);
     let resolved = Config::load(dir.path(), &[])
         .resolve(&personal("openssh/ok"))
         .unwrap();

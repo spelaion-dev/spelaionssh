@@ -65,10 +65,12 @@ test("a lightweight tag's notes start with the version", () => {
 test("an installer at or over 20 MB fails PERF-2, and the AppImage is reported, not held to it", () => {
   const { table, over } = checkSizes([
     { name: "SpelaionSSH_0.2.0_x64-setup.exe", bytes: 5_000_000 },
-    { name: "SpelaionSSH_0.2.0_universal.dmg", bytes: INSTALLER_BUDGET },
+    { name: "SpelaionSSH_0.2.0_apple-silicon.dmg", bytes: 9_000_000 },
+    { name: "SpelaionSSH_0.2.0_intel.dmg", bytes: INSTALLER_BUDGET },
     { name: "SpelaionSSH_0.2.0_amd64.AppImage", bytes: 90_000_000 },
   ]);
-  assert.deepEqual(over, ["SpelaionSSH_0.2.0_universal.dmg"]);
+  assert.deepEqual(over, ["SpelaionSSH_0.2.0_intel.dmg"], "each dmg is held to it on its own");
+  assert.match(table, /apple-silicon\.dmg \| 9\.0 MB \| met/);
   assert.match(table, /setup\.exe \| 5\.0 MB \| met/);
   assert.match(table, /dmg \| 20\.0 MB \| \*\*over\*\*/);
   assert.match(table, /AppImage \| 90\.0 MB \| not held to it/);
@@ -122,11 +124,13 @@ test("the version a signature was made for is read from its trusted comment", ()
 
 const artifacts = (version) => [
   { name: "SpelaionSSH_0.2.0_x64-setup.exe", signature: signature(version) },
-  { name: "SpelaionSSH_0.2.0_universal.app.tar.gz", signature: signature(version) },
+  { name: "SpelaionSSH_0.2.0_apple-silicon.app.tar.gz", signature: signature(version) },
+  { name: "SpelaionSSH_0.2.0_intel.app.tar.gz", signature: signature(version) },
   { name: "SpelaionSSH_0.2.0_amd64.AppImage", signature: signature(version) },
   { name: "spelaionssh_0.2.0_amd64.deb", signature: signature(version) },
   { name: "SpelaionSSH-0.2.0-1.x86_64.rpm", signature: null },
-  { name: "SpelaionSSH_0.2.0_universal.dmg", signature: null },
+  { name: "SpelaionSSH_0.2.0_apple-silicon.dmg", signature: null },
+  { name: "SpelaionSSH_0.2.0_intel.dmg", signature: null },
 ];
 
 test("the manifest names every platform's signed artifact on the tag's release", () => {
@@ -137,7 +141,13 @@ test("the manifest names every platform's signed artifact on the tag's release",
     "linux-x86_64", "linux-x86_64-appimage", "linux-x86_64-deb", "windows-x86_64", "windows-x86_64-nsis",
   ]);
   assert.equal(manifest.platforms["windows-x86_64"].url, "https://github.com/spelaion-dev/spelaionssh/releases/download/v0.2.0/SpelaionSSH_0.2.0_x64-setup.exe");
-  assert.equal(manifest.platforms["darwin-aarch64"].url, manifest.platforms["darwin-x86_64"].url);
+  const releases = "https://github.com/spelaion-dev/spelaionssh/releases/download/v0.2.0";
+  for (const key of ["darwin-aarch64", "darwin-aarch64-app"]) {
+    assert.equal(manifest.platforms[key].url, `${releases}/SpelaionSSH_0.2.0_apple-silicon.app.tar.gz`, `${key} takes the Apple Silicon app`);
+  }
+  for (const key of ["darwin-x86_64", "darwin-x86_64-app"]) {
+    assert.equal(manifest.platforms[key].url, `${releases}/SpelaionSSH_0.2.0_intel.app.tar.gz`, `${key} takes the Intel app`);
+  }
   assert.deepEqual(skipped, ["SpelaionSSH-0.2.0-1.x86_64.rpm"]);
 });
 
@@ -146,6 +156,12 @@ test("a manifest with a required artifact unsigned, or signed for another versio
   assert.throws(() => buildManifest({ tag: "v0.2.0", version: "0.2.0", notes: "", date: "", files: unsigned }), /linux-x86_64.*no \.sig/);
   const missing = artifacts("0.2.0").filter((file) => !file.name.endsWith("-setup.exe"));
   assert.throws(() => buildManifest({ tag: "v0.2.0", version: "0.2.0", notes: "", date: "", files: missing }), /windows-x86_64/);
+  const noIntel = artifacts("0.2.0").filter((file) => !file.name.endsWith("_intel.app.tar.gz"));
+  assert.throws(() => buildManifest({ tag: "v0.2.0", version: "0.2.0", notes: "", date: "", files: noIntel }), /darwin-x86_64/, "each Mac's app is required");
+  const universal = artifacts("0.2.0")
+    .filter((file) => !file.name.endsWith(".app.tar.gz"))
+    .concat({ name: "SpelaionSSH_0.2.0_universal.app.tar.gz", signature: signature("0.2.0") });
+  assert.throws(() => buildManifest({ tag: "v0.2.0", version: "0.2.0", notes: "", date: "", files: universal }), /darwin-aarch64/, "a universal app serves neither");
   assert.throws(() => buildManifest({ tag: "v0.2.0", version: "0.2.0", notes: "", date: "", files: artifacts("0.1.0") }), /signed for version 0\.1\.0/);
 });
 

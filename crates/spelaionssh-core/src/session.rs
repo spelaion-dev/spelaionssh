@@ -113,8 +113,405 @@ pub enum FailureKind {
         tool: String,
         problem: BeforeConnectProblem,
     },
-    /// Anything else: what failed, in the transport's or the system's words.
+    /// A container saved as a connection could not be opened on its host (SSH-96).
+    SavedContainer { problem: SavedContainerProblem },
+    /// The hop before `hop` is up, but could not open the channel that reaches it; `detail`
+    /// is what it or the server said.
+    NotForwarded { hop: FailedHop, detail: String },
+    /// The connection's `terminal.encoding` names no encoding this program knows.
+    UnknownEncoding { encoding: String },
+    /// Reading the route's passwords stopped before it ended.
+    SecretsStopped,
+    /// This machine gave no pseudo-terminal for a local shell; `detail` is the system's words.
+    NoTerminal { detail: String },
+    /// A local shell's program did not start; `detail` is the system's words.
+    ProgramDidNotStart { program: String, detail: String },
+    /// Something failed at a hop that was reached (SSH-236): what, with its values.
+    Hop { hop: FailedHop, problem: HopFailure },
+    /// The route could not be opened or used, apart from what a hop said.
+    Route { problem: RouteFailure },
+    /// A hop could not be connected to, for a reason of this program's (nothing in common, its
+    /// command); what the system said alone is [`FailureKind::Unreachable`].
+    Connect {
+        hop: FailedHop,
+        problem: ConnectFailure,
+    },
+    /// A password of the route could not be read: whose, and why.
+    Secrets { problem: SecretFailure },
+    /// The core is closing: nothing more connects.
+    CoreClosing,
+    /// Anything else: what failed, in the system's or another program's words.
     Other { detail: String },
+}
+
+/// Why a key file a hop reads gave no key (SSH-236).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum KeyFailure {
+    /// It could not be read, or reads as no key: the system's or the key reader's words.
+    Unreadable { path: PathBuf, detail: String },
+    /// A PEM key encrypted with a cipher that cannot be read.
+    UnsupportedCipher { path: PathBuf, cipher: String },
+    /// None of the `asked` passphrases opened it.
+    WrongPassphrase { path: PathBuf, asked: u32 },
+}
+
+/// Why a host certificate an authority of a `known_hosts` signed is refused.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CertificateFailure {
+    NotHostCertificate,
+    NotValidYet,
+    Expired,
+    BadSignature,
+    CriticalOptions,
+    NoPrincipals,
+    NotForHost {
+        host: String,
+        principals: Vec<String>,
+    },
+}
+
+/// Why a `known_hosts` line that names the host cannot be used.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum HostLineFailure {
+    InvalidEntry,
+    InvalidKey,
+    InvalidHashedHost,
+    UnknownMarker,
+    Certificate { problem: CertificateFailure },
+}
+
+/// What a session channel asked its server for.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ChannelAsked {
+    Terminal,
+    Variable { name: String },
+    AgentForwarding,
+    X11Forwarding,
+    Shell,
+    Command,
+    Subsystem { name: String },
+}
+
+/// What a connection was doing on a channel when the SSH library failed.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ChannelStepFailure {
+    OpenSession,
+    RemoteForward,
+    Ask { request: ChannelAsked },
+    Resize,
+    Send,
+    SendEnd,
+}
+
+/// What failed at a hop that was reached. `detail` is what the SSH library, a server or the
+/// system said; every other value is a path, a line or a name.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum HopFailure {
+    Said {
+        detail: String,
+    },
+    Key {
+        problem: KeyFailure,
+    },
+    CertificateUnreadable {
+        path: PathBuf,
+        detail: String,
+    },
+    CertificateNotForKey {
+        certificate: PathBuf,
+        key: PathBuf,
+    },
+    AgentSigning {
+        detail: String,
+    },
+    KnownHostsUnreadable {
+        file: PathBuf,
+        detail: String,
+    },
+    /// Its line counts from 1.
+    KnownHostsLine {
+        file: PathBuf,
+        line: usize,
+        problem: HostLineFailure,
+    },
+    FingerprintNotStored {
+        file: PathBuf,
+        detail: String,
+    },
+    Channel {
+        step: ChannelStepFailure,
+        detail: String,
+    },
+    Refused {
+        request: ChannelAsked,
+    },
+    ChannelClosed,
+    ServerClosed {
+        detail: String,
+    },
+    ConnectionEnded,
+}
+
+/// Why a route could not be opened or used, apart from what one of its hops said.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RouteFailure {
+    NoHops,
+    ConnectionNeedsHop,
+    NoSession,
+    NoX11Cookie,
+    /// A hop went down, and why.
+    Down {
+        hop: FailedHop,
+        problem: HopFailure,
+    },
+    Closed,
+    ClosedWhileOpening,
+    KnockThroughProxy,
+    KnockBeforeCommand,
+    CommandBehindProxy,
+    CommandNotFirst,
+}
+
+/// The kind of algorithm a handshake found nothing in common for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AlgorithmFailure {
+    KeyExchange,
+    HostKeyType,
+    Cipher,
+    Mac,
+    Compression,
+}
+
+/// Where the server's `legacy_algorithms` switch stands for a hop that offers legacy
+/// algorithms (ADR-019).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LegacySwitchFailure {
+    /// The server, with the switch off: turning it on would let it connect.
+    Off,
+    /// A jump server, which the switch never reaches.
+    JumpServer,
+}
+
+/// Why the first hop's external command did not reach it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum HopCommandFailure {
+    QuoteNotClosed,
+    Empty,
+    HostIsOption { host: String },
+    NotLaunched { program: String, detail: String },
+    NotTied { program: String, detail: String },
+}
+
+/// Why a hop could not be connected to.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ConnectFailure {
+    /// What the system, the SSH library or the server said.
+    Said {
+        detail: String,
+    },
+    /// Nothing in common: what the server offered and this app offered, and the legacy
+    /// algorithms the server offers when the switch would help (`switch`).
+    NoCommonAlgorithm {
+        algorithm: AlgorithmFailure,
+        server: Vec<String>,
+        ours: Vec<String>,
+        legacy: Vec<String>,
+        switch: Option<LegacySwitchFailure>,
+    },
+    Command {
+        problem: HopCommandFailure,
+    },
+    /// The handshake through the hop's command failed, and the command said `said`.
+    CommandSaid {
+        problem: Box<ConnectFailure>,
+        said: String,
+    },
+}
+
+/// Whose password could not be read: a hop's, counted from 1, or the proxy's.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SecretWhose {
+    Hop { number: u32, host: String },
+    Proxy { host: String },
+}
+
+impl std::fmt::Display for SecretWhose {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Hop { number, host } => write!(f, "hop {number} ({host})"),
+            Self::Proxy { host } => write!(f, "proxy {host}"),
+        }
+    }
+}
+
+/// The program that gives a password.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SecretProgram {
+    /// `op read`, for an `op://` reference.
+    OnePassword,
+    /// A `cmd:` reference's command.
+    Command,
+}
+
+impl std::fmt::Display for SecretProgram {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::OnePassword => "1Password command",
+            Self::Command => "command",
+        })
+    }
+}
+
+/// How a program that gives a password failed, in values that hold nothing it printed: never
+/// its standard output (the password) nor its command line.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ProgramHow {
+    /// The system did not run it: its words.
+    NotRun { program: String, detail: String },
+    /// It exited with `status`, as the system words it.
+    Exited { program: String, status: String },
+    /// It printed something that is not text.
+    NotText { program: String },
+    /// It printed no password.
+    NoPassword,
+}
+
+impl std::fmt::Display for ProgramHow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotRun { program, detail } => write!(f, "{program} could not be run: {detail}"),
+            Self::Exited { program, status } => write!(f, "{program} exited with {status}"),
+            Self::NotText { program } => write!(f, "{program} printed something that is not text"),
+            Self::NoPassword => f.write_str("it printed no password"),
+        }
+    }
+}
+
+/// Why the system keychain did not give a password.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum KeychainFailure {
+    Unavailable,
+    /// It answered with an error: the entry, and its words.
+    Failed {
+        entry: String,
+        detail: String,
+    },
+    NotKept {
+        entry: String,
+    },
+}
+
+/// Why a password of the route was not read, whose it is, and never a value. `output` is the
+/// start of what a password program wrote to its error output, shown to the person alone.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SecretFailure {
+    Keychain {
+        whose: SecretWhose,
+        problem: KeychainFailure,
+    },
+    Env {
+        whose: SecretWhose,
+        variable: String,
+    },
+    Program {
+        whose: SecretWhose,
+        program: SecretProgram,
+        how: ProgramHow,
+        output: Option<String>,
+    },
+}
+
+/// Why a container saved as a connection (SSH-96, CONT-6) was not opened. `engine` is the
+/// program asked, `docker` or `podman`; `containers` the names of those its host has.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SavedContainerProblem {
+    /// Its listing did not run to its end.
+    NoAnswer { engine: String },
+    /// The host has not the engine `[container]` names.
+    NoEngine { engine: String },
+    /// The host has neither docker nor podman.
+    NoEngines,
+    /// The engine failed or refused; `detail` is its own words.
+    EngineSaid { engine: String, detail: String },
+    /// No container matches.
+    NotFound {
+        engine: String,
+        by: SavedContainerBy,
+        containers: Vec<String>,
+    },
+    /// More than one container matches: `containers` are those.
+    Several {
+        by: SavedContainerBy,
+        containers: Vec<String>,
+    },
+}
+
+/// How a saved container is found: by its name, or by a label `key=value`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SavedContainerBy {
+    Name { name: String },
+    Label { label: String },
+}
+
+impl std::fmt::Display for SavedContainerProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let missing = |by: &SavedContainerBy| match by {
+            SavedContainerBy::Name { name } => format!("no container named {name}"),
+            SavedContainerBy::Label { label } => format!("no container with the label {label}"),
+        };
+        let many = |by: &SavedContainerBy| match by {
+            SavedContainerBy::Name { name } => format!("the name {name}"),
+            SavedContainerBy::Label { label } => format!("the label {label}"),
+        };
+        match self {
+            Self::NoAnswer { engine } => write!(f, "{engine} did not answer on this server's host"),
+            Self::NoEngine { engine } => write!(f, "this server's host has no {engine}"),
+            Self::NoEngines => write!(f, "this server's host has neither docker nor podman"),
+            Self::EngineSaid { engine, detail } => write!(f, "{engine} said: {detail}"),
+            Self::NotFound {
+                engine,
+                by,
+                containers,
+            } if containers.is_empty() => {
+                write!(f, "{engine} has {}: it has no containers", missing(by))
+            }
+            Self::NotFound {
+                engine,
+                by,
+                containers,
+            } => write!(
+                f,
+                "{engine} has {}; its containers: {}",
+                missing(by),
+                containers.join(", ")
+            ),
+            Self::Several { by, containers } => write!(
+                f,
+                "{} containers have {}: {}. Name the one to open in `[container] name`",
+                containers.len(),
+                many(by),
+                containers.join(", ")
+            ),
+        }
+    }
 }
 
 /// How the person's tool that runs before connecting stopped the connection (ADR-018).
@@ -131,6 +528,19 @@ pub enum BeforeConnectProblem {
     TimedOut { seconds: u32 },
     /// It could not start; `detail` is the system's words.
     NotStarted { detail: String },
+    /// Its program is not on this machine (SSH-236).
+    ProgramMissing {
+        missing: crate::tools::ProgramMissing,
+    },
+    /// The system did not start its program: the program, and the system's words.
+    DidNotStart { program: String, detail: String },
+    /// Its arguments could not be made from the server's values.
+    Arguments {
+        problem: crate::tools::ArgumentProblem,
+    },
+    /// It runs before `connection` connects, which only something the person starts does: an
+    /// agent's call or the app's own work does not run it.
+    OnlyWhenStarted { connection: String },
     /// The person said yes to a team folder, and the answer could not be kept.
     AnswerNotKept { detail: String },
     /// The person's answers to team folders do not load.
@@ -227,6 +637,24 @@ pub struct SessionSummary {
     /// What its options did, as [`crate::CoreEvent::SessionNotices`] announced it; empty when
     /// they said nothing (SSH-71).
     pub notices: Vec<crate::SessionNotice>,
+    /// The key exchange each hop of its route agreed, as [`crate::CoreEvent::KeyExchanges`]
+    /// announced them; empty until its connection is up, and for a session with no SSH
+    /// connection (Telnet, a local shell).
+    pub key_exchanges: Vec<HopKeyExchange>,
+}
+
+/// What one hop of a session's route agreed for its key exchange (AUTH-10). Each hop is an SSH
+/// connection of its own, so each has its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HopKeyExchange {
+    /// The hop, counted from 1; the last one is the server.
+    pub hop: u32,
+    /// The exchange, by the name SSH gives it (`mlkem768x25519-sha256`).
+    pub name: String,
+    /// Whether it is post-quantum: a recording of the session cannot be opened later by
+    /// breaking classical cryptography alone. It says nothing of the host's key or the
+    /// person's, which are classical: never show it as "safe against quantum computers".
+    pub post_quantum: bool,
 }
 
 /// The life of a session. One enum, owned by the core; the transitions are

@@ -5,8 +5,10 @@
 //!
 //! What they check: output and the exit status; a resize the program sees; a flood with a view
 //! that acknowledges slowly; that a session with no view gets past ConPTY's cursor query; and
-//! that closing the session leaves no process behind, not even one the program started; and
-//! that its connection log tells what started and how it ended.
+//! that closing the session leaves no process behind, not even one the program started; that
+//! its connection log tells what started and how it ended; and that keys typed the moment a
+//! prompt appears arrive whole and in order, the first one held at most a moment behind
+//! ConPTY (SSH-214).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -70,6 +72,16 @@ fn stand_in() {
             std::io::stdout().flush().unwrap();
             std::thread::sleep(Duration::from_secs(600));
         }
+        // A prompt, then the line typed after it, as it arrived.
+        Some("prompt") => {
+            print!("ready> ");
+            std::io::stdout().flush().unwrap();
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line).unwrap();
+            print!("got:{}:end\r\n", line.trim_end());
+            std::io::stdout().flush().unwrap();
+            std::thread::sleep(Duration::from_secs(5));
+        }
         Some("heartbeat") => {
             let file = &rest[1];
             // Beats until it is ended: ten minutes at most.
@@ -91,6 +103,7 @@ fn stand_in_program(mode: &[&str]) -> LocalProgram {
         name: "stand-in".into(),
         program: std::env::current_exe().unwrap().display().to_string(),
         args,
+        env: Vec::new(),
     }
 }
 
@@ -124,40 +137,122 @@ impl ViewSink for View {
     }
 }
 
-/// Attaches a view and reads until `wanted` arrives, acknowledging each batch after `delay`. It
-/// answers a cursor query as xterm.js does.
-async fn read_until(
-    core: &Core,
-    session: SessionId,
-    wanted: &str,
-    delay: Duration,
-) -> (String, usize) {
+/// How much a slow view draws between two of its pauses (SSH-202). Its pace is set in bytes,
+/// not in batches: a batch is one read of the pseudo-terminal, and how much a read returns
+/// depends on the system (about 4 KiB on Linux), so a pause after every batch made the same
+/// flood slower wherever reads are smaller.
+const DRAWN_PER_PAUSE: usize = 4096;
+
+/// What [`read_until`] received.
+struct Received {
+    text: String,
+    bytes: usize,
+    batches: usize,
+}
+
+/// Attaches a view and reads until `wanted` arrives, acknowledging each batch as soon as it is
+/// drawn. A slow view (`pause` not zero) pauses for `pause` for every [`DRAWN_PER_PAUSE`] bytes
+/// it draws. It answers a cursor query as xterm.js does.
+async fn read_until(core: &Core, session: SessionId, wanted: &str, pause: Duration) -> Received {
     let (sender, mut received) = mpsc::unbounded_channel();
     let view = core
         .attach(session, Arc::new(View { sender }))
         .expect("the session exists");
     let mut text = String::new();
     let mut bytes = 0usize;
+    let mut batches = 0usize;
+    // Drawn since the last pause.
+    let mut drawn = 0usize;
     tokio::time::timeout(LIMIT, async {
         while let Some(batch) = received.recv().await {
             bytes += batch.bytes.len();
+            batches += 1;
             // As xterm.js does: a terminal answers where its cursor is (ConPTY asks first).
             if batch.bytes.windows(4).any(|w| w == b"[6n") {
                 core.write(session, b"[1;1R".to_vec(), InputOrigin::View(view));
             }
+            // Only the new text, and the end of the old that `wanted` could start in, is looked
+            // at: searching the whole text after every batch grows with the square of the
+            // batches (SSH-202).
+            let mut from = text.len().saturating_sub(wanted.len());
+            while !text.is_char_boundary(from) {
+                from -= 1;
+            }
             text.push_str(&String::from_utf8_lossy(&batch.bytes));
-            if !delay.is_zero() {
-                tokio::time::sleep(delay).await;
+            let arrived = text[from..].contains(wanted);
+            if !pause.is_zero() {
+                drawn += batch.bytes.len();
+                let pauses = drawn / DRAWN_PER_PAUSE;
+                drawn %= DRAWN_PER_PAUSE;
+                if pauses > 0 {
+                    let pauses = u32::try_from(pauses).expect("a batch is at most 256 KiB");
+                    tokio::time::sleep(pause * pauses).await;
+                }
             }
             core.acknowledge(view, batch.end());
-            if text.contains(wanted) {
+            if arrived {
                 return;
             }
         }
     })
     .await
-    .unwrap_or_else(|_| panic!("no {wanted:?} in time; got {} bytes", text.len()));
-    (text, bytes)
+    .unwrap_or_else(|_| {
+        panic!(
+            "no {wanted:?} in time; got {} bytes in {batches} batches",
+            text.len()
+        )
+    });
+    Received {
+        text,
+        bytes,
+        batches,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_typed_as_the_prompt_appears_arrive_whole_and_in_order() {
+    let (core, _dir) = core();
+    let session = core
+        .open_local(stand_in_program(&["prompt"]), SIZE)
+        .expect("the stand-in starts");
+    let (sender, mut received) = mpsc::unbounded_channel();
+    let view = core
+        .attach(session, Arc::new(View { sender }))
+        .expect("the session exists");
+    let mut text = String::new();
+    let mut typed: Option<Instant> = None;
+    tokio::time::timeout(LIMIT, async {
+        while let Some(batch) = received.recv().await {
+            // As xterm.js does: a terminal answers where its cursor is (ConPTY asks first).
+            if batch.bytes.windows(4).any(|w| w == b"\x1b[6n") {
+                core.write(session, b"\x1b[1;1R".to_vec(), InputOrigin::View(view));
+            }
+            text.push_str(&String::from_utf8_lossy(&batch.bytes));
+            core.acknowledge(view, batch.end());
+            // Typed the moment the prompt shows, key by key, as a terminal sends them: behind
+            // ConPTY the first waits a moment after the prompt (SSH-214), and the others wait
+            // behind it, never before it.
+            if typed.is_none() && text.contains("ready> ") {
+                typed = Some(Instant::now());
+                for key in ["e", "c", "h", "o", " ", "4", "2", "\r"] {
+                    core.write(session, key.as_bytes().to_vec(), InputOrigin::View(view));
+                }
+            }
+            if text.contains(":end") {
+                return;
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no answer to the typed line in time: {text:?}"));
+    assert!(
+        text.contains("got:echo 42:end"),
+        "the keys arrived as {text:?}"
+    );
+    // Held a moment at most, however slow the machine.
+    let took = typed.expect("typed").elapsed();
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    core.close(session);
 }
 
 /// The state `session` stops in, once it is not connecting or connected.
@@ -186,7 +281,7 @@ async fn stopped(core: &Core, session: SessionId) -> SessionState {
 async fn a_programs_output_and_exit_status_are_the_sessions() {
     let (core, _dir) = core();
     let session = core.open_local(stand_in_program(&["hello"]), SIZE).unwrap();
-    let (text, _) = read_until(&core, session, "hello-from-42", Duration::ZERO).await;
+    let Received { text, .. } = read_until(&core, session, "hello-from-42", Duration::ZERO).await;
     assert!(text.contains("hello-from-42"));
     let summary = core
         .sessions()
@@ -221,7 +316,7 @@ async fn a_programs_output_and_exit_status_are_the_sessions() {
     // Reconnecting starts the program again.
     core.reconnect(session, Arc::new(spelaionssh_core::NonInteractive))
         .unwrap();
-    let (text, _) = read_until(&core, session, "hello-from-42", Duration::ZERO).await;
+    let Received { text, .. } = read_until(&core, session, "hello-from-42", Duration::ZERO).await;
     assert!(text.matches("hello-from-42").count() >= 1);
     core.close(session);
 }
@@ -235,11 +330,12 @@ async fn a_program_that_is_not_on_this_machine_is_refused() {
                 name: "x".into(),
                 program: "spelaion-no-such-program".into(),
                 args: Vec::new(),
+                env: Vec::new(),
             },
             SIZE,
         )
         .unwrap_err();
-    assert!(error.contains("not on this machine"), "{error}");
+    assert!(error.to_string().contains("not on this machine"), "{error}");
     assert!(core.sessions().is_empty(), "no session for it");
 }
 
@@ -252,12 +348,14 @@ async fn the_program_sees_a_resize() {
             name: "mode".into(),
             program: "mode".into(),
             args: vec!["con".into()],
+            env: Vec::new(),
         }
     } else {
         LocalProgram {
             name: "stty".into(),
             program: "stty".into(),
             args: vec!["size".into()],
+            env: Vec::new(),
         }
     };
     let size = TerminalSize {
@@ -266,7 +364,7 @@ async fn the_program_sees_a_resize() {
     };
     let session = core.open_local(program, size).unwrap();
     let wanted = if cfg!(windows) { "120" } else { "40 120" };
-    let (text, _) = read_until(&core, session, wanted, Duration::ZERO).await;
+    let Received { text, .. } = read_until(&core, session, wanted, Duration::ZERO).await;
     assert!(text.contains(wanted), "{text:?}");
     core.close(session);
 }
@@ -278,9 +376,20 @@ async fn a_flood_reaches_a_slow_view_whole() {
         .open_local(stand_in_program(&["flood", "3000000"]), SIZE)
         .unwrap();
     let started = Instant::now();
-    let (text, bytes) = read_until(&core, session, "flood-done", Duration::from_millis(2)).await;
+    let Received {
+        text,
+        bytes,
+        batches,
+    } = read_until(&core, session, "flood-done", Duration::from_millis(2)).await;
     let xs = text.bytes().filter(|byte| *byte == b'x').count();
-    eprintln!("flood: {bytes} bytes in {:?}", started.elapsed());
+    // Written to the process's own stderr, which the test harness does not capture, so every
+    // CI log has the figure, a green run's too (SSH-202).
+    writeln!(
+        std::io::stderr(),
+        "flood: {bytes} bytes in {batches} batches in {:?}",
+        started.elapsed()
+    )
+    .unwrap();
     assert!(xs >= 3_000_000, "every byte of it: {xs}");
     core.close(session);
 }
@@ -303,7 +412,7 @@ async fn a_session_with_no_view_gets_past_the_cursor_query() {
         "{state:?}"
     );
     // A view attached now gets what it wrote, from the session's recent output.
-    let (text, _) = read_until(&core, session, "hello-from-42", Duration::ZERO).await;
+    let Received { text, .. } = read_until(&core, session, "hello-from-42", Duration::ZERO).await;
     assert!(text.contains("hello-from-42"));
     core.close(session);
 }

@@ -19,7 +19,7 @@ use serde::Deserialize;
 
 use crate::model::SCHEMA_VERSION;
 use crate::problem::{FileProblem, ProblemKind};
-use crate::{Environment, Tone};
+use crate::{BuiltInType, Environment, EnvironmentName, Tone};
 
 /// The file of environment types, in the personal folder and a team folder's `.spelaion/`.
 pub const CONNECTION_TYPES_FILE: &str = "connection-types.toml";
@@ -90,29 +90,26 @@ impl ConnectionTypeConfig {
 }
 
 struct BuiltIn {
-    id: &'static str,
-    name: &'static str,
+    kind: BuiltInType,
     tone: Tone,
     guarded: bool,
 }
 
-/// SpelaionDB's built-in types (its `types.rs`): Production confirms data changes.
+/// SpelaionDB's built-in types (its `types.rs`): Production confirms data changes. Their names
+/// are [`BuiltInType::english_name`], worded by each interface (ADR-027).
 const BUILT_IN: [BuiltIn; 3] = [
     BuiltIn {
-        id: "dev",
-        name: "Development",
+        kind: BuiltInType::Dev,
         tone: Tone::Green,
         guarded: false,
     },
     BuiltIn {
-        id: "test",
-        name: "Test",
+        kind: BuiltInType::Test,
         tone: Tone::Amber,
         guarded: false,
     },
     BuiltIn {
-        id: PRODUCTION,
-        name: "Production",
+        kind: BuiltInType::Prod,
         tone: Tone::Red,
         guarded: true,
     },
@@ -300,14 +297,14 @@ pub(crate) fn resolve_type(
     };
 
     let id = type_id(label);
-    let built_in = BUILT_IN.iter().find(|b| b.id == id);
+    let built_in = BUILT_IN.iter().find(|b| b.kind.id() == id);
     let team_configs: Vec<&ConnectionTypeConfig> = team_files
         .iter()
         .filter_map(|file| file.types.get(&id))
         .collect();
     let personal_config = personal_file.and_then(|file| file.types.get(&id));
     if built_in.is_none() && team_configs.is_empty() && personal_config.is_none() {
-        let mut known: Vec<String> = BUILT_IN.iter().map(|b| b.id.to_owned()).collect();
+        let mut known: Vec<String> = BUILT_IN.iter().map(|b| b.kind.id().to_owned()).collect();
         for file in team_files.iter().copied().chain(personal_file) {
             for defined in file.types.keys() {
                 if !known.contains(defined) {
@@ -319,12 +316,11 @@ pub(crate) fn resolve_type(
     }
     // Looks: the personal layer, then the first folder that defines it, then built-in.
     let first_team = team_configs.first().copied();
-    let name = personal_config
+    let written = personal_config
         .and_then(|c| c.name.as_deref())
         .or_else(|| first_team.and_then(|c| c.name.as_deref()))
-        .map(|name| name.trim().to_owned())
-        .or_else(|| built_in.map(|b| b.name.to_owned()))
-        .unwrap_or_else(|| id.clone());
+        .map(str::trim);
+    let name = type_name(built_in.map(|b| b.kind), written, &id);
     let tone = personal_config
         .and_then(|c| c.tone)
         .or_else(|| first_team.and_then(|c| c.tone))
@@ -340,6 +336,25 @@ pub(crate) fn resolve_type(
         tone,
         guarded,
     }))
+}
+
+/// A type's name (ADR-027): built-in when no layer names a built-in type, or when the name a
+/// layer gives is exactly its English one (a file that meant to change only the tone, say);
+/// any other name is written, as the file has it. A type of the files' own with no name is
+/// written as its id. Only the type's own id counts: a `qa` named "Test" is written.
+fn type_name(built_in: Option<BuiltInType>, written: Option<&str>, id: &str) -> EnvironmentName {
+    match (built_in, written) {
+        (Some(kind), None) => EnvironmentName::BuiltIn { id: kind },
+        (Some(kind), Some(text)) if text == kind.english_name() => {
+            EnvironmentName::BuiltIn { id: kind }
+        }
+        (_, Some(text)) => EnvironmentName::Written {
+            text: text.to_owned(),
+        },
+        (None, None) => EnvironmentName::Written {
+            text: id.to_owned(),
+        },
+    }
 }
 
 /// The safeguards of a types file, for the trust of a team folder: everything but a type's
@@ -384,12 +399,12 @@ mod tests {
 
     #[test]
     fn the_built_in_types_need_no_file() {
-        for (label, id, name, tone, guarded) in [
-            ("dev", "dev", "Development", Tone::Green, false),
-            ("test", "test", "Test", Tone::Amber, false),
-            ("prod", "prod", "Production", Tone::Red, true),
-            (" PRODUCTION ", "prod", "Production", Tone::Red, true),
-            ("Prod", "prod", "Production", Tone::Red, true),
+        for (label, id, kind, tone, guarded) in [
+            ("dev", "dev", BuiltInType::Dev, Tone::Green, false),
+            ("test", "test", BuiltInType::Test, Tone::Amber, false),
+            ("prod", "prod", BuiltInType::Prod, Tone::Red, true),
+            (" PRODUCTION ", "prod", BuiltInType::Prod, Tone::Red, true),
+            ("Prod", "prod", BuiltInType::Prod, Tone::Red, true),
         ] {
             let environment = resolve_type(label, &[], &TypesLayer::Absent)
                 .unwrap()
@@ -398,7 +413,7 @@ mod tests {
                 environment,
                 Environment {
                     id: id.into(),
-                    name: name.into(),
+                    name: EnvironmentName::BuiltIn { id: kind },
                     tone,
                     guarded
                 },
@@ -421,7 +436,7 @@ mod tests {
         );
         let prod = resolve_type("prod", &[&team], &personal).unwrap().unwrap();
         assert_eq!(
-            (prod.name.as_str(), prod.tone, prod.guarded),
+            (prod.name.english(), prod.tone, prod.guarded),
             ("Prod EU", Tone::Green, true)
         );
         let critical = resolve_type("critical", &[&team], &personal)
@@ -437,6 +452,58 @@ mod tests {
                 .unwrap()
                 .guarded
         );
+    }
+
+    /// ADR-027: which name each case gives.
+    #[test]
+    fn a_built_in_name_is_built_in_until_a_file_writes_another() {
+        let name = |label: &str, teams: &[&TypesLayer], personal: &TypesLayer| {
+            resolve_type(label, teams, personal).unwrap().unwrap().name
+        };
+        let built_in = |id| EnvironmentName::BuiltIn { id };
+        let written = |text: &str| EnvironmentName::Written { text: text.into() };
+
+        // No layer.
+        for kind in BuiltInType::ALL {
+            assert_eq!(name(kind.id(), &[], &TypesLayer::Absent), built_in(kind));
+        }
+        // A layer that repeats the English name (trimmed), to change only the tone.
+        let personal = layer(
+            "[types.prod]\nname = \" Production \"\ntone = \"amber\"\n[types.dev]\nname = \"Development\"\n",
+            false,
+        );
+        let team = layer("[types.test]\nname = \"Test\"\n", true);
+        assert_eq!(name("prod", &[], &personal), built_in(BuiltInType::Prod));
+        assert_eq!(name("dev", &[], &personal), built_in(BuiltInType::Dev));
+        assert_eq!(
+            name("test", &[&team], &TypesLayer::Absent),
+            built_in(BuiltInType::Test)
+        );
+        // Only exactly the English name: another case is the file's own word.
+        let personal = layer("[types.prod]\nname = \"PRODUCTION\"\n", false);
+        assert_eq!(name("prod", &[], &personal), written("PRODUCTION"));
+        // A layer with its own name: the personal one first, then the team's.
+        let personal = layer("[types.prod]\nname = \"Producción EU\"\n", false);
+        let team = layer(
+            "[types.prod]\nname = \"Live\"\n[types.dev]\nname = \"Sandbox\"\n",
+            true,
+        );
+        assert_eq!(name("prod", &[&team], &personal), written("Producción EU"));
+        assert_eq!(name("dev", &[&team], &personal), written("Sandbox"));
+        // A team type named like a built-in one is the team's: `qa` named "Test" is written.
+        let team = layer(
+            "[types.qa]\nname = \"Test\"\n[types.staging]\ntone = \"blue\"\n",
+            true,
+        );
+        assert_eq!(name("qa", &[&team], &TypesLayer::Absent), written("Test"));
+        // A type of the files' own with no name is written as its id.
+        assert_eq!(
+            name("staging", &[&team], &TypesLayer::Absent),
+            written("staging")
+        );
+        // The English name is what the CLI and the MCP server show.
+        assert_eq!(built_in(BuiltInType::Prod).to_string(), "Production");
+        assert_eq!(written("Test").to_string(), "Test");
     }
 
     #[test]

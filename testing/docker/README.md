@@ -17,6 +17,7 @@ host ──127.0.0.1:24280──► proxy, SOCKS5 ──────┐
 host ──127.0.0.1:24281──► proxy, HTTP CONNECT ─┴─► bastion2, target, target-nosftp, telnet
 host ──127.0.0.1:24282/24283──► the same two, without authentication
 host ──127.0.0.1:24250──► dockerhost (also behind bastion2, as "dockerhost")
+host ──127.0.0.1:24251──► dockerhost's Docker daemon (TLS, client certificate only)
 ```
 
 ## Starting and stopping it
@@ -40,6 +41,10 @@ restart proxy`. To stop it and delete the containers and networks (the keys stay
 docker compose down
 ```
 
+The smoke test of the app on Windows starts what it needs of this environment itself, and
+removes only what it started: `scriptsull-smoke.ps1` (CONTRIBUTING.md). It uses this file's
+project (`spelaionssh-testing`) on its default ports, and never runs `docker compose down`.
+
 ## The variables the tests read
 
 Tests never assume the environment is up: each reads the address it needs from a variable,
@@ -53,14 +58,17 @@ turns a missing variable into a failure.
 | `SPELAION_TEST_SSH_TARGET` | `127.0.0.1:24222` | the target, directly (no hops) |
 | `SPELAION_TEST_SSH_NOSFTP` | `127.0.0.1:24223` | the target without the SFTP subsystem (it has `scp`, for the SCP fallback) |
 | `SPELAION_TEST_SSH_ONE_SESSION` | `127.0.0.1:24224` | the target's server allowing one session per connection |
+| `SPELAION_TEST_SSH_SNTRUP` | `127.0.0.1:24225` | the target's server offering only the post-quantum key exchange `sntrup761x25519-sha512` |
+| `SPELAION_TEST_SSH_CLASSICAL_KEX` | `127.0.0.1:24226` | the target's server offering only the classical key exchange `curve25519-sha256` |
 | `SPELAION_TEST_TELNET` | `127.0.0.1:24230` | the Telnet server |
-| `SPELAION_TEST_SSH_KNOCK` | `127.0.0.1:24240` | the knock host: SSH only after the knock sequence |
+| `SPELAION_TEST_SSH_KNOCK` | `127.0.0.1:24240` | the knock host: SSH only after the knock sequence, knocked at the three ports after this one (24241/tcp, 24242/udp, 24243/tcp). A compose project that moves the host's ports keeps them together: `127.0.0.1:29240:22`, then `29241:24241/tcp`, `29242:24242/udp` and `29243:24243/tcp`, and this variable says `127.0.0.1:29240` |
 | `SPELAION_TEST_SOCKS` | `127.0.0.1:24280` | the SOCKS5 proxy |
 | `SPELAION_TEST_HTTP_PROXY` | `127.0.0.1:24281` | the HTTP `CONNECT` proxy |
 | `SPELAION_TEST_SOCKS_OPEN` | `127.0.0.1:24282` | the SOCKS5 proxy without authentication |
 | `SPELAION_TEST_HTTP_PROXY_OPEN` | `127.0.0.1:24283` | the HTTP `CONNECT` proxy without authentication |
-| `SPELAION_TEST_SSH_DOCKER` | `127.0.0.1:24250` | a host of containers: its own Docker daemon (Docker in Docker, privileged) with `app` running and `idle` created; accounts `spelaion` (may use `docker`), `spelaion-denied` (gets Docker's "permission denied"), `spelaion-noengine` (no engine on its `PATH`), `spelaion-podman` (a stand-in `podman` that answers with Podman's JSON and records its arguments in `/tmp/podman-calls`) and `spelaion-rootless` (the real Podman, rootless, no `docker`; its containers `web` running and `batch` created) |
-| `SPELAION_TEST_KUBE` | `127.0.0.1:24260` | a one-node Kubernetes cluster (k3s), **only with `docker compose --profile kube up -d --wait`**. Accounts are static tokens (`kube/tokens.csv`): `spelaion-admin` (a cluster administrator) and `spelaion-reader` (may read `spelaion-apps` only). `kube/fixtures.yaml` puts a deployment, a stateful set, a daemon set and a finished job in `spelaion-apps`, a deployment in `spelaion-secret`, and in `spelaion-forward` a web server (`busybox httpd`, answering `spelaion-echo`) behind the service `echo` on port 80. The tests write their own kubeconfig; none of yours is read. The tests also need `kubectl`: the one on the `PATH`, or `SPELAION_TEST_KUBECTL` |
+| `SPELAION_TEST_SSH_DOCKER` | `127.0.0.1:24250` | a host of containers: its own Docker daemon (Docker in Docker, privileged) with `app` running (labels `tier=web`, `team=ops`), `idle` created (`tier=batch`) `talker` running and printing a line a second (`team=ops`), `limited` running held to 2 ms of CPU every 100 ms (`docker update --cpus 0.02`, SSH-234), and `cycler` running, which only the containers test stops, starts and restarts (SSH-251); for the files of a container (SSH-97), `files` (every busybox program, `/data/hello.txt`), `lean` (only `sh`, `stat`, `cat` and `readlink`) and `bare` (no shell at all), all running; accounts `spelaion` (may use `docker`), `spelaion-denied` (gets Docker's "permission denied"), `spelaion-noengine` (no engine on its `PATH`), `spelaion-podman` (a stand-in `podman` that answers with Podman's JSON and records its arguments in `/tmp/podman-calls`) and `spelaion-rootless` (the real Podman, rootless, no `docker`; its containers `web` running and `batch` created) |
+| `SPELAION_TEST_DOCKER_TLS` | `127.0.0.1:24251` | dockerhost's daemon for this machine's `docker` (SSH-98): `DOCKER_HOST=tcp://…`, `DOCKER_TLS_VERIFY=1` and `DOCKER_CERT_PATH=keys/dockertls`, the client certificate `gen-keys.sh` makes. The daemon takes no other client, and a test never reaches the machine's own engine |
+| `SPELAION_TEST_KUBE` | `127.0.0.1:24260` | a one-node Kubernetes cluster (k3s), **only with `docker compose --profile kube up -d --wait`**. Accounts are static tokens (`kube/tokens.csv`): `spelaion-admin` (a cluster administrator) and `spelaion-reader` (may read `spelaion-apps` only). `kube/fixtures.yaml` puts a deployment, a stateful set, a daemon set and a finished job in `spelaion-apps`, a deployment in `spelaion-secret`, and in `spelaion-forward` a web server (`busybox httpd`, answering `spelaion-echo`) behind the service `echo` on port 80, and in `spelaion-panes` a deployment `trio` of three pods (SSH-100: opened together in panes). The tests write their own kubeconfig; none of yours is read. The tests also need `kubectl`: the one on the `PATH`, or `SPELAION_TEST_KUBECTL` |
 | `SPELAION_TEST_SSH_KUBE` | `127.0.0.1:24261` | a host that has `kubectl` and reaches the k3s (also behind bastion2, as `kubehost`), **only with `--profile kube`**: accounts `spelaion` (the cluster's administrator), `spelaion-reader` (may read `spelaion-apps` only) and `spelaion-nokubectl` (no `kubectl` on its `PATH`), each with its own kubeconfig |
 | `SPELAION_TEST_SOCKS4` | `127.0.0.1:24284` | SOCKS4 and SOCKS4a without authentication: OpenSSH's dynamic forward through the target, so names resolve and connections start on the target's side (`127.0.0.1` there is the target's loopback) |
 | `SPELAION_TEST_KEYS` | `testing/docker/keys` | the generated keys and `known_hosts`; relative to the repository's root |
@@ -104,9 +112,10 @@ and the Telnet server logs in.
 | `bastion2`, old MACs | `bastion2:2200` and `bastion2:2201`, from bastion1 or a proxy | the same server shaped like an old one: AES-CTR ciphers only, so a MAC must be agreed; 2200 offers only `hmac-sha1` and `hmac-md5`, 2201 only `hmac-md5` (no client of ours should agree one) |
 | `target` | `127.0.0.1:24222`; `target:22` from bastion2 or a proxy | OpenSSH with a shell and a PTY, SFTP, keys and a password, `MaxSessions` 10 (OpenSSH's default); a host certificate for its ed25519 key, shown only to a client that asks for certificates |
 | `target`, one session | `127.0.0.1:24224`; `target:2222` behind | the target's server (same host key, users and password) with `MaxSessions 1`: a second shell, SFTP channel or command on one connection is refused |
+| `target`, one key exchange | `127.0.0.1:24225` (`target:2230` behind) and `127.0.0.1:24226` (`target:2231`) | the target's server (same host key, users and password) offering one key exchange (AUTH-10): 2230 only the post-quantum `sntrup761x25519-sha512`, as OpenSSH 9.0 to 9.8, which have no ML-KEM; 2231 only the classical `curve25519-sha256` |
 | `target-nosftp` | `127.0.0.1:24223`; `target-nosftp:22` behind | the target without the SFTP subsystem; its health check fails if sshd offers one |
 | `telnet` | `127.0.0.1:24230`; `telnet:23` behind | BusyBox `telnetd`, with option negotiation and a login prompt |
-| `knock` | `127.0.0.1:24240`, knocked at `127.0.0.1:24241`/tcp, `:24242`/udp, `:24243`/tcp | the target's sshd (same host key, password and key) behind a gate: port 22 lets one connection through after the three knocks in that order, the last less than 30 s before, and closes any other before sshd sees it. `KNOCK_SEQUENCE` in `spelaionssh-testing` |
+| `knock` | `127.0.0.1:24240`, knocked at `127.0.0.1:24241`/tcp, `:24242`/udp, `:24243`/tcp | the target's sshd (same host key, password and key) behind a gate: port 22 lets one connection through after the three knocks in that order, the last less than 30 s before, and closes any other before sshd sees it. `knock_sequence` in `spelaionssh-testing` |
 | `proxy` | `127.0.0.1:24280` (SOCKS5), `127.0.0.1:24281` (HTTP); without authentication `127.0.0.1:24282` (SOCKS5), `127.0.0.1:24283` (HTTP) | Dante and tinyproxy, with a user and a password, and each again without; they resolve names on their side. On `127.0.0.1:24284`, SOCKS4/SOCKS4a without authentication: OpenSSH's dynamic forward through the target (`proxy/start.sh`) |
 
 - Each hop sees only the next one: `bastion2` does not resolve from the host, and `target`
@@ -138,6 +147,11 @@ and the Telnet server logs in.
   OpenSSH's defaults (9.8 and later) a few runs back to back made the servers refuse those
   addresses for minutes (`Disconnected` during the handshake). Everything else keeps OpenSSH's
   defaults.
+- Each server may use up to 512 MB (`mem_limit`). With 64 MB, the target's page cache filled
+  its memory during the transfers tests on CI, and the kernel killed the sshd of a test's
+  connection: the client saw its channels end mid-upload (russh-sftp says "sender dropped"),
+  and the server's log said only `mm_reap: preauth child terminated by signal 9`. That line
+  in a server's log means the kernel killed it for memory, not that the client closed it.
 - Proxies: user `proxyuser`, password `proxy-pass` on 24280 and 24281; 24282 and 24283 ask for nothing (their SOCKS5 offers only "no authentication", their HTTP proxy no `Proxy-Authorization`).
 - bastion1's three host keys: a client asking with the default order (ed25519 first, as
   OpenSSH's and `russh`'s do) is shown the ed25519 one; asking for ECDSA or RSA first shows
@@ -174,7 +188,7 @@ the next `up` makes new ones.
 | `id_cert`, `id_cert-cert.pub` | a key that is in no `authorized_keys`, and its certificate from `user_ca` for `spelaion`: it logs in to the targets only with the certificate |
 | `host_ca`, `host_ca.pub` | the authority of target's host certificate; no `known_hosts` line names it |
 | `hostkeys/target/ssh_host_ed25519_key-cert.pub` | target's host certificate, from `host_ca` |
-| `known_hosts` | every one of those host keys under the names a test reaches them by: `[127.0.0.1]:24221` (its three types), `bastion2`, `[bastion2]:2200`, `[bastion2]:2201`, `[bastion2]:2210` to `[bastion2]:2217`, `target`, `[127.0.0.1]:24222`, `target-nosftp`, `[127.0.0.1]:24223` |
+| `known_hosts` | every one of those host keys under the names a test reaches them by: `[127.0.0.1]:24221` (its three types), `bastion2`, `[bastion2]:2200`, `[bastion2]:2201`, `[bastion2]:2210` to `[bastion2]:2217`, `target`, `[127.0.0.1]:24222`, `[127.0.0.1]:24225`, `[127.0.0.1]:24226`, `target-nosftp`, `[127.0.0.1]:24223` |
 
 `known_hosts` holds every key every server can show, so it is complete whatever type a client
 asks for. A test of a changed host key writes its own `known_hosts` with another key for the

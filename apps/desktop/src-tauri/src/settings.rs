@@ -116,6 +116,8 @@ pub struct SettingsItem {
     /// The restored tabs connect at start, when the last run ended cleanly (SSH-46).
     pub reopen_sessions: bool,
     pub close_question: CloseQuestionItem,
+    /// Opening more servers than this at once asks first, with their list (SSH-138).
+    pub open_ask_above: u32,
     pub keepalive_interval: u32,
     /// Minutes; 0 keeps an unlocked key until "Lock keys" or the app closes.
     pub lock_unused_keys_after: u32,
@@ -143,6 +145,14 @@ pub struct SettingsItem {
     pub kubectl: String,
     /// The kubeconfig it reads; empty for kubectl's own default.
     pub kubeconfig: String,
+    /// The program a server's file is edited in (SSH-170): a path or a name on the `PATH`;
+    /// empty for a local text editor.
+    pub editor: String,
+    /// The local shell tab's program (SSH-108): a path or a name on the `PATH`; empty for this
+    /// computer's own shell.
+    pub local_shell_program: String,
+    /// Its arguments, each one.
+    pub local_shell_args: Vec<String>,
     /// The person's own keys for the app's commands, by command id (SSH-47); `""` takes a
     /// command's key away.
     pub shortcuts: std::collections::BTreeMap<String, String>,
@@ -176,6 +186,7 @@ impl From<&config::Settings> for SettingsItem {
             window_title: s.tabs.window_title.clone(),
             reopen_sessions: s.tabs.reopen_sessions,
             close_question: s.closing.ask.into(),
+            open_ask_above: s.opening.ask_above,
             keepalive_interval: s.connection.keepalive_interval,
             lock_unused_keys_after: s.connection.lock_unused_keys_after,
             x11_display: s.connection.x11_display.clone(),
@@ -191,6 +202,9 @@ impl From<&config::Settings> for SettingsItem {
             x_server_start: s.x_server.start.into(),
             kubectl: s.kubernetes.kubectl.clone(),
             kubeconfig: s.kubernetes.kubeconfig.clone(),
+            editor: s.files.editor.clone(),
+            local_shell_program: s.local_shell.program.clone(),
+            local_shell_args: s.local_shell.args.clone(),
             shortcuts: s.shortcuts.clone(),
         }
     }
@@ -241,6 +255,9 @@ impl From<SettingsItem> for config::Settings {
             closing: config::Closing {
                 ask: s.close_question.into(),
             },
+            opening: config::Opening {
+                ask_above: s.open_ask_above,
+            },
             connection: config::ConnectionDefaults {
                 keepalive_interval: s.keepalive_interval,
                 lock_unused_keys_after: s.lock_unused_keys_after,
@@ -268,6 +285,13 @@ impl From<SettingsItem> for config::Settings {
                 kubectl: s.kubectl.trim().to_owned(),
                 kubeconfig: s.kubeconfig.trim().to_owned(),
             },
+            files: config::FileSettings {
+                editor: s.editor.trim().to_owned(),
+            },
+            local_shell: config::LocalShellSettings {
+                program: s.local_shell_program.trim().to_owned(),
+                args: s.local_shell_args,
+            },
             shortcuts: s.shortcuts,
         }
     }
@@ -293,6 +317,8 @@ pub struct SettingsLimits {
     pub max_keepalive_interval: u32,
     pub max_lock_unused_keys_after: u32,
     pub max_window_title: u32,
+    pub open_ask_above_min: u32,
+    pub open_ask_above_max: u32,
     pub window_title_placeholders: Vec<String>,
     pub log_file_placeholders: Vec<String>,
     /// The folder of the logs when the settings name none.
@@ -343,6 +369,8 @@ pub async fn settings_limits() -> CmdResult<SettingsLimits> {
         max_scrollback: config::MAX_SCROLLBACK,
         max_keepalive_interval: config::MAX_KEEPALIVE_INTERVAL,
         max_lock_unused_keys_after: config::MAX_LOCK_UNUSED_KEYS_AFTER,
+        open_ask_above_min: *config::OPEN_ASK_ABOVE.start(),
+        open_ask_above_max: *config::OPEN_ASK_ABOVE.end(),
         max_window_title: u32::try_from(config::MAX_WINDOW_TITLE).unwrap_or(u32::MAX),
         window_title_placeholders: config::WINDOW_TITLE_PLACEHOLDERS
             .iter()
@@ -374,17 +402,8 @@ pub async fn save_settings(
 ) -> CmdResult<SettingsItem> {
     let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
     let settings = config::Settings::from(settings);
-    config::save_settings(&personal, &settings).map_err(|error| match error {
-        config::SettingsError::Invalid(invalid) => CommandError::InvalidSetting {
-            field: invalid.field.to_owned(),
-            detail: invalid.message,
-        },
-        error @ (config::SettingsError::Refused(_)
-        | config::SettingsError::Io { .. }
-        | config::SettingsError::WouldNotReadBack { .. }) => CommandError::NotSaved {
-            detail: error.to_string(),
-        },
-    })?;
+    config::save_settings(&personal, &settings)
+        .map_err(|error| crate::reasons::settings(error).into_error(crate::reasons::not_saved))?;
     // Unlocked keys are locked after the new time without use, from now on (SSH-160).
     if let Some(sessions) = state.as_ref() {
         sessions

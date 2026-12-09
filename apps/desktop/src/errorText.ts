@@ -2,6 +2,7 @@
 import type { TFunction } from "i18next";
 import type { CommandError } from "./bindings";
 import { errorDetail } from "./connections";
+import { sayText } from "./sessionState";
 
 /** What was being done when a command failed. */
 export type Action =
@@ -28,6 +29,9 @@ export type Action =
   | "openFolder"
   | "closeFolder"
   | "trust"
+  | "pin"
+  | "unpin"
+  | "joinGroup"
   | "review"
   | "accept"
   | "saveValues"
@@ -44,7 +48,29 @@ export type Action =
   | "readAudit"
   | "openFiles"
   | "listFiles"
-  | "changeFiles";
+  | "findPath"
+  | "changeFiles"
+  | "changeTransfer"
+  | "download"
+  | "upload"
+  | "edit"
+  | "changeForward"
+  | "startForwards"
+  | "startTool"
+  | "changeTool"
+  | "readTools"
+  | "saveTools"
+  | "send"
+  | "readSnippets"
+  | "saveSnippet"
+  | "deleteSnippet"
+  | "exportSnippets"
+  | "importSnippets"
+  | "run"
+  | "saveRun"
+  | "readCluster"
+  | "saveCluster"
+  | "openCluster";
 
 function actionText(t: TFunction<"shell">, action: Action): string {
   switch (action) {
@@ -126,8 +152,58 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.openFiles");
     case "listFiles":
       return t("shell:errors.actions.listFiles");
+    case "findPath":
+      return t("shell:errors.actions.findPath");
     case "changeFiles":
       return t("shell:errors.actions.changeFiles");
+    case "changeTransfer":
+      return t("shell:errors.actions.changeTransfer");
+    case "changeForward":
+      return t("shell:errors.actions.changeForward");
+    case "startForwards":
+      return t("shell:errors.actions.startForwards");
+    case "startTool":
+      return t("shell:errors.actions.startTool");
+    case "changeTool":
+      return t("shell:errors.actions.changeTool");
+    case "readTools":
+      return t("shell:errors.actions.readTools");
+    case "saveTools":
+      return t("shell:errors.actions.saveTools")
+    case "send":
+      return t("shell:errors.actions.send");
+    case "readSnippets":
+      return t("shell:errors.actions.readSnippets");
+    case "saveSnippet":
+      return t("shell:errors.actions.saveSnippet");
+    case "deleteSnippet":
+      return t("shell:errors.actions.deleteSnippet");
+    case "exportSnippets":
+      return t("shell:errors.actions.exportSnippets");
+    case "importSnippets":
+      return t("shell:errors.actions.importSnippets");
+    case "run":
+      return t("shell:errors.actions.run");
+    case "saveRun":
+      return t("shell:errors.actions.saveRun");
+    case "download":
+      return t("shell:errors.actions.download");
+    case "upload":
+      return t("shell:errors.actions.upload");
+    case "edit":
+      return t("shell:errors.actions.edit");
+    case "pin":
+      return t("shell:errors.actions.pin");
+    case "unpin":
+      return t("shell:errors.actions.unpin");
+    case "joinGroup":
+      return t("shell:errors.actions.joinGroup");
+    case "readCluster":
+      return t("shell:errors.actions.readCluster");
+    case "saveCluster":
+      return t("shell:errors.actions.saveCluster");
+    case "openCluster":
+      return t("shell:errors.actions.openCluster");
     default: {
       const unknown: never = action;
       return unknown;
@@ -136,8 +212,7 @@ function actionText(t: TFunction<"shell">, action: Action): string {
 }
 
 export function errorText(t: TFunction<"shell">, action: Action, error: CommandError): string {
-  const detail = errorDetail(error);
-  // The key comes from `errorDetail`, whose keys a test checks in both languages.
-  const text = t(detail.key, { ...detail.values });
+  // The keys come from `errorDetail`, whose keys a test checks in both languages.
+  const text = sayText(t, errorDetail(error));
   return t("shell:errors.couldNot", { action: actionText(t, action), detail: text });
 }

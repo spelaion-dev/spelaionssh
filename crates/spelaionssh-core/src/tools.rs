@@ -64,13 +64,20 @@ pub struct ToolValues {
     pub port: Option<u16>,
     pub user: String,
     pub tags: Vec<String>,
+    /// `{scheme}`: `http` or `https`.
+    pub scheme: spelaionssh_config::ToolScheme,
+    /// `{path}`: a page's path the configuration checked (`web_path_problem`).
+    pub path: String,
 }
 
 /// A tool's arguments with its placeholders filled in (ADR-018). Each argument stays one: a
 /// value with a space, a quote or a `;` is part of its argument and nothing more, since no
 /// shell ever reads them. Refused: a value with a control character, and an argument that a
 /// value would turn into an option (it starts with `-` only because of what was put in it).
-pub fn tool_arguments(template: &[String], values: &ToolValues) -> Result<Vec<String>, String> {
+pub fn tool_arguments(
+    template: &[String],
+    values: &ToolValues,
+) -> Result<Vec<String>, ArgumentProblem> {
     let port = values.port.map(|port| port.to_string()).unwrap_or_default();
     let tags = values.tags.join(",");
     let value_of = |name: &str| -> Option<&str> {
@@ -80,6 +87,8 @@ pub fn tool_arguments(template: &[String], values: &ToolValues) -> Result<Vec<St
             "port" => &port,
             "user" => &values.user,
             "tags" => &tags,
+            "scheme" => values.scheme.as_str(),
+            "path" => &values.path,
             _ => return None,
         })
     };
@@ -93,25 +102,24 @@ pub fn tool_arguments(template: &[String], values: &ToolValues) -> Result<Vec<St
                 let after = &rest[open + 1..];
                 let close = after
                     .find('}')
-                    .ok_or_else(|| format!("`{argument}`: a `{{` is not closed"))?;
+                    .ok_or_else(|| ArgumentProblem::BraceNotClosed {
+                        argument: argument.clone(),
+                    })?;
                 let name = &after[..close];
-                let value =
-                    value_of(name).ok_or_else(|| format!("`{{{name}}}` is not a placeholder"))?;
+                let value = value_of(name).ok_or_else(|| ArgumentProblem::NotAPlaceholder {
+                    name: name.to_owned(),
+                })?;
                 if value.chars().any(char::is_control) {
-                    return Err(format!(
-                        "the {name} of the server has a control character: it is not handed \
-                         to a program"
-                    ));
+                    return Err(ArgumentProblem::ControlCharacter {
+                        name: name.to_owned(),
+                    });
                 }
                 out.push_str(value);
                 rest = &after[close + 1..];
             }
             out.push_str(rest);
             if out.starts_with('-') && !argument.starts_with('-') {
-                return Err(format!(
-                    "`{out}` would be read as an option by the program: a server's value never \
-                     becomes one"
-                ));
+                return Err(ArgumentProblem::BecomesOption { argument: out });
             }
             Ok(out)
         })
@@ -121,10 +129,19 @@ pub fn tool_arguments(template: &[String], values: &ToolValues) -> Result<Vec<St
 /// Where `program` is on this machine: a path as written, or a name found on the `PATH`. On
 /// Windows a name is found only with an extension of `PATHEXT` (`.exe`, …): a file of that name
 /// with no extension is never started (ADR-015's finding).
-pub fn find_program(program: &str) -> Result<PathBuf, String> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
+pub fn find_program(program: &str) -> Result<PathBuf, ProgramMissing> {
+    find_program_on(program, None)
+}
+
+/// [`find_program`] on `path` instead of this process's `PATH` when it is given (a test's, or
+/// one with no engine on it, SSH-98).
+pub fn find_program_on(
+    program: &str,
+    path: Option<&std::ffi::OsStr>,
+) -> Result<PathBuf, ProgramMissing> {
+    let own = std::env::var_os("PATH").unwrap_or_default();
     let pathext = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE".into());
-    find_program_in(program, &path, &pathext, cfg!(windows))
+    find_program_in(program, path.unwrap_or(&own), &pathext, cfg!(windows))
 }
 
 /// [`find_program`] with the `PATH`, the `PATHEXT` and the system given.
@@ -133,13 +150,15 @@ fn find_program_in(
     path: &std::ffi::OsStr,
     pathext: &str,
     windows: bool,
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, ProgramMissing> {
     let named = Path::new(program);
     if named.components().count() > 1 || named.is_absolute() {
         return if named.is_file() {
             Ok(named.to_path_buf())
         } else {
-            Err(format!("{program} is not on this machine"))
+            Err(ProgramMissing::NoFile {
+                program: program.to_owned(),
+            })
         };
     }
     let extensions: Vec<String> = if windows {
@@ -166,9 +185,74 @@ fn find_program_in(
             }
         }
     }
-    Err(format!(
-        "{program} is not on this machine (it is not on the PATH)"
-    ))
+    Err(ProgramMissing::NotOnPath {
+        program: program.to_owned(),
+    })
+}
+
+/// Why a tool's arguments could not be made from a server's values (ADR-018).
+#[derive(
+    Debug, Clone, PartialEq, Eq, Hash, thiserror::Error, serde::Serialize, serde::Deserialize,
+)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ArgumentProblem {
+    /// A `{` of the argument as written is not closed.
+    #[error("`{argument}`: a `{{` is not closed")]
+    BraceNotClosed { argument: String },
+    /// `{name}` names no value.
+    #[error("`{{{name}}}` is not a placeholder")]
+    NotAPlaceholder { name: String },
+    /// The server's value for `{name}` has a control character.
+    #[error("the {name} of the server has a control character: it is not handed to a program")]
+    ControlCharacter { name: String },
+    /// The argument, filled in, would begin with `-` because of a value.
+    #[error(
+        "`{argument}` would be read as an option by the program: a server's value never becomes one"
+    )]
+    BecomesOption { argument: String },
+}
+
+/// A program this machine was to start, and does not have: as written, a path or a name.
+#[derive(
+    Debug, Clone, PartialEq, Eq, Hash, thiserror::Error, serde::Serialize, serde::Deserialize,
+)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ProgramMissing {
+    /// A path that is not a file.
+    #[error("{program} is not on this machine")]
+    NoFile { program: String },
+    /// A name found in no folder of the `PATH`.
+    #[error("{program} is not on this machine (it is not on the PATH)")]
+    NotOnPath { program: String },
+}
+
+/// Why a tool did not start (SSH-127): refused before anything started.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum StartToolError {
+    /// The server does not resolve now.
+    #[error(transparent)]
+    Resolve(spelaionssh_config::ResolveError),
+    /// The server names no tool of that name.
+    #[error("{server} has no tool `{name}`")]
+    NoTool { server: String, name: String },
+    /// The person's machine has no tool of that name.
+    #[error("the tool `{name}` is not set up on this machine: define it in your ssh/tools.toml")]
+    NotSetUp { name: String },
+    /// The tool's program is not on this machine.
+    #[error(transparent)]
+    Program(ProgramMissing),
+    /// The server is behind hops or a proxy, and the tool names no port to forward.
+    #[error("the tool `{name}` names no port of the server to forward")]
+    NoPort { name: String },
+    /// A password of the route could not be read: why, for the person (it never holds one).
+    #[error("{}", .0.for_person())]
+    Secrets(crate::secrets::SecretError),
+    /// Reading the route's passwords stopped before it ended.
+    #[error("reading the route's passwords stopped")]
+    SecretsStopped,
+    /// The route has no hops.
+    #[error("the route has no hops")]
+    NoHops,
 }
 
 #[cfg(unix)]
@@ -181,6 +265,32 @@ fn executable(path: &Path) -> bool {
 #[cfg(not(unix))]
 fn executable(_path: &Path) -> bool {
     true
+}
+
+/// Whether this machine can start a tool a server names (ADR-018): what the window shows
+/// beside it, never hiding it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolAvailability {
+    /// Its program is on this machine.
+    Ready,
+    /// Neither the person's `ssh/tools.toml` nor the app defines a tool of that name.
+    NotSetUp,
+    /// It is defined, but its program is not on this machine.
+    ProgramMissing { program: String },
+}
+
+/// Whether `definition` (`None`: no tool of that name) can start here: the same lookup
+/// [`crate::Core::start_tool`] makes before anything starts.
+pub fn tool_availability(definition: Option<&ToolDefinition>) -> ToolAvailability {
+    match definition {
+        None => ToolAvailability::NotSetUp,
+        Some(definition) => match find_program(&definition.program) {
+            Ok(_) => ToolAvailability::Ready,
+            Err(_) => ToolAvailability::ProgramMissing {
+                program: definition.program.clone(),
+            },
+        },
+    }
 }
 
 /// The core's started tools, for every window. Cloning it shares them.
@@ -243,6 +353,19 @@ impl Tools {
             .entries
             .get(&id)
             .map(|entry| entry.state.clone())
+    }
+
+    /// Forgets the tools that ended or failed; how many.
+    pub fn clear_finished(&self) -> usize {
+        let mut state = self.lock();
+        let before = state.entries.len();
+        state.entries.retain(|_, entry| {
+            !matches!(
+                entry.state,
+                ToolState::Ended { .. } | ToolState::Failed { .. }
+            )
+        });
+        before - state.entries.len()
     }
 
     /// Stops a started tool: its program is killed and its forward closed.
@@ -324,7 +447,6 @@ pub(crate) enum Way {
         spec: Box<RouteSpec>,
         target: Target,
         known_hosts: spelaion_transport::KnownHosts,
-        interaction: Arc<dyn spelaion_transport::Interaction>,
     },
 }
 
@@ -337,6 +459,11 @@ pub(crate) struct Launch {
     pub(crate) definition: ToolDefinition,
     pub(crate) program: PathBuf,
     pub(crate) way: Way,
+    /// The window that started it: the route's questions, and a team folder's first ask for
+    /// the server's tool that runs before connecting.
+    pub(crate) interaction: Arc<dyn spelaion_transport::Interaction>,
+    /// The person's own folder, where a yes to that ask is kept.
+    pub(crate) personal: PathBuf,
 }
 
 /// Starts a tool: its forward first when it goes through the route, then its program.
@@ -361,7 +488,14 @@ async fn run(tools: &Tools, forwards: &Forwards, id: ToolId, launch: Launch) -> 
         definition,
         program,
         way,
+        interaction,
+        personal,
     } = launch;
+    // The server's tool that runs before connecting (ADR-018, SSH-180): before the route
+    // opens, or before the program reaches the server straight. Stopping the tool kills it.
+    crate::before_connect::prepare(&connection, &personal, interaction.as_ref())
+        .await
+        .map_err(|stopped| stopped.described())?;
     let server_host = match &connection.endpoint {
         spelaionssh_config::ResolvedEndpoint::Ssh { server } => server.host.clone(),
         spelaionssh_config::ResolvedEndpoint::Telnet { host, .. } => host.clone(),
@@ -376,6 +510,8 @@ async fn run(tools: &Tools, forwards: &Forwards, id: ToolId, launch: Launch) -> 
         port: tool.port,
         user,
         tags: Vec::new(),
+        scheme: tool.scheme,
+        path: tool.path.clone(),
     };
     // The forward, when the tool goes through the route: listening before the program starts.
     let mut forward: Option<(ForwardId, tokio::task::JoinHandle<()>)> = None;
@@ -383,7 +519,6 @@ async fn run(tools: &Tools, forwards: &Forwards, id: ToolId, launch: Launch) -> 
         spec,
         target,
         known_hosts,
-        interaction,
     } = way
     {
         let route = Route::connect_observed(&spec, &known_hosts, interaction, &|_| {})
@@ -433,9 +568,9 @@ async fn run(tools: &Tools, forwards: &Forwards, id: ToolId, launch: Launch) -> 
     };
     let arguments = match tool_arguments(&definition.args, &values) {
         Ok(arguments) => arguments,
-        Err(message) => {
+        Err(problem) => {
             close_forward(&forward);
-            return Err(message);
+            return Err(problem.to_string());
         }
     };
     // From a list of arguments: no shell reads them. Killed if the person stops the tool.
@@ -485,6 +620,8 @@ mod tests {
             port: Some(3389),
             user: "ana".into(),
             tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+            scheme: spelaionssh_config::ToolScheme::Https,
+            path: "/admin?tab=1".into(),
         }
     }
 
@@ -531,10 +668,60 @@ mod tests {
         assert!(tool_arguments(&template(&["{password}"]), &values("h", "n", &[])).is_err());
     }
 
+    /// A web page's scheme and path fill their placeholders inside one argument; a path the
+    /// configuration checked can never make an option, and one with a control character that
+    /// slipped past it is still refused here.
+    #[test]
+    fn a_web_page_s_scheme_and_path_stay_inside_their_argument() {
+        let web = template(&["{scheme}://{host}:{port}{path}"]);
+        assert_eq!(
+            tool_arguments(&web, &values("web-1", "n", &[])).unwrap(),
+            ["https://web-1:3389/admin?tab=1"]
+        );
+        let bare = template(&["{path}"]);
+        let mut odd = values("h", "n", &[]);
+        odd.path = "/a\nb".into();
+        assert!(tool_arguments(&bare, &odd).is_err());
+    }
+
+    #[test]
+    fn availability_says_what_is_missing_and_never_hides_a_tool() {
+        assert_eq!(tool_availability(None), ToolAvailability::NotSetUp);
+        let mut definition = ToolDefinition {
+            name: "x".into(),
+            program: "spelaion-no-such-program".into(),
+            args: Vec::new(),
+            port: None,
+            built_in: false,
+            detaches: false,
+            time_limit: 60,
+        };
+        assert_eq!(
+            tool_availability(Some(&definition)),
+            ToolAvailability::ProgramMissing {
+                program: "spelaion-no-such-program".into()
+            }
+        );
+        definition.program = if cfg!(windows) { "cmd" } else { "sh" }.into();
+        assert_eq!(
+            tool_availability(Some(&definition)),
+            ToolAvailability::Ready
+        );
+    }
+
     #[test]
     fn a_program_is_found_on_the_path_or_refused() {
         let missing = find_program("spelaion-no-such-program").unwrap_err();
-        assert!(missing.contains("not on this machine"), "{missing}");
+        assert_eq!(
+            missing,
+            ProgramMissing::NotOnPath {
+                program: "spelaion-no-such-program".into()
+            }
+        );
+        assert!(
+            missing.to_string().contains("not on this machine"),
+            "{missing}"
+        );
         assert!(find_program("/no/such/dir/program").is_err());
         // A program every system has.
         let shell = if cfg!(windows) { "cmd" } else { "sh" };

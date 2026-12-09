@@ -37,6 +37,21 @@ what was changed.
 
 ## Rules
 - `russh` on the `ring` backend: `aws-lc-rs`, its default, needs CMake and NASM on Windows.
+- Since russh 0.66 every algorithm past Ed25519, Curve25519 and ChaCha20-Poly1305 is a crate
+  feature (`kex-mlkem`, `kex-sntrup`, `cipher-3des`, `key-rsa`…): `Cargo.toml` names each one
+  `route.rs` offers. One left out stops the build (russh then has no constant for its name),
+  and `a_hop_offers_exactly_these_names` pins every name offered, in order.
+- What a hop offers (`route.rs`, `KEX_ORDER`): every post-quantum key exchange russh has,
+  first and never behind a switch (AUTH-10), `mlkem768x25519-sha256`,
+  `sntrup761x25519-sha512`, `sntrup761x25519-sha512@openssh.com`, `mlkem768nistp256-sha256`,
+  `mlkem1024nistp384-sha384`; then the classical ones, unchanged. `is_post_quantum` is the one
+  place that says whether a name is post-quantum. `tests/key_exchange.rs`: testing/docker's
+  target agrees ML-KEM, its sntrup-only listener sntrup761 and its classical-only listener
+  `curve25519-sha256`; the names OpenSSH lacks (the NIST hybrids, sntrup's older name) against
+  a russh server of the test's own that offers only that one.
+- Each direction's cipher is agreed on its own (russh 0.66): `Algorithms::cipher` is what this
+  app sends, `server_cipher` what the server sends, and `legacy()` names a legacy one in
+  either.
 - Only `direct-tcpip` is asked of a hop that is not the last, never a shell.
 - `open_stream_logged` is `open_stream` telling the connection log, as `connect_logged` does
   (SSH-156).
@@ -70,7 +85,9 @@ what was changed.
   own password (`HopSpec::password`) and keyboard-interactive answers never reach those
   methods. Every wrapper forwards them (`Timed`); their defaults keep nothing.
 - `Connection::when_ended` is `ended` with no handle in the future: whoever waits on it does
-  not hold the connection open.
+  not hold the connection open. `Connection::state_changes` is the state's receiver, for whoever
+  must ask more than once without holding the connection (the core's SFTP sessions, to tell a
+  lost connection from a closed channel).
 - A key's passphrase is asked at most three times per key file (after a remembered one that
   no longer works, if any); a key is encrypted when `russh` says so, or when its header does
   (PuTTY's `Encryption`, PKCS#8's `BEGIN ENCRYPTED PRIVATE KEY`). A PEM cipher `russh` cannot
@@ -81,6 +98,14 @@ what was changed.
   that does not hold it unencrypted), no agent key is offered, never all of them. Agents: on
   Unix `$SSH_AUTH_SOCK`; on Windows the OpenSSH agent's pipe, then Pageant.
 - A `ConnectionState` only moves forward. Nothing is reopened or re-run.
+- Input to a command that may end before reading it all (an upload) goes through
+  `SessionChannel::send`, never `write` (SSH-228). russh's `data()` waits for room in the
+  channel's window, and a channel whose command has ended never gives any (0.66: `ChannelTx`
+  waits on the window's notification, which a close does not send), so a write larger than the
+  window to a command that stopped reading waited forever. `send` races the write with the
+  channel's own messages and returns `Sent::FarEnded` on an exit status, a signal or the close,
+  keeping what arrived for `next`. Tested in `tests/connection.rs`: 8 MiB to
+  `head -c 100 > /dev/null`, and the same to `wc -c`.
 - A `SessionChannel` closes on the server however it ends: `close`, or dropped (its close is
   sent from a task). A `Connection` is a handle: the route closes on `close`, or when every
   handle **and every channel or stream opened on it** is dropped; a channel keeps its
@@ -92,9 +117,29 @@ what was changed.
 - The `legacy_algorithms` switch (ADR-019) offers the route's **last hop alone** the legacy
   key exchanges and ciphers (`route.rs`, `LEGACY_KEX`, `LEGACY_CIPHERS`), after every modern
   one; a jump server never gets them. All seven work on `ring` (SSH-130, ADR-019's evidence;
-  `3des-cbc` needs russh's `des` feature). A handshake with nothing in common names both
-  sides' lists and, when the server offers what the switch adds, says so.
+  `3des-cbc` needs russh's `cipher-3des` feature, `des` before 0.66). A handshake with
+  nothing in common names both sides' lists and, when the server offers what the switch adds,
+  says so.
   `Connection::algorithms()` is what the last key exchange agreed (a rekey updates it).
+- Which key exchanges are post-quantum is said in one place (AUTH-10): `POST_QUANTUM_KEX`
+  and `is_post_quantum` in `route.rs`, read through `Algorithms::post_quantum_key_exchange`.
+  It lists every hybrid name OpenSSH or russh knows, though `KEX_ORDER` offers only
+  `mlkem768x25519-sha256` today; a new one offered is added to both. Each hop is a
+  connection of its own: `Connection::hop_algorithms()` gives what every hop agreed, first
+  hop first, and the connection log's line for a key exchange says whether it is
+  post-quantum. It is about the key exchange only: no post-quantum host or user key exists
+  here.
+- **A `known_hosts` line of a key type this build does not read** (SSH-240): an OpenSSH 10.6
+  client writes a server's `ssh-mldsa44-ed25519` key beside its classical one on its own,
+  and russh 0.66 without `key-mldsa` cannot parse it. `Entry::of_unread_type` tells such a
+  line, written well, from a broken one: the type it names is none `Algorithm` knows, and
+  its key decodes to that name followed by SSH strings that end with it. As a pin it pins
+  the host and never trusts the key presented (no server can present a type this build
+  does not read), so beside the pinned classical key the host connects, and alone it is a
+  changed key. As `@revoked` or `@cert-authority` it checks nothing. Every other line that
+  does not parse still refuses. The tests use ssh-key's fixture
+  `tests/fixtures/openssh/mldsa44_ed25519_1.pub`. When ADR-029 is accepted and this build
+  reads hybrid keys, these lines are read as keys instead.
 - A hop's command never runs through a shell (SSH-30): `command_words` splits it,
   `substitute` puts `%h`/`%p` into each argument on its own, a host beginning with `-` is
   refused, and `HopProcess` kills it with everything it started (process group / job object).
@@ -139,14 +184,13 @@ what was changed.
   with a test for each of these. **Done** (SSH-117): SpelaionDB's parser came with SSH-107;
   SSH-117 added what it lacked (`@revoked` across files, host certificates, its own writer)
   and the tests.
-- **About one P-256 key in 512 does not load in `ssh-key` 0.7.0-rc.12** (SSH-162): OpenSSH
+- **About one P-256 key in 512 did not load in `ssh-key` 0.7.0-rc.12** (SSH-162): OpenSSH
   writes the private scalar as the shortest `mpint`, 31 bytes or fewer for those keys, and
   `ssh-key` refuses any P-256 scalar under 32 bytes (`SshKey: length invalid`; `MIN_SIZE` in
-  its `private/ecdsa.rs`). `src/short_key.rs` reads them: the OpenSSH container (decrypted
-  with `ssh-key`'s own KDF and cipher when it has a passphrase), the scalar padded, and the key
-  built only if the scalar gives the file's public point. Every read of a private key goes
-  through `auth::decode_key`. Keys with a GCM cipher are not read that way. When russh's
-  `ssh-key` accepts them, `a_p256_key_with_a_short_scalar_loads` says so and the module can go.
+  its `private/ecdsa.rs`). A reader of our own (`src/short_key.rs`) read them until `ssh-key`
+  0.7.0-rc.13 (russh 0.66) did; it is gone (SSH-203). Every read of a private key still goes
+  through `auth::decode_key`, and `a_p256_key_with_a_short_scalar_loads` keeps checking the
+  case with and without a passphrase.
 
 ## Tests
 Against the containers of `testing/docker` (its README has the servers, ports, users and

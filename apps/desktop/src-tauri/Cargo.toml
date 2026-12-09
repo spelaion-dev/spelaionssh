@@ -52,6 +52,8 @@ fontdb = "0.24"
 enigo = { version = "0.6", optional = true, default-features = false, features = ["x11rb"] }
 # Catches a panic of an async command (src/panics.rs).
 futures-util = "0.3"
+# Opens approved web links with the default browser.
+open = "5"
 serde = { workspace = true }
 # Every file of the connections is read and written by the configuration (ADR-008, ADR-017).
 spelaionssh-config = { workspace = true }
@@ -64,10 +66,6 @@ spelaionssh-desktop-macros = { path = "../macros" }
 specta = { version = "=2.0.0-rc.26", features = ["derive"] }
 specta-typescript = "0.0.13"
 tauri = { version = "2", features = [] }
-# Opens a link of a terminal's output in the system's browser (SSH-49), from Rust: the page never
-# opens anything itself, and only http and https links are opened. (tauri-plugin-opener brings
-# zbus on Linux, whose crates `cargo deny` reports as unmaintained.)
-open = "5"
 tauri-specta = { version = "=2.0.0-rc.26", features = ["derive", "typescript"] }
 thiserror = { workspace = true }
 # Signed updates (SSH-76, src/update.rs): checks, downloads, verifies against the public key of

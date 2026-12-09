@@ -12,8 +12,8 @@ use std::collections::BTreeMap;
 
 use spelaion_transport::Secret;
 use spelaionssh_config::{
-    Config, ConnectionKey, NamedSecret, ResolveError, UserFileError, remove_user_variable,
-    set_user_variables,
+    ClusterError, ClusterKey, Config, ConnectionKey, NamedSecret, ResolveError, UserFileError,
+    remove_user_variable, set_user_variables,
 };
 
 use crate::secrets::{Keychain, KeychainError, remember};
@@ -48,6 +48,9 @@ pub struct GivenValues {
 pub enum OnboardingError {
     #[error(transparent)]
     Resolve(#[from] ResolveError),
+    /// The cluster entry is not one whose values can be asked for now (SSH-199).
+    #[error(transparent)]
+    Cluster(#[from] ClusterError),
     /// A variable or a secret the connection does not need now: nothing was saved.
     #[error("{what} is not something this connection asked for: nothing was saved")]
     NotAsked { what: String },
@@ -116,6 +119,49 @@ pub fn give_values(
     for (name, entry, secret) in named {
         remember(keychain, &entry, &secret)
             .map_err(|source| OnboardingError::Keychain { name, source })?;
+    }
+    Ok(())
+}
+
+/// The `${user.*}` variables cluster `key` misses, by name (SSH-199): a cluster names no
+/// secret. Empty when it resolves; refused, as resolving it is, when it cannot be used for
+/// another reason (its folder untrusted, a change to review, a file that is not valid).
+pub fn cluster_missing_values(
+    config: &Config,
+    key: &ClusterKey,
+) -> Result<Vec<String>, ClusterError> {
+    match config.resolve_cluster(key) {
+        Ok(_) => Ok(Vec::new()),
+        // The configuration names them as written (`user.<name>`); `user.toml` by name.
+        Err(ClusterError::MissingVariables { names }) => Ok(names
+            .into_iter()
+            .map(|name| {
+                name.strip_prefix("user.")
+                    .map(str::to_owned)
+                    .unwrap_or(name)
+            })
+            .collect()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Saves what the person typed for cluster `key`'s missing variables to `user.toml`; only
+/// variables `key` misses now are taken, or nothing is saved.
+pub fn give_cluster_values(
+    config: &Config,
+    key: &ClusterKey,
+    variables: &BTreeMap<String, String>,
+) -> Result<(), OnboardingError> {
+    let missing = cluster_missing_values(config, key)?;
+    for name in variables.keys() {
+        if !missing.contains(name) {
+            return Err(OnboardingError::NotAsked {
+                what: format!("the variable ${{user.{name}}}"),
+            });
+        }
+    }
+    if !variables.is_empty() {
+        set_user_variables(config.personal_folder(), variables)?;
     }
     Ok(())
 }

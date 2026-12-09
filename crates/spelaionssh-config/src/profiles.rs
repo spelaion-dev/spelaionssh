@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use toml_edit::DocumentMut;
 
 use crate::atomic;
+use crate::invalid::{ProfileProblem, ProfileText, ProfileValue, RouteProblem};
 use crate::model::{PasswordRef, check_version};
 use crate::problem::{FileProblem, ProblemKind};
 use crate::{
@@ -140,143 +141,121 @@ pub fn parse_profile(file: &Path, text: &str) -> Result<ProfileFile, FileProblem
     check_version(file, text)?;
     let profile: ProfileFile =
         toml::from_str(text).map_err(|error| FileProblem::from_toml(file, text, &error))?;
-    validate(&profile).map_err(|message| FileProblem::new(file, ProblemKind::Invalid, message))?;
+    validate(&profile)
+        .map_err(|problem| FileProblem::new(file, ProblemKind::Invalid, problem.to_string()))?;
     Ok(profile)
 }
 
 /// SpelaionDB's `validate_tunnel`, with its `check_ssm` and `check_kubernetes_profile`: what it
 /// refuses is refused here too.
-fn validate(profile: &ProfileFile) -> Result<(), String> {
+fn validate(profile: &ProfileFile) -> Result<(), ProfileProblem> {
     if let Some(kubernetes) = &profile.kubernetes {
         if !profile.hops.is_empty() || profile.proxy.is_some() || profile.ssm.is_some() {
-            return Err(
-                "a Kubernetes profile reaches its target through kubectl: it has no \
-                        [[hops]], [proxy] or [ssm]"
-                    .into(),
-            );
+            return Err(ProfileProblem::KubernetesWithOthers);
         }
         if profile.keepalive_interval.is_some()
             || profile.keepalive_count.is_some()
             || profile.connect_timeout.is_some()
         {
-            return Err(
-                "keepalive_interval, keepalive_count and connect_timeout are SSH \
-                        settings: a Kubernetes profile has none"
-                    .into(),
-            );
+            return Err(ProfileProblem::KubernetesSshSettings);
         }
         for (name, value) in [
-            ("context", &kubernetes.context),
-            ("namespace", &kubernetes.namespace),
-            ("resource", &kubernetes.resource),
-            ("kubeconfig", &kubernetes.kubeconfig),
-            ("kubectl", &kubernetes.kubectl),
+            (ProfileValue::KubernetesContext, &kubernetes.context),
+            (ProfileValue::KubernetesNamespace, &kubernetes.namespace),
+            (ProfileValue::KubernetesResource, &kubernetes.resource),
+            (ProfileValue::KubernetesKubeconfig, &kubernetes.kubeconfig),
+            (ProfileValue::KubernetesKubectl, &kubernetes.kubectl),
         ] {
-            check_plain(&format!("kubernetes.{name}"), value.as_ref())?;
+            check_plain(name, value.as_ref())?;
         }
         return Ok(());
     }
     if profile.hops.is_empty() && profile.proxy.is_none() && profile.ssm.is_none() {
-        return Err(
-            "a network profile needs at least one hop in [[hops]], a [proxy], [ssm] or \
-             [kubernetes]"
-                .into(),
-        );
+        return Err(ProfileProblem::NoWay);
     }
     if let Some(ssm) = &profile.ssm {
         if profile.proxy.is_some() {
-            return Err("AWS SSM and a [proxy] cannot both lead to the first hop: keep one".into());
+            return Err(ProfileProblem::SsmAndProxy);
         }
         if profile
             .hops
             .first()
             .is_some_and(|hop| hop.command.is_some())
         {
-            return Err(
-                "the first hop's command already is the way to it: it cannot go \
-                        through AWS SSM too"
-                    .into(),
-            );
+            return Err(ProfileProblem::CommandAndSsm);
         }
         if ssm.target.trim().is_empty() {
-            return Err("ssm.target needs the managed node (i-…, mi-… or an ECS target)".into());
+            return Err(ProfileProblem::SsmNoTarget);
         }
         for (name, value) in [
-            ("target", Some(&ssm.target)),
-            ("region", ssm.region.as_ref()),
-            ("profile", ssm.profile.as_ref()),
-            ("aws", ssm.aws.as_ref()),
+            (ProfileValue::SsmTarget, Some(&ssm.target)),
+            (ProfileValue::SsmRegion, ssm.region.as_ref()),
+            (ProfileValue::SsmProfile, ssm.profile.as_ref()),
+            (ProfileValue::SsmAws, ssm.aws.as_ref()),
         ] {
-            check_plain(&format!("ssm.{name}"), value)?;
+            check_plain(name, value)?;
         }
     }
     if let Some(proxy) = &profile.proxy {
         if proxy.host.trim().is_empty() {
-            return Err("the proxy needs a host".into());
+            return Err(ProfileProblem::ProxyNoHost);
         }
         if proxy.port == 0 {
-            return Err("the proxy's port must be from 1 to 65535".into());
+            return Err(ProfileProblem::ProxyPort);
         }
         if proxy.password.is_some() && proxy.user.is_none() {
-            return Err(
-                "the proxy's password goes with a user: add `user` or remove `password`".into(),
-            );
+            return Err(ProfileProblem::ProxyPasswordWithoutUser);
         }
         if profile
             .hops
             .first()
             .is_some_and(|hop| hop.command.is_some())
         {
-            return Err(
-                "the first hop's command already is the way to it: it cannot go \
-                        through the proxy too"
-                    .into(),
-            );
+            return Err(ProfileProblem::CommandAndProxy);
         }
     }
     if profile
         .keepalive_interval
         .is_some_and(|seconds| seconds > MAX_KEEPALIVE_INTERVAL)
     {
-        return Err(format!(
-            "keepalive_interval is in seconds, at most {MAX_KEEPALIVE_INTERVAL} (0 turns \
-             keep-alives off)"
-        ));
+        return Err(ProfileProblem::KeepaliveInterval {
+            max: MAX_KEEPALIVE_INTERVAL,
+        });
     }
     if profile
         .keepalive_count
         .is_some_and(|count| count > MAX_KEEPALIVE_COUNT)
     {
-        return Err(format!(
-            "keepalive_count is at most {MAX_KEEPALIVE_COUNT} (0 never gives up)"
-        ));
+        return Err(ProfileProblem::KeepaliveCount {
+            max: MAX_KEEPALIVE_COUNT,
+        });
     }
     if profile
         .connect_timeout
         .is_some_and(|seconds| seconds == 0 || seconds > MAX_CONNECT_TIMEOUT)
     {
-        return Err(format!(
-            "connect_timeout is in seconds, from 1 to {MAX_CONNECT_TIMEOUT}"
-        ));
+        return Err(ProfileProblem::ConnectTimeout {
+            max: MAX_CONNECT_TIMEOUT,
+        });
     }
     Ok(())
 }
 
 /// A value that, when given, is not empty and has no character that hides text (SpelaionDB's
 /// `is_hidden_char`: controls, bidirectional overrides, zero-width marks).
-fn check_plain(name: &str, value: Option<&String>) -> Result<(), String> {
+fn check_plain(name: ProfileValue, value: Option<&String>) -> Result<(), ProfileProblem> {
     let Some(value) = value else {
         return Ok(());
     };
     if value.trim().is_empty() {
-        return Err(format!("{name} is empty: leave it out instead"));
+        return Err(ProfileProblem::Empty { value: name });
     }
     let hidden = |c: char| {
         c.is_control()
             || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
     };
     if value.chars().any(hidden) {
-        return Err(format!("{name} has hidden characters"));
+        return Err(ProfileProblem::HiddenCharacters { value: name });
     }
     Ok(())
 }
@@ -342,29 +321,20 @@ fn walk(dir: &Path, prefix: &str, found: &mut Vec<FoundProfile>, problems: &mut 
 /// A profile, as the route of a server: the hops and proxy of the contract, and the network
 /// options its hops take. `base` is the folder its relative paths hang from (the personal
 /// folder, or a team folder's repository). Every reason it cannot be a server's route is
-/// returned together, each naming the profile's file.
+/// returned together; each is about the profile's file.
 pub(crate) fn route_of(
     profile: &ProfileFile,
-    file: &Path,
     base: &Path,
     layer: Option<&FolderRoot>,
     name: &str,
-) -> Result<(ResolvedRoute, NetworkOptions), Vec<String>> {
+) -> Result<(ResolvedRoute, NetworkOptions), Vec<RouteProblem>> {
     let mut problems = Vec::new();
-    let mut problem = |message: String| problems.push(format!("{}: {message}", file.display()));
+    let mut problem = |found: RouteProblem| problems.push(found);
     if profile.ssm.is_some() {
-        problem(
-            "it goes through AWS SSM (`[ssm]`), which SpelaionSSH does not speak: a server \
-             cannot use it"
-                .into(),
-        );
+        problem(RouteProblem::Ssm);
     }
     if profile.kubernetes.is_some() {
-        problem(
-            "it is a Kubernetes port-forward (`[kubernetes]`), which SpelaionSSH does not speak: \
-             a server cannot use it"
-                .into(),
-        );
+        problem(RouteProblem::Kubernetes);
     }
     let proxy = profile.proxy.as_ref().map(|proxy| {
         let password = proxy.password.as_ref().and_then(|reference| {
@@ -373,7 +343,7 @@ pub(crate) fn route_of(
                 profile: name.to_owned(),
             };
             secret_reference(&reference.secret, &owner)
-                .map_err(|message| problem(format!("the proxy's `password`: {message}")))
+                .map_err(|found| problem(RouteProblem::ProxyPassword(found)))
                 .ok()
         });
         ResolvedProxy {
@@ -391,18 +361,16 @@ pub(crate) fn route_of(
     for (index, hop) in profile.hops.iter().enumerate() {
         let number = index + 1;
         if hop.host.trim().is_empty() {
-            problem(format!("hop {number} has no host"));
+            problem(RouteProblem::HopNoHost { hop: number });
         }
         if hop.user.trim().is_empty() {
-            problem(format!("hop {number} has no user"));
+            problem(RouteProblem::HopNoUser { hop: number });
         }
         if hop.port == Some(0) {
-            problem(format!("hop {number}'s port is 0"));
+            problem(RouteProblem::HopPortZero { hop: number });
         }
         if hop.auth.is_empty() {
-            problem(format!(
-                "hop {number}'s `auth` lists no way to authenticate"
-            ));
+            problem(RouteProblem::HopNoAuth { hop: number });
         }
         let password = hop.password.as_ref().and_then(|reference| {
             let owner = SecretOwner::ProfileHop {
@@ -411,18 +379,19 @@ pub(crate) fn route_of(
                 hop: index,
             };
             secret_reference(&reference.secret, &owner)
-                .map_err(|message| problem(format!("hop {number}'s `password`: {message}")))
+                .map_err(|found| {
+                    problem(RouteProblem::HopPassword {
+                        hop: number,
+                        problem: found,
+                    });
+                })
                 .ok()
         });
         if hop.command.is_some() && layer.is_some() {
-            problem(format!(
-                "hop {number}: a team folder's file never chooses a program to run (`command`)"
-            ));
+            problem(RouteProblem::HopCommandInTeamFolder { hop: number });
         }
         if hop.command.is_some() && index > 0 {
-            problem(format!(
-                "hop {number}: only the first hop can be reached by a command"
-            ));
+            problem(RouteProblem::HopCommandNotFirst { hop: number });
         }
         let identity_file = hop
             .identity_file
@@ -478,20 +447,20 @@ fn resolve_path(value: &str, base: &Path) -> PathBuf {
 /// The text values of a profile a route uses, where variables are replaced, labelled as in the
 /// file. Not a password (a reference, read as written) nor a command (a program is never chosen
 /// by a variable).
-pub(crate) fn texts_mut(profile: &mut ProfileFile) -> Vec<(String, &mut String)> {
-    let mut texts: Vec<(String, &mut String)> = Vec::new();
+pub(crate) fn texts_mut(profile: &mut ProfileFile) -> Vec<(ProfileText, &mut String)> {
+    let mut texts: Vec<(ProfileText, &mut String)> = Vec::new();
     if let Some(proxy) = &mut profile.proxy {
-        texts.push(("proxy.host".into(), &mut proxy.host));
+        texts.push((ProfileText::ProxyHost, &mut proxy.host));
         if let Some(user) = &mut proxy.user {
-            texts.push(("proxy.user".into(), user));
+            texts.push((ProfileText::ProxyUser, user));
         }
     }
     for (index, hop) in profile.hops.iter_mut().enumerate() {
         let number = index + 1;
-        texts.push((format!("hop {number}'s host"), &mut hop.host));
-        texts.push((format!("hop {number}'s user"), &mut hop.user));
+        texts.push((ProfileText::HopHost { hop: number }, &mut hop.host));
+        texts.push((ProfileText::HopUser { hop: number }, &mut hop.user));
         if let Some(identity_file) = &mut hop.identity_file {
-            texts.push((format!("hop {number}'s identity_file"), identity_file));
+            texts.push((ProfileText::HopIdentityFile { hop: number }, identity_file));
         }
     }
     texts
@@ -501,10 +470,13 @@ pub(crate) fn texts_mut(profile: &mut ProfileFile) -> Vec<(String, &mut String)>
 #[derive(Debug, thiserror::Error)]
 pub enum ProfileError {
     #[error("`{name}` cannot be a network profile's name: {reason}")]
-    InvalidName { name: String, reason: &'static str },
+    InvalidName {
+        name: String,
+        reason: crate::IdProblem,
+    },
 
     #[error("{0}")]
-    Invalid(String),
+    Invalid(ProfileProblem),
 
     /// The file as it is does not load: it is never rewritten, so nothing in it is lost.
     #[error("not saved, the file as it is does not load: {0}")]
@@ -529,11 +501,16 @@ pub enum ProfileError {
 /// The file of profile `name` under the personal folder's `tunnels/`, or why `name` cannot be
 /// one: the same rules as a server's id.
 pub(crate) fn profile_path(personal: &Path, name: &str) -> Result<PathBuf, ProfileError> {
-    if let Some(reason) = crate::folder::invalid_id_reason(name) {
-        return Err(ProfileError::InvalidName {
-            name: name.to_owned(),
-            reason,
-        });
+    profile_file(personal, name).map_err(|reason| ProfileError::InvalidName {
+        name: name.to_owned(),
+        reason,
+    })
+}
+
+/// [`profile_path`], with why `name` cannot be a profile's as the id's problem.
+pub(crate) fn profile_file(personal: &Path, name: &str) -> Result<PathBuf, crate::IdProblem> {
+    if let Some(reason) = crate::folder::invalid_id(name) {
+        return Err(reason);
     }
     let mut path = personal.join(TUNNELS_DIR);
     let mut parts = name.split('/').peekable();

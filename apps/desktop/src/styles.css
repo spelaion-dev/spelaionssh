@@ -7,15 +7,18 @@
   --files-col-date: 132px;
   --files-col-size: 80px;
   --files-panel-w: 520px;
+  --files-local-w: 440px;
   --import-preview-max-h: 360px;
-  --shadow-pane-focused: inset 0 0 0 var(--hairline) var(--accent);
   --shadow-bell: inset 0 0 0 var(--edge) var(--accent);
-  --shadow-pane: inset 0 0 0 var(--hairline) var(--line);
   /* Surfaces */
   --bg: #f6f7f9;
   --panel: #ffffff;
   --sidebar: #eef0f3;
   --activity-bg: #e6e9ee;
+  /* The window's own title bar (SSH-235): the activity bar's surface; close in Windows' red. */
+  --titlebar-bg: var(--activity-bg);
+  --window-close-bg: #c42b1c;
+  --window-close-text: #ffffff;
   /* Text */
   --fg: #1f2328;
   --muted: #626875;
@@ -58,20 +61,35 @@
   --tone-red: #d0342c;
   --tone-red-soft: #fce9e8;
   --tone-red-fg: #a8231d;
+  /* Production's badge, the only solid one (SpelaionDB's ADR-029): its tone's solid color, and
+     a text that reads on each. */
+  --tone-neutral-solid: var(--tone-neutral);
+  --tone-green-solid: var(--tone-green);
+  --tone-blue-solid: var(--tone-blue);
+  --tone-amber-solid: var(--tone-amber);
+  --tone-red-solid: var(--tone-red);
+  --tone-solid-text: #ffffff;
   /* The brand's lamp amber: the terminal's cursor and nothing else (ADR-002). */
   --terminal-cursor: #f29d1d;
   /* The terminal's surface, text and selection. */
   --terminal-bg: #fbfbfc;
   --terminal-fg: #1f2328;
   --terminal-selection: rgba(59, 111, 216, 0.25);
-  /* Depth: only layers above the workspace cast a shadow. */
+  /* Depth: the layers above the workspace cast a shadow, and so does the raised panel. */
   --shadow-popover: 0 6px 20px rgba(0, 0, 0, 0.18);
   --shadow-dialog: 0 12px 40px rgba(0, 0, 0, 0.25);
   --backdrop: rgba(0, 0, 0, 0.35);
-  /* A 2px accent edge, drawn as an inset shadow. */
-  --shadow-active-tab: inset 0 calc(-1 * var(--edge)) var(--accent);
-  --shadow-active-side: inset var(--edge) 0 var(--accent);
+  /* The raised panel, a terminal's (SpelaionDB's ADR-099): the only shadow in the workspace
+     below the overlays. */
+  --shadow-panel: 0 1px 3px rgba(0, 0, 0, 0.06), 0 4px 12px rgba(0, 0, 0, 0.05);
+  /* The hairline between the two parts of a primary split button, on the accent's fill. */
+  --split-primary-line: color-mix(in srgb, var(--accent-text) 45%, transparent);
+  /* The chosen segment of a segmented control, lifted off its track. */
+  --shadow-segment: 0 1px 2px rgba(0, 0, 0, 0.1), 0 0 0 1px rgba(0, 0, 0, 0.04);
+  /* Where a dragged tab would land: a 2px accent edge, drawn as an inset shadow. */
+  --shadow-drop-before: inset var(--edge) 0 var(--accent);
   --shadow-drop-after: inset calc(-1 * var(--edge)) 0 var(--accent);
+  --shadow-drop-into: inset 0 0 0 var(--edge) var(--accent);
   /* Scrollbars: a transparent track and a thumb inset in it that widens on hover. */
   --scrollbar-size: 10px;
   --scrollbar-thumb-inset: 3px;
@@ -111,13 +129,16 @@
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 10px;
+  /* The workspace's panels: the tab strip and each terminal (SpelaionDB's ADR-099). */
+  --radius-panel: 8px;
   --radius-round: 50%;
   --control-sm: 24px;
   --control-md: 28px;
   --control-lg: 32px;
   --row-h: 26px;
   --bar-h: 36px;
-  /* Lines and edges: a hairline divider, the accent edge of an active item, the focus ring. */
+  /* Lines and edges: a hairline divider, a 2px edge (an environment's border, a drop mark),
+     the focus ring. */
   --hairline: 1px;
   --edge: 2px;
   --focus-ring: 2px;
@@ -125,8 +146,17 @@
   --icon-md: 16px;
   --icon-lg: 20px;
   --icon-xl: 24px;
+  /* Every icon's stroke, Lucide's or drawn on its grid (SpelaionDB's ADR-099): the one constant
+     `Icon` draws with. */
+  --icon-stroke: 1.6;
   /* The shell's regions. */
   --activity-w: 48px;
+  /* The title bar (SSH-235): its height, Windows' wide window buttons, the room macOS's traffic
+     lights take at its left, and the search's width. */
+  --titlebar-h: 40px;
+  --window-control-w: 46px;
+  --traffic-lights-w: 80px;
+  --titlebar-search-w: 360px;
   --activity-button-h: 44px;
   --sidebar-w: 280px;
   --tab-label-max: 200px;
@@ -134,10 +164,15 @@
   --palette-list-max-h: 360px;
   /* The file explorer (SSH-53): its width beside a terminal, and its columns. */
   --files-panel-w: 520px;
+  --files-local-w: 440px;
   --files-col-size: 80px;
   --files-col-date: 132px;
   --files-col-mode: 92px;
+  /* The transfers panel (SSH-55): a progress bar's height. */
+  --progress-h: 4px;
   --empty-max-w: 360px;
+  /* The welcome screen's column (SpelaionDB's ADR-100, point 3). */
+  --welcome-w: 520px;
   /* Dialogs (docs/ui-guidelines.md: 400, 560 or 760px wide), menus and a few fields. */
   --dialog-sm: 400px;
   --dialog-md: 560px;
@@ -147,6 +182,10 @@
   --disabled-opacity: 0.6;
   /* The connection tree: the indent of each level. */
   --tree-indent: 16px;
+  /* A connected session's dot on the corner of its icon (SpelaionDB's ADR-106), in a ring of
+     the surface under it that parts it from the icon. */
+  --status-dot: 8px;
+  --status-dot-ring: 2px;
   /* The Settings dialog (SSH-154): its height, its list of categories, and its fields. */
   --dialog-lg: 760px;
   --settings-dialog-h: 600px;
@@ -154,6 +193,9 @@
   --settings-max-w: 640px;
   /* The paste question's view of the lines. */
   --paste-preview-h: 240px;
+  /* The command runner's list of servers and its table of results (SSH-139). */
+  --runner-list-h: 220px;
+  --runner-table-h: 280px;
   --settings-field-w: 360px;
   --settings-number-w: 160px;
   /* Stacking order, lowest first. */
@@ -179,6 +221,9 @@
   --panel: #1e2126;
   --sidebar: #1a1d21;
   --activity-bg: #16191d;
+  --titlebar-bg: var(--activity-bg);
+  --window-close-bg: #c42b1c;
+  --window-close-text: #ffffff;
   --fg: #e4e6ea;
   --muted: #8b929c;
   --faint: #5f6670;
@@ -215,12 +260,20 @@
   --tone-red: #ff6b61;
   --tone-red-soft: #3f2020;
   --tone-red-fg: #ff928a;
+  --tone-neutral-solid: var(--tone-neutral-fg);
+  --tone-green-solid: var(--tone-green-fg);
+  --tone-blue-solid: var(--tone-blue-fg);
+  --tone-amber-solid: var(--tone-amber-fg);
+  --tone-red-solid: var(--tone-red-fg);
+  --tone-solid-text: #101418;
   --terminal-cursor: #ffb938;
   --terminal-bg: #111317;
   --terminal-fg: #dfe2e7;
   --terminal-selection: rgba(108, 156, 255, 0.3);
   --shadow-popover: 0 6px 20px rgba(0, 0, 0, 0.45);
   --shadow-dialog: 0 12px 40px rgba(0, 0, 0, 0.55);
+  --shadow-panel: 0 1px 3px rgba(0, 0, 0, 0.3), 0 4px 12px rgba(0, 0, 0, 0.25);
+  --shadow-segment: 0 1px 2px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.06);
   --backdrop: rgba(0, 0, 0, 0.5);
   color-scheme: dark;
 }
@@ -272,10 +325,15 @@ button {
 [hidden] {
   display: none !important;
 }
+/* Every icon goes through `Icon`, which gives it this class: the stroke, with round caps and
+   joins, is set here once, over the attributes Lucide writes. */
 .icon {
   flex: none;
   width: var(--icon-md);
   height: var(--icon-md);
+  stroke-width: var(--icon-stroke);
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .icon-lg {
   width: var(--icon-lg);
@@ -314,7 +372,133 @@ button {
 .app {
   display: grid;
   grid-template-columns: var(--activity-w) var(--sidebar-w) minmax(0, 1fr);
+  grid-template-rows: var(--titlebar-h) minmax(0, 1fr);
   height: 100%;
+}
+/* The window's own title bar (SSH-235), across the top: Servers at the left, the search in the
+   middle, New connection and the window's buttons at the right. Its empty space moves the window
+   (`data-tauri-drag-region`). */
+.title-bar {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  height: var(--titlebar-h);
+  background: var(--titlebar-bg);
+  border-bottom: var(--hairline) solid var(--line);
+  user-select: none;
+}
+.title-bar[data-platform="macos"] {
+  padding-inline-start: var(--traffic-lights-w);
+}
+.title-bar-start,
+.title-bar-middle,
+.title-bar-end {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  min-width: 0;
+}
+.title-bar-start {
+  padding-inline: var(--space-md);
+}
+.title-bar-middle {
+  justify-content: center;
+}
+.title-bar-end {
+  justify-content: flex-end;
+  gap: var(--space-md);
+  padding-inline-start: var(--space-md);
+}
+.title-bar[data-platform="macos"] .title-bar-end {
+  padding-inline-end: var(--space-md);
+}
+.title-bar-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  height: var(--control-md);
+  padding: 0 var(--space-md);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+}
+.title-bar-button:hover,
+.title-bar-button[aria-expanded="true"] {
+  background: var(--hover);
+}
+.title-bar-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  width: var(--titlebar-search-w);
+  max-width: 100%;
+  height: var(--control-md);
+  padding: 0 var(--space-md);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  color: var(--muted);
+  cursor: pointer;
+}
+.title-bar-search:hover {
+  border-color: var(--line-strong);
+}
+.title-bar-search-text {
+  flex: 1;
+  text-align: start;
+}
+.title-bar-keys {
+  font: inherit;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.title-bar button:focus-visible {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: calc(-1 * var(--focus-ring));
+}
+/* Minimise, maximise or restore, and close: on Windows wide and flat, the whole bar's height,
+   close red under the pointer; on Linux round, as GNOME's. macOS keeps its own. */
+.window-controls {
+  display: flex;
+  align-self: stretch;
+}
+.window-control {
+  display: grid;
+  place-items: center;
+  width: var(--window-control-w);
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fg);
+  cursor: default;
+}
+.window-control:hover {
+  background: var(--hover);
+}
+.window-control-close:hover {
+  background: var(--window-close-bg);
+  color: var(--window-close-text);
+}
+.title-bar[data-platform="linux"] .window-controls {
+  align-items: center;
+  gap: var(--space-md);
+  padding-inline-end: var(--space-md);
+}
+.title-bar[data-platform="linux"] .window-control {
+  width: var(--control-sm);
+  height: var(--control-sm);
+  border-radius: var(--radius-round);
+  background: var(--hover);
+}
+.title-bar[data-platform="linux"] .window-control:hover {
+  background: var(--line);
+  color: var(--fg);
 }
 .app[data-side-panel="hidden"] {
   grid-template-columns: var(--activity-w) minmax(0, 1fr);
@@ -329,17 +513,10 @@ button {
 .app[data-sidebar-side="right"] > .main {
   order: -1;
 }
-.app[data-sidebar-side="right"] > .sidebar {
-  border-right: 0;
-  border-left: var(--hairline) solid var(--line);
-}
 .app[data-sidebar-side="right"] > .activity-bar {
   order: 1;
   border-right: 0;
   border-left: var(--hairline) solid var(--line);
-}
-.app[data-sidebar-side="right"] .activity-button[aria-pressed="true"]::before {
-  inset: var(--space-sm) 0 var(--space-sm) auto;
 }
 .activity-bottom {
   margin-top: auto;
@@ -371,24 +548,29 @@ button {
 .activity-button[aria-pressed="true"] {
   color: var(--fg);
 }
+/* The open view: a soft fill inset from the bar's edges, not an edge. */
 .activity-button[aria-pressed="true"]::before {
   position: absolute;
-  inset: var(--space-sm) auto var(--space-sm) 0;
-  width: var(--edge);
+  inset: var(--space-xs) var(--space-sm);
   content: "";
-  background: var(--accent);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+}
+/* Positioned too, the icon is painted after the fill, over it. */
+.activity-button > .icon {
+  position: relative;
 }
 .activity-button:focus-visible {
   outline: var(--focus-ring) solid var(--accent);
   outline-offset: calc(-2 * var(--focus-ring));
 }
+/* No line beside the side panel: its surface, against the workspace's, sets it apart. */
 .sidebar {
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
   background: var(--sidebar);
-  border-right: var(--hairline) solid var(--line);
 }
 .sidebar-header {
   display: flex;
@@ -419,21 +601,33 @@ button {
   min-height: 0;
   background: var(--bg);
 }
-/* The tab strip: empty until sessions open in tabs (SSH-23). */
+/* The tab strip is a panel like the terminals under it (SpelaionDB's ADR-106): the same border,
+   corners and 6px around it; the workspace below brings its own gap. With no tab open it draws
+   neither border nor surface, and keeps its size so nothing moves when the first tab opens. */
 .tab-strip {
   display: flex;
   flex: none;
   align-items: center;
+  gap: var(--space-xs);
   min-width: 0;
   min-height: var(--bar-h);
+  margin: var(--space-sm) var(--space-sm) 0;
+  padding: 0 var(--space-xs);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-panel);
   background: var(--sidebar);
-  border-bottom: var(--hairline) solid var(--line);
 }
+.tab-strip-empty {
+  border-color: transparent;
+  background: transparent;
+}
+/* The tabs' panels, 6px from the window's edges and from the tab strip. */
 .workspace {
   display: flex;
   flex: 1;
   min-width: 0;
   min-height: 0;
+  padding: var(--space-sm);
 }
 
 /* ---------------------------------------------------------------- empty states */
@@ -467,6 +661,46 @@ button {
 .sidebar .empty-title {
   font-size: var(--text-md);
   line-height: var(--leading-md);
+}
+
+/* The welcome screen: the workspace with no tab open, a column straight on the window with no
+   panel (SpelaionDB's ADR-100 point 3, ADR-106 point 3). */
+.welcome {
+  display: flex;
+  flex-direction: column;
+  width: min(var(--welcome-w), 100%);
+  margin: auto;
+  padding: var(--space-3xl) var(--space-2xl);
+  color: var(--muted);
+}
+.welcome-title {
+  margin: 0;
+  color: var(--fg);
+  font-size: var(--text-2xl);
+  font-weight: 600;
+  line-height: var(--leading-2xl);
+}
+.welcome-text {
+  margin: var(--space-md) 0 0;
+  line-height: var(--leading-lg);
+}
+.welcome-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-md);
+  margin-top: var(--space-xl);
+}
+/* A command's keys, inside its button in the button's own text color. */
+.welcome-key {
+  font-family: inherit;
+  font-size: var(--text-sm);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.welcome-keys {
+  margin: var(--space-xl) 0 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 
 /* ---------------------------------------------------------------- buttons and fields */
@@ -519,6 +753,61 @@ button {
 }
 .button-lg {
   height: var(--control-lg);
+}
+/* A split button: the main action and the arrow beside it that opens the other ways, one
+   control whose two parts touch, divided by a hairline (SpelaionDB's ADR-106). */
+.split-button {
+  display: inline-flex;
+  flex: none;
+}
+.split-button > :first-child {
+  border-top-right-radius: initial;
+  border-bottom-right-radius: initial;
+}
+/* The arrow lies over the main part's right border, so one hairline divides them. */
+.split-button > :last-child {
+  margin-left: calc(-1 * var(--hairline));
+  border-top-left-radius: initial;
+  border-bottom-left-radius: initial;
+}
+.split-button > .button-primary:last-child {
+  border-left-color: var(--split-primary-line);
+}
+/* A choice among a few exclusive options (`Segmented`): a track on the window's surface, the
+   chosen option on --panel lifted by --shadow-segment (SpelaionDB's ADR-099). */
+.segment-control {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--space-2xs);
+  padding: var(--space-2xs);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+.segment {
+  min-height: var(--control-sm);
+  padding: 0 var(--space-lg);
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  background: transparent;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+.segment:hover {
+  color: var(--fg);
+}
+.segment[aria-checked="true"] {
+  color: var(--fg);
+  background: var(--panel);
+  box-shadow: var(--shadow-segment);
+}
+.segment:focus-visible {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: calc(-1 * var(--focus-ring));
 }
 .form {
   display: flex;
@@ -586,8 +875,8 @@ button {
 .dialog {
   max-width: calc(100vw - 2 * var(--space-2xl));
   max-height: calc(100vh - 2 * var(--space-2xl));
-  padding: var(--space-2xl);
-  overflow: auto;
+  padding: 0;
+  overflow: hidden;
   border: var(--hairline) solid var(--line);
   border-radius: var(--radius-lg);
   color: var(--fg);
@@ -604,10 +893,55 @@ button {
   width: var(--dialog-md);
 }
 .dialog-title {
-  margin: 0 0 var(--space-xl);
+  margin: 0;
   font-size: var(--text-lg);
   font-weight: 600;
   line-height: var(--leading-lg);
+}
+/* Every dialog's frame (SpelaionDB's ADR-100, point 4): the header (its title, one muted
+   sentence, the close button at the top right), the body, which scrolls, and the footer bar
+   under a --line. */
+.dialog-frame[open] {
+  display: flex;
+  flex-direction: column;
+}
+.dialog-head {
+  flex: none;
+  padding: var(--space-xl) calc(var(--space-2xl) + var(--control-sm)) var(--space-lg) var(--space-2xl);
+}
+.dialog-description {
+  max-width: var(--measure-prose);
+  margin: var(--space-xs) 0 0;
+  color: var(--muted);
+  line-height: var(--leading-prose);
+}
+.dialog-close {
+  position: absolute;
+  top: var(--space-lg);
+  right: var(--space-lg);
+}
+.dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0 var(--space-2xl) var(--space-2xl);
+  overflow: auto;
+}
+/* The actions are the footer bar: the body's width, under a --line, kept in sight at the bottom
+   while the body scrolls; a secondary path at the left (`.dialog-actions-start`). */
+.dialog-body .dialog-actions,
+.dialog-body .form .dialog-actions {
+  position: sticky;
+  bottom: calc(-1 * var(--space-2xl));
+  margin: var(--space-2xl) calc(-1 * var(--space-2xl)) calc(-1 * var(--space-2xl));
+  padding: var(--space-lg) var(--space-2xl);
+  border-top: var(--hairline) solid var(--line);
+  background: var(--panel);
+}
+/* A group of the body, divided from the one before by a line: never a box. */
+.dialog-group + .dialog-group {
+  margin-top: var(--space-xl);
+  padding-top: var(--space-xl);
+  border-top: var(--hairline) solid var(--line);
 }
 .dialog-text,
 .dialog-note {
@@ -617,6 +951,16 @@ button {
 }
 .dialog-note {
   color: var(--muted);
+}
+/* The servers "Open N servers?" names (SSH-138): every one, scrolling past ten rows. */
+.open-many-list {
+  max-height: calc(10 * var(--control-sm));
+  margin: 0;
+  padding: var(--space-xs) var(--space-xl);
+  overflow-y: auto;
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+  line-height: var(--control-sm);
 }
 .dialog-error {
   display: flex;
@@ -677,13 +1021,15 @@ button {
   white-space: pre;
 }
 /* A newer version of the app, over the tabs until the person answers (SSH-76). */
+/* A banner among the workspace's panels matches them (SpelaionDB's ADR-100 and ADR-106): a
+   soft fill at --radius-panel, 6px from the window's edges and from the tab strip. */
 .update-notice {
   display: flex;
   align-items: center;
   gap: var(--space-md);
-  margin: 0;
+  margin: var(--space-sm) var(--space-sm) 0;
   padding: var(--space-sm) var(--space-lg);
-  border-bottom: var(--hairline) solid var(--line);
+  border-radius: var(--radius-panel);
   color: var(--info-fg);
   background: var(--info-soft);
   font-size: var(--text-sm);
@@ -771,6 +1117,42 @@ button {
 }
 .menu-item-danger {
   color: var(--danger-fg);
+}
+/* A line between groups of items, and the arrow of an item that opens a submenu (SSH-235). */
+.menu-separator {
+  height: var(--hairline);
+  margin: var(--space-xs) 0;
+  background: var(--line);
+}
+.menu-item-more {
+  display: inline-flex;
+  margin-inline-start: auto;
+  padding-inline-start: var(--space-lg);
+  color: var(--muted);
+}
+/* An item with a second line (a tool that cannot start here, and why: SSH-128). */
+.menu-item-detailed {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  height: auto;
+  min-height: var(--row-h);
+  padding-block: var(--space-xs);
+}
+.menu-item-detail {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+/* New connection, the side panel's one primary action, and its arrow (SSH-196): a filled split
+   button of the header's height. */
+.add-connection > .button {
+  height: var(--control-sm);
+  padding: 0 var(--space-xs);
+}
+.add-connection > .button:last-child {
+  padding: 0 var(--space-2xs);
 }
 
 /* ---------------------------------------------------------------- connections */
@@ -921,12 +1303,36 @@ button {
 .connection-tree[data-dragging] {
   cursor: grabbing;
 }
+/* The pinned and recent servers above the tree (SSH-137): its rows are the tree's. */
+.at-hand {
+  flex: none;
+  padding: var(--space-xs) 0 var(--space-md);
+}
+.at-hand:focus-visible {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: calc(-1 * var(--focus-ring));
+}
+.at-hand-heading,
+.palette-group {
+  padding: var(--space-xs) var(--space-md);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: var(--leading-xs);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+/* A row is inset from the panel's edges, so its hover and its selection (a soft fill with
+   --radius-md, SpelaionDB's ADR-099) never touch them; the padding keeps its content where it
+   was. */
 .tree-row {
   display: flex;
   align-items: center;
   gap: var(--space-sm);
   height: var(--row-h);
-  padding: 0 var(--space-xs) 0 calc(var(--space-sm) + var(--depth, 0) * var(--tree-indent));
+  margin: 0 var(--space-xs);
+  padding: 0 0 0 calc(var(--space-2xs) + var(--depth, 0) * var(--tree-indent));
+  border-radius: var(--radius-md);
   cursor: default;
   user-select: none;
 }
@@ -939,6 +1345,10 @@ button {
 .tree-row[aria-selected="true"] {
   background: var(--accent-soft);
 }
+/* On the soft fill, --muted text would fall under 4.5:1: a selected row's details are --fg. */
+.tree-row[aria-selected="true"] .connection-host {
+  color: var(--fg);
+}
 .tree-row[data-drop-target] {
   outline: var(--focus-ring) solid var(--accent);
   outline-offset: calc(-1 * var(--focus-ring));
@@ -946,6 +1356,73 @@ button {
 .tree-spacer {
   flex: none;
   width: var(--icon-md);
+}
+/* A server's or a tab's icon, which holds its status dot. */
+.connection-icon,
+.session-icon {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--muted);
+}
+/* The dot (SSH-196, SpelaionDB's ADR-106): green on a connected server or tab, amber on a tab
+   that is connecting, and no dot at all otherwise. Never the only sign: the icon's name, the
+   row's tooltip and the tab's text say the state. */
+.status-dot {
+  position: absolute;
+  right: calc(-2 * var(--status-dot-ring));
+  bottom: calc(-2 * var(--status-dot-ring));
+  box-sizing: content-box;
+  width: var(--status-dot);
+  height: var(--status-dot);
+  border: var(--status-dot-ring) solid var(--status-dot-surface, var(--sidebar));
+  border-radius: var(--radius-round);
+  background: var(--success);
+}
+.status-dot[data-dot="connecting"] {
+  background: var(--warning);
+}
+.tab[data-active="true"] .status-dot {
+  --status-dot-surface: var(--panel);
+}
+/* A team folder's state (not trusted, changes to review, out of reach) is a security state
+   (ADR-014): it never wraps out of sight; the folder's name gives way to it. */
+.tree-team .connection-text {
+  flex-wrap: nowrap;
+}
+.tree-team .connection-name {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.tree-team .connection-broken,
+.tree-team .badge {
+  flex: none;
+}
+/* The filter's shortcut, inside the field while it is empty. */
+.tree-filter-key {
+  flex: none;
+  padding: 0 var(--space-xs);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  white-space: nowrap;
+}
+/* The line at the bottom of the panel that counts the open sessions. */
+.tree-footer {
+  flex: none;
+  margin: auto 0 0;
+  padding: var(--space-sm) var(--space-lg);
+  overflow: hidden;
+  border-top: var(--hairline) solid var(--line);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .tree-row:hover .row-action,
 .tree-row[aria-selected="true"] .row-action {
@@ -999,10 +1476,11 @@ button {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  box-shadow: var(--shadow-pane);
 }
-.pane[data-focused] {
-  box-shadow: var(--shadow-pane-focused);
+/* The focused pane of a split: its panel's border in the accent. It marks where the keyboard
+   goes, not a selection, so it stays a line of the accent. */
+.pane[data-focused] > .pane-body {
+  border-color: var(--accent);
 }
 .pane[hidden] {
   display: none;
@@ -1011,21 +1489,24 @@ button {
   position: absolute;
   inset: 0;
   z-index: var(--z-sticky);
-  background: var(--terminal-bg);
+  background: var(--bg);
 }
+/* The 6px gap between two panes is the divider: transparent until the pointer is on it. */
 .pane-divider {
   flex: none;
-  background: var(--line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  transition: background-color var(--duration-fast) var(--ease-out);
 }
 .pane-divider:hover {
   background: var(--accent);
 }
 .pane-split-row > .pane-slot > .pane-divider {
-  width: var(--space-xs);
+  width: var(--space-sm);
   cursor: col-resize;
 }
 .pane-split-column > .pane-slot > .pane-divider {
-  height: var(--space-xs);
+  height: var(--space-sm);
   cursor: row-resize;
 }
 
@@ -1039,12 +1520,131 @@ button {
   padding: var(--space-xs) var(--space-sm);
   border-bottom: var(--hairline) solid var(--line);
 }
+/* Each pane is a panel (SpelaionDB's ADR-099): --panel inside a 1px border with
+   --radius-panel. A terminal is what people came for, so its panel is the raised one, with a
+   --line-strong border and the workspace's one shadow, as SpelaionDB's results are; a server's
+   files in a tab of their own are a --line panel without shadow. */
 .pane-body {
   display: flex;
   flex: 1;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+  box-shadow: var(--shadow-panel);
+}
+.pane-body[data-files] {
+  border-color: var(--line);
+  box-shadow: none;
+}
+/* A pane's session and, beside it, its host's containers (SSH-95). */
+.pane-content {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.pane-session {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.containers-panel {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-sm);
+  width: var(--sidebar-w);
+  min-height: 0;
+  padding: var(--space-md);
+  border-left: var(--hairline) solid var(--line);
+  background: var(--panel);
+}
+/* This machine's containers, a view of the side panel (SSH-183): the panel's content under the
+   side panel's header. */
+.containers-side {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-sm);
+  min-height: 0;
+  padding: var(--space-md);
+}
+.containers-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+.containers-heading {
+  flex: 1;
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+.containers-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.containers-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--space-2xs) var(--space-sm);
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-md);
+  cursor: default;
+}
+.containers-row[aria-selected="true"] {
+  background: var(--accent-soft);
+}
+.containers-row[aria-selected="true"] .containers-image {
+  color: var(--fg);
+}
+.containers-name {
+  overflow: hidden;
+  font-family: var(--font-code);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.containers-image {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.containers-note {
+  display: flex;
+  gap: var(--space-xs);
+  margin: 0;
+  color: var(--muted);
+}
+.containers-trouble {
+  color: var(--danger-fg);
+}
+.containers-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+.containers-open-in {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.containers-open-in .segment-control {
+  align-self: center;
 }
 .pane-body[data-environment-border] {
   outline: var(--edge) solid var(--tone-neutral);
@@ -1082,25 +1682,55 @@ button {
   color: var(--tone-red-fg);
   background: var(--tone-red-soft);
 }
+/* Production's badge: solid in its tone, the only one that is (SpelaionDB's ADR-029). */
+.badge-solid {
+  color: var(--tone-solid-text);
+}
+.badge-solid.tone-neutral {
+  background: var(--tone-neutral-solid);
+}
+.badge-solid.tone-green {
+  background: var(--tone-green-solid);
+}
+.badge-solid.tone-blue {
+  background: var(--tone-blue-solid);
+}
+.badge-solid.tone-amber {
+  background: var(--tone-amber-solid);
+}
+.badge-solid.tone-red {
+  background: var(--tone-red-solid);
+}
 
 /* ---------------------------------------------------------------- tabs */
 .tab-strip[role="tablist"] {
   overflow-x: auto;
 }
+/* A tab is a chip (SpelaionDB's ADR-099): the active one is the one with a surface, --panel
+   inside a --line border; the others have none. Every tab keeps a border's width, so none
+   moves when it becomes active. */
 .tab {
   display: flex;
   flex: none;
   align-items: center;
-  align-self: stretch;
+  height: var(--control-md);
   max-width: var(--tab-label-max);
-  padding-right: var(--space-xs);
-  border-right: var(--hairline) solid var(--line);
+  padding-right: var(--space-2xs);
+  border: var(--hairline) solid transparent;
+  border-radius: var(--radius-md);
   color: var(--muted);
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+.tab:hover {
+  color: var(--fg);
+  background: var(--hover);
 }
 .tab[data-active="true"] {
+  border-color: var(--line);
   color: var(--fg);
   background: var(--panel);
-  box-shadow: var(--shadow-active-tab);
 }
 .tab-label {
   display: flex;
@@ -1109,7 +1739,8 @@ button {
   align-self: stretch;
   gap: var(--space-sm);
   min-width: 0;
-  padding: 0 var(--space-sm) 0 var(--space-lg);
+  padding: 0 var(--space-xs) 0 var(--space-md);
+  border-radius: var(--radius-md);
   border: 0;
   background: transparent;
   cursor: pointer;
@@ -1136,7 +1767,7 @@ button {
 }
 /* Where a dragged tab would land. */
 .tab[data-drop="before"] {
-  box-shadow: var(--shadow-active-side);
+  box-shadow: var(--shadow-drop-before);
 }
 .tab[data-drop="after"] {
   box-shadow: var(--shadow-drop-after);
@@ -1169,6 +1800,12 @@ button {
 }
 .terminal-host .xterm {
   height: 100%;
+}
+/* xterm.js's viewport is black in its own stylesheet, and shows under the last row when the
+   pane's height is not a whole number of rows: see-through, it shows the host's background,
+   which is the terminal's (terminal.ts). */
+.terminal-host .xterm .xterm-viewport {
+  background-color: transparent;
 }
 /* The settings' scrollbar off (SSH-149): xterm.js's own, hidden; scrolling still works. */
 .terminal-host[data-scrollbar="hidden"] .xterm .xterm-scrollable-element > .scrollbar {
@@ -1209,6 +1846,23 @@ button {
   color: var(--muted);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
+}
+/* What the session agreed (AUTH-10): a padlock beside the status. Closed and green with a
+   post-quantum key exchange, closed and amber without one, open and red on a legacy
+   algorithm; what it means is in its title. */
+.session-exchange {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+.session-exchange[data-tone="postQuantum"] {
+  color: var(--success-fg);
+}
+.session-exchange[data-tone="classical"] {
+  color: var(--warning-fg);
+}
+.session-exchange[data-tone="legacy"] {
+  color: var(--danger-fg);
 }
 .session-trouble {
   color: var(--danger-fg);
@@ -1318,7 +1972,7 @@ button {
 .settings-nav-item:hover {
   background: var(--hover);
 }
-.settings-nav-item[aria-current="page"] {
+.settings-nav-item[aria-selected="true"] {
   color: var(--fg);
   background: var(--accent-soft);
   font-weight: 600;
@@ -1552,8 +2206,17 @@ button {
   flex: 1;
   font-weight: 600;
 }
+/* The footer's secondary path, at its left: a text button. */
 .dialog-actions-start {
   margin-right: auto;
+}
+.dialog-actions .dialog-actions-start:not(.button-primary):not(.button-danger) {
+  border-color: transparent;
+  background: transparent;
+  color: var(--accent);
+}
+.dialog-actions .dialog-actions-start:not(.button-primary):not(.button-danger):hover {
+  background: var(--hover);
 }
 .check-results {
   display: flex;
@@ -1912,6 +2575,31 @@ button {
   justify-content: flex-end;
   gap: var(--space-md);
 }
+/* ------------------------------------------------------------------ tools */
+/* Settings' Tools (SSH-128): the person's own tools, each a group of fields, then every tool. */
+.tool-own {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: var(--space-md) 0;
+  border: 0;
+  border-bottom: var(--hairline) solid var(--line);
+}
+.tool-args {
+  height: auto;
+  min-height: calc(3 * var(--control-md));
+  padding: var(--space-sm) var(--space-md);
+  resize: vertical;
+}
+.tool-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-md);
+}
+.tool-title {
+  font-weight: 600;
+}
 /* ------------------------------------------------------------------ agents */
 /* The agents page (SSH-64): servers with a box per capability, a client's snippet, the audit. */
 .agents {
@@ -1931,6 +2619,21 @@ button {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-sm) var(--space-lg);
+}
+/* A server's two places agents may be allowed in (SSH-232): the server itself and its
+   containers, each with its own boxes. */
+.agents-places {
+  display: grid;
+  grid-template-columns: max-content max-content;
+  align-items: center;
+  gap: var(--space-xs) var(--space-lg);
+}
+.agents-place {
+  display: contents;
+}
+.agents-place-name {
+  color: var(--muted);
+  font-size: var(--text-sm);
 }
 .agents-snippet {
   white-space: pre-wrap;
@@ -2009,11 +2712,15 @@ button {
   gap: var(--space-md);
   min-height: var(--row-h);
   padding: var(--space-xs) var(--space-md);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   cursor: default;
 }
 .palette-item-selected {
   background: var(--accent-soft);
+}
+/* On the soft fill, --muted would fall under 4.5:1. */
+.palette-item-selected .palette-keys {
+  color: var(--fg);
 }
 .palette-item[aria-disabled="true"] {
   color: var(--faint);
@@ -2238,6 +2945,59 @@ button {
 .tab-split > .terminal-host {
   flex: 1;
 }
+/* Files from the system's file manager over a terminal (SSH-150): where they will go, over the
+   terminal alone; and what the drop did, at the foot of the tab. */
+.tab-split {
+  position: relative;
+}
+.terminal-drop {
+  position: fixed;
+  z-index: var(--z-popover);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-lg);
+  background: var(--accent-soft);
+  box-shadow: var(--shadow-drop-into);
+  pointer-events: none;
+}
+.terminal-drop-text {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-lg);
+  border-radius: var(--radius-md);
+  color: var(--fg);
+  background: var(--panel);
+  box-shadow: var(--shadow-popover);
+  font-size: var(--text-sm);
+}
+.terminal-drop[data-plan="noFiles"] .terminal-drop-text {
+  color: var(--danger-fg);
+}
+.terminal-drop-notice {
+  position: absolute;
+  bottom: var(--space-md);
+  left: var(--space-md);
+  z-index: var(--z-dropdown);
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  max-width: calc(100% - 2 * var(--space-md));
+  padding: var(--space-sm) var(--space-sm) var(--space-sm) var(--space-lg);
+  border-radius: var(--radius-panel);
+  color: var(--info-fg);
+  background: var(--info-soft);
+  box-shadow: var(--shadow-popover);
+  font-size: var(--text-sm);
+}
+.terminal-drop-notice > span {
+  flex: 1;
+}
+.terminal-drop-trouble {
+  color: var(--danger-fg);
+  background: var(--danger-soft);
+}
 .files {
   display: flex;
   flex: 1;
@@ -2250,6 +3010,54 @@ button {
   flex: none;
   width: var(--files-panel-w);
   border-left: var(--hairline) solid var(--line);
+}
+/* The local pane beside the server's files (SSH-54): this machine's on the left. */
+.files-sides {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.files-remote {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.files-sides > .files-local {
+  flex: none;
+  width: var(--files-local-w);
+  border-right: var(--hairline) solid var(--line);
+}
+/* Name, size and time: no permissions column (after `.files-header, .files-row`'s four). */
+.files-local .files-header-local,
+.files-local .files-row-local {
+  grid-template-columns: minmax(0, 1fr) var(--files-col-size) var(--files-col-date);
+}
+.icon-button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+/* Where a drag would drop: a folder row, or a side's list. */
+.files-list.files-drop-target,
+.files-row.files-drop-target {
+  box-shadow: var(--shadow-drop-into);
+}
+/* What is dragged, beside the pointer. */
+.files-drag {
+  position: fixed;
+  z-index: var(--z-popover);
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-md);
+  color: var(--fg);
+  background: var(--panel);
+  box-shadow: var(--shadow-popover);
+  font-size: var(--text-sm);
+  pointer-events: none;
+  transform: translate(var(--space-md), var(--space-md));
 }
 .files-bar {
   display: flex;
@@ -2264,11 +3072,45 @@ button {
   flex: 1;
   min-width: 0;
 }
-.files-hidden {
+.files-hidden,
+.files-follow {
   flex: none;
   align-items: center;
   font-size: var(--text-sm);
   color: var(--muted);
+}
+/* Following the terminal before its shell reports a directory (SSH-58): what to add to it. */
+.files-snippet {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  border-bottom: var(--hairline) solid var(--line);
+  font-size: var(--text-sm);
+}
+.files-snippet-text {
+  margin: 0;
+  color: var(--muted);
+}
+.files-snippet-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+.files-snippet-code {
+  max-height: var(--paste-preview-h);
+  margin: 0;
+  padding: var(--space-sm) var(--space-md);
+  overflow: auto;
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+  color: var(--terminal-fg);
+  background: var(--terminal-bg);
+  font-family: var(--font-code);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  white-space: pre;
 }
 .files-problem {
   display: flex;
@@ -2280,6 +3122,18 @@ button {
   padding: var(--space-xs) var(--space-md);
   color: var(--danger-fg);
   background: var(--danger-soft);
+  font-size: var(--text-sm);
+}
+/* What a container's image cannot do, turned off in the explorer (SSH-97). */
+.files-note {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-sm);
+  margin: 0;
+  padding: var(--space-xs) var(--space-md);
+  color: var(--info-fg);
+  background: var(--info-soft);
   font-size: var(--text-sm);
 }
 .files-header,
@@ -2332,11 +3186,13 @@ button {
   font-size: var(--text-sm);
   text-align: center;
 }
+/* Inset from the list's edges, like the tree's rows: the selection is a soft fill. */
 .files-row {
   position: absolute;
-  right: 0;
-  left: 0;
+  right: var(--space-xs);
+  left: var(--space-xs);
   height: var(--row-h);
+  border-radius: var(--radius-md);
   cursor: default;
   user-select: none;
 }
@@ -2346,6 +3202,11 @@ button {
 .files-row-selected,
 .files-row-selected:hover {
   background: var(--accent-soft);
+}
+.files-row-selected .files-size,
+.files-row-selected .files-date,
+.files-row-selected .files-mode {
+  color: var(--fg);
 }
 .files-name {
   display: flex;
@@ -2393,4 +3254,388 @@ button {
 .files-status-trouble > span,
 .files-problem > span {
   flex: 1;
+}
+
+/* The transfers panel (SSH-55): the queue, newest first; each job's state is text, its bar only
+   what is known. The activity bar's count of jobs with work to do. */
+.activity-count {
+  position: absolute;
+  top: var(--space-xs);
+  right: var(--space-xs);
+  min-width: var(--icon-md);
+  padding: 0 var(--space-2xs);
+  border-radius: var(--radius-sm);
+  color: var(--accent-text);
+  background: var(--accent);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--leading-xs);
+  text-align: center;
+}
+.transfers-problem {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin: 0;
+  padding: var(--space-xs) var(--space-lg);
+  color: var(--danger-fg);
+  background: var(--danger-soft);
+  font-size: var(--text-sm);
+}
+.transfers-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+/* The started tools (SSH-128) over the forwards: as long as they are, the forwards below. */
+.tools-section {
+  margin: 0;
+  padding: var(--space-md) var(--space-lg) var(--space-xs);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: var(--leading-xs);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+.tools-list {
+  flex: none;
+}
+.transfer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: var(--space-md) var(--space-md) var(--space-md) var(--space-lg);
+  border-bottom: var(--hairline) solid var(--line);
+}
+.transfer-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+.transfer-head > .icon {
+  flex: none;
+  color: var(--muted);
+}
+.transfer-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.transfer-route,
+.transfer-state {
+  margin: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.transfer-route {
+  font-family: var(--font-code);
+}
+.transfer-state {
+  font-variant-numeric: tabular-nums;
+}
+.transfer-state-trouble {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  color: var(--danger-fg);
+  white-space: normal;
+}
+.transfer-progress {
+  width: 100%;
+  height: var(--progress-h);
+  border: 0;
+  border-radius: var(--radius-sm);
+  appearance: none;
+  background: var(--line);
+  overflow: hidden;
+}
+.transfer-progress::-webkit-progress-bar {
+  background: var(--line);
+}
+.transfer-progress::-webkit-progress-value {
+  background: var(--accent);
+}
+.transfer-progress::-moz-progress-bar {
+  background: var(--accent);
+}
+
+/* The files being edited in the person's own editor (SSH-56): one line each, over the columns. */
+.files-edits {
+  flex: none;
+  margin: 0;
+  padding: 0;
+  border-bottom: var(--hairline) solid var(--line);
+  list-style: none;
+}
+.files-edit {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-xs) var(--space-md);
+  font-size: var(--text-sm);
+}
+.files-edit > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.files-edit > .icon {
+  flex: none;
+  color: var(--muted);
+}
+.files-edit-trouble {
+  color: var(--danger-fg);
+  background: var(--danger-soft);
+}
+.files-edit-trouble > .icon {
+  color: var(--danger-fg);
+}
+
+/* A server's forwards in its editor (SSH-68): kind, port, and where it goes, on one row. */
+.forward-row {
+  flex-wrap: wrap;
+}
+/* A Kubernetes browser, beside a host's pane (SSH-100) or in the side panel (SSH-101): the
+   containers panel's look, with a context and a namespace to choose and two lists, its
+   workloads and their pods. */
+.pods-choice {
+  justify-content: space-between;
+}
+.pods-choice .field-input {
+  flex: 1;
+  min-width: 0;
+}
+.pods-subheading {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.pods-list {
+  flex: 1 1 0;
+}
+/* A namespace may hold thousands of pods (SSH-101): rows out of sight are neither laid out nor
+   painted, so filtering redraws only what shows. Two rows' height until a row is seen. */
+.pods-row {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto calc(var(--row-h) * 2);
+}
+/* An input group's marker on every member's pane (ADR-009): its icon and how many sessions. */
+.group-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+/* ---------------------------------------------------------------- the command bar (SSH-44) */
+/* A panel under the workspace, as the tab strip is over it: the sessions to tick, then the
+   line. */
+.command-bar {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-xs);
+  margin: 0 var(--space-sm) var(--space-sm);
+  padding: var(--space-xs) var(--space-sm);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--sidebar);
+}
+.command-bar-targets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-md);
+  font-size: var(--text-sm);
+}
+.command-bar-heading {
+  color: var(--muted);
+}
+.command-bar-none {
+  color: var(--faint);
+}
+.command-bar-target {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+.command-bar-target .checkbox {
+  margin: 0;
+}
+.command-bar-state {
+  margin-left: var(--space-xs);
+  color: var(--muted);
+}
+.command-bar-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+.command-bar-line {
+  flex: 1;
+}
+.command-bar-status {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+/* The snippets pinned as buttons, above the terminal (SSH-73): one row, scrolled sideways when
+   it is longer than the window. */
+.snippet-bar {
+  display: flex;
+  flex: none;
+  gap: var(--space-xs);
+  margin: var(--space-sm) var(--space-sm) 0;
+  overflow-x: auto;
+}
+.snippet-button {
+  flex: none;
+}
+/* A snippet's dialog: the line each session will get, under its name. */
+.snippet-preview-title {
+  margin: var(--space-sm) 0 var(--space-xs);
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.snippet-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.snippet-preview-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+.snippet-preview-session {
+  display: inline-flex;
+  gap: var(--space-xs);
+  align-items: center;
+}
+.snippet-preview-line {
+  margin: 0;
+}
+.snippet-add {
+  align-self: flex-end;
+}
+/* The command runner (SSH-139, WORK-11). */
+.runner-list-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-sm);
+}
+.runner-count,
+.runner-detail {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.runner-detail {
+  margin-inline-start: var(--space-sm);
+}
+.runner-line .runner-detail {
+  margin-inline-start: 0;
+}
+.runner-servers {
+  max-height: var(--runner-list-h);
+  margin: 0 0 var(--space-md);
+  padding: var(--space-xs) var(--space-sm);
+  overflow: auto;
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+  list-style: none;
+}
+.runner-server {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-2xs) 0;
+}
+.runner-server .checkbox {
+  margin: 0;
+}
+.runner-none {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.runner-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-md);
+}
+.runner-guarded-title {
+  color: var(--warning-fg);
+}
+.runner-line code {
+  font-family: var(--font-code);
+  overflow-wrap: anywhere;
+}
+.runner-table-wrap {
+  max-height: var(--runner-table-h);
+  overflow: auto;
+}
+.runner-table td.runner-name,
+.runner-table td.runner-state,
+.runner-table td.runner-row-actions {
+  font-family: var(--font-ui);
+}
+.runner-row[data-failed] .runner-state {
+  color: var(--danger-fg);
+}
+.runner-row[data-selected] {
+  background: var(--accent-soft);
+}
+.runner-row-actions {
+  display: flex;
+  gap: var(--space-xs);
+  white-space: nowrap;
+}
+.runner-output {
+  margin-top: var(--space-md);
+}
+.runner-output-text {
+  margin-top: var(--space-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.runner-save {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-sm);
+  margin-top: var(--space-md);
+}
+.runner-save .field {
+  flex: 1;
+}
+.runner-status {
+  margin: var(--space-sm) 0 0;
+  font-size: var(--text-sm);
+}
+.snippet-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-sm);
+}
+.field-check {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-xs);
 }

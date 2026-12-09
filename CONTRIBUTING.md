@@ -37,14 +37,39 @@ cargo test --workspace
 cargo deny check
 ```
 
-CI runs them on Windows, Linux and macOS for every pull request, with the desktop app's
-frontend build.
+CI runs them on Windows and Linux for every pull request, with the desktop app's frontend
+build, and on macOS too for each push to `dev` and `main` and for a release's pull request into
+`main` (GitHub's macOS runners are too scarce to hold every pull request on them).
 
 - Tests that need real servers run against containers (`testing/docker`, with its README).
   Without their variables those tests are skipped, and a skipped test does not count as
   tested. CI's job "Tests against real servers · Linux" runs them with nothing skipped.
 - If something could not be tested (an operating system you do not have, an SSH agent…), say
   so in the pull request.
+
+### The smoke test of the app, on Windows
+The smoke test drives the built app (`apps/desktop/smoke/run.mjs`). On Windows one script builds
+it, starts the testing/docker services it reaches, runs it, and removes afterwards only what that
+run created (also after a failure or Ctrl+C, and a killed run's leftovers at the next start):
+
+```powershell
+powershell -NoProfile -File scriptsull-smoke.ps1
+```
+
+- `-NoBuild` reuses the app already built (refused when it was built from another commit or
+  working tree, unless `-AllowStaleBuild`); `-KeepContainers` leaves the services up for the next
+  run, and `-RemoveKeptContainers` removes them; `-KeepArtifacts` keeps the screenshots and logs
+  of a run that passed; `-DryRun` prints what it would do and changes nothing.
+- Its other arguments go to `run.mjs`, which takes them by hand too (`npm run smoke --
+  --list`): `--list` prints the steps with their numbers; `--only "<step>"` (repeatable) runs
+  only those, `--from "<step>"` that one and every step after it, `--skip "<step>"` (repeatable)
+  leaves one out. A step is its number, part of its name or a `/regular expression/`. A step
+  run alone brings the earlier steps it needs (a saved connection, a trusted key, an open
+  session), and runs them as a full run does.
+- The summary is in `target/full-smoke/last-summary.txt`. CI runs every step.
+- The build has WebView2's debugging port inside it. The script picks a free one for its
+  folder (or takes `SMOKE_CDP_PORT`), so smoke tests of several checkouts can run at once; by
+  hand, give each checkout its own `SMOKE_CDP_PORT` for `smoke:build` and `smoke` both.
 
 ## Pull requests
 - Pull requests target `dev`. Rebase on it if it moved while you worked (`git fetch` and

@@ -5,8 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use spelaionssh_config::{
-    CONNECTION_TYPES_FILE, Config, ConnectionId, ConnectionKey, Environment, FolderRoot,
-    ProblemKind, ResolveError, ResolvedConnection, Tone,
+    BuiltInType, CONNECTION_TYPES_FILE, Config, ConnectionId, ConnectionKey, Environment,
+    EnvironmentName, FolderRoot, ProblemKind, ResolveError, ResolvedConnection, Tone,
 };
 
 fn write(root: &Path, relative: &str, text: &str) -> PathBuf {
@@ -24,7 +24,7 @@ fn personal(id: &str) -> ConnectionKey {
 
 fn invalid_message(error: ResolveError) -> String {
     match error {
-        ResolveError::Invalid { message, .. } => message,
+        ResolveError::Invalid { problem, .. } => problem.to_string(),
         other => panic!("expected Invalid, got {other:?}"),
     }
 }
@@ -67,24 +67,24 @@ fn the_built_in_types_resolve_with_no_file() {
         "schema_version = 1\nhost = \"h\"\nuser = \"u\"\n",
     );
     let config = Config::load(dir.path(), &[]);
-    let expect = |id: &str, name: &str, tone: Tone, guarded: bool| Environment {
+    let expect = |id: &str, kind: BuiltInType, tone: Tone, guarded: bool| Environment {
         id: id.into(),
-        name: name.into(),
+        name: EnvironmentName::BuiltIn { id: kind },
         tone,
         guarded,
     };
     assert_eq!(
         environment(&config, "dev"),
-        expect("dev", "Development", Tone::Green, false)
+        expect("dev", BuiltInType::Dev, Tone::Green, false)
     );
     assert_eq!(
         environment(&config, "test"),
-        expect("test", "Test", Tone::Amber, false)
+        expect("test", BuiltInType::Test, Tone::Amber, false)
     );
     for id in ["prod", "alias", "cased"] {
         assert_eq!(
             environment(&config, id),
-            expect("prod", "Production", Tone::Red, true),
+            expect("prod", BuiltInType::Prod, Tone::Red, true),
             "{id}"
         );
         assert!(resolve(&config, id).unwrap().guarded(), "{id}");
@@ -117,7 +117,7 @@ fn a_personal_file_renames_a_type_and_adds_others() {
     // Renamed and recolored, Production still asks first: its safeguard is built in.
     let prod = environment(&config, "prod");
     assert_eq!(
-        (prod.name.as_str(), prod.tone, prod.guarded),
+        (prod.name.english(), prod.tone, prod.guarded),
         ("Prod EU", Tone::Amber, true)
     );
     // Added, with no safeguard: shown, and asks nothing, whatever its color.
@@ -125,7 +125,7 @@ fn a_personal_file_renames_a_type_and_adds_others() {
     assert_eq!(
         (
             staging.id.as_str(),
-            staging.name.as_str(),
+            staging.name.english(),
             staging.tone,
             staging.guarded
         ),
@@ -137,7 +137,7 @@ fn a_personal_file_renames_a_type_and_adds_others() {
     assert!(payments.guarded());
     let payments = payments.environment.unwrap();
     assert_eq!(
-        (payments.name.as_str(), payments.tone),
+        (payments.name.english(), payments.tone),
         ("payments", Tone::Neutral)
     );
     assert!(resolve(&config, "ledger").unwrap().guarded());
@@ -250,7 +250,7 @@ fn a_team_folders_types_are_ignored_until_it_is_trusted() {
     let message = invalid_message(resolve(&config, "staging").unwrap_err());
     assert!(message.contains("names no environment type"), "{message}");
     let dev = environment(&config, "dev");
-    assert_eq!((dev.name.as_str(), dev.guarded), ("Development", false));
+    assert_eq!((dev.name.english(), dev.guarded), ("Development", false));
     // Its broken file is listed, as any broken file of the folder is, and used for nothing.
     let problems = config.problems();
     assert_eq!(problems.len(), 1, "{problems:?}");
@@ -325,7 +325,7 @@ fn spelaiondbs_own_files_load() {
         for (id, name, tone, guarded) in cases {
             let found = environment(&config, id);
             assert_eq!(
-                (found.name.as_str(), found.tone, found.guarded),
+                (found.name.english(), found.tone, found.guarded),
                 (*name, *tone, *guarded),
                 "{fixture}: {id}"
             );
@@ -351,7 +351,7 @@ fn the_documented_types_file_resolves_as_it_says() {
     let config = Config::load(dir.path(), &[]);
     let staging = environment(&config, "staging");
     assert_eq!(
-        (staging.name.as_str(), staging.tone, staging.guarded),
+        (staging.name.english(), staging.tone, staging.guarded),
         ("Staging", Tone::Amber, false)
     );
     assert!(environment(&config, "prod").guarded);

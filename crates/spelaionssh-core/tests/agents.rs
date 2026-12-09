@@ -284,6 +284,22 @@ impl AuditLog for BrokenLog {
 }
 
 #[tokio::test]
+async fn an_unrecorded_argument_refusal_returns_the_audit_failure() {
+    let fx = Fixture::new();
+    let result = fx
+        .core
+        .agent_invalid_arguments(
+            &BrokenLog,
+            "client",
+            AuditAction::WriteFile,
+            "write_file",
+            "unknown encoding",
+        )
+        .await;
+    assert!(matches!(result, Err(AgentError::NotAudited { .. })));
+}
+
+#[tokio::test]
 async fn no_result_is_returned_without_its_audit_entry() {
     let fx = Fixture::new();
     let (result, ran) = run(

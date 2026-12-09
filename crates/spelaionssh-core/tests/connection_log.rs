@@ -171,3 +171,58 @@ async fn a_sessions_log_tells_each_hop_and_holds_no_password_passphrase_or_wrong
         "gone with its session"
     );
 }
+
+#[tokio::test]
+async fn password_helper_stderr_never_reaches_log_events_or_exported_lines() {
+    #[cfg(windows)]
+    let command = "echo diagnostic-marker-713 1>&2 && exit 4";
+    #[cfg(not(windows))]
+    let command = "echo diagnostic-marker-713 >&2; exit 4";
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("servers")).unwrap();
+    std::fs::write(
+        dir.path().join("servers/helper.toml"),
+        format!(
+            "schema_version = 1\nhost = 'localhost'\nuser = 'u'\nauth = ['password']\npassword = {{ secret = 'cmd:{command}' }}\n"
+        ),
+    )
+    .unwrap();
+    let core = Core::new(
+        Config::load(dir.path(), &[]),
+        KnownHosts {
+            team_files: Vec::new(),
+            user_file: None,
+            app_file: dir.path().join("known_hosts"),
+        },
+    );
+    let mut events = core.subscribe();
+    let session = core
+        .open(
+            &ConnectionKey::personal(ConnectionId::new("helper")),
+            SIZE,
+            Answers::new(&[]),
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(LIMIT, async {
+        loop {
+            if let CoreEvent::SessionLog {
+                session: from,
+                line,
+            } = events.recv().await.unwrap()
+                && from == session
+            {
+                assert!(!line.text.contains("diagnostic-marker-713"));
+                if line.text.contains("exited with") {
+                    break;
+                }
+            }
+        }
+    })
+    .await
+    .expect("helper exit status is logged");
+    let export = text(&core.session_log(session));
+    assert!(export.contains("exited with"));
+    assert!(!export.contains("diagnostic-marker-713"));
+}

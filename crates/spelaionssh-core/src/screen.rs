@@ -6,12 +6,14 @@
 //! clone of the screen switched back to it. It keeps no history: a view's history is the
 //! recent output replayed before the copy is drawn.
 
+use crate::answers::Queries;
 use crate::output::RecentOutput;
 use crate::session::TerminalSize;
 
-/// A session's screen as its output left it, at the session's size.
+/// A session's screen as its output left it, at the session's size. Its parser also notes the
+/// queries the program asks a terminal, to tell a view's answers from what is typed (ADR-024).
 pub(crate) struct ScreenCopy {
-    parser: vt100::Parser,
+    parser: vt100::Parser<Queries>,
     unfinished: Unfinished,
 }
 
@@ -27,7 +29,7 @@ impl std::fmt::Debug for ScreenCopy {
 impl ScreenCopy {
     pub(crate) fn new(size: TerminalSize) -> Self {
         Self {
-            parser: vt100::Parser::new(size.rows, size.cols, 0),
+            parser: vt100::Parser::new_with_callbacks(size.rows, size.cols, 0, Queries::default()),
             unfinished: Unfinished::default(),
         }
     }
@@ -39,7 +41,27 @@ impl ScreenCopy {
     }
 
     /// The session is this size now. Only when the session is resized: never apart from it.
+    ///
+    /// Rows go as a terminal loses them: those below the cursor first, then those at the top,
+    /// so that the cursor stays on its line. `vt100` alone keeps the top rows and drops the
+    /// cursor's, with the cursor put on the line above it; a shell that redraws its prompt
+    /// after the resize then wrote over that line, and every view rebuilt later lost it.
     pub(crate) fn resize(&mut self, size: TerminalSize) {
+        let (rows, cols) = self.parser.screen().size();
+        if size.rows < rows {
+            // Scrolled by a parser of its own, on a copy of the screen: the session's parser
+            // may be inside a sequence the output has not finished, which must stay as it is.
+            let mut scratch = vt100::Parser::new(rows, cols, 0);
+            *scratch.screen_mut() = self.parser.screen().clone();
+            if scratch.screen().alternate_screen() {
+                // The normal screen behind a full-screen program, with the cursor it keeps.
+                scratch.process(b"\x1b[?47l");
+                keep_the_cursor_s_line(&mut scratch, size.rows);
+                scratch.process(b"\x1b[?47h");
+            }
+            keep_the_cursor_s_line(&mut scratch, size.rows);
+            std::mem::swap(self.parser.screen_mut(), scratch.screen_mut());
+        }
         self.parser.screen_mut().set_size(size.rows, size.cols);
     }
 
@@ -73,6 +95,11 @@ impl ScreenCopy {
         out
     }
 
+    /// The queries the program asked and has not had answered (ADR-024).
+    pub(crate) fn queries(&mut self) -> &mut Queries {
+        self.parser.callbacks_mut()
+    }
+
     /// Whether a program has the alternate screen.
     pub(crate) fn on_alternate_screen(&self) -> bool {
         self.parser.screen().alternate_screen()
@@ -86,6 +113,16 @@ impl ScreenCopy {
     /// Where the cursor is, 0-based row and column: what a terminal answers to `ESC[6n`.
     pub(crate) fn cursor(&self) -> (u16, u16) {
         self.parser.screen().cursor_position()
+    }
+}
+
+/// Scrolls the screen in use up until the cursor's row is one of the first `rows`, the cursor
+/// going up with its line: what is cut below them afterwards is below the cursor.
+fn keep_the_cursor_s_line(parser: &mut vt100::Parser, rows: u16) {
+    let (row, _) = parser.screen().cursor_position();
+    if row >= rows {
+        let up = row + 1 - rows;
+        parser.process(format!("\x1b[{up}S\x1b[{up}A").as_bytes());
     }
 }
 
@@ -468,5 +505,81 @@ mod tests {
             rows: 30,
         });
         assert_eq!(copy.screen().size(), (30, 100));
+    }
+
+    /// A copy of 28 by `rows`, fed `bytes`.
+    fn fed(rows: u16, bytes: &[u8]) -> ScreenCopy {
+        let mut copy = ScreenCopy::new(TerminalSize { cols: 28, rows });
+        copy.feed(0, bytes);
+        copy
+    }
+
+    fn rows_of(copy: &ScreenCopy) -> Vec<String> {
+        let screen = copy.screen();
+        screen.rows(0, screen.size().1).collect()
+    }
+
+    fn shrink(copy: &mut ScreenCopy, rows: u16) {
+        copy.resize(TerminalSize { cols: 28, rows });
+    }
+
+    #[test]
+    fn a_screen_that_loses_rows_keeps_the_cursor_s_line_for_the_prompt_redrawn_after() {
+        // The prompt on the last row, as a shell leaves it.
+        let mut copy = fed(
+            8,
+            b"l1\r\nl2\r\nl3\r\nl4\r\nl5\r\n$ echo group\r\ngroup-43\r\n$ ",
+        );
+        shrink(&mut copy, 7);
+        // busybox's answer to the resize: back to the start of its line, the prompt, the rest
+        // of the screen cleared.
+        copy.feed(0, b"\r$ \x1b[J");
+        assert_eq!(
+            rows_of(&copy),
+            ["l2", "l3", "l4", "l5", "$ echo group", "group-43", "$ "]
+        );
+        assert_eq!(copy.cursor(), (6, 2));
+    }
+
+    #[test]
+    fn the_rows_below_the_cursor_go_first_then_those_at_the_top() {
+        let mut bytes: Vec<u8> = (0..8)
+            .flat_map(|row| format!("\x1b[{};1Hr{row}", row + 1).into_bytes())
+            .collect();
+        // The cursor on row 6, of 0 to 7.
+        bytes.extend_from_slice(b"\x1b[7;3H");
+        let mut copy = fed(8, &bytes);
+        shrink(&mut copy, 5);
+        assert_eq!(rows_of(&copy), ["r2", "r3", "r4", "r5", "r6"]);
+        assert_eq!(copy.cursor(), (4, 2));
+
+        // Above the cut already: only what is below goes.
+        let mut copy = fed(8, b"top\r\ncursor\x1b[6;1Hbelow\x1b[2;7H");
+        shrink(&mut copy, 4);
+        assert_eq!(rows_of(&copy), ["top", "cursor", "", ""]);
+        assert_eq!(copy.cursor(), (1, 6));
+    }
+
+    #[test]
+    fn the_shell_behind_a_full_screen_program_keeps_its_prompt_line_too() {
+        let mut copy = fed(
+            8,
+            b"n0\r\nn1\r\nn2\r\nn3\r\nn4\r\nn5\r\nn6\r\n$ \x1b[?1049h\x1b[8;1Hstatus",
+        );
+        shrink(&mut copy, 6);
+        assert_eq!(rows_of(&copy)[5], "status");
+        copy.feed(0, b"\x1b[?1049l");
+        assert_eq!(rows_of(&copy), ["n2", "n3", "n4", "n5", "n6", "$ "]);
+        assert_eq!(copy.cursor(), (5, 2));
+    }
+
+    #[test]
+    fn a_sequence_the_output_stopped_inside_of_is_finished_after_the_resize() {
+        let mut copy = fed(8, b"a\r\nb\r\nc\r\nd\r\ne\r\nf\r\ng\r\n$ \x1b[3");
+        shrink(&mut copy, 4);
+        copy.feed(0, b"1mX");
+        let cell = copy.screen().cell(3, 2).expect("the cell after the prompt");
+        assert_eq!(cell.contents(), "X");
+        assert_eq!(cell.fgcolor(), vt100::Color::Idx(1));
     }
 }

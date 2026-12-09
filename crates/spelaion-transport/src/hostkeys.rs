@@ -16,7 +16,10 @@ use russh::keys::ssh_key::public::KeyData;
 use russh::keys::{Algorithm, Certificate, HashAlg, PublicKey, PublicKeyOrCertificate};
 
 use crate::log::Log;
-use crate::{HostInfo, HostKeyVerdict, Interaction, LogEvent, TransportError};
+use crate::{
+    CertificateProblem, HopProblem, HostInfo, HostKeyVerdict, HostLineProblem, Interaction,
+    LogEvent, TransportError,
+};
 
 /// Where fingerprints are looked up and stored.
 #[derive(Debug, Clone)]
@@ -69,7 +72,11 @@ impl KnownHosts {
         let invalid = |file: &Path, line: usize| TransportError::Hop {
             hop,
             host: host.to_string(),
-            message: format!("{}:{line}: invalid host key entry", file.display()),
+            problem: HopProblem::KnownHostsLine {
+                file: file.to_path_buf(),
+                line,
+                problem: HostLineProblem::InvalidEntry,
+            },
         };
         let mut read = Vec::new();
         for team in &self.team_files {
@@ -112,7 +119,7 @@ enum HostFile {
     /// It pins other keys for the host: the first is on this line.
     Changed(usize),
     /// A line it cannot read, or a certificate its authority signed that is not valid.
-    Refused(usize, String),
+    Refused(usize, HostLineProblem),
 }
 
 /// What a server presented in its key exchange.
@@ -196,17 +203,18 @@ fn wildcard_matches(pattern: &str, text: &str) -> bool {
     p == pattern.len()
 }
 
-fn host_matches(patterns: &str, host: &str) -> Result<bool, &'static str> {
+fn host_matches(patterns: &str, host: &str) -> Result<bool, HostLineProblem> {
     if let Some(encoded) = patterns.strip_prefix("|1|") {
-        let (salt, digest) = encoded.split_once('|').ok_or("invalid hashed hostname")?;
+        let invalid = HostLineProblem::InvalidHashedHost;
+        let (salt, digest) = encoded.split_once('|').ok_or(invalid.clone())?;
         let salt = BASE64
             .decode(salt.as_bytes())
-            .map_err(|_| "invalid hashed hostname")?;
+            .map_err(|_| invalid.clone())?;
         let digest = BASE64
             .decode(digest.as_bytes())
-            .map_err(|_| "invalid hashed hostname")?;
+            .map_err(|_| invalid.clone())?;
         if salt.is_empty() || digest.len() != 20 {
-            return Err("invalid hashed hostname");
+            return Err(invalid);
         }
         let key = hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, &salt);
         return Ok(hmac::verify(&key, host.as_bytes(), &digest).is_ok()
@@ -257,15 +265,59 @@ pub(crate) struct Entry<'a> {
 
 impl Entry<'_> {
     /// The line's key, checked against the type it names.
-    pub(crate) fn key(&self) -> Result<PublicKey, &'static str> {
+    pub(crate) fn key(&self) -> Result<PublicKey, HostLineProblem> {
         let (Some(kind), Some(encoded)) = (self.kind, self.encoded) else {
-            return Err("invalid host key entry");
+            return Err(HostLineProblem::InvalidEntry);
         };
         match russh::keys::parse_public_key_base64(encoded) {
             Ok(key) if key.algorithm().to_string() == kind => Ok(key),
-            _ => Err("invalid or unsupported host key"),
+            _ => Err(HostLineProblem::InvalidKey),
         }
     }
+
+    /// A well-written line of a key type this program does not read: the type it names is
+    /// none this program knows, and its key decodes to that same type's name followed by
+    /// the key's fields, SSH strings that end where the key ends. An OpenSSH 10.6 client
+    /// writes such a line, an `ssh-mldsa44-ed25519` host key, beside a server's classical
+    /// one on its own.
+    ///
+    /// Such a line names a key no server can present here, since every host key type a hop
+    /// offers is one this program reads: it pins a key, never the one presented, and
+    /// revokes or vouches for none it could check. A line that is not written well (its key
+    /// does not decode, its encoding names another type, it is cut) is not one, and still
+    /// refuses.
+    pub(crate) fn of_unread_type(&self) -> bool {
+        let (Some(kind), Some(encoded)) = (self.kind, self.encoded) else {
+            return false;
+        };
+        if kind.parse::<Algorithm>().is_ok() || self.key().is_ok() {
+            return false;
+        }
+        let Ok(blob) = BASE64.decode(encoded.as_bytes()) else {
+            return false;
+        };
+        let Some((name, mut rest)) = ssh_string(&blob) else {
+            return false;
+        };
+        if name != kind.as_bytes() || rest.is_empty() {
+            return false;
+        }
+        while !rest.is_empty() {
+            match ssh_string(rest) {
+                Some((_, after)) => rest = after,
+                None => return false,
+            }
+        }
+        true
+    }
+}
+
+/// The SSH string at the start of `bytes` (a 32-bit length, then that many bytes), and what
+/// follows it; `None` when `bytes` is too short for it.
+fn ssh_string(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    let (length, rest) = bytes.split_first_chunk::<4>()?;
+    let length = usize::try_from(u32::from_be_bytes(*length)).ok()?;
+    (length <= rest.len()).then(|| rest.split_at(length))
 }
 
 /// Every line of `content` with host patterns, numbered from 1; blank lines, comments and a
@@ -373,7 +425,7 @@ enum Revocation {
     Revoked(usize),
     /// A `@revoked` line for the host that cannot be read (a broken hash, a key that does not
     /// parse): it refuses too, since it might have been this key.
-    Unreadable(usize, String),
+    Unreadable(usize, HostLineProblem),
 }
 
 /// The first `@revoked` line of a file that names the host with one of `keys`.
@@ -383,14 +435,16 @@ fn revoked_in(content: &str, host: &str, port: u16, keys: &[&KeyData]) -> Option
         match host_matches(entry.patterns, &host) {
             Ok(false) => continue,
             Ok(true) => {}
-            Err(message) => return Some(Revocation::Unreadable(entry.line, message.into())),
+            Err(problem) => return Some(Revocation::Unreadable(entry.line, problem)),
         }
         match entry.key() {
             Ok(revoked) if keys.contains(&revoked.key_data()) => {
                 return Some(Revocation::Revoked(entry.line));
             }
             Ok(_) => {}
-            Err(message) => return Some(Revocation::Unreadable(entry.line, message.into())),
+            // A key of a type this program does not read is none of `keys`.
+            Err(_) if entry.of_unread_type() => {}
+            Err(problem) => return Some(Revocation::Unreadable(entry.line, problem)),
         }
     }
     None
@@ -404,35 +458,35 @@ fn certificate_problem(
     authority: &PublicKey,
     host: &str,
     now: u64,
-) -> Option<String> {
+) -> Option<CertificateProblem> {
     if cert.cert_type() != CertType::Host {
-        return Some("is not a host certificate".into());
+        return Some(CertificateProblem::NotHostCertificate);
     }
     if now < cert.valid_after() {
-        return Some("is not valid yet".into());
+        return Some(CertificateProblem::NotValidYet);
     }
     if now >= cert.valid_before() {
-        return Some("has expired".into());
+        return Some(CertificateProblem::Expired);
     }
     // The signature, by this authority's key (its time window was checked above).
     let fingerprint = authority.fingerprint(HashAlg::Sha256);
     if cert.signature_key() != authority.key_data()
         || cert.validate_at(now, [&fingerprint]).is_err()
     {
-        return Some("has a signature that does not verify".into());
+        return Some(CertificateProblem::BadSignature);
     }
     if !cert.critical_options().is_empty() {
-        return Some("has critical options, which a host certificate cannot have".into());
+        return Some(CertificateProblem::CriticalOptions);
     }
     let principals = cert.valid_principals();
     if principals.is_empty() {
-        return Some("names no host, and is refused for every host".into());
+        return Some(CertificateProblem::NoPrincipals);
     }
     if !principals.iter().any(|name| wildcard_matches(name, host)) {
-        return Some(format!(
-            "is not for {host} (it names {})",
-            principals.join(", ")
-        ));
+        return Some(CertificateProblem::NotForHost {
+            host: host.to_owned(),
+            principals: principals.to_vec(),
+        });
     }
     None
 }
@@ -455,17 +509,25 @@ fn check_contents(content: &str, host: &str, port: u16, presented: &Presented) -
         match host_matches(entry.patterns, &name) {
             Ok(false) => continue,
             Ok(true) => {}
-            Err(message) => return HostFile::Refused(entry.line, message.into()),
+            Err(problem) => return HostFile::Refused(entry.line, problem),
         }
         let marker = match entry.marker {
             Ok(marker) => marker,
             Err(_) => {
-                return HostFile::Refused(entry.line, "unsupported known_hosts marker".into());
+                return HostFile::Refused(entry.line, HostLineProblem::UnknownMarker);
             }
         };
         let recorded = match entry.key() {
             Ok(key) => key,
-            Err(message) => return HostFile::Refused(entry.line, message.into()),
+            // It pins a key the server cannot have presented: the host is pinned, and this
+            // line never trusts it. As an authority or a revocation it checks nothing.
+            Err(_) if entry.of_unread_type() => {
+                if marker == Marker::Pin {
+                    first_pin.get_or_insert(entry.line);
+                }
+                continue;
+            }
+            Err(problem) => return HostFile::Refused(entry.line, problem),
         };
         match marker {
             Marker::Pin => {
@@ -490,12 +552,9 @@ fn check_contents(content: &str, host: &str, port: u16, presented: &Presented) -
     if let (Some((line, signer)), Some(cert)) = (authority, &presented.certificate) {
         return match certificate_problem(cert, &signer, host, now()) {
             None => HostFile::Trusted,
-            Some(problem) => HostFile::Refused(
-                line,
-                format!(
-                    "the server's certificate, signed by the authority on this line, {problem}"
-                ),
-            ),
+            Some(problem) => {
+                HostFile::Refused(line, HostLineProblem::Certificate(Box::new(problem)))
+            }
         };
     }
     if matched {
@@ -527,7 +586,10 @@ fn read_file(file: &Path, hop: usize, host: &str) -> Result<Option<String>, Tran
             return Err(TransportError::Hop {
                 hop,
                 host: host.to_string(),
-                message: format!("could not read {}: {e}", file.display()),
+                problem: HopProblem::KnownHostsUnreadable {
+                    file: file.to_path_buf(),
+                    detail: e.to_string(),
+                },
             });
         }
     };
@@ -536,7 +598,11 @@ fn read_file(file: &Path, hop: usize, host: &str) -> Result<Option<String>, Tran
         .map_err(|line| TransportError::Hop {
             hop,
             host: host.to_string(),
-            message: format!("{}:{line}: invalid host key entry", file.display()),
+            problem: HopProblem::KnownHostsLine {
+                file: file.to_path_buf(),
+                line,
+                problem: HostLineProblem::InvalidEntry,
+            },
         })
 }
 
@@ -654,11 +720,15 @@ async fn decide_key(
                     line,
                 });
             }
-            Some(Revocation::Unreadable(line, message)) => {
+            Some(Revocation::Unreadable(line, problem)) => {
                 return stop(TransportError::Hop {
                     hop,
                     host: host.to_string(),
-                    message: format!("{}:{line}: {message}", file.display()),
+                    problem: HopProblem::KnownHostsLine {
+                        file: file.clone(),
+                        line,
+                        problem,
+                    },
                 });
             }
         }
@@ -686,11 +756,15 @@ async fn decide_key(
                 });
                 Decision::Stopped
             }
-            HostFile::Refused(line, message) => {
+            HostFile::Refused(line, problem) => {
                 stop(TransportError::Hop {
                     hop,
                     host: host.to_string(),
-                    message: format!("{}:{line}: {message}", file.display()),
+                    problem: HopProblem::KnownHostsLine {
+                        file: file.clone(),
+                        line,
+                        problem,
+                    },
                 });
                 Decision::Stopped
             }
@@ -738,10 +812,10 @@ async fn decide_key(
         return stop(TransportError::Hop {
             hop,
             host: host.to_string(),
-            message: format!(
-                "could not store the fingerprint in {}: {e}",
-                known.app_file.display()
-            ),
+            problem: HopProblem::FingerprintNotStored {
+                file: known.app_file.clone(),
+                detail: e.to_string(),
+            },
         });
     }
     say(HostKeyVerdict::Accepted {
@@ -790,6 +864,7 @@ mod tests {
         HostFile, HostKeyTypes, KnownHosts, Presented, Revocation, TeamFile, check_contents,
         host_fields, host_key_types, revoked_in, types_in,
     };
+    use crate::HostLineProblem;
     use crate::TransportError;
     use russh::keys::ssh_key::certificate::{Builder, CertType};
     use russh::keys::ssh_key::private::Ed25519Keypair;
@@ -935,7 +1010,7 @@ mod tests {
         let marker = format!("@future server ssh-ed25519 {ED}\n");
         assert!(matches!(
             check(&marker, "server", 22, ED),
-            HostFile::Refused(1, m) if m.contains("marker")
+            HostFile::Refused(1, HostLineProblem::UnknownMarker)
         ));
         // A broken revoked line refuses even when a plain line trusts the key.
         let broken_revoked = format!("server ssh-ed25519 {ED}\n@revoked server ssh-ed25519 x\n");
@@ -943,6 +1018,143 @@ mod tests {
             check(&broken_revoked, "server", 22, ED),
             HostFile::Refused(2, _)
         ));
+    }
+
+    /// A post-quantum hybrid host key, as an OpenSSH 10.6 client writes it beside a server's
+    /// classical one: ssh-key 0.7.0-rc.13's fixture `mldsa44_ed25519_1.pub` (Apache-2.0 or
+    /// MIT), whose type this build of russh does not read.
+    const HYBRID: &str = include_str!("../tests/fixtures/openssh/mldsa44_ed25519_1.pub");
+
+    /// The hybrid key's line for `hosts`, as the file has it: type, key and comment.
+    fn hybrid(hosts: &str) -> String {
+        format!("{hosts} {}\n", HYBRID.trim_end())
+    }
+
+    /// The hybrid key's encoded key alone.
+    fn hybrid_key() -> &'static str {
+        HYBRID.split_whitespace().nth(1).unwrap()
+    }
+
+    #[test]
+    fn the_fixture_is_a_type_this_build_does_not_read() {
+        assert!(HYBRID.starts_with("ssh-mldsa44-ed25519 "));
+        assert!(parse_public_key_base64(hybrid_key()).is_err());
+        assert!("ssh-mldsa44-ed25519".parse::<Algorithm>().is_err());
+    }
+
+    /// A hybrid line beside the classical one the server presents: the classical one trusts
+    /// the host, as before the line was added, whichever comes first.
+    #[test]
+    fn a_hybrid_line_beside_the_pinned_key_leaves_it_trusted() {
+        let pin = format!("server ssh-ed25519 {ED}\n");
+        for content in [
+            format!("{}{pin}", hybrid("server")),
+            format!("{pin}{}", hybrid("server")),
+            format!("{pin}{}", hybrid("[server]:22,other")),
+        ] {
+            assert_eq!(check(&content, "server", 22, ED), HostFile::Trusted);
+        }
+        // A hybrid line for another host does not name this one.
+        assert_eq!(check(&hybrid("other"), "server", 22, ED), HostFile::Unknown);
+    }
+
+    /// A hybrid line pins a key, never the one presented: alone, or beside another classical
+    /// key, the host's key has changed, and the line named is the file's first pin.
+    #[test]
+    fn a_hybrid_line_pins_the_host_and_never_trusts_what_it_presents() {
+        assert_eq!(
+            check(&hybrid("server"), "server", 22, ED),
+            HostFile::Changed(1)
+        );
+        let with_other = format!("{}server ssh-ed25519 {OTHER}\n", hybrid("server"));
+        assert_eq!(check(&with_other, "server", 22, ED), HostFile::Changed(1));
+        let other_first = format!("server ssh-ed25519 {OTHER}\n{}", hybrid("server"));
+        assert_eq!(check(&other_first, "server", 22, ED), HostFile::Changed(1));
+        // As types to ask for, it names the host and pins no type this build can ask for.
+        assert_eq!(
+            types_in(&hybrid("server"), "server", 22).pinned,
+            Some(vec![])
+        );
+        let both = format!("{}server ssh-ed25519 {ED}\n", hybrid("server"));
+        assert_eq!(
+            types_in(&both, "server", 22).pinned,
+            Some(vec![Algorithm::Ed25519])
+        );
+    }
+
+    /// Lines that only look like one of a type this build does not read still refuse: the
+    /// key presented, or a broken key, written under a type name no one knows; a known type
+    /// whose key does not decode; a hybrid key under a known type's name, or under another
+    /// unknown name; a type with no key.
+    #[test]
+    fn a_line_that_only_looks_like_an_unread_type_still_refuses() {
+        let pin = format!("server ssh-ed25519 {ED}\n");
+        let hybrid_key = hybrid_key();
+        for line in [
+            format!("server ssh-mldsa44-ed25519 {ED}\n"),
+            "server ssh-mldsa44-ed25519 AAAA\n".to_owned(),
+            "server ssh-mldsa44-ed25519 not-base64!\n".to_owned(),
+            "server ssh-mldsa44-ed25519\n".to_owned(),
+            format!("server ssh-ed25519 {hybrid_key}\n"),
+            format!("server ssh-mldsa87-p384 {hybrid_key}\n"),
+            format!(
+                "server ssh-mldsa44-ed25519 {}\n",
+                &hybrid_key[..hybrid_key.len() - 8]
+            ),
+        ] {
+            for content in [format!("{pin}{line}"), format!("{line}{pin}")] {
+                assert!(
+                    matches!(check(&content, "server", 22, ED), HostFile::Refused(..)),
+                    "{content:?}"
+                );
+            }
+        }
+        // Its type's name whole, then a field whose length runs past the key's end: it is
+        // cut, and refused, as a known type's cut key is. And one with bytes left over that
+        // are not a field.
+        let short = format!("server ssh-mldsa44-ed25519 {}\n", &hybrid_key[..36]);
+        assert!(matches!(
+            check(&format!("{pin}{short}"), "server", 22, ED),
+            HostFile::Refused(2, _)
+        ));
+        let mut blob = data_encoding::BASE64.decode(hybrid_key.as_bytes()).unwrap();
+        blob.extend_from_slice(&[0, 0, 1]);
+        let trailing = format!(
+            "server ssh-mldsa44-ed25519 {}\n",
+            data_encoding::BASE64.encode(&blob)
+        );
+        assert!(matches!(
+            check(&format!("{pin}{trailing}"), "server", 22, ED),
+            HostFile::Refused(2, _)
+        ));
+    }
+
+    /// A hybrid line as an authority or a revocation checks nothing: it neither trusts a
+    /// certificate nor revokes a key this build reads, and does not stop a pin.
+    #[test]
+    fn a_hybrid_authority_or_revocation_checks_nothing() {
+        let pin = format!("server ssh-ed25519 {ED}\n");
+        let revoked = format!("@revoked {}", hybrid("server"));
+        assert_eq!(
+            revoked_in(&revoked, "server", 22, &[key(ED).key_data()]),
+            None
+        );
+        assert_eq!(
+            check(&format!("{revoked}{pin}"), "server", 22, ED),
+            HostFile::Trusted
+        );
+        // A broken revoked line under the hybrid type's name still refuses.
+        let broken = "@revoked server ssh-mldsa44-ed25519 AAAA\n";
+        assert!(matches!(
+            revoked_in(broken, "server", 22, &[key(ED).key_data()]),
+            Some(Revocation::Unreadable(1, _))
+        ));
+        let authority = format!("@cert-authority {}", hybrid("server"));
+        assert_eq!(check(&authority, "server", 22, ED), HostFile::Unknown);
+        assert_eq!(
+            check(&format!("{authority}{pin}"), "server", 22, ED),
+            HostFile::Trusted
+        );
     }
 
     #[test]
@@ -1184,7 +1396,8 @@ mod tests {
             22,
             &presented(&cert),
         ) {
-            HostFile::Refused(2, message) => {
+            HostFile::Refused(2, HostLineProblem::Certificate(problem)) => {
+                let message = problem.to_string();
                 assert!(message.contains(why), "{why}: {message}")
             }
             other => panic!("{why}: expected a refusal on line 2, got {other:?}"),

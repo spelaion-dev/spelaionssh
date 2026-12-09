@@ -1,9 +1,26 @@
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { FileProblemItem } from "./bindings";
+import type { FileProblemItem, ImportSourceItem, InputGroupItem, KeyExchangeItem, WorkloadItem } from "./bindings";
+import { type ExchangeTone, exchangeIndicator } from "./keyExchange";
+import type { IconName } from "./components/Icons";
+
+/** The padlock of each thing a session can have agreed (AUTH-10). */
+const PADLOCKS: Record<ExchangeTone, IconName> = {
+  postQuantum: "locked",
+  classical: "lockedWarning",
+  legacy: "unlocked",
+};
 import { problemText } from "./problems";
+import { openerOf } from "./tools";
+import { folderHasConnected, groupOf, joinOrder, sessionsInFolder } from "./inputGroups";
+import { asksBeforeOpening, columnOf, gathered, inTurns, OPEN_AT_ONCE, openable, type OpenAs, type OpenMany, openedMany, rowOf, serversUnder, settled, spread } from "./openMany";
+import { clusterHost } from "./clusters";
+import type { Cluster } from "./tree";
+import type { MenuItem } from "./components/Menu";
 import {
+  type CommandError,
+  type ConnectionKeyItem_Serialize,
   commands,
   events,
   type MissingValuesItem,
@@ -14,10 +31,12 @@ import {
   type WindowItem,
 } from "./bindings";
 import { ActivityBar } from "./components/ActivityBar";
+import { TitleBar } from "./components/TitleBar";
 import { ConnectionDialog } from "./components/ConnectionDialog";
 import { Dialog } from "./components/Dialog";
-import { EmptyState } from "./components/EmptyState";
+import { WelcomeScreen } from "./components/WelcomeScreen";
 import { FileExplorer } from "./components/FileExplorer";
+import { TerminalWithFiles } from "./components/TerminalWithFiles";
 import { Icon } from "./components/Icons";
 import { MissingValues } from "./components/MissingValues";
 import { Panes } from "./components/Panes";
@@ -26,13 +45,21 @@ import { Prompts } from "./components/PromptDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
 import { TabStrip } from "./components/TabStrip";
-import { TerminalView } from "./components/TerminalView";
+import { ContainersPanel, type OpenIn } from "./components/ContainersPanel";
+import { PodsPanel } from "./components/PodsPanel";
+import { groupMark, hostOf, type PodsOf, type PodTab, podFilesTab, podKey, podTab, workloadOpened } from "./pods";
+import { type ContainersOf, type ContainerTab, containerFilesTab, containerTab, localContainerTab } from "./containers";
 import { UpdateDialog, UpdateNotice } from "./components/Updates";
+import { TransfersPanel, useTransfers } from "./components/TransfersPanel";
+import { ForwardsPanel, useForwards, useTools } from "./components/ForwardsPanel";
+import { runningCount } from "./forwards";
 import {
   type Connection,
-  adopted,
+  type ConnectionKey,
+  addedTab,
   closed,
   displayName,
+  keyText,
   NO_TABS,
   opened,
   openedFiles,
@@ -40,6 +67,7 @@ import {
   type Tab,
   type Tabs,
   withSession,
+  filesInside,
   hasFiles,
   withFilesPanel,
   openedQuick,
@@ -51,12 +79,15 @@ import {
   splitTab,
   stripTabs,
   withGroup,
+  isLocalShellTab,
+  localShellTab,
 } from "./connections";
+import { badgeClass, environmentName } from "./environment";
 import { errorText } from "./errorText";
 import { savePlaces } from "./teams";
 import { chooseScheme, type SchemeChoice, SYSTEM_SCHEME, terminalColors } from "./schemes";
 import { applyLanguage } from "./i18n";
-import { isTrouble, noticeText, refusedKey, sayText, stateText } from "./sessionState";
+import { connectedKeys, isTrouble, noticeText, openSessionCount, refusedKey, sayText, sessionDot, stateText } from "./sessionState";
 import {
   asksBeforeClosing,
   cycled,
@@ -72,9 +103,18 @@ import {
 import { followSettings, type Settings, type SettingsCategory } from "./settings";
 import { PANE_KEYS, paneKey } from "./shortcuts";
 import { type Direction, focusedOf, neighbour, panesOf, resized, swapped, tiled, withSizes } from "./panes";
-import { CONNECTIONS, HIDDEN, type SidePanel, toggled } from "./sidePanel";
-import { bindings, type CommandId, commandFor, isShellKey, keysOf, needsTab, setKeysInForce } from "./keymap";
+import { CONNECTIONS, HIDDEN, KUBERNETES, pressed, type SidePanel, TRANSFERS, toggled } from "./sidePanel";
+import { activeCount } from "./transfers";
+import { bindings, type CommandId, commandFor, isShellKey, keysOf, keysText, needsTab, onMac, setKeysInForce, setSnippetKeysInForce } from "./keymap";
+import { moveRegion, rememberFocus } from "./regions";
+import { RunnerDialog } from "./components/RunnerDialog";
+import { SnippetDialog } from "./components/SnippetDialog";
+import { boundSnippets, buttons, type Snippet } from "./snippets";
 import { CommandPalette } from "./components/CommandPalette";
+import { CommandBar } from "./components/CommandBar";
+import { useAtHand } from "./components/AtHand";
+import { ReviewChanges } from "./components/ReviewChanges";
+import { openingOf, serversMenu, teamOfServer } from "./atHand";
 import type { SidebarRequest } from "./components/Sidebar";
 import { chooseTheme } from "./theme";
 import { checksOnStart, type Offer, offered, type UpdateState } from "./updates";
@@ -88,16 +128,26 @@ const LAYOUT_SAVE_DELAY_MS = 400;
 /** The size a session opens at, before its terminal has fitted its pane and said its own. */
 const OPENING_SIZE = { cols: 120, rows: 32 };
 
+/** The side panel's containers are this machine's (SSH-183). */
+const THIS_MACHINE_PANEL: ContainersOf = { kind: "local" };
+const THIS_MACHINE_KUBE_PANEL: PodsOf = { kind: "local" };
+
 /** The window: the activity bar, the side panel, and the tab strip over the sessions. The
  *  settings it applies are what the configuration last saved, from any window (SSH-48); the
  *  sessions' states are the core's, as it announces them (SSH-20). */
 export default function App({ initial }: { initial: SettingsState_Serialize | null }) {
   const { t } = useTranslation("shell");
   const [panel, setPanel] = useState<SidePanel>(CONNECTIONS);
+  const transfers = useTransfers();
+  const forwards = useForwards();
+  const tools = useTools();
   const [tabs, setTabs] = useState<Tabs>(NO_TABS);
   const [settings, setSettings] = useState<Settings | null>(initial?.settings ?? null);
   const [settingsProblem, setSettingsProblem] = useState<FileProblemItem | null>(initial?.problem ?? null);
   const [states, setStates] = useState<ReadonlyMap<number, SessionStateItem>>(new Map());
+  // The connection each session was opened on, as the core listed or announced it (in any
+  // window): with `states`, which connections the tree marks as connected (SSH-196).
+  const [sessionConnections, setSessionConnections] = useState<ReadonlyMap<number, ConnectionKey | null>>(new Map());
   // The legacy algorithms each session is connected with, as the core named them (ADR-019).
   const [legacy, setLegacy] = useState<ReadonlyMap<number, readonly string[]>>(new Map());
   // What each session's options did (SSH-71): a forwarded agent, what the server refused.
@@ -113,6 +163,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       if (result.status === "ok") setSchemes(result.data.schemes);
     });
   };
+  // The key exchange each hop of each session agreed (AUTH-10), as the core announced it: the
+  // indicator beside a session's status says whether it is post-quantum.
+  const [exchanges, setExchanges] = useState<ReadonlyMap<number, readonly KeyExchangeItem[]>>(new Map());
   // A password the person asked to remember that the keychain did not keep, per session, until
   // the person dismisses it (SSH-155): the session goes on, and the person must know.
   const [notSaved, setNotSaved] = useState<ReadonlyMap<number, string>>(new Map());
@@ -177,11 +230,28 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const [renaming, setRenaming] = useState<number | null>(null);
   /** The command palette (SSH-47). */
   const [paletteOpen, setPaletteOpen] = useState(false);
-  /** A dialog of the connections' panel a command asked for; `n` makes each ask a new one. */
+  /** The person's snippets (SSH-73), and the one whose dialog is open. */
+  const [snippets, setSnippets] = useState<readonly Snippet[]>([]);
+  /** The command runner (SSH-139), when it is open, with the folder it opened on. */
+  const [runner, setRunner] = useState<{ readonly folder: { readonly team: string | null; readonly path: string } | null } | null>(null);
+  const [sendingSnippet, setSendingSnippet] = useState<Snippet | null>(null);
+  const reloadSnippets = () =>
+    void commands.listSnippets().then((result) => {
+      if (result.status === "ok") setSnippets(result.data.snippets);
+    });
+  useEffect(reloadSnippets, []);
+  /** The command bar (SSH-44, WORK-5), under the workspace while it is open. */
+  const [commandBarOpen, setCommandBarOpen] = useState(false);
+  /** A dialog of the connections' panel a command asked for, until the panel takes it; `n` makes
+   *  each ask a new one. */
   const [sidebarRequest, setSidebarRequest] = useState<SidebarRequest | null>(null);
-  const askSidebar = (kind: SidebarRequest["kind"]) => {
+  const askSidebar = (kind: Exclude<SidebarRequest["kind"], "tool" | "import">) => {
     setPanel(CONNECTIONS);
     setSidebarRequest((current) => ({ kind, n: (current?.n ?? 0) + 1 }));
+  };
+  const askImport = (source: ImportSourceItem) => {
+    setPanel(CONNECTIONS);
+    setSidebarRequest((current) => ({ kind: "import", source, n: (current?.n ?? 0) + 1 }));
   };
   // A connection that needs values the person has not given, asked before it opens (SSH-85).
   const [asking, setAsking] = useState<{
@@ -204,9 +274,19 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
   const statesRef = useRef(states);
+  const sessionConnectionsRef = useRef(sessionConnections);
+  sessionConnectionsRef.current = sessionConnections;
   statesRef.current = states;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+
+  // What last had the focus in each region of the window, to give it back there (SSH-209).
+  const regionFocus = useRef(new WeakMap<Element, HTMLElement>());
+  useEffect(() => {
+    const onFocus = (event: FocusEvent) => rememberFocus(document, event.target, regionFocus.current);
+    document.addEventListener("focusin", onFocus);
+    return () => document.removeEventListener("focusin", onFocus);
+  }, []);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -216,13 +296,18 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       const inTerminal = event.target instanceof Element && event.target.closest(".xterm") !== null;
       const keys = keysOf(event);
       const command = commandFor(keys, keysRef.current);
+      const snippet = keys === null ? undefined : snippetKeysRef.current.get(keys);
       if (command !== null && keys !== null && !(inTerminal && isShellKey(keys))) {
         event.preventDefault();
         runRef.current(command);
+      } else if (snippet !== undefined && keys !== null && !(inTerminal && isShellKey(keys))) {
+        // A snippet's keys send it to the session in front (SSH-73).
+        event.preventDefault();
+        quickSendRef.current(snippet);
       } else {
         // The panes' keys act in a focused terminal too: it lets them through (SSH-40).
         const action = paneKey(event);
-        if (action !== null && (tabsRef.current.active !== null || action.kind === "newWindow")) {
+        if (action !== null && tabsRef.current.active !== null) {
           event.preventDefault();
           paneAction(action);
         }
@@ -286,15 +371,40 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     [],
   );
 
+  /** The core's input groups (ADR-009), read again at each change it announces: the latest
+   *  answer wins. Every member's pane is marked from them. */
+  const [inputGroups, setInputGroups] = useState<readonly InputGroupItem[]>([]);
+  const groupsAsked = useRef(0);
+  const readGroups = useRef(() => {
+    groupsAsked.current += 1;
+    const asked = groupsAsked.current;
+    void commands.inputGroups().then((result) => {
+      if (result.status === "ok" && asked === groupsAsked.current) setInputGroups(result.data);
+    });
+  });
+  useEffect(() => readGroups.current(), []);
+  const groupsRef = useRef(inputGroups);
+  groupsRef.current = inputGroups;
+  /** A question or a refusal while sessions join an input group (SSH-43). */
+  const [grouping, setGrouping] = useState<Grouping>({ kind: "none" });
+
   // The core's sessions: the list once, then every change it announces.
   useEffect(() => {
     const listening = events.sessionEvent.listen(({ payload }) => {
+      if (payload.event === "groupChanged") {
+        readGroups.current();
+        return;
+      }
       if (payload.event === "legacyAlgorithms") {
         setLegacy((current) => new Map(current).set(payload.session, payload.algorithms));
         return;
       }
       if (payload.event === "notices") {
         setNotices((current) => new Map(current).set(payload.session, payload.notices));
+        return;
+      }
+      if (payload.event === "keyExchanges") {
+        setExchanges((current) => new Map(current).set(payload.session, payload.exchanges));
         return;
       }
       if (payload.event === "secretNotSaved") {
@@ -309,7 +419,17 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         setLogs((current) => new Map(current).set(payload.session, [...(current.get(payload.session) ?? []), payload.line]));
         return;
       }
+      if (payload.event === "opened") {
+        const opened = payload.session;
+        setSessionConnections((current) => new Map(current).set(opened.session, opened.connection));
+      }
       if (payload.event === "removed") {
+        setSessionConnections((current) => {
+          if (!current.has(payload.session)) return current;
+          const next = new Map(current);
+          next.delete(payload.session);
+          return next;
+        });
         dismissNotSaved(payload.session);
         dismissLogFailed(payload.session);
         setLogs((current) => {
@@ -324,6 +444,12 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           return next;
         });
         setNotices((current) => {
+          if (!current.has(payload.session)) return current;
+          const next = new Map(current);
+          next.delete(payload.session);
+          return next;
+        });
+        setExchanges((current) => {
           if (!current.has(payload.session)) return current;
           const next = new Map(current);
           next.delete(payload.session);
@@ -353,7 +479,6 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             next.delete(payload.session);
             break;
           case "onConnection":
-          case "groupChanged":
             break;
           default: {
             const unknown: never = payload;
@@ -368,6 +493,11 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         setStates((current) => {
           const next = new Map(current);
           for (const session of result.data) if (!next.has(session.session)) next.set(session.session, session.state);
+          return next;
+        });
+        setSessionConnections((current) => {
+          const next = new Map(current);
+          for (const session of result.data) if (!next.has(session.session)) next.set(session.session, session.connection);
           return next;
         });
         setLegacy((current) => {
@@ -388,6 +518,15 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           }
           return next;
         });
+        setExchanges((current) => {
+          const next = new Map(current);
+          for (const session of result.data) {
+            if (session.keyExchanges.length > 0 && !next.has(session.session)) {
+              next.set(session.session, session.keyExchanges);
+            }
+          }
+          return next;
+        });
       }
     });
     return () => {
@@ -399,6 +538,89 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
    *  given is asked, together, once (TEAM-8). One the core refuses to look at (an untrusted or
    *  changed team folder) opens, and its tab says why. */
   const openConnection = (connection: Connection) => askValuesThen(connection, "session");
+  // The pinned and recent servers (SSH-137): the side panel, the palette and the Servers menu
+  // open them the same way, after the review of a team folder with changes waiting.
+  const { tree: serversTree, atHand } = useAtHand();
+  // A team folder's changes, reviewed before what waits on them opens: a server, or a cluster
+  // entry (SSH-199).
+  const [reviewing, setReviewing] = useState<{ readonly root: string; readonly name: string; readonly then: () => void } | null>(null);
+  // The side panel's Kubernetes view: the person's clusters, or a cluster entry opened from the
+  // tree, at its context, namespace and pods (SSH-199). `opened` counts openings, so opening an
+  // entry again starts it afresh.
+  const [kubeOf, setKubeOf] = useState<PodsOf>(THIS_MACHINE_KUBE_PANEL);
+  const [kubeOpened, setKubeOpened] = useState(0);
+  // Leaving the view leaves the entry: the activity bar and the palette show the person's own.
+  useEffect(() => {
+    if (panel.kind !== "kubernetes") setKubeOf(THIS_MACHINE_KUBE_PANEL);
+  }, [panel.kind]);
+  // A cluster entry's missing values, asked before it opens (TEAM-8).
+  const [askingCluster, setAskingCluster] = useState<{ readonly cluster: Cluster; readonly names: readonly string[] } | null>(null);
+  /** Opens a cluster entry in the Kubernetes view once it resolves: a change of its team folder
+   *  is reviewed first, and the values it misses are asked first; then it opens. Says why it did
+   *  not open, or `null`. */
+  const openCluster = async (cluster: Cluster): Promise<string | null> => {
+    const result = await commands.openCluster(cluster.key);
+    if (result.status === "ok") {
+      const servers = serversTree ? [serversTree.root, ...serversTree.teams.map((team) => team.root)].flatMap(serversUnder) : [];
+      setKubeOf({ kind: "cluster", tab: clusterHost(result.data, servers), opened: result.data });
+      setKubeOpened((n) => n + 1);
+      setPanel(KUBERNETES);
+      return null;
+    }
+    const error = result.error;
+    if (error.kind === "teamFolderChanged") {
+      const team = serversTree?.teams.find((candidate) => candidate.item.root === error.folder);
+      setReviewing({ root: error.folder, name: team?.item.name ?? error.folder, then: () => void openCluster(cluster) });
+      return null;
+    }
+    if (error.kind === "notOpened" && error.reason.kind === "missingVariables") {
+      // Asked by name, as `user.toml` keeps them: the core's own list, not the reason's text.
+      const missing = await commands.clusterMissingValues(cluster.key);
+      if (missing.status === "ok" && missing.data.length > 0) {
+        setAskingCluster({ cluster, names: missing.data });
+        return null;
+      }
+    }
+    return errorText(t, "openCluster", error);
+  };
+  /** Starts a server's tool (SSH-128) in the connections' panel, which says why when the core
+   *  refuses it. */
+  const startToolOf = (key: ConnectionKeyItem_Serialize, tool: string) => {
+    setPanel(CONNECTIONS);
+    setSidebarRequest((current) => ({ kind: "tool", key, tool, n: (current?.n ?? 0) + 1 }));
+  };
+  /** Opens a server as the tree does: in the tool that opens instead of a terminal, else in a
+   *  terminal. */
+  const openServer = (connection: Connection) => {
+    const opener = openerOf(connection);
+    if (opener !== null) startToolOf(connection.key, opener.name);
+    else openConnection(connection);
+  };
+  const openAtHand = async (connection: Connection) => {
+    const teams = serversTree?.teams ?? [];
+    const team = teamOfServer(connection, teams);
+    // A team folder's changes as the core reads them now (SSH-242): an untrusted or unreachable
+    // folder has none to review, and the core says why its server does not connect.
+    const review = team === null ? null : await commands.teamFolderReview(team.item.root);
+    const opening = openingOf(connection, teams, review?.status === "ok" ? review.data.length : null);
+    switch (opening.kind) {
+      case "open":
+        openServer(connection);
+        return;
+      case "review":
+        setReviewing({ root: opening.team.item.root, name: opening.team.item.name, then: () => openServer(connection) });
+        return;
+      default: {
+        const unknown: never = opening;
+        return unknown;
+      }
+    }
+  };
+  const openAtHandRef = useRef(openAtHand);
+  openAtHandRef.current = openAtHand;
+  const menuNodes = useMemo(() => serversMenu(atHand, serversTree, t("atHand.menuEmpty")), [atHand, serversTree, t]);
+  /** The title bar's Servers menu opens each time the palette's "Servers menu" raises this. */
+  const [serversRequest, setServersRequest] = useState(0);
   /** Opens a server's files on their own (SSH-53): a tab with no terminal, its explorer on a
    *  connection of its own; its values asked first, as a session's are. */
   const openFiles = (connection: Connection) => askValuesThen(connection, "files");
@@ -462,10 +684,134 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     });
   };
 
+  /** The pane whose host's containers are shown beside it (SSH-95), if any. */
+  const [containersFor, setContainersFor] = useState<number | null>(null);
+  /** The pane whose host's Kubernetes is shown beside it (SSH-100), if any. */
+  const [podsFor, setPodsFor] = useState<number | null>(null);
+
+  /** Opens a pod's session through the host of `host`'s connection (SSH-100), or the person's
+   *  own `kubectl` for `LOCAL_KUBE_HOST` (SSH-101), in a pane beside it or in a tab of its own:
+   *  its shell or its logs. Says why it did not open. */
+  const openPod = async (host: Tab, pod: PodTab, where: OpenIn): Promise<CommandError | null> => {
+    const result = await commands.openPodSession(podKey(host), pod, OPENING_SIZE);
+    if (result.status === "error") return result.error;
+    const tab = podTab(host, pod, result.data, newTabId());
+    setTabs((now) => (where === "pane" ? splitTab(now, host.id, "row", tab) : addedTab(now, tab)));
+    return null;
+  };
+
+  /** Opens a pod's files on their own (SSH-105): a pane beside `host` or a tab with no terminal,
+   *  its explorer reaching the pod's container through the host's `kubectl`. */
+  const openPodFiles = (host: Tab, pod: PodTab, where: OpenIn) => {
+    const tab = podFilesTab(host, pod, newTabId());
+    setTabs((now) => (where === "pane" ? splitTab(now, host.id, "row", tab) : addedTab(now, tab)));
+  };
+
+  /** Opens every running pod of `workload` (SSH-100, CONT-8): one tab, a pane each, all in one
+   *  input group, so a line typed in one reaches every one. Says why it did not open. */
+  const openWorkload = async (host: Tab, context: string, namespace: string, workload: WorkloadItem, agreed: boolean): Promise<CommandError | null> => {
+    const result = await commands.openWorkload(podKey(host), context, namespace, workload.selector, agreed, OPENING_SIZE);
+    if (result.status === "error") return result.error;
+    const ids = result.data.pods.map(() => newTabId());
+    setTabs((now) => workloadOpened(now, host, result.data, ids));
+    readGroups.current();
+    return null;
+  };
+
+  /** Whether this machine has Docker or Podman (SSH-183): asked once, without running it. Its
+   *  containers are shown nowhere without one. */
+  const [localEngine, setLocalEngine] = useState(false);
+  useEffect(() => {
+    void commands.localEngine().then((result) => setLocalEngine(result.status === "ok" && result.data !== null));
+  }, []);
+  /** Whether the settings' `kubectl` is on this machine (SSH-101): the person's clusters have a
+   *  view only then. Asked again when the settings change, since they name it. */
+  const [localKubectl, setLocalKubectl] = useState(false);
+  const kubectlSettings = settings ? JSON.stringify([settings.kubectl, settings.kubeconfig]) : null;
+  useEffect(() => {
+    if (kubectlSettings === null) return;
+    void commands.localKubectl().then((result) => setLocalKubectl(result.status === "ok" && result.data));
+  }, [kubectlSettings]);
+
+  /** Opens `container`'s session where it runs: on the host of `of`'s connection, or on this
+   *  machine (SSH-183). */
+  const containerSession = (of: Tab, container: ContainerTab) => {
+    switch (container.on) {
+      case "host":
+        return commands.openContainerSession(of.key, container.engine, container.name, container.session, OPENING_SIZE);
+      case "local":
+        return commands.openLocalContainerSession(container.engine, container.name, container.session, OPENING_SIZE);
+      default: {
+        const unknown: never = container.on;
+        return unknown;
+      }
+    }
+  };
+
+  /** Opens a container's session of `host`'s server, in a pane beside it or in a tab of its own
+   *  (SSH-95): its shell or its logs, on the host's connection. Says why it did not open. */
+  const openContainer = async (host: Tab, container: ContainerTab, where: OpenIn): Promise<CommandError | null> => {
+    const result = await containerSession(host, container);
+    if (result.status === "error") return result.error;
+    const id = newTabId();
+    const tab = containerTab(host, container, result.data, id);
+    setTabs((now) => (where === "pane" ? splitTab(now, host.id, "row", tab) : addedTab(now, tab)));
+    return null;
+  };
+
+  /** Opens a session of one of this machine's containers in a tab of its own (SSH-183). */
+  const openLocalContainer = async (container: ContainerTab): Promise<CommandError | null> => {
+    const result = await commands.openLocalContainerSession(container.engine, container.name, container.session, OPENING_SIZE);
+    if (result.status === "error") return result.error;
+    const tab = localContainerTab(container, result.data, newTabId());
+    setTabs((now) => addedTab(now, tab));
+    return null;
+  };
+  /** Opens a container's files on their own (SSH-97): a pane or tab with no terminal, its
+   *  explorer reaching them through the host's engine. */
+  const openContainerFiles = (host: Tab, container: { readonly engine: ContainerTab["engine"]; readonly name: string }, where: OpenIn) => {
+    const tab = containerFilesTab(host, container, newTabId());
+    setTabs((now) => (where === "pane" ? splitTab(now, host.id, "row", tab) : addedTab(now, tab)));
+  };
+
+  /** Opens a shell of this computer (SSH-108), the one the settings name or the system's own:
+   *  in a tab of its own (`null`), or in a pane beside the focused pane of tab `beside.leader`.
+   *  A shell that cannot start says why in its tab. */
+  const openLocalShell = (beside: { readonly leader: number; readonly direction: Direction } | null) => {
+    void commands.openLocalShell(OPENING_SIZE).then((result) => {
+      const id = newTabId();
+      const tab =
+        result.status === "ok"
+          ? localShellTab(result.data.name, { kind: "open", session: result.data.session }, id)
+          : localShellTab(t("localShell.name"), { kind: "refused", message: errorText(t, "open", result.error) }, id);
+      setTabs((now) => {
+        if (beside === null) return addedTab(now, tab);
+        const focused = focusedOf(now.groups, beside.leader);
+        // The tab it was asked beside may have closed while the shell started.
+        return now.tabs.some((candidate) => candidate.id === focused)
+          ? splitTab(now, focused, beside.direction, tab)
+          : addedTab(now, tab);
+      });
+    });
+  };
+
   const duplicateTab = (id: number) => {
     const focused = focusedOf(tabsRef.current.groups, id);
     const tab = tabsRef.current.tabs.find((candidate) => candidate.id === focused);
     if (!tab) return;
+    if (isLocalShellTab(tab)) {
+      // No file holds the settings' shell: a new one is started.
+      openLocalShell(null);
+      return;
+    }
+    if (tab.container && tab.session.kind !== "noTerminal") {
+      void openContainer(tab, tab.container, "tab");
+      return;
+    }
+    if (tab.pod && tab.session.kind !== "noTerminal") {
+      void openPod(tab, tab.pod, "tab");
+      return;
+    }
     if (tab.quick) {
       // A quick connection is opened again from what was typed.
       void openQuick(tab.quick.text, tab.quick.legacyAlgorithms);
@@ -479,11 +825,234 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
 
   /** Splits the focused pane of the tab in front: a new session of the same connection beside
    *  it (`row`) or below it (`column`), which takes the focus (SSH-40). */
+  /** The sessions of a tab's panes, in their order: what "all panes of a tab" puts in a group. */
+  const sessionsOfTab = (leader: number): number[] =>
+    panesOf(tabsRef.current.groups, leader).flatMap((id) => {
+      const pane = tabsRef.current.tabs.find((candidate) => candidate.id === id);
+      const session = pane ? sessionOf(pane) : null;
+      return session === null ? [] : [session];
+    });
+
+  /** Puts `sessions` in the input group `group`, or in a new one (`null`), one after another
+   *  (ADR-009, SSH-43). The core refuses a server that asks first until the person agreed:
+   *  those are gathered and one question names them all; `agreed` is that question's yes. */
+  const joinSessions = async (sessions: readonly number[], group: number | null, agreed: boolean): Promise<number | null> => {
+    let into = group;
+    let size = group === null ? 0 : (groupsRef.current.find((candidate) => candidate.group === group)?.members.length ?? 0);
+    const asking: { readonly session: number; readonly name: string }[] = [];
+    for (const session of joinOrder(groupsRef.current, sessions, group)) {
+      const result = await commands.joinGroup(session, into, agreed);
+      if (result.status === "ok") {
+        into = result.data;
+        size += 1;
+      } else if (result.error.kind === "groupMustAsk" && !agreed) {
+        asking.push({ session, name: result.error.name });
+      } else {
+        setGrouping({ kind: "failed", text: errorText(t, "joinGroup", result.error) });
+        return into;
+      }
+    }
+    if (asking.length > 0) setGrouping({ kind: "asking", group: into, asking, next: [], size: size + asking.length });
+    return into;
+  };
+
+  /** Answers the question before a server that asks first joins (ADR-009): a yes joins it; then
+   *  the next server waiting asks its own question, one after another (SSH-138). */
+  const answerJoin = async (yes: boolean) => {
+    if (grouping.kind !== "asking") return;
+    const { asking, group, next, size } = grouping;
+    setGrouping({ kind: "none" });
+    const into = yes ? await joinSessions(asking.map((asked) => asked.session), group, true) : group;
+    const [first, ...rest] = next;
+    if (first) setGrouping({ kind: "asking", group: into, asking: [first], next: rest, size: yes ? size + 1 : size });
+  };
+
+  /** The servers asked to open at once, above the number the settings say: their list, before
+   *  anything opens (SSH-138). */
+  const [openingMany, setOpeningMany] = useState<OpenMany | null>(null);
+  /** Opens several servers at once (SSH-138, WORK-10): only those that open in a terminal, and
+   *  above the settings' number only once the person said yes to their list. */
+  const requestOpenMany = (servers: readonly Connection[], as: OpenAs, group: boolean) => {
+    const list = openable(servers, (connection) => openerOf(connection) !== null);
+    if (list.length === 0) return;
+    if (asksBeforeOpening(list.length, settingsRef.current?.openAskAbove ?? 10)) setOpeningMany({ servers: list, as, group });
+    else void openMany({ servers: list, as, group });
+  };
+  /** The state session `session` reaches once its connecting is over (SSH-138): the core opens a
+   *  session at once and connects it after, so a turn of "open several" lasts until this. */
+  const whenSettled = (session: number) =>
+    new Promise<SessionStateItem>((resolve) => {
+      let done = false;
+      const finish = (state: SessionStateItem) => {
+        if (done || !settled(state)) return;
+        done = true;
+        void listening.then((stop) => stop());
+        resolve(state);
+      };
+      const listening = events.sessionEvent.listen(({ payload }) => {
+        if (payload.event === "changed" && payload.session === session) finish(payload.state);
+        else if (payload.event === "removed" && payload.session === session) finish({ state: "closed" });
+      });
+      // What it is already, once the events are heard: it may have settled before.
+      void listening
+        .then(() => commands.listSessions())
+        .then((result) => {
+          const found = result.status === "ok" ? result.data.find((item) => item.session === session) : undefined;
+          finish(found ? found.state : { state: "closed" });
+        });
+    });
+  /** Every tab or pane is there at once, each showing its own state; their sessions start a
+   *  few at a time, so one that fails or waits for a question holds only its pane. In one input
+   *  group, each joins as it connects; a server that asks first is asked once all have opened,
+   *  one after another, so its question never stacks on a connection's. Nothing is retried. */
+  const openMany = async ({ servers, as, group }: OpenMany) => {
+    const ids = servers.map(() => newTabId());
+    setTabs((now) => openedMany(now, servers, ids, as));
+    let into: number | null = null;
+    let joined = 0;
+    const asking: { readonly session: number; readonly name: string }[] = [];
+    // Joins go one after another: the first one makes the group the others join.
+    let joins: Promise<void> = Promise.resolve();
+    const join = (session: number) => {
+      joins = joins.then(async () => {
+        const result = await commands.joinGroup(session, into, false);
+        if (result.status === "ok") {
+          into = result.data;
+          joined += 1;
+        } else if (result.error.kind === "groupMustAsk") {
+          asking.push({ session, name: result.error.name });
+        }
+        // A session that ended before it joined stays out; its pane says why.
+      });
+      return joins;
+    };
+    const items = servers.map((connection, index) => ({ connection, id: ids[index] ?? -1 }));
+    await inTurns(items, OPEN_AT_ONCE, async ({ connection, id }) => {
+      const result = await commands.openSession(connection.key, OPENING_SIZE);
+      setTabs((now) =>
+        withSession(
+          now,
+          id,
+          result.status === "ok" ? { kind: "open", session: result.data } : { kind: "refused", message: errorText(t, "open", result.error) },
+        ),
+      );
+      if (result.status !== "ok") return;
+      // The turn lasts until it connected or failed. One that did not connect (its host
+      // unreachable) stays out of the group: its pane says why, and the person may add it later.
+      const state = await whenSettled(result.data);
+      if (group && state.state === "connected") await join(result.data);
+    });
+    await joins;
+    if (!group) return;
+    readGroups.current();
+    const [first, ...next] = asking;
+    if (first) setGrouping({ kind: "asking", group: into, asking: [first], next, size: joined + 1 });
+  };
+
+  /** The sessions of the row or column of the focused pane of tab `leader` (SSH-138). */
+  const lineSessions = (leader: number, line: "row" | "column"): number[] => {
+    const group = tabsRef.current.groups.get(leader);
+    if (!group) return [];
+    const ids = line === "row" ? rowOf(group.layout, group.focused) : columnOf(group.layout, group.focused);
+    return ids.flatMap((id) => {
+      const pane = tabsRef.current.tabs.find((candidate) => candidate.id === id);
+      const session = pane ? sessionOf(pane) : null;
+      return session === null ? [] : [session];
+    });
+  };
+  /** A row or column joins the input group of its tab's panes, or a new one when none is in
+   *  one; a server that asks first asks, as always. */
+  const joinLine = (leader: number, line: "row" | "column") => {
+    const sessions = lineSessions(leader, line);
+    const target = sessionsOfTab(leader).map((session) => groupOf(groupsRef.current, session)).find((found) => found !== null) ?? null;
+    void joinSessions(sessions, target?.group ?? null, false);
+  };
+
+  /** The tab menu's items for a grid (SSH-138): gathering every tab into it, spreading it into
+   *  tabs, and its focused pane's row or column joining or leaving the input group. */
+  const gridMenu = (leader: number): MenuItem[] => {
+    const current = tabsRef.current;
+    const split = current.groups.has(leader);
+    const strip = stripTabs(current).length;
+    const items: MenuItem[] = [
+      { id: "gather", label: t("grid.gather"), disabled: strip < 2, onSelect: () => setTabs((now) => gathered(now, leader)) },
+      { id: "spread", label: t("grid.spread"), disabled: !split, onSelect: () => setTabs((now) => spread(now, leader)) },
+    ];
+    if (!split) return items;
+    const row = lineSessions(leader, "row");
+    const column = lineSessions(leader, "column");
+    const inGroup = (sessions: readonly number[]) => sessions.some((session) => groupOf(inputGroups, session) !== null);
+    items.push(
+      { id: "joinRow", label: t("grid.joinRow"), disabled: row.length === 0, onSelect: () => joinLine(leader, "row") },
+      { id: "joinColumn", label: t("grid.joinColumn"), disabled: column.length === 0, onSelect: () => joinLine(leader, "column") },
+      { id: "leaveRow", label: t("grid.leaveRow"), disabled: !inGroup(row), onSelect: () => leaveGroup(row) },
+      { id: "leaveColumn", label: t("grid.leaveColumn"), disabled: !inGroup(column), onSelect: () => leaveGroup(column) },
+    );
+    return items;
+  };
+
+  /** Takes each of `sessions` out of its input group: one action (WORK-4). */
+  const leaveGroup = (sessions: readonly number[]) => {
+    for (const session of sessions) if (groupOf(groupsRef.current, session) !== null) void commands.leaveGroup(session);
+  };
+
+  /** The tab menu's items for input groups: a new group of all its panes, joining any group of
+   *  any window it is not wholly in, and leaving. */
+  const groupMenu = (leader: number): MenuItem[] => {
+    const sessions = sessionsOfTab(leader);
+    const items: MenuItem[] = [
+      { id: "newGroup", label: t("groups.new"), disabled: sessions.length === 0, onSelect: () => void joinSessions(sessions, null, false) },
+    ];
+    for (const group of inputGroups) {
+      if (sessions.length > 0 && sessions.every((session) => group.members.includes(session))) continue;
+      items.push({
+        id: `joinGroup:${group.group}`,
+        label: t("groups.join", { group: String(group.group), count: String(group.members.length) }),
+        disabled: sessions.length === 0,
+        onSelect: () => void joinSessions(sessions, group.group, false),
+      });
+    }
+    if (sessions.some((session) => groupOf(inputGroups, session) !== null)) {
+      items.push({ id: "leaveGroup", label: t("groups.leave"), onSelect: () => leaveGroup(sessions) });
+    }
+    return items;
+  };
+
+  /** A folder's open (connected) sessions, in every window, in a new input group. */
+  const groupFolder = (team: string | null, path: string) => {
+    const open = [...statesRef.current].filter(([, state]) => sessionDot(state, false) === "connected").map(([session]) => session);
+    void joinSessions(sessionsInFolder(sessionConnectionsRef.current, open, team, path), null, false);
+  };
+
   const splitPane = (leader: number, direction: Direction) => {
     const current = tabsRef.current;
     const focused = focusedOf(current.groups, leader);
     const of = current.tabs.find((candidate) => candidate.id === focused);
     if (!of) return;
+    if (isLocalShellTab(of)) {
+      openLocalShell({ leader, direction });
+      return;
+    }
+    if (of.container) {
+      // A container's pane opens the same container again.
+      const container = of.container;
+      void containerSession(of, container).then((result) => {
+        if (result.status !== "ok") return;
+        const id = newTabId();
+        setTabs((now) => splitTab(now, focused, direction, containerTab(of, container, result.data, id)));
+      });
+      return;
+    }
+    if (of.pod) {
+      // A pod's pane opens the same pod again, in no group: a group is made by "Open all".
+      const pod = of.pod;
+      void commands.openPodSession(podKey(of), pod, OPENING_SIZE).then((result) => {
+        if (result.status !== "ok") return;
+        const id = newTabId();
+        setTabs((now) => splitTab(now, focused, direction, podTab(of, pod, result.data, id)));
+      });
+      return;
+    }
     const id = newTabId();
     const pane: Tab = { ...of, id, session: { kind: "opening" }, customName: null, remoteTitle: null };
     setTabs((now) => splitTab(now, focused, direction, pane));
@@ -507,10 +1076,6 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
 
   /** What a pane key does to the tab in front. */
   const paneAction = (action: (typeof PANE_KEYS)[number]["action"]) => {
-    if (action.kind === "newWindow") {
-      void commands.openWindow([]);
-      return;
-    }
     const current = tabsRef.current;
     const leader = current.active;
     if (leader === null) return;
@@ -522,6 +1087,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         return;
       case "close":
         requestClose([focused], false);
+        return;
+      case "containers":
+        setContainersFor((open) => (open === focused ? null : focused));
         return;
       case "zoom":
         setTabs((now) => withGroup(now, leader, (group) => ({ ...group, zoomed: !group.zoomed })));
@@ -541,9 +1109,6 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         }
         return;
       }
-      case "moveToNewWindow":
-        void moveToWindow([focused], null);
-        return;
       default: {
         const unknown: never = action;
         return unknown;
@@ -647,7 +1212,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     const take = async () => {
       const result = await commands.takeArrivingTabs();
       if (result.status !== "ok" || result.data.length === 0) return;
-      setTabs((current) => result.data.reduce((acc, moved) => adopted(acc, tabOfMoved(moved, newTabId())), current));
+      setTabs((current) => result.data.reduce((acc, moved) => addedTab(acc, tabOfMoved(moved, newTabId())), current));
     };
     const others = async () => {
       const result = await commands.otherWindows();
@@ -675,8 +1240,23 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       case "command_palette":
         setPaletteOpen(true);
         return;
+      case "servers_menu":
+        setServersRequest((n) => n + 1);
+        return;
       case "toggle_side_panel":
         setPanel(toggled);
+        return;
+      case "transfers_panel":
+        setPanel((current) => pressed(current, "transfers"));
+        return;
+      case "forwards_panel":
+        setPanel((current) => pressed(current, "forwards"));
+        return;
+      case "local_containers":
+        if (localEngine) setPanel((current) => pressed(current, "containers"));
+        return;
+      case "kubernetes_panel":
+        if (localKubectl) setPanel((current) => pressed(current, "kubernetes"));
         return;
       case "full_screen":
         void commands.toggleFullScreen();
@@ -690,6 +1270,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       case "quick_connect":
         askSidebar("quick");
         return;
+      case "filter_connections":
+        askSidebar("filter");
+        return;
       case "open_team_folder":
         askSidebar("openFolder");
         return;
@@ -697,7 +1280,13 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         askSidebar("profiles");
         return;
       case "import_openssh":
-        askSidebar("import");
+        askImport("openssh");
+        return;
+      case "import_putty":
+        askImport("putty");
+        return;
+      case "import_winsshterm":
+        askImport("winsshterm");
         return;
       case "keys_page":
         openSettings("keys");
@@ -748,6 +1337,51 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           setSearchAsked((now) => ({ pane, times: now.times + 1 }));
         }
         return;
+      case "containers":
+        paneAction({ kind: "containers" });
+        return;
+      case "new_window":
+        void commands.openWindow([]);
+        return;
+      case "move_to_new_window":
+        // The focused pane (the tab, when it is not split), its session kept (SSH-41).
+        if (active !== null) void moveToWindow([focusedOf(tabsRef.current.groups, active)], null);
+        return;
+      case "new_local_shell":
+        openLocalShell(null);
+        return;
+      case "local_shell_beside":
+        if (active !== null) openLocalShell({ leader: active, direction: "row" });
+        return;
+      case "group_tab":
+        if (active !== null) void joinSessions(sessionsOfTab(active), null, false);
+        return;
+      case "leave_group":
+        if (active !== null) leaveGroup(sessionsOfTab(active));
+        return;
+      case "next_region":
+      case "previous_region":
+        // Not out of a dialog: what is behind it cannot take the focus.
+        if (document.querySelector("dialog[open]") === null) moveRegion(document, id === "next_region" ? 1 : -1, regionFocus.current);
+        return;
+      case "gather_tabs":
+        if (active !== null) setTabs((now) => gathered(now, active));
+        return;
+      case "spread_panes":
+        if (active !== null) setTabs((now) => spread(now, active));
+        return;
+      case "pods":
+        if (active !== null) {
+          const pane = focusedOf(tabsRef.current.groups, active);
+          setPodsFor((open) => (open === pane ? null : pane));
+        }
+        return;
+      case "command_bar":
+        setCommandBarOpen((open) => !open);
+        return;
+      case "run_commands":
+        setRunner({ folder: null });
+        return;
       default: {
         const unknown: never = id;
         return unknown;
@@ -761,6 +1395,36 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const keysRef = useRef(currentKeys);
   keysRef.current = currentKeys;
   useEffect(() => setKeysInForce(currentKeys), [currentKeys]);
+  // The snippets' keys: those no command, pane or earlier snippet has (SSH-73).
+  const snippetKeys = useMemo(() => boundSnippets(snippets, currentKeys), [snippets, currentKeys]);
+  const snippetKeysRef = useRef(snippetKeys);
+  snippetKeysRef.current = snippetKeys;
+  useEffect(() => setSnippetKeysInForce(snippetKeys.keys()), [snippetKeys]);
+  /** The session of the pane in front, if it has one. */
+  const frontSession = (): number | null => {
+    const active = tabsRef.current.active;
+    if (active === null) return null;
+    const pane = focusedOf(tabsRef.current.groups, active);
+    const tab = tabsRef.current.tabs.find((candidate) => candidate.id === pane);
+    return tab ? sessionOf(tab) : null;
+  };
+  /** A snippet's button or keys: sent to the session in front at once when nothing stands in
+   *  the way; else its dialog opens, saying why (a production server asks first, a local shell
+   *  has no host). */
+  const quickSend = (snippet: Snippet) => {
+    const front = frontSession();
+    if (front === null) {
+      setSendingSnippet(snippet);
+      return;
+    }
+    void commands.sendSnippet([front], snippet.line, false).then((result) => {
+      const sent = result.status === "ok" && result.data.kind === "line" && result.data.outcome.kind === "sent" && result.data.outcome.sent.length > 0;
+      if (!sent) setSendingSnippet(snippet);
+    });
+  };
+  const quickSendRef = useRef(quickSend);
+  quickSendRef.current = quickSend;
+  const pinned = buttons(snippets);
 
   /** Closing tabs ends their sessions, asking first as the settings say (WORK-1). */
   const requestClose = (ids: readonly number[], whole = true) => {
@@ -789,6 +1453,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const strip = stripTabs(tabs);
   const active = strip.find((tab) => tab.id === tabs.active);
   const remoteTitles = settings?.remoteTitle ?? false;
+  // What the tree marks as connected and its bottom line counts: the core's sessions (SSH-196).
+  const connected = useMemo(() => connectedKeys(states, sessionConnections), [states, sessionConnections]);
+  const openSessions = useMemo(() => openSessionCount(states), [states]);
 
   // The window's title follows the tab in front, by the settings' pattern (SSH-23).
   const title = windowTitle(settings?.windowTitle ?? "{name}", active, t("appName"));
@@ -797,10 +1464,24 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   }, [title]);
   return (
     <div className="app" data-side-panel={panel.kind} data-sidebar-side={settings?.sidebar ?? "left"}>
+      <TitleBar
+        servers={menuNodes}
+        serversRequest={serversRequest}
+        onOpenServer={(connection) => void openAtHandRef.current(connection)}
+        onSearch={() => setPaletteOpen(true)}
+        onNewConnection={() => askSidebar("add")}
+        onImport={(source) => askImport(source)}
+        onQuickConnect={() => askSidebar("quick")}
+        onClose={() => closeWindowRef.current()}
+      />
       <ActivityBar
         panel={panel}
         settingsOpen={settingsOpen !== null}
-        onToggle={() => setPanel(toggled)}
+        activeTransfers={activeCount(transfers)}
+        runningForwards={runningCount(forwards)}
+        localEngine={localEngine}
+        localKubectl={localKubectl}
+        onPress={(view) => setPanel((current) => pressed(current, view))}
         onSettings={() => openSettings()}
       />
       {panel.kind === "connections" && (
@@ -813,6 +1494,30 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           onQuick={openQuick}
           reloadTo={treeReload}
           request={sidebarRequest}
+          onRequestTaken={() => setSidebarRequest(null)}
+          connected={connected}
+          openSessions={openSessions}
+          onGroupFolder={groupFolder}
+          onOpenMany={requestOpenMany}
+          onRunInFolder={(team, path) => setRunner({ folder: { team, path } })}
+          folderHasConnected={(team, path) => folderHasConnected(connected, team, path)}
+          atHand={atHand}
+          onOpenAtHand={(connection) => void openAtHand(connection)}
+          onOpenCluster={openCluster}
+        />
+      )}
+      {panel.kind === "transfers" && <TransfersPanel transfers={transfers} onHide={() => setPanel(HIDDEN)} />}
+      {panel.kind === "forwards" && <ForwardsPanel forwards={forwards} tools={tools} onHide={() => setPanel(HIDDEN)} />}
+      {panel.kind === "containers" && localEngine && (
+        <ContainersPanel of={THIS_MACHINE_PANEL} onOpen={(container) => openLocalContainer(container)} onClose={() => setPanel(HIDDEN)} />
+      )}
+      {panel.kind === "kubernetes" && (localKubectl || kubeOf.kind === "cluster") && (
+        <PodsPanel
+          key={kubeOf.kind === "cluster" ? `cluster-${kubeOpened}` : "local"}
+          of={kubeOf}
+          onOpenPod={(pod) => openPod(hostOf(kubeOf), pod, "tab")}
+          onOpenAll={(context, namespace, workload, agreed) => openWorkload(hostOf(kubeOf), context, namespace, workload, agreed)}
+          onClose={() => setPanel(HIDDEN)}
         />
       )}
       <main className="main" aria-label={t("sessions.label")}>
@@ -825,6 +1530,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         <TabStrip
           tabs={{ ...tabs, tabs: strip }}
           states={states}
+          exchanges={exchanges}
           remoteTitles={remoteTitles}
           onActivate={(id) => setTabs((current) => ({ ...current, active: id }))}
           onClose={(id) => requestClose([id])}
@@ -838,56 +1544,134 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             if (session !== null) toggleLog(session);
           }}
           onSplit={splitPane}
+          onLocalShellBeside={(leader) => openLocalShell({ leader, direction: "row" })}
           onTile={tilePanes}
+          onContainers={(id) => setContainersFor(focusedOf(tabsRef.current.groups, id))}
+          onPods={(id) => setPodsFor(focusedOf(tabsRef.current.groups, id))}
           splitTabs={new Set(tabs.groups.keys())}
           windows={windows}
           onMoveToWindow={(id, to) => void moveToWindow(panesOf(tabsRef.current.groups, id), to)}
           onToggleFiles={(id) => setTabs((current) => withFilesPanel(current, id, !current.tabs.find((tab) => tab.id === id)?.filesPanel))}
           onMove={(id, to) => setTabs((current) => moved(current, id, to))}
+          groupMenu={groupMenu}
+          gridMenu={gridMenu}
+          groupOfTab={(id) => {
+            for (const session of sessionsOfTab(id)) {
+              const group = groupOf(inputGroups, session);
+              if (group) return group.group;
+            }
+            return null;
+          }}
         />
+        {/* The snippets pinned as buttons, for the session in front (SSH-73, WORK-9). */}
+        {active && pinned.length > 0 && (
+          <div className="snippet-bar" role="toolbar" aria-label={t("snippets.bar")}>
+            {pinned.map((snippet) => (
+              <button
+                key={snippet.id}
+                type="button"
+                className="button snippet-button"
+                title={snippet.keys ? `${snippet.line} (${keysText(snippet.keys, onMac())})` : snippet.line}
+                onClick={() => quickSend(snippet)}
+              >
+                {snippet.name}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="workspace">
           {strip.map(({ id }) => {
             const group = tabs.groups.get(id);
             const focused = group?.focused ?? id;
             const content = (paneId: number, shown: boolean) => {
               const pane = tabs.tabs.find((candidate) => candidate.id === paneId);
+              const mark = pane ? groupMark(inputGroups, sessionOf(pane)) : null;
               return pane ? (
                 // The pane the pointer goes down in takes the focus.
                 <div
                   className="pane-body"
+                  data-files={pane.session.kind === "noTerminal" || undefined}
                   data-environment={pane.environment?.tone}
                   data-environment-border={(pane.environment && settings?.environmentBorder) || undefined}
                   onPointerDownCapture={() => paneId !== focused && setTabs((now) => focusedPane(now, paneId))}
                 >
-                  {/* The server's environment type, always written (SSH-131, CONN-3). */}
-                  {pane.environment && (
+                  {/* The server's environment type, always written (SSH-131, CONN-3), and its input
+                      group's marker on every member (ADR-009). */}
+                  {(pane.environment || mark) && (
                     <div className="pane-header">
-                      <span className={`badge tone-${pane.environment.tone}`}>{pane.environment.name}</span>
+                      {pane.environment && <span className={badgeClass(pane.environment)}>{environmentName(t, pane.environment.name)}</span>}
+                      {mark && (
+                        <span className="badge tone-blue group-mark" role="status">
+                          <Icon name="inputGroup" />
+                          <span>
+                            {mark.notConnected > 0
+                              ? t("groups.markNotConnected", { group: String(mark.group), count: String(mark.size), notConnected: String(mark.notConnected) })
+                              : t("groups.mark", { group: String(mark.group), count: String(mark.size) })}
+                          </span>
+                        </span>
+                      )}
+                      {/* The one action that takes this member out of its group (WORK-4). */}
+                      {mark && (
+                        <button
+                          type="button"
+                          className="icon-button group-leave"
+                          aria-label={t("groups.leaveNamed", { group: String(mark.group) })}
+                          title={t("groups.leaveNamed", { group: String(mark.group) })}
+                          onClick={() => leaveGroup([sessionOf(pane) ?? -1])}
+                        >
+                          <Icon name="close" />
+                        </button>
+                      )}
                     </div>
                   )}
-                  <TabContent
-                    tab={pane}
-                    visible={id === tabs.active && shown}
-                    focused={paneId === focused}
-                    states={states}
-                    legacy={legacy}
-                    notices={notices}
-                    notSaved={notSaved}
-                    onDismissNotSaved={dismissNotSaved}
-                    logFailed={logFailed}
-                    onDismissLogFailed={dismissLogFailed}
-                    logs={logs}
-                    logsOpen={logsOpen}
-                    onToggleLog={toggleLog}
-                    onLog={setLogOf}
-                    settings={settings}
-                    scheme={chooseScheme(schemes, tabSchemes.get(paneId) ?? null, settings?.scheme ?? SYSTEM_SCHEME)}
-                    searchAsked={searchAsked.pane === paneId ? searchAsked.times : 0}
-                    onTitle={(session, text) => setTabs((current) => withRemoteTitle(current, session, text))}
-                    onSaveQuick={(target) => setSavingQuick({ tab: paneId, target })}
-                    onKnownHosts={openKnownHosts}
-                    onConnect={() => connectWaiting(paneId)}
-                  />
+                  <div className="pane-content">
+                    <div className="pane-session">
+                      <TabContent
+                        tab={pane}
+                        visible={id === tabs.active && shown}
+                        focused={paneId === focused}
+                        states={states}
+                        legacy={legacy}
+                        notices={notices}
+                        exchanges={exchanges}
+                        notSaved={notSaved}
+                        onDismissNotSaved={dismissNotSaved}
+                        logFailed={logFailed}
+                        onDismissLogFailed={dismissLogFailed}
+                        logs={logs}
+                        logsOpen={logsOpen}
+                        onToggleLog={toggleLog}
+                        onLog={setLogOf}
+                        settings={settings}
+                        scheme={chooseScheme(schemes, tabSchemes.get(paneId) ?? null, settings?.scheme ?? SYSTEM_SCHEME)}
+                        searchAsked={searchAsked.pane === paneId ? searchAsked.times : 0}
+                        onTitle={(session, text) => setTabs((current) => withRemoteTitle(current, session, text))}
+                        onSaveQuick={(target) => setSavingQuick({ tab: paneId, target })}
+                        onKnownHosts={openKnownHosts}
+                        onConnect={() => connectWaiting(paneId)}
+                        onShowFiles={() => setTabs((current) => withFilesPanel(current, paneId, true))}
+                        onShowTransfers={() => setPanel(TRANSFERS)}
+                        groupSize={mark?.size ?? null}
+                      />
+                    </div>
+                    {containersFor === paneId && !pane.container && !pane.pod && (
+                      <ContainersPanel
+                        of={{ kind: "host", tab: pane }}
+                        onOpen={(container, where) => openContainer(pane, container, where)}
+                        onFiles={(container, where) => openContainerFiles(pane, container, where)}
+                        onClose={() => setContainersFor(null)}
+                      />
+                    )}
+                    {podsFor === paneId && !pane.container && !pane.pod && pane.quick === null && pane.protocol === "ssh" && (
+                      <PodsPanel
+                        of={{ kind: "host", tab: pane }}
+                        onOpenPod={(pod, where) => openPod(pane, pod, where)}
+                        onFiles={(pod, where) => openPodFiles(pane, pod, where)}
+                        onOpenAll={(context, namespace, workload, agreed) => openWorkload(pane, context, namespace, workload, agreed)}
+                        onClose={() => setPodsFor(null)}
+                      />
+                    )}
+                  </div>
                 </div>
               ) : null;
             };
@@ -916,24 +1700,77 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
               </div>
             );
           })}
-          {!active && <EmptyState icon="session" title={t("sessions.emptyTitle")} text={t("sessions.emptyText")} />}
+          {!active && <WelcomeScreen onCommand={runCommand} />}
         </div>
+        {commandBarOpen && (
+          <CommandBar
+            sessions={[...states].map(([session, state]) => `${session}:${state.state}`).join(",")}
+            onClose={() => setCommandBarOpen(false)}
+          />
+        )}
       </main>
       <Prompts />
+      {sendingSnippet && (
+        <SnippetDialog
+          snippet={sendingSnippet}
+          front={frontSession()}
+          sessions={[...states].map(([session, state]) => `${session}:${state.state}`).join(",")}
+          onClose={() => setSendingSnippet(null)}
+        />
+      )}
+      {runner && <RunnerDialog folder={runner.folder} snippets={snippets} onClose={() => setRunner(null)} />}
       {paletteOpen && (
         <CommandPalette
+          snippets={snippets}
+          onSnippet={(snippet) => {
+            setPaletteOpen(false);
+            requestAnimationFrame(() => setSendingSnippet(snippet));
+          }}
           hasTab={tabs.active !== null}
+          hidden={[...(localEngine ? [] : (["local_containers"] as const)), ...(localKubectl ? [] : (["kubernetes_panel"] as const))]}
+          atHand={atHand}
           onCancel={() => setPaletteOpen(false)}
+          onOpenServer={(connection) => {
+            setPaletteOpen(false);
+            requestAnimationFrame(() => void openAtHandRef.current(connection));
+          }}
           onRun={(id) => {
             setPaletteOpen(false);
             // After the palette has closed, so what the command opens takes the focus.
             requestAnimationFrame(() => runRef.current(id));
           }}
+          onTool={(key, tool) => {
+            setPaletteOpen(false);
+            startToolOf(key, tool);
+          }}
+        />
+      )}
+      {reviewing && (
+        <ReviewChanges
+          root={reviewing.root}
+          name={reviewing.name}
+          onClose={(accepted) => {
+            setReviewing(null);
+            if (accepted) reviewing.then();
+          }}
+        />
+      )}
+      {askingCluster && (
+        <MissingValues
+          of={{ kind: "cluster", key: askingCluster.cluster.key }}
+          name={askingCluster.cluster.listing.kind === "cluster" ? askingCluster.cluster.listing.name : askingCluster.cluster.key.id}
+          missing={{ variables: [...askingCluster.names], secrets: [] }}
+          onCancel={() => setAskingCluster(null)}
+          onSaved={() => {
+            const { cluster } = askingCluster;
+            setAskingCluster(null);
+            void openCluster(cluster);
+          }}
         />
       )}
       {asking && (
         <MissingValues
-          connectionKey={asking.connection.key}
+          of={{ kind: "connection", key: asking.connection.key }}
           name={displayName(asking.connection)}
           missing={asking.missing}
           onCancel={() => setAsking(null)}
@@ -982,6 +1819,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
               setSchemes((current) => current.map((scheme) => (scheme.id === id ? { ...scheme, colors } : scheme)))
             }
             onSchemesChanged={reloadSchemes}
+            onSnippetsChanged={reloadSnippets}
           />
         ) : (
           <SettingsUnavailable onClose={() => setSettingsOpen(null)} />
@@ -1006,6 +1844,35 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           }}
         />
       )}
+      {grouping.kind === "asking" && (
+        <GroupQuestion
+          names={grouping.asking.map((asked) => asked.name)}
+          size={grouping.size}
+          onCancel={() => void answerJoin(false)}
+          onJoin={() => void answerJoin(true)}
+        />
+      )}
+      {openingMany !== null && (
+        <OpenManyQuestion
+          asked={openingMany}
+          onCancel={() => setOpeningMany(null)}
+          onOpen={() => {
+            const asked = openingMany;
+            setOpeningMany(null);
+            void openMany(asked);
+          }}
+        />
+      )}
+      {grouping.kind === "failed" && (
+        <Dialog title={t("groups.failedTitle")} size="sm" onCancel={() => setGrouping({ kind: "none" })}>
+          <p className="dialog-text">{grouping.text}</p>
+          <div className="dialog-actions">
+            <button type="button" className="button button-primary" onClick={() => setGrouping({ kind: "none" })}>
+              {t("groups.close")}
+            </button>
+          </div>
+        </Dialog>
+      )}
       {renaming !== null && (
         <RenameTab
           initial={tabs.tabs.find((tab) => tab.id === renaming)?.customName ?? ""}
@@ -1018,6 +1885,65 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         />
       )}
     </div>
+  );
+}
+
+/** What joining an input group needs from the person: nothing, a yes for the servers that ask
+ *  first (named, with the group's size once they join), or to read why it failed. */
+type Grouping =
+  | { readonly kind: "none" }
+  | {
+      readonly kind: "asking";
+      readonly group: number | null;
+      readonly asking: readonly { readonly session: number; readonly name: string }[];
+      /** Servers that ask their own question after this one, in turn (SSH-138). */
+      readonly next: readonly { readonly session: number; readonly name: string }[];
+      readonly size: number;
+    }
+  | { readonly kind: "failed"; readonly text: string };
+
+/** "Join the input group?" before a server that asks first (a production one) joins: it names
+ *  each, and says how many sessions what is typed will reach. Cancel has the focus. */
+function GroupQuestion({ names, size, onCancel, onJoin }: { names: readonly string[]; size: number; onCancel: () => void; onJoin: () => void }) {
+  const { t } = useTranslation("shell");
+  return (
+    <Dialog title={t("groups.askTitle")} size="sm" onCancel={onCancel}>
+      <p className="dialog-text">{t("groups.askBody", { names: names.join(", "), count: String(size) })}</p>
+      <div className="dialog-actions">
+        <button type="button" className="button" data-autofocus onClick={onCancel}>
+          {t("dialog.cancel")}
+        </button>
+        <button type="button" className="button button-danger" onClick={onJoin}>
+          {t("groups.askJoin")}
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
+/** "Open N servers?" above the number the settings say (SSH-138): how they open, and the list
+ *  of every one. Cancel has the focus. */
+function OpenManyQuestion({ asked, onCancel, onOpen }: { asked: OpenMany; onCancel: () => void; onOpen: () => void }) {
+  const { t } = useTranslation("shell");
+  const count = String(asked.servers.length);
+  const as = asked.as === "tabs" ? t("openMany.asTabs") : asked.group ? t("openMany.asGroup") : t("openMany.asGrid");
+  return (
+    <Dialog title={t("openMany.askTitle", { count })} size="sm" onCancel={onCancel}>
+      <p className="dialog-text">{t("openMany.askBody", { as })}</p>
+      <ul className="open-many-list">
+        {asked.servers.map((connection) => (
+          <li key={keyText(connection.key)}>{displayName(connection)}</li>
+        ))}
+      </ul>
+      <div className="dialog-actions">
+        <button type="button" className="button" data-autofocus onClick={onCancel}>
+          {t("dialog.cancel")}
+        </button>
+        <button type="button" className="button button-primary" onClick={onOpen}>
+          {t("openMany.open", { count })}
+        </button>
+      </div>
+    </Dialog>
   );
 }
 
@@ -1121,6 +2047,7 @@ function TabContent({
   states,
   legacy,
   notices,
+  exchanges,
   notSaved,
   onDismissNotSaved,
   logFailed,
@@ -1136,6 +2063,9 @@ function TabContent({
   onSaveQuick,
   onKnownHosts,
   onConnect,
+  onShowFiles,
+  onShowTransfers,
+  groupSize,
 }: {
   tab: Tab;
   visible: boolean;
@@ -1145,6 +2075,8 @@ function TabContent({
   legacy: ReadonlyMap<number, readonly string[]>;
   /** What each session's options did (SSH-71). */
   notices: ReadonlyMap<number, readonly SessionNoticeItem[]>;
+  /** The key exchange each hop of each session agreed (AUTH-10). */
+  exchanges: ReadonlyMap<number, readonly KeyExchangeItem[]>;
   /** Why the keychain did not keep the password a session's person asked to remember. */
   notSaved: ReadonlyMap<number, string>;
   onDismissNotSaved: (session: number) => void;
@@ -1168,6 +2100,13 @@ function TabContent({
   onKnownHosts: (host: string) => void;
   /** Connects a pane restored from the last run. */
   onConnect: () => void;
+  /** Shows the files panel beside its terminal (SSH-58). */
+  onShowFiles: () => void;
+  /** Shows the transfers panel (SSH-150: files dropped on the terminal were queued). */
+  onShowTransfers: () => void;
+  /** How many sessions its input group has, when it is in one (ADR-009): a paste of several
+   *  lines says so. */
+  groupSize: number | null;
 }) {
   const { t } = useTranslation("shell");
   const session = tab.session;
@@ -1184,7 +2123,7 @@ function TabContent({
     case "opening":
       return <p className="session-status">{t("session.opening")}</p>;
     case "noTerminal":
-      return <FileExplorer connection={tab.key} name={tab.name} />;
+      return <FileExplorer connection={tab.key} name={tab.name} inside={filesInside(tab)} />;
     case "refused":
       return (
         <p className="session-status session-trouble" role="alert">
@@ -1200,6 +2139,10 @@ function TabContent({
       const unsaved = notSaved.get(session.session) ?? null;
       const said = (notices.get(session.session) ?? []).map(noticeText);
       const unlogged = logFailed.get(session.session) ?? null;
+      // What the session agreed (AUTH-10): a padlock beside its status. Closed and green with a
+      // post-quantum key exchange, closed and amber with an exclamation mark without one, open
+      // and red on a legacy algorithm; pointed at, it says which and what it means.
+      const exchange = exchangeIndicator(t, exchanges.get(session.session) ?? [], weak);
       return (
         <>
           {tab.quick && (
@@ -1277,22 +2220,21 @@ function TabContent({
           )}
           {/* A refused key never connected: there is no terminal to show under it. */}
           {settings && !refused && (
-            <div className="tab-split">
-              <TerminalView
-                session={session.session}
-                colors={scheme.scheme ? terminalColors(scheme.scheme.colors) : null}
-                visible={visible}
-                focused={focused}
-                settings={settings}
-                label={tab.name}
-                guardedType={tab.guardedType}
-                tint={settings.environmentTint ? (tab.environment?.tone ?? null) : null}
-                searchAsked={searchAsked}
-                onTitle={(title) => onTitle(session.session, title)}
-              />
-              {/* Beside the terminal, on the session's connection when it can be (ADR-021). */}
-              {tab.filesPanel && <FileExplorer connection={tab.key} name={tab.name} />}
-            </div>
+            <TerminalWithFiles
+              session={session.session}
+              colors={scheme.scheme ? terminalColors(scheme.scheme.colors) : null}
+              visible={visible}
+              focused={focused}
+              settings={settings}
+              label={tab.name}
+              guardedType={tab.guardedType}
+              groupSize={groupSize}
+              tint={settings.environmentTint ? (tab.environment?.tone ?? null) : null}
+              searchAsked={searchAsked}
+              onTitle={(title) => onTitle(session.session, title)}
+              files={hasFiles(tab) ? { connection: tab.key, name: tab.name, inside: filesInside(tab), shown: tab.filesPanel, onShow: onShowFiles } : null}
+              onShowTransfers={onShowTransfers}
+            />
           )}
           {logsOpen.has(session.session) && (
             <LogPanel
@@ -1306,6 +2248,17 @@ function TabContent({
             <p className={isTrouble(state) ? "session-status session-trouble" : "session-status"} role="status">
               {isTrouble(state) && <Icon name="error" />}
               <span>{sayText(t, text)}</span>
+              {exchange !== null && !isTrouble(state) && (
+                <span
+                  className="session-exchange"
+                  role="img"
+                  data-tone={exchange.tone}
+                  aria-label={exchange.label}
+                  title={exchange.detail}
+                >
+                  <Icon name={PADLOCKS[exchange.tone]} />
+                </span>
+              )}
             </p>
           )}
         </>

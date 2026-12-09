@@ -33,7 +33,8 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   `delete_personal_server` removes a server's file, loaded or not (SSH-21); nothing refers to
   a server by id yet, so nothing is refused (CONN-6's refusal arrives with what does).
 - `settings.rs` (SSH-48): `ssh/settings.toml`, the person's preferences: `Settings`, every
-  field defaulted, checked by `Settings::invalid` (ranges, the window title's placeholders),
+  field defaulted, checked by `Settings::invalid` (ranges, the window title's placeholders, a
+  control character in a program: `x_server.program`, `kubernetes.kubectl`, `files.editor`),
   `load_settings` and `save_settings` (atomic, keeping comments, refusing to rewrite a file
   that does not load), and `settings_schema`.
 - `tree.rs` (SSH-35): `Config::environment_badge`, a server's `env` named as the tree shows it
@@ -51,12 +52,23 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   off. Waivers are SpelaionDB's editor's only and never loosen `guarded`. The personal layer
   is loaded; team layers are not, because no folder is trusted yet: SSH-39 loads them and
   passes the trusted ones to `resolve_type`, and a trusted folder's broken file then holds
-  back the typed servers it touches.
+  back the typed servers it touches. A type's name is an `EnvironmentName` (ADR-027, SSH-187):
+  `BuiltIn { id: BuiltInType }` when no layer names a built-in type or the name a layer gives
+  is exactly its English one (`BuiltInType::english_name`, trimmed), else `Written { text }`
+  (a type of the files' own with no name is written as its id). Each interface words a
+  built-in name from its own texts; `english()` and `Display` are the CLI's and MCP's.
 
 - Port knocking (SSH-121): `knock` (a list of `KnockStep`) and `knock_pause_ms` in a server's
   file or a folder's, inherited like any field; `port_knock` in `config.rs` makes the
   connection's `PortKnock` and refuses it when the route starts with a proxy or a command
   (`docs/configuration.md` says why). SSH-33 gives `port_knock` the real route.
+- Port forwards (SSH-68): `forwards` (a list of `ForwardEntry`: `type`, `port`, `to_host`,
+  `to_port`, and `with_session` of SSH-174, written only when `true`) in a server's file or a
+  folder's, inherited as a list that replaces;
+  `checked_forwards` in `config.rs` gives `ResolvedConnection::forwards` and refuses a local or
+  remote one without where it goes, a dynamic one with it, and a Telnet server's. `save.rs`
+  writes `[[forwards]]` tables saved again as one `forwards = [{ … }]` line, the key spaced as
+  any other (`tests/forwards.rs`, `save.rs`'s tests).
 
 - `password = { secret = "keychain" }` (SSH-34): a personal server's own entry,
   `server_password_entry` (`ssh~/<id>/password`), as `SecretRef::Keychain`; the core reads
@@ -103,7 +115,7 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   does not load. `key_passphrase_entry` names a key passphrase's keychain entry,
   `key:<canonical path>`, as SpelaionDB's ADR-090 does.
 - `trust.rs` (SSH-39): `ssh/trusted-folders.toml` (`TrustFile`: per folder root, snapshots of
-  servers, folder files and profiles as flattened `field = TOML value` pairs, the types'
+  servers, folder files, profiles and clusters as flattened `field = TOML value` pairs, the types'
   safeguards, `known_hosts` entries). `Config::resolve_with` gates a team server: not in the
   file is `Untrusted`; `Config::review` compares the server, every `_folder.toml` above it,
   its profile in the folder, the types and the folder's `known_hosts` (entry by entry), and
@@ -129,6 +141,25 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   named by a missing variable is not known yet: its secrets come on the next ask.
   `remove_user_variable` drops one key of `[vars]` with `toml_edit`, keeping the rest of the
   file (SpelaionDB's too) and never rewriting one that does not load.
+- `snippets.rs` (SSH-73, WORK-9): `ssh/snippets/` of the personal folder, walked as `servers/`
+  is (`find_servers`; a `_folder.toml` there is a problem). `SnippetFile` is
+  `deny_unknown_fields`; `parse_snippet` checks the line (one line, only `${server.*}` and
+  `$$`) and the keys (`settings::shortcut_problem`). `expand_snippet` replaces the variables for
+  one session's `ServerValues` and refuses a value that would add a control character
+  (`SnippetError::ControlCharacter`; a line that is not a snippet's is `Invalid(SnippetProblem)`,
+  as `check_snippet_line` gives it). A
+  security barrier (SSH-238, SSH-245): `ServerValues::name_from` and `server_from` (`ValuesFrom`,
+  default `Elsewhere`) say who wrote the values, and a value not the person's goes in only when
+  `value_refusal` (the allowlist: not empty, no leading `-` or `@`, not only dots, ASCII letters,
+  digits and `. _ - : @`) finds nothing, each tag alone; otherwise `SnippetError::Refused {
+  session, field, reason }`. Checked per value before it goes in, never on the finished line, and never
+  changed to pass. Its unit tests try every character the item lists in each variable.
+  `save_snippet`, `delete_snippet`, `export_snippets` and `import_snippets` (free ids only) write
+  whole files atomically. Schemas: `snippet.schema.json`, `snippets-export.schema.json`.
+  `tests/snippets.rs`.
+- `[session] login_commands` (SSH-73, TERM-11): `Field::SessionLoginCommands`, inherited as a
+  whole list, SSH only, variables replaced (`texts_mut`), each line checked in resolution.
+  `tests/login_commands.rs`.
 - `tools.rs` (SSH-127, ADR-018): `ssh/tools.toml` in the personal folder only (`load_tools`,
   `deny_unknown_fields`, names and placeholders checked, `{password}` and the like refused),
   and `built_in()`: `rdp`, `vnc` and `browser` for each system. A person's tool of the same
@@ -136,7 +167,12 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   `check_server::tool_uses`; a server that opens in a tool needs no `user`. Its definitions
   are looked up in `resolve_with`, never from a team folder's files. `Field::Tools` is a
   list, replaced whole. A tool's `time_limit` (seconds, 1 to 3600, 60 by default) is for
-  running before connecting.
+  running before connecting. SSH-128 adds a web page's `scheme` (`http`/`https`) and `path`
+  (`web_path_problem`: `/` first, a web address's characters only, so nothing a program could
+  misread reaches its argument; `tests/tools.rs` tries a space, a quote, a backslash, a new
+  line and an option), `default_port` (443 over `https` for a tool whose own port is 80), and
+  `read_own_tools` / `save_own_tools` for Settings' Tools: one check (`own_tools_problem`) for
+  loading and saving, `toml_edit` keeping comments, a file that does not load never overwritten.
 - `before_connect.rs` (SSH-129): a server's `before_connect` (`Field::BeforeConnect`, a single
   value; `""` is none) is checked in `config::before_connect`, and its definition is looked up
   in `resolve_with` among the person's own tools only (`!built_in`). `ssh/before-connect.toml`
@@ -196,14 +232,57 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   it (one that serves SpelaionDB alone is not an error). A finding points at the key's line
   with `toml_edit::Document` spans, in the file the value came from.
 
+- `import.rs` (CONN-7): what every import gives, `ConnectionImport { servers, profiles,
+  notes }`, `profile_name` (an equal profile is shared, a different one with the same name
+  gets a number) and `save_import`, which writes profiles first, then servers, keeping any
+  file already there, and skips a server whose profile failed.
 - `import_openssh.rs` (SSH-69, CONN-7): `import_openssh(text, folder)` parses an OpenSSH
   `config` into blocks (global, `Host` patterns, `Match`) with `ssh`'s first-value rule per
-  host (`effective`), and gives `OpenSshImport { servers, profiles, notes }` without touching
-  the disk. `hops_of` turns a `ProxyJump` into `ProfileHop`s, recursively through each jump's
-  own options, with a circle refused. Profiles with the same hops are shared. `save_openssh_import`
-  writes profiles first, then servers, keeping any file already there, and skips a server
-  whose profile failed. Every text written to a field with variables goes through `literal`
-  (`$` → `$$`). Tested over `tests/fixtures/openssh/config`.
+  host (`effective`) without touching the disk. `hops_of` turns a `ProxyJump` into
+  `ProfileHop`s, recursively through each jump's own options, with a circle refused. Every
+  text written to a field with variables goes through `literal` (`$` → `$$`). Tested over
+  `tests/fixtures/openssh/config`.
+- `import_putty.rs` (SSH-70, CONN-7): `putty_sessions_from_reg` reads a registry export
+  (UTF-16 with its BOM or UTF-8, `REGEDIT4` or version 5) and `putty_sessions_from_dir` the
+  Unix folder, both into `PuttySession`s with PuTTY's name escaping undone; `import_putty`
+  maps them. The live registry is never read: no crate that calls the system's registry API
+  (the proposed rule of ADR-030/032 on crates whose work is unsafe calls). A proxy that is a
+  program (Telnet, a local command, exec, subsystem) or SOCKS 4 refuses the session; a stored
+  `ProxyPassword` becomes `PasswordRef "keychain"` and a note. Tested over
+  `tests/fixtures/putty/sessions.reg`, made up.
+- `import_winsshterm.rs` (SSH-70, CONN-7): `import_winsshterm(text, folder)` reads
+  `connections.xml` with `roxmltree` (no unsafe; a DTD is refused), its `Container`s as
+  folders. `KNOWN` lists the attributes read; any other is named in the report, never its
+  value. The encrypted `Password` is never decoded. Tested over
+  `tests/fixtures/winsshterm/connections.xml`, made up from the format's public description:
+  never the owner's real file.
+
+- `clusters.rs` (SSH-102, CONT-11): `clusters/<id>.toml` in every layer (`ClusterFile`,
+  `deny_unknown_fields`; `parse_cluster` refuses a `kubectl` or a `kubeconfig` saying why),
+  walked with `find_servers` (a `_folder.toml` there is a problem). `Config::clusters`,
+  `cluster`, `resolve_cluster(_with)`: the trust gate (`cluster_review`: the entry's snapshot
+  and the types' safeguards), then the variables of `texts_mut` (context, namespace, label
+  values, workload name; never `server`, `env` or a label key) through the same `Replacer`,
+  then `check_cluster`, which mirrors the core's name checks (`kube.rs`) and keeps each reason's
+  field for `check`. `server` is a server of the entry's own layer. Snapshots are in
+  `TrustedFolder::clusters`; `ReviewItem::Cluster` in the folder review and `accept_items`;
+  `check_team_folder` checks each entry with a stand-in per variable (`CheckReport::clusters`).
+  `Config::save_cluster(key, file)` (SSH-199) writes one as `save_server` does: the same gates
+  in a team folder (open, writable, trusted, the entry `cluster_unchanged`), then that entry's
+  snapshot only; `save::save_cluster` keeps the file's comments and writes `selector` and
+  `workload` inline. `new_cluster_id_in` picks a free id under the layer's `clusters/`.
+  `tests/saving_clusters.rs` tries each refusal.
+
+- **Local shells** (SSH-108, WORK-8): `Protocol::Local`, a server file with no `host` and its
+  own `program` and `args` (a folder cannot give them). `parse_server` requires `host` unless the
+  file itself says `protocol = "local"`; the schema says the same with an `if`/`else`.
+  `Config::resolve_with` returns `ResolveError::LocalShell` as soon as the inherited protocol is
+  local, so every gate built on `resolve` (sessions, files, forwards, agents) refuses it;
+  `agent_servers`/`agent_connections` filter it out. `resolve_local` refuses a team key first
+  (`LOCAL_IN_TEAM_FOLDER`, also `check_server`'s answer for a team file), then
+  `local_shell_problems` refuses every server-only field. `Settings::local_shell` is
+  `[local_shell]`; `QuickTarget::protocol` is a `RemoteProtocol`, so the quick connection never
+  names a local shell. `tests/local_shell.rs`.
 
 Still to come: SSH-60 (`ssh/agents.toml`).
 

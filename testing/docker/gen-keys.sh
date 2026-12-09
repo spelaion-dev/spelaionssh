@@ -87,7 +87,7 @@ host_key bastion1 "ed25519 ecdsa rsa" "[127.0.0.1]:24221"
 host_key bastion2 ed25519 bastion2 "[bastion2]:2200" "[bastion2]:2201" \
   "[bastion2]:2210" "[bastion2]:2211" "[bastion2]:2212" "[bastion2]:2213" \
   "[bastion2]:2214" "[bastion2]:2215" "[bastion2]:2216" "[bastion2]:2217"
-host_key target ed25519 target "[127.0.0.1]:24222"
+host_key target ed25519 target "[127.0.0.1]:24222" "[127.0.0.1]:24225" "[127.0.0.1]:24226"
 host_key target-nosftp ed25519 target-nosftp "[127.0.0.1]:24223"
 host_key dockerhost ed25519 dockerhost "[127.0.0.1]:24250"
 host_key kubehost ed25519 kubehost "[127.0.0.1]:24261"
@@ -105,6 +105,32 @@ client_key id_cert "" spelaion-test-cert -t ed25519
 cert=hostkeys/target/ssh_host_ed25519_key-cert.pub
 [ -f "$cert" ] || ssh-keygen -q -s host_ca -h -I target -n target,127.0.0.1,localhost \
   -V always:forever hostkeys/target/ssh_host_ed25519_key.pub
+
+# TLS for dockerhost's Docker daemon on 127.0.0.1:24251 (SSH-98), so a test points this
+# machine's `docker` at it (DOCKER_HOST, DOCKER_TLS_VERIFY, DOCKER_CERT_PATH=keys/dockertls)
+# and never at the machine's own engine. The daemon takes only a client certificate of this
+# authority: an open port would be root on a privileged container to any program here.
+#   dockertls/ca.pem, server-cert.pem, server-key.pem   the authority and the daemon's pair
+#   dockertls/cert.pem, key.pem                         the client's pair, as Docker names it
+mkdir -p dockertls
+if [ ! -f dockertls/key.pem ]; then
+  (
+    cd dockertls
+    openssl genrsa -out ca-key.pem 3072 2>/dev/null
+    openssl req -new -x509 -days 3650 -key ca-key.pem -subj /CN=spelaion-test-docker-ca -out ca.pem
+    openssl genrsa -out server-key.pem 3072 2>/dev/null
+    openssl req -new -key server-key.pem -subj /CN=dockerhost -out server.csr
+    printf 'subjectAltName=IP:127.0.0.1,DNS:localhost,DNS:dockerhost\nextendedKeyUsage=serverAuth\n' > server.ext
+    openssl x509 -req -days 3650 -in server.csr -CA ca.pem -CAkey ca-key.pem -CAcreateserial \
+      -extfile server.ext -out server-cert.pem 2>/dev/null
+    openssl genrsa -out key.pem 3072 2>/dev/null
+    openssl req -new -key key.pem -subj /CN=spelaion-test-client -out client.csr
+    printf 'extendedKeyUsage=clientAuth\n' > client.ext
+    openssl x509 -req -days 3650 -in client.csr -CA ca.pem -CAkey ca-key.pem -CAcreateserial \
+      -extfile client.ext -out cert.pem 2>/dev/null
+    rm -f server.csr client.csr server.ext client.ext ca.srl
+  )
+fi
 
 # The files belong to whoever owns this folder, not to the container's root, so the tests can
 # read them; private keys are then readable only by that owner, as OpenSSH's client wants.

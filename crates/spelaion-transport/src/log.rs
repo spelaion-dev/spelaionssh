@@ -150,8 +150,16 @@ impl fmt::Display for LogEvent {
                     algorithms.host_key,
                     algorithms.cipher
                 )?;
+                if algorithms.server_cipher != algorithms.cipher {
+                    write!(f, " (from the server {})", algorithms.server_cipher)?;
+                }
                 if let Some(mac) = &algorithms.mac {
                     write!(f, ", MAC {mac}")?;
+                }
+                if algorithms.post_quantum_key_exchange() {
+                    write!(f, " (post-quantum key exchange)")?;
+                } else {
+                    write!(f, " (key exchange not post-quantum)")?;
                 }
                 let legacy = algorithms.legacy();
                 if !legacy.is_empty() {

@@ -6,6 +6,8 @@
 //   awaited), as JSON.
 // - `typeInto(selector, text)`: real keystrokes into the element, as a person types.
 // - `pressEnter(selector)`: the Enter key in the element.
+// - `pressKey(selector, key, { shift, ctrl })`: a key that moves the focus, pressed in the
+//   element as a person presses it (Tab moves the focus as the browser does): one of `KEYS`.
 // - `screenshot(file)`: a PNG of the window.
 // - `switchTo(label)`: drive the app's window `label` from now on (`main`, `window-1`…): the
 //   one whose page says so, waited for while it opens (SSH-41).
@@ -14,10 +16,23 @@
 // - `ended()`: whether the app itself has ended (SSH-46).
 // - `killApp()`: ends the app at once, as a crash would: nothing of it runs its exit.
 // - `quit()`: ends the session and the app.
+// - `windowSize()` and `resizeWindow(width, height)`: the outer size of the window driven, in
+//   pixels, and setting it; `null` and `false` where the driver cannot (CDP: WebView2 has no
+//   such command). For the measurement of PERF-4 at 120 columns (scripts/measure.mjs, SSH-181).
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+
+/** The keys `pressKey` presses: the CDP virtual key code and the WebDriver code of each. */
+const KEYS = {
+  Tab: { code: 9, webdriver: "" },
+  ArrowUp: { code: 38, webdriver: "" },
+  ArrowDown: { code: 40, webdriver: "" },
+  Home: { code: 36, webdriver: "" },
+  End: { code: 35, webdriver: "" },
+  F6: { code: 117, webdriver: "" },
+};
 
 /** Polls `probe` until it returns a value that is not undefined, or fails after `ms`. */
 async function until(what, ms, probe) {
@@ -77,6 +92,46 @@ function diagnose(port, env, log) {
 
 /** WebView2 over CDP: the app is started with a remote debugging port of its own. */
 export async function cdp({ app, env, port, log }) {
+  // Every window's page, as the debugging port lists them.
+  const pages = async () => {
+    for (const host of ["127.0.0.1", "[::1]"]) {
+      try {
+        const listed = await (await fetch(`http://${host}:${port}/json`)).json();
+        return listed.filter((p) => p.type === "page" && !p.url.startsWith("devtools:"));
+      } catch {
+        // Not this address.
+      }
+    }
+    return [];
+  };
+  /** What answers on the port before the app starts, or `null`. */
+  async function listening() {
+    for (const host of ["127.0.0.1", "[::1]"]) {
+      try {
+        const listed = await (await fetch(`http://${host}:${port}/json/version`, { signal: AbortSignal.timeout(2_000) })).json();
+        return listed.Browser ?? "a debugging port";
+      } catch {
+        // Nothing there.
+      }
+    }
+    return null;
+  }
+  // Something already answers on the port: another copy of the app (another session's smoke,
+  // built with the same port) would be the one driven, its windows clicked and closed. Seen with
+  // several worktrees running the smoke at once; each needs a port of its own (SMOKE_CDP_PORT,
+  // at the build and at the run). A restart's earlier app may hold it a moment after it ended
+  // (WebView2's processes end after the app's), so it is given 10 s to let go.
+  let answering = await listening();
+  for (const deadline = Date.now() + 10_000; answering !== null && Date.now() < deadline; ) {
+    await new Promise((done) => setTimeout(done, 500));
+    answering = await listening();
+  }
+  if (answering !== null) {
+    throw new Error(
+      `port ${port} already answers (${answering}): another app's WebView2 would be driven. ` +
+        "Build and run with a free SMOKE_CDP_PORT (scripts/full-smoke.ps1 picks one).",
+    );
+  }
   const child = spawn(app, [], {
     env: {
       ...env,
@@ -92,18 +147,6 @@ export async function cdp({ app, env, port, log }) {
       resolve(code);
     }),
   );
-  // Every window's page, as the debugging port lists them.
-  const pages = async () => {
-    for (const host of ["127.0.0.1", "[::1]"]) {
-      try {
-        const listed = await (await fetch(`http://${host}:${port}/json`)).json();
-        return listed.filter((p) => p.type === "page" && !p.url.startsWith("devtools:"));
-      } catch {
-        // Not this address.
-      }
-    }
-    return [];
-  };
   let page;
   try {
     page = await until("the app's page over CDP", 120_000, async () => (await pages())[0]);
@@ -192,9 +235,22 @@ export async function cdp({ app, env, port, log }) {
         });
       }
     },
+    async pressKey(selector, key, { shift = false, ctrl = false } = {}) {
+      const { code } = KEYS[key];
+      await focus(selector);
+      for (const type of ["rawKeyDown", "keyUp"]) {
+        await call("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: code, modifiers: (ctrl ? 2 : 0) | (shift ? 8 : 0) });
+      }
+    },
     async screenshot(file) {
       const result = await call("Page.captureScreenshot", { format: "png" });
       writeFileSync(file, Buffer.from(result.data, "base64"));
+    },
+    async windowSize() {
+      return null;
+    },
+    async resizeWindow() {
+      return false;
     },
     async switchTo(label) {
       const found = await until(`the window "${label}" over CDP`, 30_000, () => windowPage(label));
@@ -230,8 +286,10 @@ export async function cdp({ app, env, port, log }) {
 }
 
 /** WebKitWebDriver through tauri-driver, started here with `env` so that the app, which it
- *  starts, inherits it. `nativeDriver` is WebKitWebDriver's path when it is not on PATH. */
-export async function webdriver({ app, env, port, tauriDriver, nativeDriver, log }) {
+ *  starts, inherits it. `nativeDriver` is WebKitWebDriver's path when it is not on PATH.
+ *  `scriptTimeoutMs`, when given, replaces WebDriver's 30 s for one `evaluate` (the measurement's
+ *  key presses take longer). */
+export async function webdriver({ app, env, port, tauriDriver, nativeDriver, log, scriptTimeoutMs }) {
   const args = ["--port", String(port)];
   if (nativeDriver) args.push("--native-driver", nativeDriver);
   const server = spawn(tauriDriver, args, { env, stdio: ["ignore", "pipe", "pipe"] });
@@ -259,6 +317,7 @@ export async function webdriver({ app, env, port, tauriDriver, nativeDriver, log
   );
   const base = `/session/${session.sessionId}`;
   log(`WebDriver session ${session.sessionId}`);
+  if (scriptTimeoutMs) await request("POST", `${base}/timeouts`, { script: scriptTimeoutMs });
   const element = async (selector) => {
     const found = await request("POST", `${base}/element`, { using: "css selector", value: selector });
     return Object.values(found)[0];
@@ -283,9 +342,24 @@ export async function webdriver({ app, env, port, tauriDriver, nativeDriver, log
       const id = await element(selector);
       await request("POST", `${base}/element/${id}/value`, { text: "" });
     },
+    async pressKey(selector, key, { shift = false, ctrl = false } = {}) {
+      const id = await element(selector);
+      // A modifier is held for the keys after it until the null key lets it go.
+      const held = `${ctrl ? "" : ""}${shift ? "" : ""}`;
+      const text = held === "" ? KEYS[key].webdriver : `${held}${KEYS[key].webdriver}`;
+      await request("POST", `${base}/element/${id}/value`, { text });
+    },
     async screenshot(file) {
       const png = await request("GET", `${base}/screenshot`);
       writeFileSync(file, Buffer.from(png, "base64"));
+    },
+    async windowSize() {
+      const { width, height } = await request("GET", `${base}/window/rect`);
+      return { width, height };
+    },
+    async resizeWindow(width, height) {
+      await request("POST", `${base}/window/rect`, { width, height });
+      return true;
     },
     async switchTo(label) {
       await until(`the window "${label}" over WebDriver`, 30_000, async () => {

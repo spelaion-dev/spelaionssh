@@ -283,6 +283,7 @@ async fn settled(events: &mut Subscription<CoreEvent>, session: SessionId) -> Ve
                 | CoreEvent::SessionOnConnection { .. }
                 | CoreEvent::SessionRemoved { .. }
                 | CoreEvent::LegacyAlgorithms { .. }
+                | CoreEvent::KeyExchanges { .. }
                 | CoreEvent::SessionNotices { .. }
                 | CoreEvent::GroupChanged { .. }
                 | CoreEvent::SecretNotSaved { .. }

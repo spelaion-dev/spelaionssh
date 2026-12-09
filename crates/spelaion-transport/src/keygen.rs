@@ -24,8 +24,15 @@ pub enum KeyFileError {
     Io { path: String, message: String },
     #[error("{path}: the passphrase does not open it")]
     WrongPassphrase { path: String },
-    #[error("{path}: {message}")]
-    NotAKey { path: String, message: String },
+    /// It is not a key the key library reads, or the library could not write it: its words.
+    #[error("{path}: {detail}")]
+    NotAKey { path: String, detail: String },
+    /// Its public half is in no `.pub`, and the key has a passphrase.
+    #[error("{path}: its public half cannot be read without its passphrase")]
+    NeedsPassphrase { path: String },
+    /// The text given is not a public key: the key library's words.
+    #[error("the public key: {detail}")]
+    NotAPublicKey { detail: String },
     #[error("{path}: what was written does not read back, so nothing was replaced")]
     NotReadBack { path: String },
 }
@@ -88,7 +95,7 @@ fn read_private(path: &Path, passphrase: Option<&Secret>) -> Result<PrivateKey, 
         }
         other => KeyFileError::NotAKey {
             path: path.display().to_string(),
-            message: other.to_string(),
+            detail: other.to_string(),
         },
     })
 }
@@ -121,9 +128,9 @@ pub fn generate_key(
     passphrase: Option<&Secret>,
     comment: &str,
 ) -> Result<String, KeyFileError> {
-    let not_a_key = |message: String| KeyFileError::NotAKey {
+    let not_a_key = |detail: String| KeyFileError::NotAKey {
         path: path.display().to_string(),
-        message,
+        detail,
     };
     let public = public_path(path);
     if public.exists() {
@@ -148,13 +155,12 @@ pub fn generate_key(
 /// The public half of the key at `path`, as a line of `authorized_keys`: from its `.pub`, or
 /// the key's own public part. Nothing is asked.
 pub fn public_line(path: &Path) -> Result<String, KeyFileError> {
-    let key = public_key_of(path).ok_or_else(|| KeyFileError::NotAKey {
+    let key = public_key_of(path).ok_or_else(|| KeyFileError::NeedsPassphrase {
         path: path.display().to_string(),
-        message: "its public half cannot be read without its passphrase".into(),
     })?;
     key.to_openssh().map_err(|error| KeyFileError::NotAKey {
         path: path.display().to_string(),
-        message: error.to_string(),
+        detail: error.to_string(),
     })
 }
 
@@ -162,10 +168,7 @@ pub fn public_line(path: &Path) -> Result<String, KeyFileError> {
 /// and its comment with no control character (nothing that would make it two lines). Refused
 /// when it is not a public key.
 pub fn canonical_public_line(line: &str) -> Result<String, KeyFileError> {
-    let not_a_key = |message: String| KeyFileError::NotAKey {
-        path: "the public key".into(),
-        message,
-    };
+    let not_a_key = |detail: String| KeyFileError::NotAPublicKey { detail };
     let mut key =
         russh::keys::PublicKey::from_openssh(line.trim()).map_err(|e| not_a_key(e.to_string()))?;
     let comment: String = key
@@ -186,9 +189,9 @@ pub fn change_passphrase(
     new: Option<&Secret>,
 ) -> Result<(), KeyFileError> {
     let key = read_private(path, old)?;
-    let text = openssh_text(&key, new).map_err(|message| KeyFileError::NotAKey {
+    let text = openssh_text(&key, new).map_err(|detail| KeyFileError::NotAKey {
         path: path.display().to_string(),
-        message,
+        detail,
     })?;
     let mut beside = path.as_os_str().to_owned();
     beside.push(".spelaion-new");
@@ -209,9 +212,9 @@ pub fn save_as_openssh(
     to: &Path,
 ) -> Result<String, KeyFileError> {
     let key = read_private(from, passphrase)?;
-    let text = openssh_text(&key, passphrase).map_err(|message| KeyFileError::NotAKey {
+    let text = openssh_text(&key, passphrase).map_err(|detail| KeyFileError::NotAKey {
         path: to.display().to_string(),
-        message,
+        detail,
     })?;
     write_new(to, text.as_bytes(), true)?;
     reads_back(to, passphrase, &key)?;
@@ -219,7 +222,7 @@ pub fn save_as_openssh(
         .to_openssh()
         .map_err(|error| KeyFileError::NotAKey {
             path: to.display().to_string(),
-            message: error.to_string(),
+            detail: error.to_string(),
         })
 }
 

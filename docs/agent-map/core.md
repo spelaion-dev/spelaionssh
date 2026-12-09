@@ -33,12 +33,23 @@ Telnet device behind a profile. The known hosts page's changes are the core's (S
 `Core::known_hosts`, `forget_host_key`, `trust_host_authority`, over the transport's
 `KnownHosts`; `tests/known_hosts_page.rs` removes a key and is asked again, unblocks a changed
 key only by removing its line, trusts a host authority, and tries to write the person's own
-file). Input groups arrive with
-SSH-42, the file client with SSH-51 and the transfer queue with SSH-52, forwards with
+file). Input groups are there (SSH-42, `src/groups.rs`; see "Input groups" below). The file
+client with SSH-51 and the transfer queue with SSH-52, forwards with
 SSH-67. A session's options (SSH-71): `start_shell` asks for each `[session] env` variable and
 agent forwarding before the terminal, the terminal of `[terminal] type`, then the command or
 the shell; what was refused, and a forwarded agent, are `SessionNotice`s announced once
-(`tests/session_options.rs`). X11 (SSH-72): `actor::x11` takes the display from
+(`tests/session_options.rs`). A start directory (SSH-120, TERM-10, `src/start_directory.rs`):
+SSH has no request for one, so `start_shell` asks `shell_in` first, on unleased channels of
+the session's connection (`containers::exec_within`, as `find_saved`): ADR-022's probe, then
+`cd -- '<dir>'`, its exit status the answer. Then the session's channel `exec`s the fixed
+`cd -- '<dir>' 2>/dev/null; exec "${SHELL:-/bin/sh}" -l` instead of asking for the shell
+(the server shows no message of the day for it). Nothing is typed into the shell, so TERM-11's
+rules are never needed. A failure is `SessionNotice::StartDirectoryNotUsed` and the usual
+shell; on a server with `MaxSessions 1` the questions' channel is refused (`NoAnswer`). A
+`[session] command` is never wrapped. `Files::start_folder` resolves the directory with SFTP
+(`real_path`, then `stat`), else the home folder with `not_opened`. `tests/start_directory.rs`:
+a name with spaces, a quote and a command (`pwd` is it, the command never ran), the explorer,
+a reconnect, a missing directory, `~/`, a command, and `fish`/`tcsh` refused. X11 (SSH-72): `actor::x11` takes the display from
 `SessionOptions::x11_display` (the settings) or `DISPLAY`, checks it answers in 2 s, and only
 then asks for X11; otherwise the session opens with `X11Unavailable` (`tests/x11.rs`). The
 person's X server (SSH-133, `src/x_server.rs`): `XServer` holds the settings and the child it
@@ -58,12 +69,31 @@ and `close` drops it all on a thread of its own. `actor::run_local` and `live_lo
 the shell's loop, with `Command::Restart` for "reconnect"; `local_output` answers `ESC[6n`
 while `Views::is_empty`. `tests/local.rs` runs on every system with no testing/docker (the
 stand-in is the test binary; `stty size` or `mode con` for the size).
+Local shells (SSH-108): `Core::open` takes `ResolveError::LocalShell` to
+`Config::resolve_local` and `start_shell`; `open_local_shell` starts the settings' shell. Both
+end in `spawn_local(LocalStart)`, which sets the summary's `connection` and the entry's
+`guarded`. `local::default_shell` and `found_shells` pick and list the shells; a shell starts in
+`local::home()` with `shell_environment` (TERM and COLORTERM on Unix, nothing on Windows).
+`tests/local_shell.rs` types into the real default shell (every 2 s until it answers: ConPTY can
+lose what arrives before the prompt) and refuses a team folder's shell and a missing program.
 Before connecting (SSH-129, `src/before_connect.rs`): `Actor::
 before_connect` runs first in `live`, while the state is `ConnectStage::BeforeConnect`. A team
 server's tool asks `Interaction::confirm_tool_before_connecting` unless
 `before_connect_allowed`, and keeps a yes with `allow_before_connect`. `before_connect::run`
 reads both pipes into 64 KiB, kills the child at `time_limit`, and its output goes through
 `emit_utf8`, past the log. `agent_check` refuses such a server (`tests/before_connect.rs`).
+SSH-180: the ask and the run are `before_connect::prepare`, shared. The session skips it when
+`Routes::is_up`, and tells the route `BeforeRun::Ran` when it ran it. `RouteActor::connect` runs
+`before_connecting` first, so the explorer, transfers, forwards and container channels run it
+once per connection of the route (`BeforeRun` travels in `Wanted`; `Files` keeps it in its
+`Opener`); `tools::run` runs it before a started tool's route or program. Each shows
+`Stopped::described()` where it shows its error (`tests/before_connect_routes.rs`).
+
+The servers at hand (SSH-137, `src/at_hand.rs`): `AtHand` opens the personal state file and
+keeps keys only, the pinned ones in the order they were pinned and at most `RECENT_SHOWN` recent
+ones that are not pinned (`AtHandList::of`). It decides nothing about a server: opening one goes
+through the configuration's gate like any other, so a pin of a team folder's server never lets it
+skip trust or review.
 
 Not there yet, and refused or skipped rather than half done: a password read from the
 keychain, 1Password or a command (the session fails saying so; the configuration does not
@@ -111,8 +141,8 @@ these: their `serde` names are the wire format.
 - One view speaks: only the speaking view's input reaches the session (the one attached
   last, then the one given to `focus`; when it detaches, the one attached last among those
   still attached, until another is focused), and only once it has acknowledged the start of
-  its live stream. The rest is dropped, never sent later (SSH-144). An answer repeated to an
-  input group is not settled (SSH-145).
+  its live stream. The rest is dropped, never sent later (SSH-144). What a group does with
+  an answer is ADR-024's (below, "Input groups").
 - `over_high_water`: the slowest attached view holds the session back. The actor then stops
   reading from the network, which is what slows the server. A session with no view keeps
   reading and keeps only its most recent output.
@@ -161,6 +191,88 @@ The core repeats input to a group; the page never does. The same order to every 
 member that is not connected is skipped and does not get it later; an agent's input and the
 command bar's never reach a group (`InputOrigin::reaches_group`). A guarded connection asks
 before joining.
+- `groups::Groups` is who is in which group, kept in the directory (`core.rs`) under its lock.
+  `Core::join`/`leave`/`groups`; `Joining::PersonAgreed` is how the window says it asked.
+- The path of a keystroke: `Command::Write` reaches the typed-in member's actor, which applies
+  ADR-020's speaking view (`Views::may_speak`) and takes the view's size, then
+  `Actor::past_the_group` hands it to `Shared::repeat`. Under the directory's lock that queues
+  `Command::FromGroup` (an `Arc<[u8]>`) for every member, itself included, which is the whole
+  ordering guarantee: no member writes a group's input any other way. `FromGroup` is
+  crate-private, so no adapter can make one, and `without_a_program` drops it (skipped,
+  never later).
+- ADR-024 (`src/answers.rs`): the copy of the screen's parser is a `vt100::Parser<Queries>`;
+  `Queries` (its `unhandled_csi`/`unhandled_osc` callbacks) counts the queries waiting, by
+  kind, up to 16 each, and the focus mode. `past_the_group` asks `take_answer` for every
+  view input that passed `may_speak`, grouped or not (so the count is right when it joins):
+  an answer is written here only. `about_views` forgets the counts when the speaking view
+  changes; `again`/`again_local` reset them; a local session's own answer to ConPTY's
+  `ESC[6n` (no view attached) is counted as the answer. vt100 handles `CSI 8 t` itself (a
+  resize), not a query; `CSI ? 1004 h` reaches `unhandled_csi` through `decset`. The
+  spike's real BusyBox captures are `tests/fixtures/terminal-answers/`.
+- `GroupChanged::not_connected` comes from the directory's states; it is re-announced from
+  `Shared::changed` when a member's connectedness changes, and when a removed session leaves.
+- A member given a group's input keeps full pace for `TYPING_WINDOW` (`Actor::group_typed`),
+  or `pacing` would hold its echo a frame as "another session" (SSH-112).
+- The command bar (SSH-44, `src/command_bar.rs`): `Core::send_line` checks under the
+  directory's lock (`is_one_line`, each session there, `Entry::guarded` unless
+  `Sending::PersonAgreed`), keeps the line in `Directory::command_history` (`History`, 100
+  lines, in memory), then queues `Command::Write` with `InputOrigin::CommandBar` for each
+  connected one: an all-or-nothing check, then one write each. `tests/command_bar.rs` runs on
+  every system (local stand-ins answering `got:<line>`): a line to one session alone and one
+  member of a group reaches those two and not the other member, while typing in the group
+  still reaches every member; the production question and the refusals use servers on a port
+  nothing listens on.
+- Snippets (SSH-73, `src/snippets.rs`): `Entry::values` (`ServerValues`) is set when a session
+  opens (`server_values`, `local_values`) and again on `reconnect`; tags come from the
+  configuration's listing. `Core::snippet_lines` checks and expands every line under the lock
+  before `send_snippet` queues one `Command::Write` (`InputOrigin::CommandBar`) each; the
+  expansion itself is the config crate's `expand_snippet`. Who wrote the values (SSH-238) is
+  set here and nowhere else: `server_values` marks a team folder's connection (`key.folder`)
+  and any container's or pod's name `Elsewhere`; `LocalStart::name_from` is `Elsewhere` for
+  `open_local` (a local container's engine names it) and for a team folder's saved shell's
+  name, the person's for a shell named by settings or by its program. When any chosen
+  session's value is refused (SSH-245), `snippet_lines` checks every session first and returns
+  `SnippetSendError::Refused` naming each one, before the production question: the preview and
+  the send both refuse, and no session gets the line.
+  `tests/command_bar.rs` covers it with local stand-ins, and a trusted team folder with a
+  server per hostile value (each beside clean sessions, one of them connected and watched to
+  get nothing) and one renamed after trust, and a container and pods on a personal server
+  (`web-0/app` refused for its `/`, the server's own `My box/x` not); `tests/snippets.rs` (the target as `127.0.0.1` and `localhost`) sends
+  `${server.host}` to a group's two members and each gets its own host.
+- The command runner (SSH-139, `src/runner.rs`, ADR-011's code): `Runs` (in `Shared`, every
+  window's) keeps each run's `RunSummary`, outputs and a `watch` stop; `Runs::set` is the one
+  place a row's `ServerState` changes, and a run is `Ended` once every row is done (a stop or
+  an end is never undone by `set_run`). `drive` connects every row first (`person_channel`,
+  the person's prompts through `Asking`, one `Interaction` per server so dialogs name it),
+  then runs `agents::run_on_channel` (a PTY first when `terminal`), `at_once` at a time. Why a
+  row never ran is a `NotReached` (SSH-246): the route's `Unreached`, the resolve error, the
+  server's own words for no free session, or a channel step (`NoTerminal`, `NotStarted`, from
+  `agents::ChannelFailed`); `person_channel` gives `NotOpened`, never English. A
+  stop aborts what is connecting and drops opened channels unrun (`NotRun`); a running
+  command ends as `Stopped`. `tests/runner.rs` plans and refuses everywhere; with the target
+  it runs on twelve names of it (`s01`…`s10`, `fails`, a port nothing listens on), stops a run
+  with two of six running (2 `Stopped`, 4 `NotRun`), checks that a production server's mark
+  is written only after `ServersAndGuarded`, and the time limit (a terminal's `read`) and the
+  output cut. `plan_run` refuses the whole plan with `PlanError::Refused` (every server whose
+  value fails the allowlist, SSH-238 and SSH-245), so `start_run` and `run_again` start
+  nothing. Its test, with no server, plans and starts every hostile value beside clean servers
+  through a trusted team folder, and a renamed server.
+- Login commands (SSH-73, `src/login_commands.rs`): `Actor::login` is set by each SSH login in
+  `live_ssh` and by nothing else; `connected` wakes at `LoginCommands::due` (first output, then
+  `SETTLE` of quiet; while `Queries::waiting`, the cursor answer first; `SILENT` and
+  `UNANSWERED` as fallbacks) and writes them all once. `tests/login_commands.rs` (the target's
+  BusyBox shell): once on opening, nothing on attach, detach or time passing, nothing after the
+  shell ends, once more after `reconnect`.
+- `settle`: input that is not a view's waits after a cursor answer too (`AfterAnswer::wait_after`),
+  so the command bar's and a snippet's first characters are not dropped by BusyBox.
+- `tests/groups.rs`: membership and the production question with no server; against the
+  target, 50 members with three typists at once (the same order in all, PERF-8 measured from
+  when the core hands each view the echo; with `SPELAION_PERF8_OUT` set it writes the spreads
+  there for the release's table instead of asserting them, SSH-182), a member skipped and
+  reconnected, and an agent's,
+  the command bar's and a silent view's input kept from the group; each member's terminal
+  answering its own program's cursor query (the target's shell is BusyBox `ash`, whose
+  prompt asks too) with only its own answer reaching it and typed keys reaching all.
 
 ## Secrets
 The core reads a `SecretRef` into a `Secret` when connecting and hands it to the transport in
@@ -216,8 +328,11 @@ lists (personal files and trusted, unchanged team folders): never a value read o
 
 `op://` and `cmd:` (SSH-83) run through the `Programs` trait (`SystemPrograms`: `op read
 <reference>`, `sh -c` or `cmd /C`), on a blocking thread with the rest of the reading
-(`Actor::plan`). A failure says how the program ended and what it wrote on its error output,
-never its standard output (the password) nor the command line (`tests/references.rs`).
+(`Actor::plan`). A failure (`ProgramFailure`) says how the program ended, never its standard
+output (the password) nor the command line (`tests/references.rs`). What it wrote on its error
+output is kept apart: `SecretError::for_person` adds it, only where the message goes to the
+person's own app; `to_string`, which an agent's refusal and the audit use, never has it, and
+neither has `{:?}` (SSH-222).
 
 `src/unlocked.rs` (SSH-134, AUTH-8): `UnlockedKeys`, the keys unlocked until the app closes,
 owned by `Prompts` (`Prompts::unlocked_keys`) and shared by every session's interaction. A key
@@ -255,6 +370,17 @@ deletes it when it no longer does, remembering for each key where its passphrase
 
 The key files themselves (SSH-136, SSH-164) are the transport's, re-exported for the app:
 `generate_key`, `change_passphrase`, `save_as_openssh`, `public_line`, `KeyFileError`.
+Editing a server's file locally (SSH-56, FILE-5, `src/edits.rs`, `Core::edits`): `Edits::open`
+downloads a regular file to a folder of its own under the app's temporary folder (owner-only on
+Unix) and watches it by polling twice a second; a save that stopped changing is uploaded, its
+mode put back. The server's copy is known by size and time of change: one that differs before
+an upload is `EditState::Conflict`, and nothing is uploaded until `resolve` (overwrite, or take
+the server's copy, which is not uploaded back). `close`, `close_owner` (an explorer that goes)
+and `close_all` (the app that exits) delete the local copies. `tests/edits.rs` saves twice and
+sees the conflict against the containers. `edits::open_in_program` (SSH-170) opens a local copy
+in the editor of the person's settings (`[files] editor`): found as `tools::find_program` finds
+a program, the path as its one argument, no shell; its unit tests run a stand-in script that
+writes the arguments it got (a `.cmd` on Windows, `sh` elsewhere).
 `Core::install_public_key` (SSH-136): "Install on a server", through a channel of the server's
 connection. The command is the fixed `INSTALL_PUBLIC_KEY` and the key line goes on its standard
 input (ADR-022); it makes `~/.ssh` and `authorized_keys` owner-only when missing, ends a last
@@ -319,11 +445,18 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   `tests/files_without_sftp.rs` and `tests/install_key.rs`.
 - **Done in `src/files.rs`, as another user (SSH-59)**: `Opener::how` is the `sftp`
   subsystem or `sudo`; `sudo_channel` finds the program (`test -x` of `SFTP_SERVERS`), runs
-  `sudo -n`, and on "a password is required" asks the login user's password once and runs
-  `sudo -S -p ''`, waiting `SUDO_SETTLES` for it to fail ("try again" on its error output) before
-  handing the channel to SFTP. `tests/files_as_user.rs` reads `/root/secret.txt` in
-  testing/docker as `spelaion` (no password) and `spelaion-sudo` (its password, asked once),
-  and tries a wrong password and names that are not accounts.
+  `sudo -n` on every channel, and only on "a password is required" gives the login user's
+  password (asked once, then kept for the files' later channels) to `sudo -k -S -p ''`, waiting
+  `SUDO_SETTLES` for it to fail ("try again" on its error output) before handing the channel to
+  SFTP. A password written where `sudo` does not read it would reach the SFTP program (SSH-225):
+  `-n` first, and `-k` so `sudo` reads it whatever it remembers. `tests/files_as_user.rs` reads
+  `/root/secret.txt` in testing/docker as `spelaion` (no password), `spelaion-sudo` (its
+  password, asked once) and `spelaion-cached` (whose `sudo` remembers across channels),
+  and tries a wrong password and names that are not accounts. `settle` reads a channel on
+  after its exit status, until it closes or `SUDO_SETTLES` ends (SSH-244): OpenSSH can send
+  the exit status before the last of the error output, and `sudo` writes its message in pieces
+  (`sudo`, `: `, the text), so stopping there kept only "sudo" under CI's load and refused the
+  files. Its unit tests feed the events in that order.
 - **Done for `[files]` (SSH-123, FILE-9)**: `Core::files` moves the endpoint to `files.port`
   before planning the route, so the files get a connection of their own in the same route
   actor (`same_route` tells it apart; no "another connection?" question, since none of the
@@ -336,6 +469,12 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   on the target, SFTP forced on target-nosftp, the shell on the one-session port with the files
   on the normal one and one passphrase question in all, and a Latin-1 name shown right with the
   encoding and downloaded and renamed without it.
+- **Done for a path from a terminal (SSH-58, FILE-7)**: `Files::locate`: `real_path`, then
+  `stat`, so a link is followed and the path is the server's own absolute form. Without SFTP,
+  BusyBox's `readlink -f` fails silently when a folder before the last part is missing, so a
+  failed `real_path` asks `lstat` whether the path is there, and a missing one is
+  `NoSuchFile`. `tests/locate.rs` (target and target-nosftp): names with spaces, a quote and a
+  command that never runs, a relative path, `..`, a link, and two missing paths.
 - **Done in `src/transfers.rs` (SSH-52)**: the queue, `Core::transfers`. A scheduler starts
   queued jobs in order while their connection runs fewer than two; each running job is a task
   with its own SFTP channel (`Files::queued_transfer_session`, `Asker::App`), a progress
@@ -346,6 +485,38 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   ways and compared byte for byte, a cancelled upload leaving nothing, and key echo in a shell
   of the same connection during the upload (checked against 20 ms with
   `SPELAION_TEST_TIMING=1`; 5 GB with `SPELAION_TEST_BIG_MB=5120`, by hand).
+- **Download destinations** (`src/transfers/download.rs`): validate names before adding
+  their local path components; a remote name is never a path here. The directory capability
+  (cap-std) rejects links in the destination tree, component by component. A new local file
+  is staged exclusively (the umask's mode, never a private one) and renamed over its
+  destination. A resumed download appends in place only to a regular file with one link
+  (checked on the handle opened without following links, `cap_fs_ext`'s `nlink`); one with
+  other links gets its prefix copied into a new file instead. SCP and container downloads
+  write to the same prepared handle as SFTP. `tests/download_names.rs` holds an SFTP server
+  of its own whose listings hold names that are paths.
+- **A stopped SFTP session says what ended (SSH-198)**: when a channel ends under it,
+  `russh-sftp` answers the waiting requests "sender dropped" and later ones "session closed"
+  (`UnexpectedBehavior`, also inside the `io::Error` of a file's read or write). Every SFTP
+  channel keeps an `Ended`: its server's name and its connection's
+  `Connection::state_changes`, which holds nothing open. `Ended::error` gives the connection
+  `CONNECTION_SETTLES` (2 s) to go down, since the route learns it just after the channels end:
+  then `FilesError::ConnectionLost`, else `ChannelClosed`. The explorer (`Files::failed`, the
+  listing) and each transfer (`TransferSession::sftp_failed`/`io_failed`) go through it; a
+  queued transfer's `TransferState::Failed` carries a `TransferFailure` that keeps the two
+  apart, so the window says them in its language. Nothing reconnects; resuming continues from
+  the partial file. `tests/transfer_lost.rs` kills the upload's own `sftp-server`, or its
+  `sshd-session`, from a connection of its own, once the partial file has grown.
+- **A finished transfer lets go of its server (SSH-204)**: a job holds its `Arc<Files>` (its
+  `Link::Held`), and so its server's connection, only while it has work left: queued, running
+  or paused. `Entry::settle` is the one place a job's state changes, and once it is done,
+  failed or cancelled it keeps only `Whose` (`Files::whose`: the login user, another account
+  through `sudo`, or a container), so the connection closes when nothing else uses it, even
+  with the job still listed. `Core::resume_transfer` is how a window resumes: a paused job goes
+  on, and a failed one has its files opened again first, as the person's, through the window's
+  interaction (a new connection asks what any does), then `Transfers::retry_on`. A retry that
+  cannot open them leaves the job failed. `tests/transfer_released.rs`, logging in with a
+  password: a done, a failed and a cancelled job hold no connection once the explorer closes,
+  and the retry asks for the password again and finishes.
 - **Done in `src/files.rs` (SSH-51)**: `Core::open_files` and `Files`, on the route actor's
   connection (`Routes::session`, `Asker::Person`). Every SFTP stream holds its channel's lease
   (`KeepLease`), the explorer's too (SSH-186): a lease dropped before the SFTP session let go of
@@ -367,6 +538,16 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   `forward_remote` (remote), raced against `Connection::ended`. Stopping aborts the task, which
   drops the listener and the hold. `tests/forwards.rs` reaches the target's loopback echo
   through both bastions with each kind, the remote one through the SOCKS proxy.
+- **With a session** (`src/session_forwards.rs`, SSH-174): `Shared::changed` sees an SSH session
+  of a saved connection become `Connected`, or the last such session of a server removed (a
+  container's, a local or a quick session counts for neither). Connected:
+  `SessionForwards::connected` gives a turn unless a start is going on or one of the server's
+  started forwards is still live, and `Core::start_session_forwards` opens the server's
+  `with_session` forwards with `open_forward` and nothing asked (the session's connection is
+  up). Last closed: `closed` gives what to stop. A start that ends after its turn was replaced
+  or closed stops what it started (`started`), so a forward never outlives its sessions.
+  `tests/session_forwards.rs` runs it against the target: started once, kept while a session
+  is left, stopped with the last, started again by a new session.
 
 ## A server's connections (`src/routes.rs`, ADR-021)
 - One task per saved connection (a route actor), made on first use and kept for the run. It
@@ -454,6 +635,80 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   is on the session's connection, which only the session's lease keeps (see "A server's connections"
   above).
 
+- A container's files (SSH-97, CONT-5): `Core::open_container_files` checks the name
+  (`files::Inside::new`, `container_name`), takes the host's connection on its route and holds
+  it (`Routes::hold`, the `Lease` kept in `Files`), and opens a `Files` with no explorer
+  channel whose `Opener` has `inside`: every operation of SSH-57's commands then runs as
+  `<engine> exec [-i] NAME sh -c '<fixed script>' sh '<path>'…` (`command_line`, ADR-022): the
+  script a constant (`Script`, each one tested to hold no `'`, `\` or `!`), the paths after it
+  as the container's `$1`, `$2`, so no shell reads them again. The host's shell is probed
+  (`SHELL_PROBE`) first, as for any quoted path. Contents go by `cat` (`cat_download`,
+  `cat_upload` through a `.spelaion-part` file and `mv`), which `scp_download`/`scp_upload`
+  call in its place, so the transfer queue and edits work unchanged. The image is asked once,
+  at open, which of `PROGRAMS` it lacks (`LACKING`): no `sh` refuses with
+  `NoShellInContainer`, no `stat` with `ContainerLacks`, and any other makes the operations
+  that need it refuse before anything is sent (`Files::unavailable`, for the window). Docker
+  writes "executable file not found" on stdout, not stderr. A rename onto a name that exists
+  refuses (`MOVE_KEEPING`, status 17): `mv -n` alone moved the file into a folder of that
+  name, which SSH-57's servers did too. Tested through both bastions
+  (`tests/container_files.rs`): list, a 3 MiB file and a tree through the queue up and back,
+  the container's own `sha256sum` compared; every change; a name made to run a command, with
+  nothing created in the container or on its host; `bare`, `lean`, `idle` and hostile names.
+  An upload whose command ends before it has read the file (it could not create it, a full
+  disk) fails at once with what the command said (SSH-228): `cat_upload` and `scp_upload`
+  write with `SessionChannel::send`, and a command that ended early fails the upload even when
+  its status is 0, since the file is not whole. Tested with 8 MiB into a folder that does not
+  exist, directly and through the queue, and failing with the old write (it waited).
+- A pod's files (SSH-105, CONT-5 for pods): `Core::open_pod_files` is the same `Files`, its
+  `Inside` a `Place::Pod` (`Inside::pod`, its names checked by `PodTarget::exec_args`, as a
+  pod's session's are): the commands become `kubectl exec [-i] --context=… --namespace=… POD
+  [--container=…] -- sh -c '<fixed script>' sh '<path>'…`, run by the host's `kubectl` and
+  kubeconfig, whose account decides (a reader is refused with kubectl's "forbidden").
+  containerd (k3s's, 1.7) stops passing an exec's input once the command's output is closed:
+  a `sh -c 'cat > "$1"'` became `cat`, whose output is the file, read an early end, and left
+  the file cut at 32 to 450 KiB with a status of 0. `WRITE` is `cat > "$1"; exit $?`, so the
+  shell keeps the output open until `cat` ends. Tested through both bastions
+  (`tests/kube_host.rs`): list, a 3 MiB file and a tree up and back through the queue, the
+  container's `sha256sum` compared; the pod's other container does not see them; the reader is
+  refused; ADR-022's hostile names as context, namespace, pod and container open nothing.
+  An upload into `/proc` (the pod cannot create the file) fails in time with the reason, as a
+  container's does (SSH-228). `WRITE` reads the rest of its input into `/dev/null` when the
+  file cannot be written (SSH-243): `kubectl exec -i` 1.31 (WebSocket) can wait for ever for
+  the exit status of a command that ended with its input unread, which made this upload hang
+  under CI's load (8 MiB from a file into `/proc` in a pod hung every time, killed at 90 s).
+  `in_container::tests` checks with this machine's `sh` that the script takes all its input
+  when it cannot write.
+- A container saved as a connection (SSH-96): `actor::live_ssh`, once the channel is open and
+  before the shell starts, calls `containers::find_saved` when the connection has a
+  `SavedContainer`: the engine's fixed `list_command` on its own channel (`exec_to_end`, 20 s at
+  most), the match made in Rust by name or label (`pick`), then `in_container` and
+  `self.container`, so `container_reason` works as for SSH-94's sessions. Tested
+  (`tests/saved_containers.rs`) against dockerhost: by name; by label after `app` is renamed
+  from a shell on the host (and named back); several matches (`team=ops` is on `app` and
+  `talker`), none, and a name that is gone, each failing with the containers named, as
+  `FailureKind::SavedContainer` (`SavedContainerProblem`, worded by the window). The
+  configuration's side is `spelaionssh-config`'s `tests/saved_container.rs`, review included.
+
+- This machine's files (SSH-54, FILE-3): `local_files::list_local` lists a folder of the
+  explorer's local pane (each entry's kind, size and time of change, a link as a
+  link) and `local_parent` names the one above; nothing of a file is read. What moves between the
+  pane and a server goes through the transfer queue, as any upload or download.
+
+- This machine's Docker (SSH-98): `local_containers` and `local_container_action` run the
+  engine found by `tools::find_program_on` from `ContainerEngine::list_arguments` and the verb,
+  in `spawn_blocking`, with `LocalEngines`' variables; `open_local_container` opens a
+  `SessionKind::Local` session (`open_local`) with `ContainerTarget::arguments`, the same fixed
+  parts as the host's command. Its end is the program's exit (no `ContainerEnded`: nothing asks
+  the engine afterwards), and reconnecting runs it again. Tested (`tests/local_containers.rs`)
+  with this machine's `docker` pointed at testing/docker's dockerhost over TLS
+  (`SPELAION_TEST_DOCKER_TLS`, the client certificate of `keys/dockertls`), never the machine's
+  own engine; and with a `PATH` that has no engine.
+- Found while testing it: the first keys typed into a container's shell, its prompt already
+  shown, were lost. It was not `docker exec` attaching its input late but BusyBox dropping
+  the keys that reach it with its cursor answer: over SSH the wait of SSH-184 covers it, and
+  behind ConPTY the hold of SSH-214 (see "Typing at a BusyBox prompt" below). The test types
+  once, the moment the prompt shows.
+
 ## Kubernetes (`src/kube.rs`, SSH-99)
 - `Kubectl` holds the program found and the kubeconfig named; each listing builds its
   arguments with `context_arg`, `namespace_arg` and `selector_arg`, which refuse a name before
@@ -482,8 +737,30 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   `containers::SHELL_SCRIPT`. Tested through both bastions: a shell in a `web` pod's sidecar
   (the typed line, `exit 3` while the pod runs is `Ended`), the finished job's logs
   (`ContainerEnded`), the reader's exec refused by the cluster, hostile names opening nothing.
-- Not here yet: a pod's session on this machine and a whole workload in panes (SSH-100), and a
-  team folder's cluster entries (CONT-11).
+- Cluster entries (SSH-102, CONT-11): `Core::resolve_cluster` reads the configuration's
+  `ResolvedCluster`; `Kubectl::for_cluster` picks the entry's server's `kubectl` (`on_host`) or
+  the person's settings, never anything from the file; `cluster_pods` lists its pods (all, a
+  selector's, or a workload found by kind and name, else `KubeError::NoWorkload`). Tested in
+  `tests/kube_clusters.rs` (two people, two kubeconfigs naming the same cluster with
+  different contexts, one shared entry; a pulled namespace change runs nothing) and
+  `tests/kube_host.rs` (an entry through `kubehost`, with a `kubectl` this machine has not).
+- A workload's pods together (SSH-100): `Core::open_pods_grouped` checks every target and asks
+  `guarded()` of the host's connection before anything opens, then opens each with
+  `open_pod_on_host` and `join`s them into one group, closing what it opened when one fails.
+  Tested without a server (`tests/groups.rs`: a production host, no pods and a hostile name open
+  nothing; ports nothing listens on still make a group) and through both bastions
+  (`tests/kube_host.rs`: testing/docker's three-pod `trio` in `spelaion-panes`, one line typed in
+  one session reaching the three pods).
+- A pod's session through the person's own `kubectl` (SSH-101): `Kubectl::local_program` builds
+  the `LocalProgram` (the settings' program, `--kubeconfig=` and `KUBECONFIG`, the checked
+  arguments of `PodTarget::local_arguments`), and `Core::open_local_pod` /
+  `open_local_pods_grouped` open it with `open_local`, the second checking every target before
+  any opens and sharing `grouped` with `open_pods_grouped`. Tested in `tests/kube_local.rs`
+  against testing/docker's k3s (`SPELAION_TEST_KUBE`, `SPELAION_TEST_KUBECTL`): trio's three
+  pods in one group, one line reaching the three, a hostile name or no pods opening nothing, and
+  a pod's followed logs. Its view answers the cursor question as xterm.js does, since ConPTY
+  asks before the program starts; on Windows it waits a second before typing, since ConPTY
+  answers BusyBox's own question and the core sees no answer to settle after (SSH-207).
 
 ## How the actor works
 - Typing at a BusyBox prompt (SSH-184, `src/settle.rs`): BusyBox's `ash` asks the terminal
@@ -491,10 +768,62 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   first moments after the answer. Measured with OpenSSH's own client against testing/docker's
   BusyBox 1.37: keys sent up to 10 ms after the answer were lost, 50 ms after it never. So the
   actor's write paths (SSH, Telnet, local) pass a view's input through `settle`: right after a
-  cursor position answer, the next input waits until 100 ms have passed since it. It is not
+  cursor position answer, the next input waits until 150 ms have passed since it (100 ms until
+  SSH-234: see "A shell that does not run" below). It is not
   Docker's: `docker exec` only showed it because its containers run BusyBox.
   `tests/busybox_prompt.rs` types into three prompts the moment each shows, with a view that
   answers as xterm.js does; without the wait it loses each line's start.
+- Behind ConPTY (a local session on Windows, SSH-214): ConPTY answers the program's `ESC[6n`
+  itself, so no view's answer ever reaches the core and the wait above never starts. Measured
+  through this machine's `docker exec -it` to testing/docker's dockerhost, BusyBox's `ash`
+  lost exactly the first 10 bytes typed as its prompt appeared in 16 runs of 16 (it reads 16
+  bytes at once and drops the rest of a read that held its 6-byte cursor answer), half of them
+  at 30 ms, none from 60 ms on in 46 runs; a program that asks nothing lost nothing, even
+  typed at once (the input is not sent before the exec is attached). `kubectl exec -it` did
+  the same. portable-pty sets ConPTY's flags itself and the workspace forbids `unsafe`, so the
+  question cannot be made to reach the core; the only sign of the moment is the program's
+  output, which ConPTY draws right after answering. So on a local session on Windows only,
+  `AfterConPtyOutput` holds the first view input after the session starts or after an Enter
+  until `CONPTY_PROMPT_HOLD` (150 ms) has passed since the program's last output, when that
+  output is more recent. The input is held in the actor, never dropped, repeated or added:
+  what comes after it waits behind it, in order; typing (no Enter before it) is never held,
+  nor is a terminal's own cursor answer or focus report, nor anything of a server's session
+  or on another system. ConPTY asks for focus reports as it starts (`ESC[?1004h`), so a
+  terminal that takes the focus sends `ESC[I` before the prompt: counted as the first input,
+  it used the hold up and the line typed at the prompt lost its start again (SSH-227);
+  `tests/local_containers.rs`'s view reports its focus as xterm.js does. It narrows the moment
+  rather than marking it: ConPTY has answered before it draws the output, so the hold starts
+  after the answer, as the wait over SSH does. `tests/local.rs` types a line key by key the moment a prompt shows and gets
+  it whole and in order; `tests/local_containers.rs` types once into a container's shell the
+  moment its prompt shows (it failed 3 runs of 3 with the hold at zero).
+- A shell that does not run (SSH-234): both waits start once the shell's question has been
+  answered, and neither can know when the shell reads that answer: nothing reaches the
+  person's side when it does. A shell that does not run for longer than the wait reads the
+  answer and the keys typed after it in one read, and BusyBox drops up to 10 of them. Measured
+  on Windows 11 against testing/docker's dockerhost, a line typed the moment the prompt showed:
+  - loading the machine (24 and 48 busy threads on 24 logical processors) or Docker's virtual
+    machine (48 busy loops in dockerhost): none of 70 lost through this machine's
+    `docker exec`, the hold at 150 ms;
+  - a container held to its CPU limit, which runs in slices of the limit's period (100 ms for
+    Docker's `--cpus` and Kubernetes), while the engine, outside the limit, writes the answer
+    and the keys into its terminal: at 2 ms of every 100 ms, `docker exec` over SSH lost 4 of
+    15 with the wait at 100 ms, and through ConPTY none of 15 with the hold at 150 ms; so the
+    wait after an answer is 150 ms too. At 5 ms of every 100 ms, none of 15 either way;
+  - at 5 ms of every second, a period longer than any wait: 1 of 10 lost through ConPTY (the
+    shell read the line 840 ms after the core sent it) and 5 of 12 through `docker exec` over
+    SSH, where the view itself answers. Waiting for the answer cannot help there.
+  Over plain SSH the shell's `sshd` shares its limit, so it cannot deliver keys while the shell
+  is stalled: none of 12 lost at 30 ms of every second. testing/docker's `limited` (2 ms of
+  every 100 ms) is typed into ten times at the prompt by `tests/local_containers.rs` and, over
+  SSH, by `tests/container_sessions.rs`: with either wait at 100 ms, each failed in every run
+  measured. `docs/guide/containers.md` tells the person what is left. The limit is a ceiling,
+  not a guarantee: on a busy machine (a full workspace run beside other builds) `limited`'s
+  shell can go longer than a period without running, which is that limit, so both tests judge
+  a lost line with `spelaionssh_testing::FirstKeys`. A loss fails only when the shell reacted to
+  the line within the wait of its question, which only keys sent too early explain (with the
+  wait at 100 ms, losses reacted 105 to 116 ms after the question). A later reaction is said on
+  the terminal and passes. More than half the rounds that late fails: the machine was too
+  busy to test anything (SSH-252).
 - One task per session; `Core` methods only send it a command on an unbounded channel, so
   none of them waits. Commands go first (`biased`): a flood does not delay input, a resize
   or an acknowledgement.
@@ -512,6 +841,13 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   `Connection::algorithms()` and announces `CoreEvent::LegacyAlgorithms` when
   `Algorithms::legacy()` names any; the directory keeps them in the session's summary. It
   comes before the terminal is asked for, so a session that then fails still said it.
+- AUTH-10's key exchanges: at the same moment the actor reads `Connection::hop_algorithms()`
+  and announces `CoreEvent::KeyExchanges` with one `HopKeyExchange { hop, name,
+  post_quantum }` per hop (hops from 1), for every session over SSH, post-quantum or not; the
+  directory keeps them in `SessionSummary::key_exchanges`. Whether a name is post-quantum is
+  the transport's to say (`Algorithms::post_quantum_key_exchange`); the core adds no list of
+  its own. It is information: nothing is refused. `tests/sessions.rs` checks an old server
+  (not post-quantum) and a current one.
 - A channel that closes with no exit status waits up to a second for its connection to say
   it went down, to tell `Lost` from `Ended`. `kill -9 $PPID` in the test shell is how a lost
   connection is made against the container.
@@ -532,6 +868,15 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   again: the scroll region (DECSTBM), tab stops, the character set (`ESC ( 0`, line drawing
   in a non-UTF-8 locale: letters instead of lines), the title, and the attributes saved with
   the cursor. On a resize `vt100` cuts lines where xterm.js reflows them.
+- **Rows lost in a resize go as a terminal loses them** (`ScreenCopy::resize`): those below
+  the cursor first, then those at the top, the cursor staying on its line. `vt100` alone keeps
+  the top rows, drops the cursor's and puts the cursor on the line above; busybox's answer to
+  the resize (back to the start of the line, its prompt, the rest of the screen cleared) then
+  wrote over that line in the copy, and every view rebuilt later lacked it: a pane one row
+  shorter, with the prompt on its last row, lost the command's output above it (seen when a
+  grid spread into tabs and gathered back, SSH-138). The scroll is done on a parser of its
+  own over a copy of the screen, so that a sequence the output stopped inside of stays as it
+  was; the normal screen behind a full-screen program is scrolled by its own cursor.
 - Its cost, measured with `spikes/terminal`'s 100 MB flood (the ignored test
   `the_copy_keeps_up_with_a_100_mb_flood`, release build, Ryzen 9 5900X): 97 MB/s plain and
   82 MB/s with colors, about three times what the window draws (29 MB/s); at most 1.1 ms for
@@ -546,8 +891,8 @@ output for a word after every batch of a flood is quadratic: search only what is
 
 The views are a trait: tests implement `ViewSink` in memory. Against the containers of
 `testing/docker`: a shell, a resize, a second view that gets the buffer first, every
-transition of the lifecycle, a flood with a slow view, a group of 50 sessions with the order
-checked in each.
+transition of the lifecycle, a flood with a slow view; `tests/groups.rs` a group of 50
+sessions with the order checked in each.
 
 A rebuilt view is checked by drawing what it got on a `vt100` of its own and comparing it,
 cell by cell, with one that watched from the start, at the same offset of the stream: both

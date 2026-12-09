@@ -1,8 +1,9 @@
-import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, type PointerEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useTranslation } from "react-i18next";
-import type { CommandError } from "../bindings";
-import { commands } from "../bindings";
-import type { ConnectionKey } from "../connections";
+import type { CommandError, EditStateItem, FileActionItem, UnavailableItem, WhenExistsItem } from "../bindings";
+import { commands, events } from "../bindings";
+import type { ConnectionKey, FilesInside } from "../connections";
 import { errorText } from "../errorText";
 import {
   type Entry,
@@ -20,37 +21,162 @@ import {
   validName,
   visible,
 } from "../explorer";
+import { resolvedPath, SNIPPET_SHELLS, type SnippetShell, snippet, textAsPath } from "../terminalPath";
+import { cssPoint, type DragSource, type DropTarget, dragAction, dropTargetOf, startsDrag } from "../fileDrag";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
+import { LocalPane } from "./LocalPane";
 import { Menu, type MenuItem } from "./Menu";
+import type { PathAction } from "./TerminalView";
 
 /** The height of a row, as `--row-h` draws it: the rows drawn are worked out from it. */
 const ROW_HEIGHT = 26;
 
 type Opened =
   | { readonly kind: "opening" }
-  | { readonly kind: "open"; readonly handle: number; readonly connection: number; readonly withoutSftp: boolean }
+  | {
+      readonly kind: "open";
+      readonly handle: number;
+      readonly connection: number;
+      readonly withoutSftp: boolean;
+      /** The container whose files these are (SSH-97), `null` for the server's. */
+      readonly container: string | null;
+      /** What the container's image has no program for. */
+      readonly unavailable: readonly UnavailableItem[];
+    }
   | { readonly kind: "failed"; readonly error: CommandError };
 
 type Ask =
   | { readonly kind: "newFolder" }
   | { readonly kind: "rename"; readonly entry: Entry }
   | { readonly kind: "delete"; readonly entry: Entry }
-  | { readonly kind: "permissions"; readonly entry: Entry };
+  | { readonly kind: "permissions"; readonly entry: Entry }
+  /** Something is already where a transfer goes: replace it, continue it, or skip. Asked once
+   *  for what one drop or one choice queues. */
+  | { readonly kind: "exists"; readonly text: string; readonly go: (exists: WhenExistsItem) => void };
+
+/** What the terminal beside an explorer tells it (SSH-58, FILE-7). */
+export type BesideTerminal = {
+  /** The directory its shell last reported (OSC 7), `null` before it reports one. */
+  readonly directory: string | null;
+  /** The explorer follows that directory. */
+  readonly follow: boolean;
+  readonly onFollow: (follow: boolean) => void;
+  /** A path selected in the terminal, to open or download, with a number of its own. */
+  readonly asked: { readonly id: number; readonly action: PathAction; readonly text: string } | null;
+  /** The path numbered `id` was acted on: it is not acted on again. */
+  readonly onAnswered: (id: number) => void;
+  /** The folder it shows, once open; `null` when it closes (SSH-150: where a drop on the
+   *  terminal asks from). */
+  readonly onFolder: (folder: string | null) => void;
+};
+
+/** An entry being dragged, and where the pointer is. */
+type Dragging = { readonly entry: Entry; readonly x: number; readonly y: number };
+
+/** The questions that change files on the server. */
+type ChangeAsk = Exclude<Ask, { readonly kind: "exists" }>;
+
+/** Opens the files of `connection`'s server, or of the container or pod they are `inside`. */
+export function openFiles(connection: ConnectionKey, inside: FilesInside | null) {
+  if (inside === null) return commands.filesOpen(connection);
+  switch (inside.kind) {
+    case "container":
+      return commands.filesOpenContainer(connection, inside.engine, inside.name);
+    case "pod":
+      return commands.filesOpenPod(connection, inside.pod);
+    default: {
+      const unknown: never = inside;
+      return unknown;
+    }
+  }
+}
+
+/** What names the place files are `inside`, as one value an effect can depend on. */
+function insideKey(inside: FilesInside | null): string {
+  if (inside === null) return "";
+  switch (inside.kind) {
+    case "container":
+      return JSON.stringify(["container", inside.engine, inside.name]);
+    case "pod":
+      return JSON.stringify(["pod", inside.pod.context, inside.pod.namespace, inside.pod.pod, inside.pod.container]);
+    default: {
+      const unknown: never = inside;
+      return unknown;
+    }
+  }
+}
 
 /** A server's files (SSH-53, FILE-2, ADR-010): a path bar, columns to sort by, hidden files,
  *  a selection moved by the keys, a context menu, new folder, rename, delete (asked) and
  *  permissions. It opens its own SFTP channel on the server's connection through the core, and
  *  closes it when it goes; a file's contents never pass through the page. Only the rows in view
- *  are drawn, so a folder of 50,000 entries scrolls as one of fifty. */
-export function FileExplorer({ connection, name }: { connection: ConnectionKey; name: string }) {
+  *  are drawn, so a folder of 50,000 entries scrolls as one of fifty. Given what they are
+ *  `inside`, the files are a container's, reached through its host's engine (SSH-97, CONT-5),
+ *  or a pod's container's, through its host's `kubectl` (SSH-105): what its image has no
+ *  program for is turned off, and the explorer says why. */
+export function FileExplorer({
+  connection,
+  name,
+  inside = null,
+  terminal = null,
+}: {
+  connection: ConnectionKey;
+  name: string;
+  inside?: FilesInside | null;
+  /** The terminal it is beside, when it is beside one (SSH-58). */
+  terminal?: BesideTerminal | null;
+}) {
   const { t, i18n } = useTranslation("shell");
   const [opened, setOpened] = useState<Opened>({ kind: "opening" });
   const [path, setPath] = useState("/");
   const [typed, setTyped] = useState("/");
   const [entries, setEntries] = useState<readonly Entry[] | null>(null);
   const [listing, setListing] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  /** What went wrong last; `reconnect` when it was the server's files that could not be read,
+   *  as when their connection dropped. */
+  const [problem, setProblemState] = useState<{ readonly text: string; readonly reconnect: boolean } | null>(null);
+  const setProblem = (text: string | null, reconnect = false) => setProblemState(text === null ? null : { text, reconnect });
+  /** What was just queued, said in the status line until the next listing. */
+  const [queued, setQueued] = useState<string | null>(null);
+  /** The server's start directory, when it could not be opened (SSH-120): said in the status
+   *  line until the person goes to another folder. */
+  const [startNotOpened, setStartNotOpened] = useState<string | null>(null);
+  /** The folder it opened in: where the shell started, from which a relative path is taken
+   *  until the shell reports its directory (SSH-58). */
+  const [startFolder, setStartFolder] = useState("/");
+  /** The folder whose entries are listed. */
+  const [listed, setListed] = useState<string | null>(null);
+  /** A file to select once its folder is listed: a path opened from the terminal (SSH-58). */
+  const [toSelect, setToSelect] = useState<{ readonly folder: string; readonly name: string } | null>(null);
+  /** The files this explorer opened in the person's editor (SSH-56), by edit. */
+  const [edits, setEdits] = useState<ReadonlyMap<number, { readonly name: string; readonly state: EditStateItem }>>(new Map());
+  /** The edit whose conflict is being asked about. */
+  const [conflict, setConflict] = useState<number | null>(null);
+  useEffect(() => {
+    const listening = events.editChanged.listen(({ payload }) => {
+      setEdits((current) => {
+        const edit = current.get(payload.id);
+        if (!edit) return current;
+        const next = new Map(current);
+        if (payload.state.kind === "closed") next.delete(payload.id);
+        else next.set(payload.id, { ...edit, state: payload.state });
+        return next;
+      });
+      if (payload.state.kind === "conflict") setConflict((now) => now ?? payload.id);
+    });
+    return () => void listening.then((unlisten) => unlisten());
+  }, []);
+  // Every upload is said, in the status line.
+  const announced = useRef(new Map<number, number>());
+  useEffect(() => {
+    for (const [id, edit] of edits) {
+      if (edit.state.kind !== "watching") continue;
+      const before = announced.current.get(id) ?? 0;
+      if (edit.state.uploads > before) setQueued(t("files.editUploaded", { name: edit.name, count: String(edit.state.uploads) }));
+      announced.current.set(id, edit.state.uploads);
+    }
+  }, [edits, t]);
   const [showHidden, setShowHidden] = useState(false);
   const [sort, setSort] = useState<Sort>({ column: "name", descending: false });
   const [selected, setSelected] = useState(0);
@@ -61,7 +187,18 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
   /** Each try at opening the files: "Connect again" makes another. */
   const [attempt, setAttempt] = useState(0);
   const list = useRef<HTMLDivElement>(null);
+  const section = useRef<HTMLElement>(null);
   const id = useId();
+  /** This machine's files beside the server's (SSH-54), and the folder they show. */
+  const [localShown, setLocalShown] = useState(false);
+  /** Bumped when a download into the local pane ends: it lists its folder again. */
+  const [localReload, setLocalReload] = useState(0);
+  const [dragging, setDragging] = useState<Dragging | null>(null);
+  /** Where a drag (the pointer's, or files from the system) would drop now. */
+  const [over, setOver] = useState<DropTarget | null>(null);
+  /** The transfers this explorer queued, by kind: when an upload ends the server's folder is
+   *  listed again, when a download ends the local pane's. */
+  const ours = useRef(new Map<number, "upload" | "download">());
 
   // Its own channel, for as long as it is open.
   useEffect(() => {
@@ -69,7 +206,8 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
     let gone = false;
     setOpened({ kind: "opening" });
     setProblem(null);
-    void commands.filesOpen(connection).then((result) => {
+    const opening = openFiles(connection, inside);
+    void opening.then((result) => {
       if (result.status === "ok") {
         handle = result.data.handle;
         if (gone) {
@@ -81,9 +219,13 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
           handle: result.data.handle,
           connection: result.data.connection,
           withoutSftp: result.data.withoutSftp,
+          container: result.data.container,
+          unavailable: result.data.unavailable,
         });
         setPath(result.data.home);
         setTyped(result.data.home);
+        setStartFolder(result.data.home);
+        setStartNotOpened(result.data.startNotOpened);
       } else {
         setOpened({ kind: "failed", error: result.error });
       }
@@ -92,20 +234,30 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
       gone = true;
       if (handle !== null) void commands.filesClose(handle);
     };
-  }, [connection, attempt]);
+    // The place by what names it: a new object with the same names is the same files.
+  }, [connection, insideKey(inside), attempt]);
 
   const handle = opened.kind === "open" ? opened.handle : null;
+  /** The program the container's image lacks for `action`, or `null` when it can be done. */
+  const lacking = (action: FileActionItem): string | null =>
+    (opened.kind === "open" ? opened.unavailable.find((item) => item.action === action)?.program : undefined) ?? null;
+  /** Editing downloads the file, and uploads it on each save. */
+  const lackingForEdit = lacking("download") ?? lacking("upload");
+  const lackingPrograms = opened.kind === "open" ? [...new Set(opened.unavailable.map((item) => item.program))] : [];
+  /** Lists `folder` again; `keepStatus` leaves what the status line says (a queued transfer). */
   const reload = useCallback(
-    async (folder: string) => {
+    async (folder: string, keepStatus = false) => {
       if (handle === null) return;
       setListing(true);
       const result = await commands.filesList(handle, folder);
       setListing(false);
       if (result.status === "ok") {
         setEntries(result.data);
+        setListed(folder);
         setProblem(null);
+        if (!keepStatus) setQueued(null);
       } else {
-        setProblem(errorText(t, "listFiles", result.error));
+        setProblem(errorText(t, "listFiles", result.error), true);
       }
     },
     [handle, t],
@@ -116,6 +268,32 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
     setScrollTop(0);
     list.current?.scrollTo({ top: 0 });
   }, [path, reload]);
+  const pathNow = useRef(path);
+  pathNow.current = path;
+  const onFolder = terminal?.onFolder;
+  const shownFolder = opened.kind === "open" ? path : null;
+  useEffect(() => onFolder?.(shownFolder), [onFolder, shownFolder]);
+  useEffect(() => () => onFolder?.(null), [onFolder]);
+  useEffect(() => {
+    const listening = events.transferChanged.listen(({ payload }) => {
+      const kind = ours.current.get(payload.id);
+      if (payload.state.kind !== "done" || kind === undefined) return;
+      ours.current.delete(payload.id);
+      switch (kind) {
+        case "upload":
+          void reload(pathNow.current, true);
+          return;
+        case "download":
+          setLocalReload((n) => n + 1);
+          return;
+        default: {
+          const unknown: never = kind;
+          return unknown;
+        }
+      }
+    });
+    return () => void listening.then((unlisten) => unlisten());
+  }, [reload]);
 
   useEffect(() => {
     const element = list.current;
@@ -130,6 +308,7 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
   const current = rows[selected];
 
   const go = (folder: string) => {
+    setStartNotOpened(null);
     setPath(folder);
     setTyped(folder);
   };
@@ -150,6 +329,263 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
     await reload(path);
     list.current?.focus();
   };
+  /** Downloads an entry to the Downloads folder, through the core's queue (SSH-55): asked
+   *  first when something is there already. */
+  /** "Edit": the file in the person's own editor, uploaded on each save (SSH-56). */
+  const edit = async (entry: Entry) => {
+    if (handle === null || !entry.readable || entry.kind !== "file" || lackingForEdit !== null) return;
+    setQueued(t("files.editOpening", { name: entry.name }));
+    const result = await commands.editOpen(handle, joined(path, entry.name));
+    if (result.status === "error") {
+      setQueued(null);
+      setProblem(errorText(t, "edit", result.error));
+      return;
+    }
+    const id = result.data.id;
+    setEdits((current) => {
+      if (current.has(id)) return current;
+      return new Map(current).set(id, { name: entry.name, state: { kind: "watching", uploads: 0 } });
+    });
+    setQueued(t("files.editOpened", { name: entry.name }));
+  };
+  const download = async (entry: Entry) => {
+    if (!canDownload(entry)) return;
+    await downloadPath(joined(path, entry.name), entry.name, null);
+  };
+  /** Downloads the server's `remote`, named `name`, into the local `folder` (the Downloads
+   *  folder when `null`), through the core's queue (SSH-55, SSH-54): asked first when
+   *  something is there already. */
+  const downloadPath = async (remote: string, name: string, folder: string | null) => {
+    if (handle === null || lacking("download") !== null) return;
+    const place = await commands.downloadPlace(remote, folder);
+    if (place.status === "error") {
+      setProblem(errorText(t, "download", place.error));
+      return;
+    }
+    const local = place.data.local;
+    const go = (exists: WhenExistsItem) => void queueDownload(remote, name, exists, local, folder);
+    if (place.data.exists) setAsk({ kind: "exists", text: t("files.existsBody", { name, local }), go });
+    else go("replace");
+  };
+  const queueDownload = async (remote: string, name: string, exists: WhenExistsItem, local: string, folder: string | null) => {
+    if (handle === null) return;
+    setAsk(null);
+    const result = await commands.transferDownload(handle, remote, exists, folder);
+    if (result.status === "error") setProblem(errorText(t, "download", result.error));
+    else {
+      ours.current.set(result.data, "download");
+      setProblem(null);
+      setQueued(t("files.queued", { name, local }));
+    }
+    list.current?.focus();
+  };
+  /** A path selected in the terminal or pasted in the path bar (SSH-58, FILE-7), found through
+   *  the file client and nothing else: a relative one from the directory the shell last
+   *  reported. A folder opens; a file opens its folder, selected, or downloads through the
+   *  queue. One that does not exist says so. */
+  const reach = async (text: string, action: PathAction) => {
+    const written = textAsPath(text);
+    if (handle === null || written === null) return;
+    const target = resolvedPath(written, terminal?.directory ?? null, startFolder);
+    setQueued(t("files.finding", { path: target }));
+    const result = await commands.filesLocate(handle, target);
+    setQueued(null);
+    if (result.status === "error") {
+      setProblem(errorText(t, "findPath", result.error));
+      return;
+    }
+    setProblem(null);
+    const found = result.data;
+    const folder = found.kind === "folder" ? found.path : parent(found.path);
+    const fileName = found.path.slice(found.path.lastIndexOf("/") + 1);
+    switch (action) {
+      case "download":
+        if (found.kind !== "file" && found.kind !== "folder") setProblem(t("files.notDownloadable", { path: found.path }));
+        // A container whose image cannot copy files out says so, as its Download does.
+        else if (lacking("download") !== null) setProblem(t("files.lacks", { program: lacking("download") ?? "" }));
+        else await downloadPath(found.path, fileName, null);
+        return;
+      case "open":
+        if (found.kind !== "folder") {
+          if (fileName.startsWith(".")) setShowHidden(true);
+          setToSelect({ folder, name: fileName });
+        }
+        go(folder);
+        return;
+      default: {
+        const unknown: never = action;
+        return unknown;
+      }
+    }
+  };
+  /** Uploads the local files and folders `locals` into the server's `folder` (SSH-54), through
+   *  the queue: asked once first when any is there already. */
+  const upload = async (locals: readonly string[], folder: string) => {
+    if (handle === null || locals.length === 0 || lacking("upload") !== null) return;
+    const places: { readonly local: string; readonly remote: string; readonly exists: boolean }[] = [];
+    for (const local of locals) {
+      const place = await commands.uploadPlace(handle, local, folder);
+      if (place.status === "error") {
+        setProblem(errorText(t, "upload", place.error));
+        return;
+      }
+      places.push({ local, ...place.data });
+    }
+    const there = places.filter((place) => place.exists);
+    const go = (exists: WhenExistsItem) => void queueUploads(places, folder, exists);
+    if (there.length === 0) go("replace");
+    else if (places.length === 1)
+      setAsk({ kind: "exists", text: t("files.existsBodyUpload", { remote: there[0]?.remote ?? "", name: there[0]?.remote.split("/").pop() ?? "" }), go });
+    else setAsk({ kind: "exists", text: t("files.existsBodyUploadMany", { count: String(there.length), folder }), go });
+  };
+  const queueUploads = async (places: readonly { readonly local: string; readonly remote: string }[], folder: string, exists: WhenExistsItem) => {
+    if (handle === null) return;
+    setAsk(null);
+    for (const place of places) {
+      const result = await commands.transferUpload(handle, place.local, folder, exists);
+      if (result.status === "error") {
+        setProblem(errorText(t, "upload", result.error));
+        return;
+      }
+      ours.current.set(result.data, "upload");
+    }
+    setProblem(null);
+    setQueued(
+      places.length === 1
+        ? t("files.uploadQueued", { remote: places[0]?.remote ?? "" })
+        : t("files.uploadQueuedMany", { count: String(places.length), folder }),
+    );
+    list.current?.focus();
+  };
+  /** What a drop of `source` on `target` does: an upload or a download, into a folder row's
+   *  folder when it lands on one. */
+  const dropped = async (source: DragSource, target: DropTarget) => {
+    const action = dragAction(source.side, target.side);
+    switch (action) {
+      case "upload": {
+        const local = await commands.localJoin(source.folder, source.name);
+        if (local.status === "ok") await upload([local.data], target.name === null ? target.folder : joined(target.folder, target.name));
+        return;
+      }
+      case "download": {
+        const into = target.name === null ? null : await commands.localJoin(target.folder, target.name);
+        const folder = into === null ? target.folder : into.status === "ok" ? into.data : null;
+        if (folder !== null) await downloadPath(joined(source.folder, source.name), source.name, folder);
+        return;
+      }
+      case null:
+        return;
+      default: {
+        const unknown: never = action;
+        return unknown;
+      }
+    }
+  };
+  // The shell's directory, followed when the person asks (FILE-7): each report moves it.
+  const following = terminal?.follow === true ? terminal.directory : null;
+  useEffect(() => {
+    if (handle !== null && following !== null) go(following);
+  }, [handle, following]);
+  // A path chosen in the terminal's menu, once the files are open: acted on once.
+  const asked = terminal?.asked ?? null;
+  const answered = terminal?.onAnswered;
+  const lastAsked = useRef(0);
+  useEffect(() => {
+    if (handle === null || asked === null || asked.id === lastAsked.current) return;
+    lastAsked.current = asked.id;
+    answered?.(asked.id);
+    void reach(asked.text, asked.action);
+  }, [handle, asked, answered]);
+  // The file opened from the terminal, selected once its folder is listed.
+  useEffect(() => {
+    if (toSelect === null || listing || listed !== toSelect.folder) return;
+    const index = rows.findIndex((entry) => entry.name === toSelect.name);
+    if (index >= 0) select(index);
+    setToSelect(null);
+  }, [toSelect, listing, listed, rows]);
+
+  /** Whether `target` is a drop this explorer takes now. */
+  const takes = (target: DropTarget | null, from: DragSource["side"] | "system"): target is DropTarget => {
+    if (target === null) return false;
+    if (from === "system") return target.side === "remote" && lacking("upload") === null;
+    const action = dragAction(from, target.side);
+    return action === "upload" ? lacking("upload") === null : action === "download";
+  };
+  /** A row was pressed: past a few pixels it is dragged, and where it is let go decides. */
+  const beginDrag = (source: DragSource, entry: Entry, event: PointerEvent) => {
+    const start = { x: event.clientX, y: event.clientY };
+    let moved = false;
+    const at = (x: number, y: number): DropTarget | null => {
+      const element = document.elementFromPoint(x, y);
+      return element !== null && section.current?.contains(element) ? dropTargetOf(element) : null;
+    };
+    const move = (next: globalThis.PointerEvent) => {
+      if (!moved && !startsDrag(next.clientX - start.x, next.clientY - start.y)) return;
+      moved = true;
+      setDragging({ entry, x: next.clientX, y: next.clientY });
+      const target = at(next.clientX, next.clientY);
+      setOver(takes(target, source.side) ? target : null);
+    };
+    const up = (last: globalThis.PointerEvent) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      setDragging(null);
+      setOver(null);
+      if (!moved) return;
+      const target = at(last.clientX, last.clientY);
+      if (takes(target, source.side)) void dropped(source, target);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+  // Files dragged from the system's file manager: Tauri's drop gives their paths (SSH-54).
+  const fromSystem = useRef<(paths: readonly string[] | null, position: { readonly x: number; readonly y: number } | null) => void>(() => {});
+  fromSystem.current = (paths, position) => {
+    if (position === null) {
+      setOver(null);
+      return;
+    }
+    const point = cssPoint(position, window.devicePixelRatio);
+    const element = document.elementFromPoint(point.x, point.y);
+    const target = element !== null && section.current?.contains(element) ? dropTargetOf(element) : null;
+    if (paths === null) {
+      setOver(takes(target, "system") ? target : null);
+      return;
+    }
+    setOver(null);
+    if (takes(target, "system")) void upload(paths, target.name === null ? target.folder : joined(target.folder, target.name));
+  };
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let gone = false;
+    void getCurrentWebviewWindow()
+      .onDragDropEvent(({ payload }) => {
+        switch (payload.type) {
+          case "enter":
+          case "over":
+            fromSystem.current(null, payload.position);
+            return;
+          case "drop":
+            fromSystem.current(payload.paths, payload.position);
+            return;
+          case "leave":
+            fromSystem.current(null, null);
+            return;
+          default: {
+            const unknown: never = payload;
+            return unknown;
+          }
+        }
+      })
+      .then((stop) => {
+        if (gone) stop();
+        else unlisten = stop;
+      });
+    return () => {
+      gone = true;
+      unlisten?.();
+    };
+  }, []);
   const sortBy = (column: SortColumn) =>
     setSort((now) => ({ column, descending: now.column === column ? !now.descending : false }));
 
@@ -175,12 +611,15 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
     } else if (event.key === "Backspace") {
       event.preventDefault();
       go(parent(path));
-    } else if (event.key === "F2" && current?.readable) {
+    } else if (event.key === "F2" && current?.readable && lacking("rename") === null) {
       event.preventDefault();
       setAsk({ kind: "rename", entry: current });
-    } else if (event.key === "Delete" && current?.readable) {
+    } else if (event.key === "Delete" && current?.readable && lacking("delete") === null) {
       event.preventDefault();
       setAsk({ kind: "delete", entry: current });
+    } else if (event.key === "F4" && current?.kind === "file" && lackingForEdit === null) {
+      event.preventDefault();
+      void edit(current);
     } else if (event.key === "F5") {
       event.preventDefault();
       void reload(path);
@@ -188,7 +627,7 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
       event.preventDefault();
       const row = list.current?.querySelector(`[data-row="${selected}"]`)?.getBoundingClientRect();
       setMenu({ entry: current, x: row ? row.left + 24 : 0, y: row ? row.bottom : 0 });
-    } else if (event.key.toLowerCase() === "n" && (event.ctrlKey || event.metaKey) && event.shiftKey) {
+    } else if (event.key.toLowerCase() === "n" && (event.ctrlKey || event.metaKey) && event.shiftKey && lacking("makeFolder") === null) {
       event.preventDefault();
       setAsk({ kind: "newFolder" });
     } else if (event.key === "." && (event.ctrlKey || event.metaKey)) {
@@ -201,13 +640,27 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
     ...(entry
       ? [
           { id: "open", label: t("files.open"), disabled: !entry.readable || entry.kind === "file" || entry.kind === "other", onSelect: () => void open(entry) },
-          { id: "rename", label: t("files.rename"), disabled: !entry.readable, onSelect: () => setAsk({ kind: "rename", entry }) },
-          { id: "permissions", label: t("files.permissions"), disabled: !entry.readable, onSelect: () => setAsk({ kind: "permissions", entry }) },
+          { id: "edit", label: t("files.edit"), disabled: !entry.readable || entry.kind !== "file" || lackingForEdit !== null, onSelect: () => void edit(entry) },
+          {
+            id: "download",
+            label: t("files.download"),
+            disabled: !canDownload(entry) || lacking("download") !== null,
+            onSelect: () => void download(entry),
+          },
+          { id: "rename", label: t("files.rename"), disabled: !entry.readable || lacking("rename") !== null, onSelect: () => setAsk({ kind: "rename", entry }) },
+          {
+            id: "permissions",
+            label: t("files.permissions"),
+            disabled: !entry.readable || lacking("permissions") !== null,
+            onSelect: () => setAsk({ kind: "permissions", entry }),
+          },
         ]
       : []),
-    { id: "newFolder", label: t("files.newFolder"), onSelect: () => setAsk({ kind: "newFolder" }) },
+    { id: "newFolder", label: t("files.newFolder"), disabled: lacking("makeFolder") !== null, onSelect: () => setAsk({ kind: "newFolder" }) },
     { id: "refresh", label: t("files.refresh"), onSelect: () => void reload(path) },
-    ...(entry ? [{ id: "delete", label: t("files.delete"), danger: true, disabled: !entry.readable, onSelect: () => setAsk({ kind: "delete", entry }) }] : []),
+    ...(entry
+      ? [{ id: "delete", label: t("files.delete"), danger: true, disabled: !entry.readable || lacking("delete") !== null, onSelect: () => setAsk({ kind: "delete", entry }) }]
+      : []),
   ];
 
   const header = (column: SortColumn, label: string) => (
@@ -223,12 +676,12 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
   );
 
   return (
-    <section className="files" aria-label={t("files.label", { name })}>
+    <section ref={section} className="files" aria-label={t("files.label", { name })}>
       <form
         className="files-bar"
         onSubmit={(event: FormEvent) => {
           event.preventDefault();
-          go(typed.trim() === "" ? "/" : typed.trim());
+          void reach(typed.trim() === "" ? "/" : typed, "open");
         }}
       >
         <button type="button" className="icon-button" aria-label={t("files.up")} title={t("files.up")} onClick={() => go(parent(path))}>
@@ -240,25 +693,95 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
           value={typed}
           spellCheck={false}
           onChange={(event) => setTyped(event.target.value)}
+          onPaste={(event) => {
+            // A path pasted over the whole field is gone to at once (SSH-58); pasted into part
+            // of it, it is only text.
+            const field = event.currentTarget;
+            const whole = field.selectionStart === 0 && field.selectionEnd === field.value.length;
+            const pasted = textAsPath(event.clipboardData.getData("text/plain"));
+            if (!whole || pasted === null) return;
+            event.preventDefault();
+            setTyped(pasted);
+            void reach(pasted, "open");
+          }}
         />
         <label className="check-field files-hidden">
           <input type="checkbox" className="checkbox" checked={showHidden} onChange={(event) => setShowHidden(event.target.checked)} />
           <span>{t("files.hidden")}</span>
         </label>
-        <button type="button" className="icon-button" aria-label={t("files.newFolder")} title={t("files.newFolder")} onClick={() => setAsk({ kind: "newFolder" })}>
+        {terminal && (
+          <label className="check-field files-follow">
+            <input type="checkbox" className="checkbox" checked={terminal.follow} onChange={(event) => terminal.onFollow(event.target.checked)} />
+            <span>{t("files.follow")}</span>
+          </label>
+        )}
+        <button
+          type="button"
+          className="icon-button"
+          aria-label={t("files.newFolder")}
+          title={lacking("makeFolder") === null ? t("files.newFolder") : t("files.lacks", { program: lacking("makeFolder") ?? "" })}
+          disabled={lacking("makeFolder") !== null}
+          onClick={() => setAsk({ kind: "newFolder" })}
+        >
           <Icon name="add" />
         </button>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label={t("files.localToggle")}
+          aria-pressed={localShown}
+          title={t("files.localToggle")}
+          onClick={() => setLocalShown((now) => !now)}
+        >
+          <Icon name="connections" />
+        </button>
       </form>
+      {lackingPrograms.length > 0 && (
+        <p className="files-note" role="note">
+          <Icon name="info" />
+          <span>{t("files.containerLacks", { programs: lackingPrograms.join(", ") })}</span>
+        </p>
+      )}
+      {terminal?.follow && terminal.directory === null && <FollowSnippet text={t("files.followWaiting")} />}
       {problem !== null && (
         <div className="files-problem" role="alert">
           <Icon name="error" />
-          <span>{problem}</span>
+          <span>{problem.text}</span>
           {/* A connection that dropped is opened again only when the person asks. */}
-          <button type="button" className="button" onClick={() => setAttempt((n) => n + 1)}>
-            {t("files.connectAgain")}
-          </button>
+          {problem.reconnect && (
+            <button type="button" className="button" onClick={() => setAttempt((n) => n + 1)}>
+              {t("files.connectAgain")}
+            </button>
+          )}
         </div>
       )}
+      {edits.size > 0 && (
+        <ul className="files-edits" aria-label={t("files.edits")}>
+          {[...edits].map(([id, item]) => (
+            <li key={id} className={item.state.kind === "conflict" || item.state.kind === "failed" ? "files-edit files-edit-trouble" : "files-edit"}>
+              <Icon name={item.state.kind === "conflict" || item.state.kind === "failed" ? "error" : "file"} />
+              <span>{t(editText(item.state).key, { name: item.name, ...editText(item.state).values })}</span>
+              {item.state.kind === "conflict" && (
+                <button type="button" className="button" onClick={() => setConflict(id)}>
+                  {t("files.editResolve")}
+                </button>
+              )}
+              <button type="button" className="button" onClick={() => void commands.editClose(id)}>
+                {t("files.editStop")}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="files-sides">
+      {localShown && (
+        <LocalPane
+          reload={localReload}
+          dropFolder={over?.side === "local" ? (over.name ?? "") : null}
+          onDragStart={(source, entry, event) => beginDrag(source, entry, event)}
+        />
+      )}
+      <div className="files-remote">
       <div className="files-header" role="presentation">
         {header("name", t("files.name"))}
         {header("size", t("files.size"))}
@@ -267,7 +790,9 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
       </div>
       <div
         ref={list}
-        className="files-list"
+        className={over?.side === "remote" && over.name === null ? "files-list files-drop-target" : "files-list"}
+        data-drop="remote"
+        data-folder={path}
         role="listbox"
         tabIndex={0}
         aria-label={t("files.entries", { path })}
@@ -285,6 +810,10 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
         <div className="files-rows" style={{ height: rows.length * ROW_HEIGHT }}>
           {rows.slice(drawn.first, drawn.last).map((entry, offset) => {
             const index = drawn.first + offset;
+            const folder = entry.kind === "folder" && entry.readable;
+            const classes = ["files-row"];
+            if (index === selected) classes.push("files-row-selected");
+            if (folder && over?.side === "remote" && over.name === entry.name) classes.push("files-drop-target");
             return (
               <div
                 key={entry.name}
@@ -292,8 +821,13 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
                 data-row={index}
                 role="option"
                 aria-selected={index === selected}
-                className={index === selected ? "files-row files-row-selected" : "files-row"}
+                className={classes.join(" ")}
                 style={{ top: index * ROW_HEIGHT }}
+                {...(folder ? { "data-drop": "remote", "data-folder": path, "data-name": entry.name } : {})}
+                onPointerDown={(event) => {
+                  if (event.button !== 0 || !canDownload(entry) || lacking("download") !== null) return;
+                  beginDrag({ side: "remote", folder: path, name: entry.name }, entry, event);
+                }}
                 onClick={() => select(index)}
                 onDoubleClick={() => void open(entry)}
                 onContextMenu={(event) => {
@@ -315,6 +849,14 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
           })}
         </div>
       </div>
+      </div>
+      </div>
+      {dragging && (
+        <div className="files-drag" style={{ left: dragging.x, top: dragging.y }} aria-hidden="true">
+          <Icon name={dragging.entry.kind === "folder" ? "folder" : "file"} />
+          <span>{dragging.entry.name}</span>
+        </div>
+      )}
       {opened.kind === "failed" ? (
         <div className="files-status files-status-trouble" role="alert">
           <Icon name="error" />
@@ -329,10 +871,20 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
             ? t("files.opening")
             : listing
               ? t("files.listing", { path })
-              : t(opened.withoutSftp ? "files.countWithoutSftp" : "files.count", {
-                  count: rows.length.toLocaleString(i18n.language),
-                  connection: String(opened.connection),
-                })}
+              : queued !== null
+                ? queued
+                : startNotOpened !== null
+                  ? t("files.startNotOpened", { directory: startNotOpened })
+                  : opened.container !== null
+                    ? t("files.countInContainer", {
+                      count: rows.length.toLocaleString(i18n.language),
+                      container: opened.container,
+                      connection: String(opened.connection),
+                    })
+                    : t(opened.withoutSftp ? "files.countWithoutSftp" : "files.count", {
+                      count: rows.length.toLocaleString(i18n.language),
+                      connection: String(opened.connection),
+                    })}
         </p>
       )}
       {menu && (
@@ -344,8 +896,155 @@ export function FileExplorer({ connection, name }: { connection: ConnectionKey; 
           onClose={() => setMenu(null)}
         />
       )}
-      {ask && handle !== null && <AskDialog ask={ask} path={path} handle={handle} onCancel={() => setAsk(null)} onDone={act} />}
+      {conflict !== null && edits.get(conflict)?.state.kind === "conflict" && (
+        <Dialog title={t("files.conflictTitle")} size="md" onCancel={() => setConflict(null)}>
+          <p className="dialog-text">{t("files.conflictBody", { name: edits.get(conflict)?.name ?? "" })}</p>
+          <div className="dialog-actions">
+            <button type="button" className="button" data-autofocus onClick={() => setConflict(null)}>
+              {t("files.conflictLater")}
+            </button>
+            <button
+              type="button"
+              className="button"
+              onClick={() => {
+                const id = conflict;
+                setConflict(null);
+                void commands.editResolve(id, "takeServers");
+              }}
+            >
+              {t("files.conflictTake")}
+            </button>
+            <button
+              type="button"
+              className="button button-danger"
+              onClick={() => {
+                const id = conflict;
+                setConflict(null);
+                void commands.editResolve(id, "overwrite");
+              }}
+            >
+              {t("files.conflictOverwrite")}
+            </button>
+          </div>
+        </Dialog>
+      )}
+      {ask && handle !== null && ask.kind === "exists" && <ExistsDialog text={ask.text} onCancel={() => setAsk(null)} onChoose={ask.go} />}
+      {ask && handle !== null && ask.kind !== "exists" && <AskDialog ask={ask} path={path} handle={handle} onCancel={() => setAsk(null)} onDone={act} />}
     </section>
+  );
+}
+
+/** An edit's state as a sentence (SSH-56), with the file's name added by the caller. */
+function editText(state: EditStateItem): { readonly key: string; readonly values: Readonly<Record<string, string>> } {
+  switch (state.kind) {
+    case "downloading":
+      return { key: "files.editState.downloading", values: {} };
+    case "watching":
+      return state.uploads === 0
+        ? { key: "files.editState.watching", values: {} }
+        : { key: "files.editState.uploaded", values: { count: String(state.uploads) } };
+    case "uploading":
+      return { key: "files.editState.uploading", values: {} };
+    case "conflict":
+      return { key: "files.editState.conflict", values: {} };
+    case "failed":
+      return { key: "files.editState.failed", values: { message: state.message } };
+    case "closed":
+      return { key: "files.editState.closed", values: {} };
+    default: {
+      const unknown: never = state;
+      return unknown;
+    }
+  }
+}
+
+/** Following the terminal, before its shell has said where it is: what to add to the shell's
+ *  startup file so that it does (OSC 7), for the shell the person picks, and a button that
+ *  copies it. Nothing is sent to the shell: the person adds it. */
+/** The snippet that makes a shell report its directory, under `text` (what it is for). */
+export function FollowSnippet({ text: about }: { text: string }) {
+  const { t } = useTranslation("shell");
+  const id = useId();
+  const [shell, setShell] = useState<SnippetShell>("bash");
+  const [copied, setCopied] = useState(false);
+  const text = snippet(shell);
+  return (
+    <div className="files-snippet">
+      <p className="files-snippet-text">{about}</p>
+      <div className="files-snippet-bar">
+        <label htmlFor={`${id}-shell`}>{t("files.snippetShell")}</label>
+        <select
+          id={`${id}-shell`}
+          className="input"
+          value={shell}
+          onChange={(event) => {
+            setShell(event.target.value as SnippetShell);
+            setCopied(false);
+          }}
+        >
+          {SNIPPET_SHELLS.map((each) => (
+            <option key={each} value={each}>
+              {each}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          className="button"
+          onClick={() => {
+            void navigator.clipboard.writeText(text).then(
+              () => setCopied(true),
+              () => setCopied(false),
+            );
+          }}
+        >
+          {t("files.snippetCopy")}
+        </button>
+        <span role="status">{copied ? t("files.snippetCopied") : ""}</span>
+      </div>
+      <pre className="files-snippet-code" aria-label={t("files.snippetLabel", { shell })}>
+        {text}
+      </pre>
+    </div>
+  );
+}
+
+/** Whether an entry can be downloaded: a file or a folder whose name the server's bytes spell
+ *  as text. A link or a device is left, as a folder's tree leaves them. */
+function canDownload(entry: Entry): boolean {
+  return entry.readable && (entry.kind === "file" || entry.kind === "folder");
+}
+
+/** Something is already where a download goes: replace it, continue it from what is there, or
+ *  skip what exists. Cancel, which has the focus, queues nothing. */
+export function ExistsDialog({
+  text,
+  onCancel,
+  onChoose,
+}: {
+  text: string;
+  onCancel: () => void;
+  onChoose: (exists: WhenExistsItem) => void;
+}) {
+  const { t } = useTranslation("shell");
+  return (
+    <Dialog title={t("files.existsTitle")} size="md" onCancel={onCancel}>
+      <p className="dialog-text">{text}</p>
+      <div className="dialog-actions">
+        <button type="button" className="button" data-autofocus onClick={onCancel}>
+          {t("dialog.cancel")}
+        </button>
+        <button type="button" className="button" onClick={() => onChoose("skip")}>
+          {t("files.existsSkip")}
+        </button>
+        <button type="button" className="button" onClick={() => onChoose("resume")}>
+          {t("files.existsResume")}
+        </button>
+        <button type="button" className="button button-primary" onClick={() => onChoose("replace")}>
+          {t("files.existsReplace")}
+        </button>
+      </div>
+    </Dialog>
   );
 }
 
@@ -357,7 +1056,7 @@ function AskDialog({
   onCancel,
   onDone,
 }: {
-  ask: Ask;
+  ask: ChangeAsk;
   path: string;
   handle: number;
   onCancel: () => void;

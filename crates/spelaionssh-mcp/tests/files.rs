@@ -10,7 +10,7 @@ use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, CallToolResult};
 use spelaionssh_config::AGENTS_FILE;
 use spelaionssh_core::agents::{CommandLimits, FileLimits};
-use spelaionssh_mcp::McpServer;
+use spelaionssh_mcp::{DATA_NOTE, McpServer};
 use spelaionssh_store::{AuditAction, AuditOutcome, FILE_NAME, Store};
 use spelaionssh_testing as env;
 
@@ -195,6 +195,8 @@ async fn text_and_bytes_are_written_listed_and_read_back_within_the_limits() {
         .await,
     );
     assert_eq!(read["encoding"], "utf-8");
+    // A file's content is data from the server, and says so (MCP-7).
+    assert_eq!(read["note"], DATA_NOTE);
     assert_eq!(read["content"], "hello, files\n");
 
     // Bytes that are not text go in and come out as base64.
@@ -219,6 +221,7 @@ async fn text_and_bytes_are_written_listed_and_read_back_within_the_limits() {
         )
         .await,
     );
+    assert_eq!(listed["note"], DATA_NOTE);
     let names: Vec<&str> = listed["entries"]
         .as_array()
         .unwrap()
@@ -386,4 +389,163 @@ async fn a_file_call_that_needs_the_person_says_what_to_do_in_the_app() {
         assert!(said.contains(about), "{connection}: {said}");
     }
     client.cancel().await.ok();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn forced_scp_file_tools_apply_the_same_read_and_listing_limits() {
+    let Some(dir) = personal() else { return };
+    let path = dir.path().join("servers/reader.toml");
+    let server = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, format!("{server}\n[files]\nprotocol = 'scp'\n")).unwrap();
+    let client = connect_with(
+        dir.path(),
+        Duration::from_secs(30),
+        FileLimits {
+            read_bytes: 64,
+            entries: 1,
+            ..FileLimits::default()
+        },
+    )
+    .await;
+    let listing = json(
+        &call(
+            &client,
+            "list_directory",
+            serde_json::json!({"connection":"reader","path":"/etc"}),
+        )
+        .await,
+    );
+    assert_eq!(listing["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(listing["truncated"], true);
+    let read = json(
+        &call(
+            &client,
+            "read_file",
+            serde_json::json!({"connection":"reader","path":"/etc/hostname"}),
+        )
+        .await,
+    );
+    assert!(!read["content"].as_str().unwrap().is_empty());
+    let refused = call(
+        &client,
+        "read_file",
+        serde_json::json!({"connection":"reader","path":"/etc/passwd"}),
+    )
+    .await;
+    assert_eq!(refused.is_error, Some(true));
+    assert!(text(&refused).contains("bytes, more than"));
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn malformed_tool_arguments_are_audited_once_without_the_payload() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let client = connect(dir.path()).await;
+    let store = Store::open(dir.path().join("ssh").join(FILE_NAME))
+        .await
+        .unwrap();
+    let marker = "private-marker-573";
+    let cases = [
+        (
+            "write_file",
+            json!({"connection":"host","path":"a","content":marker,"encoding":"base64"}),
+        ),
+        (
+            "write_file",
+            json!({"connection":"host","path":"a","content":marker,"encoding":marker}),
+        ),
+        (
+            "run_in_container",
+            json!({"connection":"host","container":"box","engine":marker,"command":marker}),
+        ),
+        (
+            "read_container_file",
+            json!({"connection":"host","container":"box","engine":marker,"path":"a"}),
+        ),
+        (
+            "write_container_file",
+            json!({"connection":"host","container":"box","engine":marker,"path":"a","content":marker}),
+        ),
+        (
+            "write_container_file",
+            json!({"connection":"host","container":"box","path":"a","content":marker,"encoding":"base64"}),
+        ),
+        (
+            "write_pod_file",
+            json!({"cluster":"cluster","pod":"pod","path":"a","content":marker,"encoding":marker}),
+        ),
+    ];
+    for (i, (tool, args)) in cases.into_iter().enumerate() {
+        let reply = call(&client, tool, args).await;
+        assert_eq!(reply.is_error, Some(true));
+        assert!(!text(&reply).contains(marker));
+        let records = store.audit(32).await.unwrap();
+        assert_eq!(records.len(), i + 1);
+        assert_eq!(records[0].entry.request, tool);
+        assert_eq!(records[0].entry.outcome, AuditOutcome::Refused);
+        assert!(!format!("{records:?}").contains(marker));
+    }
+}
+
+/// A link is read as what it points at, over SFTP and over commands alike: a link to a file
+/// reads (as `/etc/os-release` is on most systems), and a link to a device or a folder is still
+/// refused as not a regular file, before anything is opened.
+#[tokio::test(flavor = "multi_thread")]
+async fn read_file_follows_a_link_to_a_file_and_refuses_one_to_a_device_or_a_folder() {
+    for protocol in ["sftp", "scp"] {
+        let Some(dir) = personal() else { return };
+        if protocol == "scp" {
+            let path = dir.path().join("servers/both.toml");
+            let server = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(&path, format!("{server}\n[files]\nprotocol = 'scp'\n")).unwrap();
+        }
+        let client = connect(dir.path()).await;
+        let folder = format!("/tmp/spelaion-links-{protocol}-{}", std::process::id());
+        let made = json(
+            &call(
+                &client,
+                "run_command",
+                serde_json::json!({
+                    "connection": "both",
+                    "command": format!(
+                        "rm -rf {folder} && mkdir {folder} && cd {folder} && printf linked > file \
+                         && ln -s file to-file && ln -s /dev/null to-device && ln -s /tmp to-folder"
+                    ),
+                }),
+            )
+            .await,
+        );
+        assert_eq!(made["exit_status"], 0, "{protocol}: {made}");
+        let read = json(
+            &call(
+                &client,
+                "read_file",
+                serde_json::json!({ "connection": "both", "path": format!("{folder}/to-file") }),
+            )
+            .await,
+        );
+        assert_eq!(read["content"], "linked", "{protocol}");
+        for link in ["to-device", "to-folder"] {
+            let refused = call(
+                &client,
+                "read_file",
+                serde_json::json!({ "connection": "both", "path": format!("{folder}/{link}") }),
+            )
+            .await;
+            assert_eq!(refused.is_error, Some(true), "{protocol}: {link}");
+            assert!(
+                text(&refused).contains("is not a regular file"),
+                "{protocol}: {link}: {}",
+                text(&refused)
+            );
+        }
+        call(
+            &client,
+            "run_command",
+            serde_json::json!({ "connection": "both", "command": format!("rm -rf {folder}") }),
+        )
+        .await;
+        client.cancel().await.unwrap();
+    }
 }

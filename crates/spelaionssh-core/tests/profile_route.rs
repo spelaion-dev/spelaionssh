@@ -248,10 +248,16 @@ async fn a_servers_test_names_the_hop_that_failed_and_tries_nothing_after_it() {
             ("server target".to_owned(), "not tried"),
         ]
     );
-    let spelaionssh_core::CheckOutcome::Failed { message } = &check.steps[2].outcome else {
+    let spelaionssh_core::CheckOutcome::Failed { kind, message } = &check.steps[2].outcome else {
         unreachable!()
     };
     assert!(message.contains("nowhere-9f3a"), "{message}");
+    // The same kind a session that did not connect has, for the page to word: the hop counted
+    // from 1 and its host, which the hop before it could not reach (SSH-206).
+    let spelaionssh_core::FailureKind::NotForwarded { hop, .. } = kind else {
+        panic!("{kind:?}")
+    };
+    assert_eq!((hop.number, hop.host.as_str()), (2, "nowhere-9f3a"));
 }
 
 #[tokio::test]

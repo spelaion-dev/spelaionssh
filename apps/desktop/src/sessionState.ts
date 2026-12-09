@@ -1,7 +1,25 @@
 // A session's state as text (TERM-5, docs/ui-guidelines.md: state is written as text, never
 // shown by color alone). The state is the core's, read as its generated type.
 import type { TFunction } from "i18next";
-import type { FailureKindItem, LoginTriedItem, SessionNoticeItem, SessionStateItem, StoredKeyItem } from "./bindings";
+import type {
+  FailureKindItem,
+  LoginTriedItem,
+  SavedContainerProblemItem,
+  SessionNoticeItem,
+  StartDirectoryProblemItem,
+  SessionStateItem,
+  StoredKeyItem,
+} from "./bindings";
+import { type ConnectionKey, keyText } from "./connections.ts";
+import {
+  argumentProblemText,
+  connectFailureText,
+  hopFailureText,
+  hopValues,
+  programMissingText,
+  routeFailureText,
+  secretFailureText,
+} from "./failureParts.ts";
 
 /** A translation key and its values, in the `shell` namespace; a value that is a list of texts
  *  (`lists`) is translated item by item and joined (`sayText`). */
@@ -35,6 +53,42 @@ function triedText(tried: LoginTriedItem): StateText {
         : { key: "session.failure.tried.key", values: { path: tried.path } };
     default: {
       const unknown: never = tried;
+      return unknown;
+    }
+  }
+}
+
+/** Why a container saved as a connection was not opened (SSH-96). Container names are the
+ *  engine's, joined as a list of names. */
+function savedContainerText(problem: SavedContainerProblemItem): StateText {
+  const prefix = "session.failure.savedContainer";
+  switch (problem.kind) {
+    case "noAnswer":
+    case "noEngine":
+      return { key: `${prefix}.${problem.kind}`, values: { engine: problem.engine } };
+    case "noEngines":
+      return { key: `${prefix}.noEngines`, values: {} };
+    case "engineSaid":
+      return { key: `${prefix}.engineSaid`, values: { engine: problem.engine, detail: problem.detail } };
+    case "notFound":
+    case "several": {
+      const by = problem.by;
+      const engine = problem.kind === "notFound" ? problem.engine : "";
+      const values = { engine, containers: problem.containers.join(", "), number: String(problem.containers.length) };
+      const empty = problem.kind === "notFound" && problem.containers.length === 0 ? "Empty" : "";
+      switch (by.kind) {
+        case "name":
+          return { key: `${prefix}.${problem.kind}Name${empty}`, values: { ...values, name: by.name } };
+        case "label":
+          return { key: `${prefix}.${problem.kind}Label${empty}`, values: { ...values, label: by.label } };
+        default: {
+          const unknown: never = by;
+          return unknown;
+        }
+      }
+    }
+    default: {
+      const unknown: never = problem;
       return unknown;
     }
   }
@@ -106,12 +160,52 @@ export function failureText(kind: FailureKindItem): StateText {
         case "answerNotKept":
         case "answersUnreadable":
           return { key: `session.failure.beforeConnect.${problem.kind}`, values: { tool, detail: problem.detail } };
+        case "programMissing":
+          return { key: "session.failure.beforeConnect.why", values: { tool }, lists: { why: [programMissingText(problem.missing)] } };
+        case "didNotStart":
+          return {
+            key: "session.failure.beforeConnect.didNotStart",
+            values: { tool, program: problem.program, detail: problem.detail },
+          };
+        case "arguments":
+          return { key: "session.failure.beforeConnect.why", values: { tool }, lists: { why: [argumentProblemText(problem.problem)] } };
+        case "onlyWhenStarted":
+          return { key: "session.failure.beforeConnect.onlyWhenStarted", values: { tool, connection: problem.connection } };
         default: {
           const unknown: never = problem;
           return unknown;
         }
       }
     }
+    case "savedContainer":
+      return savedContainerText(kind.problem);
+    case "notForwarded":
+      return {
+        key: "session.failure.notForwarded",
+        values: { hop: String(kind.hop.number), host: kind.hop.host, detail: kind.detail },
+      };
+    case "unknownEncoding":
+      return { key: "session.failure.unknownEncoding", values: { encoding: kind.encoding } };
+    case "secretsStopped":
+      return { key: "session.failure.secretsStopped", values: {} };
+    case "noTerminal":
+      return { key: "session.failure.noTerminal", values: { detail: kind.detail } };
+    case "programDidNotStart":
+      return { key: "session.failure.programDidNotStart", values: { program: kind.program, detail: kind.detail } };
+    case "hop":
+      return { key: "session.failure.hop", values: hopValues(kind.hop), lists: { problem: [hopFailureText(kind.problem)] } };
+    case "route":
+      return { key: "session.failure.route", values: {}, lists: { problem: [routeFailureText(kind.problem)] } };
+    case "connect":
+      return {
+        key: "session.failure.connect",
+        values: hopValues(kind.hop),
+        lists: { problem: [connectFailureText(kind.problem)] },
+      };
+    case "secrets":
+      return { key: "session.failure.secrets", values: {}, lists: { problem: [secretFailureText(kind.problem)] } };
+    case "coreClosing":
+      return { key: "session.failure.coreClosing", values: {} };
     case "other":
       return { key: "session.failure.other", values: { detail: kind.detail } };
     default: {
@@ -206,6 +300,17 @@ export function refusedKey(state: SessionStateItem): {
     case "sessionRefused":
     case "cancelled":
     case "beforeConnect":
+    case "savedContainer":
+    case "notForwarded":
+    case "unknownEncoding":
+    case "secretsStopped":
+    case "noTerminal":
+    case "programDidNotStart":
+    case "hop":
+    case "route":
+    case "connect":
+    case "secrets":
+    case "coreClosing":
     case "other":
       return null;
     default: {
@@ -253,9 +358,72 @@ export function canReconnect(state: SessionStateItem | undefined): boolean {
   }
 }
 
+/** The dot a session shows on its icon (SpelaionDB's ADR-106): green while it is connected,
+ *  amber while it connects (or its tab is still opening it), and none otherwise: a session that
+ *  ended, failed or closed shows nothing, its state said in words beside it. */
+export type SessionDot = "connected" | "connecting" | null;
+
+export function sessionDot(state: SessionStateItem | undefined, opening: boolean): SessionDot {
+  if (state === undefined) return opening ? "connecting" : null;
+  switch (state.state) {
+    case "connected":
+      return "connected";
+    case "connecting":
+      return "connecting";
+    case "disconnected":
+    case "failed":
+    case "closed":
+      return null;
+    default: {
+      const unknown: never = state;
+      return unknown;
+    }
+  }
+}
+
+/** The connections with a connected session (`keyText` of each), as the core says them: each
+ *  session's state and the connection it was opened on, as the core listed or announced them,
+ *  in any window. A connection with none has no dot in the tree. */
+export function connectedKeys(
+  states: ReadonlyMap<number, SessionStateItem>,
+  connections: ReadonlyMap<number, ConnectionKey | null>,
+): ReadonlySet<string> {
+  const keys = new Set<string>();
+  for (const [session, state] of states) {
+    const key = connections.get(session);
+    if (key && sessionDot(state, false) === "connected") keys.add(keyText(key));
+  }
+  return keys;
+}
+
+/** How many sessions are open (connected) now, whatever they were opened on. */
+export function openSessionCount(states: ReadonlyMap<number, SessionStateItem>): number {
+  let count = 0;
+  for (const state of states.values()) if (sessionDot(state, false) === "connected") count += 1;
+  return count;
+}
+
 /** Whether the state is a problem to show as one (red), beside its text. */
 export function isTrouble(state: SessionStateItem): boolean {
   return state.state === "failed" || (state.state === "disconnected" && state.reason.kind === "lost");
+}
+
+/** Why a shell started in the home directory instead of its start directory (SSH-120). */
+function startDirectoryText(directory: string, problem: StartDirectoryProblemItem): StateText & { readonly warning: boolean } {
+  switch (problem.kind) {
+    case "missing":
+      return { key: "session.startDirectoryMissing", values: { directory, detail: problem.detail }, warning: false };
+    case "shellNotPosix":
+      return { key: "session.startDirectoryShellNotPosix", values: { directory }, warning: false };
+    case "noAnswer":
+      return { key: "session.startDirectoryNoAnswer", values: { directory }, warning: false };
+    case "unwritable":
+      return { key: "session.startDirectoryUnwritable", values: { directory }, warning: false };
+    default: {
+      const unknown: never = problem;
+      return unknown;
+    }
+  }
 }
 
 /** The text of what a session's options did (SSH-71), and whether it warns rather than informs:
@@ -274,6 +442,8 @@ export function noticeText(notice: SessionNoticeItem): StateText & { readonly wa
       return { key: "session.x11Refused", values: {}, warning: false };
     case "x11Unavailable":
       return { key: "session.x11Unavailable", values: { why: notice.why }, warning: false };
+    case "startDirectoryNotUsed":
+      return startDirectoryText(notice.directory, notice.problem);
     default: {
       const unknown: never = notice;
       return unknown;

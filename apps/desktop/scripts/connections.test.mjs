@@ -73,7 +73,9 @@ const NOTHING_SAID = {
   terminalEncoding: null,
   terminalScheme: null,
   sessionCommand: null,
+  sessionStartDirectory: null,
   sessionEnv: null,
+  sessionLoginCommands: null,
   agentForwarding: null,
   x11: null,
   filesProtocol: null,
@@ -81,6 +83,8 @@ const NOTHING_SAID = {
   filesNameEncoding: null,
   sessionLog: null,
   legacyAlgorithms: null,
+  forwards: null,
+  tools: null,
 };
 
 test("a form saves what was typed, trimmed, and nothing for what was left empty", () => {
@@ -100,6 +104,8 @@ test("a form saves what was typed, trimmed, and nothing for what was left empty"
       { name: " LANG ", value: "C.UTF-8" },
       { name: "", value: "" },
     ],
+    // One login command per line; blank lines left out, a line's own leading spaces kept.
+    sessionLoginCommands: "cd /srv\r\n\n  source env.sh  \n",
     agentForwarding: "on",
     x11: "off",
     sessionLog: "on",
@@ -118,6 +124,7 @@ test("a form saves what was typed, trimmed, and nothing for what was left empty"
       tunnel: "bastion-eu",
       terminalEncoding: "iso-8859-1",
       sessionEnv: [{ name: "LANG", value: "C.UTF-8" }],
+      sessionLoginCommands: ["cd /srv", "  source env.sh"],
       agentForwarding: true,
       x11: false,
       sessionLog: true,
@@ -155,6 +162,7 @@ test("a Telnet server saves no user, authentication, key or session options", ()
     identityFile: "k",
     password: "prompt",
     sessionCommand: "top",
+    sessionStartDirectory: "/srv",
     agentForwarding: "on",
     terminalEncoding: "iso-8859-1",
     filesProtocol: "scp",
@@ -169,6 +177,7 @@ test("a Telnet server saves no user, authentication, key or session options", ()
     "identityFile",
     "password",
     "sessionCommand",
+    "sessionStartDirectory",
     "agentForwarding",
     "filesProtocol",
     "filesPort",
@@ -177,6 +186,15 @@ test("a Telnet server saves no user, authentication, key or session options", ()
     assert.equal(ok[field], null, field);
   }
   assert.equal(ok.terminalEncoding, "iso-8859-1", "a Telnet server has a terminal");
+});
+
+test("the start directory round-trips and opens the session section", () => {
+  const fields = { ...NOTHING_SAID, sessionStartDirectory: "~/projects/it's here" };
+  const form = formOf(fields);
+  assert.equal(form.sessionStartDirectory, "~/projects/it's here");
+  assert.deepEqual(fieldsOf(form).ok, fields);
+  assert.ok(sectionsSaid(fields).has("session"));
+  assert.equal(fieldsOf({ ...form, sessionStartDirectory: "  " }).ok.sessionStartDirectory, null);
 });
 
 test("the files' protocol, port and name encoding round-trip, and open their section", () => {
@@ -251,9 +269,14 @@ test("each step of a connection test names its part and how it went", () => {
     part: { key: "check.proxy", values: { address: "p:1080" } },
     outcome: { key: "check.reached", values: {} },
   });
-  assert.deepEqual(text({ kind: "hop", number: 2, host: "b2", port: 22 }, { kind: "failed", message: "no route" }), {
+  const unreachable = { kind: "unreachable", place: { kind: "hop", hop: { number: 2, host: "b2" } }, detail: "no route" };
+  assert.deepEqual(text({ kind: "hop", number: 2, host: "b2", port: 22 }, { kind: "failed", failure: unreachable }), {
     part: { key: "check.hop", values: { number: "2", address: "b2:22" } },
-    outcome: { key: "check.failed", values: { detail: "no route" } },
+    outcome: {
+      key: "check.failed",
+      values: {},
+      lists: { detail: [{ key: "session.failure.unreachableHop", values: { hop: "2", host: "b2", detail: "no route" } }] },
+    },
   });
   assert.equal(text({ kind: "server", host: "s", port: 22 }, { kind: "notTried" }).outcome.key, "check.notTried");
 });
@@ -279,12 +302,14 @@ test("a tab shows its server's environment type by name and tone, guarded or not
     key: { folder: null, id: "web" },
     listing: { kind: "server", name: "Web", description: null, protocol: "ssh", host: "h", environment },
   });
-  const prod = opened(NO_TABS, typed({ kind: "type", id: "prod", name: "Production", tone: "red", guarded: true }), 1).tabs[0];
-  assert.deepEqual(prod.environment, { name: "Production", tone: "red" });
-  assert.equal(prod.guardedType, "Production");
+  const builtIn = { kind: "builtIn", id: "prod" };
+  const prod = opened(NO_TABS, typed({ kind: "type", id: "prod", name: builtIn, tone: "red", guarded: true }), 1).tabs[0];
+  assert.deepEqual(prod.environment, { name: builtIn, tone: "red" });
+  assert.deepEqual(prod.guardedType, builtIn);
   // An unguarded type shows the same way: only asking makes a type guarded.
-  const staging = opened(NO_TABS, typed({ kind: "type", id: "staging", name: "Staging", tone: "red", guarded: false }), 1).tabs[0];
-  assert.deepEqual(staging.environment, { name: "Staging", tone: "red" });
+  const written = { kind: "written", text: "Staging" };
+  const staging = opened(NO_TABS, typed({ kind: "type", id: "staging", name: written, tone: "red", guarded: false }), 1).tabs[0];
+  assert.deepEqual(staging.environment, { name: written, tone: "red" });
   assert.equal(staging.guardedType, null);
   for (const environment of [null, { kind: "unknown", label: "x" }, { kind: "broken", label: "x", problem: "p" }]) {
     assert.equal(opened(NO_TABS, typed(environment), 1).tabs[0].environment, null);
@@ -307,46 +332,56 @@ test("every error's text exists in English and Spanish, with its placeholders", 
     { kind: "noPersonalFolder" },
     { kind: "notFound" },
     { kind: "notPersonal" },
-    { kind: "unreadable", detail: "d" },
-    { kind: "notSaved", detail: "d" },
-    { kind: "notDeleted", detail: "d" },
-    { kind: "notOpened", detail: "d" },
-    { kind: "notMoved", detail: "d" },
-    { kind: "notTested", detail: "d" },
-    { kind: "invalidSetting", field: "f", detail: "d" },
-    { kind: "keyNotLoaded", detail: "d" },
+    { kind: "unreadable", reason: { kind: "stateStopped" } },
+    { kind: "notSaved", reason: { kind: "io", file: "f", detail: "d" } },
+    { kind: "notDeleted", reason: { kind: "hostLineGone", file: "f", line: 3 } },
+    { kind: "notOpened", reason: { kind: "programNotOnPath", program: "p" } },
+    { kind: "notTested", reason: { kind: "missingVariables", names: ["a", "b"] } },
+    { kind: "invalidSetting", field: "f", reason: { kind: "fontSize", found: 99 } },
+    { kind: "keyNotLoaded", reason: { kind: "agentNotHere", agent: "pageant" } },
     { kind: "teamFolderUntrusted", folder: "f" },
     { kind: "teamFolderChanged", folder: "f" },
-    { kind: "folderNotOpened", detail: "d" },
-    { kind: "trustNotRecorded", detail: "d" },
+    { kind: "folderNotOpened", reason: { kind: "notTeamFolder", path: "p" } },
+    { kind: "trustNotRecorded", reason: { kind: "folderNotOpen", folder: "f" } },
     { kind: "changedSinceShown", item: "i" },
     { kind: "teamFolderReadOnly", folder: "f" },
-    { kind: "transferNotDone", detail: "d" },
+    { kind: "transferNotDone", reason: { kind: "passphraseTooShort", min: 12 } },
     { kind: "teamFolderUnreachable", folder: "f" },
   ];
   for (const locale of LOCALES) {
     const path = resolve(import.meta.dirname, `../src/locales/${locale}/shell.json`);
     const texts = flatten(JSON.parse(readFileSync(path, "utf8")));
     for (const error of errors) {
-      const { key, values } = errorDetail(error);
+      const { key, values, lists = {} } = errorDetail(error);
       assert.ok(texts[key], `${locale}: ${key}`);
-      for (const name of Object.keys(values)) assert.ok(texts[key].includes(`{{${name}}}`), `${locale}: ${key} {{${name}}}`);
+      for (const name of [...Object.keys(values), ...Object.keys(lists)]) {
+        assert.ok(texts[key].includes(`{{${name}}}`), `${locale}: ${key} {{${name}}}`);
+      }
     }
   }
-  assert.deepEqual(errorDetail({ kind: "notSaved", detail: "x.toml:3: wrong" }).values, { detail: "x.toml:3: wrong" });
+  // What the system said stays as it came, inside a sentence of ours.
+  assert.deepEqual(errorDetail({ kind: "notSaved", reason: { kind: "io", file: "x.toml", detail: "Access is denied." } }).values, {
+    file: "x.toml",
+    detail: "Access is denied.",
+  });
   // A connection test's steps too.
   const steps = [
     [{ kind: "proxy", host: "p", port: 1 }, { kind: "reached" }],
-    [{ kind: "hop", number: 1, host: "h", port: 22 }, { kind: "failed", message: "m" }],
+    [
+      { kind: "hop", number: 1, host: "h", port: 22 },
+      { kind: "failed", failure: { kind: "hostKeyRejected", hop: { number: 1, host: "h" } } },
+    ],
     [{ kind: "server", host: "s", port: 22 }, { kind: "notTried" }],
   ];
   for (const locale of LOCALES) {
     const path = resolve(import.meta.dirname, `../src/locales/${locale}/shell.json`);
     const texts = flatten(JSON.parse(readFileSync(path, "utf8")));
     for (const [part, outcome] of steps) {
-      for (const { key, values } of Object.values(checkStepText({ part, outcome }))) {
+      for (const { key, values, lists = {} } of Object.values(checkStepText({ part, outcome }))) {
         assert.ok(texts[key], `${locale}: ${key}`);
-        for (const name of Object.keys(values)) assert.ok(texts[key].includes(`{{${name}}}`), `${locale}: ${key} {{${name}}}`);
+        for (const name of [...Object.keys(values), ...Object.keys(lists)]) {
+          assert.ok(texts[key].includes(`{{${name}}}`), `${locale}: ${key} {{${name}}}`);
+        }
       }
     }
   }
@@ -387,4 +422,48 @@ test("a server's color scheme is saved by its id, and empty leaves a folder's or
   assert.equal(fieldsOf({ ...EMPTY_FORM, host: "h" }).ok.terminalScheme, null);
   assert.equal(formOf({ ...NOTHING_SAID, terminalScheme: "prod-red" }).terminalScheme, "prod-red");
   assert.deepEqual([...sectionsSaid({ ...NOTHING_SAID, terminalScheme: "prod-red" })], ["general", "terminal"]);
+});
+
+test("a server's tools round-trip by name, are checked by row, open their section, and stay on a Telnet server", () => {
+  const tools = [
+    { name: "rdp", port: 3390, open: true, scheme: null, path: null },
+    { name: "browser", port: null, open: false, scheme: "https", path: "/ui?x=1" },
+  ];
+  const fields = { ...NOTHING_SAID, tools };
+  const form = formOf(fields);
+  assert.deepEqual(form.tools[1], { name: "browser", port: "", open: false, scheme: "https", path: "/ui?x=1" });
+  assert.deepEqual(fieldsOf({ ...form, host: "h" }).ok.tools, tools);
+  assert.ok(sectionsSaid(fields).has("tools"));
+  assert.ok(!sectionsSaid(NOTHING_SAID).has("tools"));
+  for (const bad of [
+    { name: "RDP", port: "", open: false, scheme: "", path: "" },
+    { name: "rdp", port: "0", open: false, scheme: "", path: "" },
+    { name: "browser", port: "", open: false, scheme: "", path: "ui" },
+    { name: "browser", port: "", open: false, scheme: "", path: "/a b" },
+    { name: "browser", port: "", open: false, scheme: "", path: '/a"b' },
+  ]) {
+    assert.deepEqual(fieldsOf({ ...form, host: "h", tools: [bad] }).problem, { field: "tool", row: 0 }, JSON.stringify(bad));
+  }
+  assert.deepEqual(fieldsOf({ ...form, host: "h", protocol: "telnet" }).ok.tools, tools, "a device's web page opens in the browser too");
+  assert.deepEqual(fieldsOf({ ...formOf({ ...NOTHING_SAID, tools: [] }), host: "h" }).ok.tools, [], "tools = [] is kept");
+  assert.equal(fieldsOf({ ...formOf(NOTHING_SAID), host: "h" }).ok.tools, null);
+});
+
+test("a server's forwards round-trip, are checked by row, open their section, and never go on a Telnet server", () => {
+  const forwards = [
+    { kind: "local", port: 15432, toHost: "db", toPort: 5432, withSession: true },
+    { kind: "dynamic", port: 1080, toHost: null, toPort: null, withSession: false },
+  ];
+  const fields = { ...NOTHING_SAID, forwards };
+  const form = formOf(fields);
+  assert.deepEqual(form.forwards[1], { kind: "dynamic", port: "1080", toHost: "", toPort: "", withSession: false });
+  assert.equal(form.forwards[0].withSession, true, "one that starts with the session says so");
+  assert.deepEqual(fieldsOf({ ...form, host: "h" }).ok.forwards, forwards);
+  assert.ok(sectionsSaid(fields).has("forwards"));
+  assert.ok(!sectionsSaid(NOTHING_SAID).has("forwards"));
+  const missing = { ...form, host: "h", forwards: [{ kind: "remote", port: "8080", toHost: "", toPort: "80", withSession: false }] };
+  assert.deepEqual(fieldsOf(missing).problem, { field: "forward", row: 0 });
+  assert.deepEqual(fieldsOf({ ...form, host: "h", forwards: [{ kind: "local", port: "70000", toHost: "a", toPort: "1", withSession: false }] }).problem, { field: "forward", row: 0 });
+  assert.equal(fieldsOf({ ...form, host: "h", protocol: "telnet" }).ok.forwards, null);
+  assert.deepEqual(fieldsOf({ ...formOf({ ...NOTHING_SAID, forwards: [] }), host: "h" }).ok.forwards, [], "forwards = [] is kept");
 });

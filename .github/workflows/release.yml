@@ -1,9 +1,9 @@
-# Releases (SSH-75, PLAT-1, PLAT-2, PERF-2, SSH-77). Pushing a tag `vX.Y.Z` whose commit is on `main`
-# builds the installers, checks that each one installs and starts on a clean system, and attaches
-# them to the tag's GitHub release:
+# Releases (SSH-75, PLAT-1, PLAT-2, PERF-2, SSH-77). release-tag.yml dispatches this workflow
+# on main. It verifies the tag, builds and tests its commit, and publishes these installers:
 #
 # - Windows: an NSIS installer, per user (no administrator), in English and Spanish.
-# - macOS: a universal dmg (Apple Silicon and Intel in one app), macOS 12 or later.
+# - macOS: one dmg per architecture (ADR-033), `_apple-silicon.dmg` and `_intel.dmg`, each built
+#   and checked on a Mac of its own architecture; macOS 12 or later.
 # - Linux: an AppImage, a deb and an rpm, built on Ubuntu 22.04 so that they run on systems as
 #   old as it (the binary links the oldest glibc it was built with).
 #
@@ -15,10 +15,10 @@
 # by the operating system, is in `docs/releasing.md`.
 #
 # Signed updates (SSH-76): every build is made with `tauri.update.conf.json`, so each system's
-# installer (the macOS app as a `.app.tar.gz`) gets a signature made with the update key, and
-# `latest.json` names them for the app's updater. For a tag the key is the repository secret
-# `TAURI_SIGNING_PRIVATE_KEY` (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`), and the public key must
-# be in `tauri.update.conf.json`: without either the run fails before building anything, and no
+# installer (each macOS app as a `.app.tar.gz`) gets a signature made with the update key, and
+# `latest.json` names them for the app's updater. For a tag the key is the release-signing environment secret
+# `RELEASE_UPDATE_KEY` (and `RELEASE_UPDATE_KEY_PASSWORD`), and the public key must
+# be in `tauri.update.conf.json`: without either the signing job fails, and no
 # unsigned update metadata is ever published. A rehearsal signs with a throwaway key made on
 # the runner. The update test builds the app twice and checks, on each system, that an older
 # build updates to a newer one and that a tampered or wrongly signed update is refused; a tag
@@ -26,8 +26,11 @@
 #
 # Performance budgets (SSH-77): the Windows and Linux jobs time the built app's start to a usable
 # window and read the memory of that window (PERF-1, PERF-3), the Linux job times the tree's
-# filter (PERF-7), and the `budgets` job writes one table of every budget, PERF-1 to PERF-8, that
-# goes into the release's notes. A missed budget fails the run, so nothing is published over it,
+# filter (PERF-7), the `measure` job measures the memory per session, the key presses and a flood
+# in the app on Linux (PERF-4 to PERF-6, SSH-181) and the spread of one input across an input
+# group of 50 sessions (PERF-8, SSH-182), and the `budgets` job writes one table of every
+# budget, PERF-1 to PERF-8, that goes into the release's notes. PERF-5 and PERF-6 are shown, not
+# held: a shared runner's timings, drawn in software. A missed budget fails the run, so nothing is published over it,
 # unless the miss is one the owner knows about and is deciding, listed with its item in
 # `scripts/budgets-known-misses.json`: that one is shown as missed and does not fail
 # (`scripts/budgets.mjs`, `docs/releasing.md`).
@@ -35,8 +38,8 @@
 # Rehearsal: a pull request that changes this file, the app's Tauri configuration or the
 # release scripts runs every job but the last one, as does running the workflow by hand on any
 # branch (once this file is on `main`): the installers are built, checked and kept as the run's
-# artifacts, and nothing is published. Only the tag's last job has `contents: write`, and only a
-# tag's jobs name a secret.
+# artifacts. The production build uses the signing environment on main, and its final job
+# has `contents: write` to attach the artifacts to the verified tag.
 #
 # Signing by the operating system is not done yet (decided by the owner on 2026-12-03): it
 # waits for a Windows code-signing certificate and an Apple Developer account. The steps that
@@ -48,23 +51,38 @@
 name: Release
 
 on:
-  push:
-    tags: ["v*"]
   pull_request:
     paths:
       - .github/workflows/release.yml
+      - .github/workflows/release-tag.yml
+      - .github/scripts/release-source.sh
+      - apps/desktop/scripts/signing-workflows.test.mjs
       # The release profile: what the installers carry (PERF-2).
       - Cargo.toml
       - apps/desktop/src-tauri/tauri.conf.json
       - apps/desktop/scripts/release.mjs
       - apps/desktop/scripts/budgets.mjs
       - apps/desktop/scripts/budgets-known-misses.json
+      - apps/desktop/scripts/measure.mjs
+      - apps/desktop/src-tauri/src/measure.rs
+      # PERF-8's measurement (SSH-182).
+      - crates/spelaionssh-core/tests/groups.rs
+      - apps/desktop/smoke/drivers.mjs
       - apps/desktop/scripts/start-in-container.sh
       - apps/desktop/scripts/update-e2e.mjs
       - apps/desktop/src-tauri/tauri.update.conf.json
       - apps/desktop/src-tauri/src/update.rs
       - apps/desktop/src-tauri/src/startup.rs
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag (leave both fields empty for a rehearsal)
+        type: string
+        required: false
+      release_sha:
+        description: SHA from the tag push
+        type: string
+        required: false
 
 # Nothing by default: each job says what it needs.
 permissions: {}
@@ -72,8 +90,8 @@ permissions: {}
 # Two runs for the same tag never race to make its release; a newer push to a pull request
 # replaces its rehearsal.
 concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+  group: release-${{ github.ref == 'refs/heads/main' && inputs.release_tag && format('tag-{0}', inputs.release_tag) || format('rehearsal-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' || !inputs.release_tag }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -86,6 +104,9 @@ jobs:
     permissions:
       contents: read
     outputs:
+      tag: ${{ steps.source.outputs.tag }}
+      sha: ${{ steps.source.outputs.sha }}
+      tag_object: ${{ steps.source.outputs.tag_object }}
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
@@ -95,6 +116,18 @@ jobs:
           # The whole history and the tags: the notes list the commits since the last release,
           # and a tag's commit must be on `main`.
           fetch-depth: 0
+      - name: Resolve the release source
+        id: source
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: bash .github/scripts/release-source.sh
+      - name: Check out the verified revision
+        shell: bash
+        env:
+          REVISION: ${{ steps.source.outputs.sha }}
+        run: git checkout --detach "$REVISION"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -103,41 +136,19 @@ jobs:
       - id: version
         name: Check the versions
         shell: bash
-        run: |
-          tag=""
-          if [ "$GITHUB_REF_TYPE" = tag ]; then tag="$GITHUB_REF_NAME"; fi
-          node apps/desktop/scripts/release.mjs version "$tag" >> "$GITHUB_OUTPUT"
-          cat "$GITHUB_OUTPUT"
-      # Updates are signed (PLAT-2): a tag needs the update key's secret and its public half in
-      # tauri.update.conf.json. Checked here, before anything is built.
-      - name: Updates can be signed
-        if: github.ref_type == 'tag'
-        shell: bash
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          RELEASE_TAG: ${{ steps.source.outputs.tag }}
         run: |
-          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            echo "::error title=Updates cannot be signed::There is no TAURI_SIGNING_PRIVATE_KEY secret. Updates are signed and nothing unsigned is published: docs/releasing.md, \"Signing updates\", says how the owner sets it."
-            exit 1
-          fi
-          node apps/desktop/scripts/release.mjs update-config "$RUNNER_TEMP/update.conf.json"
-      - name: The tag's commit is on main
-        if: github.ref_type == 'tag'
-        shell: bash
-        run: |
-          git fetch --no-tags origin main
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "::error::$GITHUB_REF_NAME points to $GITHUB_SHA, which is not on main. Releases are tagged on main, after dev was merged into it."
-            exit 1
-          fi
+          node apps/desktop/scripts/release.mjs version "$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
       # The notes a new release gets: kept for the last job, and shown in a rehearsal's summary.
       - name: Write the release notes
         shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.source.outputs.tag }}
         run: |
-          tag=""
-          if [ "$GITHUB_REF_TYPE" = tag ]; then tag="$GITHUB_REF_NAME"; fi
           mkdir -p "$RUNNER_TEMP/notes"
-          node apps/desktop/scripts/release.mjs notes "$tag" > "$RUNNER_TEMP/notes/notes.md"
+          node apps/desktop/scripts/release.mjs notes "$RELEASE_TAG" > "$RUNNER_TEMP/notes/notes.md"
           { echo "## Release notes a new release would get"; echo; cat "$RUNNER_TEMP/notes/notes.md"; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -149,8 +160,11 @@ jobs:
   app:
     name: Installers · ${{ matrix.name }}
     needs: version
+    env:
+      PRODUCTION: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.version.outputs.tag != '' }}
+    environment: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.version.outputs.tag != '' && 'release-signing' || 'release-rehearsal' }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.timeout || 60 }}
     permissions:
       contents: read
     strategy:
@@ -162,11 +176,26 @@ jobs:
             bundles: nsis
             args: ""
             out: target/release/bundle
-          - name: macOS
+          # One dmg per architecture (ADR-033), each on a Mac of its own: `mac` names the
+          # files after the Mac a person has, `arch` is what `lipo` must find in the app.
+          - name: macOS Apple Silicon
             os: macos-latest
             bundles: app,dmg
-            args: --target universal-apple-darwin
-            out: target/universal-apple-darwin/release/bundle
+            target: aarch64-apple-darwin
+            args: --target aarch64-apple-darwin
+            out: target/aarch64-apple-darwin/release/bundle
+            mac: apple-silicon
+            arch: arm64
+          # Intel runners are slower: a release build with LTO takes longer there.
+          - name: macOS Intel
+            os: macos-26-intel
+            bundles: app,dmg
+            target: x86_64-apple-darwin
+            args: --target x86_64-apple-darwin
+            out: target/x86_64-apple-darwin/release/bundle
+            mac: intel
+            arch: x86_64
+            timeout: 90
           - name: Linux
             os: ubuntu-22.04
             bundles: appimage,deb,rpm
@@ -175,6 +204,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.version.outputs.sha }}
           persist-credentials: false
       # WebKitGTK and friends for the app (ADR-002), D-Bus for the keychain (Secret Service):
       # the "Rust" job's list in ci.yml. Only to build: the installers are checked on systems
@@ -189,8 +219,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
         with:
           toolchain: 1.99.1
-          # Both architectures for the universal app.
-          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          # The Mac's architecture, named so the build cannot take another.
+          targets: ${{ matrix.target || '' }}
       # Read only: a release build shares little with CI's debug builds, and a cache saved per
       # tag would never be used again, pushing CI's useful ones out of the 10 GB GitHub keeps.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -207,7 +237,7 @@ jobs:
       # tag, and only when the secret exists: then the certificate goes into this runner's
       # store and Tauri signs the app and its installer with it, by thumbprint.
       - name: Windows code signing, when its certificate exists
-        if: runner.os == 'Windows' && github.ref_type == 'tag'
+        if: runner.os == 'Windows' && env.PRODUCTION == 'true'
         shell: pwsh
         env:
           WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
@@ -243,14 +273,15 @@ jobs:
         working-directory: apps/desktop
         shell: bash
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
-          APPLE_CERTIFICATE: ${{ github.ref_type == 'tag' && secrets.APPLE_CERTIFICATE || '' }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ github.ref_type == 'tag' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
-          APPLE_SIGNING_IDENTITY: ${{ github.ref_type == 'tag' && secrets.APPLE_SIGNING_IDENTITY || '' }}
-          APPLE_ID: ${{ github.ref_type == 'tag' && secrets.APPLE_ID || '' }}
-          APPLE_PASSWORD: ${{ github.ref_type == 'tag' && secrets.APPLE_PASSWORD || '' }}
-          APPLE_TEAM_ID: ${{ github.ref_type == 'tag' && secrets.APPLE_TEAM_ID || '' }}
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ env.PRODUCTION == 'true' && secrets.RELEASE_UPDATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ env.PRODUCTION == 'true' && secrets.RELEASE_UPDATE_KEY_PASSWORD || '' }}
+          APPLE_CERTIFICATE: ${{ env.PRODUCTION == 'true' && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ env.PRODUCTION == 'true' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_SIGNING_IDENTITY: ${{ env.PRODUCTION == 'true' && secrets.APPLE_SIGNING_IDENTITY || '' }}
+          APPLE_ID: ${{ env.PRODUCTION == 'true' && secrets.APPLE_ID || '' }}
+          APPLE_PASSWORD: ${{ env.PRODUCTION == 'true' && secrets.APPLE_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ env.PRODUCTION == 'true' && secrets.APPLE_TEAM_ID || '' }}
         run: |
           for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
             if [ -z "${!name}" ]; then unset "$name"; fi
@@ -258,9 +289,9 @@ jobs:
           if [ "$RUNNER_OS" = macOS ] && [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
             echo "::warning title=Not signed::The macOS app is signed ad hoc, not by a Developer ID, and is not notarized: Gatekeeper blocks its first start until it is allowed in System Settings (docs/releasing.md)."
           fi
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
+          if [ -n "$RELEASE_TAG" ]; then
             if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-              echo "::error::There is no TAURI_SIGNING_PRIVATE_KEY secret: nothing unsigned is published (docs/releasing.md)."
+              echo "::error::Set RELEASE_UPDATE_KEY in the release-signing environment (docs/releasing.md)."
               exit 1
             fi
             node scripts/release.mjs update-config "$RUNNER_TEMP/update.conf.json"
@@ -270,21 +301,25 @@ jobs:
             node scripts/release.mjs update-config "$RUNNER_TEMP/update.conf.json" "$RUNNER_TEMP/throwaway.key.pub"
           fi
           npm run tauri build -- --bundles ${{ matrix.bundles }} ${{ matrix.args }} --config "$RUNNER_TEMP/update.conf.json" ${SIGNING_CONFIG:+--config "$SIGNING_CONFIG"} -- --locked
-      # With each update artifact's signature beside it; the macOS update is the app as a
-      # `.app.tar.gz`, named after the version so that the release has one of each.
+      # With each update artifact's signature beside it. The macOS dmg and its update (the app
+      # as a `.app.tar.gz`) are named after the version and the Mac they are for, so a person
+      # can tell the two dmgs apart and the release has one of each (ADR-033).
       - name: Collect the installers
         shell: bash
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          MAC: ${{ matrix.mac }}
         run: |
           mkdir dist
           out="${{ matrix.out }}"
           case "$RUNNER_OS" in
             Windows) cp "$out"/nsis/*-setup.exe "$out"/nsis/*-setup.exe.sig dist/ ;;
             macOS)
-              cp "$out"/dmg/*.dmg dist/
-              cp "$out/macos/SpelaionSSH.app.tar.gz" "dist/SpelaionSSH_${VERSION}_universal.app.tar.gz"
-              cp "$out/macos/SpelaionSSH.app.tar.gz.sig" "dist/SpelaionSSH_${VERSION}_universal.app.tar.gz.sig" ;;
+              dmgs=("$out"/dmg/*.dmg)
+              test "${#dmgs[@]}" = 1 || { echo "::error::Expected one dmg in $out/dmg, found ${#dmgs[@]}."; exit 1; }
+              cp "${dmgs[0]}" "dist/SpelaionSSH_${VERSION}_${MAC}.dmg"
+              cp "$out/macos/SpelaionSSH.app.tar.gz" "dist/SpelaionSSH_${VERSION}_${MAC}.app.tar.gz"
+              cp "$out/macos/SpelaionSSH.app.tar.gz.sig" "dist/SpelaionSSH_${VERSION}_${MAC}.app.tar.gz.sig" ;;
             Linux)
               cp "$out"/appimage/*.AppImage "$out"/appimage/*.AppImage.sig "$out"/deb/*.deb "$out"/rpm/*.rpm dist/
               cp "$out"/deb/*.deb.sig "$out"/rpm/*.rpm.sig dist/ 2> /dev/null || echo "No update signature for the deb or the rpm." ;;
@@ -389,6 +424,8 @@ jobs:
       - name: Install and start (macOS)
         if: runner.os == 'macOS'
         shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           dmg=$(ls dist/*.dmg)
@@ -406,7 +443,7 @@ jobs:
           binary="$app/Contents/MacOS/$(defaults read "$app/Contents/Info" CFBundleExecutable)"
           archs=$(lipo -archs "$binary")
           echo "Architectures: $archs"
-          case "$archs" in *x86_64*arm64*|*arm64*x86_64*) ;; *) echo "::error::Not universal: $archs"; exit 1 ;; esac
+          test "$archs" = "$ARCH" || { echo "::error::The app is built for $archs, not $ARCH only (ADR-033)."; exit 1; }
           minimum=$(defaults read "$app/Contents/Info" LSMinimumSystemVersion)
           test "$minimum" = "12.0" || { echo "::error::LSMinimumSystemVersion is $minimum, not 12.0 (PLAT-1)"; exit 1; }
           codesign --verify --deep --strict "$app"
@@ -445,6 +482,104 @@ jobs:
   # address on the tag's release (`release.mjs manifest`, which refuses a missing signature or
   # one made for another version). A rehearsal makes it from the throwaway key's signatures and
   # keeps it as an artifact.
+  # SSH-181: PERF-4, PERF-5 and PERF-6 in the app (`scripts/measure.mjs`), on the Linux runner:
+  # the measurement build (`--features measure`, which presses real keys; built here only to be
+  # measured, never shipped or kept), driven through tauri-driver as the smoke test is, on a
+  # virtual display, against testing/docker's target. Windows runners cannot run testing/docker's
+  # Linux containers, and macOS is not measured (PLAT-4). The `budgets` job holds PERF-4 and
+  # shows PERF-5 and PERF-6, which are a shared runner's timings drawn in software
+  # (docs/releasing.md). PERF-8 (SSH-182) is the core's input group test against the same
+  # target, in the release profile: no window and no drawing, so the `budgets` job holds its
+  # median, as CI's docker job holds the same test's.
+  measure:
+    needs: version
+    name: Measure PERF-4, PERF-5, PERF-6 and PERF-8 · Linux
+    runs-on: ubuntu-latest
+    # PERF-8's test is built in the release profile (LTO) on top of the measurement build.
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          persist-credentials: false
+      - name: Build testing/docker
+        run: docker compose -f testing/docker/compose.yaml build
+      # The app's libraries, the WebDriver of WebKitGTK and a virtual display: the smoke test's
+      # list in ci.yml.
+      - name: Install the system libraries
+        shell: bash
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update
+          # WebKitWebDriver's package was renamed (Ubuntu 26.04): whichever this image has.
+          driver=webkitgtk-webdriver
+          apt-cache show "$driver" > /dev/null 2>&1 || driver=webkit2gtk-driver
+          sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends pkg-config             libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libxdo-dev libssl-dev             libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev "$driver" xvfb
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: 1.99.1
+      # Read only, as in the installers' jobs.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - working-directory: apps/desktop
+        run: npm ci
+      - name: Build the measurement build
+        working-directory: apps/desktop
+        run: |
+          npm run build
+          cargo build --release --locked -p spelaionssh-desktop --features measure,tauri/custom-protocol
+      - name: Install tauri-driver
+        run: cargo install tauri-driver --locked
+      - name: Start testing/docker
+        run: docker compose -f testing/docker/compose.yaml up -d --wait --wait-timeout 180
+      # One line typed in one member of an input group of 50, twenty times: when the core hands
+      # each member's echo to its view, from the first to the last. With SPELAION_PERF8_OUT the
+      # test writes the spreads and leaves the budget to the `budgets` job.
+      - name: Measure PERF-8
+        shell: bash
+        run: |
+          set -a
+          . testing/docker/test.env
+          set +a
+          mkdir -p "$RUNNER_TEMP/budgets"
+          out="$RUNNER_TEMP/budgets/perf8-Linux.json"
+          SPELAION_TEST_REQUIRE=1 SPELAION_PERF8_OUT="$out" cargo test --release --locked \
+            -p spelaionssh-core --test groups \
+            fifty_members_get_what_three_of_them_type_at_once_in_one_order_within_perf_8 -- --exact --nocapture
+          test -s "$out" || { echo "::error title=PERF-8::The input group test wrote no figure"; exit 1; }
+      - name: Measure PERF-4, PERF-5 and PERF-6
+        working-directory: apps/desktop
+        shell: bash
+        run: |
+          set -a
+          . ../../testing/docker/test.env
+          set +a
+          mkdir -p "$RUNNER_TEMP/budgets"
+          xvfb-run -a -s "-screen 0 1920x1080x24"             node scripts/measure.mjs --skip-build --label linux-runner --out "$RUNNER_TEMP/budgets/measure-Linux.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: budgets-measure-Linux
+          path: |
+            ${{ runner.temp }}/budgets/measure-Linux.json
+            ${{ runner.temp }}/budgets/perf8-Linux.json
+          if-no-files-found: error
+          retention-days: 14
+      # The run's own report, and the window as it was if the run failed.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: measurements-Linux
+          path: apps/desktop/measurements/linux-runner*
+          if-no-files-found: ignore
+          retention-days: 14
+
   manifest:
     name: Update manifest
     needs: [version, app]
@@ -455,6 +590,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.version.outputs.sha }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -487,7 +623,7 @@ jobs:
   # after the table is in the run's summary; the release job puts the table in the notes.
   budgets:
     name: Performance budgets
-    needs: app
+    needs: [version, app, measure]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -495,6 +631,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.version.outputs.sha }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -525,9 +662,10 @@ jobs:
   # throwaway key made by the test), the older updates to the newer, and a tampered update and
   # one signed by another key are refused (`scripts/update-e2e.mjs`).
   update-test:
+    needs: version
     name: Update test · ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.timeout || 60 }}
     permissions:
       contents: read
     strategy:
@@ -536,13 +674,19 @@ jobs:
         include:
           - name: Windows
             os: windows-latest
-          - name: macOS
+          # Each Mac updates to its own architecture's app (ADR-033): both are tried, each
+          # natively. The Intel runner builds the app twice, slowly.
+          - name: macOS Apple Silicon
             os: macos-latest
+          - name: macOS Intel
+            os: macos-26-intel
+            timeout: 120
           - name: Linux
             os: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.version.outputs.sha }}
           persist-credentials: false
       - name: Install the system libraries (Linux)
         if: runner.os == 'Linux'
@@ -574,7 +718,7 @@ jobs:
   release:
     name: Attach to the release
     needs: [version, app, manifest, update-test, budgets]
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.version.outputs.tag != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -602,6 +746,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
+          EXPECTED_TAG_OBJECT: ${{ needs.version.outputs.tag_object }}
           VERSION: ${{ needs.version.outputs.version }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
         run: |
@@ -609,22 +755,27 @@ jobs:
           ls -l dist
           test -s dist/latest.json || { echo "::error::No latest.json: nothing is published without the signed update manifest."; exit 1; }
           test -s budgets/budgets.md || { echo "::error::No table of the performance budgets for the notes."; exit 1; }
-          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            echo "The release $GITHUB_REF_NAME exists: its installers are added, its notes get the performance budgets, and its state stays as it is."
-            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
-            gh release view "$GITHUB_REF_NAME" --json body -q .body > notes/existing.md
+          current=$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq .object.sha)
+          if [ "$current" != "$EXPECTED_TAG_OBJECT" ]; then
+            echo "::error::The tag changed during the build. Its assets will not be published."
+            exit 1
+          fi
+          if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+            echo "The release $RELEASE_TAG exists: its installers are added, its notes get the performance budgets, and its state stays as it is."
+            gh release upload "$RELEASE_TAG" dist/* --clobber
+            gh release view "$RELEASE_TAG" --json body -q .body > notes/existing.md
             if ! grep -q '^## Performance budgets' notes/existing.md; then
               { cat notes/existing.md; echo; cat budgets/budgets.md; } > notes/with-budgets.md
-              gh release edit "$GITHUB_REF_NAME" --notes-file notes/with-budgets.md
+              gh release edit "$RELEASE_TAG" --notes-file notes/with-budgets.md
             fi
           else
             { cat notes/notes.md; echo; cat budgets/budgets.md; } > notes/release.md
             flags=(--draft --verify-tag --title "SpelaionSSH $VERSION" --notes-file notes/release.md)
             if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
-            gh release create "$GITHUB_REF_NAME" "${flags[@]}" dist/*
+            gh release create "$RELEASE_TAG" "${flags[@]}" dist/*
             if [ "$PRERELEASE" = true ]; then
-              gh release edit "$GITHUB_REF_NAME" --draft=false
+              gh release edit "$RELEASE_TAG" --draft=false
             else
-              gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+              gh release edit "$RELEASE_TAG" --draft=false --latest
             fi
           fi

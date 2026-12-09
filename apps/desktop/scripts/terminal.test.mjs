@@ -5,7 +5,8 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 import { flatten, LOCALES } from "./check-i18n.mjs";
 import { Feed, parseBatch, SLICE_BYTES } from "../src/terminalFeed.ts";
-import { canReconnect, failureText, isTrouble, noticeText, refusedKey, sayText, stateText } from "../src/sessionState.ts";
+import { canReconnect, connectedKeys, failureText, isTrouble, noticeText, openSessionCount, refusedKey, sayText, sessionDot, stateText } from "../src/sessionState.ts";
+import { keyText } from "../src/connections.ts";
 
 function message(offset, bytes) {
   const out = new Uint8Array(8 + bytes.length);
@@ -232,9 +233,83 @@ const FAILURES = [
   ...["unreachable", "rejected", "target", "timeout", "protocol"].map((problem) => ({ kind: "proxy", proxy: "socks5://proxy:1080", problem, detail: "general failure" })),
   { kind: "sessionRefused", hop, open: 10 },
   { kind: "cancelled" },
-  { kind: "other", detail: "unknown encoding klingon-8" },
+  { kind: "other", detail: "early eof" },
+  // SSH-206: the transport's and the core's own conditions, typed.
+  { kind: "notForwarded", hop, detail: "Channel open failure: administratively prohibited" },
+  { kind: "unknownEncoding", encoding: "klingon-8" },
+  { kind: "secretsStopped" },
+  { kind: "noTerminal", detail: "The system cannot find the file specified. (os error 2)" },
+  { kind: "programDidNotStart", program: "C:/tools/pwsh.exe", detail: "Access is denied. (os error 5)" },
   { kind: "hostKeyChanged", stored },
   { kind: "hostKeyRevoked", stored },
+  // SSH-96: a container saved as a connection, not opened.
+  ...["noAnswer", "noEngine"].map((kind) => ({ kind: "savedContainer", problem: { kind, engine: "podman" } })),
+  { kind: "savedContainer", problem: { kind: "noEngines" } },
+  { kind: "savedContainer", problem: { kind: "engineSaid", engine: "docker", detail: "permission denied while trying to connect" } },
+  ...[{ kind: "name", name: "gone" }, { kind: "label", label: "tier=web" }].flatMap((by) => [
+    { kind: "savedContainer", problem: { kind: "notFound", engine: "docker", by, containers: ["app", "idle"] } },
+    { kind: "savedContainer", problem: { kind: "notFound", engine: "docker", by, containers: [] } },
+    { kind: "savedContainer", problem: { kind: "several", by, containers: ["app", "talker"] } },
+  ]),
+  // SSH-236: what failed at a hop, on the route, connecting to a hop, or reading a password.
+  { kind: "hop", hop, problem: { kind: "said", detail: "early eof" } },
+  { kind: "hop", hop, problem: { kind: "key", problem: { kind: "wrongPassphrase", path: "/home/ops/.ssh/id_rsa", asked: 3 } } },
+  {
+    kind: "hop",
+    hop,
+    problem: {
+      kind: "knownHostsLine",
+      file: "/home/ops/.ssh/known_hosts",
+      line: 4,
+      problem: { kind: "certificate", problem: { kind: "notForHost", host: "web-1", principals: ["db-1", "db-2"] } },
+    },
+  },
+  { kind: "hop", hop, problem: { kind: "channel", step: { kind: "ask", request: { kind: "subsystem", name: "sftp" } }, detail: "Failure" } },
+  { kind: "hop", hop, problem: { kind: "refused", request: { kind: "variable", name: "LANG" } } },
+  { kind: "route", problem: { kind: "down", hop, problem: { kind: "connectionEnded" } } },
+  { kind: "route", problem: { kind: "knockThroughProxy" } },
+  {
+    kind: "connect",
+    hop,
+    problem: {
+      kind: "noCommonAlgorithm",
+      algorithm: "keyExchange",
+      server: ["diffie-hellman-group1-sha1"],
+      ours: ["curve25519-sha256"],
+      legacy: ["diffie-hellman-group1-sha1"],
+      switch: "off",
+    },
+  },
+  {
+    kind: "connect",
+    hop,
+    problem: { kind: "noCommonAlgorithm", algorithm: "cipher", server: ["3des-cbc"], ours: ["aes256-gcm@openssh.com"], legacy: [], switch: null },
+  },
+  {
+    kind: "connect",
+    hop,
+    problem: {
+      kind: "commandSaid",
+      problem: { kind: "command", problem: { kind: "notLaunched", program: "cloudflared", detail: "Access is denied. (os error 5)" } },
+      said: "tunnel closed",
+    },
+  },
+  {
+    kind: "secrets",
+    problem: {
+      kind: "program",
+      whose: { kind: "hop", number: 2, host: "web-1" },
+      program: "command",
+      how: { kind: "exited", program: "pass", status: "exit code: 1" },
+      output: "gpg: decryption failed",
+    },
+  },
+  { kind: "secrets", problem: { kind: "keychain", whose: { kind: "proxy", host: "proxy.corp" }, problem: { kind: "unavailable" } } },
+  { kind: "coreClosing" },
+  { kind: "beforeConnect", tool: "vpn-up", problem: { kind: "programMissing", missing: { kind: "notOnPath", program: "openvpn" } } },
+  { kind: "beforeConnect", tool: "vpn-up", problem: { kind: "didNotStart", program: "openvpn", detail: "Access is denied. (os error 5)" } },
+  { kind: "beforeConnect", tool: "vpn-up", problem: { kind: "arguments", problem: { kind: "becomesOption", argument: "-x" } } },
+  { kind: "beforeConnect", tool: "vpn-up", problem: { kind: "onlyWhenStarted", connection: "web" } },
 ];
 
 /** A `t` over a locale's texts that fails on a key it lacks and leaves no placeholder. */
@@ -270,6 +345,20 @@ test("every kind of failure reads in English and Spanish, with its values", () =
   }
 });
 
+test("a saved container that was not opened names what it looked for and the containers there are", () => {
+  for (const locale of LOCALES) {
+    const t = translator(locale);
+    for (const kind of FAILURES.filter((failure) => failure.kind === "savedContainer")) {
+      const line = sayText(t, failureText(kind));
+      const problem = kind.problem;
+      if (problem.engine) assert.ok(line.includes(problem.engine), `${locale}: ${line}`);
+      if (problem.detail) assert.ok(line.includes(problem.detail), `${locale}: ${line}`);
+      if (problem.by) assert.ok(line.includes(problem.by.name ?? problem.by.label), `${locale}: ${line}`);
+      if (problem.containers?.length) assert.ok(line.includes(problem.containers.join(", ")), `${locale}: ${line}`);
+    }
+  }
+});
+
 test("the ways of logging in that were tried are each worded, in order", () => {
   const en = sayText(translator("en"), failureText(FAILURES[1]));
   assert.equal(
@@ -281,4 +370,38 @@ test("the ways of logging in that were tried are each worded, in order", () => {
     es,
     "No se pudo iniciar sesión como ops en el salto 2 (web-1). Se probó: la clave /home/ops/.ssh/id_ed25519, ningún archivo de clave, el agente SSH, la contraseña, las preguntas del servidor.",
   );
+});
+
+test("only a connected session has a green dot, and a connecting one an amber dot (SSH-196)", () => {
+  assert.equal(sessionDot({ state: "connected" }, false), "connected");
+  assert.equal(sessionDot({ state: "connecting", stage: { kind: "proxy" } }, false), "connecting");
+  assert.equal(sessionDot(undefined, true), "connecting", "a tab still opening its session");
+  assert.equal(sessionDot(undefined, false), null);
+  assert.equal(sessionDot({ state: "closed" }, false), null);
+  assert.equal(sessionDot({ state: "disconnected", reason: { kind: "ended", status: 0 } }, false), null);
+  assert.equal(sessionDot({ state: "failed", failure: { kind: "other" } }, false), null);
+});
+
+test("the tree marks the connections whose sessions the core says are connected, in any window", () => {
+  const web = { folder: null, id: "web" };
+  const db = { folder: null, id: "db" };
+  const team = { folder: "C:/team", id: "web" };
+  const states = new Map([
+    [1, { state: "connected" }],
+    [2, { state: "connecting", stage: { kind: "proxy" } }],
+    [3, { state: "closed" }],
+    [4, { state: "connected" }],
+    [5, { state: "connected" }],
+  ]);
+  const connections = new Map([
+    [1, web],
+    [2, db],
+    [3, db],
+    [4, null],
+    [5, team],
+  ]);
+  const keys = connectedKeys(states, connections);
+  assert.deepEqual([...keys].sort(), [keyText(team), keyText(web)].sort(), "db is only connecting, or closed");
+  assert.equal(openSessionCount(states), 3, "a session with no saved connection counts too");
+  assert.equal(connectedKeys(states, new Map()).size, 0, "a session the core has not said the connection of");
 });

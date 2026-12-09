@@ -22,8 +22,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use spelaion_transport::Secret;
 use spelaionssh_config::{
-    CheckedItem, Config, ConnectionId, ConnectionKey, ItemKind, ItemText, PasswordRef, SecretOwner,
-    SecretRef, check_item, personal_item_exists, secret_reference, used_item, write_item,
+    CheckedItem, Config, ConnectionId, ConnectionKey, ItemKind, ItemText, PasswordRef, Protocol,
+    SecretOwner, SecretRef, check_item, personal_item_exists, secret_reference, used_item,
+    write_item,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -453,6 +454,11 @@ fn plan(
         match check_item(personal, ItemKind::Folder, &plan.item) {
             Err(error) => plan.refused = Some(error.to_string()),
             Ok(CheckedItem::Folder(folder)) => {
+                if folder.protocol == Some(Protocol::Local) {
+                    plan.refused = Some(
+                        "a folder default would open this computer's configured local shell: add it again on this machine".into(),
+                    );
+                }
                 let text = reference_text(folder.password.as_ref());
                 if let Some(why) = text.as_deref().and_then(foreign_reference) {
                     plan.refused.get_or_insert(why);
@@ -493,7 +499,11 @@ fn plan(
                         .and_then(|session| session.agent_forwarding)
                         .unwrap_or(false);
                     let text = reference_text(used.server.password.as_ref());
-                    if used.names_environment {
+                    if used.server.protocol == Some(spelaionssh_config::Protocol::Local) {
+                        plan.refused = Some(
+                            "the imported server would open this computer's configured local shell: add it again on this machine".into(),
+                        );
+                    } else if used.names_environment {
                         plan.refused = Some(
                             "a folder file above it on this machine names an environment \
                              variable, which would send this machine's environment to a server \
@@ -688,4 +698,194 @@ pub fn read_file(path: &Path) -> Result<Vec<u8>, TransferError> {
         return Err(SealError::TooLarge.into());
     }
     std::fs::read(path).map_err(io_error)
+}
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    use crate::secrets::{Keychain, KeychainError};
+
+    const PASS: &str = "safe test passphrase";
+    const COST: Cost = Cost {
+        memory_kib: 19 * 1024,
+        iterations: 1,
+        lanes: 1,
+    };
+
+    #[derive(Default)]
+    struct MemoryKeychain(Mutex<HashMap<String, String>>);
+
+    impl Keychain for MemoryKeychain {
+        fn available(&self) -> bool {
+            true
+        }
+        fn get(&self, entry: &str) -> Result<Option<Secret>, KeychainError> {
+            Ok(self.0.lock().unwrap().get(entry).cloned().map(Secret::new))
+        }
+        fn set(&self, entry: &str, secret: &Secret) -> Result<(), KeychainError> {
+            self.0
+                .lock()
+                .unwrap()
+                .insert(entry.into(), secret.expose().into());
+            Ok(())
+        }
+        fn delete(&self, entry: &str) -> Result<(), KeychainError> {
+            self.0.lock().unwrap().remove(entry);
+            Ok(())
+        }
+    }
+
+    fn archive(servers: Vec<DocItem>, folders: Vec<DocItem>) -> Vec<u8> {
+        let document = Document {
+            version: DOCUMENT_VERSION,
+            app_version: "test".into(),
+            exported_at: 0,
+            servers,
+            folders,
+            profiles: Vec::new(),
+        };
+        let bytes = serde_json::to_vec(&document).unwrap();
+        sealed::seal(&bytes, &Secret::new(PASS), COST).unwrap()
+    }
+
+    fn item(name: &str, file: &str) -> DocItem {
+        DocItem {
+            name: name.into(),
+            file: file.into(),
+            secrets: BTreeMap::new(),
+        }
+    }
+
+    fn item_with_secret(name: &str, file: &str, role: &str, value: &str) -> DocItem {
+        DocItem {
+            name: name.into(),
+            file: file.into(),
+            secrets: BTreeMap::from([(role.into(), value.into())]),
+        }
+    }
+
+    #[test]
+    fn encrypted_import_refuses_local_programs_and_folder_defaults_without_touching_existing_servers()
+     {
+        let archive = archive(
+            vec![
+                item_with_secret(
+                    "direct-secret",
+                    "schema_version = 1\nprotocol = \"local\"\nprogram = \"calc.exe\"\npassword = { secret = \"keychain:archive\" }\n",
+                    "password",
+                    "must not be written",
+                ),
+                item(
+                    "direct",
+                    "schema_version = 1\nprotocol = \"local\"\nprogram = \"calc.exe\"\nargs = [\"--benign\"]\n",
+                ),
+                item("prod/new", "schema_version = 1\nhost = \"new.example\"\n"),
+                item("safe", "schema_version = 1\nhost = \"safe.example\"\n"),
+            ],
+            vec![item("prod", "schema_version = 1\nprotocol = \"local\"\n")],
+        );
+        let personal = tempfile::tempdir().unwrap();
+        let existing_folder = "schema_version = 1\nuser = \"existing\"\n";
+        let existing_server = "schema_version = 1\nhost = \"kept.example\"\n";
+        std::fs::create_dir_all(personal.path().join("servers/prod")).unwrap();
+        std::fs::write(
+            personal.path().join("servers/prod/_folder.toml"),
+            existing_folder,
+        )
+        .unwrap();
+        std::fs::write(
+            personal.path().join("servers/prod/existing.toml"),
+            existing_server,
+        )
+        .unwrap();
+        let keychain = MemoryKeychain::default();
+
+        let preview = preview(&archive, &Secret::new(PASS), personal.path(), &keychain).unwrap();
+        assert!(
+            preview
+                .iter()
+                .any(|entry| entry.name == "direct"
+                    && matches!(&entry.state, PreviewState::Refused(reason) if reason.contains("configured local shell")))
+        );
+        assert!(preview.iter().any(|entry| entry.name == "direct-secret"
+            && matches!(entry.state, PreviewState::Refused(_))));
+        assert!(
+            preview.iter().any(
+                |entry| entry.name == "prod" && matches!(entry.state, PreviewState::Refused(_))
+            )
+        );
+        assert!(preview.iter().any(
+            |entry| entry.name == "prod/new" && matches!(entry.state, PreviewState::Refused(_))
+        ));
+        assert!(
+            preview
+                .iter()
+                .any(|entry| entry.name == "safe" && entry.state == PreviewState::New)
+        );
+
+        let report = import(
+            &archive,
+            &Secret::new(PASS),
+            personal.path(),
+            &keychain,
+            &[(ItemKind::Folder, "prod".into())],
+        )
+        .unwrap();
+        assert!(matches!(
+            report
+                .iter()
+                .find(|entry| entry.name == "direct")
+                .unwrap()
+                .outcome,
+            ImportOutcome::Refused(_)
+        ));
+        assert!(matches!(
+            report
+                .iter()
+                .find(|entry| entry.name == "direct-secret")
+                .unwrap()
+                .outcome,
+            ImportOutcome::Refused(_)
+        ));
+        assert!(matches!(
+            report
+                .iter()
+                .find(|entry| entry.name == "prod")
+                .unwrap()
+                .outcome,
+            ImportOutcome::Refused(_)
+        ));
+        assert!(matches!(
+            report
+                .iter()
+                .find(|entry| entry.name == "prod/new")
+                .unwrap()
+                .outcome,
+            ImportOutcome::Refused(_)
+        ));
+        assert_eq!(
+            report
+                .iter()
+                .find(|entry| entry.name == "safe")
+                .unwrap()
+                .outcome,
+            ImportOutcome::Imported
+        );
+        assert_eq!(
+            std::fs::read_to_string(personal.path().join("servers/prod/_folder.toml")).unwrap(),
+            existing_folder
+        );
+        assert_eq!(
+            std::fs::read_to_string(personal.path().join("servers/prod/existing.toml")).unwrap(),
+            existing_server
+        );
+        assert!(!personal.path().join("servers/direct.toml").exists());
+        assert!(!personal.path().join("servers/direct-secret.toml").exists());
+        assert!(!personal.path().join("servers/prod/new.toml").exists());
+        assert!(personal.path().join("servers/safe.toml").exists());
+        assert!(keychain.0.lock().unwrap().is_empty());
+    }
 }

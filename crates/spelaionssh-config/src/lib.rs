@@ -44,10 +44,15 @@ mod agents;
 mod atomic;
 mod before_connect;
 mod check;
+mod clusters;
 mod config;
 mod folder;
+mod import;
 mod import_openssh;
+mod import_putty;
+mod import_winsshterm;
 mod inherit;
+mod invalid;
 mod log;
 mod model;
 mod naming;
@@ -60,6 +65,7 @@ mod save;
 mod schema;
 mod schemes;
 mod settings;
+mod snippets;
 mod tools;
 mod transfer;
 mod tree;
@@ -70,32 +76,51 @@ mod vars;
 pub use added_keys::{
     AddedKeysError, KEYS_FILE, add_key_file, added_keys, expand_home, remove_key_file,
 };
-pub use agents::{AGENTS_FILE, AgentsWriteError, set_agent_access};
+pub use agents::{
+    AGENTS_FILE, AgentTarget, AgentsWriteError, set_agent_access, set_agent_target_access,
+};
 pub use before_connect::{
     BEFORE_CONNECT_FILE, BeforeConnectError, allow_before_connect, before_connect_allowed,
 };
 pub use check::{CheckError, CheckReport, Finding, Severity, check_team_folder};
+pub use clusters::{
+    CLUSTER_SCHEMA_URL, CLUSTERS_DIR, ClusterError, ClusterFile, ClusterKey, ClusterListing,
+    ClusterOverview, ClusterPods, ClusterSummary, ResolvedCluster, WorkloadKindName,
+    WorkloadSection, cluster_schema, parse_cluster,
+};
 pub use config::{
     Config, ConnectionSummary, FolderListing, FolderSummary, FolderTrust, ItemReview, LayerError,
     Listing, NamedSecret, Needs, ProfileResolveError, ProfileSummary, ReviewItem, ServerOverview,
 };
 pub use folder::{
-    SERVERS_DIR, TEAM_DIR, USER_DIR_VARIABLE, default_personal_folder, invalid_id_reason,
-    personal_folder,
+    IdProblem, SERVERS_DIR, TEAM_DIR, USER_DIR_VARIABLE, default_personal_folder, invalid_id,
+    invalid_id_reason, personal_folder,
 };
-pub use import_openssh::{
-    ImportNote, ImportWritten, ImportedProfile, ImportedServer, OpenSshImport, import_openssh,
-    save_openssh_import,
+pub use import::{
+    ConnectionImport, ImportNote, ImportWritten, ImportedProfile, ImportedServer, save_import,
 };
+pub use import_openssh::import_openssh;
+pub use import_putty::{
+    PUTTY_REGISTRY_KEY, PuttySession, PuttySessionsError, PuttyValue, RegistryExportProblem,
+    import_putty, putty_sessions_from_dir, putty_sessions_from_reg,
+};
+pub use import_winsshterm::{WinSshTermError, import_winsshterm};
 pub use inherit::{Field, InheritedServer};
+pub use invalid::{
+    ArgumentProblem, ClusterProblem, ConnectionProblem, InvalidCluster, InvalidConnection,
+    InvalidProfile, ProfileProblem, ProfileText, ProfileValue, RouteProblem, SchemeProblem,
+    SecretReferenceProblem, Section, ServerProblem, SnippetProblem, ToolsProblem, TunnelProblem,
+    VariableError, VariableLabel, VariableProblem, WebPathProblem,
+};
 pub use log::{
     DEFAULT_LOG_DIR, LOG_FILE_PLACEHOLDERS, LogFormat, MAX_LOG_FILE_NAME, SessionLog,
     SessionLogSettings,
 };
 pub use model::{
-    FOLDER_FILE, FOLDER_SCHEMA_URL, FilesProtocol, FilesSection, FolderFile, KnockStep,
-    PasswordRef, Protocol, SCHEMA_VERSION, SERVER_SCHEMA_URL, ServerFile, SessionSection,
-    TerminalSection, ToolUse, parse_folder, parse_server,
+    ContainerEngineName, ContainerSection, ContainerSessionKind, FOLDER_FILE, FOLDER_SCHEMA_URL,
+    FilesProtocol, FilesSection, FolderFile, ForwardEntry, ForwardKind, KnockStep, PasswordRef,
+    Protocol, SCHEMA_VERSION, SERVER_SCHEMA_URL, ServerFile, SessionSection, TerminalSection,
+    ToolScheme, ToolUse, parse_folder, parse_server,
 };
 pub use open_folders::{
     OPEN_FOLDERS_FILE, OpenFolderError, OpenTeamFolder, close_team_folder, files_fingerprint,
@@ -107,7 +132,7 @@ pub use profiles::{
     ProfileError, ProfileFile, ProfileHop, ProfileKubernetes, ProfileProxy, ProfileProxyKind,
     ProfileSsm, TUNNELS_DIR, parse_profile, save_personal_profile,
 };
-pub use quick::{QuickError, QuickTarget};
+pub use quick::{QuickError, QuickTarget, RemoteProtocol};
 pub use references::{SecretOwner, secret_reference};
 pub use save::{DeleteError, SaveError, delete_personal_server, save_personal_server};
 pub use schema::{folder_schema, server_schema};
@@ -118,16 +143,26 @@ pub use schemes::{
 };
 pub use settings::{
     Appearance, Bell, CloseQuestion, Closing, ConnectionDefaults, CursorShape, FONT_SIZES,
-    INTERFACE_SIZES, InvalidSetting, KubernetesSettings, LanguageChoice, MAX_KEEPALIVE_INTERVAL,
-    MAX_LOCK_UNUSED_KEYS_AFTER, MAX_SCROLLBACK, MAX_WINDOW_TITLE, MiddleButton, Mouse, OnOutput,
-    Renderer, RightButton, SETTINGS_FILE, SETTINGS_SCHEMA_URL, SETTINGS_SCHEMA_VERSION, Scrolling,
-    Settings, SettingsError, SidebarSide, TabSettings, TerminalSettings, Theme, TreeSettings,
-    UpdateSettings, WINDOW_TITLE_PLACEHOLDERS, XServerSettings, XServerStart, load_settings,
-    parse_settings, save_settings, settings_path, settings_schema,
+    FileSettings, INTERFACE_SIZES, InvalidSetting, KubernetesSettings, LanguageChoice,
+    LocalShellSettings, MAX_KEEPALIVE_INTERVAL, MAX_LOCK_UNUSED_KEYS_AFTER, MAX_SCROLLBACK,
+    MAX_WINDOW_TITLE, MiddleButton, Mouse, OPEN_ASK_ABOVE, OnOutput, Opening, Renderer,
+    RightButton, SETTINGS_FILE, SETTINGS_SCHEMA_URL, SETTINGS_SCHEMA_VERSION, Scrolling,
+    SettingProblem, Settings, SettingsError, ShortcutProblem, SidebarSide, TabSettings,
+    TerminalSettings, Theme, TreeSettings, UpdateSettings, WINDOW_TITLE_PLACEHOLDERS,
+    XServerSettings, XServerStart, load_settings, parse_settings, save_settings, settings_path,
+    settings_schema,
+};
+pub use snippets::{
+    ExportedSnippet, SNIPPET_SCHEMA_URL, SNIPPETS_DIR, SNIPPETS_EXPORT_SCHEMA_URL, ServerField,
+    ServerValues, Snippet, SnippetError, SnippetFile, SnippetFileError, SnippetImport,
+    SnippetsExport, ValueRefusal, ValuesFrom, check_snippet_line, delete_snippet, expand_snippet,
+    export_snippets, import_snippets, load_snippets, parse_snippet, save_snippet, snippet_fields,
+    snippet_schema, snippets_export_schema, value_refusal,
 };
 pub use tools::{
-    DEFAULT_TIME_LIMIT, MAX_TIME_LIMIT, PLACEHOLDERS, TOOLS_FILE, ToolDefinition, argument_problem,
-    built_in as built_in_tools, valid_tool_name,
+    DEFAULT_TIME_LIMIT, MAX_TIME_LIMIT, OwnTool, PLACEHOLDERS, TOOLS_FILE, ToolDefinition,
+    ToolsWriteError, argument_problem, built_in as built_in_tools, read_own_tools, save_own_tools,
+    valid_tool_name, web_path_problem,
 };
 pub use transfer::{
     CheckedItem, ItemKind, ItemText, PersonalItems, TransferFileError, UsedItem, check_item,
@@ -228,13 +263,76 @@ pub enum Tone {
     Red,
 }
 
+/// One of the built-in environment types, which need no file (ADR-017).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BuiltInType {
+    Dev,
+    Test,
+    Prod,
+}
+
+impl BuiltInType {
+    /// Every built-in type, in the order the interface lists them.
+    pub const ALL: [BuiltInType; 3] = [BuiltInType::Dev, BuiltInType::Test, BuiltInType::Prod];
+
+    /// Its id, as a server's `env` names it.
+    pub fn id(self) -> &'static str {
+        match self {
+            BuiltInType::Dev => "dev",
+            BuiltInType::Test => "test",
+            BuiltInType::Prod => "prod",
+        }
+    }
+
+    /// Its name in English, as SpelaionDB's `types.rs` writes it: what the CLI and the MCP
+    /// server show, and the name a file may repeat without making it its own (ADR-027).
+    pub fn english_name(self) -> &'static str {
+        match self {
+            BuiltInType::Dev => "Development",
+            BuiltInType::Test => "Test",
+            BuiltInType::Prod => "Production",
+        }
+    }
+}
+
+/// An environment type's name as the core gives it (ADR-027): a built-in type's, which each
+/// interface words in its own language, or one a file writes, shown as written in every
+/// language.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EnvironmentName {
+    /// No layer names the built-in type, or a layer repeats exactly its English name.
+    BuiltIn { id: BuiltInType },
+    /// Any other name a layer gives (or, for a type no layer names, its id): the team's or the
+    /// person's own word.
+    Written { text: String },
+}
+
+impl EnvironmentName {
+    /// The name in English: a built-in type's English name, or the text as written.
+    pub fn english(&self) -> &str {
+        match self {
+            EnvironmentName::BuiltIn { id } => id.english_name(),
+            EnvironmentName::Written { text } => text,
+        }
+    }
+}
+
+/// The name in English ([`EnvironmentName::english`]), for the CLI, the MCP server and errors.
+impl fmt::Display for EnvironmentName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.english())
+    }
+}
+
 /// A connection's environment type, from the shared `connection-types.toml` (ADR-017).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Environment {
     /// The type's id in the file: `dev`, `test`, `prod` or the team's own.
     pub id: String,
-    /// The name shown to the person.
-    pub name: String,
+    /// The name shown to the person: built-in, or as a file writes it (ADR-027).
+    pub name: EnvironmentName,
     pub tone: Tone,
     /// The type asks before running or changing data. Here it asks before the session joins
     /// an input group, before a paste of several lines, and twice before agents get access.
@@ -304,6 +402,10 @@ pub struct ResolvedTool {
     pub port: Option<u16>,
     /// It opens when the server is opened, instead of a terminal.
     pub opens: bool,
+    /// The `{scheme}` its arguments take: `http` unless the server says `https`.
+    pub scheme: crate::model::ToolScheme,
+    /// The `{path}` its arguments take: checked, `/` unless the server says one.
+    pub path: String,
     /// Its definition; `None` when the person's machine has no tool of that name: a state to
     /// show ("not set up"), never an error that hides the server.
     pub definition: Option<ToolDefinition>,
@@ -321,6 +423,10 @@ impl ResolvedConnection {
 pub struct SessionOptions {
     /// A command to run instead of the shell.
     pub command: Option<String>,
+    /// The directory the shell starts in and the file explorer opens in (TERM-10, SSH-120), as
+    /// written: absolute, or relative to the home directory (`~` is the home directory, and `~/`
+    /// at its start stands for it). `None`: the home directory. Not used by `command`.
+    pub start_directory: Option<String>,
     /// Environment variables to ask the server to set, in the files' order.
     pub env: Vec<(String, String)>,
     pub agent_forwarding: bool,
@@ -328,6 +434,9 @@ pub struct SessionOptions {
     /// The X display to forward to, from the person's settings (SSH-72); `None`: the app's
     /// `DISPLAY`. Only read when `x11` is on.
     pub x11_display: Option<String>,
+    /// Lines to send after each login the person asked for (TERM-11, SSH-73), in order, each
+    /// one line: the session sends each with Enter once the shell waits for input.
+    pub login_commands: Vec<String>,
 }
 
 /// How the connection behaves on the network, in seconds, for a server with no network
@@ -372,11 +481,25 @@ impl AgentAccess {
 pub struct AgentServer {
     pub key: ConnectionKey,
     pub access: AgentAccess,
+    /// What agents may do in its containers (CONT-12): turned on apart from `access`.
+    pub containers: AgentAccess,
     /// Turning agent access on asks twice (MCP-8): its environment type is guarded, or it
     /// cannot be told now.
     pub guarded: bool,
     /// Its environment type's name, when it resolves to one.
-    pub environment: Option<String>,
+    pub environment: Option<EnvironmentName>,
+}
+
+/// A cluster entry as the agents page lists it (CONT-12): what agents may do in its pods.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentCluster {
+    pub key: ClusterKey,
+    pub access: AgentAccess,
+    /// Turning agent access on asks twice (MCP-8): its environment type is guarded, or it
+    /// cannot be told now.
+    pub guarded: bool,
+    /// Its environment type's name, when it resolves to one.
+    pub environment: Option<EnvironmentName>,
 }
 
 /// The keychain service of every entry: the brand's, shared with SpelaionDB (ADR-017).
@@ -520,6 +643,9 @@ pub struct ResolvedConnection {
     pub environment: Option<Environment>,
     pub terminal: TerminalOptions,
     pub session: SessionOptions,
+    /// The forwards the window can start for it (SSH-68), checked: each local or remote one
+    /// has where it goes, and a dynamic one has none. Empty for Telnet.
+    pub forwards: Vec<ForwardEntry>,
     /// Always the default for Telnet.
     pub files: FileOptions,
     /// The tools it opens in (ADR-018), in its file's order.
@@ -543,6 +669,50 @@ pub struct ResolvedConnection {
     /// folder's `[session] log`, else the settings' `every_session`. The directory and the
     /// file's name are always the person's settings.
     pub log: Option<SessionLog>,
+    /// The container its session opens instead of the host's shell (SSH-96): looked up when
+    /// the session opens. `None` for a server.
+    pub container: Option<SavedContainer>,
+}
+
+/// A shell of this computer ready to open (WORK-8, SSH-108): one of the person's local shells
+/// in the tree, or the settings' own. It has no server, no route and no agent access, so
+/// nothing that needs a server (files, forwards, agents) can be given one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedLocal {
+    /// Its saved entry in the personal folder; `None` for the settings' shell.
+    pub key: Option<ConnectionKey>,
+    /// The name shown; empty for the settings' shell, which the program names.
+    pub name: String,
+    /// What runs: a path or a name found on the `PATH`, from the entry or the settings;
+    /// `None` for this computer's own shell.
+    pub program: Option<String>,
+    /// Each one argument: no shell reads them.
+    pub args: Vec<String>,
+    /// `None` when the files name no environment type.
+    pub environment: Option<Environment>,
+    pub terminal: TerminalOptions,
+}
+
+/// A container saved as a connection (CONT-6, SSH-96): which engine, how it is found, and what
+/// of it opens. Every text in it was checked against what a container's name and a label may
+/// hold, so none can reach a command line as anything but itself (ADR-022).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedContainer {
+    /// `None`: the host's `docker`, else its `podman`.
+    pub engine: Option<ContainerEngineName>,
+    pub find: ContainerFind,
+    pub session: ContainerSessionKind,
+}
+
+/// How a saved container is found among its host's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContainerFind {
+    Name(String),
+    /// The containers that carry `key=value`: one must.
+    Label {
+        key: String,
+        value: String,
+    },
 }
 
 /// A team folder's `known_hosts` as the person trusted it (ADR-014): read once, when the
@@ -617,9 +787,17 @@ pub enum ResolveError {
     MissingVariables { names: Vec<String> },
 
     /// The files do not make a usable connection (a route that names something missing, a
-    /// value that cannot be…). `message` names the file and the item.
-    #[error("{key}: {message}")]
-    Invalid { key: ConnectionKey, message: String },
+    /// value that cannot be…). `problem` names the file and the item.
+    #[error("{key}: {problem}")]
+    Invalid {
+        key: ConnectionKey,
+        problem: InvalidConnection,
+    },
+
+    /// It is a shell of this computer (`protocol = "local"`), not a server: it opens only as
+    /// one ([`Config::resolve_local`]), and has no files, forwards or agent access.
+    #[error("{key} is a shell of this computer, not a server")]
+    LocalShell { key: ConnectionKey },
 }
 
 #[cfg(test)]
@@ -664,7 +842,9 @@ mod tests {
     fn only_a_guarded_environment_asks_first() {
         let environment = |guarded| Environment {
             id: "prod".into(),
-            name: "Production".into(),
+            name: EnvironmentName::BuiltIn {
+                id: BuiltInType::Prod,
+            },
             tone: Tone::Red,
             guarded,
         };
@@ -684,10 +864,12 @@ mod tests {
             before_connect: None,
             network: NetworkOptions::default(),
             knock: None,
+            forwards: Vec::new(),
             legacy_algorithms: false,
             agent_access: AgentAccess::default(),
             team_known_hosts: Vec::new(),
             log: None,
+            container: None,
         };
         assert!(connection(Some(environment(true))).guarded());
         // A red badge alone asks nothing: the tone is only a color.

@@ -46,6 +46,13 @@ pub enum CoreEvent {
         session: SessionId,
         algorithms: Vec<String>,
     },
+    /// The key exchange each hop of the session's route agreed, and whether it is post-quantum
+    /// (AUTH-10). Announced once for a session over SSH, as soon as its connection is up
+    /// (before the session is `Connected`); never for Telnet or a local shell.
+    KeyExchanges {
+        session: SessionId,
+        exchanges: Vec<crate::HopKeyExchange>,
+    },
     /// What the session's options did that the person should know (SSH-71, TERM-7): announced
     /// once, before the session is `Connected`, and never for a session that has nothing to say.
     SessionNotices {
@@ -54,10 +61,14 @@ pub enum CoreEvent {
     },
     /// The session is closed and gone; its id is never used again.
     SessionRemoved { session: SessionId },
-    /// An input group's members, after any change. No members: the group is gone.
+    /// An input group, after its members changed or one of them connected or stopped being
+    /// connected (ADR-009). No members: the group is gone. `members` in the order they joined;
+    /// `not_connected` those the group skips now, which do not get later what was typed
+    /// meanwhile.
     GroupChanged {
         group: GroupId,
         members: Vec<SessionId>,
+        not_connected: Vec<SessionId>,
     },
 }
 
@@ -84,4 +95,27 @@ pub enum SessionNotice {
         display: Option<String>,
         why: String,
     },
+    /// The shell did not start in the server's `[session] start_directory` (TERM-10, SSH-120),
+    /// written as the file writes it, and why: it started in the home directory.
+    StartDirectoryNotUsed {
+        directory: String,
+        problem: StartDirectoryProblem,
+    },
+}
+
+/// Why a session's shell did not start in its start directory (SSH-120).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StartDirectoryProblem {
+    /// `cd` could not enter it (it does not exist, is not a directory, or the account may not
+    /// enter it), with the first line of what the server said.
+    Missing { detail: String },
+    /// The account's login shell does not read a quoted path as a POSIX shell does (ADR-022):
+    /// nothing with the directory in it was sent.
+    ShellNotPosix,
+    /// The server did not answer the questions asked before the shell (no channel for them, or
+    /// no answer in time).
+    NoAnswer,
+    /// The directory cannot be written as a command's word (it holds a NUL).
+    Unwritable,
 }

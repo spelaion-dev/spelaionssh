@@ -1,4 +1,5 @@
-//! The id of a new server: what its file is called, chosen from the name a person gave it.
+//! The id of a new server or cluster: what its file is called, chosen from the name a person
+//! gave it.
 
 use crate::folder::{SERVERS_DIR, TEAM_DIR, invalid_id_reason, server_path};
 use crate::{Config, ConnectionId, FolderRoot};
@@ -39,9 +40,32 @@ impl Config {
     }
 }
 
+impl Config {
+    /// A free id for a new cluster of the layer `folder` (SSH-199), at the top of its
+    /// `clusters/`, made from `name` as [`new_id_in`](Self::new_id_in) makes a server's: never
+    /// one another cluster of that layer has (letter case aside) nor a file there.
+    pub fn new_cluster_id_in(&self, folder: Option<&FolderRoot>, name: &str) -> String {
+        let base = id_from_name(name);
+        let clusters = self.clusters_dir(folder);
+        let taken = |id: &str| {
+            self.clusters().iter().any(|summary| {
+                summary.key.folder.as_ref() == folder
+                    && summary.key.id.to_lowercase() == id.to_lowercase()
+            }) || server_path(&clusters, &ConnectionId::new(id)).exists()
+        };
+        let mut candidate = base.clone();
+        let mut n = 2u32;
+        while invalid_id_reason(&candidate).is_some() || taken(&candidate) {
+            candidate = format!("{base}-{n}");
+            n += 1;
+        }
+        candidate
+    }
+}
+
 /// `name` as one part of an id: no `/` nor a character a file's name cannot have, no spaces or
 /// dots at its ends, not starting with `_` (a folder file's prefix), never empty.
-fn id_from_name(name: &str) -> String {
+pub(crate) fn id_from_name(name: &str) -> String {
     let replaced: String = name
         .chars()
         .map(|c| {

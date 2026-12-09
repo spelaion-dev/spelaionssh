@@ -1,7 +1,7 @@
 //! The person's preferences: `ssh/settings.toml` of the personal folder (SSH-48, ADR-017).
 //! SpelaionSSH's own file, never shared with SpelaionDB, written only by the app. It holds no
-//! secret, and nothing in it chooses a program or turns agent access on: those live elsewhere
-//! (`agents.toml`, a server's own file).
+//! secret and never turns agent access on (`agents.toml` does). The programs it names (the X
+//! server, `kubectl`, the editor) are the person's own: no team folder has a file like it.
 //!
 //! Every field may be left out, and then has its default; a file that does not exist is every
 //! default. A file that does not load is a problem to show, and the defaults apply until it is
@@ -45,6 +45,9 @@ pub const MAX_KEEPALIVE_INTERVAL: u32 = 3_600;
 /// minutes: a day.
 pub const MAX_LOCK_UNUSED_KEYS_AFTER: u32 = 1_440;
 
+/// What opening several servers at once may be set to ask above (SSH-138): from 1 to 500.
+pub const OPEN_ASK_ABOVE: std::ops::RangeInclusive<u32> = 1..=500;
+
 /// The longest window title pattern, in characters.
 pub const MAX_WINDOW_TITLE: usize = 200;
 
@@ -81,6 +84,9 @@ pub struct Settings {
     pub tabs: TabSettings,
     #[serde(default)]
     pub closing: Closing,
+    /// Opening several servers at once (SSH-138, WORK-10).
+    #[serde(default)]
+    pub opening: Opening,
     /// For servers whose file and folders set none.
     #[serde(default)]
     pub connection: ConnectionDefaults,
@@ -99,6 +105,13 @@ pub struct Settings {
     /// The person's `kubectl` and kubeconfig (SSH-99, ADR-015): only these settings name them.
     #[serde(default)]
     pub kubernetes: KubernetesSettings,
+    /// The file explorer's: the editor a server's file is edited in (SSH-170, FILE-5).
+    #[serde(default)]
+    pub files: FileSettings,
+    /// The shell a local shell tab opens (WORK-8, SSH-108): only these settings, and the
+    /// person's own local shells in the tree, name a program to run.
+    #[serde(default)]
+    pub local_shell: LocalShellSettings,
     /// `[shortcuts]`: the person's own keys for the app's commands (SSH-47, WORK-7), by the
     /// command's id: `command_palette = "Ctrl+Shift+P"`. `""` takes a command's key away; a
     /// command not named keeps its own. Ctrl stands for Cmd on macOS.
@@ -116,12 +129,15 @@ impl Default for Settings {
             mouse: Mouse::default(),
             tabs: TabSettings::default(),
             closing: Closing::default(),
+            opening: Opening::default(),
             connection: ConnectionDefaults::default(),
             tree: TreeSettings::default(),
             updates: UpdateSettings::default(),
             session_log: SessionLogSettings::default(),
             x_server: XServerSettings::default(),
             kubernetes: KubernetesSettings::default(),
+            files: FileSettings::default(),
+            local_shell: LocalShellSettings::default(),
             shortcuts: BTreeMap::new(),
         }
     }
@@ -189,6 +205,42 @@ impl KubernetesSettings {
             None => Some(std::path::PathBuf::from(text)),
         }
     }
+}
+
+/// `[files]`: what the file explorer does on this computer (SSH-170, FILE-5). Only the person's
+/// settings name the editor, never a team folder: a server's own `[files]` (FILE-9) has no such
+/// field and refuses it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct FileSettings {
+    /// The program a server's file is edited in: a path, or a name found on the `PATH` (on
+    /// Windows, with an extension of `PATHEXT`), run with the local copy's path as its one
+    /// argument, never through a shell. Empty: a local text editor.
+    pub editor: String,
+}
+
+impl FileSettings {
+    /// The program the settings name; `None`: a local text editor.
+    pub fn editor_program(&self) -> Option<&str> {
+        match self.editor.trim() {
+            "" => None,
+            program => Some(program),
+        }
+    }
+}
+
+/// `[local_shell]`: the shell of this computer a local shell tab opens (WORK-8, SSH-108),
+/// one more of the person's own programs: a team folder never names one. It runs from its
+/// list of arguments, never a shell line.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct LocalShellSettings {
+    /// A path, or a name found on the `PATH` (on Windows, with an extension of `PATHEXT`), such
+    /// as `pwsh`, `cmd` or `/bin/zsh`; empty for this computer's own: PowerShell on Windows,
+    /// the account's shell (`SHELL`) elsewhere.
+    pub program: String,
+    /// Each one argument, as in `["-NoLogo"]`. Only with `program`.
+    pub args: Vec<String>,
 }
 
 /// `[appearance]`.
@@ -444,6 +496,22 @@ impl Default for Closing {
     }
 }
 
+/// `[opening]` (SSH-138).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct Opening {
+    /// Opening more servers than this at once (a folder, what the filter shows) asks first,
+    /// with their list. From 1 to 500.
+    #[schemars(range(min = 1, max = 500))]
+    pub ask_above: u32,
+}
+
+impl Default for Opening {
+    fn default() -> Self {
+        Self { ask_above: 10 }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CloseQuestion {
@@ -560,7 +628,7 @@ fn is_command_id(id: &str) -> bool {
 /// Why `keys` cannot be a shortcut, if it cannot: `""` (none), or `Ctrl`, `Shift` and `Alt`,
 /// each at most once, then one key. Without Ctrl or Alt only a function key can be one: a
 /// plain letter or Shift and a letter is what a person types.
-fn shortcut_problem(keys: &str) -> Result<(), String> {
+pub(crate) fn shortcut_problem(keys: &str) -> Result<(), ShortcutProblem> {
     if keys.is_empty() {
         return Ok(());
     }
@@ -569,30 +637,107 @@ fn shortcut_problem(keys: &str) -> Result<(), String> {
     let (modifiers, key) = match parts.as_slice() {
         [rest @ .., "", ""] => (rest, "+"),
         [rest @ .., key] => (rest, *key),
-        [] => return Err("it names no key".into()),
+        [] => return Err(ShortcutProblem::NoKey),
     };
     let mut seen = Vec::new();
     for modifier in modifiers {
         if !matches!(*modifier, "Ctrl" | "Shift" | "Alt") || seen.contains(modifier) {
-            return Err(format!(
-                "\"{keys}\" is written Ctrl, Shift and Alt, each once, then a key"
-            ));
+            return Err(ShortcutProblem::Modifiers {
+                keys: keys.to_owned(),
+            });
         }
         seen.push(*modifier);
     }
     let one_character = key.chars().count() == 1 && !key.chars().all(char::is_whitespace);
     if !one_character && !NAMED_KEYS.contains(&key) {
-        return Err(format!(
-            "{key} is not a key: one character, or a name like F5 or PageDown"
-        ));
+        return Err(ShortcutProblem::NotAKey {
+            key: key.to_owned(),
+        });
     }
     let function = key.len() >= 2 && key.starts_with('F') && key[1..].parse::<u8>().is_ok();
     if !seen.contains(&"Ctrl") && !seen.contains(&"Alt") && !function {
-        return Err(format!(
-            "\"{keys}\" needs Ctrl or Alt: without them it is what a person types"
-        ));
+        return Err(ShortcutProblem::NeedsCtrlOrAlt {
+            keys: keys.to_owned(),
+        });
     }
     Ok(())
+}
+
+/// Why a shortcut is not one the app takes.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ShortcutProblem {
+    #[error("it names no key")]
+    NoKey,
+    #[error("\"{keys}\" is written Ctrl, Shift and Alt, each once, then a key")]
+    Modifiers { keys: String },
+    #[error("{key} is not a key: one character, or a name like F5 or PageDown")]
+    NotAKey { key: String },
+    #[error("\"{keys}\" needs Ctrl or Alt: without them it is what a person types")]
+    NeedsCtrlOrAlt { keys: String },
+}
+
+/// Why a setting cannot have its value, with the values the interface words it with (SSH-206);
+/// its `Display` is the English sentence.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SettingProblem {
+    #[error("{found} is not an interface size: use 90, 100, 110, 125 or 150")]
+    InterfaceSize { found: u16 },
+    #[error("a font's name is between 1 and 100 characters, with no control characters")]
+    FontName,
+    #[error("{found} is not a font size from 6 to 72")]
+    FontSize { found: u16 },
+    #[error("{found} lines is more than 1,000,000")]
+    Scrollback { found: u32 },
+    #[error("a terminal type is a name like xterm-256color: letters, digits and - + . _")]
+    TermType,
+    #[error("a scheme's name is letters, digits, - and _")]
+    SchemeName,
+    #[error("the window title is at most 200 characters, with no control characters")]
+    WindowTitle,
+    #[error("{placeholder} is not a placeholder: use {{name}}, {{user}} or {{host}}")]
+    UnknownPlaceholder { placeholder: String },
+    #[error("{found} is not from 1 to 500 servers")]
+    OpenAskAbove { found: u32 },
+    #[error("{found} seconds is more than 3,600")]
+    KeepaliveInterval { found: u32 },
+    #[error("`{display}` is not a display: it has no `:<number>`, as in `:0`")]
+    X11Display { display: String },
+    #[error("{found} minutes is more than 1,440 (a day)")]
+    LockUnusedKeys { found: u32 },
+    /// A program, an argument, a path or a folder has a control character: the field says
+    /// which.
+    #[error("it has a control character")]
+    ControlCharacter,
+    #[error("it has arguments and no program")]
+    ArgumentsWithoutProgram,
+    #[error("`{path}` is not a full path (or one from ~/)")]
+    NotFullPath { path: String },
+    #[error(
+        "the folder is a full path (`C:\\Users\\me\\logs`, `/home/me/logs`), or empty for the \
+         personal folder's `ssh/logs`"
+    )]
+    LogFolderNotFullPath,
+    #[error("a log file's name is between 1 and {max} characters")]
+    LogFileNameLength { max: u32 },
+    #[error(
+        "a log file's name has no `/`, `\\` or control character: it is always a file of the log \
+         folder"
+    )]
+    LogFileNameSeparator,
+    #[error("a `{{` is not closed with `}}`")]
+    UnclosedPlaceholder,
+    #[error("`{placeholder}` is not one of {}", known.join(", "))]
+    UnknownLogPlaceholder {
+        placeholder: String,
+        known: Vec<String>,
+    },
+    #[error("{command} is not a command's id: lowercase letters, digits and _")]
+    NotCommandId { command: String },
+    #[error("{command}: {problem}")]
+    Shortcut {
+        command: String,
+        problem: ShortcutProblem,
+    },
 }
 
 /// A value the settings cannot have: which one, and why.
@@ -600,7 +745,7 @@ fn shortcut_problem(keys: &str) -> Result<(), String> {
 pub struct InvalidSetting {
     /// Its place in the file, `terminal.font_size`.
     pub field: &'static str,
-    pub message: String,
+    pub problem: SettingProblem,
 }
 
 impl Settings {
@@ -608,38 +753,36 @@ impl Settings {
     /// window title's pattern.
     pub fn invalid(&self) -> Vec<InvalidSetting> {
         let mut invalid = Vec::new();
-        let mut push =
-            |field: &'static str, message: String| invalid.push(InvalidSetting { field, message });
+        let mut push = |field: &'static str, problem: SettingProblem| {
+            invalid.push(InvalidSetting { field, problem })
+        };
         if !INTERFACE_SIZES.contains(&self.appearance.interface_size) {
             push(
                 "appearance.interface_size",
-                format!(
-                    "{} is not an interface size: use 90, 100, 110, 125 or 150",
-                    self.appearance.interface_size
-                ),
+                SettingProblem::InterfaceSize {
+                    found: self.appearance.interface_size,
+                },
             );
         }
         if let Some(font) = &self.terminal.font_family
             && (font.trim().is_empty() || font.chars().count() > 100 || has_control(font))
         {
-            push(
-                "terminal.font_family",
-                "a font's name is between 1 and 100 characters, with no control characters".into(),
-            );
+            push("terminal.font_family", SettingProblem::FontName);
         }
         if !FONT_SIZES.contains(&self.terminal.font_size) {
             push(
                 "terminal.font_size",
-                format!(
-                    "{} is not a font size from 6 to 72",
-                    self.terminal.font_size
-                ),
+                SettingProblem::FontSize {
+                    found: self.terminal.font_size,
+                },
             );
         }
         if self.terminal.scrollback > MAX_SCROLLBACK {
             push(
                 "terminal.scrollback",
-                format!("{} lines is more than 1,000,000", self.terminal.scrollback),
+                SettingProblem::Scrollback {
+                    found: self.terminal.scrollback,
+                },
             );
         }
         let term = &self.terminal.term_type;
@@ -649,10 +792,7 @@ impl Settings {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || "-+._".contains(c))
         {
-            push(
-                "terminal.type",
-                "a terminal type is a name like xterm-256color: letters, digits and - + . _".into(),
-            );
+            push("terminal.type", SettingProblem::TermType);
         }
         let scheme = &self.terminal.scheme;
         if scheme.is_empty()
@@ -661,86 +801,92 @@ impl Settings {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
         {
-            push(
-                "terminal.scheme",
-                "a scheme's name is letters, digits, - and _".into(),
-            );
+            push("terminal.scheme", SettingProblem::SchemeName);
         }
         let title = &self.tabs.window_title;
         if title.chars().count() > MAX_WINDOW_TITLE || has_control(title) {
-            push(
-                "tabs.window_title",
-                "the window title is at most 200 characters, with no control characters".into(),
-            );
+            push("tabs.window_title", SettingProblem::WindowTitle);
         }
         if let Some(unknown) = unknown_placeholder(title) {
             push(
                 "tabs.window_title",
-                format!("{unknown} is not a placeholder: use {{name}}, {{user}} or {{host}}"),
+                SettingProblem::UnknownPlaceholder {
+                    placeholder: unknown,
+                },
+            );
+        }
+        if !OPEN_ASK_ABOVE.contains(&self.opening.ask_above) {
+            push(
+                "opening.ask_above",
+                SettingProblem::OpenAskAbove {
+                    found: self.opening.ask_above,
+                },
             );
         }
         if self.connection.keepalive_interval > MAX_KEEPALIVE_INTERVAL {
             push(
                 "connection.keepalive_interval",
-                format!(
-                    "{} seconds is more than 3,600",
-                    self.connection.keepalive_interval
-                ),
+                SettingProblem::KeepaliveInterval {
+                    found: self.connection.keepalive_interval,
+                },
             );
         }
         let display = self.connection.x11_display.trim();
         if !display.is_empty() && !display.contains(':') {
             push(
                 "connection.x11_display",
-                format!("`{display}` is not a display: it has no `:<number>`, as in `:0`"),
+                SettingProblem::X11Display {
+                    display: display.to_owned(),
+                },
             );
         }
         if self.connection.lock_unused_keys_after > MAX_LOCK_UNUSED_KEYS_AFTER {
             push(
                 "connection.lock_unused_keys_after",
-                format!(
-                    "{} minutes is more than 1,440 (a day)",
-                    self.connection.lock_unused_keys_after
-                ),
+                SettingProblem::LockUnusedKeys {
+                    found: self.connection.lock_unused_keys_after,
+                },
             );
         }
         if has_control(&self.x_server.program) {
-            push(
-                "x_server.program",
-                "the X server's program has a control character".into(),
-            );
+            push("x_server.program", SettingProblem::ControlCharacter);
         }
         if self.x_server.args.iter().any(|arg| has_control(arg)) {
-            push(
-                "x_server.args",
-                "an argument of the X server has a control character".into(),
-            );
+            push("x_server.args", SettingProblem::ControlCharacter);
         }
         if self.x_server.program.trim().is_empty() && !self.x_server.args.is_empty() {
+            push("x_server.program", SettingProblem::ArgumentsWithoutProgram);
+        }
+        if has_control(&self.local_shell.program) {
+            push("local_shell.program", SettingProblem::ControlCharacter);
+        }
+        if self.local_shell.args.iter().any(|arg| has_control(arg)) {
+            push("local_shell.args", SettingProblem::ControlCharacter);
+        }
+        if self.local_shell.program.trim().is_empty() && !self.local_shell.args.is_empty() {
             push(
-                "x_server.program",
-                "the X server has arguments and no program".into(),
+                "local_shell.program",
+                SettingProblem::ArgumentsWithoutProgram,
             );
         }
         if has_control(&self.kubernetes.kubectl) {
-            push(
-                "kubernetes.kubectl",
-                "the kubectl program has a control character".into(),
-            );
+            push("kubernetes.kubectl", SettingProblem::ControlCharacter);
+        }
+        if has_control(&self.files.editor) {
+            push("files.editor", SettingProblem::ControlCharacter);
         }
         let kubeconfig = self.kubernetes.kubeconfig.trim();
         if has_control(kubeconfig) {
-            push(
-                "kubernetes.kubeconfig",
-                "the kubeconfig has a control character".into(),
-            );
+            push("kubernetes.kubeconfig", SettingProblem::ControlCharacter);
         } else if !kubeconfig.is_empty()
             && !kubeconfig.starts_with("~/")
             && !std::path::Path::new(kubeconfig).is_absolute()
         {
             push(
                 "kubernetes.kubeconfig",
-                format!("`{kubeconfig}` is not a full path (or one from ~/)"),
+                SettingProblem::NotFullPath {
+                    path: kubeconfig.to_owned(),
+                },
             );
         }
         if let Some(problem) = self.session_log.directory_problem() {
@@ -753,10 +899,18 @@ impl Settings {
             if !is_command_id(command) {
                 push(
                     "shortcuts",
-                    format!("{command} is not a command's id: lowercase letters, digits and _"),
+                    SettingProblem::NotCommandId {
+                        command: command.clone(),
+                    },
                 );
-            } else if let Err(why) = shortcut_problem(keys) {
-                push("shortcuts", format!("{command}: {why}"));
+            } else if let Err(problem) = shortcut_problem(keys) {
+                push(
+                    "shortcuts",
+                    SettingProblem::Shortcut {
+                        command: command.clone(),
+                        problem,
+                    },
+                );
             }
         }
         invalid
@@ -846,7 +1000,7 @@ pub fn parse_settings(file: &Path, text: &str) -> Result<Settings, FileProblem> 
         return Err(FileProblem::new(
             file,
             ProblemKind::Invalid,
-            format!("`{}`: {}", first.field, first.message),
+            format!("`{}`: {}", first.field, first.problem),
         ));
     }
     Ok(settings)
@@ -855,7 +1009,7 @@ pub fn parse_settings(file: &Path, text: &str) -> Result<Settings, FileProblem> 
 /// Why the settings were not saved. The file, if there was one, is as it was.
 #[derive(Debug, thiserror::Error)]
 pub enum SettingsError {
-    #[error("`{field}`: {message}", field = .0.field, message = .0.message)]
+    #[error("`{field}`: {problem}", field = .0.field, problem = .0.problem)]
     Invalid(InvalidSetting),
 
     /// The file on disk does not load: it is never rewritten, so nothing in it is lost.
@@ -1025,6 +1179,30 @@ mod tests {
     }
 
     #[test]
+    fn the_editor_is_the_systems_until_a_program_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(Settings::default().files.editor_program(), None);
+        let mut settings = Settings::default();
+        settings.files.editor = "C:/Program Files/Notepad++/notepad++.exe".into();
+        save_settings(dir.path(), &settings).unwrap();
+        let text = fs::read_to_string(settings_path(dir.path())).unwrap();
+        assert!(
+            text.contains("[files]\neditor = \"C:/Program Files/Notepad++/notepad++.exe\""),
+            "{text}"
+        );
+        let loaded = load_settings(dir.path()).unwrap();
+        assert_eq!(
+            loaded.files.editor_program(),
+            Some("C:/Program Files/Notepad++/notepad++.exe")
+        );
+        settings.files.editor = "   ".into();
+        assert_eq!(settings.files.editor_program(), None);
+        // The editor is one program: arguments are not a field of it.
+        let text = "schema_version = 1\n[files]\nargs = [\"-n\"]\n";
+        assert!(parse_settings(Path::new("settings.toml"), text).is_err());
+    }
+
+    #[test]
     fn a_value_it_cannot_have_is_refused_and_nothing_is_written() {
         let dir = tempfile::tempdir().unwrap();
         let bad = [
@@ -1073,6 +1251,16 @@ mod tests {
                 s.connection.lock_unused_keys_after = 1_441;
                 s
             }),
+            ("opening.ask_above", {
+                let mut s = Settings::default();
+                s.opening.ask_above = 0;
+                s
+            }),
+            ("opening.ask_above", {
+                let mut s = Settings::default();
+                s.opening.ask_above = 501;
+                s
+            }),
             ("connection.x11_display", {
                 let mut s = Settings::default();
                 s.connection.x11_display = "localhost".into();
@@ -1102,6 +1290,27 @@ mod tests {
             ("kubernetes.kubectl", {
                 let mut s = Settings::default();
                 s.kubernetes.kubectl = "kubectl\n--kubeconfig=x".into();
+                s
+            }),
+            ("files.editor", {
+                let mut s = Settings::default();
+                s.files.editor = "code\r\ncalc.exe".into();
+                s
+            }),
+            ("local_shell.program", {
+                let mut s = Settings::default();
+                s.local_shell.program = "pwsh\r\ncalc.exe".into();
+                s
+            }),
+            ("local_shell.args", {
+                let mut s = Settings::default();
+                s.local_shell.program = "pwsh".into();
+                s.local_shell.args = vec!["-NoLogo\u{7}".into()];
+                s
+            }),
+            ("local_shell.program", {
+                let mut s = Settings::default();
+                s.local_shell.args = vec!["-l".into()];
                 s
             }),
         ];
@@ -1188,6 +1397,30 @@ mod tests {
         assert!(read.prereleases);
         fs::write(&file, "schema_version = 1\n[updates]\nchannel = \"beta\"\n").unwrap();
         assert!(load_settings(dir.path()).is_err());
+    }
+
+    /// SSH-138: opening more than ten servers at once asks first, unless the file says another
+    /// number.
+    #[test]
+    fn opening_many_asks_above_ten_unless_the_file_says_otherwise() {
+        assert_eq!(Settings::default().opening.ask_above, 10);
+        let read: Settings = toml::from_str(
+            "schema_version = 1
+[opening]
+ask_above = 25
+",
+        )
+        .unwrap();
+        assert_eq!(read.opening.ask_above, 25);
+        assert!(
+            toml::from_str::<Settings>(
+                "schema_version = 1
+[opening]
+always = true
+"
+            )
+            .is_err()
+        );
     }
 
     /// SSH-160: the time an unlocked key may go unused, in minutes; 0 keeps it.

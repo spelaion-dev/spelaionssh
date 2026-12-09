@@ -2,29 +2,38 @@ import { useCallback, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type {
   AgentAccessItem,
+  AgentClusterItem,
   AgentServerItem,
   AgentServersItem,
+  AgentTargetItem,
   AuditEntryItem,
   AuditOutcomeItem,
   AuditToolItem,
+  EnvironmentNameItem,
   McpSetupItem,
 } from "../bindings";
 import { commands } from "../bindings";
 import {
+  accessAt,
   asksTwice,
   CAPABILITIES,
   type Capability,
   CLIENTS,
   type Client,
   capabilitiesOf,
+  clusterTarget,
   folderName,
   has,
   matching,
+  PLACES,
+  type Place,
   type ServerRef,
   serverKey,
+  serverTarget,
   snippet,
   withCapability,
 } from "../agents";
+import { environmentName } from "../environment";
 import { errorText } from "../errorText";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
@@ -34,17 +43,38 @@ type State =
   | { readonly kind: "loaded"; readonly listing: AgentServersItem }
   | { readonly kind: "failed"; readonly message: string };
 
-/** A change to a guarded server waiting for the person's two answers (MCP-8). */
-type Confirming = { readonly server: AgentServerItem; readonly next: AgentAccessItem; readonly step: "first" | "second" };
+/** What a switch is about, as the page words it: a server itself, its containers, or a
+ *  cluster entry's pods. */
+type About =
+  | { readonly kind: "server"; readonly server: AgentServerItem }
+  | { readonly kind: "containers"; readonly server: AgentServerItem }
+  | { readonly kind: "cluster"; readonly cluster: AgentClusterItem };
+
+/** A change to something guarded waiting for the person's two answers (MCP-8). */
+type Confirming = {
+  readonly about: About;
+  readonly target: AgentTargetItem;
+  readonly next: AgentAccessItem;
+  readonly step: "first" | "second";
+};
 
 const AUDIT_LIMIT = 200;
-const TOOLS: readonly AuditToolItem[] = ["listConnections", "runCommand", "listDirectory", "readFile", "writeFile"];
+const TOOLS: readonly AuditToolItem[] = [
+  "listConnections",
+  "runCommand",
+  "listDirectory",
+  "readFile",
+  "writeFile",
+  "listContainers",
+  "listPods",
+];
 const OUTCOMES: readonly AuditOutcomeItem[] = ["done", "failed", "refused"];
 
-/** The agents page (SSH-64, MCP-2, MCP-5, MCP-6, MCP-8), a category of Settings: what agents
- *  may do on each server, written to the person's `ssh/agents.toml` by the core; how to add
- *  SpelaionSSH's server to an MCP client; and the audit of every call. A guarded server is
- *  asked about twice before a capability is turned on, and the core refuses it otherwise. */
+/** The agents page (SSH-64, SSH-232, MCP-2, MCP-5, MCP-6, MCP-8, CONT-12), a category of
+ *  Settings: what agents may do on each server, in its containers and in each cluster entry's
+ *  pods, written to the person's `ssh/agents.toml` by the core; how to add SpelaionSSH's server
+ *  to an MCP client; and the audit of every call. A guarded server or cluster is asked about
+ *  twice before a capability is turned on, and the core refuses it otherwise. */
 export function AgentsPage() {
   const { t } = useTranslation("shell");
   const [state, setState] = useState<State>({ kind: "loading" });
@@ -62,17 +92,31 @@ export function AgentsPage() {
     void reload();
   }, [reload]);
 
-  const save = async (server: AgentServerItem, next: AgentAccessItem, confirmedTwice: boolean) => {
-    const result = await commands.setAgentAccess(server.folder ?? null, server.id, next, confirmedTwice);
+  const save = async (target: AgentTargetItem, next: AgentAccessItem, confirmedTwice: boolean) => {
+    const result = await commands.setAgentAccess(target, next, confirmedTwice);
     if (result.status === "ok") setFailure(null);
     else setFailure(errorText(t, "saveAgents", result.error));
     await reload();
   };
 
-  const change = (server: AgentServerItem, capability: Capability, on: boolean) => {
-    const next = withCapability(server.access, capability, on);
-    if (asksTwice(server, next)) setConfirming({ server, next, step: "first" });
-    else void save(server, next, false);
+  const change = (about: About, capability: Capability, on: boolean) => {
+    const [before, target, guarded] = (() => {
+      switch (about.kind) {
+        case "server":
+          return [about.server.access, serverTarget(about.server, "server"), about.server.guarded] as const;
+        case "containers":
+          return [about.server.containers, serverTarget(about.server, "containers"), about.server.guarded] as const;
+        case "cluster":
+          return [about.cluster.access, clusterTarget(about.cluster), about.cluster.guarded] as const;
+        default: {
+          const unknown: never = about;
+          return unknown;
+        }
+      }
+    })();
+    const next = withCapability(before, capability, on);
+    if (asksTwice(guarded, before, next)) setConfirming({ about, target, next, step: "first" });
+    else void save(target, next, false);
   };
 
   const capabilityName = (capability: Capability): string => {
@@ -91,6 +135,74 @@ export function AgentsPage() {
   };
   const serverName = (server: ServerRef) =>
     server.folder == null ? server.id : t("agents.teamServer", { id: server.id, folder: folderName(server.folder) });
+  const clusterName = (cluster: ServerRef) =>
+    cluster.folder == null
+      ? t("agents.clusterNamed", { id: cluster.id })
+      : t("agents.teamServer", { id: t("agents.clusterNamed", { id: cluster.id }), folder: folderName(cluster.folder) });
+  const placeName = (place: Place): string => {
+    switch (place) {
+      case "server":
+        return t("agents.onTheServer");
+      case "containers":
+        return t("agents.inItsContainers");
+      default: {
+        const unknown: never = place;
+        return unknown;
+      }
+    }
+  };
+  /** How the page names what a switch is about, in a sentence. */
+  const aboutName = (about: About): string => {
+    switch (about.kind) {
+      case "server":
+        return serverName(about.server);
+      case "containers":
+        return t("agents.containersOf", { server: serverName(about.server) });
+      case "cluster":
+        return t("agents.podsOf", { cluster: clusterName(about.cluster) });
+      default: {
+        const unknown: never = about;
+        return unknown;
+      }
+    }
+  };
+  const environmentOf = (about: About): EnvironmentNameItem | null => {
+    switch (about.kind) {
+      case "server":
+      case "containers":
+        return about.server.environment ?? null;
+      case "cluster":
+        return about.cluster.environment ?? null;
+      default: {
+        const unknown: never = about;
+        return unknown;
+      }
+    }
+  };
+  const guardedLine = (environment: EnvironmentNameItem | null | undefined) =>
+    environment == null ? t("agents.guardedUnknown") : t("agents.guarded", { environment: environmentName(t, environment) });
+  /** The three boxes of one thing agents may be allowed in. */
+  const boxes = (about: About, access: AgentAccessItem, key: string) => (
+    <div className="agents-capabilities">
+      {CAPABILITIES.map((capability) => {
+        const box = `${id}-${key}-${capability}`;
+        return (
+          <div key={capability} className="check-field">
+            <input
+              id={box}
+              type="checkbox"
+              className="checkbox"
+              checked={has(access, capability)}
+              disabled={listing.problem !== null}
+              aria-label={t("agents.capabilityOn", { capability: capabilityName(capability), server: aboutName(about) })}
+              onChange={(event) => change(about, capability, event.target.checked)}
+            />
+            <label htmlFor={box}>{capabilityName(capability)}</label>
+          </div>
+        );
+      })}
+    </div>
+  );
 
   if (state.kind === "loading") return <p className="field-help">{t("agents.loading")}</p>;
   if (state.kind === "failed") {
@@ -102,7 +214,9 @@ export function AgentsPage() {
     );
   }
   const { listing } = state;
-  const shown = matching(listing.servers, query);
+  const typeName = (name: EnvironmentNameItem) => environmentName(t, name);
+  const shown = matching(listing.servers, query, typeName);
+  const shownClusters = matching(listing.clusters, query, typeName);
 
   return (
     <div className="agents">
@@ -152,32 +266,19 @@ export function AgentsPage() {
                   <li key={serverKey(server)} className="host-row agents-row">
                     <div className="host-text">
                       <span className="host-hosts">{serverName(server)}</span>
-                      {server.guarded && (
-                        <span className="host-where">
-                          {server.environment === null
-                            ? t("agents.guardedUnknown")
-                            : t("agents.guarded", { environment: server.environment })}
-                        </span>
-                      )}
+                      {server.guarded && <span className="host-where">{guardedLine(server.environment)}</span>}
                     </div>
-                    <div className="agents-capabilities">
-                      {CAPABILITIES.map((capability) => {
-                        const box = `${id}-${serverKey(server)}-${capability}`;
-                        return (
-                          <div key={capability} className="check-field">
-                            <input
-                              id={box}
-                              type="checkbox"
-                              className="checkbox"
-                              checked={has(server.access, capability)}
-                              disabled={listing.problem !== null}
-                              aria-label={t("agents.capabilityOn", { capability: capabilityName(capability), server: serverName(server) })}
-                              onChange={(event) => change(server, capability, event.target.checked)}
-                            />
-                            <label htmlFor={box}>{capabilityName(capability)}</label>
-                          </div>
-                        );
-                      })}
+                    <div className="agents-places">
+                      {PLACES.map((place) => (
+                        <div key={place} className="agents-place">
+                          <span className="agents-place-name">{placeName(place)}</span>
+                          {boxes(
+                            place === "server" ? { kind: "server", server } : { kind: "containers", server },
+                            accessAt(server, place),
+                            `${serverKey(server)}-${place}`,
+                          )}
+                        </div>
+                      ))}
                     </div>
                   </li>
                 ))}
@@ -187,19 +288,52 @@ export function AgentsPage() {
         )}
       </section>
 
+      <section className="host-group" aria-labelledby={`${id}-clusters`}>
+        <h4 id={`${id}-clusters`} className="host-group-title">
+          {t("agents.clusters")}
+        </h4>
+        <p className="field-help">{t("agents.clustersHelp")}</p>
+        {listing.clusters.length === 0 ? (
+          <p className="field-help">{t("agents.noClusters")}</p>
+        ) : shownClusters.length === 0 ? (
+          <p className="field-help">{t("agents.noMatch")}</p>
+        ) : (
+          <ul className="host-list">
+            {shownClusters.map((cluster) => (
+              <li key={serverKey(cluster)} className="host-row agents-row">
+                <div className="host-text">
+                  <span className="host-hosts">{clusterName(cluster)}</span>
+                  {cluster.guarded && <span className="host-where">{guardedLine(cluster.environment)}</span>}
+                </div>
+                {boxes({ kind: "cluster", cluster }, cluster.access, `cluster-${serverKey(cluster)}`)}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
       <ClientSetup />
-      <AuditView servers={listing.servers} serverName={serverName} />
+      <AuditView servers={listing.servers} clusters={listing.clusters} serverName={serverName} clusterName={clusterName} />
 
       {confirming !== null && (
         <Dialog
-          title={confirming.step === "first" ? t("agents.confirmTitle") : t("agents.confirmAgainTitle")}
+          title={
+            confirming.step === "first"
+              ? confirming.about.kind === "cluster"
+                ? t("agents.confirmTitleCluster")
+                : t("agents.confirmTitle")
+              : t("agents.confirmAgainTitle")
+          }
           size="md"
           onCancel={() => setConfirming(null)}
         >
           <p className="dialog-text">
             {t(confirming.step === "first" ? "agents.confirmBody" : "agents.confirmAgainBody", {
-              server: serverName(confirming.server),
-              environment: confirming.server.environment ?? t("agents.unknownType"),
+              server: aboutName(confirming.about),
+              environment: (() => {
+                const environment = environmentOf(confirming.about);
+                return environment == null ? t("agents.unknownType") : environmentName(t, environment);
+              })(),
               capabilities: capabilitiesOf(confirming.next).map(capabilityName).join(", "),
             })}
           </p>
@@ -217,9 +351,9 @@ export function AgentsPage() {
                 type="button"
                 className="button button-danger"
                 onClick={() => {
-                  const { server, next } = confirming;
+                  const { target, next } = confirming;
                   setConfirming(null);
-                  void save(server, next, true);
+                  void save(target, next, true);
                 }}
               >
                 {t("agents.confirmTurnOn")}
@@ -308,13 +442,18 @@ function ClientSetup() {
   );
 }
 
-/** The audit: every call of an agent, the latest first, filtered by server, tool and outcome. */
+/** The audit: every call of an agent, the latest first, filtered by server or cluster entry,
+ *  tool and outcome. */
 function AuditView({
   servers,
+  clusters,
   serverName,
+  clusterName,
 }: {
   servers: readonly AgentServerItem[];
+  clusters: readonly AgentClusterItem[];
   serverName: (server: ServerRef) => string;
+  clusterName: (cluster: ServerRef) => string;
 }) {
   const { t, i18n } = useTranslation("shell");
   const [server, setServer] = useState("");
@@ -325,9 +464,11 @@ function AuditView({
   const id = useId();
 
   const load = useCallback(async () => {
-    const chosen = servers.find((each) => serverKey(each) === server) ?? null;
+    const chosen = servers.find((each) => `server:${serverKey(each)}` === server) ?? null;
+    const chosenCluster = clusters.find((each) => `cluster:${serverKey(each)}` === server) ?? null;
     const result = await commands.agentAudit({
       connection: chosen === null ? null : { folder: chosen.folder ?? null, id: chosen.id },
+      cluster: chosenCluster === null ? null : { folder: chosenCluster.folder ?? null, id: chosenCluster.id },
       tool: tool === "" ? null : tool,
       outcome: outcome === "" ? null : outcome,
       limit: AUDIT_LIMIT,
@@ -336,7 +477,7 @@ function AuditView({
       setEntries(result.data);
       setFailure(null);
     } else setFailure(errorText(t, "readAudit", result.error));
-  }, [servers, server, tool, outcome, t]);
+  }, [servers, clusters, server, tool, outcome, t]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -353,6 +494,10 @@ function AuditView({
         return t("agents.toolReadFile");
       case "writeFile":
         return t("agents.toolWriteFile");
+      case "listContainers":
+        return t("agents.toolListContainers");
+      case "listPods":
+        return t("agents.toolListPods");
       default: {
         const unknown: never = which;
         return unknown;
@@ -387,8 +532,13 @@ function AuditView({
           <select id={`${id}-server`} className="input" value={server} onChange={(event) => setServer(event.target.value)}>
             <option value="">{t("agents.allServers")}</option>
             {servers.map((each) => (
-              <option key={serverKey(each)} value={serverKey(each)}>
+              <option key={serverKey(each)} value={`server:${serverKey(each)}`}>
                 {serverName(each)}
+              </option>
+            ))}
+            {clusters.map((each) => (
+              <option key={`cluster-${serverKey(each)}`} value={`cluster:${serverKey(each)}`}>
+                {clusterName(each)}
               </option>
             ))}
           </select>
@@ -444,6 +594,8 @@ function AuditView({
                 <span className="host-hosts">
                   {toolName(entry.tool)}
                   {entry.connection != null && ` · ${serverName(entry.connection)}`}
+                  {entry.cluster != null && ` · ${clusterName(entry.cluster)}`}
+                  {entry.inside != null && ` · ${entry.inside}`}
                 </span>
                 {entry.request !== "" && <span className="host-key">{entry.request}</span>}
                 <span className="host-where">

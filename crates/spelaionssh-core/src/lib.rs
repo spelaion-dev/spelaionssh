@@ -9,8 +9,8 @@
 //! them. Around it, the crate's contract: a session's identity and lifecycle ([`session`]),
 //! how its output reaches a view and how a view holds it back ([`view`]), what the core
 //! announces ([`event`]), and the translation of a resolved route into what the transport
-//! takes ([`route`]). Telnet, reconnecting, input groups, files and forwards arrive with their
-//! own items.
+//! takes ([`route`]); input groups ([`groups`], ADR-009). Files, forwards and the rest arrive
+//! with their own items.
 //!
 //! # Rules this crate guarantees
 //!
@@ -23,29 +23,42 @@
 
 mod actor;
 pub mod agents;
+mod agents_inside;
+mod answers;
+pub mod at_hand;
 mod before_connect;
 mod charset;
 pub mod check;
+pub mod command_bar;
 mod connection_log;
 pub mod containers;
 mod core;
+pub mod edits;
 pub mod event;
+mod failures;
 pub mod files;
 pub mod forwards;
+pub mod groups;
 pub mod keys;
 pub mod kube;
 pub mod local;
+pub mod local_files;
+mod login_commands;
 pub mod onboarding;
 mod output;
 mod pacing;
 pub mod prompt;
 pub mod route;
 mod routes;
+pub mod runner;
 mod screen;
 pub mod secrets;
 pub mod session;
+mod session_forwards;
 mod session_log;
 mod settle;
+pub mod snippets;
+pub mod start_directory;
 mod telnet;
 pub mod tools;
 pub mod transfer;
@@ -59,13 +72,19 @@ pub mod x_server;
 
 pub use crate::core::{CheckError, Core, PersonAction, Subscription};
 pub use check::{CheckOutcome, CheckPart, CheckStep, ConnectionCheck};
+pub use command_bar::{LineError, LineSent, Sending};
 pub use connection_log::LogLine;
-pub use event::{CoreEvent, SessionNotice};
+pub use event::{CoreEvent, SessionNotice, StartDirectoryProblem};
+pub use failures::{Unreached, key_failure};
+pub use groups::{GroupError, InputGroup, Joining};
 pub use prompt::{Answer, AnswerError, Asker, AskerGone, Prompt, PromptId, Prompts, Question};
 pub use session::{
-    BeforeConnectProblem, ConnectStage, DisconnectReason, FailedHop, FailedPlace, Failure,
-    FailureKind, GroupId, LoginTried, ProxyProblem, SessionId, SessionKind, SessionState,
-    SessionSummary, StoredKey, TerminalSize, ViewId,
+    AlgorithmFailure, BeforeConnectProblem, CertificateFailure, ChannelAsked, ChannelStepFailure,
+    ConnectFailure, ConnectStage, DisconnectReason, FailedHop, FailedPlace, Failure, FailureKind,
+    GroupId, HopCommandFailure, HopFailure, HopKeyExchange, HostLineFailure, KeyFailure,
+    KeychainFailure, LegacySwitchFailure, LoginTried, ProgramHow, ProxyProblem, RouteFailure,
+    SavedContainerBy, SavedContainerProblem, SecretFailure, SecretProgram, SecretWhose, SessionId,
+    SessionKind, SessionState, SessionSummary, StoredKey, TerminalSize, ViewId,
 };
 pub use typed::{KeptForServer, TypedPasswords};
 pub use unlocked::UnlockedKeys;
@@ -76,10 +95,11 @@ pub use view::{
 
 /// What an adapter needs of the crates below, so it depends on the core alone for them.
 pub use spelaion_transport::{
-    AgentError, AgentKey, AgentKind, AgentState, AnotherConnection, HostInfo, HostPatterns,
-    HostsFile, Interaction, KeyFile, KeyFileError, KeyPassphraseAnswer, KnownHostLine, KnownHosts,
-    KnownHostsError, KnownHostsListing, LineKind, NonInteractive, PasswordHop, Secret,
-    SecretRequest, ToolBeforeConnecting, add_key_file, agent_state, change_passphrase,
-    generate_key, public_line, save_as_openssh,
+    AgentError, AgentKey, AgentKind, AgentState, AnotherConnection, AuthorityKeyProblem, HostInfo,
+    HostPatterns, HostsFile, HostsProblem, Interaction, KeyFile, KeyFileError, KeyPassphraseAnswer,
+    KeyProblem, KnownHostLine, KnownHosts, KnownHostsError, KnownHostsListing, LineKind,
+    NonInteractive, PasswordHop, Secret, SecretRequest, ToolBeforeConnecting, add_key_file,
+    agent_state, change_passphrase, generate_key, public_line, save_as_openssh,
 };
 pub use spelaionssh_config::{Config, ConnectionKey, FieldChange, ResolveError};
+pub use spelaionssh_store::StoreError;

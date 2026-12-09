@@ -33,7 +33,9 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use spelaion_transport::Interaction;
-use spelaionssh_config::{ConnectionKey, KubernetesSettings};
+use spelaionssh_config::{
+    ClusterPods, ConnectionKey, KubernetesSettings, ResolvedCluster, WorkloadKindName,
+};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt};
 
 use crate::forwards::{Forward, ForwardId, ForwardOwner, ForwardState, Forwards, KubeTarget};
@@ -47,13 +49,36 @@ const REQUEST_TIMEOUT: &str = "--request-timeout=20s";
 /// The most of `kubectl`'s own message that is kept.
 const MESSAGE_KEPT: usize = 2048;
 
+/// Why `kubectl` could not be run (SSH-236).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum KubectlMissing {
+    /// The settings name something that cannot be a program.
+    #[error("`{program}` is not a program")]
+    NotAProgram { program: String },
+    /// It is not on this machine.
+    #[error(transparent)]
+    Missing(crate::tools::ProgramMissing),
+    /// The host that runs it has no `kubectl` on its `PATH`.
+    #[error("the host has no kubectl on its PATH")]
+    NotOnHost,
+    /// The system did not start it: its words.
+    #[error("{program} could not start: {detail}")]
+    DidNotStart { program: String, detail: String },
+}
+
 /// Why a listing is not there, in the person's terms; `message` is `kubectl`'s own.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum KubeError {
     #[error("kubectl is not on this machine ({why}): install it, or set its path in the settings")]
-    NotInstalled { why: String },
+    NotInstalled { why: KubectlMissing },
     #[error("`{name}` cannot be a {what}: nothing was run")]
-    BadName { what: &'static str, name: String },
+    BadName { what: KubeName, name: String },
+    /// The host that runs `kubectl` is not an SSH server.
+    #[error("containers and pods are reached over SSH only")]
+    NotSsh,
+    /// The host that runs `kubectl` does not resolve now.
+    #[error(transparent)]
+    Unresolved(spelaionssh_config::ResolveError),
     /// The cluster refused the credentials: expired, revoked, or none.
     #[error("the cluster refused the credentials: {message}")]
     Unauthorized { message: String },
@@ -64,14 +89,54 @@ pub enum KubeError {
     Unreachable { message: String },
     #[error("kubectl did not answer within {} s, and was stopped", LIMIT.as_secs())]
     TimedOut,
-    /// The host whose `kubectl` runs it was not reached, or took no more sessions.
+    /// The host whose `kubectl` runs it was not reached.
+    #[error("the host that runs kubectl was not reached: {unreached}")]
+    HostUnavailable { unreached: crate::Unreached },
+    /// A container's name or command was refused where a pod's was expected.
+    #[error("the host that runs kubectl was not reached: {0}")]
+    Container(Box<crate::containers::ContainerError>),
+    /// The host whose `kubectl` runs it took no more sessions: the transport's words.
     #[error("the host that runs kubectl was not reached: {message}")]
-    HostUnavailable { message: String },
+    HostFull { message: String },
     #[error("kubectl failed: {message}")]
     Failed { message: String },
+    /// A port-forward runs this machine's `kubectl`, never a host's: it would listen on the
+    /// host's loopback.
+    #[error("a port-forward runs this machine's kubectl, not a host's")]
+    PortForwardOnHost,
     /// `kubectl` answered something that is not the JSON it gives.
     #[error("kubectl's answer could not be read: {why}")]
     Unreadable { why: String },
+    /// The workload a cluster entry names is not in its namespace (SSH-102).
+    #[error("there is no {kind} `{name}` in the namespace `{namespace}`")]
+    NoWorkload {
+        kind: WorkloadKindName,
+        name: String,
+        namespace: String,
+    },
+}
+
+/// What a name refused before `kubectl` runs was to be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum KubeName {
+    #[error("context")]
+    Context,
+    #[error("namespace")]
+    Namespace,
+    #[error("pod")]
+    Pod,
+    #[error("container")]
+    Container,
+    #[error("port")]
+    Port,
+    #[error("service")]
+    Service,
+    #[error("label")]
+    Label,
+    #[error("label value")]
+    LabelValue,
+    #[error("name to send to a host")]
+    SentToHost,
 }
 
 /// A namespace and whether it is in use.
@@ -153,7 +218,7 @@ pub enum ContainerState {
 }
 
 /// The program a host runs: ADR-022's fixed program, found on the host's `PATH`.
-const HOST_KUBECTL: &str = "kubectl";
+pub(crate) const HOST_KUBECTL: &str = "kubectl";
 
 /// The exit status of a command the host's shell did not find.
 const NOT_FOUND: u32 = 127;
@@ -177,6 +242,12 @@ enum Way {
         key: ConnectionKey,
         interaction: Arc<dyn Interaction>,
     },
+    /// On a host, for an agent (SSH-106): the host resolved and checked by the agents' gate,
+    /// on an agent's channel, which asks nothing and runs no tool before connecting.
+    AgentHost {
+        core: crate::Core,
+        connection: Box<spelaionssh_config::ResolvedConnection>,
+    },
 }
 
 impl std::fmt::Debug for Kubectl {
@@ -191,6 +262,10 @@ impl std::fmt::Debug for Kubectl {
                 .field("kubeconfig", kubeconfig)
                 .finish(),
             Way::Host { key, .. } => f.debug_struct("Kubectl").field("host", key).finish(),
+            Way::AgentHost { connection, .. } => f
+                .debug_struct("Kubectl")
+                .field("agent_host", &connection.key)
+                .finish(),
         }
     }
 }
@@ -206,11 +281,16 @@ impl Kubectl {
     pub fn new(program: &str, kubeconfig: Option<PathBuf>) -> Result<Self, KubeError> {
         if program.trim().is_empty() || program.chars().any(char::is_control) {
             return Err(KubeError::NotInstalled {
-                why: format!("`{program}` is not a program"),
+                why: KubectlMissing::NotAProgram {
+                    program: program.to_owned(),
+                },
             });
         }
-        let program = crate::tools::find_program(program.trim())
-            .map_err(|why| KubeError::NotInstalled { why })?;
+        let program = crate::tools::find_program(program.trim()).map_err(|missing| {
+            KubeError::NotInstalled {
+                why: KubectlMissing::Missing(missing),
+            }
+        })?;
         Ok(Self {
             way: Way::Local {
                 program,
@@ -235,11 +315,52 @@ impl Kubectl {
         }
     }
 
+    /// The `kubectl` a cluster entry uses (SSH-102, CONT-11): the one of the server it names, on
+    /// that server's connection (which resolves it under its own trust), else the person's own,
+    /// from their settings. Never a program or a kubeconfig of the entry's file: it has none.
+    pub fn for_cluster(
+        core: &crate::Core,
+        cluster: &ResolvedCluster,
+        settings: &KubernetesSettings,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<Self, KubeError> {
+        match &cluster.server {
+            Some(server) => Ok(Self::on_host(core, server.clone(), interaction)),
+            None => Self::from_settings(settings),
+        }
+    }
+
+    /// The pods a cluster entry means, in its context and namespace: every pod of the
+    /// namespace, those its selector selects, or its workload's. A workload that is not there
+    /// is [`KubeError::NoWorkload`].
+    pub async fn cluster_pods(&self, cluster: &ResolvedCluster) -> Result<Vec<Pod>, KubeError> {
+        let (context, namespace) = (cluster.context.as_str(), cluster.namespace.as_str());
+        match &cluster.pods {
+            ClusterPods::All => self.pods(context, namespace, None).await,
+            ClusterPods::Selector(selector) => self.pods(context, namespace, Some(selector)).await,
+            ClusterPods::Workload { kind, name } => {
+                let wanted = workload_kind(*kind);
+                let workloads = self.workloads(context, namespace).await?;
+                match workloads
+                    .iter()
+                    .find(|workload| workload.kind == wanted && workload.name == *name)
+                {
+                    Some(workload) => self.pods_of(context, namespace, workload).await,
+                    None => Err(KubeError::NoWorkload {
+                        kind: *kind,
+                        name: name.clone(),
+                        namespace: namespace.to_owned(),
+                    }),
+                }
+            }
+        }
+    }
+
     /// The program that runs: found on this machine, or the host's `kubectl`.
     pub fn program(&self) -> &Path {
         match &self.way {
             Way::Local { program, .. } => program,
-            Way::Host { .. } => Path::new(HOST_KUBECTL),
+            Way::Host { .. } | Way::AgentHost { .. } => Path::new(HOST_KUBECTL),
         }
     }
 
@@ -363,16 +484,14 @@ impl Kubectl {
         } = &self.way
         else {
             // On a host it would listen on the host's loopback, not on this machine's.
-            return Err(KubeError::Failed {
-                message: "a port-forward runs this machine's kubectl, not a host's".into(),
-            });
+            return Err(KubeError::PortForwardOnHost);
         };
         let mut args = vec!["port-forward".into(), context_arg(context)?];
         args.push(namespace_arg(namespace)?);
         args.push("--address=127.0.0.1".into());
         let (kind, name) = match &target {
-            KubeTarget::Pod(name) => ("pod", name),
-            KubeTarget::Service(name) => ("service", name),
+            KubeTarget::Pod(name) => (KubeName::Pod, name),
+            KubeTarget::Service(name) => (KubeName::Service, name),
         };
         if !dns_subdomain(name) {
             return Err(KubeError::BadName {
@@ -382,7 +501,7 @@ impl Kubectl {
         }
         if to_port == 0 {
             return Err(KubeError::BadName {
-                what: "port",
+                what: KubeName::Port,
                 name: to_port.to_string(),
             });
         }
@@ -415,6 +534,41 @@ impl Kubectl {
     }
 
     /// Runs `kubectl` once with `args`: its standard output, or why it failed.
+    /// The local program a session in `target` runs (SSH-101): this machine's `kubectl`, after
+    /// the kubeconfig named (as an argument and as `KUBECONFIG`), with the target's checked
+    /// arguments. A host's `kubectl` has none: its sessions are `Core::open_pod_on_host`'s.
+    pub(crate) fn local_program(
+        &self,
+        target: &PodTarget,
+    ) -> Result<crate::local::LocalProgram, KubeError> {
+        let Way::Local {
+            program,
+            kubeconfig,
+        } = &self.way
+        else {
+            return Err(KubeError::Failed {
+                message: "a pod's session on this machine runs this machine's kubectl".into(),
+            });
+        };
+        let mut args = Vec::new();
+        let mut env = Vec::new();
+        if let Some(kubeconfig) = kubeconfig {
+            args.push(format!("--kubeconfig={}", kubeconfig.display()));
+            env.push(("KUBECONFIG".to_owned(), kubeconfig.display().to_string()));
+        }
+        args.extend(target.local_arguments()?);
+        let name = match &target.container {
+            Some(container) => format!("{}/{container}", target.pod),
+            None => target.pod.clone(),
+        };
+        Ok(crate::local::LocalProgram {
+            name,
+            program: program.display().to_string(),
+            args,
+            env,
+        })
+    }
+
     async fn run(&self, args: Vec<String>) -> Result<Vec<u8>, KubeError> {
         match &self.way {
             Way::Local {
@@ -426,8 +580,150 @@ impl Kubectl {
                 key,
                 interaction,
             } => run_on_host(core, key, interaction.clone(), &args).await,
+            Way::AgentHost { core, connection } => run_for_agent(core, connection, &args).await,
         }
     }
+
+    /// The `kubectl` of the host `connection` names, for an agent (SSH-106): run on an agent's
+    /// channel of its connection, resolved and checked by the agents' gate first.
+    pub(crate) fn for_agent_on_host(
+        core: &crate::Core,
+        connection: spelaionssh_config::ResolvedConnection,
+    ) -> Self {
+        Self {
+            way: Way::AgentHost {
+                core: core.clone(),
+                connection: Box::new(connection),
+            },
+        }
+    }
+
+    /// The program and kubeconfig of a `kubectl` on this machine; `None` for a host's.
+    pub(crate) fn local(&self) -> Option<(&Path, Option<&Path>)> {
+        match &self.way {
+            Way::Local {
+                program,
+                kubeconfig,
+            } => Some((program, kubeconfig.as_deref())),
+            Way::Host { .. } | Way::AgentHost { .. } => None,
+        }
+    }
+}
+
+/// Runs the host's `kubectl` once with `args` for an agent, as [`run_on_host`] does on a
+/// person's channel: the fixed program, then each argument written bare.
+async fn run_for_agent(
+    core: &crate::Core,
+    connection: &spelaionssh_config::ResolvedConnection,
+    args: &[String],
+) -> Result<Vec<u8>, KubeError> {
+    if let Some(unsafe_arg) = args.iter().find(|arg| !bare(arg)) {
+        return Err(KubeError::BadName {
+            what: KubeName::SentToHost,
+            name: unsafe_arg.clone(),
+        });
+    }
+    let command = format!("{HOST_KUBECTL} {}", args.join(" "));
+    let limits = crate::agents::CommandLimits {
+        output_bytes: 16 * 1024 * 1024,
+        timeout: LIMIT,
+    };
+    let ran = core
+        .agent_ran(connection, &command, Vec::new(), limits)
+        .await
+        .map_err(|message| KubeError::HostUnavailable {
+            unreached: crate::Unreached::for_agent(message),
+        })?;
+    if ran.timed_out {
+        return Err(KubeError::TimedOut);
+    }
+    match ran.exit {
+        crate::agents::CommandExit::Status(0) => Ok(ran.stdout),
+        crate::agents::CommandExit::Status(NOT_FOUND) => Err(KubeError::NotInstalled {
+            why: KubectlMissing::NotOnHost,
+        }),
+        crate::agents::CommandExit::Status(_)
+        | crate::agents::CommandExit::Signal(_)
+        | crate::agents::CommandExit::Unknown => {
+            Err(classify(&String::from_utf8_lossy(&ran.stderr)))
+        }
+    }
+}
+
+/// Runs this machine's `program` once with `args`, after the kubeconfig named, writing `input`
+/// to it and then closing its input (SSH-106): what it said, kept within `limits`. It is
+/// stopped when the time runs out.
+pub(crate) async fn exec_here(
+    program: &Path,
+    kubeconfig: Option<&Path>,
+    args: &[String],
+    input: Vec<u8>,
+    limits: crate::agents::CommandLimits,
+) -> Result<crate::agents::CommandOutput, String> {
+    use tokio::io::AsyncWriteExt;
+    let mut command = local_command(program, kubeconfig, args);
+    command.stdin(std::process::Stdio::piped());
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("{} could not start: {error}", program.display()))?;
+    let (Some(mut stdin), Some(mut stdout), Some(mut stderr)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        return Err(format!("{} started without its pipes", program.display()));
+    };
+    let writing = tokio::spawn(async move {
+        let _ = stdin.write_all(&input).await;
+        let _ = stdin.shutdown().await;
+    });
+    let mut output = crate::agents::CommandOutput {
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+        exit: crate::agents::CommandExit::Unknown,
+        truncated: false,
+        timed_out: false,
+    };
+    let reading = async {
+        let (mut out_done, mut err_done) = (false, false);
+        let (mut out_buffer, mut err_buffer) = (vec![0u8; 64 * 1024], vec![0u8; 64 * 1024]);
+        while !(out_done && err_done) {
+            tokio::select! {
+                read = stdout.read(&mut out_buffer), if !out_done => match read {
+                    Ok(0) | Err(_) => out_done = true,
+                    Ok(n) => crate::agents::keep_bounded(
+                        &mut output.stdout, &out_buffer[..n], limits.output_bytes,
+                        &mut output.truncated,
+                    ),
+                },
+                read = stderr.read(&mut err_buffer), if !err_done => match read {
+                    Ok(0) | Err(_) => err_done = true,
+                    Ok(n) => crate::agents::keep_bounded(
+                        &mut output.stderr, &err_buffer[..n], limits.output_bytes,
+                        &mut output.truncated,
+                    ),
+                },
+            }
+        }
+        child.wait().await
+    };
+    match tokio::time::timeout(limits.timeout, reading).await {
+        Err(_) => {
+            output.timed_out = true;
+            let _ = child.kill().await;
+        }
+        Ok(Ok(status)) => {
+            if let Some(code) = status.code() {
+                output.exit = crate::agents::CommandExit::Status(code.cast_unsigned());
+            }
+        }
+        Ok(Err(error)) => {
+            return Err(format!(
+                "{} could not be waited for: {error}",
+                program.display()
+            ));
+        }
+    }
+    writing.abort();
+    Ok(output)
 }
 
 /// This machine's `program` with `args`, after the kubeconfig named.
@@ -464,7 +760,10 @@ async fn run_here(
         Err(_) => return Err(KubeError::TimedOut),
         Ok(Err(error)) => {
             return Err(KubeError::NotInstalled {
-                why: format!("{} could not start: {error}", program.display()),
+                why: KubectlMissing::DidNotStart {
+                    program: program.display().to_string(),
+                    detail: error.to_string(),
+                },
             });
         }
         Ok(Ok(output)) => output,
@@ -486,7 +785,7 @@ async fn run_on_host(
 ) -> Result<Vec<u8>, KubeError> {
     if let Some(unsafe_arg) = args.iter().find(|arg| !bare(arg)) {
         return Err(KubeError::BadName {
-            what: "name to send to a host",
+            what: KubeName::SentToHost,
             name: unsafe_arg.clone(),
         });
     }
@@ -495,11 +794,19 @@ async fn run_on_host(
         .await
         .map_err(|_| KubeError::TimedOut)?
         .map_err(|error| match error {
-            crate::containers::ContainerError::Unavailable(message)
-            | crate::containers::ContainerError::NoFreeSession(message) => {
-                KubeError::HostUnavailable { message }
+            crate::containers::ContainerError::Unavailable(unreached) => {
+                KubeError::HostUnavailable { unreached }
             }
+            crate::containers::ContainerError::NoFreeSession(message) => {
+                KubeError::HostFull { message }
+            }
+            crate::containers::ContainerError::NotSsh => KubeError::NotSsh,
+            crate::containers::ContainerError::Unresolved(error) => KubeError::Unresolved(error),
+            crate::containers::ContainerError::Kube(error) => *error,
             other @ (crate::containers::ContainerError::InvalidName { .. }
+            | crate::containers::ContainerError::NotHere { .. }
+            | crate::containers::ContainerError::EngineStopped { .. }
+            | crate::containers::ContainerError::EngineDidNotStart { .. }
             | crate::containers::ContainerError::Failed { .. }) => KubeError::Failed {
                 message: other.to_string(),
             },
@@ -507,7 +814,7 @@ async fn run_on_host(
     match ran.status {
         Some(0) => Ok(ran.stdout),
         Some(NOT_FOUND) => Err(KubeError::NotInstalled {
-            why: "the host has no kubectl on its PATH".into(),
+            why: KubectlMissing::NotOnHost,
         }),
         Some(_) | None => Err(classify(&String::from_utf8_lossy(&ran.stderr))),
     }
@@ -520,6 +827,21 @@ fn bare(arg: &str) -> bool {
         && arg
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "_./:@=,-".contains(c))
+}
+
+/// Why a workload's pods were not opened together (SSH-100).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum OpenAllError {
+    /// There was no pod to open.
+    #[error("the workload has no pods to open")]
+    NoPods,
+    /// A pod's session could not open; none of the others is left open.
+    #[error(transparent)]
+    Kube(#[from] KubeError),
+    /// The sessions could not be put in one input group (a production host the person was not
+    /// asked about); none is left open.
+    #[error(transparent)]
+    Group(#[from] crate::groups::GroupError),
 }
 
 /// A pod's container to open a session in, on a host that has `kubectl` (CONT-10, SSH-104):
@@ -541,11 +863,11 @@ pub(crate) const POD_RUNS: &str = "Running";
 impl PodTarget {
     /// The context, the namespace, the pod and its container, checked as every Kubernetes name
     /// is and then as everything written bare to a host is (ADR-022).
-    fn args(&self) -> Result<Vec<String>, KubeError> {
+    pub(crate) fn args(&self) -> Result<Vec<String>, KubeError> {
         let mut args = vec![context_arg(&self.context)?, namespace_arg(&self.namespace)?];
         if !dns_subdomain(&self.pod) {
             return Err(KubeError::BadName {
-                what: "pod",
+                what: KubeName::Pod,
                 name: self.pod.clone(),
             });
         }
@@ -553,7 +875,7 @@ impl PodTarget {
         if let Some(container) = &self.container {
             if !dns_label(container) {
                 return Err(KubeError::BadName {
-                    what: "container",
+                    what: KubeName::Container,
                     name: container.clone(),
                 });
             }
@@ -561,11 +883,17 @@ impl PodTarget {
         }
         if let Some(unsafe_arg) = args.iter().find(|arg| !bare(arg)) {
             return Err(KubeError::BadName {
-                what: "name to send to a host",
+                what: KubeName::SentToHost,
                 name: unsafe_arg.clone(),
             });
         }
         Ok(args)
+    }
+
+    /// Its context, namespace, pod and container as `kubectl exec`'s arguments, checked (the
+    /// files of a pod, SSH-105).
+    pub(crate) fn exec_args(&self) -> Result<Vec<String>, KubeError> {
+        self.args()
     }
 
     /// The command its session runs on an exec channel with a PTY of the host's connection: the
@@ -582,6 +910,34 @@ impl PodTarget {
                 "{HOST_KUBECTL} logs --follow --tail={} {args}",
                 crate::containers::LOG_TAIL_LINES
             ),
+        })
+    }
+
+    /// The arguments of its session for this machine's `kubectl` (SSH-101): the same as
+    /// [`PodTarget::host_command`], as a list that no shell reads.
+    pub(crate) fn local_arguments(&self) -> Result<Vec<String>, KubeError> {
+        let names = self.args()?;
+        Ok(match self.session {
+            crate::containers::ContainerSession::Shell => {
+                let mut args = vec!["exec".to_owned(), "-it".to_owned()];
+                args.extend(names);
+                args.extend([
+                    "--".to_owned(),
+                    "sh".to_owned(),
+                    "-c".to_owned(),
+                    crate::containers::SHELL_BODY.to_owned(),
+                ]);
+                args
+            }
+            crate::containers::ContainerSession::Logs => {
+                let mut args = vec![
+                    "logs".to_owned(),
+                    "--follow".to_owned(),
+                    format!("--tail={}", crate::containers::LOG_TAIL_LINES),
+                ];
+                args.extend(names);
+                args
+            }
         })
     }
 
@@ -685,6 +1041,16 @@ fn kept(stderr: &str) -> String {
     format!("{}…", &text[..end])
 }
 
+/// The kind a cluster file names, as the listings give it.
+fn workload_kind(kind: WorkloadKindName) -> WorkloadKind {
+    match kind {
+        WorkloadKindName::Deployment => WorkloadKind::Deployment,
+        WorkloadKindName::StatefulSet => WorkloadKind::StatefulSet,
+        WorkloadKindName::DaemonSet => WorkloadKind::DaemonSet,
+        WorkloadKindName::Job => WorkloadKind::Job,
+    }
+}
+
 fn context_arg(context: &str) -> Result<String, KubeError> {
     let fits = !context.is_empty()
         && context.len() <= 253
@@ -692,7 +1058,7 @@ fn context_arg(context: &str) -> Result<String, KubeError> {
         && !context.chars().any(char::is_control);
     if !fits {
         return Err(KubeError::BadName {
-            what: "context",
+            what: KubeName::Context,
             name: context.to_owned(),
         });
     }
@@ -702,7 +1068,7 @@ fn context_arg(context: &str) -> Result<String, KubeError> {
 fn namespace_arg(namespace: &str) -> Result<String, KubeError> {
     if !dns_label(namespace) {
         return Err(KubeError::BadName {
-            what: "namespace",
+            what: KubeName::Namespace,
             name: namespace.to_owned(),
         });
     }
@@ -714,13 +1080,13 @@ fn selector_arg(selector: &BTreeMap<String, String>) -> Result<String, KubeError
     for (key, value) in selector {
         if !label_key(key) {
             return Err(KubeError::BadName {
-                what: "label",
+                what: KubeName::Label,
                 name: key.clone(),
             });
         }
         if !(value.is_empty() || label_name(value)) {
             return Err(KubeError::BadName {
-                what: "label value",
+                what: KubeName::LabelValue,
                 name: value.clone(),
             });
         }
@@ -1114,8 +1480,41 @@ mod tests {
                     "{target:?}"
                 );
                 assert!(target.running_command().is_err(), "{target:?}");
+                assert!(
+                    matches!(target.local_arguments(), Err(KubeError::BadName { .. })),
+                    "{target:?}"
+                );
             }
         }
+        // This machine's kubectl (SSH-101): the same command as a list, the script one argument.
+        assert_eq!(
+            shell.local_arguments().unwrap(),
+            [
+                "exec",
+                "-it",
+                "--context=test",
+                "--namespace=apps",
+                "web-1",
+                "--container=main",
+                "--",
+                "sh",
+                "-c",
+                "if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi",
+            ]
+        );
+        assert_eq!(
+            target("test", "apps", "once-x", None, ContainerSession::Logs)
+                .local_arguments()
+                .unwrap(),
+            [
+                "logs",
+                "--follow",
+                "--tail=500",
+                "--context=test",
+                "--namespace=apps",
+                "once-x"
+            ]
+        );
     }
 
     #[test]

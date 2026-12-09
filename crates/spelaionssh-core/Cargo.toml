@@ -8,6 +8,10 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# A download's destination held as a directory handle (cap-std), every name below it opened from
+# that handle without following links, and its files' link count (cap-fs-ext).
+cap-std = "4.0.3"
+cap-fs-ext = "4.0.3"
 # A local program's pseudo-terminal (SSH-92): ConPTY on Windows, a pty on Unix. The crate SSH-91
 # chose (ADR-015); the workspace forbids `unsafe`, and it wraps the system's API.
 portable-pty = "0.9"
@@ -32,6 +36,7 @@ argon2 = "0.6"
 getrandom = "0.4"
 serde_json = "1"
 zeroize = "1"
+tempfile.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["sync", "rt", "macros", "time", "io-util", "fs", "net"] }
 vt100.workspace = true
@@ -64,9 +69,14 @@ spelaionssh-config.workspace = true
 log = { version = "0.4", features = ["std"] }
 # Only to check that the secrets read cannot be serialized.
 serde.workspace = true
+# tests/download_names.rs: an SSH server of the test's own, whose SFTP server lists names
+# that are paths. The version spelaion-transport uses, so it stays one copy.
+russh = { version = "0.66", default-features = false }
 # The addresses of testing/docker, or a loud skip.
 spelaionssh-testing.workspace = true
-tempfile.workspace = true
+# tests/container_files.rs: a file's checksum here, compared with the one the container's own
+# `sha256sum` gives (already in the build through russh).
+sha2 = "0.10"
 # The tests' views keep a screen too, to compare a rebuilt view with one that watched.
 vt100.workspace = true
 # `net`: a test reaches bastion2 through a local port; `io-util` with it, a relay that cuts

@@ -15,8 +15,8 @@ use spelaion_transport::{ChannelEvent, Interaction, SessionChannel};
 use spelaionssh_config::ConnectionKey;
 
 use crate::core::Core;
-use crate::files::FilesError;
-use crate::routes::{Asker, Lease, Unavailable};
+use crate::routes::{Asker, Lease};
+use crate::session::{SavedContainerBy, SavedContainerProblem};
 
 /// The container engines a host may have, tried in this order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -38,13 +38,50 @@ impl ContainerEngine {
 
     /// The listing command: every container, running or not, one JSON value for Docker per
     /// line, one JSON array for Podman.
-    fn list_command(self) -> &'static str {
+    pub(crate) fn list_command(self) -> &'static str {
         match self {
             ContainerEngine::Docker => "docker ps --all --no-trunc --format '{{json .}}'",
             ContainerEngine::Podman => "podman ps --all --format json",
         }
     }
+
+    /// The same listing as a list of arguments, for this machine's engine (SSH-98): no shell
+    /// reads them.
+    fn list_arguments(self) -> &'static [&'static str] {
+        match self {
+            ContainerEngine::Docker => &["ps", "--all", "--no-trunc", "--format", "{{json .}}"],
+            ContainerEngine::Podman => &["ps", "--all", "--format", "json"],
+        }
+    }
 }
+
+/// Where this machine's engines are looked for, and what they are given (SSH-98, CONT-13).
+/// The default is the person's own: this process's `PATH` and environment, so Docker's
+/// context or `DOCKER_HOST` is theirs. A test gives its own daemon here, never touching the
+/// machine's.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LocalEngines {
+    /// The `PATH` the engines are found on; `None`, this process's.
+    pub path: Option<std::ffi::OsString>,
+    /// Variables set for the engine over this process's (`DOCKER_HOST` and its TLS files).
+    pub env: Vec<(String, String)>,
+}
+
+impl LocalEngines {
+    /// The engine [`Core::local_containers`] would try first, found on this `PATH` without
+    /// running anything: `None` where neither `docker` nor `podman` is (SSH-183). The window
+    /// shows nothing of this machine's containers then.
+    pub fn installed(&self) -> Option<ContainerEngine> {
+        ContainerEngine::ALL.into_iter().find(|engine| {
+            crate::tools::find_program_on(engine.program(), self.path.as_deref()).is_ok()
+        })
+    }
+}
+
+/// The script a shell session runs in the container: the first of `bash` and `sh` it has. On
+/// this machine it is one argument of `sh -c` (SSH-98); on a host, inside [`SHELL_SCRIPT`].
+pub(crate) const SHELL_BODY: &str =
+    "if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi";
 
 /// What a container is doing, as its engine says it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,10 +218,10 @@ impl InContainer {
     }
 
     /// The command the session runs, or why there is none.
-    pub(crate) fn command(&self) -> Result<String, String> {
+    pub(crate) fn command(&self) -> Result<String, InContainerError> {
         match self {
-            InContainer::Engine(target) => target.command().map_err(|error| error.to_string()),
-            InContainer::Pod(target) => target.host_command().map_err(|error| error.to_string()),
+            InContainer::Engine(target) => target.command().map_err(InContainerError::Container),
+            InContainer::Pod(target) => target.host_command().map_err(InContainerError::Kube),
         }
     }
 
@@ -215,6 +252,29 @@ impl ContainerTarget {
         })
     }
 
+    /// The arguments of its session for this machine's engine (SSH-98): the same as
+    /// [`ContainerTarget::command`], as a list that no shell reads.
+    pub(crate) fn arguments(&self) -> Result<Vec<String>, ContainerError> {
+        let name = container_name(&self.name)?.to_owned();
+        Ok(match self.session {
+            ContainerSession::Shell => vec![
+                "exec".into(),
+                "-it".into(),
+                name,
+                "sh".into(),
+                "-c".into(),
+                SHELL_BODY.into(),
+            ],
+            ContainerSession::Logs => vec![
+                "logs".into(),
+                "--follow".into(),
+                "--tail".into(),
+                LOG_TAIL_LINES.to_string(),
+                name,
+            ],
+        })
+    }
+
     /// The command that says whether the container still runs: `true` or `false`.
     pub(crate) fn running_command(&self) -> Result<String, ContainerError> {
         let name = container_name(&self.name)?;
@@ -225,24 +285,73 @@ impl ContainerTarget {
     }
 }
 
+/// Why a container or pod session could not be made of its host's connection.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum InContainerError {
+    /// The host is not an SSH server.
+    #[error("containers and pods are reached over SSH only")]
+    NotSsh,
+    #[error(transparent)]
+    Container(ContainerError),
+    #[error(transparent)]
+    Kube(crate::kube::KubeError),
+}
+
 /// Why a host's containers could not be listed or changed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ContainerError {
-    /// The host could not be reached, or is not an SSH server.
+    /// The host could not be reached: what failed.
     #[error("{0}")]
-    Unavailable(String),
+    Unavailable(crate::Unreached),
+    /// A pod's name or command was refused where a container's was expected.
+    #[error("{0}")]
+    Kube(Box<crate::kube::KubeError>),
+    /// The host is not an SSH server: containers are reached over SSH only.
+    #[error("containers are reached over SSH only")]
+    NotSsh,
+    /// This machine's engine is not on it (SSH-98).
+    #[error("{} is not on this machine", engine.program())]
+    NotHere { engine: ContainerEngine },
+    /// This machine's engine stopped before it answered.
+    #[error("{} stopped", engine.program())]
+    EngineStopped { engine: ContainerEngine },
+    /// This machine's engine could not start: the system's words.
+    #[error("{} could not start: {detail}", engine.program())]
+    EngineDidNotStart {
+        engine: ContainerEngine,
+        detail: String,
+    },
+    /// The host does not resolve now (a folder not trusted, a value not given…).
+    #[error(transparent)]
+    Unresolved(spelaionssh_config::ResolveError),
     /// The server takes no more sessions on its connection (ADR-021).
     #[error("{0}")]
     NoFreeSession(String),
     /// The name is not one a container can have: refused before anything was sent.
     #[error("`{name}` is not a container's name: {reason}")]
-    InvalidName { name: String, reason: &'static str },
+    InvalidName {
+        name: String,
+        reason: ContainerNameProblem,
+    },
     /// The engine refused, or failed: its own words.
     #[error("{engine} said: {message}", engine = engine.program())]
     Failed {
         engine: ContainerEngine,
         message: String,
     },
+}
+
+/// Why a name is not one a container can have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ContainerNameProblem {
+    #[error("it is empty")]
+    Empty,
+    #[error("it is longer than 128 characters")]
+    TooLong,
+    #[error("it starts with a letter or a digit")]
+    FirstCharacter,
+    #[error("it holds only letters, digits, `_`, `.` and `-`")]
+    Characters,
 }
 
 /// The longest container name accepted.
@@ -259,16 +368,16 @@ pub fn container_name(name: &str) -> Result<&str, ContainerError> {
     };
     let mut chars = name.chars();
     let Some(first) = chars.next() else {
-        return Err(invalid("it is empty"));
+        return Err(invalid(ContainerNameProblem::Empty));
     };
     if name.len() > MAX_CONTAINER_NAME {
-        return Err(invalid("it is longer than 128 characters"));
+        return Err(invalid(ContainerNameProblem::TooLong));
     }
     if !first.is_ascii_alphanumeric() {
-        return Err(invalid("it starts with a letter or a digit"));
+        return Err(invalid(ContainerNameProblem::FirstCharacter));
     }
     if !chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-')) {
-        return Err(invalid("it holds only letters, digits, `_`, `.` and `-`"));
+        return Err(invalid(ContainerNameProblem::Characters));
     }
     Ok(name)
 }
@@ -340,6 +449,83 @@ impl Core {
         }
     }
 
+    /// The containers of this machine's own Docker, else its Podman (SSH-98, CONT-13), run
+    /// from a list of arguments with no shell. A machine with neither has nothing to show,
+    /// which is an answer, not an error.
+    pub async fn local_containers(
+        &self,
+        engines: &LocalEngines,
+    ) -> Result<HostContainers, ContainerError> {
+        for engine in ContainerEngine::ALL {
+            let Some(ran) = run_locally(engines, engine, engine.list_arguments()).await? else {
+                continue;
+            };
+            match ran.status {
+                Some(0) => {
+                    return Ok(HostContainers::Listed {
+                        engine,
+                        containers: parse_list(engine, &ran.stdout)?,
+                    });
+                }
+                Some(_) | None => {
+                    let message = first_line(&ran.stderr);
+                    if message.to_ascii_lowercase().contains("permission denied") {
+                        return Ok(HostContainers::NotAllowed { engine, message });
+                    }
+                    return Err(ContainerError::Failed { engine, message });
+                }
+            }
+        }
+        Ok(HostContainers::NoEngine)
+    }
+
+    /// Starts, stops or restarts the container `name` of this machine's `engine` (SSH-98). The
+    /// name is checked first; the window has asked the person.
+    pub async fn local_container_action(
+        &self,
+        engines: &LocalEngines,
+        engine: ContainerEngine,
+        name: &str,
+        action: ContainerAction,
+    ) -> Result<(), ContainerError> {
+        let name = container_name(name)?;
+        let ran = run_locally(engines, engine, &[action.verb(), name])
+            .await?
+            .ok_or_else(|| not_here(engine))?;
+        match ran.status {
+            Some(0) => Ok(()),
+            Some(_) | None => Err(ContainerError::Failed {
+                engine,
+                message: first_line(&ran.stderr),
+            }),
+        }
+    }
+
+    /// Opens a shell in a container of this machine's engine, or its followed logs, as a local
+    /// session behind a pseudo-terminal (SSH-98, SSH-92): the engine found here and run from
+    /// its arguments, the name checked first. Reconnecting runs it again.
+    pub fn open_local_container(
+        &self,
+        engines: &LocalEngines,
+        target: ContainerTarget,
+        size: crate::session::TerminalSize,
+    ) -> Result<crate::session::SessionId, ContainerError> {
+        let args = target.arguments()?;
+        let program =
+            crate::tools::find_program_on(target.engine.program(), engines.path.as_deref())
+                .map_err(|_| not_here(target.engine))?;
+        self.open_local(
+            crate::local::LocalProgram {
+                name: target.name.clone(),
+                program: program.display().to_string(),
+                args,
+                env: engines.env.clone(),
+            },
+            size,
+        )
+        .map_err(|_| not_here(target.engine))
+    }
+
     /// Runs `command`, built by this module or `kube` (ADR-022), on `key`'s host to its end: its
     /// own channel of the host's connection, no PTY, no input.
     pub(crate) async fn run_on_host(
@@ -350,7 +536,7 @@ impl Core {
     ) -> Result<Ran, ContainerError> {
         let (mut channel, lease) = self.host_channel(key, interaction).await?;
         let unavailable = |error: spelaion_transport::TransportError| {
-            ContainerError::Unavailable(error.to_string())
+            ContainerError::Unavailable(crate::Unreached::transport(&error))
         };
         channel.exec(command).await.map_err(unavailable)?;
         // No input: the engine reads end of file at once.
@@ -383,24 +569,231 @@ impl Core {
             .shell_connection_and_route(key)
             .await
             .map_err(|error| match error {
-                FilesError::NotSsh => {
-                    ContainerError::Unavailable("containers are reached over SSH only".into())
+                crate::core::Unopened::NotSsh => ContainerError::NotSsh,
+                crate::core::Unopened::Unresolved(error) => ContainerError::Unresolved(error),
+                crate::core::Unopened::Unreached(unreached) => {
+                    ContainerError::Unavailable(unreached)
                 }
-                other => ContainerError::Unavailable(other.to_string()),
             })?;
         let opened = self
             .routes()
-            .session(&connection, route, Asker::Person, interaction, None, None)
+            .session(
+                &connection,
+                route,
+                Asker::Person,
+                self.person_before(),
+                interaction,
+                crate::routes::Watch::default(),
+            )
             .await
-            .map_err(|unavailable| match unavailable {
-                Unavailable::Failed(error) => ContainerError::Unavailable(error.to_string()),
-                Unavailable::Refused(refused) => ContainerError::NoFreeSession(refused.message),
-            })?;
+            .map_err(
+                |unavailable| match crate::Unreached::unavailable(unavailable) {
+                    Ok(unreached) => ContainerError::Unavailable(unreached),
+                    Err(refused) => ContainerError::NoFreeSession(refused.message),
+                },
+            )?;
         Ok((opened.channel, opened.lease))
     }
 }
 
-fn first_line(bytes: &[u8]) -> String {
+impl From<spelaionssh_config::ContainerEngineName> for ContainerEngine {
+    fn from(engine: spelaionssh_config::ContainerEngineName) -> Self {
+        match engine {
+            spelaionssh_config::ContainerEngineName::Docker => ContainerEngine::Docker,
+            spelaionssh_config::ContainerEngineName::Podman => ContainerEngine::Podman,
+        }
+    }
+}
+
+impl From<spelaionssh_config::ContainerSessionKind> for ContainerSession {
+    fn from(session: spelaionssh_config::ContainerSessionKind) -> Self {
+        match session {
+            spelaionssh_config::ContainerSessionKind::Shell => ContainerSession::Shell,
+            spelaionssh_config::ContainerSessionKind::Logs => ContainerSession::Logs,
+        }
+    }
+}
+
+/// How long a saved container's lookup may take on its host.
+const LOOKUP_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Runs `command`, built by this module, to its end on its own channel of `connection`, no
+/// PTY, no input; `None` when the channel could not be had or it did not end in time.
+async fn exec_to_end(connection: &spelaion_transport::Connection, command: &str) -> Option<Ran> {
+    exec_within(connection, command, LOOKUP_LIMIT).await
+}
+
+/// Runs `command` (built as ADR-022 says) to its end on its own channel of `connection`, no PTY,
+/// no input, within `limit`; `None` when the channel could not be had or it did not end in time.
+/// The channel is not leased: it is for a caller whose own channel holds the connection.
+pub(crate) async fn exec_within(
+    connection: &spelaion_transport::Connection,
+    command: &str,
+    limit: std::time::Duration,
+) -> Option<Ran> {
+    let mut channel = connection.open_session().await.ok()?;
+    channel.exec(command).await.ok()?;
+    let _ = channel.eof().await;
+    let mut ran = Ran {
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+        status: None,
+    };
+    let done = tokio::time::timeout(limit, async {
+        while let Some(event) = channel.next().await {
+            match event {
+                ChannelEvent::Data(bytes) => ran.stdout.extend(bytes),
+                ChannelEvent::Stderr(bytes) => ran.stderr.extend(bytes),
+                ChannelEvent::ExitStatus(code) => ran.status = Some(code),
+                ChannelEvent::Eof | ChannelEvent::ExitSignal { .. } => {}
+            }
+        }
+    })
+    .await;
+    channel.close().await;
+    done.ok().map(|()| ran)
+}
+
+/// The container a saved container names (SSH-96, CONT-6), found among its host's with the
+/// fixed listing (no name or label ever reaches a command line: they are compared here). None,
+/// or more than one, is a problem that says so and names what there is.
+pub(crate) async fn find_saved(
+    connection: &spelaion_transport::Connection,
+    saved: &spelaionssh_config::SavedContainer,
+) -> Result<ContainerTarget, SavedContainerProblem> {
+    let engines: Vec<ContainerEngine> = match saved.engine {
+        Some(engine) => vec![engine.into()],
+        None => ContainerEngine::ALL.to_vec(),
+    };
+    for engine in engines {
+        let program = engine.program().to_owned();
+        let ran = exec_to_end(connection, engine.list_command())
+            .await
+            .ok_or_else(|| SavedContainerProblem::NoAnswer {
+                engine: program.clone(),
+            })?;
+        match ran.status {
+            Some(0) => {
+                let containers = parse_list(engine, &ran.stdout).map_err(|error| {
+                    SavedContainerProblem::EngineSaid {
+                        engine: program.clone(),
+                        detail: error.to_string(),
+                    }
+                })?;
+                return pick(engine, &containers, saved);
+            }
+            Some(NOT_FOUND) if saved.engine.is_none() => continue,
+            Some(NOT_FOUND) => return Err(SavedContainerProblem::NoEngine { engine: program }),
+            Some(_) | None => {
+                return Err(SavedContainerProblem::EngineSaid {
+                    engine: program,
+                    detail: first_line(&ran.stderr),
+                });
+            }
+        }
+    }
+    Err(SavedContainerProblem::NoEngines)
+}
+
+/// The one container of `containers` that `saved` names, as a session's target.
+fn pick(
+    engine: ContainerEngine,
+    containers: &[Container],
+    saved: &spelaionssh_config::SavedContainer,
+) -> Result<ContainerTarget, SavedContainerProblem> {
+    use spelaionssh_config::ContainerFind;
+    let (matches, by): (Vec<&Container>, SavedContainerBy) = match &saved.find {
+        ContainerFind::Name(name) => (
+            containers.iter().filter(|c| &c.name == name).collect(),
+            SavedContainerBy::Name { name: name.clone() },
+        ),
+        ContainerFind::Label { key, value } => (
+            containers
+                .iter()
+                .filter(|c| c.labels.get(key) == Some(value))
+                .collect(),
+            SavedContainerBy::Label {
+                label: format!("{key}={value}"),
+            },
+        ),
+    };
+    let names = |list: &[&Container]| list.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+    match matches.as_slice() {
+        [one] => Ok(ContainerTarget {
+            engine,
+            name: one.name.clone(),
+            session: saved.session.into(),
+        }),
+        [] => Err(SavedContainerProblem::NotFound {
+            engine: engine.program().to_owned(),
+            by,
+            containers: containers.iter().map(|c| c.name.clone()).collect(),
+        }),
+        several => Err(SavedContainerProblem::Several {
+            by,
+            containers: names(several),
+        }),
+    }
+}
+
+/// The engine is not on this machine.
+fn not_here(engine: ContainerEngine) -> ContainerError {
+    ContainerError::NotHere { engine }
+}
+
+/// Runs this machine's `engine` with `args` to its end, no input, with `engines`' `PATH` and
+/// variables: `None` when it is not on this machine. Never a shell: the program by its full
+/// path, each argument one.
+async fn run_locally(
+    engines: &LocalEngines,
+    engine: ContainerEngine,
+    args: &[&str],
+) -> Result<Option<Ran>, ContainerError> {
+    let Ok(program) = crate::tools::find_program_on(engine.program(), engines.path.as_deref())
+    else {
+        return Ok(None);
+    };
+    let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+    let env = engines.env.clone();
+    let output = tokio::task::spawn_blocking(move || {
+        let mut command = std::process::Command::new(&program);
+        command
+            .args(&args)
+            .envs(env)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        no_console_window(&mut command);
+        command.output()
+    })
+    .await
+    .map_err(|_| ContainerError::EngineStopped { engine })?
+    .map_err(|error| ContainerError::EngineDidNotStart {
+        engine,
+        detail: error.to_string(),
+    })?;
+    Ok(Some(Ran {
+        stdout: output.stdout,
+        stderr: output.stderr,
+        status: output
+            .status
+            .code()
+            .and_then(|code| u32::try_from(code).ok()),
+    }))
+}
+
+/// On Windows, the engine runs without a console window of its own flashing up.
+#[cfg(windows)]
+fn no_console_window(command: &mut std::process::Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    command.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(not(windows))]
+fn no_console_window(_command: &mut std::process::Command) {}
+
+pub(crate) fn first_line(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes)
         .lines()
         .map(str::trim)
@@ -443,7 +836,10 @@ struct PodmanEntry {
 }
 
 /// The containers in an engine's listing, sorted by name.
-fn parse_list(engine: ContainerEngine, output: &[u8]) -> Result<Vec<Container>, ContainerError> {
+pub(crate) fn parse_list(
+    engine: ContainerEngine,
+    output: &[u8],
+) -> Result<Vec<Container>, ContainerError> {
     let text = String::from_utf8_lossy(output);
     let unreadable = |error: serde_json::Error| ContainerError::Failed {
         engine,
@@ -511,6 +907,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_path_with_no_engine_has_none_installed() {
+        let empty = tempfile::tempdir().unwrap();
+        let engines = LocalEngines {
+            path: Some(empty.path().as_os_str().to_owned()),
+            env: Vec::new(),
+        };
+        assert_eq!(engines.installed(), None);
+    }
+
+    #[test]
+    fn podman_is_installed_where_docker_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = if cfg!(windows) {
+            "podman.exe"
+        } else {
+            "podman"
+        };
+        let program = dir.path().join(name);
+        std::fs::write(&program, b"").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let engines = LocalEngines {
+            path: Some(dir.path().as_os_str().to_owned()),
+            env: Vec::new(),
+        };
+        assert_eq!(engines.installed(), Some(ContainerEngine::Podman));
+    }
+
+    #[test]
     fn a_name_is_checked_before_it_reaches_a_command() {
         for good in ["web", "web-1", "app_2.blue", "a", "0123456789abcdef"] {
             assert_eq!(container_name(good), Ok(good));
@@ -538,6 +966,38 @@ mod tests {
                 "{hostile:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_local_session_s_arguments_are_the_same_fixed_parts_as_a_list() {
+        let shell = ContainerTarget {
+            engine: ContainerEngine::Podman,
+            name: "app".into(),
+            session: ContainerSession::Shell,
+        };
+        assert_eq!(
+            shell.arguments().unwrap(),
+            ["exec", "-it", "app", "sh", "-c", SHELL_BODY]
+        );
+        // The same script a host's session runs, as one argument here.
+        assert_eq!(SHELL_SCRIPT, format!("sh -c '{SHELL_BODY}'"));
+        let logs = ContainerTarget {
+            session: ContainerSession::Logs,
+            ..shell.clone()
+        };
+        assert_eq!(
+            logs.arguments().unwrap(),
+            ["logs", "--follow", "--tail", "500", "app"]
+        );
+        // A hostile name never reaches the list.
+        let hostile = ContainerTarget {
+            name: "--privileged".into(),
+            ..shell
+        };
+        assert!(matches!(
+            hostile.arguments(),
+            Err(ContainerError::InvalidName { .. })
+        ));
     }
 
     #[test]

@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { type AtHand, isPinned } from "../atHand";
+import { IMPORT_SOURCES, sourceKey } from "../importFrom";
 import { problemText } from "../problems";
-import type { ConnectionKeyItem_Serialize, EnvironmentItem } from "../bindings";
+import { invalidClusterText } from "../invalid";
+import { idProblemSaid } from "../reasons";
+import { sayText } from "../sessionState";
+import type { ConnectionKeyItem_Serialize, EnvironmentItem, ImportSourceItem } from "../bindings";
 import { commands, events } from "../bindings";
 import {
   type Connection,
@@ -15,12 +20,19 @@ import {
   type Section,
   sectionsSaid,
 } from "../connections";
+import { badgeClass, environmentName } from "../environment";
 import { errorText } from "../errorText";
+import { openable, type OpenAs, serversUnder } from "../openMany";
+import { type Chosen, type Choosing, chose, chosenServers, menuOfChosen, NOTHING_CHOSEN, showsSelected } from "../chosen";
+import { platformOf } from "../paste";
+import { openerOf, setupText, toolName, toolsOf } from "../tools";
 import { shownKeys } from "../keymap";
 import { LIST_KEYS } from "../shortcuts";
 import { canWrite, savePlaces, teamNeed } from "../teams";
 import {
   buildTree,
+  type Cluster,
+  clusterName,
   folderKey,
   folderOf,
   isSelected,
@@ -37,11 +49,13 @@ import {
   type Tree,
   visibleRows,
 } from "../tree";
+import { AtHandList } from "./AtHand";
+import { ClusterDialog, type ClusterDialogMode } from "./ClusterDialog";
 import { ConnectionDialog } from "./ConnectionDialog";
 import { DeleteConnection } from "./DeleteConnection";
 import { EmptyState } from "./EmptyState";
 import { Icon } from "./Icons";
-import { ImportOpenSsh } from "./ImportOpenSsh";
+import { ImportFrom } from "./ImportFrom";
 import { Menu, type MenuItem } from "./Menu";
 import { MoveConnection } from "./MoveConnection";
 import { ProfilesDialog } from "./ProfilesDialog";
@@ -62,14 +76,20 @@ type DialogState =
   | { readonly kind: "delete"; readonly connection: Connection }
   | { readonly kind: "move"; readonly connection: Connection }
   | { readonly kind: "openFolder" }
-  | { readonly kind: "import" }
-  | { readonly kind: "review"; readonly team: Team };
+  | { readonly kind: "import"; readonly source: ImportSourceItem }
+  | { readonly kind: "review"; readonly team: Team }
+  | { readonly kind: "cluster"; readonly mode: ClusterDialogMode };
 
 type MenuState = { readonly row: Row; readonly x: number; readonly y: number };
 
 /** A dialog of this panel a command of the palette asked for (SSH-47); `n` makes each ask a new
  *  one. */
-export type SidebarRequest = { readonly kind: "add" | "openFolder" | "profiles" | "import" | "quick"; readonly n: number };
+export type SidebarRequest =
+  | { readonly kind: "add" | "openFolder" | "profiles" | "quick" | "filter"; readonly n: number }
+  /** One of the imports from another program (CONN-7). */
+  | { readonly kind: "import"; readonly source: ImportSourceItem; readonly n: number }
+  /** The palette opens a server in one of its tools (SSH-128): here, so a refusal is said. */
+  | { readonly kind: "tool"; readonly key: ConnectionKeyItem_Serialize; readonly tool: string; readonly n: number };
 
 /** A server being dragged: where it was taken from and, once it moved far enough, the folder
  *  under the pointer (`""` for the top). */
@@ -103,6 +123,16 @@ export function Sidebar({
   onQuick,
   reloadTo,
   request,
+  onRequestTaken,
+  connected,
+  openSessions,
+  onGroupFolder,
+  onRunInFolder,
+  folderHasConnected,
+  onOpenMany,
+  atHand,
+  onOpenAtHand,
+  onOpenCluster,
 }: {
   onHide: () => void;
   onOpen: (connection: Connection) => void;
@@ -118,6 +148,31 @@ export function Sidebar({
   /** A dialog a command asked for: New connection, Open a team folder, Network profiles, or the
    *  quick connect field. */
   request?: SidebarRequest | null;
+  /** The panel took `request`: the app forgets it, so the panel mounting again (another panel
+   *  shown, then this one) does not run it a second time. */
+  onRequestTaken: () => void;
+  /** The connections with a connected session (`keyText` of each), as the core says them: each
+   *  shows a dot on its icon (SSH-196). */
+  connected: ReadonlySet<string>;
+  /** How many sessions are open, for the line at the bottom of the panel. */
+  openSessions: number;
+  /** Puts the open sessions of the folder `path` of the layer `team` (`null`: personal), in
+   *  every window, in a new input group (SSH-43). */
+  onGroupFolder: (team: string | null, path: string) => void;
+  /** Opens the command runner with the servers of that folder ticked (SSH-139). */
+  onRunInFolder: (team: string | null, path: string) => void;
+  /** Whether that folder has a connected session to put in a group. */
+  folderHasConnected: (team: string | null, path: string) => boolean;
+  /** Opens several servers at once (SSH-138): a folder's, or what the filter shows; as tabs or
+   *  as a grid, and in one input group when `group` says so. */
+  onOpenMany: (servers: readonly Connection[], as: OpenAs, group: boolean) => void;
+  /** The pinned and recent servers, shown above the tree (SSH-137). */
+  atHand: AtHand;
+  /** Opens one of them: a team folder's server with changes to review shows the review first. */
+  onOpenAtHand: (connection: Connection) => void;
+  /** Opens a cluster entry in the Kubernetes browser (SSH-199): a change to review, or a value
+   *  to give, is asked first. Says why it did not open, or `null`. */
+  onOpenCluster: (cluster: Cluster) => Promise<string | null>;
 }) {
   const { t, i18n } = useTranslation("shell");
   const [state, setState] = useState<TreeState>({ kind: "loading" });
@@ -126,9 +181,26 @@ export function Sidebar({
   const [selection, setSelection] = useState<Selection | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [dialog, setDialog] = useState<DialogState>({ kind: "none" });
+  // Quick connect (CONN-5) is one of the ways to add in New connection's arrow: its field shows
+  // when it is chosen there or from the palette, and goes once it opens a session or is left.
+  const [quickShown, setQuickShown] = useState(false);
+  const [quickFocus, setQuickFocus] = useState(0);
+  const quickRef = useRef<HTMLInputElement>(null);
+  const filterRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (quickFocus > 0) quickRef.current?.focus();
+  }, [quickFocus]);
+  // The menu of New connection's arrow: the other ways to add one.
+  const [addMenu, setAddMenu] = useState<{ readonly x: number; readonly y: number } | null>(null);
+  /** The menu that opens every server the filter shows (SSH-138). */
+  const [shownMenu, setShownMenu] = useState<{ readonly x: number; readonly y: number } | null>(null);
+  /** The servers chosen beyond the row in focus (SSH-230), and the menu that opens them. */
+  const [chosen, setChosen] = useState<Chosen>(NOTHING_CHOSEN);
+  const [chosenMenu, setChosenMenu] = useState<{ readonly x: number; readonly y: number } | null>(null);
   // A command of the palette opens one of this panel's dialogs, or the quick connect field.
   useEffect(() => {
     if (!request) return;
+    onRequestTaken();
     switch (request.kind) {
       case "add":
         setDialog({ kind: "add" });
@@ -140,16 +212,26 @@ export function Sidebar({
         setDialog({ kind: "profiles" });
         return;
       case "import":
-        setDialog({ kind: "import" });
+        setDialog({ kind: "import", source: request.source });
         return;
       case "quick":
-        document.querySelector<HTMLInputElement>(".quick-connect input")?.focus();
+        setQuickShown(true);
+        setQuickFocus((n) => n + 1);
+        return;
+      case "filter":
+        filterRef.current?.focus();
+        filterRef.current?.select();
+        return;
+      case "tool":
+        setSelection({ kind: "server", key: request.key });
+        void startTool(request.key, request.tool);
         return;
       default: {
-        const unknown: never = request.kind;
+        const unknown: never = request;
         return unknown;
       }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- each request runs once, when it comes
   }, [request]);
   const [notice, setNotice] = useState<string | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -157,6 +239,9 @@ export function Sidebar({
   const hide = t("sidePanel.hide");
   const add = t("connections.new");
   const openFolder = t("teams.openAction");
+  const moreWays = t("connections.moreWays");
+  const filterKeys = shownKeys("filter_connections");
+  const filterLabel = t("tree.filter");
 
   const reveal = useCallback((key: ConnectionKey) => {
     setExpanded((current) => new Set([...current, ...keysToReveal(key)]));
@@ -167,7 +252,7 @@ export function Sidebar({
     async (select?: ConnectionKey) => {
       const result = await commands.listConnections();
       if (result.status === "ok") {
-        setState({ kind: "loaded", tree: buildTree(result.data, i18n.language), count: result.data.connections.length });
+        setState({ kind: "loaded", tree: buildTree(result.data, i18n.language, (name) => environmentName(t, name)), count: result.data.connections.length });
         if (select) reveal(select);
       } else {
         setState({ kind: "failed", message: errorText(t, "list", result.error) });
@@ -208,6 +293,7 @@ export function Sidebar({
     if (problem === null) {
       setQuick("");
       setQuickLegacy(false);
+      setQuickShown(false);
     }
   };
 
@@ -223,6 +309,13 @@ export function Sidebar({
   const current = index >= 0 ? rows[index] : undefined;
   const selectedServer = current?.kind === "server" ? current.connection : undefined;
   const currentId = current ? rowId(current) : null;
+  /** Moves the focus to the row `target`, choosing as `how` says (SSH-230). */
+  const goTo = (target: number, how: Choosing) => {
+    const row = rows[target];
+    if (!row) return;
+    setChosen(chose(chosen, rows, index, target, how));
+    setSelection(selectionOf(row));
+  };
 
   useEffect(() => {
     if (currentId) document.getElementById(currentId)?.scrollIntoView({ block: "nearest" });
@@ -265,6 +358,25 @@ export function Sidebar({
   /** The team folder of a connection, `null` for a personal one. */
   const teamOf = (connection: Connection): Team | null =>
     connection.key.folder === null ? null : (tree?.teams.find((team) => team.item.root === connection.key.folder) ?? null);
+  /** Whether a cluster entry's file may be changed from here, as a connection's: a personal
+   *  one, or one of a team folder the app may save in, whose file loads. */
+  const clusterChangeable = (cluster: Cluster): boolean => {
+    if (cluster.listing.kind !== "cluster") return false;
+    const team = cluster.key.folder === null ? null : tree?.teams.find((candidate) => candidate.item.root === cluster.key.folder);
+    return cluster.key.folder === null || (team !== undefined && team !== null && canWrite(team.item));
+  };
+  const openCluster = (cluster: Cluster) => {
+    setNotice(null);
+    void onOpenCluster(cluster).then((why) => {
+      if (why !== null) setNotice(why);
+    });
+  };
+  const editCluster = async (cluster: Cluster) => {
+    setNotice(null);
+    const result = await commands.clusterFields(cluster.key);
+    if (result.status === "ok") setDialog({ kind: "cluster", mode: { kind: "edit", key: cluster.key, fields: result.data } });
+    else setNotice(errorText(t, "readCluster", result.error));
+  };
   /** Whether a connection's file may be changed from here: a personal one, or one of a team
    *  folder the app may save in (the configuration checks again). */
   const changeable = (connection: Connection): boolean => {
@@ -283,8 +395,50 @@ export function Sidebar({
     }
   };
 
+  /** Starts a server's forwards, as its files say them, and says how many or why none. */
+  const forwardsOf = async (connection: Connection) => {
+    setNotice(null);
+    const result = await commands.forwardsStart(connection.key);
+    if (result.status === "error") setNotice(errorText(t, "startForwards", result.error));
+    else if (result.data.length === 0) setNotice(t("forwards.none", { name: displayName(connection) }));
+    else setNotice(t("forwards.started", { name: displayName(connection), count: String(result.data.length) }));
+  };
+  /** Opens a server in one of its tools (SSH-128, ADR-018): the core refuses what it must,
+   *  saying why here; once started, the tool and its forward are in the Forwards view. */
+  const startTool = async (key: ConnectionKeyItem_Serialize, tool: string) => {
+    setNotice(null);
+    const result = await commands.toolStart(key, tool);
+    if (result.status === "error") setNotice(errorText(t, "startTool", result.error));
+  };
+  /** Opens a server: in the tool that opens instead of a terminal, else in a terminal. */
   const open = (connection: Connection) => {
-    if (connection.listing.kind === "server") onOpen(connection);
+    if (connection.listing.kind !== "server") return;
+    const opener = openerOf(connection);
+    if (opener !== null) void startTool(connection.key, opener.name);
+    else onOpen(connection);
+  };
+  /** A server's tools in its menu: each "Open in …", the one that opens first. One that cannot
+   *  start here is there all the same, disabled, saying what is missing. */
+  const toolItems = (connection: Connection): MenuItem[] =>
+    [...toolsOf(connection)]
+      .sort((a, b) => Number(b.opens) - Number(a.opens))
+      .map((tool) => {
+        const named = toolName(tool.name, tool.builtIn);
+        const missing = setupText(tool.setup);
+        return {
+          id: `tool-${tool.name}`,
+          label: t("tools.openIn", { tool: t(named.key, { ...named.values }) }),
+          ...(missing === null ? {} : { detail: t(missing.key, { ...missing.values }) }),
+          disabled: missing !== null,
+          onSelect: () => void startTool(connection.key, tool.name),
+        };
+      });
+  /** Pins or unpins a server (SSH-137): the person's own, kept in the local store, never in a
+   *  file of the server or of its team folder. */
+  const setPinned = async (connection: Connection, pinned: boolean) => {
+    setNotice(null);
+    const result = pinned ? await commands.pinConnection(connection.key) : await commands.unpinConnection(connection.key);
+    if (result.status === "error") setNotice(errorText(t, pinned ? "pin" : "unpin", result.error));
   };
   const edit = async (connection: Connection) => {
     setNotice(null);
@@ -321,6 +475,18 @@ export function Sidebar({
   /** Saved while its editor stays open (to test it): the tree shows it as it is now. */
   const afterChanged = (key: ConnectionKeyItem_Serialize) => void reload(key);
 
+  /** "Open all…" for these servers (SSH-138): as tabs, as a grid, or as a grid typing together.
+   *  Only those that open in a terminal count; with none, the items are off. */
+  const openManyItems = (servers: readonly Connection[]): MenuItem[] => {
+    const count = openable(servers, (connection) => openerOf(connection) !== null).length;
+    const many = String(count);
+    return [
+      { id: "openAllTabs", label: t("openMany.tabs", { count: many }), disabled: count === 0, onSelect: () => onOpenMany(servers, "tabs", false) },
+      { id: "openAllGrid", label: t("openMany.grid", { count: many }), disabled: count === 0, onSelect: () => onOpenMany(servers, "grid", false) },
+      { id: "openAllGroup", label: t("openMany.gridGroup", { count: many }), disabled: count === 0, onSelect: () => onOpenMany(servers, "grid", true) },
+    ];
+  };
+
   const menuItems = (row: Row): MenuItem[] => {
     if (row.kind === "folder" || row.kind === "team") {
       const items: MenuItem[] = [
@@ -328,6 +494,15 @@ export function Sidebar({
           ? { id: "collapse", label: t("tree.collapse"), onSelect: () => toggleRow(row, false) }
           : { id: "expand", label: t("tree.expand"), onSelect: () => toggleRow(row, true) },
       ];
+      const [team, path] = row.kind === "team" ? [row.team.item.root, ""] : [row.folder.team, row.folder.path];
+      items.push(...openManyItems(serversUnder(row.kind === "team" ? row.team.root : row.folder)));
+      items.push({
+        id: "groupOpen",
+        label: t("groups.folder"),
+        disabled: !folderHasConnected(team, path),
+        onSelect: () => onGroupFolder(team, path),
+      });
+      items.push({ id: "runCommand", label: t("runner.folderEntry"), onSelect: () => onRunInFolder(team, path) });
       if (row.kind === "team") {
         const need = teamNeed(row.team.item);
         if (need.kind === "trust") items.push({ id: "trust", label: t("teams.trust"), onSelect: () => void trust(row.team) });
@@ -345,30 +520,53 @@ export function Sidebar({
       }
       return items;
     }
+    if (row.kind === "cluster") {
+      return [
+        { id: "openCluster", label: t("clusters.open"), disabled: row.cluster.listing.kind !== "cluster", onSelect: () => openCluster(row.cluster) },
+        { id: "editCluster", label: t("clusters.edit"), disabled: !clusterChangeable(row.cluster), onSelect: () => void editCluster(row.cluster) },
+      ];
+    }
     const connection = row.connection;
     const loads = connection.listing.kind === "server";
+    // A server that opens in a tool: its "Open" is that tool's, first among its tools.
+    const opensInTool = openerOf(connection) !== null;
+    const tools = toolItems(connection);
+    const openItems: MenuItem[] = opensInTool
+      ? tools
+      : [{ id: "open", label: t("connections.open"), disabled: !loads, onSelect: () => open(connection) }, ...tools];
     const files: MenuItem = {
       id: "files",
       label: t("connections.openFiles"),
       disabled: connection.listing.kind !== "server" || connection.listing.protocol !== "ssh",
       onSelect: () => onOpenFiles(connection),
     };
+    // The forwards of its files, started with no terminal (SSH-68).
+    const startForwards: MenuItem = {
+      id: "forwards",
+      label: t("forwards.start"),
+      disabled: connection.listing.kind !== "server" || connection.listing.protocol !== "ssh",
+      onSelect: () => void forwardsOf(connection),
+    };
+    // Pinning is the person's, whoever may change the server's file.
+    const pinned = isPinned(atHand, connection.key);
+    const pin: MenuItem = pinned
+      ? { id: "unpin", label: t("atHand.unpin"), onSelect: () => void setPinned(connection, false) }
+      : { id: "pin", label: t("atHand.pin"), disabled: !loads, onSelect: () => void setPinned(connection, true) };
     // A team folder's connection the app may not change (not trusted, read-only, out of
     // reach): opened from here, and a read-only one viewed in the editor.
     if (!changeable(connection)) {
       const team = teamOf(connection);
-      const items: MenuItem[] = [
-        { id: "open", label: t("connections.open"), disabled: !loads, onSelect: () => open(connection) },
-        files,
-      ];
+      const items: MenuItem[] = [...openItems, files, startForwards, pin];
       if (team?.item.readOnly && team.item.trust.kind === "trusted") {
         items.push({ id: "view", label: t("connections.view"), disabled: !loads, onSelect: () => void view(connection) });
       }
       return items;
     }
     return [
-      { id: "open", label: t("connections.open"), disabled: !loads, onSelect: () => open(connection) },
+      ...openItems,
       files,
+      startForwards,
+      pin,
       { id: "edit", label: t("connections.edit"), disabled: !loads, onSelect: () => void edit(connection) },
       { id: "duplicate", label: t("connections.duplicate"), disabled: !loads, onSelect: () => void duplicate(connection) },
       { id: "move", label: t("connections.move"), onSelect: () => setDialog({ kind: "move", connection }) },
@@ -384,27 +582,30 @@ export function Sidebar({
     const moved = movedSelection(event.key, index, rows.length);
     if (moved !== null) {
       event.preventDefault();
-      const target = rows[moved];
-      if (target) setSelection(selectionOf(target));
+      goTo(moved, event.shiftKey ? "range" : toggles(event) ? "move" : "only");
       return;
     }
     if (!current) return;
     const next = rows[index + 1];
-    if (event.key === "ArrowRight" && current.kind !== "server") {
+    if (event.key === "ArrowRight" && (current.kind === "folder" || current.kind === "team")) {
       event.preventDefault();
       if (!current.expanded) toggleRow(current, true);
-      else if (next && next.depth > current.depth) setSelection(selectionOf(next));
+      else if (next && next.depth > current.depth) goTo(index + 1, "only");
     } else if (event.key === "ArrowLeft") {
       event.preventDefault();
-      if (current.kind !== "server" && current.expanded && terms.length === 0) {
+      if ((current.kind === "folder" || current.kind === "team") && current.expanded && terms.length === 0) {
         toggleRow(current, false);
       } else {
-        const parent = rows[parentIndex(rows, index)];
-        if (parent) setSelection(selectionOf(parent));
+        const parent = parentIndex(rows, index);
+        if (parent >= 0) goTo(parent, "only");
       }
+    } else if (event.key === " " && event.ctrlKey) {
+      event.preventDefault();
+      goTo(index, "toggle");
     } else if (event.key === LIST_KEYS.open) {
       event.preventDefault();
       if (current.kind === "server") open(current.connection);
+      else if (current.kind === "cluster") openCluster(current.cluster);
       else toggleRow(current);
     } else if (
       event.key === LIST_KEYS.edit &&
@@ -414,12 +615,20 @@ export function Sidebar({
     ) {
       event.preventDefault();
       void edit(current.connection);
+    } else if (event.key === LIST_KEYS.edit && current.kind === "cluster" && clusterChangeable(current.cluster)) {
+      event.preventDefault();
+      void editCluster(current.cluster);
     } else if (event.key === LIST_KEYS.delete && current.kind === "server" && changeable(current.connection)) {
       event.preventDefault();
       setDialog({ kind: "delete", connection: current.connection });
     } else if (event.key === LIST_KEYS.menu || (event.shiftKey && event.key === LIST_KEYS.menuWithShift)) {
       event.preventDefault();
-      menuAtRow(current);
+      if (menuOfChosen(current, chosen, rows)) {
+        const box = currentId ? document.getElementById(currentId)?.getBoundingClientRect() : undefined;
+        setChosenMenu({ x: box ? box.left + box.width / 2 : 0, y: box ? box.bottom : 0 });
+      } else {
+        menuAtRow(current);
+      }
     }
   };
 
@@ -479,9 +688,6 @@ export function Sidebar({
         <h2 id="connections-title" className="sidebar-title">
           {t("views.connections")}
         </h2>
-        <button type="button" className="icon-button" aria-label={add} title={add} onClick={() => setDialog({ kind: "add" })}>
-          <Icon name="add" />
-        </button>
         <button
           type="button"
           className="icon-button"
@@ -500,15 +706,27 @@ export function Sidebar({
         >
           <Icon name="teamFolder" />
         </button>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label={t("import.menu")}
-          title={t("import.menu")}
-          onClick={() => setDialog({ kind: "import" })}
-        >
-          <Icon name="import" />
-        </button>
+        {/* New connection is the panel's one primary action; its arrow holds the other ways to
+            add one (SpelaionDB's ADR-099 and ADR-106): one control, not more buttons. */}
+        <div className="split-button add-connection">
+          <button type="button" className="button button-primary" aria-label={add} title={add} onClick={() => setDialog({ kind: "add" })}>
+            <Icon name="add" />
+          </button>
+          <button
+            type="button"
+            className="button button-primary"
+            aria-label={moreWays}
+            title={moreWays}
+            aria-haspopup="menu"
+            aria-expanded={addMenu !== null}
+            onClick={(event) => {
+              const box = event.currentTarget.getBoundingClientRect();
+              setAddMenu({ x: box.left, y: box.bottom });
+            }}
+          >
+            <Icon name="chevronOpen" />
+          </button>
+        </div>
         <button
           type="button"
           className="icon-button"
@@ -519,10 +737,12 @@ export function Sidebar({
           <Icon name="hideSidePanel" />
         </button>
       </div>
+      {quickShown && (
       <div className="quick-connect">
         <div className="tree-filter quick-connect-field">
           <Icon name="session" />
           <input
+            ref={quickRef}
             className="tree-filter-input input-code"
             aria-label={t("quick.label")}
             aria-describedby={quickProblem !== null ? "quick-connect-problem" : undefined}
@@ -541,6 +761,12 @@ export function Sidebar({
                 event.preventDefault();
                 void submitQuick();
               } else if (event.key === "Escape") {
+                // Escape clears what was typed, and then puts the field away.
+                if (quick === "" && quickProblem === null) {
+                  setQuickShown(false);
+                  setQuickLegacy(false);
+                  focusTree();
+                }
                 setQuick("");
                 setQuickProblem(null);
               }
@@ -566,13 +792,23 @@ export function Sidebar({
           </p>
         )}
       </div>
+      )}
+      {terms.length === 0 && (
+        <AtHandList
+          atHand={atHand}
+          onOpen={onOpenAtHand}
+          onMenu={(connection, x, y) => setMenu({ row: { kind: "server", connection, depth: 0 }, x, y })}
+        />
+      )}
       {loaded && !empty && (
         <div className="tree-filter">
           <Icon name="search" />
           <input
+            ref={filterRef}
             type="search"
             className="tree-filter-input"
-            aria-label={t("tree.filter")}
+            aria-label={filterLabel}
+            title={filterKeys === "" ? filterLabel : t("withShortcut", { label: filterLabel, shortcut: filterKeys })}
             placeholder={t("tree.filterPlaceholder")}
             spellCheck={false}
             autoComplete="off"
@@ -580,6 +816,28 @@ export function Sidebar({
             onChange={(event) => setFilter(event.target.value)}
             onKeyDown={onFilterKey}
           />
+          {filter === "" && filterKeys !== "" && (
+            <kbd className="tree-filter-key" aria-hidden="true">
+              {filterKeys}
+            </kbd>
+          )}
+          {/* What the filter shows, opened at once (SSH-138). */}
+          {terms.length > 0 && serverCount(rows) > 0 && (
+            <button
+              type="button"
+              className="icon-button tree-filter-open"
+              aria-label={t("openMany.shown")}
+              title={t("openMany.shown")}
+              aria-haspopup="menu"
+              aria-expanded={shownMenu !== null}
+              onClick={(event) => {
+                const box = event.currentTarget.getBoundingClientRect();
+                setShownMenu({ x: box.left, y: box.bottom });
+              }}
+            >
+              <Icon name="openMany" />
+            </button>
+          )}
         </div>
       )}
       {state.kind === "loading" && <p className="sidebar-status">{t("connections.loading")}</p>}
@@ -607,6 +865,7 @@ export function Sidebar({
           className="connection-tree"
           role="tree"
           aria-label={t("connections.listLabel")}
+          aria-multiselectable="true"
           tabIndex={0}
           aria-activedescendant={currentId ?? undefined}
           data-drop-folder=""
@@ -617,20 +876,28 @@ export function Sidebar({
             if (!current && rows[0]) setSelection(selectionOf(rows[0]));
           }}
         >
-          {rows.map((row) => (
+          {rows.map((row, at) => (
             <TreeRow
               key={rowId(row)}
               row={row}
-              selected={isSelected(row, selection)}
+              selected={showsSelected(row, chosen, isSelected(row, selection))}
+              connected={row.kind === "server" && connected.has(keyText(row.connection.key))}
               dropTarget={row.kind === "folder" && row.folder.team === null && drag?.target === row.folder.path}
-              onSelect={() => setSelection(selectionOf(row))}
+              onSelect={(how) => goTo(at, how)}
               onToggle={() => toggleRow(row)}
               onOpen={() => {
                 if (row.kind === "server") open(row.connection);
+                else if (row.kind === "cluster") openCluster(row.cluster);
               }}
               onMenu={(x, y) => {
-                setSelection(selectionOf(row));
-                setMenu({ row, x, y });
+                // On one of the servers chosen, their menu; elsewhere the row's own, it alone selected.
+                if (menuOfChosen(row, chosen, rows)) {
+                  setSelection(selectionOf(row));
+                  setChosenMenu({ x, y });
+                } else {
+                  goTo(at, "only");
+                  setMenu({ row, x, y });
+                }
               }}
               onDragStart={(x, y) => {
                 if (row.kind === "server" && row.connection.key.folder === null) {
@@ -673,12 +940,66 @@ export function Sidebar({
           <span>{notice}</span>
         </p>
       )}
+      {loaded && (
+        <p className="tree-footer">{t("tree.openSessions", { count: String(openSessions) })}</p>
+      )}
+      {addMenu && (
+        <Menu
+          x={addMenu.x}
+          y={addMenu.y}
+          label={moreWays}
+          items={[
+            ...IMPORT_SOURCES.map((source) => ({
+              id: `import-${source}`,
+              label: t(sourceKey(source, "menu")),
+              onSelect: () => setDialog({ kind: "import", source }),
+            })),
+            {
+              id: "newCluster",
+              label: t("clusters.add"),
+              onSelect: () => setDialog({ kind: "cluster", mode: { kind: "add", places: savePlaces(tree?.teams.map((team) => team.item) ?? []) } }),
+            },
+            {
+              id: "quick",
+              label: t("quick.label"),
+              onSelect: () => {
+                setQuickShown(true);
+                setQuickFocus((n) => n + 1);
+              },
+            },
+          ]}
+          onClose={() => setAddMenu(null)}
+        />
+      )}
+      {shownMenu && (
+        <Menu
+          x={shownMenu.x}
+          y={shownMenu.y}
+          label={t("openMany.shown")}
+          items={openManyItems(rows.flatMap((row) => (row.kind === "server" ? [row.connection] : [])))}
+          onClose={() => setShownMenu(null)}
+        />
+      )}
+      {chosenMenu && (
+        <Menu
+          x={chosenMenu.x}
+          y={chosenMenu.y}
+          label={t("openMany.chosen", { count: String(chosenServers(chosen, rows).length) })}
+          items={openManyItems(chosenServers(chosen, rows))}
+          onClose={() => setChosenMenu(null)}
+        />
+      )}
       {menu && (
         <Menu
           x={menu.x}
           y={menu.y}
           label={t("connections.actions", {
-            name: menu.row.kind === "server" ? displayName(menu.row.connection) : (rowFolder(menu.row)?.name ?? ""),
+            name:
+              menu.row.kind === "server"
+                ? displayName(menu.row.connection)
+                : menu.row.kind === "cluster"
+                  ? clusterName(menu.row.cluster)
+                  : (rowFolder(menu.row)?.name ?? ""),
           })}
           items={menuItems(menu.row)}
           onClose={() => setMenu(null)}
@@ -723,7 +1044,19 @@ export function Sidebar({
           onMoved={afterSaved}
         />
       )}
-      {dialog.kind === "import" && <ImportOpenSsh onCancel={closeDialog} onImported={() => void reload()} />}
+      {dialog.kind === "import" && <ImportFrom key={dialog.source} source={dialog.source} onCancel={closeDialog} onImported={() => void reload()} />}
+      {dialog.kind === "cluster" && (
+        <ClusterDialog
+          mode={dialog.mode}
+          onCancel={closeDialog}
+          onSaved={(key) => {
+            closeDialog();
+            if (key.folder !== null) setExpanded((now) => new Set([...now, folderKey(key.folder, "")]));
+            setSelection({ kind: "cluster", key });
+            void reload();
+          }}
+        />
+      )}
       {dialog.kind === "openFolder" && (
         <OpenTeamFolder
           onCancel={closeDialog}
@@ -761,13 +1094,22 @@ export function Sidebar({
 }
 
 function rowId(row: Row): string {
-  const folder = rowFolder(row);
-  const text =
-    folder !== null
-      ? `folder:${folderKey(folder.team, folder.path)}`
-      : row.kind === "server"
-        ? `server:${keyText(row.connection.key)}`
-        : "";
+  const text = (() => {
+    switch (row.kind) {
+      case "folder":
+        return `folder:${folderKey(row.folder.team, row.folder.path)}`;
+      case "team":
+        return `folder:${folderKey(row.team.root.team, row.team.root.path)}`;
+      case "server":
+        return `server:${keyText(row.connection.key)}`;
+      case "cluster":
+        return `cluster:${row.cluster.key.folder ?? ""}\u0000${row.cluster.key.id}`;
+      default: {
+        const unknown: never = row;
+        return unknown;
+      }
+    }
+  })();
   return `tree-${encodeURIComponent(text)}`;
 }
 
@@ -813,9 +1155,24 @@ function TeamBanner({ team, onTrust, onReview }: { team: Team; onTrust: () => vo
   }
 }
 
+const PLATFORM = platformOf(navigator.userAgent);
+
+/** Whether a click or an arrow carries the key that adds to what is chosen (SSH-230): Ctrl, ⌘ on
+ *  macOS, where Ctrl+click is the right button. */
+function toggles(event: { readonly ctrlKey: boolean; readonly metaKey: boolean }): boolean {
+  return PLATFORM === "macos" ? event.metaKey : event.ctrlKey;
+}
+
+/** How a click on a server chooses: Shift ranges from the anchor, Ctrl (⌘) adds or takes away. */
+function choosingOf(event: React.MouseEvent): Choosing {
+  if (event.shiftKey) return "range";
+  return toggles(event) ? "toggle" : "only";
+}
+
 function TreeRow({
   row,
   selected,
+  connected,
   dropTarget,
   onSelect,
   onToggle,
@@ -825,8 +1182,12 @@ function TreeRow({
 }: {
   row: Row;
   selected: boolean;
+  /** A server with a connected session: a dot on its icon, and said in words (SSH-196). */
+  connected: boolean;
   dropTarget: boolean;
-  onSelect: () => void;
+  /** A click on the row: a server's is chosen as its modifier keys say (SSH-230); a folder's
+   *  is always a plain one. */
+  onSelect: (how: Choosing) => void;
   onToggle: () => void;
   onOpen: () => void;
   onMenu: (x: number, y: number) => void;
@@ -854,7 +1215,7 @@ function TreeRow({
         title={team.item.root}
         onContextMenu={onContextMenu}
         onClick={() => {
-          onSelect();
+          onSelect("only");
           onToggle();
         }}
       >
@@ -886,7 +1247,7 @@ function TreeRow({
         title={folder.description ?? undefined}
         onContextMenu={onContextMenu}
         onClick={() => {
-          onSelect();
+          onSelect("only");
           onToggle();
         }}
       >
@@ -899,10 +1260,17 @@ function TreeRow({
       </li>
     );
   }
+  // A cluster entry is never among the servers chosen together: a click selects it alone.
+  if (row.kind === "cluster") return <ClusterRow row={row} selected={selected} onSelect={() => onSelect("only")} onOpen={onOpen} onMenu={onMenu} />;
   const connection = row.connection;
   const listing = connection.listing;
+  // A server that opens in a tool instead of a terminal says which (SSH-128).
+  const opener = openerOf(connection);
+  const openerName = opener === null ? null : toolName(opener.name, opener.builtIn);
   // In the tree, a file that does not load is named by its file, its folder being above it.
   const name = listing.kind === "server" ? displayName(connection) : connection.key.id.slice(folderOf(connection.key.id).length).replace(/^\//, "");
+  // Whether it is connected, in words: the icon's name and the row's tooltip, never the dot alone.
+  const state = connected ? t("tree.connected") : t("tree.notConnected");
   return (
     <li
       id={rowId(row)}
@@ -911,20 +1279,33 @@ function TreeRow({
       aria-level={row.depth + 1}
       aria-selected={selected}
       className="tree-row"
+      title={listing.kind === "server" ? t("tree.serverTitle", { name, host: listing.host, state }) : undefined}
       onContextMenu={onContextMenu}
-      onClick={onSelect}
+      onClick={(event) => onSelect(choosingOf(event))}
       onDoubleClick={onOpen}
       onPointerDown={(event) => {
         if (event.button === 0) onDragStart(event.clientX, event.clientY);
       }}
     >
       <span className="tree-spacer" aria-hidden="true" />
-      <Icon name={listing.kind === "server" ? "connection" : "broken"} />
+      {listing.kind === "server" ? (
+        <span className="connection-icon" role="img" aria-label={state}>
+          <Icon name={opener !== null ? "tool" : "connection"} />
+          {connected && <span className="status-dot" />}
+        </span>
+      ) : (
+        <Icon name="broken" />
+      )}
       <span className="connection-text">
         <span className="connection-name">{name}</span>
+        {openerName !== null && (
+          <span className="badge tone-neutral" title={t("tools.opensIn", { tool: t(openerName.key, { ...openerName.values }) })}>
+            {t(openerName.key, { ...openerName.values })}
+          </span>
+        )}
         {listing.kind === "server" && listing.environment && <EnvironmentBadge environment={listing.environment} />}
         {listing.kind === "server" ? (
-          <span className="connection-host">{listing.host}</span>
+          <span className="connection-host">{listing.protocol === "local" ? t("protocols.local") : listing.host}</span>
         ) : (
           <span className="connection-broken">{t("connections.broken")}</span>
         )}
@@ -948,12 +1329,119 @@ function TreeRow({
   );
 }
 
+/** A cluster entry's row (SSH-199): its name, its environment type and, when it does not open
+ *  as it is, where it stands in words, as the configuration answered. */
+function ClusterRow({
+  row,
+  selected,
+  onSelect,
+  onOpen,
+  onMenu,
+}: {
+  row: Extract<Row, { kind: "cluster" }>;
+  selected: boolean;
+  onSelect: () => void;
+  onOpen: () => void;
+  onMenu: (x: number, y: number) => void;
+}) {
+  const { t } = useTranslation("shell");
+  const indent = (element: HTMLLIElement | null) => element?.style.setProperty("--depth", String(row.depth));
+  const cluster = row.cluster;
+  const listing = cluster.listing;
+  const name = clusterName(cluster);
+  const state = (() => {
+    switch (listing.kind) {
+      case "broken":
+        return t("connections.broken");
+      case "unreachable":
+        return t("clusters.state.unreachable");
+      case "cluster":
+        switch (listing.state.kind) {
+          case "ready":
+            return null;
+          case "untrusted":
+            return t("clusters.state.untrusted");
+          case "toReview":
+            return t("clusters.state.toReview");
+          case "missingValues":
+            return t("clusters.state.missingValues", { count: String(listing.state.names.length) });
+          case "invalid":
+            return t("clusters.state.invalid");
+          case "gone":
+            return t("clusters.state.gone");
+          case "unreachable":
+            return t("clusters.state.unreachable");
+          default: {
+            const unknown: never = listing.state;
+            return unknown;
+          }
+        }
+      default: {
+        const unknown: never = listing;
+        return unknown;
+      }
+    }
+  })();
+  const detail =
+    listing.kind === "cluster" && listing.state.kind === "invalid"
+      ? sayText(t, invalidClusterText(listing.state.problem, idProblemSaid))
+      : listing.kind === "broken"
+        ? problemText(t, listing.problem)
+        : null;
+  return (
+    <li
+      id={rowId(row)}
+      ref={indent}
+      role="treeitem"
+      aria-level={row.depth + 1}
+      aria-selected={selected}
+      className="tree-row"
+      title={listing.kind === "cluster" ? t("clusters.rowTitle", { name, namespace: listing.namespace }) : (detail ?? undefined)}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        onMenu(event.clientX, event.clientY);
+      }}
+      onClick={onSelect}
+      onDoubleClick={onOpen}
+    >
+      <span className="tree-spacer" aria-hidden="true" />
+      <span className="connection-icon" role="img" aria-label={t("clusters.kind")}>
+        <Icon name={listing.kind === "broken" ? "broken" : "pods"} />
+      </span>
+      <span className="connection-text">
+        <span className="connection-name">{name}</span>
+        {listing.kind === "cluster" && listing.environment && <EnvironmentBadge environment={listing.environment} />}
+        {listing.kind === "cluster" && <span className="connection-host">{listing.namespace}</span>}
+        {state !== null && (
+          <span className="connection-broken" title={detail ?? undefined}>
+            {state}
+          </span>
+        )}
+      </span>
+      <button
+        type="button"
+        className="icon-button row-action"
+        tabIndex={-1}
+        aria-label={t("connections.actions", { name })}
+        title={t("connections.actions", { name })}
+        onClick={(event) => {
+          event.stopPropagation();
+          const box = event.currentTarget.getBoundingClientRect();
+          onMenu(box.left, box.bottom);
+        }}
+      >
+        <Icon name="more" />
+      </button>
+    </li>
+  );
+}
+
 /** A server's environment type: its name as text in its tone, never the color alone. */
 function EnvironmentBadge({ environment }: { environment: EnvironmentItem }) {
   const { t } = useTranslation("shell");
   switch (environment.kind) {
     case "type":
-      return <span className={`badge tone-${environment.tone}`}>{environment.name}</span>;
+      return <span className={badgeClass(environment)}>{environmentName(t, environment.name)}</span>;
     case "unknown":
       return (
         <span className="badge tone-neutral" title={t("tree.unknownType", { label: environment.label })}>

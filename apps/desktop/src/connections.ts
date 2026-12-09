@@ -2,7 +2,9 @@
 // what it saves, the tabs a connection opens, and the text of a command's error. Every file is
 // read and written by the configuration, through the commands of `bindings.ts`: nothing here
 // decides what a file may say, only what the person typed.
+import type { ContainerTab } from "./containers";
 import type { Environment } from "./environment";
+import type { PodTab } from "./pods";
 import type {
   AuthMethodItem,
   CommandError,
@@ -11,9 +13,11 @@ import type {
   ConnectionItem_Serialize,
   CheckStepItem,
   ConnectionKeyItem_Serialize,
+  EnvironmentNameItem,
   FilesProtocolItem,
   ProtocolItem,
   QuickItem_Serialize,
+  RefusalItem,
 } from "./bindings";
 import {
   type Direction,
@@ -26,6 +30,10 @@ import {
   removeFromLayout,
   splitLayout,
 } from "./panes.ts";
+import { argumentsOf, argumentsText } from "./settings.ts";
+import { problemSaid } from "./problems.ts";
+import { idProblemSaid, reasonSaid, settingProblemSaid } from "./reasons.ts";
+import { failureText, type StateText } from "./sessionState.ts";
 
 export type Connection = ConnectionItem_Serialize;
 export type ConnectionKey = ConnectionKeyItem_Serialize;
@@ -87,6 +95,9 @@ export function defaultPort(protocol: ProtocolItem): number {
       return 22;
     case "telnet":
       return 23;
+    case "local":
+      // A local shell has no port: its field is not shown.
+      return 0;
     default: {
       const unknown: never = protocol;
       return unknown;
@@ -115,7 +126,25 @@ export type TunnelChoice =
   | { readonly kind: "profile"; readonly name: string };
 
 export type KnockRow = { readonly port: string; readonly udp: boolean };
+/** One of a server's forwards, as typed (SSH-68). */
+export type ForwardRow = {
+  readonly kind: "local" | "remote" | "dynamic";
+  readonly port: string;
+  readonly toHost: string;
+  readonly toPort: string;
+  /** It starts with the server's sessions and stops with the last (SSH-174). */
+  readonly withSession: boolean;
+};
 export type EnvRow = { readonly name: string; readonly value: string };
+/** One of a server's tools, as chosen (ADR-018, SSH-128): a tool by its name, never a program.
+ *  `scheme` is `""` for the default (`http`); `path` empty for `/`. */
+export type ToolRow = {
+  readonly name: string;
+  readonly port: string;
+  readonly open: boolean;
+  readonly scheme: "" | "http" | "https";
+  readonly path: string;
+};
 
 /** What the editor's fields hold, as typed. */
 export type Form = {
@@ -140,6 +169,12 @@ export type Form = {
    *  added. */
   readonly knockNone: boolean;
   readonly knockPause: string;
+  readonly forwards: readonly ForwardRow[];
+  /** The file says `forwards = []`: none whatever a folder says. Kept while none is added. */
+  readonly forwardsNone: boolean;
+  readonly tools: readonly ToolRow[];
+  /** The file says `tools = []`: none whatever a folder says. Kept while none is added. */
+  readonly toolsNone: boolean;
   readonly connectTimeout: string;
   readonly keepaliveInterval: string;
   readonly keepaliveCount: string;
@@ -148,7 +183,11 @@ export type Form = {
   /** A color scheme's id; empty for a folder's, else the person's default (SSH-49). */
   readonly terminalScheme: string;
   readonly sessionCommand: string;
+  /** `[session] start_directory` (SSH-120); empty for a folder's, else the home directory. */
+  readonly sessionStartDirectory: string;
   readonly sessionEnv: readonly EnvRow[];
+  /** `[session] login_commands` (TERM-11, SSH-73), one per line; empty for a folder's. */
+  readonly sessionLoginCommands: string;
   readonly agentForwarding: Switch;
   readonly x11: Switch;
   /** `default` lets the app choose: SFTP, then commands with SCP. */
@@ -158,6 +197,10 @@ export type Form = {
   readonly sessionLog: Switch;
   /** The legacy key exchanges and ciphers (ADR-019): it weakens the connection. */
   readonly legacy: Switch;
+  /** A local shell's program (SSH-108); empty for the settings' shell. */
+  readonly program: string;
+  /** Its arguments as one line, as `argumentsText` writes them. */
+  readonly args: string;
 };
 
 /** `files.protocol` in the editor. */
@@ -181,6 +224,10 @@ export const EMPTY_FORM: Form = {
   knock: [],
   knockNone: false,
   knockPause: "",
+  forwards: [],
+  forwardsNone: false,
+  tools: [],
+  toolsNone: false,
   connectTimeout: "",
   keepaliveInterval: "",
   keepaliveCount: "",
@@ -188,7 +235,9 @@ export const EMPTY_FORM: Form = {
   terminalEncoding: "",
   terminalScheme: "",
   sessionCommand: "",
+  sessionStartDirectory: "",
   sessionEnv: [],
+  sessionLoginCommands: "",
   agentForwarding: "default",
   x11: "default",
   filesProtocol: "default",
@@ -196,6 +245,8 @@ export const EMPTY_FORM: Form = {
   filesNameEncoding: "",
   sessionLog: "default",
   legacy: "default",
+  program: "",
+  args: "",
 };
 
 /** The ordered list for `methods`: those first, on, in their order; the rest after, off. */
@@ -247,6 +298,22 @@ export function formOf(fields: ConnectionFields_Serialize): Form {
     knock: (fields.knock ?? []).map((step) => ({ port: String(step.port), udp: step.udp })),
     knockNone: fields.knock !== null && fields.knock.length === 0,
     knockPause: number(fields.knockPauseMs),
+    forwards: (fields.forwards ?? []).map((forward) => ({
+      kind: forward.kind,
+      port: String(forward.port),
+      toHost: forward.toHost ?? "",
+      toPort: forward.toPort === null ? "" : String(forward.toPort),
+      withSession: forward.withSession,
+    })),
+    forwardsNone: fields.forwards !== undefined && fields.forwards !== null && fields.forwards.length === 0,
+    tools: (fields.tools ?? []).map((tool) => ({
+      name: tool.name,
+      port: number(tool.port),
+      open: tool.open,
+      scheme: tool.scheme ?? "",
+      path: text(tool.path),
+    })),
+    toolsNone: fields.tools !== undefined && fields.tools !== null && fields.tools.length === 0,
     connectTimeout: number(fields.connectTimeout),
     keepaliveInterval: number(fields.keepaliveInterval),
     keepaliveCount: number(fields.keepaliveCount),
@@ -254,7 +321,9 @@ export function formOf(fields: ConnectionFields_Serialize): Form {
     terminalEncoding: text(fields.terminalEncoding),
     terminalScheme: text(fields.terminalScheme),
     sessionCommand: text(fields.sessionCommand),
+    sessionStartDirectory: text(fields.sessionStartDirectory),
     sessionEnv: (fields.sessionEnv ?? []).map((variable) => ({ name: variable.name, value: variable.value })),
+    sessionLoginCommands: (fields.sessionLoginCommands ?? []).join("\n"),
     agentForwarding: switchOf(fields.agentForwarding),
     x11: switchOf(fields.x11),
     filesProtocol: fields.filesProtocol ?? "default",
@@ -262,7 +331,17 @@ export function formOf(fields: ConnectionFields_Serialize): Form {
     filesNameEncoding: text(fields.filesNameEncoding),
     sessionLog: switchOf(fields.sessionLog),
     legacy: switchOf(fields.legacyAlgorithms ?? null),
+    program: text(fields.program),
+    args: argumentsText(fields.args ?? []),
   };
+}
+
+/** The login commands a text holds: one per line, the empty lines left out. */
+export function loginCommandsOf(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim() !== "");
 }
 
 /** A field the person must change before saving, and which one of a list when it is a row. */
@@ -271,6 +350,8 @@ export type FormProblem =
       readonly field: "host" | "port" | "knockPause" | "connectTimeout" | "keepaliveInterval" | "keepaliveCount" | "filesPort";
     }
   | { readonly field: "knock"; readonly row: number }
+  | { readonly field: "forward"; readonly row: number }
+  | { readonly field: "tool"; readonly row: number }
   | { readonly field: "sessionEnv"; readonly row: number };
 
 /** The text's whole number from `min` to `max`, `null` when empty, `NaN` when not one. */
@@ -282,12 +363,19 @@ function wholeNumber(value: string, min: number, max: number): number | null {
   return parsed >= min && parsed <= max ? parsed : Number.NaN;
 }
 
+/** A tool's name, as the configuration takes it. */
+const TOOL_NAME = /^[a-z0-9_-]{1,64}$/;
+
+/** A page's path: what a web address holds, starting with `/` (the configuration's rule). */
+const WEB_PATH = /^\/[A-Za-z0-9\-._~!$&'()*+,;=:@/?#%]{0,2047}$/;
+
 /** An environment variable's name, as a shell takes it. */
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /** What the form saves, or the first field to change. A Telnet server has no user,
  *  authentication, key or session options: the device asks, and the person answers. */
 export function fieldsOf(form: Form): { readonly ok: ConnectionFields_Deserialize } | { readonly problem: FormProblem } {
+  if (form.protocol === "local") return { ok: localFieldsOf(form) };
   if (form.host.trim() === "") return { problem: { field: "host" } };
   const port = wholeNumber(form.port, 1, 65535);
   if (Number.isNaN(port)) return { problem: { field: "port" } };
@@ -311,6 +399,29 @@ export function fieldsOf(form: Form): { readonly ok: ConnectionFields_Deserializ
     if (knockPort === null || Number.isNaN(knockPort)) return { problem: { field: "knock", row } };
     knock.push({ port: knockPort, udp: step.udp });
   }
+  const forwards: { kind: ForwardRow["kind"]; port: number; toHost: string | null; toPort: number | null; withSession: boolean }[] = [];
+  for (const [row, forward] of form.forwards.entries()) {
+    const listen = wholeNumber(forward.port, 0, 65535);
+    if (listen === null || Number.isNaN(listen)) return { problem: { field: "forward", row } };
+    if (forward.kind === "dynamic") {
+      forwards.push({ kind: forward.kind, port: listen, toHost: null, toPort: null, withSession: forward.withSession });
+      continue;
+    }
+    const toPort = wholeNumber(forward.toPort, 1, 65535);
+    if (forward.toHost.trim() === "" || toPort === null || Number.isNaN(toPort)) return { problem: { field: "forward", row } };
+    forwards.push({ kind: forward.kind, port: listen, toHost: forward.toHost.trim(), toPort, withSession: forward.withSession });
+  }
+  // A tool's name and port; its path a web address's, starting with `/`. The configuration
+  // checks them again, and the core decides what each tool starts.
+  const tools: { name: string; port: number | null; open: boolean; scheme: "http" | "https" | null; path: string | null }[] = [];
+  for (const [row, tool] of form.tools.entries()) {
+    const toolPort = wholeNumber(tool.port, 1, 65535);
+    const path = tool.path.trim();
+    if (!TOOL_NAME.test(tool.name.trim()) || Number.isNaN(toolPort) || (path !== "" && !WEB_PATH.test(path))) {
+      return { problem: { field: "tool", row } };
+    }
+    tools.push({ name: tool.name.trim(), port: toolPort, open: tool.open, scheme: tool.scheme === "" ? null : tool.scheme, path: path === "" ? null : path });
+  }
   const env: EnvRow[] = [];
   for (const [row, variable] of form.sessionEnv.entries()) {
     if (variable.name.trim() === "" && variable.value.trim() === "") continue;
@@ -318,6 +429,7 @@ export function fieldsOf(form: Form): { readonly ok: ConnectionFields_Deserializ
     env.push(variable);
   }
   const ssh = form.protocol === "ssh";
+  const loginCommands = loginCommandsOf(form.sessionLoginCommands);
   const tags = form.tags
     .split(",")
     .map((tag) => tag.trim())
@@ -339,6 +451,9 @@ export function fieldsOf(form: Form): { readonly ok: ConnectionFields_Deserializ
       tunnel: tunnelOf(form.tunnel),
       knock: knock.length > 0 ? knock : form.knockNone ? [] : null,
       knockPauseMs: numbers.knockPause ?? null,
+      // SSH only: a Telnet device has no forwards.
+      forwards: ssh && forwards.length > 0 ? forwards : ssh && form.forwardsNone ? [] : null,
+      tools: tools.length > 0 ? tools : form.toolsNone ? [] : null,
       connectTimeout: numbers.connectTimeout ?? null,
       keepaliveInterval: numbers.keepaliveInterval ?? null,
       keepaliveCount: numbers.keepaliveCount ?? null,
@@ -346,7 +461,9 @@ export function fieldsOf(form: Form): { readonly ok: ConnectionFields_Deserializ
       terminalEncoding: said(form.terminalEncoding),
       terminalScheme: said(form.terminalScheme),
       sessionCommand: ssh ? said(form.sessionCommand) : null,
+      sessionStartDirectory: ssh ? said(form.sessionStartDirectory) : null,
       sessionEnv: ssh && env.length > 0 ? env.map((v) => ({ name: v.name.trim(), value: v.value })) : null,
+      sessionLoginCommands: ssh && loginCommands.length > 0 ? loginCommands : null,
       agentForwarding: ssh ? flagOf(form.agentForwarding) : null,
       x11: ssh ? flagOf(form.x11) : null,
       filesProtocol: ssh && form.filesProtocol !== "default" ? form.filesProtocol : null,
@@ -355,6 +472,53 @@ export function fieldsOf(form: Form): { readonly ok: ConnectionFields_Deserializ
       sessionLog: ssh ? flagOf(form.sessionLog) : null,
       legacyAlgorithms: ssh ? flagOf(form.legacy) : null,
     },
+  };
+}
+
+/** What a local shell's form saves (SSH-108): its name, tags, environment type, terminal and
+ *  program; nothing only a server has. */
+function localFieldsOf(form: Form): ConnectionFields_Deserialize {
+  const tags = form.tags
+    .split(",")
+    .map((tag) => tag.trim())
+    .filter((tag) => tag !== "");
+  const program = said(form.program);
+  const args = argumentsOf(form.args);
+  return {
+    name: form.name.trim(),
+    description: said(form.description),
+    tags: tags.length === 0 ? null : tags,
+    env: said(form.env),
+    protocol: "local",
+    host: "",
+    port: null,
+    user: null,
+    auth: null,
+    identityFile: null,
+    certificate: null,
+    password: null,
+    tunnel: null,
+    knock: null,
+    knockPauseMs: null,
+    forwards: null,
+    connectTimeout: null,
+    keepaliveInterval: null,
+    keepaliveCount: null,
+    terminalType: said(form.terminalType),
+    terminalEncoding: said(form.terminalEncoding),
+    terminalScheme: said(form.terminalScheme),
+    sessionCommand: null,
+    sessionEnv: null,
+    sessionLoginCommands: null,
+    agentForwarding: null,
+    x11: null,
+    filesProtocol: null,
+    filesPort: null,
+    filesNameEncoding: null,
+    sessionLog: null,
+    legacyAlgorithms: null,
+    program,
+    args: program !== null && args.length > 0 ? args : null,
   };
 }
 
@@ -414,9 +578,9 @@ function authOf(choice: AuthChoice, steps: readonly AuthStep[]): AuthMethodItem[
 }
 
 /** The editor's sections, in order. */
-export type Section = "general" | "authentication" | "route" | "terminal" | "session" | "files";
+export type Section = "general" | "authentication" | "route" | "terminal" | "session" | "files" | "forwards" | "tools";
 
-export const SECTIONS: readonly Section[] = ["general", "authentication", "route", "terminal", "session", "files"];
+export const SECTIONS: readonly Section[] = ["general", "authentication", "route", "terminal", "session", "files", "forwards", "tools"];
 
 /** Which sections a server's own file says something in: the editor opens those and closes
  *  the rest, whose fields all keep a folder's value or the default. */
@@ -439,7 +603,9 @@ export function sectionsSaid(fields: ConnectionFields_Serialize): Set<Section> {
   }
   if (
     fields.sessionCommand !== null ||
+    (fields.sessionStartDirectory ?? null) !== null ||
     fields.sessionEnv !== null ||
+    (fields.sessionLoginCommands ?? null) !== null ||
     fields.agentForwarding !== null ||
     fields.x11 !== null ||
     fields.sessionLog !== null ||
@@ -449,6 +615,8 @@ export function sectionsSaid(fields: ConnectionFields_Serialize): Set<Section> {
     said.add("session");
   }
   if (fields.filesProtocol !== null || fields.filesPort !== null || fields.filesNameEncoding !== null) said.add("files");
+  if ((fields.forwards ?? null) !== null) said.add("forwards");
+  if ((fields.tools ?? null) !== null) said.add("tools");
   return said;
 }
 
@@ -458,7 +626,7 @@ export type CheckStep = CheckStepItem;
 /** The text keys and values of one step of a connection test. */
 export function checkStepText(step: CheckStep): {
   readonly part: { readonly key: string; readonly values: Readonly<Record<string, string>> };
-  readonly outcome: { readonly key: string; readonly values: Readonly<Record<string, string>> };
+  readonly outcome: StateText;
 } {
   const part = step.part;
   let partText: { key: string; values: Record<string, string> };
@@ -482,7 +650,8 @@ export function checkStepText(step: CheckStep): {
     case "reached":
       return { part: partText, outcome: { key: "check.reached", values: {} } };
     case "failed":
-      return { part: partText, outcome: { key: "check.failed", values: { detail: outcome.message } } };
+      // Worded as a session that did not connect is (SSH-153): its kind and values.
+      return { part: partText, outcome: { key: "check.failed", values: {}, lists: { detail: [failureText(outcome.failure)] } } };
     case "notTried":
       return { part: partText, outcome: { key: "check.notTried", values: {} } };
     default: {
@@ -519,7 +688,7 @@ export type Tab = {
   readonly user: string | null;
   /** The name of its environment type when that type is guarded (asks before a paste of
    *  several lines, among others), else `null`. */
-  readonly guardedType: string | null;
+  readonly guardedType: EnvironmentNameItem | null;
   /** Its environment type, as it shows in the tab and the pane's header (SSH-131); `null`
    *  when its files name none. */
   readonly environment: Environment | null;
@@ -531,6 +700,10 @@ export type Tab = {
   readonly remoteTitle: string | null;
   /** A quick connection's target (CONN-5): no file holds it until it is saved. */
   readonly quick: QuickItem | null;
+  /** A container's session (SSH-95): the container it opens again, on its host's connection. */
+  readonly container: ContainerTab | null;
+  /** A pod's session (SSH-100): the pod it opens again, through its host's `kubectl`. */
+  readonly pod: PodTab | null;
   /** The server's files are shown beside the terminal (SSH-53). */
   readonly filesPanel: boolean;
 };
@@ -544,8 +717,9 @@ export type Tabs = { readonly tabs: readonly Tab[]; readonly active: number | nu
 
 export const NO_TABS: Tabs = { tabs: [], active: null, groups: new Map() };
 
-/** A tab moved here from another window (SSH-41), added to the strip and in front. */
-export function adopted(tabs: Tabs, tab: Tab): Tabs {
+/** `tab`, its session already open, added to the strip and in front: a tab moved here from
+ *  another window (SSH-41), or a container's (SSH-95). */
+export function addedTab(tabs: Tabs, tab: Tab): Tabs {
   return withLeader(tabs, tab);
 }
 
@@ -617,6 +791,8 @@ export function opened(tabs: Tabs, connection: Connection, id: number): Tabs {
     customName: null,
     remoteTitle: null,
     quick: null,
+    container: null,
+    pod: null,
     filesPanel: false,
   };
   return withLeader(tabs, tab);
@@ -637,10 +813,25 @@ export function withFilesPanel(tabs: Tabs, id: number, shown: boolean): Tabs {
   };
 }
 
-/** Whether a tab can show its server's files: an SSH server's, saved (a quick connection's key
- *  names no file the core can open files from). */
+/** Whether a tab can show files: an SSH server's, saved (a quick connection's key names no file
+ *  the core can open files from). A host's container's tab shows the container's files,
+ *  through its host's engine (SSH-97), and a pod's tab its container's, through its host's
+ *  `kubectl` (SSH-105); one of this machine's containers has none to show yet. */
 export function hasFiles(tab: Tab): boolean {
-  return tab.protocol === "ssh" && tab.quick === null;
+  return tab.protocol === "ssh" && tab.quick === null && (tab.container === null || tab.container.on === "host");
+}
+
+/** Whose files an explorer shows, when they are not its server's own: a container its host's
+ *  engine runs (SSH-97), or a pod's container, through its host's `kubectl` (SSH-105). */
+export type FilesInside =
+  | { readonly kind: "container"; readonly engine: ContainerTab["engine"]; readonly name: string }
+  | { readonly kind: "pod"; readonly pod: PodTab };
+
+/** Whose files tab `tab` shows: its pod's, its container's, or (`null`) its server's own. */
+export function filesInside(tab: Tab): FilesInside | null {
+  if (tab.pod) return { kind: "pod", pod: tab.pod };
+  if (tab.container) return { kind: "container", engine: tab.container.engine, name: tab.container.name };
+  return null;
 }
 
 /** A quick connection's tab, its session already opened: after the others, and active. Its
@@ -660,9 +851,42 @@ export function openedQuick(tabs: Tabs, target: QuickItem, session: number, id: 
     customName: null,
     remoteTitle: null,
     quick: target,
+    container: null,
+    pod: null,
     filesPanel: false,
   };
   return { ...tabs, tabs: [...tabs.tabs, tab], active: id };
+}
+
+/** The key of a local shell tab's own shell (SSH-108): no file holds it, and no saved id can be
+ *  it (the configuration's ids have no `:`). */
+export const LOCAL_SHELL_KEY: ConnectionKey = { folder: null, id: "local:" };
+
+/** Whether `tab` is a local shell tab's own shell (the settings'), not a saved one. */
+export function isLocalShellTab(tab: Pick<Tab, "key">): boolean {
+  return tab.key.folder === null && tab.key.id === LOCAL_SHELL_KEY.id;
+}
+
+/** A local shell tab (SSH-108), named by its program: its session open, or why it is not. */
+export function localShellTab(name: string, session: TabSession, id: number): Tab {
+  return {
+    kind: "connection",
+    id,
+    key: LOCAL_SHELL_KEY,
+    name,
+    host: "",
+    protocol: "local",
+    user: null,
+    guardedType: null,
+    environment: null,
+    session,
+    customName: null,
+    remoteTitle: null,
+    quick: null,
+    container: null,
+    pod: null,
+    filesPanel: false,
+  };
 }
 
 /** Tab `id`'s quick connection was saved as `key`, named `name`: the tab is that connection's
@@ -734,11 +958,45 @@ export function closed(tabs: Tabs, id: number): Tabs {
   return { ...tabs, tabs: rest, active };
 }
 
+/** Why the configuration refused to save, move or delete a connection, as a text (SSH-153):
+ *  its values as they came, what the system said inside a sentence of ours. */
+export function refusalSaid(reason: RefusalItem): StateText {
+  switch (reason.kind) {
+    case "folderNotOpen":
+      return { key: "errors.refusal.folderNotOpen", values: { folder: reason.folder } };
+    case "needsReview":
+      return { key: "errors.refusal.needsReview", values: { item: reason.item } };
+    case "taken":
+      return { key: "errors.refusal.taken", values: { file: reason.file } };
+    case "invalidId":
+      return { key: "errors.refusal.invalidId", values: { id: reason.id }, lists: { why: [idProblemSaid(reason.problem)] } };
+    case "wrongVersion":
+      return {
+        key: "errors.refusal.wrongVersion",
+        values: { expected: String(reason.expected), found: String(reason.found) },
+      };
+    case "fileDoesNotLoad":
+      return { key: "errors.refusal.fileDoesNotLoad", values: {}, lists: { problem: [problemSaid(reason.problem)] } };
+    case "trustFileDoesNotLoad":
+      return { key: "errors.refusal.trustFileDoesNotLoad", values: {}, lists: { problem: [problemSaid(reason.problem)] } };
+    case "changedSinceShown":
+      return { key: "errors.refusal.changedSinceShown", values: { item: reason.item } };
+    case "wouldNotReadBack":
+      return { key: "errors.refusal.wouldNotReadBack", values: { file: reason.file, detail: reason.detail } };
+    case "io":
+      return { key: "errors.refusal.io", values: { file: reason.file, detail: reason.detail } };
+    default: {
+      const unknown: never = reason;
+      return unknown;
+    }
+  }
+}
+
 /** The translation keys and values for a command's error: `errors.couldNot` with the action
- *  and this detail. A `detail` from the configuration is shown as it is, never reworded. */
-export function errorDetail(
-  error: CommandError,
-): { readonly key: string; readonly values: Readonly<Record<string, string>> } {
+ *  and this detail, said with `sayText`. A typed reason is worded in the interface's language
+ *  with its values unchanged (`reasonSaid`); a `detail` not typed yet is shown as it is, never
+ *  reworded. */
+export function errorDetail(error: CommandError): StateText {
   switch (error.kind) {
     case "internal":
       return { key: "errors.internal", values: { command: error.command } };
@@ -749,7 +1007,22 @@ export function errorDetail(
     case "notPersonal":
       return { key: "errors.notPersonal", values: {} };
     case "unreadable":
-      return { key: "errors.unreadable", values: { detail: error.detail } };
+    case "keyNotLoaded":
+    case "notSaved":
+    case "notTested":
+    case "notDeleted":
+    case "notOpened":
+    case "transferNotDone":
+    case "folderNotOpened":
+    case "trustNotRecorded":
+    case "filesFailed":
+      return reasonSaid(error.reason);
+    case "invalidSetting":
+      return { key: "errors.invalidSetting", values: { field: error.field }, lists: { why: [settingProblemSaid(error.reason)] } };
+    case "doesNotLoad":
+      return { key: "errors.doesNotLoad", values: {}, lists: { problem: [problemSaid(error.problem)] } };
+    case "refused":
+      return refusalSaid(error.reason);
     case "promptGone":
       return { key: "errors.promptGone", values: {} };
     case "promptCancelled":
@@ -774,18 +1047,14 @@ export function errorDetail(
       return { key: "errors.updateRefused", values: { version: error.version, detail: error.detail } };
     case "updateFailed":
       return { key: "errors.updateFailed", values: { detail: error.detail } };
-    case "keyNotLoaded":
-    case "notSaved":
-    case "notTested":
-    case "notDeleted":
-    case "notMoved":
-    case "notOpened":
-    case "transferNotDone":
-    case "folderNotOpened":
-    case "trustNotRecorded":
-    case "invalidSetting":
+    case "containerNoShell":
+      return { key: "errors.containerNoShell", values: { container: error.container } };
+    case "containerLacks":
+      return { key: "errors.containerLacks", values: { container: error.container, program: error.program } };
+    case "groupMustAsk":
+      return { key: "errors.groupMustAsk", values: { name: error.name } };
     case "xServerNotStarted":
-    case "filesFailed":
+    case "notJoined":
       return { key: "errors.asGiven", values: { detail: error.detail } };
     default: {
       const unknown: never = error;

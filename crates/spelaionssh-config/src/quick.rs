@@ -8,10 +8,26 @@ use crate::{
     ResolvedEndpoint, ResolvedHop, ResolvedRoute, SessionOptions, TerminalOptions,
 };
 
+/// A server's protocol: what a quick connection or a server speaks, never a local shell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RemoteProtocol {
+    Ssh,
+    Telnet,
+}
+
+impl From<RemoteProtocol> for Protocol {
+    fn from(protocol: RemoteProtocol) -> Self {
+        match protocol {
+            RemoteProtocol::Ssh => Protocol::Ssh,
+            RemoteProtocol::Telnet => Protocol::Telnet,
+        }
+    }
+}
+
 /// What a quick connection reaches.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuickTarget {
-    pub protocol: Protocol,
+    pub protocol: RemoteProtocol,
     /// Required for SSH; Telnet has none (the device asks).
     pub user: Option<String>,
     pub host: String,
@@ -52,11 +68,11 @@ impl QuickTarget {
         }
         let (protocol, rest) = match text.split_once("://") {
             Some((scheme, rest)) => match scheme.to_ascii_lowercase().as_str() {
-                "ssh" => (Protocol::Ssh, rest),
-                "telnet" => (Protocol::Telnet, rest),
+                "ssh" => (RemoteProtocol::Ssh, rest),
+                "telnet" => (RemoteProtocol::Telnet, rest),
                 _ => return Err(QuickError::Scheme(scheme.to_owned())),
             },
-            None => (Protocol::Ssh, text),
+            None => (RemoteProtocol::Ssh, text),
         };
         // A trailing `/` of a URL says nothing more.
         let rest = rest.strip_suffix('/').unwrap_or(rest);
@@ -81,8 +97,8 @@ impl QuickTarget {
             return Err(QuickError::Host);
         }
         match (protocol, user) {
-            (Protocol::Ssh, None) => Err(QuickError::NoUser(host.to_owned())),
-            (Protocol::Telnet, Some(_)) => Err(QuickError::TelnetUser),
+            (RemoteProtocol::Ssh, None) => Err(QuickError::NoUser(host.to_owned())),
+            (RemoteProtocol::Telnet, Some(_)) => Err(QuickError::TelnetUser),
             (protocol, user) => Ok(QuickTarget {
                 protocol,
                 user: user.map(str::to_owned),
@@ -96,8 +112,8 @@ impl QuickTarget {
     /// The port it connects to.
     pub fn port_or_default(&self) -> u16 {
         self.port.unwrap_or(match self.protocol {
-            Protocol::Ssh => 22,
-            Protocol::Telnet => 23,
+            RemoteProtocol::Ssh => 22,
+            RemoteProtocol::Telnet => 23,
         })
     }
 
@@ -110,9 +126,9 @@ impl QuickTarget {
         };
         let port = self.port.map(|port| format!(":{port}")).unwrap_or_default();
         match (&self.protocol, &self.user) {
-            (Protocol::Ssh, Some(user)) => format!("{user}@{host}{port}"),
-            (Protocol::Ssh, None) => format!("ssh://{host}{port}"),
-            (Protocol::Telnet, _) => format!("telnet://{host}{port}"),
+            (RemoteProtocol::Ssh, Some(user)) => format!("{user}@{host}{port}"),
+            (RemoteProtocol::Ssh, None) => format!("ssh://{host}{port}"),
+            (RemoteProtocol::Telnet, _) => format!("telnet://{host}{port}"),
         }
     }
 
@@ -176,7 +192,7 @@ impl Config {
     pub fn resolve_quick(&self, target: &QuickTarget) -> ResolvedConnection {
         let port = target.port_or_default();
         let endpoint = match target.protocol {
-            Protocol::Ssh => ResolvedEndpoint::Ssh {
+            RemoteProtocol::Ssh => ResolvedEndpoint::Ssh {
                 server: ResolvedHop {
                     host: target.host.clone(),
                     port,
@@ -192,7 +208,7 @@ impl Config {
                     command: None,
                 },
             },
-            Protocol::Telnet => ResolvedEndpoint::Telnet {
+            RemoteProtocol::Telnet => ResolvedEndpoint::Telnet {
                 host: target.host.clone(),
                 port,
             },
@@ -215,12 +231,14 @@ impl Config {
             before_connect: None,
             network: self.network_defaults(),
             knock: None,
+            forwards: Vec::new(),
             // The person's switch, for the server alone: a Telnet device has no algorithms.
-            legacy_algorithms: target.protocol == Protocol::Ssh && target.legacy_algorithms,
+            legacy_algorithms: target.protocol == RemoteProtocol::Ssh && target.legacy_algorithms,
             agent_access: AgentAccess::default(),
             team_known_hosts: self.every_trusted_known_hosts(),
             // No file to say otherwise: the settings decide.
             log: self.session_log_for(None),
+            container: None,
         }
     }
 }
@@ -231,7 +249,7 @@ mod tests {
 
     fn ssh(user: &str, host: &str, port: Option<u16>) -> QuickTarget {
         QuickTarget {
-            protocol: Protocol::Ssh,
+            protocol: RemoteProtocol::Ssh,
             user: Some(user.into()),
             host: host.into(),
             port,
@@ -293,7 +311,7 @@ mod tests {
             );
         }
         let telnet = QuickTarget::parse("telnet://switch-1:2323").unwrap();
-        assert_eq!(telnet.protocol, Protocol::Telnet);
+        assert_eq!(telnet.protocol, RemoteProtocol::Telnet);
         assert_eq!(telnet.user, None);
         assert_eq!(telnet.port_or_default(), 2323);
         assert_eq!(telnet.text(), "telnet://switch-1:2323");

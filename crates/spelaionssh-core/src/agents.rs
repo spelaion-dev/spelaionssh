@@ -17,7 +17,9 @@ use std::future::Future;
 use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
-use spelaionssh_config::{AgentAccess, ConnectionKey, ResolveError, ResolvedConnection};
+use spelaionssh_config::{
+    AgentAccess, ConnectionKey, EnvironmentName, ResolveError, ResolvedConnection,
+};
 use spelaionssh_store::{AuditEntry, Store};
 
 use crate::Core;
@@ -31,7 +33,7 @@ pub enum Capability {
 }
 
 impl Capability {
-    fn granted(self, access: AgentAccess) -> bool {
+    pub(crate) fn granted(self, access: AgentAccess) -> bool {
         match self {
             Capability::RunCommands => access.run_commands,
             Capability::ReadFiles => access.read_files,
@@ -39,7 +41,7 @@ impl Capability {
         }
     }
 
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Capability::RunCommands => "running commands",
             Capability::ReadFiles => "reading files",
@@ -73,6 +75,30 @@ pub enum AgentError {
          connection in SpelaionSSH"
     )]
     NotVisible { id: String },
+    /// The host does not exist, or agents may not use its containers (CONT-12): the same
+    /// words for both.
+    #[error(
+        "there is no connection {id} whose containers agents may use: the person turns agent \
+         access on for a connection's containers in SpelaionSSH"
+    )]
+    ContainersNotVisible { id: String },
+    /// The cluster entry does not exist, or agents may not use its pods (CONT-12): the same
+    /// words for both.
+    #[error(
+        "there is no cluster {id} whose pods agents may use: the person turns agent access on \
+         for a cluster in SpelaionSSH"
+    )]
+    ClusterNotVisible { id: String },
+    /// The cluster entry does not resolve (a folder not trusted or changed, a value not
+    /// given): what to do in the app.
+    #[error("{0}: do it in SpelaionSSH first")]
+    ClusterNotResolved(spelaionssh_config::ClusterError),
+    /// The pod is not one of those the cluster entry means: agents reach only those.
+    #[error(
+        "{pod} is not one of the pods of the cluster {id} now: list_pods gives the ones agents \
+         may use"
+    )]
+    NotOneOfThePods { id: String, pod: String },
     /// Agents see the server, and not this capability.
     #[error(
         "{capability} is not turned on for agents on {id}: the person turns it on in SpelaionSSH"
@@ -100,6 +126,24 @@ pub enum AgentError {
     NotAudited { message: String },
 }
 
+/// A server agents may use, itself or in its containers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VisibleServer {
+    pub key: ConnectionKey,
+    /// What they may do on the server itself.
+    pub access: AgentAccess,
+    /// What they may do in its containers.
+    pub containers: AgentAccess,
+}
+
+/// Everything agents may see.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentVisible {
+    pub servers: Vec<VisibleServer>,
+    /// The cluster entries whose pods they may use, with what each allows.
+    pub clusters: Vec<(spelaionssh_config::ClusterKey, AgentAccess)>,
+}
+
 /// What a call's result says of itself in the audit: a size, an exit status. Never its
 /// content.
 pub trait Audited {
@@ -123,7 +167,44 @@ impl AuditLog for Store {
     }
 }
 
-fn connection_ref(key: &ConnectionKey) -> ConnectionRef {
+/// What an audit entry says of the call besides how it ended.
+pub(crate) struct Record {
+    pub(crate) client: String,
+    pub(crate) connection: Option<ConnectionRef>,
+    pub(crate) cluster: Option<ConnectionRef>,
+    pub(crate) inside: Option<String>,
+    pub(crate) action: AuditAction,
+    pub(crate) request: String,
+}
+
+/// Why an allowed call failed: what the agent reads (`said`, which may quote what a program
+/// on the server said) and what the audit keeps (`audited`, the core's own words only).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Failure {
+    pub(crate) said: String,
+    pub(crate) audited: String,
+}
+
+impl Failure {
+    pub(crate) fn new(said: impl Into<String>, audited: impl Into<String>) -> Self {
+        Self {
+            said: said.into(),
+            audited: audited.into(),
+        }
+    }
+}
+
+impl From<String> for Failure {
+    /// The same words for both: the core's own.
+    fn from(message: String) -> Self {
+        Self {
+            said: message.clone(),
+            audited: message,
+        }
+    }
+}
+
+pub(crate) fn connection_ref(key: &ConnectionKey) -> ConnectionRef {
     ConnectionRef {
         folder: key.folder.as_ref().map(|root| root.as_path().to_path_buf()),
         id: key.id.to_string(),
@@ -143,6 +224,8 @@ impl Core {
             at: SystemTime::now(),
             client: client.to_owned(),
             connection: None,
+            cluster: None,
+            inside: None,
             action: AuditAction::ListConnections,
             request: String::new(),
             outcome: AuditOutcome::Done,
@@ -153,6 +236,88 @@ impl Core {
             .await
             .map_err(|message| AgentError::NotAudited { message })?;
         Ok(visible)
+    }
+
+    /// Everything agents may see (CONT-12), audited as one listing of `client`: each server
+    /// agents may use itself or in its containers, with what each allows, and each cluster
+    /// entry whose pods they may use. The rest are not listed.
+    pub async fn agent_visible(
+        &self,
+        audit: &dyn AuditLog,
+        client: &str,
+    ) -> Result<AgentVisible, AgentError> {
+        let visible = self.with_config(|config| {
+            let containers = config.agent_container_hosts();
+            let mut servers: Vec<VisibleServer> = config
+                .agent_connections()
+                .into_iter()
+                .map(|(key, access)| VisibleServer {
+                    containers: config.agent_container_access(&key),
+                    key,
+                    access,
+                })
+                .collect();
+            for (key, access) in containers {
+                if !servers.iter().any(|server| server.key == key) {
+                    servers.push(VisibleServer {
+                        key,
+                        access: AgentAccess::default(),
+                        containers: access,
+                    });
+                }
+            }
+            servers.sort_by(|a, b| a.key.cmp(&b.key));
+            AgentVisible {
+                servers,
+                clusters: config.agent_cluster_list(),
+            }
+        });
+        let entry = AuditEntry {
+            at: SystemTime::now(),
+            client: client.to_owned(),
+            connection: None,
+            cluster: None,
+            inside: None,
+            action: AuditAction::ListConnections,
+            request: String::new(),
+            outcome: AuditOutcome::Done,
+            message: format!(
+                "{} connections, {} clusters",
+                visible.servers.len(),
+                visible.clusters.len()
+            ),
+        };
+        audit
+            .append(entry)
+            .await
+            .map_err(|message| AgentError::NotAudited { message })?;
+        Ok(visible)
+    }
+
+    /// Records a tool call rejected during argument decoding. Only trusted static labels
+    /// cross this boundary: malformed arguments and file content stay out of the audit.
+    pub async fn agent_invalid_arguments(
+        &self,
+        audit: &dyn AuditLog,
+        client: &str,
+        action: AuditAction,
+        tool: &'static str,
+        reason: &'static str,
+    ) -> Result<(), AgentError> {
+        audit
+            .append(AuditEntry {
+                at: SystemTime::now(),
+                client: client.to_owned(),
+                action,
+                connection: None,
+                cluster: None,
+                inside: None,
+                request: tool.to_owned(),
+                outcome: AuditOutcome::Refused,
+                message: reason.to_owned(),
+            })
+            .await
+            .map_err(|message| AgentError::NotAudited { message })
     }
 
     /// Runs one call of an agent: checks that agents see the server and that the call's
@@ -170,23 +335,59 @@ impl Core {
         Fut: Future<Output = Result<T, String>>,
     {
         let checked = self.agent_check(&call);
+        let record = Record {
+            client: call.client,
+            connection: Some(connection_ref(&call.connection)),
+            cluster: None,
+            inside: None,
+            action: call.action,
+            request: call.request,
+        };
+        self.agent_audited(audit, record, checked, |connection| async move {
+            run(connection).await.map_err(Failure::from)
+        })
+        .await
+    }
+
+    /// Runs one checked call and audits it before returning (MCP-5): `checked` is the gate's
+    /// answer; `run` runs only when it let the call through. The entry says how it ended in the
+    /// core's words ([`Failure::audited`]), never what a server printed.
+    pub(crate) async fn agent_audited<C, T, Fut>(
+        &self,
+        audit: &dyn AuditLog,
+        record: Record,
+        checked: Result<C, AgentError>,
+        run: impl FnOnce(C) -> Fut,
+    ) -> Result<T, AgentError>
+    where
+        T: Audited,
+        Fut: Future<Output = Result<T, Failure>>,
+    {
         let outcome = match checked {
-            Err(refusal) => Err((AuditOutcome::Refused, refusal)),
-            Ok(connection) => match run(connection).await {
+            Err(refusal) => Err((AuditOutcome::Refused, refusal.to_string(), refusal)),
+            Ok(checked) => match run(checked).await {
                 Ok(result) => Ok(result),
-                Err(message) => Err((AuditOutcome::Failed, AgentError::Failed { message })),
+                Err(failure) => Err((
+                    AuditOutcome::Failed,
+                    failure.audited,
+                    AgentError::Failed {
+                        message: failure.said,
+                    },
+                )),
             },
         };
         let (audit_outcome, message) = match &outcome {
             Ok(result) => (AuditOutcome::Done, result.audit_message()),
-            Err((kind, error)) => (*kind, error.to_string()),
+            Err((kind, audited, _)) => (*kind, audited.clone()),
         };
         let entry = AuditEntry {
             at: SystemTime::now(),
-            client: call.client.clone(),
-            connection: Some(connection_ref(&call.connection)),
-            action: call.action,
-            request: call.request.clone(),
+            client: record.client,
+            connection: record.connection,
+            cluster: record.cluster,
+            inside: record.inside,
+            action: record.action,
+            request: record.request,
             outcome: audit_outcome,
             message,
         };
@@ -194,7 +395,7 @@ impl Core {
             .append(entry)
             .await
             .map_err(|message| AgentError::NotAudited { message })?;
-        outcome.map_err(|(_, error)| error)
+        outcome.map_err(|(_, _, error)| error)
     }
 
     /// Whether the call may run, and the connection it runs on.
@@ -315,58 +516,146 @@ impl Core {
         };
         let command = command.to_owned();
         self.agent_call(audit, call, |resolved| async move {
-            let (mut channel, lease) = self.agent_channel(&resolved).await?;
-            channel
-                .exec(&command)
+            self.agent_ran(&resolved, &command, Vec::new(), limits)
                 .await
-                .map_err(|error| format!("the command could not start: {error}"))?;
-            // No input: the command reads end of file at once.
-            let _ = channel.eof().await;
-            let mut output = CommandOutput {
-                stdout: Vec::new(),
-                stderr: Vec::new(),
-                exit: CommandExit::Unknown,
-                truncated: false,
-                timed_out: false,
-            };
-            let keep = |into: &mut Vec<u8>, bytes: Vec<u8>, truncated: &mut bool| {
-                let room = limits.output_bytes.saturating_sub(into.len());
-                if bytes.len() > room {
-                    *truncated = true;
-                }
-                into.extend_from_slice(&bytes[..bytes.len().min(room)]);
-            };
-            let deadline = tokio::time::Instant::now() + limits.timeout;
-            loop {
-                match tokio::time::timeout_at(deadline, channel.next()).await {
-                    Err(_) => {
-                        output.timed_out = true;
-                        break;
-                    }
-                    Ok(None) => break,
-                    Ok(Some(event)) => match event {
-                        spelaion_transport::ChannelEvent::Data(bytes) => {
-                            keep(&mut output.stdout, bytes, &mut output.truncated);
-                        }
-                        spelaion_transport::ChannelEvent::Stderr(bytes) => {
-                            keep(&mut output.stderr, bytes, &mut output.truncated);
-                        }
-                        spelaion_transport::ChannelEvent::ExitStatus(code) => {
-                            output.exit = CommandExit::Status(code);
-                        }
-                        spelaion_transport::ChannelEvent::ExitSignal { signal, .. } => {
-                            output.exit = CommandExit::Signal(signal);
-                        }
-                        spelaion_transport::ChannelEvent::Eof => {}
-                    },
-                }
-            }
-            channel.close().await;
-            drop(lease);
-            Ok(output)
         })
         .await
     }
+
+    /// Runs `command` to its end on an agent's channel of `connection`'s server (resolved and
+    /// checked first), writing `input` to it and then the end of its input: what it said, within
+    /// `limits`. Nothing typed by a person reaches it.
+    pub(crate) async fn agent_ran(
+        &self,
+        connection: &ResolvedConnection,
+        command: &str,
+        input: Vec<u8>,
+        limits: CommandLimits,
+    ) -> Result<CommandOutput, String> {
+        let (channel, lease) = self.agent_channel(connection).await?;
+        let ran = run_on_channel(channel, command, &input, limits, None).await;
+        drop(lease);
+        match ran.map_err(|failed| failed.to_string())? {
+            Ran::Ended(output) => Ok(output),
+            // Nothing stops an agent's call but its time limit.
+            Ran::Stopped => Err("the command was stopped".to_owned()),
+        }
+    }
+}
+
+/// Why a command on a channel of its own did not run: a step of its channel failed, as a
+/// session's failure says it.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum ChannelFailed {
+    #[error("the command could not start: {0}")]
+    Start(crate::Unreached),
+    #[error("the command's input could not be sent: {0}")]
+    Input(crate::Unreached),
+}
+
+/// How a command on a channel of its own ended: on its own (or at its time limit), or
+/// stopped by the person.
+#[derive(Debug)]
+pub(crate) enum Ran {
+    Ended(CommandOutput),
+    Stopped,
+}
+
+/// Runs `command` on `channel` to its end (MCP-3, WORK-11): what an agent's command and the
+/// person's command runner both use. `input` is written, then the end of its input, so a
+/// command that reads finds end of file; it is ended at `limits.timeout`, and keeps
+/// `limits.output_bytes` of each output. When `stop` turns true the channel is closed and the
+/// command counts as stopped. The channel is closed at the end.
+pub(crate) async fn run_on_channel(
+    mut channel: spelaion_transport::SessionChannel,
+    command: &str,
+    input: &[u8],
+    limits: CommandLimits,
+    mut stop: Option<tokio::sync::watch::Receiver<bool>>,
+) -> Result<Ran, ChannelFailed> {
+    channel
+        .exec(command)
+        .await
+        .map_err(|error| ChannelFailed::Start(crate::Unreached::transport(&error)))?;
+    if !input.is_empty() {
+        channel
+            .write(input)
+            .await
+            .map_err(|error| ChannelFailed::Input(crate::Unreached::transport(&error)))?;
+    }
+    // Then the end of its input: it reads end of file.
+    let _ = channel.eof().await;
+    let mut output = CommandOutput {
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+        exit: CommandExit::Unknown,
+        truncated: false,
+        timed_out: false,
+    };
+    let deadline = tokio::time::Instant::now() + limits.timeout;
+    let stopped = |stop: &Option<tokio::sync::watch::Receiver<bool>>| {
+        stop.as_ref().is_some_and(|stop| *stop.borrow())
+    };
+    loop {
+        if stopped(&stop) {
+            channel.close().await;
+            return Ok(Ran::Stopped);
+        }
+        let changed = async {
+            match stop.as_mut() {
+                Some(stop) => {
+                    if stop.changed().await.is_err() {
+                        std::future::pending::<()>().await;
+                    }
+                }
+                None => std::future::pending::<()>().await,
+            }
+        };
+        let event = tokio::select! {
+            event = tokio::time::timeout_at(deadline, channel.next()) => event,
+            () = changed => continue,
+        };
+        match event {
+            Err(_) => {
+                output.timed_out = true;
+                break;
+            }
+            Ok(None) => break,
+            Ok(Some(event)) => match event {
+                spelaion_transport::ChannelEvent::Data(bytes) => keep_bounded(
+                    &mut output.stdout,
+                    &bytes,
+                    limits.output_bytes,
+                    &mut output.truncated,
+                ),
+                spelaion_transport::ChannelEvent::Stderr(bytes) => keep_bounded(
+                    &mut output.stderr,
+                    &bytes,
+                    limits.output_bytes,
+                    &mut output.truncated,
+                ),
+                spelaion_transport::ChannelEvent::ExitStatus(code) => {
+                    output.exit = CommandExit::Status(code);
+                }
+                spelaion_transport::ChannelEvent::ExitSignal { signal, .. } => {
+                    output.exit = CommandExit::Signal(signal);
+                }
+                spelaion_transport::ChannelEvent::Eof => {}
+            },
+        }
+    }
+    channel.close().await;
+    Ok(Ran::Ended(output))
+}
+
+/// Appends `bytes` to `into`, keeping at most `limit` bytes in all; `truncated` is set when
+/// some are dropped.
+pub(crate) fn keep_bounded(into: &mut Vec<u8>, bytes: &[u8], limit: usize, truncated: &mut bool) {
+    let room = limit.saturating_sub(into.len());
+    if bytes.len() > room {
+        *truncated = true;
+    }
+    into.extend_from_slice(&bytes[..bytes.len().min(room)]);
 }
 
 /// What an agent reads when a file call failed: the error, and where only the person can
@@ -377,16 +666,22 @@ pub(crate) fn files_say(error: crate::files::FilesError) -> String {
         FilesError::NeedsPerson { action, .. } => format!("{error}: {}", action.words()),
         FilesError::NotSsh
         | FilesError::Unavailable(_)
+        | FilesError::Unresolved(_)
         | FilesError::NoFreeSession(_)
         | FilesError::NoSftp(_)
         | FilesError::NoSuchFile { .. }
         | FilesError::PermissionDenied { .. }
         | FilesError::Failed { .. }
+        | FilesError::UnsafeName { .. }
         | FilesError::NotARegularFile { .. }
         | FilesError::TimedOut { .. }
         | FilesError::Local { .. }
         | FilesError::UnknownNameEncoding(_)
-        | FilesError::NotInNameEncoding { .. } => error.to_string(),
+        | FilesError::NotInNameEncoding { .. }
+        | FilesError::ConnectionLost { .. }
+        | FilesError::ChannelClosed { .. }
+        | FilesError::NoShellInContainer { .. }
+        | FilesError::ContainerLacks { .. } => error.to_string(),
     }
 }
 
@@ -467,21 +762,29 @@ impl Audited for Written {
     }
 }
 
-/// A temporary local file a transfer goes through, removed when dropped.
-struct Scratch(std::path::PathBuf);
-
-impl Scratch {
-    fn new() -> Self {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Self(std::env::temp_dir().join(format!("spelaionssh-agent-{}-{n}", std::process::id())))
+/// A short-lived, exclusive staging file for the path-based upload API. Keep the
+/// directory guard alive until the transfer has finished reopening the file.
+fn upload_scratch() -> std::io::Result<(tempfile::TempDir, tempfile::NamedTempFile)> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("spelaionssh-agent-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
     }
+    let directory = builder.tempdir()?;
+    let file = tempfile::NamedTempFile::new_in(directory.path())?;
+    Ok((directory, file))
 }
 
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
+const FILE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+async fn within_file_timeout<T>(
+    operation: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    tokio::time::timeout(FILE_TIMEOUT, operation)
+        .await
+        .map_err(|_| "the file operation exceeded its time limit".to_owned())?
 }
 
 impl Core {
@@ -502,21 +805,24 @@ impl Core {
             request: path.to_owned(),
         };
         let path = crate::files::RemotePath::new(path.as_bytes().to_vec());
-        self.agent_call(audit, call, |resolved| async move {
-            let files = self.agent_files(&resolved).await?;
-            let all = files.list_all(&path).await.map_err(files_say)?;
-            let truncated = all.len() > limits.entries;
-            let entries = all
-                .into_iter()
-                .take(limits.entries)
-                .map(|entry| ListedEntry {
-                    name: String::from_utf8_lossy(&entry.name).into_owned(),
-                    kind: entry.metadata.kind,
-                    size: entry.metadata.size,
-                    modified: entry.metadata.modified,
-                })
-                .collect();
-            Ok(DirectoryListing { entries, truncated })
+        self.agent_call(audit, call, |resolved| {
+            within_file_timeout(async move {
+                let files = self.agent_files(&resolved).await?;
+                let (all, truncated) = files
+                    .list_for_agent(&path, limits.entries)
+                    .await
+                    .map_err(files_say)?;
+                let entries = all
+                    .into_iter()
+                    .map(|entry| ListedEntry {
+                        name: String::from_utf8_lossy(&entry.name).into_owned(),
+                        kind: entry.metadata.kind,
+                        size: entry.metadata.size,
+                        modified: entry.metadata.modified,
+                    })
+                    .collect();
+                Ok(DirectoryListing { entries, truncated })
+            })
         })
         .await
     }
@@ -538,35 +844,18 @@ impl Core {
             action: AuditAction::ReadFile,
             request: path.to_owned(),
         };
-        let shown = path.to_owned();
         let path = crate::files::RemotePath::new(path.as_bytes().to_vec());
-        self.agent_call(audit, call, |resolved| async move {
-            let files = self.agent_files(&resolved).await?;
-            let metadata = files.stat(&path).await.map_err(files_say)?;
-            if metadata.kind != crate::files::EntryKind::File {
-                return Err(format!("{shown} is not a regular file"));
-            }
-            if let Some(size) = metadata.size
-                && size > limits.read_bytes
-            {
-                return Err(format!(
-                    "{shown} is {size} bytes, more than the {} an agent may read at once",
-                    limits.read_bytes
-                ));
-            }
-            let scratch = Scratch::new();
-            files.download(&path, &scratch.0).await.map_err(files_say)?;
-            let bytes = std::fs::read(&scratch.0)
-                .map_err(|error| format!("{shown} could not be read here: {error}"))?;
-            if bytes.len() as u64 > limits.read_bytes {
-                return Err(format!(
-                    "{shown} grew past the {} bytes an agent may read at once",
-                    limits.read_bytes
-                ));
-            }
-            Ok(match String::from_utf8(bytes) {
-                Ok(text) => FileContent::Text(text),
-                Err(error) => FileContent::Binary(error.into_bytes()),
+        self.agent_call(audit, call, |resolved| {
+            within_file_timeout(async move {
+                let files = self.agent_files(&resolved).await?;
+                let bytes = files
+                    .read_for_agent(&path, limits.read_bytes)
+                    .await
+                    .map_err(files_say)?;
+                Ok(match String::from_utf8(bytes) {
+                    Ok(text) => FileContent::Text(text),
+                    Err(error) => FileContent::Binary(error.into_bytes()),
+                })
             })
         })
         .await
@@ -601,17 +890,22 @@ impl Core {
                 ));
             }
             let files = self.agent_files(&resolved).await?;
-            let scratch = Scratch::new();
-            std::fs::write(&scratch.0, &content)
+            let (_directory, mut scratch) = upload_scratch()
                 .map_err(|error| format!("{shown} could not be prepared here: {error}"))?;
-            let written = files.upload(&scratch.0, &path).await.map_err(files_say)?;
+            std::io::Write::write_all(scratch.as_file_mut(), &content)
+                .map_err(|error| format!("{shown} could not be prepared here: {error}"))?;
+            let written = files
+                .upload(scratch.path(), &path)
+                .await
+                .map_err(files_say)?;
             Ok(Written(written))
         })
         .await
     }
 }
 
-pub use spelaionssh_config::{AgentServer, AgentsWriteError};
+pub use crate::agents_inside::PodListing;
+pub use spelaionssh_config::{AgentCluster, AgentServer, AgentTarget, AgentsWriteError};
 pub use spelaionssh_store::{
     AuditAction, AuditOutcome, AuditQuery, AuditRecord, ConnectionRef, StoreError,
 };
@@ -631,26 +925,31 @@ pub enum GuardedConfirmation {
 pub enum AgentAccessError {
     #[error("there is no server {0} here")]
     UnknownServer(String),
+    #[error("there is no cluster {0} here")]
+    UnknownCluster(String),
     /// A guarded server (or one whose environment type cannot be told now) turns a capability
     /// on: the person must confirm twice.
     #[error(
         "{server} is a server of a guarded environment type{}: turning agents on for it needs a \
          second, explicit confirmation",
-        environment.as_deref().map(|name| format!(" ({name})")).unwrap_or_default()
+        environment.as_ref().map(|name| format!(" ({name})")).unwrap_or_default()
     )]
     NeedsSecondConfirmation {
         server: String,
-        environment: Option<String>,
+        environment: Option<EnvironmentName>,
     },
     #[error(transparent)]
     Write(#[from] AgentsWriteError),
 }
 
-/// What the agents page shows: every server and what agents may do on it, and why the
-/// person's file does not load, when it does not.
+/// What the agents page shows: every server and what agents may do on it and in its
+/// containers, every cluster entry and what they may do in its pods, and why the person's file
+/// does not load, when it does not.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentServers {
     pub servers: Vec<AgentServer>,
+    /// Every cluster entry (CONT-12).
+    pub clusters: Vec<AgentCluster>,
     /// `ssh/agents.toml` does not load: no agent gets anything, and it is not written.
     pub problem: Option<String>,
 }
@@ -667,6 +966,7 @@ impl Core {
     pub fn agent_servers(&self) -> AgentServers {
         self.with_config(|config| AgentServers {
             servers: config.agent_servers(),
+            clusters: config.agent_clusters(),
             problem: config.agents_problem().map(ToString::to_string),
         })
     }
@@ -681,31 +981,68 @@ impl Core {
         access: AgentAccess,
         confirmation: GuardedConfirmation,
     ) -> Result<(), AgentAccessError> {
-        let (server, personal) = self.with_config(|config| {
-            (
-                config
-                    .agent_servers()
-                    .into_iter()
-                    .find(|server| &server.key == key),
-                config.personal_folder().to_path_buf(),
-            )
-        });
-        let server = server.ok_or_else(|| AgentAccessError::UnknownServer(shown(key)))?;
-        let before = server.access;
+        self.set_agent_target_access(&AgentTarget::Server(key.clone()), access, confirmation)
+    }
+
+    /// Sets what agents may do on `target` (a server, its containers, or a cluster entry's
+    /// pods) in the person's `ssh/agents.toml` (MCP-2, CONT-12). Turning a capability on for a
+    /// guarded server's containers, or a guarded cluster entry, is refused unless
+    /// `confirmation` is [`GuardedConfirmation::GivenTwice`] (MCP-8); turning one off never
+    /// asks. The caller reloads the configuration afterwards.
+    pub fn set_agent_target_access(
+        &self,
+        target: &AgentTarget,
+        access: AgentAccess,
+        confirmation: GuardedConfirmation,
+    ) -> Result<(), AgentAccessError> {
+        let personal = self.with_config(|config| config.personal_folder().to_path_buf());
+        let (shown_as, before, guarded, environment) = match target {
+            AgentTarget::Server(key) | AgentTarget::Containers(key) => {
+                let server = self
+                    .with_config(|config| {
+                        config
+                            .agent_servers()
+                            .into_iter()
+                            .find(|server| &server.key == key)
+                    })
+                    .ok_or_else(|| AgentAccessError::UnknownServer(shown(key)))?;
+                let before = match target {
+                    AgentTarget::Containers(_) => server.containers,
+                    AgentTarget::Server(_) | AgentTarget::Cluster(_) => server.access,
+                };
+                (shown(key), before, server.guarded, server.environment)
+            }
+            AgentTarget::Cluster(key) => {
+                let cluster = self
+                    .with_config(|config| {
+                        config
+                            .agent_clusters()
+                            .into_iter()
+                            .find(|cluster| &cluster.key == key)
+                    })
+                    .ok_or_else(|| AgentAccessError::UnknownCluster(key.to_string()))?;
+                (
+                    key.to_string(),
+                    cluster.access,
+                    cluster.guarded,
+                    cluster.environment,
+                )
+            }
+        };
         let turns_on = (access.run_commands && !before.run_commands)
             || (access.read_files && !before.read_files)
             || (access.write_files && !before.write_files);
         match confirmation {
             GuardedConfirmation::GivenTwice => {}
-            GuardedConfirmation::NotGiven if turns_on && server.guarded => {
+            GuardedConfirmation::NotGiven if turns_on && guarded => {
                 return Err(AgentAccessError::NeedsSecondConfirmation {
-                    server: shown(key),
-                    environment: server.environment,
+                    server: shown_as,
+                    environment,
                 });
             }
             GuardedConfirmation::NotGiven => {}
         }
-        spelaionssh_config::set_agent_access(&personal, key, access)?;
+        spelaionssh_config::set_agent_target_access(&personal, target, access)?;
         Ok(())
     }
 
@@ -719,5 +1056,35 @@ impl Core {
                 .join(spelaionssh_store::FILE_NAME)
         });
         Store::open(file).await?.audit_query(query).await
+    }
+}
+
+#[cfg(test)]
+mod scratch_tests {
+    use super::*;
+    #[test]
+    fn upload_scratch_is_private_exclusive_and_removed_after_use() {
+        let (first, file) = upload_scratch().unwrap();
+        let (second, other) = upload_scratch().unwrap();
+        assert_ne!(first.path(), second.path());
+        assert_ne!(file.path(), other.path());
+        assert_eq!(file.path().parent(), Some(first.path()));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                first.path().metadata().unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            assert_eq!(
+                file.path().metadata().unwrap().permissions().mode() & 0o077,
+                0
+            );
+        }
+        let path = first.path().to_owned();
+        drop(file);
+        drop(first);
+        assert!(!path.exists());
+        assert!(other.path().is_file());
     }
 }

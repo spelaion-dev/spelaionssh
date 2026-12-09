@@ -7,25 +7,41 @@
 //! `npm run check` fails on a command declared otherwise.
 
 mod agents;
+mod at_hand;
+mod clusters;
+mod command_bar;
 mod connections;
+mod containers;
+mod edits;
 mod error;
+mod failures;
 mod files;
+mod forwards;
+mod import_from;
+mod invalid;
 mod keys;
 mod known_hosts;
+mod kube;
 mod links;
+mod local_files;
 #[cfg(feature = "measure")]
 mod measure;
 mod onboarding;
-mod openssh;
 mod panics;
 mod problems;
 mod profiles;
 mod prompts;
+mod reasons;
+mod refusals;
+mod runner;
 mod schemes;
 mod sessions;
 mod settings;
+mod snippets;
 mod startup;
+mod tools;
 mod transfer;
+mod transfers;
 mod update;
 mod windows;
 mod workspace;
@@ -65,20 +81,73 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             agents::set_agent_access,
             agents::agent_audit,
             agents::mcp_setup,
+            at_hand::at_hand,
+            at_hand::pin_connection,
+            at_hand::unpin_connection,
             known_hosts::known_hosts,
             known_hosts::forget_known_host,
             known_hosts::trust_host_authority,
             sessions::list_sessions,
             sessions::open_session,
             files::files_open,
+            files::files_open_container,
+            files::files_open_pod,
             files::files_close,
             files::files_list,
             files::files_is_folder,
+            files::files_locate,
             files::files_make_folder,
             files::files_rename,
             files::files_delete,
             files::files_set_permissions,
+            edits::edit_open,
+            edits::edit_resolve,
+            edits::edit_close,
+            forwards::forwards_list,
+            forwards::connection_forwards,
+            forwards::forwards_start,
+            forwards::forward_stop,
+            forwards::forwards_clear_finished,
+            tools::tools_list,
+            tools::tool_start,
+            tools::tool_stop,
+            tools::tools_clear_finished,
+            tools::tools_page,
+            tools::save_tools,
+            transfers::transfers_list,
+            transfers::transfer_cancel,
+            transfers::transfer_pause,
+            transfers::transfer_resume,
+            transfers::transfers_clear_finished,
+            transfers::download_place,
+            transfers::transfer_download,
+            transfers::upload_place,
+            transfers::transfer_upload,
+            local_files::local_home,
+            local_files::local_list,
+            local_files::local_join,
+            local_files::local_up,
             sessions::open_quick_session,
+            sessions::open_local_shell,
+            sessions::local_shells,
+            command_bar::send_line,
+            command_bar::command_history,
+            snippets::list_snippets,
+            snippets::save_snippet,
+            snippets::delete_snippet,
+            snippets::preview_snippet,
+            snippets::send_snippet,
+            snippets::export_snippets,
+            snippets::import_snippets,
+            snippets::input_group_of,
+            runner::plan_run,
+            runner::start_run,
+            runner::run_again,
+            runner::run_state,
+            runner::run_output,
+            runner::stop_run,
+            runner::forget_run,
+            runner::save_run,
             sessions::session_log,
             sessions::save_session_log,
             schemes::color_schemes,
@@ -87,6 +156,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             schemes::delete_color_scheme,
             schemes::connection_scheme,
             sessions::close_session,
+            sessions::join_group,
+            sessions::leave_group,
             sessions::reconnect_session,
             sessions::detach_view,
             sessions::acknowledge_view,
@@ -106,8 +177,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             keys::change_key_passphrase,
             keys::save_key_as_openssh,
             keys::install_key_on_server,
-            openssh::openssh_import_preview,
-            openssh::openssh_import_write,
+            import_from::import_preview,
+            import_from::import_write,
             keys::add_key,
             keys::remove_key,
             keys::forget_key_passphrase,
@@ -123,6 +194,28 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             transfer::export_connections,
             transfer::preview_import,
             transfer::import_connections,
+            containers::host_containers,
+            containers::container_action,
+            containers::open_container_session,
+            containers::local_engine,
+            containers::local_containers,
+            containers::local_container_action,
+            containers::open_local_container_session,
+            kube::host_kube_contexts,
+            kube::host_kube_namespaces,
+            kube::host_kube_workloads,
+            kube::host_kube_pods,
+            kube::open_pod_session,
+            kube::open_workload,
+            kube::forward_pod_port,
+            clusters::cluster_fields,
+            clusters::add_cluster,
+            clusters::edit_cluster,
+            clusters::open_cluster,
+            clusters::cluster_missing_values,
+            clusters::give_cluster_values,
+            kube::local_kubectl,
+            kube::input_groups,
             settings::get_settings,
             settings::settings_limits,
             settings::save_settings,
@@ -146,13 +239,22 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         ])
         .events(tauri_specta::collect_events![
             settings::SettingsChanged,
+            at_hand::AtHandChanged,
             connections::ConnectionsChanged,
             sessions::SessionEvent,
             prompts::PromptEvent,
             update::UpdateProgress,
             windows::TabsArriving,
             windows::WindowsChanged,
-            windows::WindowCloseRequested
+            windows::WindowCloseRequested,
+            transfers::TransferChanged,
+            transfers::TransfersCleared,
+            edits::EditChanged,
+            forwards::ForwardChanged,
+            forwards::ForwardsCleared,
+            tools::ToolChanged,
+            tools::ToolsCleared,
+            runner::RunChanged
         ])
         .typ::<CommandError>()
 }
@@ -216,6 +318,8 @@ pub fn run() {
             x_server::at_start(app);
             // The workspace to restore (SSH-46), read before the first window asks for it.
             app.manage(workspace::WorkspaceState::start());
+            // The pinned and recent servers (SSH-137).
+            app.manage(at_hand::AtHandState::start());
             connections::watch(app.handle().clone());
             #[cfg(feature = "update-test")]
             update::run_test(app.handle().clone());
@@ -233,6 +337,14 @@ pub fn run() {
                     workspace.flush();
                 }
                 x_server::at_exit(handle);
+                // The edits' local copies go with the app (SSH-56).
+                use tauri::Manager as _;
+                if let Some(Some(core)) = handle
+                    .try_state::<Option<sessions::Sessions>>()
+                    .map(|state| state.inner().as_ref().map(sessions::Sessions::core))
+                {
+                    core.edits().close_all();
+                }
             }
         }),
         Err(e) => {

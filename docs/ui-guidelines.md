@@ -17,17 +17,23 @@ host names and paths. The goal is an interface that is calm, clear, compact and 
 each of those words is a rule:
 
 - **Calm.** Neutral surfaces and one accent. Color only carries meaning: selection, focus, the
-  primary action and status. No decorative gradients, shadows, cards or tinted panels.
+  primary action and status. The workspace is a few compact panels on the window's surface
+  (the tab strip and the terminals, as SpelaionDB's ADR-099 and ADR-106 draw its editor and
+  results); nothing else is a card, one shadow lifts the terminal, and there are no decorative
+  gradients or tinted panels.
 - **Clear.** Hierarchy comes from size, weight and space, in that order, not from boxes, lines
   or color. Each surface has one obvious primary action. State is written as text, never shown
   by color alone: a session reads "Connected", "Connecting…" or "Connection lost".
 - **Compact.** The connections, the tabs and a terminal of 120 columns fit together at
-  1280×800. Density comes from consistent heights and spacing, not from text smaller than 11px.
+  1280×800, after the panels' gaps and borders (121 columns at the default 13px font, with the
+  side panel open). Density comes from consistent heights and spacing, not from text smaller
+  than 11px.
 - **Quiet until needed.** Secondary actions appear on hover, focus or selection and are always
   reachable from the keyboard and the context menu. Advanced options start collapsed. Say
   things once.
-- **Current.** The system font, one icon set, 6px corners, thin themed scrollbars, short
-  motion, and a dark theme designed on its own terms rather than inverted.
+- **Current.** The system font, one icon set with a light stroke, 6px corners on controls and
+  8px on panels, thin themed scrollbars, short motion, and a dark theme designed on its own
+  terms rather than inverted.
 
 Start every change from the user's task and its consequences. Which host a terminal is
 connected to, through which hops, whether its input goes to one session or to a group, and
@@ -88,7 +94,7 @@ Each role is defined for both themes:
 | Surfaces | `--bg`, `--panel`, `--sidebar`, `--activity-bg` | flat; separate regions with a hairline or a change of surface, never both |
 | Text | `--fg`, `--muted`, `--faint` | `--fg` and `--muted` reach 4.5:1 on every surface they appear on; `--faint` is for placeholders and disabled text, never for information |
 | Lines | `--line`, `--line-strong` | `--line` for dividers; `--line-strong` for the borders of inputs, selects and secondary buttons, so a control is visible without hovering it |
-| Interaction | `--hover`, `--accent`, `--accent-soft`, `--accent-text` | hover is a neutral tint; a selected row or item is `--accent-soft` with `--fg` text; only the primary button is filled with the accent |
+| Interaction | `--hover`, `--accent`, `--accent-soft`, `--accent-text` | hover is a neutral tint; a selected row or item is `--accent-soft` with `--fg` text, its secondary text too (`--muted` falls under 4.5:1 on the fill); only the primary button is filled with the accent |
 | Status | `--success`, `--warning`, `--danger`, `--info`, each with `-soft` and `-fg` | always beside text or an icon; `-fg` text reaches 4.5:1 on `-soft` |
 | Tones | `--tone-{neutral,green,blue,amber,red}`, each with `-soft` and `-fg` | SpelaionDB's fixed palette, for the kinds of things the app marks (a connection's environment type, shared with SpelaionDB): no free colors, no stripes |
 | Terminal cursor | `--terminal-cursor` | the brand's lamp amber (ADR-002): the terminal's cursor and nothing else |
@@ -102,14 +108,32 @@ Each role is defined for both themes:
 
 ### Shape, depth and size
 
-- Radius: `--radius-sm` 4px (badges, chips, checkboxes), `--radius-md` 6px (buttons, inputs,
-  tabs, list and menu items) and `--radius-lg` 10px (menus, popovers, dialogs); dots and
-  spinners are round (`--radius-round`). A control that sits flush in a list or bar has no
-  radius (`border-radius: initial`).
-- The workspace is flat. Only layers above it cast a shadow: `--shadow-popover` for menus,
-  popovers and tooltips, and `--shadow-dialog` for dialogs, with `--backdrop` behind modal
-  ones. Panels, cards and buttons have no shadow. A 2px accent edge (`--edge`) is drawn as an
-  inset shadow (`--shadow-active-tab`, `--shadow-active-side`) or a pseudo-element.
+- Radius: `--radius-sm` 4px (badges, checkboxes, a segment), `--radius-md` 6px (buttons,
+  inputs, tabs, list and menu items, a selected row), `--radius-panel` 8px (the workspace's
+  panels) and `--radius-lg` 10px (menus, popovers, dialogs); dots and spinners are round
+  (`--radius-round`). A control that sits flush in a list or bar has no radius
+  (`border-radius: initial`).
+- **The workspace is panels** (SpelaionDB's ADR-099 and ADR-106): the tab strip and each pane
+  of a tab are panels on the window's `--bg`, `--space-sm` (6px) from the window's edges and
+  from each other. A panel is `--panel` inside a `--hairline` border with `--radius-panel`.
+  **The terminal is the raised panel**: it is what people came for, as SpelaionDB's results
+  are, so a pane that holds a session has a `--line-strong` border and `--shadow-panel`, the
+  only shadow in the workspace below the overlays; a server's files in a tab of their own are a
+  `--line` panel without shadow. Every pane of a split is raised alike. The terminal's own
+  colors, font and amber cursor do not change inside its panel, and the room around its rows
+  shows the terminal's background, never xterm.js's own.
+- Layers above the workspace cast a shadow: `--shadow-popover` for menus, popovers and
+  tooltips, and `--shadow-dialog` for dialogs, with `--backdrop` behind modal ones. Inside a
+  bar, the one other shadow is `--shadow-segment`, which lifts the chosen segment of a
+  segmented control off its track. Cards and buttons have no shadow.
+- **Selection is a soft fill**, never an accent edge: a selected row or item (the connections,
+  the activity bar's open view, a server's files, the containers, the command palette,
+  Settings' categories) is `--accent-soft` with `--radius-md`, inset 2–6px from its region's
+  edges so the fill never touches them, and its text, secondary text included, is `--fg`.
+  Hover is `--hover`, never the selection's fill. Keyboard focus stays the accent outline: it
+  is not selection. Two accent lines are left, and neither is a selection: the focused pane of
+  a split has its panel's border in `--accent` (where the keyboard goes), and a dragged tab's
+  landing place is a 2px edge (`--edge`, as `--shadow-drop-before` and `--shadow-drop-after`).
 - Lines are `--hairline` (1px); the focus ring is `--focus-ring` (2px).
 - Heights: `--control-sm` 24px (icon buttons in toolbars, inline controls), `--control-md`
   28px (buttons, inputs and selects) and `--control-lg` 32px (welcome and empty-state
@@ -123,10 +147,12 @@ Each role is defined for both themes:
 
 ### Icons
 
-- One outline set for the whole app: Lucide (`lucide-react`, ISC license) at 16px with its
-  default stroke, 20px in the activity bar and 24px in an empty state, in `currentColor`,
-  centered in a square target of at least 24px. An icon Lucide lacks is drawn on the same 24px
-  grid with the same stroke.
+- One outline set for the whole app: Lucide (`lucide-react`, ISC license) at 16px, 20px in the
+  activity bar and 24px in an empty state, in `currentColor`, centered in a square target of at
+  least 24px. Its stroke is 1.6 with round caps and joins (SpelaionDB's ADR-099): one constant,
+  `--icon-stroke`, which the `.icon` class that `Icon` gives every icon applies over Lucide's
+  own attributes (a number written in a component fails the build). An icon Lucide lacks is
+  drawn on the same 24px grid and gets the same stroke.
 - No text characters as icons (`+`, `×`, `⋯`, `▸`, `▾`): their size and weight change with
   the font and the system.
 - Nothing in the interface is multicolored.
@@ -150,12 +176,43 @@ the tab strip over the sessions.
 
 - **Activity bar.** One button per view of the side panel, a 20px icon with its name as
   accessible name and tooltip; the active view's button is pressed (`aria-pressed`) and marked
-  by a 2px accent edge on its left. Pressing the active one hides the side panel. Settings sits
-  at the bottom and opens the Settings dialog.
+  by the soft fill, inset 4px from the bar's ends and 6px from its sides. Pressing the active
+  one hides the side panel. Settings sits at the bottom and opens the Settings dialog. The bar
+  is a vertical toolbar (`role="toolbar"`) with one tab stop (SSH-210): the button last
+  focused, else the open view's, else the first; ↑ ↓ Home End move within it, and Tab leaves it
+  for the side panel.
 - **Side panel.** A header (`--bar-h`) with the view's name as an uppercase section label and
-  its actions at the right, the last of them "Hide side panel"; the view's content below.
-- **Tab strip.** One tab per session or view (SSH-23); while there is none it draws an empty bar
-  and no tablist (an empty tablist is a list of nothing to a screen reader).
+  its actions at the right, the last of them "Hide side panel"; the view's content below. No
+  line divides it from the workspace: the change of surface (`--sidebar` against `--bg`) does.
+- **Title bar.** The window draws its own (SSH-235), across the top, `--titlebar-h` tall on
+  `--titlebar-bg`, with a hairline under it; there is no menu bar on any system. It carries
+  exactly three things: **Servers** at the left, a button that opens the page's menu of the
+  pinned servers, the recent ones and the whole tree, each group apart (a folder is a submenu);
+  the search in the middle (`--titlebar-search-w`), a field-like button that opens the command
+  palette and shows its shortcut; and New connection with its arrow, as the side panel has it.
+  On Windows and Linux the window has no system decorations and the bar ends in minimise,
+  maximise or restore, and close: on Windows wide and flat (`--window-control-w`), the bar's
+  height, close in `--window-close-bg` under the pointer; on Linux round, as GNOME's. On macOS
+  the system's title bar is laid over the page with its title hidden: the traffic lights stay
+  native at the left (`--traffic-lights-w` keeps their room) and there are no buttons of ours.
+  Its empty space moves the window and a double click there maximises or restores it; resizing
+  from the edges is the system's. A toolbar with one tab stop (← → Home End), and the first
+  region Ctrl+F6 visits.
+- **Side panel's servers at hand.** Above the tree, the pinned servers and the recent ones under
+  their section labels, in the tree's rows (SSH-137); hidden while the filter has words, and
+  absent while there is neither.
+- **Tab strip.** One tab per session or view (SSH-23). While a tab is open it is a panel
+  (`--sidebar` inside a `--line` border, `--radius-panel`, 6px from the window's edges); while
+  there is none it draws neither border nor surface, keeps its height so nothing moves when the
+  first tab opens, and has no tablist (an empty tablist is a list of nothing to a screen
+  reader). A banner over it (a newer version, SSH-76) is a soft fill at `--radius-panel` with
+  the same 6px.
+- **The workspace** holds the tab in front: each of its panes a panel (see "Shape, depth and
+  size"), with 6px between two panes. That gap is the divider: transparent, the accent under
+  the pointer, dragged to resize, and Alt+Shift+arrows resize the focused pane from the
+  keyboard. What sits beside a session inside its pane (its server's files, its host's
+  containers, its log) is part of that panel, set apart by a `--line`, not a panel of its own.
+  With no tab open the workspace draws no border: the welcome screen stands on the window.
 - **Empty regions** say what will be there and how to get it (see "Empty states").
 
 ## What a terminal adds
@@ -196,15 +253,47 @@ the tab strip over the sessions.
 - **Toolbars.** Ghost icon buttons grouped by task, groups separated by 12px or a single
   divider, never boxed. Text buttons only for the main action or where an icon would be
   ambiguous.
-- **Tabs.** One active indicator: the `--panel` surface and a 2px accent edge. The close button
-  shows on the active tab and on hover or focus.
-- **Lists and trees** (the connections). 26px rows, a 16px icon and the name in `--text-md`.
+- **Tabs** are chips (SpelaionDB's ADR-099): `--control-md` tall with `--radius-md`; the
+  active one is `--panel` inside a `--line` border, the others have no surface (`--hover` under
+  the pointer). Every tab keeps its border's width, so none moves when it becomes active. The
+  close button shows on the active tab and on hover or focus. A tab's icon carries the same
+  status dot as the tree's (see below): green while its session is connected, amber while it
+  connects, none otherwise; its state is still written beside its name ("Connecting…",
+  "Connection lost") and in its accessible name.
+- **Split buttons.** The main action and the arrow that opens the other ways are one control
+  (SpelaionDB's ADR-106): their two parts touch, divided by a hairline (`.split-button`; on a
+  primary one the line is `--split-primary-line`). The side panel's New connection is one (SSH-196):
+  filled, `--control-sm` tall, its arrow's menu holding Import from OpenSSH…, Import from PuTTY…, Import from WinSSHTerm… and Quick connect.
+- **Segmented controls.** A choice among a few short, exclusive options is the app's one
+  segmented control, `Segmented` (`.segment-control`), as SpelaionDB's: a radio group on a
+  `--bg` track whose arrows, Home and End move the choice, the chosen option on `--panel` with
+  `--shadow-segment`, the others in `--muted`. It replaces a select of two or three options
+  (Settings' theme, side and cursor shape; the containers' Open in); a longer list stays a
+  select.
+- **Lists and trees** (the connections). 26px rows inset from the panel's edges, a 16px icon
+  and the name in `--text-md`.
   The name comes first: badges and metadata sit on the right and only take the room the name
   leaves, each shown whole or not at all. Row actions show on hover, focus and selection, and
   are always in the context menu.
+- **The connections are one tree** (SSH-196, SpelaionDB's ADR-099 and ADR-106). Under the
+  header comes the filter, a field with its shortcut (Ctrl+Shift+E by default) inside it while
+  it is empty; then personal folders, team folders and connections as rows of the same tree.
+  A connection with a connected session shows a dot on the corner of its icon (`.status-dot`:
+  `--status-dot` of `--success` in a `--status-dot-ring` of the surface under it); one with none
+  shows no dot at all, no muted ring. Whether it is connected is read from the core's sessions
+  (their state and the connection each was opened on, in any window), never rebuilt in the page,
+  and said in words: the icon's accessible name and the row's tooltip say "Connected" or "Not
+  connected". A team folder's state (not trusted, changes to review, out of reach: ADR-014) is
+  worded on its row and never wraps out of sight: the folder's name gives way to it. A line at
+  the bottom of the panel (`.tree-footer`) counts the open sessions. Quick connect's field shows
+  over the tree only once it is chosen (New connection's arrow, or the palette); Escape clears
+  it and then puts it away, and it goes once its session opens.
 - **Badges.** Soft: the tone's `-soft` background and `-fg` text, `--text-xs` at 600,
-  `--radius-sm`, 2px by 6px of padding, in sentence case.
-- **A session's environment type** (SSH-131, CONN-3): its name, as a badge of its tone, in its
+  `--radius-sm`, 2px by 6px of padding, in sentence case. Production's badge is the only solid
+  one (SpelaionDB's ADR-029): `--tone-*-solid` with `--tone-solid-text`, for the built-in type
+  the core names `prod` (`badgeClass`), never for a name a file writes.
+- **A session's environment type** (SSH-131, CONN-3): its name (a built-in type's in the
+  interface's language, a file's own as written: ADR-027), as a badge of its tone, in its
   tab and in its pane's header above the terminal, always as text: never told by color alone.
   With the settings (Terminal), a border of the tone around the pane (`--edge`, drawn over its
   edge; on by default) and a tint of it on the terminal's background (`TINT_SHARE` of the
@@ -215,19 +304,41 @@ the tab strip over the sessions.
   error under the field in red with an icon, saying what is wrong and how to fix it, keeping
   what was typed. A compact technical control without a visible label has an accessible name.
   Group fields with a heading and space rather than boxes.
-- **Dialogs.** 400, 560 or 760px wide, 20–24px of padding, a `--text-lg` title and at most one
-  sentence of context before the content; the actions at the bottom right, Cancel before the
-  primary action.
+- **Dialogs** (SSH-197, SpelaionDB's ADR-100 point 4 and ADR-102): every modal and
+  confirmation has the one frame `Dialog` draws (`.dialog-frame`): 400, 560 (a short form) or
+  760px wide, `--radius-lg`, `--shadow-dialog` over `--backdrop`. Its header holds the
+  `--text-lg` title, at most one muted sentence of context (`description`) and a close button at
+  the top right that does what Escape does (it comes last in the DOM, so the first field or the
+  safe choice keeps the focus). The body, 24px from the edges, scrolls; it is grouped by space,
+  a 1px `--line` between groups (`DialogGroup`), never boxes or bordered fieldsets; a few
+  exclusive options are the segmented control. Its `.dialog-actions` are the footer bar: the
+  dialog's width, under a `--line` on `--panel`, kept in sight while the body scrolls, with a
+  secondary path at the left as a text button (`.dialog-actions-start`, `--accent` on `--panel`)
+  and Cancel then the action at the right. The connection editor and Settings keep their size
+  (ADR-102 point 3); Settings keeps its own panel header. A security prompt (a host key, a team
+  folder's review, a password) keeps every word, choice and default: only its frame is this one.
 - **Settings** is a floating dialog, as in SpelaionDB (SSH-154): 760px wide over the backdrop, a
   header with its title and a close button, the categories in a list on the left and the chosen
   one on the right. Changes apply and save as they are made: there is no Save button. Escape and
   Ctrl+W close it; while it is open the app's shortcuts do not act behind it. It opens on the
   category last shown, or on one a command or link asks for.
+- **Full pages.** The app has none today: the keys and agents, known hosts and agents' audit
+  views are Settings' categories, and Settings stays a modal (SpelaionDB's ADR-102 point 3). A
+  view that opens in place of the workspace would follow SpelaionDB's ADR-100 point 5: a header
+  with its `--text-xl` title, one sentence and its state at the right; its sections as the
+  segmented control; its content in `--line` panels without shadow, each with a 40px header.
 - **Menus.** `--radius-lg`, `--shadow-popover`, 4px of padding, 26px items with a
   `--radius-md` hover, shortcuts right-aligned in `--muted`, 1px separators; destructive items
   come last, in red. Items come in groups by task, the most used first.
 - **Empty states.** Centered in their region: an optional 24px icon in `--muted`, a one-line
   title, one sentence and at most one primary action. No illustrations.
+- **The welcome screen** (SSH-197, SpelaionDB's ADR-100 point 3 and ADR-106 point 3) is the
+  workspace with no tab open: a column of `--welcome-w` (520px) centered straight on the window,
+  with no panel. The title in `--text-2xl`, one sentence, the welcome commands at
+  `--control-lg` (New connection primary, then Quick connect and Open a team folder, each run as
+  the palette runs it, with its keys inside the button when it has some) and one muted line of
+  the palette's and the side panel's keys. It lists nothing: the app keeps no recent
+  connections.
 - **Scrollbars.** Thin and themed in every scrolling region: a transparent track and a thumb
   from a token that widens on hover. One global rule in `styles.css` draws them from the
   `--scrollbar-*` tokens; a region never sets its own `scrollbar-width` or `scrollbar-color`,
@@ -241,14 +352,24 @@ in. A new action is added to this table in the same change.
 
 | Place | What goes there | Today |
 |---|---|---|
-| Activity bar | the side panel's views; Settings at the bottom, which opens its dialog | Connections, Settings |
-| The side panel, over the tree | quick connect (SSH-38) | the field: Enter opens a tab, Escape clears it |
+| Activity bar | the side panel's views; Settings at the bottom, which opens its dialog | Connections, Transfers (with the count of jobs still working), Forwards (with the count of forwards working), This machine's containers (only where Docker or Podman is on the PATH, SSH-183), Kubernetes (only where the settings' `kubectl` is found, SSH-101), Settings |
+| This machine's containers (SSH-183) | each container of this machine's engine | Shell, Logs (each in a tab of its own), Start, Stop, Restart (each asked once); Ask again and Hide side panel in its header |
+| A host's Kubernetes (SSH-100), beside a pane | a context and a namespace of the host's `kubectl`; each workload; each pod of the chosen workload | Open all (each running pod in a pane of one tab, one input group; asked first on a guarded server); Shell, Logs (in a pane beside or a tab); Ask again and Close in its header. Opened from the tab's menu ("Kubernetes") or the palette |
+| Kubernetes, the person's clusters (SSH-101), a view of the side panel | a context and a namespace of the settings' `kubectl`; each workload; each pod of the chosen workload, which a filter narrows | Open all (each running pod in a pane of one tab, one input group); Shell, Logs (each in a tab of its own); Forward a port… (listed in Forwards, stopped there); Ask again and Hide side panel in its header. The arrows move in a list, Enter opens (a pod's shell, a workload's pods), the arrow down goes from the filter to the pods, Escape hides the view. It shows and opens: nothing edits, deletes or deploys |
+| A pane's header | its environment type, and its input group's marker on every member (ADR-009) | the group's size, and how many are not connected; nothing to press |
+| The forwards view (SSH-68) | each forward | Stop; Clear stopped and failed in its header |
+| The transfers panel (SSH-55) | each job of the queue | Pause, Resume, Try again (a failed one), Cancel; Clear finished in its header |
+| A server's files (SSH-53), an entry or the folder | what acts on that entry, or on the folder | Open, Download, Rename…, Permissions…, New folder…, Refresh, Delete… |
+| The side panel, over the tree | quick connect (SSH-38) | the field, once chosen: Enter opens a tab, Escape clears it and then puts it away |
 | A quick connection's tab | that connection | Save connection… (the connection editor, filled with what was typed) |
-| Side panel header | the view itself | New connection…, Network profiles…, Open team folder…, Import from OpenSSH… (SSH-167: a preview and the report before anything is written), Hide side panel |
+| Side panel header | the view itself | Network profiles…, Open team folder…, New connection… (the primary action, a split button: its arrow's menu holds Import from OpenSSH…, Import from PuTTY… and Import from WinSSHTerm…, SSH-167 and SSH-70: a preview and the report before anything is written, and Quick connect), Hide side panel; under it the tree's filter, with its shortcut |
 | A server's editor | the server, and what it goes through | Test connection (saves first), Network profiles… in its Route section |
 | A network profile's editor | that profile | Test connection (saves first), Delete… |
-| A connection's menu (right click, the menu key, Shift+F10, or its row's "…") | what acts on that connection | Open, Edit…, Duplicate, Move to…, Delete… |
-| A folder's menu in the tree | the folder | Expand or Collapse |
+| A connection's menu (right click, the menu key, Shift+F10, or its row's "…") | what acts on that connection | Open, Open files (SSH-53), Start forwards (SSH-68), Pin or Unpin (SSH-137), Edit…, Duplicate, Move to…, Delete… |
+| The side panel, above the tree (SSH-137) | the pinned and recent servers | Enter or a double click opens one (a team folder's server with changes to review shows the review first); its menu is the connection's |
+| The title bar (SSH-235) | the window | Servers (the pinned servers, the recent ones and the whole tree; picking one opens it as the side panel does), the search (the command palette), New connection and its arrow (Import from OpenSSH…, Import from PuTTY…, Import from WinSSHTerm…, Quick connect); on Windows and Linux minimise, maximise or restore, and close |
+| A folder's menu in the tree | the folder | Expand or Collapse; Run a command on its servers… (SSH-139) |
+| The servers chosen in the tree (SSH-230) | several servers at once: Ctrl+click (⌘ on macOS) adds or takes away one, Shift+click every server from the anchor; a plain click chooses one again | the menu of any of them: Open all as tabs, as a grid, as a grid typing into all |
 | The tree itself | moving a server | drag a server onto a folder, or onto the tree's empty space for the top (the same as Move to…) |
 | Tab strip | sessions and their tabs: a middle click closes, dragging reorders, dropping a tab outside its window moves it to a new one (SSH-41) | Close |
 | A tab's menu (right click, the menu key, Shift+F10) | what acts on that tab | Rename…, Duplicate, Reconnect, Connection log (SSH-156), Split to the right, Split down, Tile panes (a split tab), Move to new window, Move to (each other window, by its title), Close other tabs, Close |
@@ -258,6 +379,11 @@ in. A new action is added to this table in the same change.
 | A terminal's menu (right click, unless Settings makes it paste) | what acts on that terminal's view | Copy, Paste, Select all, Search… (SSH-49), Clear |
 | A terminal's output | its links | Ctrl+click (⌘ on macOS) opens an http or https link in the system's browser |
 | Settings' Color schemes | the schemes | Duplicate, a scheme's colors, Save scheme, Undo changes, Delete… |
+| The command bar (SSH-44), under the workspace | one line for the sessions ticked, in any window, without a group | a box per session; Send line (asks first, naming them, when a production server is ticked); Close the command bar |
+| The snippet bar (SSH-73), above the workspace, when a snippet is pinned | the snippets pinned as buttons | a snippet's button sends it to the session in front (its dialog opens when it cannot go straight) |
+| A snippet's dialog (SSH-73), from the palette | where one snippet goes | This session / Its input group / Sessions I choose; the line each session will get, or why none gets it (a value someone else wrote, SSH-245); Send (asks first, naming them, for a production server) |
+| The command runner (SSH-139), from the palette or a folder's menu | one command on many servers | filter, Tick those shown, Untick all; a snippet; Review (each server's line, those that ask first apart; a value someone else wrote refuses the whole run, saying which and why); Run it (asks apart for those); a row's Output and Run again; Save; Stop; Close (its results are let go) |
+| Settings' Snippets | the person's snippets | search; Add a snippet; a snippet's Edit and Delete…; Export, Import |
 
 - An option of one connection belongs in its form, one of one session in that session's tab,
   one of the whole app in Settings.
@@ -269,8 +395,8 @@ in. A new action is added to this table in the same change.
 - **Every command is in the command palette** (Ctrl+Shift+P, SSH-47), with its keys. The
   commands and their default keys live in `src/keymap.ts`; the person changes them in Settings'
   Shortcuts, saved in `[shortcuts]` of `ssh/settings.toml`, so they survive a restart. Two
-  commands never share keys, and the keys below that are not a command's (the panes', the
-  windows', a list's) cannot be given to one.
+  commands never share keys, and the keys below that are not a command's (the panes', a
+  list's) cannot be given to one.
 - Keys are never in a translation: a text that mentions a key interpolates it (`{{shortcut}}`),
   written for the reader's system (`Ctrl+B`, `⌘B` on macOS), and a tooltip names the keys in
   force, not the defaults.
@@ -287,18 +413,22 @@ in. A new action is added to this table in the same change.
 
 | Where | Keys |
 |---|---|
-| Anywhere, a terminal focused or not (the person can change them) | Ctrl+Shift+P the command palette; F11 full screen; Ctrl+, open Settings |
+| Anywhere, a terminal focused or not (the person can change them) | Ctrl+Shift+P the command palette; F11 full screen; Ctrl+, open Settings; Ctrl+Shift+N a new, empty window; Ctrl+Shift+M move the focused pane (the tab, when it is not split) to a new window, its session kept (SSH-41, SSH-179); Ctrl+Shift+E the connections' filter (the side panel shows them if it showed something else); Ctrl+F6 and Ctrl+Shift+F6 the next and previous region (SSH-209: the title bar, the activity bar, the side panel, the tab strip or the welcome screen, then the focused pane's terminal, files, this computer's files, containers or Kubernetes, around the ends; each region takes the focus back where it had it last; not while a dialog is open). Not F6: a focused terminal keeps the plain function keys for its programs (Midnight Commander's Move, htop's sort), and that matters more than matching VS Code and the browsers. F6 can be chosen in Settings' Shortcuts |
 | Anywhere but a focused terminal (the person can change them) | Ctrl+B hide the side panel, or bring it back; Ctrl+W close the tab in front (asking first when its session is live); Ctrl+PageDown and Ctrl+PageUp the next and previous tab |
-| Commands with no keys by default, in the palette | New connection, Quick connect, Open a team folder, Network profiles, Import from OpenSSH, Rename, Duplicate and Reconnect the tab, Tile the panes, Keys and agents, Known hosts, Show or hide the server's files (each can be given keys); Search the scrollback, with the terminal's own Ctrl+Shift+F (⌘F), which no command can take |
-| The command palette | type to filter by words; ↑ ↓ select; Enter runs; Escape closes |
+| Commands with no keys by default, in the palette | New connection, Quick connect, Servers menu (it opens the title bar's Servers menu), Open a team folder, Network profiles, Import from OpenSSH, Import from PuTTY, Import from WinSSHTerm, Rename, Duplicate and Reconnect the tab, Tile the panes, Keys and agents, Known hosts, Show or hide the server's files, Show or hide the transfers, Show or hide the forwards, Show or hide this machine's containers (only where it has an engine), New local shell, Local shell beside the pane, Show or hide the command bar, Run a command on several servers (each can be given keys); Search the scrollback, with the terminal's own Ctrl+Shift+F (⌘F), which no command can take |
+| The command palette | before anything is typed, the pinned and recent servers first (SSH-137); type to filter the commands by words; ↑ ↓ select; Enter runs or opens; Escape closes |
+| The command bar's line | Enter sends it to the sessions ticked; ↑ ↓ the lines sent before (never sent on their own); Escape closes the bar |
+| The pinned and recent servers, focused | ↑ ↓ Home End select; Enter (or a double click) opens; the menu key or Shift+F10 the server's menu |
 | Settings' Shortcuts | Change… then the new keys (Escape cancels); No shortcut; Default |
+| The activity bar, focused (SSH-210) | ↑ ↓ the next and previous button, around the ends; Home End the first and last; Enter or Space presses it; Tab goes on to the side panel |
+| Settings' categories, focused (SSH-210) | ↑ ↓ choose the next and previous category, around the ends; Home End the first and last; Tab goes on to the category's first field |
 | The Settings dialog | Escape, or the keys of "Close the tab", close it; the app's other shortcuts do nothing while it is open |
-| Windows (SSH-41, not changeable) | Ctrl+Shift+N a new window; Ctrl+Shift+M move the tab to a new window |
-| A split tab, a terminal focused or not (Windows Terminal's keys) | Alt+Shift+Plus split to the right, Alt+Shift+Minus split down; Alt+arrows move the focus; Alt+Shift+arrows resize; Ctrl+Alt+arrows swap with the pane on that side; Ctrl+Shift+Enter the focused pane fills the tab, or goes back; Ctrl+Shift+W closes the focused pane (asking first when its session is live) |
-| Anywhere, a terminal focused or not (SSH-41) | Ctrl+Shift+M moves the focused pane (the tab, when it is not split) to a new window, its session kept; Ctrl+Shift+N opens a new, empty window |
+| A split tab, a terminal focused or not (Windows Terminal's keys) | Alt+Shift+Plus split to the right, Alt+Shift+Minus split down; Alt+arrows move the focus; Alt+Shift+arrows resize; Ctrl+Alt+arrows swap with the pane on that side; Ctrl+Shift+Enter the focused pane fills the tab, or goes back; Ctrl+Shift+W closes the focused pane (asking first when its session is live); Ctrl+Shift+K shows the focused pane's host's containers beside it, or hides them |
+| The containers' panel, a host's or this machine's | ↑ ↓ Home End select; Enter opens the selected container's shell; ↓ from the filter goes into the list; Escape closes the panel |
 | A focused terminal | every key is the terminal's, except the split panes' keys above, Ctrl+Shift+F (⌘F) search the scrollback, Ctrl+Shift+C copy (Windows: also Ctrl+C while text is selected; macOS: ⌘C) and the system's paste, which asks first for several lines |
 | The tab strip, focused | ← → the next and previous tab; Shift+← → move the tab; Home End the first and last |
-| The connection tree, focused | ↑ ↓ Home End select; → opens a folder, then goes into it; ← closes it, or goes to the folder above; Enter (or a double click) opens a server, or opens and closes a folder; F2 edit; Delete delete, after its confirmation; the menu key or Shift+F10 the row's menu; Escape cancels a drag |
+| The connection tree, focused | ↑ ↓ Home End select; → opens a folder, then goes into it; ← closes it, or goes to the folder above; Enter (or a double click) opens a server, or opens and closes a folder; F2 edit; Delete delete, after its confirmation; the menu key or Shift+F10 the row's menu; Escape cancels a drag; Shift+↑ ↓ Home End choose every server from the anchor (SSH-230); Ctrl+↑ ↓ Home End (⌘ on macOS) move without changing what is chosen; Ctrl+Space adds or takes away the server in focus |
+| A server's files, focused (SSH-53) | ↑ ↓ Page Up Page Down Home End select; Enter opens a folder; Backspace the folder above; F2 rename; Delete delete, after its confirmation; F5 refresh; Ctrl+Shift+N new folder; Ctrl+. hidden files; the menu key or Shift+F10 the entry's menu |
 | The tree's filter | Enter opens the selected match, else the first; ↓ goes into the tree; Escape clears it |
 
 ## Dialogs and confirmations
@@ -366,15 +496,32 @@ Connecting through hops, transfers and listing a remote folder follow the same r
   logical tab order and keyboard behavior matching their role.
 - Keyboard focus is a `--focus-ring` `--accent` outline with a matching offset (inset in dense
   bars) on every focusable element. Never rely on hover alone.
+- **The focus goes back where it was** (SSH-79): a dialog, the palette or Settings, once
+  closed, gives it back to what had it before (the terminal the person was typing in, the
+  button that opened it), unless a command it ran focused something on purpose. `Dialog` does
+  it for every dialog; a menu gives it back to its row or button.
+- **One tab stop per group of controls** (SSH-210): a toolbar, a tablist, a list or a tree is
+  entered and left with one Tab, and its own keys move within it. The activity bar, Settings'
+  categories, the tab strip, the connection tree, the containers' list and the segmented
+  control are such groups; a new toolbar or tablist takes the arrows, Home and End from
+  `src/roving.ts`.
+- **A focused terminal keeps Tab** for the shell. The keyboard leaves it, and comes back to it,
+  with Ctrl+F6 and Ctrl+Shift+F6, which move the focus from region to region (SSH-209), or
+  through a command's keys: Ctrl+Shift+E (the connections' filter, from which Tab goes on to the
+  tree, the tab strip and the pane), Ctrl+Shift+P or Ctrl+,.
 - Respect reduced motion. Do not use color as the sole indicator of status or risk.
 - **Every text of the interface has a key in English and Spanish** (PLAT-3), under
   `apps/desktop/src/locales/{en,es}/`, one file per namespace. No text is written in a
   component, in CSS or in a Tauri command's message meant for the page. The language is the
   settings' choice (Settings, Appearance): the system's by default (the first of its languages
   that the app has, or English), English or Spanish, applied at once in every window. A
-  language's own name is written in that language in the choice ("English", "Español"). The
-  details the core and the configuration give are still in English until they are typed
-  (SSH-153). Allow for longer translations: Spanish runs about a third longer.
+  language's own name is written in that language in the choice ("English", "Español"). What
+  the core and the configuration report is worded from its type and values, never shown as
+  their English sentence (SSH-153): a session that did not connect and a connection test's
+  failed part (`FailureKindItem`), a file that does not load (`FileProblemItem`), a refused
+  save, move or delete (`RefusalItem`). Only what a server or the system said stays in its own
+  words, inside a sentence of ours; a `detail` not typed yet is shown as given. Allow for longer
+  translations: Spanish runs about a third longer.
 
 ## Checks in the build
 
@@ -389,7 +536,15 @@ Connecting through hops, transfers and listing a remote folder follow the same r
 - `scripts/check-ui-tokens.mjs`: no color, length, radius, shadow, z-index, duration, weight other
   than 400 and 600, or `!important` outside the token blocks, and no color, length, numeric size
   or literal inline style in a component.
-- `node --test`: the checks' own tests and the page's logic that needs no window.
+- `node --test`: the checks' own tests and the page's logic that needs no window. Among them
+  `scripts/contrast.test.mjs` reads the tokens of both themes and checks the soft selection over
+  every surface it sits on (`--fg` and `--danger-fg` at 4.5:1, a `--muted` icon at 3:1), the
+  tabs' and segments' text, and the focused pane's border; and that no accent-edge selection
+  token comes back.
+
+The smoke test adds, on the welcome screen, the connection editor, the server's key prompt, a
+connected session and Settings (`smoke/a11y.mjs`, SSH-79): every control a person can reach has
+a name, and every text reaches 4.5:1 (3:1 when large) on what it is drawn on.
 
 ## App icon
 

@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { SessionStateItem, WindowItem } from "../bindings";
+import type { KeyExchangeItem, SessionStateItem, WindowItem } from "../bindings";
+import { exchangesLine } from "../keyExchange";
 import { hasFiles, sessionOf, type Tab, type Tabs } from "../connections";
-import { canReconnect, isTrouble, sayText, shortState, stateText } from "../sessionState";
+import { badgeClass, environmentName } from "../environment";
+import { canReconnect, isTrouble, sayText, sessionDot, shortState, stateText } from "../sessionState";
 import { tabLabel } from "../tabs";
 import { outsideWindow } from "../windows";
 import { Icon } from "./Icons";
@@ -24,6 +26,7 @@ type Drag = { readonly id: number; readonly x: number; readonly moving: boolean;
 export function TabStrip({
   tabs,
   states,
+  exchanges,
   remoteTitles,
   onActivate,
   onClose,
@@ -34,16 +37,24 @@ export function TabStrip({
   onToggleFiles,
   onMove,
   onSplit,
+  onLocalShellBeside,
   onTile,
+  onContainers,
+  onPods,
   splitTabs,
   windows,
   onMoveToWindow,
   onLog,
+  groupMenu,
+  gridMenu,
+  groupOfTab,
 }: {
   tabs: Tabs;
   /** Each session's state, as the core announced it. */
   states: ReadonlyMap<number, SessionStateItem>;
   /** The settings let a server's title name its tab. */
+  /** The key exchange each hop of each session agreed (AUTH-10). */
+  exchanges: ReadonlyMap<number, readonly KeyExchangeItem[]>;
   remoteTitles: boolean;
   onActivate: (id: number) => void;
   onClose: (id: number) => void;
@@ -57,8 +68,14 @@ export function TabStrip({
   onMove: (id: number, to: number) => void;
   /** Splits the tab's focused pane beside it (`row`) or below it (`column`), SSH-40. */
   onSplit: (id: number, direction: "row" | "column") => void;
+  /** Opens a shell of this computer in a pane beside the tab's focused pane (SSH-108). */
+  onLocalShellBeside: (id: number) => void;
   /** Lays a split tab's panes out as an even grid. */
   onTile: (id: number) => void;
+  /** Shows its host's containers beside the tab's focused pane (SSH-95). */
+  onContainers: (id: number) => void;
+  /** Shows its host's Kubernetes beside the tab's focused pane (SSH-100). */
+  onPods: (id: number) => void;
   /** The tabs that are split into panes. */
   splitTabs: ReadonlySet<number>;
   /** The app's other windows, which a tab can be moved to. */
@@ -67,6 +84,13 @@ export function TabStrip({
   onMoveToWindow: (id: number, to: string | null) => void;
   /** Opens or closes the session's connection log (SSH-156). */
   onLog: (id: number) => void;
+  /** The menu's items for input groups (SSH-43): a new group, joining one, leaving. */
+  groupMenu: (id: number) => MenuItem[];
+  /** The menu's items for a grid (SSH-138): gathering the tabs, spreading it, its rows and
+   *  columns in the input group. */
+  gridMenu: (id: number) => MenuItem[];
+  /** The input group a session of the tab is in, if any: the tab says it too. */
+  groupOfTab: (id: number) => number | null;
 }) {
   const { t } = useTranslation("shell");
   const [menu, setMenu] = useState<{ readonly tab: Tab; readonly x: number; readonly y: number } | null>(null);
@@ -105,14 +129,19 @@ export function TabStrip({
     };
   });
 
-  if (tabs.tabs.length === 0) return <div className="tab-strip" />;
+  if (tabs.tabs.length === 0) return <div className="tab-strip tab-strip-empty" />;
 
   const menuItems = (tab: Tab): MenuItem[] => [
     { id: "rename", label: t("tabs.rename"), onSelect: () => onRename(tab.id) },
     { id: "duplicate", label: t("tabs.duplicate"), onSelect: () => onDuplicate(tab.id) },
     { id: "splitRight", label: t("panes.splitRight"), onSelect: () => onSplit(tab.id, "row") },
     { id: "splitDown", label: t("panes.splitDown"), onSelect: () => onSplit(tab.id, "column") },
+    { id: "localShellBeside", label: t("localShell.beside"), onSelect: () => onLocalShellBeside(tab.id) },
+    ...groupMenu(tab.id),
     { id: "tile", label: t("panes.tile"), disabled: !splitTabs.has(tab.id), onSelect: () => onTile(tab.id) },
+    ...gridMenu(tab.id),
+    { id: "containers", label: t("containers.menu"), disabled: tab.quick !== null || tab.container !== null || tab.pod !== null || tab.protocol !== "ssh", onSelect: () => onContainers(tab.id) },
+    { id: "pods", label: t("pods.menu"), disabled: tab.quick !== null || tab.container !== null || tab.pod !== null || tab.protocol !== "ssh", onSelect: () => onPods(tab.id) },
     {
       id: "reconnect",
       label: t("tabs.reconnect"),
@@ -182,7 +211,12 @@ export function TabStrip({
         const state = session === null ? undefined : states.get(session);
         const stateLine = state ? stateText(state) : null;
         const short = state ? shortState(state) : tab.session.kind === "opening" ? { key: "session.short.opening" } : null;
-        const title = stateLine ? t("tabs.withState", { name, state: sayText(t, stateLine) }) : name;
+        const dot = tab.session.kind === "noTerminal" ? null : sessionDot(state, tab.session.kind === "opening");
+        const inGroup = groupOfTab(tab.id);
+        const stated = stateLine ? t("tabs.withState", { name, state: sayText(t, stateLine) }) : name;
+        // The key exchange of each hop, and whether it is post-quantum (AUTH-10).
+        const agreed = session === null ? null : exchangesLine(t, exchanges.get(session) ?? []);
+        const title = agreed === null ? stated : t("tabs.withKeyExchange", { title: stated, exchanges: agreed });
         const dropBefore = drag?.moving && drag.to === index;
         const dropAfter = drag?.moving && drag.to === index + 1 && index === tabs.tabs.length - 1;
         return (
@@ -215,10 +249,22 @@ export function TabStrip({
                 if (event.button === 1) onClose(tab.id);
               }}
             >
-              <Icon name={state && isTrouble(state) ? "error" : tab.session.kind === "noTerminal" ? "folder" : "session"} />
+              {/* A dot on its icon only while it is connected (green) or connecting (amber), as in
+                  the tree (SSH-196); its state is said in words beside it and in its name. */}
+              <span className="session-icon">
+                <Icon name={state && isTrouble(state) ? "error" : tab.session.kind === "noTerminal" ? "folder" : "session"} />
+                {dot !== null && <span className="status-dot" data-dot={dot} />}
+              </span>
               <span className="tab-name">{name}</span>
               {/* Its environment type, always as text (SSH-131): never by color alone. */}
-              {tab.environment && <span className={`badge tone-${tab.environment.tone}`}>{tab.environment.name}</span>}
+              {tab.environment && <span className={badgeClass(tab.environment)}>{environmentName(t, tab.environment.name)}</span>}
+              {/* The input group it is in, as text and with its marker (SSH-43, WORK-4). */}
+              {inGroup !== null && (
+                <span className="badge tone-blue group-mark" data-group={inGroup}>
+                  <Icon name="inputGroup" />
+                  <span>{t("groups.short", { group: String(inGroup) })}</span>
+                </span>
+              )}
               {short && <span className={state && isTrouble(state) ? "tab-state tab-state-trouble" : "tab-state"}>{t(short.key)}</span>}
             </button>
             <button

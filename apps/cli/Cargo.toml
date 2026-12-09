@@ -22,3 +22,9 @@ tokio = { workspace = true, features = ["rt-multi-thread"] }
 
 [dev-dependencies]
 tempfile = "3"
+# The MCP threat model's end-to-end test (SSH-65): a real client against this binary.
+rmcp = { version = "3.12", default-features = false, features = ["client", "transport-io"] }
+serde_json = "1"
+spelaionssh-store.workspace = true
+spelaionssh-testing.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "process", "time"] }

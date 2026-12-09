@@ -32,11 +32,14 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same branch or pull request replaces a run still going; on `main`
-# every run finishes.
+# A newer push to a pull request's branch replaces its run still going. A push to `dev` or
+# `main` runs to the end: it is the only run with macOS, and with the merge queue landing a pull
+# request every few minutes, replacing it meant macOS on `dev` almost never finished (19 of 30
+# push runs cancelled, December 2026). Pushes that arrive meanwhile wait, and only the newest
+# of them runs next.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 # Careful with new variables here: rust-cache makes every one that starts with CARGO, RUST or
 # CC part of its key, so adding one starts the caches from scratch.
@@ -71,14 +74,16 @@ jobs:
     strategy:
       # One system failing does not hide what the others say.
       fail-fast: false
-      # macOS runs on every pull request and on every push to `dev` and `main`, but not in the
-      # merge queue. GitHub's macOS runners are short (2026-12-03: jobs "not acquired by Runner
-      # of type hosted even after multiple attempts" and cancelled after 20-30 minutes), and in
-      # the queue each such cancellation drops the entry with nothing wrong in its code. The
-      # pull request's own run has already passed on macOS; what two pull requests break only on
-      # macOS together shows in the run of the push to `dev` that merges them.
+      # macOS runs on every push to `dev` and `main` and on a release's pull request into `main`,
+      # but not on a pull request into `dev` nor in the merge queue. GitHub's macOS runners are
+      # short (2026-12-03 and again 2026-12-08: jobs "not acquired by Runner of type hosted even
+      # after multiple attempts" and cancelled after 15-30 minutes, without running a step), and
+      # each such cancellation failed "CI passed" with nothing wrong in the code. The owner chose
+      # on 2026-12-08 to take the risk: what breaks only on macOS shows in the run of the push to
+      # `dev` that merges it, which the coordinator reads, and at the latest in the release's
+      # pull request and the Release workflow, where macOS is still required.
       matrix:
-        os: ${{ fromJSON(github.event_name == 'merge_group' && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest", "windows-latest", "macos-latest"]') }}
+        os: ${{ fromJSON((github.event_name == 'push' || (github.event_name == 'pull_request' && github.base_ref == 'main')) && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -219,6 +224,25 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
           command: check
+      # The same for the page's npm packages, which are bundled into the app (SSH-226): an
+      # advisory in a package the app ships fails, as a RustSec one does. `npm audit` reads the
+      # lock file and needs nothing installed.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Advisories of the page's npm packages
+        working-directory: apps/desktop
+        run: npm audit --omit=dev
+      # The build's own tools (Vite, TypeScript, the smoke test's drivers) never reach the app:
+      # an advisory there is shown on the run, and does not fail it.
+      - name: Advisories of the build's npm tools (reported, not failing)
+        working-directory: apps/desktop
+        shell: bash
+        run: |
+          if ! npm audit --include=dev > audit.txt; then
+            echo "::warning title=npm advisory in a build tool::$(tail -n 1 audit.txt)"
+            cat audit.txt >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   frontend:
     name: App · ${{ matrix.name }} · frontend build

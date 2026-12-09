@@ -8,28 +8,58 @@
 //! Exit codes: 0 when it passes, 1 when it found an error (or, with `--strict`, a warning), 2
 //! when it could not check (no team folder, a wrong argument).
 //!
-//! `spelaionssh import openssh [--write] [<config>]` (CONN-7, SSH-69) reads an OpenSSH client
-//! configuration, `~/.ssh/config` by default, and says which servers and network profiles it
-//! gives and everything it does not import. With `--write` it writes them into the personal
-//! folder, under `openssh/`, keeping every file already there. Exit codes: 0 when it read the
-//! file (and, with `--write`, wrote all it could), 1 when a file could not be written, 2 when
-//! the file could not be read.
+//! `spelaionssh import openssh|putty|winsshterm [--write] [<file>]` (CONN-7, SSH-69, SSH-70)
+//! reads another program's connections: an OpenSSH client configuration, `~/.ssh/config` by
+//! default; PuTTY's saved sessions, a registry export (`.reg`) or their folder,
+//! `~/.putty/sessions` by default away from Windows; WinSSHTerm's `connections.xml`. It says
+//! which servers and network profiles they give and everything it does not import. With
+//! `--write` it writes them into the personal folder, under a folder named after the program,
+//! keeping every file already there. Exit codes: 0 when it read the source (and, with
+//! `--write`, wrote all it could), 1 when a file could not be written, 2 when the source could
+//! not be read.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use spelaionssh_config::{
-    CheckReport, Finding, OpenSshImport, check_team_folder, import_openssh, personal_folder,
-    save_openssh_import,
+    CheckReport, ConnectionImport, Finding, check_team_folder, import_openssh, import_putty,
+    import_winsshterm, personal_folder, putty_sessions_from_dir, putty_sessions_from_reg,
+    save_import,
 };
 
-/// Where an import goes: `servers/openssh/` and `tunnels/openssh/` of the personal folder.
-const IMPORT_FOLDER: &str = "openssh";
+/// The program whose connections are imported. Each goes under a folder of its name in
+/// `servers/` and `tunnels/` of the personal folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Source {
+    OpenSsh,
+    Putty,
+    WinSshTerm,
+}
+
+impl Source {
+    fn name(self) -> &'static str {
+        match self {
+            Self::OpenSsh => "openssh",
+            Self::Putty => "putty",
+            Self::WinSshTerm => "winsshterm",
+        }
+    }
+
+    /// What is read when no file is named, under the home folder; `None` where it must be.
+    fn default_file(self) -> Option<&'static [&'static str]> {
+        match self {
+            Self::OpenSsh => Some(&[".ssh", "config"]),
+            Self::Putty if cfg!(windows) => None,
+            Self::Putty => Some(&[".putty", "sessions"]),
+            Self::WinSshTerm => Some(&["Documents", "WinSSHTerm", "config", "connections.xml"]),
+        }
+    }
+}
 
 const USAGE: &str = "\
 Usage: spelaionssh check [--strict] [<repository>]
        spelaionssh mcp
-       spelaionssh import openssh [--write] [<config>]
+       spelaionssh import openssh|putty|winsshterm [--write] [<file>]
 
 `mcp` serves the connections you allowed agents to use to an MCP client, over standard input
 and output. Every call is checked against your ssh/agents.toml and recorded in your audit; it
@@ -39,14 +69,19 @@ never asks you anything.
 repository's CI and a pre-commit hook see it. It reads only the repository: not your personal
 folder, not a secret, not the keychain.
 
-`import openssh` reads an OpenSSH client configuration, ~/.ssh/config by default, and says
-which servers and network profiles it gives and everything it does not import. Nothing is
-written without --write; then they go into your personal folder, under openssh/, and a file
-already there is kept, never replaced.
+`import` reads another program's connections and says which servers and network profiles they
+give and everything it does not import:
+  openssh     an OpenSSH client configuration, ~/.ssh/config by default
+  putty       PuTTY's saved sessions: a registry export (.reg) of them, or their folder,
+              ~/.putty/sessions by default away from Windows. On Windows, export PuTTY's
+              Sessions key with the registry editor.
+  winsshterm  WinSSHTerm's connections.xml, ~/Documents/WinSSHTerm/config/ by default
+Nothing is written without --write; then they go into your personal folder, under a folder
+named after the program, and a file already there is kept, never replaced.
 
 Options:
   --strict    warnings fail the check too
-  --write     write what `import openssh` found
+  --write     write what `import` found
   -h, --help  this help
   -V, --version";
 
@@ -58,8 +93,9 @@ enum Request {
         root: PathBuf,
     },
     Mcp,
-    /// `None`: `~/.ssh/config`.
-    ImportOpenSsh {
+    /// `None`: the source's own place.
+    Import {
+        source: Source,
         write: bool,
         file: Option<PathBuf>,
     },
@@ -113,13 +149,22 @@ fn parse(arguments: &[String]) -> Result<Request, String> {
 
 fn parse_import(arguments: &[String]) -> Result<Request, String> {
     let Some((what, rest)) = arguments.split_first() else {
-        return Err("say what to import: `spelaionssh import openssh`".into());
+        return Err(
+            "say what to import: `spelaionssh import openssh`, `putty` or `winsshterm`".into(),
+        );
     };
-    match what.as_str() {
-        "openssh" => {}
+    let source = match what.as_str() {
+        "openssh" => Source::OpenSsh,
+        "putty" => Source::Putty,
+        "winsshterm" => Source::WinSshTerm,
         "-h" | "--help" => return Ok(Request::Help),
-        other => return Err(format!("`{other}` cannot be imported yet: only `openssh`")),
-    }
+        other => {
+            return Err(format!(
+                "`{other}` cannot be imported: `openssh`, `putty` or `winsshterm`"
+            ));
+        }
+    };
+    let command = format!("import {}", source.name());
     let mut write = false;
     let mut file = None;
     for argument in rest {
@@ -127,16 +172,20 @@ fn parse_import(arguments: &[String]) -> Result<Request, String> {
             "--write" => write = true,
             "-h" | "--help" => return Ok(Request::Help),
             option if option.starts_with('-') => {
-                return Err(format!("`{option}` is not an option of `import openssh`"));
+                return Err(format!("`{option}` is not an option of `{command}`"));
             }
             path => {
                 if file.replace(PathBuf::from(path)).is_some() {
-                    return Err("`import openssh` takes one file".into());
+                    return Err(format!("`{command}` takes one file"));
                 }
             }
         }
     }
-    Ok(Request::ImportOpenSsh { write, file })
+    Ok(Request::Import {
+        source,
+        write,
+        file,
+    })
 }
 
 fn main() -> ExitCode {
@@ -152,7 +201,11 @@ fn main() -> ExitCode {
         }
         Ok(Request::Check { strict, root }) => check(&root, strict),
         Ok(Request::Mcp) => mcp(),
-        Ok(Request::ImportOpenSsh { write, file }) => import(write, file),
+        Ok(Request::Import {
+            source,
+            write,
+            file,
+        }) => import(source, write, file),
         Err(message) => {
             eprintln!("spelaionssh: {message}\n\n{USAGE}");
             ExitCode::from(2)
@@ -198,21 +251,57 @@ fn check(root: &Path, strict: bool) -> ExitCode {
     }
 }
 
-fn import(write: bool, file: Option<PathBuf>) -> ExitCode {
-    let Some(file) =
-        file.or_else(|| std::env::home_dir().map(|home| home.join(".ssh").join("config")))
-    else {
-        eprintln!("spelaionssh import: there is no home folder: name the file");
+/// What `source` gives, read from `file`.
+fn read_source(source: Source, file: &Path) -> Result<ConnectionImport, String> {
+    let shown = |error: &dyn std::fmt::Display| format!("{}: {error}", file.display());
+    let folder = source.name();
+    match source {
+        Source::OpenSsh => {
+            let text = std::fs::read_to_string(file).map_err(|error| shown(&error))?;
+            Ok(import_openssh(&text, folder))
+        }
+        Source::Putty => {
+            let mut notes = Vec::new();
+            let sessions = if file.is_dir() {
+                putty_sessions_from_dir(file)
+            } else {
+                let bytes = std::fs::read(file).map_err(|error| shown(&error))?;
+                putty_sessions_from_reg(&bytes, &mut notes)
+            }
+            .map_err(|error| shown(&error))?;
+            let mut found = import_putty(&sessions, folder);
+            notes.append(&mut found.notes);
+            found.notes = notes;
+            Ok(found)
+        }
+        Source::WinSshTerm => {
+            let text = std::fs::read_to_string(file).map_err(|error| shown(&error))?;
+            import_winsshterm(&text, folder).map_err(|error| shown(&error))
+        }
+    }
+}
+
+fn import(source: Source, write: bool, file: Option<PathBuf>) -> ExitCode {
+    let default = || {
+        let parts = source.default_file()?;
+        let mut path = std::env::home_dir()?;
+        path.extend(parts);
+        Some(path)
+    };
+    let Some(file) = file.or_else(default) else {
+        eprintln!(
+            "spelaionssh import {}: name the file: a registry export of PuTTY's sessions",
+            source.name()
+        );
         return ExitCode::from(2);
     };
-    let text = match std::fs::read_to_string(&file) {
-        Ok(text) => text,
-        Err(error) => {
-            eprintln!("spelaionssh import: {}: {error}", file.display());
+    let found = match read_source(source, &file) {
+        Ok(found) => found,
+        Err(message) => {
+            eprintln!("spelaionssh import {}: {message}", source.name());
             return ExitCode::from(2);
         }
     };
-    let found = import_openssh(&text, IMPORT_FOLDER);
     print!("{}", described(&found, &file.display().to_string()));
     if !write {
         println!("nothing written: run again with --write to write them");
@@ -222,7 +311,7 @@ fn import(write: bool, file: Option<PathBuf>) -> ExitCode {
         eprintln!("spelaionssh import: there is no personal folder");
         return ExitCode::from(2);
     };
-    let done = save_openssh_import(&personal, &found);
+    let done = save_import(&personal, &found);
     for path in &done.written {
         println!("written: {}", path.display());
     }
@@ -240,7 +329,7 @@ fn import(write: bool, file: Option<PathBuf>) -> ExitCode {
 }
 
 /// What an import found, as the command prints it: the servers, the profiles, the report.
-fn described(found: &OpenSshImport, file: &str) -> String {
+fn described(found: &ConnectionImport, file: &str) -> String {
     let mut text = String::new();
     for server in &found.servers {
         let via = match server.server.tunnel.as_deref() {
@@ -291,9 +380,10 @@ fn summary(report: &CheckReport, strict: bool) -> String {
     let counted =
         |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let what = format!(
-        "{} and {} in {}",
+        "{}, {} and {} in {}",
         counted(report.servers, "server", "servers"),
         counted(report.profiles, "network profile", "network profiles"),
+        counted(report.clusters, "cluster", "clusters"),
         report.folder.display()
     );
     match (report.errors(), report.warnings()) {
@@ -350,16 +440,34 @@ mod tests {
         assert!(parse(&args(&["mcp", "extra"])).is_err());
         assert_eq!(
             parse(&args(&["import", "openssh"])),
-            Ok(Request::ImportOpenSsh {
+            Ok(Request::Import {
+                source: Source::OpenSsh,
                 write: false,
                 file: None
             })
         );
         assert_eq!(
             parse(&args(&["import", "openssh", "--write", "my-config"])),
-            Ok(Request::ImportOpenSsh {
+            Ok(Request::Import {
+                source: Source::OpenSsh,
                 write: true,
                 file: Some(PathBuf::from("my-config"))
+            })
+        );
+        assert_eq!(
+            parse(&args(&["import", "putty", "sessions.reg"])),
+            Ok(Request::Import {
+                source: Source::Putty,
+                write: false,
+                file: Some(PathBuf::from("sessions.reg"))
+            })
+        );
+        assert_eq!(
+            parse(&args(&["import", "winsshterm", "--write"])),
+            Ok(Request::Import {
+                source: Source::WinSshTerm,
+                write: true,
+                file: None
             })
         );
         for wrong in [
@@ -368,7 +476,8 @@ mod tests {
             &["check", "--fix"][..],
             &["check", "a", "b"][..],
             &["import"][..],
-            &["import", "putty"][..],
+            &["import", "mremoteng"][..],
+            &["import", "putty", "a", "b"][..],
             &["import", "openssh", "a", "b"][..],
             &["import", "openssh", "--force"][..],
         ] {

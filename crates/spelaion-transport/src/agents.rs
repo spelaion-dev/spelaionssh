@@ -13,8 +13,9 @@ use russh::keys::HashAlg;
 use russh::keys::agent::AgentIdentity;
 use russh::keys::agent::client::{AgentClient, AgentStream};
 
-use crate::auth::{default_keys, load_key_with, public_key_of};
-use crate::{Interaction, TransportError};
+use crate::Interaction;
+use crate::KeyProblem;
+use crate::auth::{KeyLoadError, default_keys, load_key_with, public_key_of};
 
 /// An agent the app can reach on this system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -79,19 +80,17 @@ pub enum AgentState {
 /// Why a key was not loaded into an agent. Never holds a passphrase or a key.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AgentError {
-    #[error("{0}")]
-    Key(String),
+    /// The key file gave no key: why, with its path.
+    #[error("transport: {0}")]
+    Key(KeyProblem),
     #[error("the passphrase was not given")]
     Cancelled,
-    #[error("the {agent} is not running: {why}")]
-    NotRunning { agent: &'static str, why: String },
-    #[error("the {agent} refused the key: {message}")]
-    Refused {
-        agent: &'static str,
-        message: String,
-    },
-    #[error("the {agent} is not looked for on this system")]
-    NotHere { agent: &'static str },
+    #[error("the {} is not running: {why}", agent.name())]
+    NotRunning { agent: AgentKind, why: String },
+    #[error("the {} refused the key: {message}", agent.name())]
+    Refused { agent: AgentKind, message: String },
+    #[error("the {} is not looked for on this system", agent.name())]
+    NotHere { agent: AgentKind },
 }
 
 type Agent = AgentClient<Box<dyn AgentStream + Send + Unpin + 'static>>;
@@ -223,30 +222,27 @@ pub async fn add_key_file(
     ui: &Arc<dyn Interaction>,
 ) -> Result<(), AgentError> {
     if !AgentKind::on_this_system().contains(&kind) {
-        return Err(AgentError::NotHere { agent: kind.name() });
+        return Err(AgentError::NotHere { agent: kind });
     }
     // The agent first: no passphrase is asked for one that is not there.
     let mut agent = match reach(kind).await {
         Ok(agent) => agent,
         Err(AgentState::NotRunning { why } | AgentState::Failed { message: why }) => {
-            return Err(AgentError::NotRunning {
-                agent: kind.name(),
-                why,
-            });
+            return Err(AgentError::NotRunning { agent: kind, why });
         }
         Err(AgentState::Answering { .. }) => unreachable!("reach never answers with keys"),
     };
-    let key = load_key_with(path, 0, ui, &|message| TransportError::Other(message))
+    let key = load_key_with(path, 0, ui)
         .await
         .map_err(|error| match error {
-            TransportError::Cancelled => AgentError::Cancelled,
-            other => AgentError::Key(other.to_string()),
+            KeyLoadError::Cancelled => AgentError::Cancelled,
+            KeyLoadError::Problem(problem) => AgentError::Key(problem),
         })?;
     agent
         .add_identity(&key, &[])
         .await
         .map_err(|e| AgentError::Refused {
-            agent: kind.name(),
+            agent: kind,
             message: e.to_string(),
         })
 }

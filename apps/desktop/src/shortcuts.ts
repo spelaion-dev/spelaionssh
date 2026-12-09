@@ -26,10 +26,8 @@ export type PaneAction =
   | { readonly kind: "focus"; readonly side: "left" | "right" | "up" | "down" }
   | { readonly kind: "resize"; readonly side: "left" | "right" | "up" | "down" }
   | { readonly kind: "swap"; readonly side: "left" | "right" | "up" | "down" }
-  /** The focused pane (the tab, when it is not split) to a new window, SSH-41. */
-  | { readonly kind: "moveToNewWindow" }
-  /** A new, empty window. */
-  | { readonly kind: "newWindow" };
+  /** The host's containers beside the focused pane, or not (SSH-95). */
+  | { readonly kind: "containers" };
 
 /** A pane key: its modifiers (Ctrl stands for Cmd on macOS), and `e.key`. */
 export type PaneKey = {
@@ -51,8 +49,7 @@ export const PANE_KEYS: readonly PaneKey[] = [
   { ctrl: false, alt: true, shift: true, key: "-", action: { kind: "split", direction: "column" } },
   { ctrl: true, alt: false, shift: true, key: "W", action: { kind: "close" } },
   { ctrl: true, alt: false, shift: true, key: "Enter", action: { kind: "zoom" } },
-  { ctrl: true, alt: false, shift: true, key: "M", action: { kind: "moveToNewWindow" } },
-  { ctrl: true, alt: false, shift: true, key: "N", action: { kind: "newWindow" } },
+  { ctrl: true, alt: false, shift: true, key: "K", action: { kind: "containers" } },
   ...Object.entries(ARROWS).flatMap(([key, side]): PaneKey[] => [
     { ctrl: false, alt: true, shift: false, key, action: { kind: "focus", side } },
     { ctrl: false, alt: true, shift: true, key, action: { kind: "resize", side } },

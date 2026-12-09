@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { KeptPasswordsItem, LockedItem, SchemeColors, SchemeItem, SettingsLimits, XServerStatusItem } from "../bindings";
+import type { KeptPasswordsItem, LocalShells, LockedItem, SchemeColors, SchemeItem, SettingsLimits, XServerStatusItem } from "../bindings";
 import { commands } from "../bindings";
 import { errorText } from "../errorText";
 import {
@@ -14,10 +14,12 @@ import {
   wholeNumber,
   withField,
 } from "../settings";
-import { keysNow, keysOf } from "../keymap";
+import { bindings, keysNow, keysOf } from "../keymap";
+import { rovingTarget } from "../roving";
 import { ShortcutsPage } from "./ShortcutsPage";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
+import { Segmented } from "./Segmented";
 import { MoveConnections } from "./MoveConnections";
 import { KeysPage } from "./KeysPage";
 import type { Offer, UpdateState } from "../updates";
@@ -26,6 +28,8 @@ import { SchemeEditor } from "./SchemeEditor";
 import { UserValues } from "./UserValues";
 import { KnownHostsPage } from "./KnownHostsPage";
 import { AgentsPage } from "./AgentsPage";
+import { ToolsPage } from "./ToolsPage";
+import { SnippetsPage } from "./SnippetsPage";
 
 /** Settings, a floating dialog as in SpelaionDB (SSH-154): the categories on the left, the
  *  chosen one on the right. Every change is saved at once by the configuration in
@@ -45,6 +49,7 @@ export function SettingsDialog({
   schemes,
   onSchemeDraft,
   onSchemesChanged,
+  onSnippetsChanged,
 }: {
   settings: Settings;
   problem: string | null;
@@ -61,10 +66,13 @@ export function SettingsDialog({
   schemes: readonly SchemeItem[];
   onSchemeDraft: (id: string, colors: SchemeColors) => void;
   onSchemesChanged: () => void;
+  /** The snippets were saved, deleted or imported (SSH-73): the window loads them again. */
+  onSnippetsChanged: () => void;
 }) {
   const { t } = useTranslation("shell");
   const [limits, setLimits] = useState<SettingsLimits | null>(null);
   const [fonts, setFonts] = useState<readonly string[]>([]);
+  const [shells, setShells] = useState<LocalShells | null>(null);
   const [failure, setFailure] = useState<{ field: keyof Settings | null; text: string } | null>(null);
   const id = useId();
 
@@ -74,6 +82,9 @@ export function SettingsDialog({
     });
     void commands.systemFonts().then((result) => {
       if (result.status === "ok") setFonts(result.data);
+    });
+    void commands.localShells().then((result) => {
+      if (result.status === "ok") setShells(result.data);
     });
   }, []);
 
@@ -105,6 +116,8 @@ export function SettingsDialog({
         return t("settings.tabs");
       case "connections":
         return t("settings.connections");
+      case "files":
+        return t("settings.files");
       case "keys":
         return t("settings.keys");
       case "values":
@@ -117,6 +130,10 @@ export function SettingsDialog({
         return t("settings.updates");
       case "agents":
         return t("settings.agents");
+      case "tools":
+        return t("settings.tools");
+      case "snippets":
+        return t("settings.snippets");
       case "schemes":
         return t("settings.schemes");
       default: {
@@ -144,6 +161,7 @@ export function SettingsDialog({
             />
             <Choice
               id={`${id}-theme`}
+              segmented
               label={t("settings.theme")}
               value={settings.theme}
               options={[
@@ -165,6 +183,7 @@ export function SettingsDialog({
             />
             <Choice
               id={`${id}-sidebar`}
+              segmented
               label={t("settings.sidebar")}
               value={settings.sidebar}
               options={[
@@ -236,6 +255,7 @@ export function SettingsDialog({
             />
             <Choice
               id={`${id}-cursor`}
+              segmented
               label={t("settings.cursorShape")}
               value={settings.cursorShape}
               options={[
@@ -297,12 +317,32 @@ export function SettingsDialog({
               error={errorFor("termType")}
               onCommit={(text) => change("termType", text.trim())}
             />
+            <h3 className="settings-subheading">{t("localShell.title")}</h3>
+            <TypedText
+              id={`${id}-local-shell-program`}
+              label={t("localShell.program")}
+              help={t("localShell.settingsProgramHelp", { program: shells?.defaultProgram ?? "" })}
+              value={settings.localShellProgram}
+              list={(shells?.found ?? []).map((shell) => shell.path)}
+              code
+              error={errorFor("localShellProgram")}
+              onCommit={(text) => change("localShellProgram", text.trim())}
+            />
+            <TypedText
+              id={`${id}-local-shell-args`}
+              label={t("localShell.args")}
+              help={t("localShell.argsHelp")}
+              value={argumentsText(settings.localShellArgs)}
+              list={[]}
+              code
+              error={errorFor("localShellArgs")}
+              onCommit={(text) => change("localShellArgs", argumentsOf(text))}
+            />
           </>
         );
       case "scrolling":
         return (
           <>
-            <p className="settings-note">{t("settings.laterNote")}</p>
             <Choice
               id={`${id}-output`}
               label={t("settings.onOutput")}
@@ -350,7 +390,6 @@ export function SettingsDialog({
       case "tabs":
         return (
           <>
-            <p className="settings-note">{t("settings.laterNote")}</p>
             <Check
               id={`${id}-clean-exit`}
               label={t("settings.closeOnCleanExit")}
@@ -392,13 +431,21 @@ export function SettingsDialog({
               ]}
               onChange={(value) => change("closeQuestion", value)}
             />
+            <TypedNumber
+              id={`${id}-open-ask-above`}
+              label={t("settings.openAskAbove")}
+              help={t("settings.openAskAboveHelp")}
+              value={settings.openAskAbove}
+              range={limits ? numberRange("openAskAbove", limits) : null}
+              error={errorFor("openAskAbove")}
+              onCommit={(value) => change("openAskAbove", value)}
+            />
           </>
         );
       case "connections":
         return (
           <>
             <MoveConnections />
-            <p className="settings-note">{t("settings.laterNote")}</p>
             <TypedNumber
               id={`${id}-keepalive`}
               label={t("settings.keepalive")}
@@ -491,6 +538,8 @@ export function SettingsDialog({
             <XServerControl settings={settings} />
           </>
         );
+      case "files":
+        return <EditorSetting id={`${id}-editor`} settings={settings} error={errorFor("editor")} onChange={(text) => change("editor", text)} />;
       case "keys":
         return (
           <>
@@ -511,6 +560,8 @@ export function SettingsDialog({
         return <UserValues />;
       case "knownHosts":
       case "agents":
+      case "tools":
+      case "snippets":
         // Not settings of `ssh/settings.toml`: these pages are drawn on their own below.
         return null;
       case "shortcuts":
@@ -560,21 +611,41 @@ export function SettingsDialog({
       }}
     >
       <div className="settings-body">
-        <nav className="settings-nav" aria-label={t("settings.categories")}>
+        {/* The categories are a vertical tablist with one tab stop (SSH-210): ↑ ↓ Home End choose
+            one, and Tab goes on to its first field. */}
+        <div
+          className="settings-nav"
+          role="tablist"
+          aria-orientation="vertical"
+          aria-label={t("settings.categories")}
+          onKeyDown={(event) => {
+            const at = SETTINGS_CATEGORIES.indexOf(category);
+            const to = rovingTarget(event.key, at, SETTINGS_CATEGORIES.length, "vertical");
+            const which = to === null ? undefined : SETTINGS_CATEGORIES[to];
+            if (which === undefined) return;
+            event.preventDefault();
+            document.getElementById(`${id}-tab-${which}`)?.focus();
+            onCategory(which);
+          }}
+        >
           {SETTINGS_CATEGORIES.map((which) => (
             <button
               key={which}
+              id={`${id}-tab-${which}`}
               type="button"
+              role="tab"
               className="settings-nav-item"
-              aria-current={which === category ? "page" : undefined}
+              aria-selected={which === category}
+              aria-controls={`${id}-panel`}
+              tabIndex={which === category ? 0 : -1}
               data-autofocus={which === category ? true : undefined}
               onClick={() => onCategory(which)}
             >
               {categoryName(which)}
             </button>
           ))}
-        </nav>
-        <section className="settings-content" aria-labelledby={`${id}-category`}>
+        </div>
+        <section id={`${id}-panel`} className="settings-content" role="tabpanel" aria-labelledby={`${id}-tab-${category}`}>
           <h3 id={`${id}-category`} className="settings-heading">
             {categoryName(category)}
           </h3>
@@ -582,6 +653,10 @@ export function SettingsDialog({
             <KnownHostsPage query={knownHostsQuery} />
           ) : category === "agents" ? (
             <AgentsPage />
+          ) : category === "tools" ? (
+            <ToolsPage />
+          ) : category === "snippets" ? (
+            <SnippetsPage commandKeys={bindings(settings.shortcuts ?? {})} onChanged={onSnippetsChanged} />
           ) : (
             <>
               {/* A scheme is saved with its own button, not as it is changed. */}
@@ -624,7 +699,7 @@ function FieldError({ id, text }: { id: string; text: string }) {
   );
 }
 
-/** A setting chosen from a list. */
+/** A setting chosen from a list; one of a few short options, from a segmented control. */
 function Choice<V extends string>({
   id,
   label,
@@ -632,6 +707,7 @@ function Choice<V extends string>({
   value,
   options,
   onChange,
+  segmented = false,
 }: {
   id: string;
   label: string;
@@ -639,7 +715,19 @@ function Choice<V extends string>({
   value: V;
   options: readonly (readonly [V, string])[];
   onChange: (value: V) => void;
+  segmented?: boolean;
 }) {
+  if (segmented) {
+    return (
+      <div className="field settings-field">
+        <span className="field-label" aria-hidden="true">
+          {label}
+        </span>
+        <Segmented label={label} value={value} options={options} onChange={onChange} describedBy={help ? `${id}-help` : undefined} />
+        {help && <Help id={`${id}-help`} text={help} />}
+      </div>
+    );
+  }
   return (
     <div className="field settings-field">
       <label htmlFor={id}>{label}</label>
@@ -665,6 +753,59 @@ function Choice<V extends string>({
 }
 
 /** A setting turned on or off. */
+/** Settings → Files, "Editor" (SSH-170, FILE-5): a local text editor, or a
+ *  program of the person's, run with the file's path as its one argument. Choosing "A program"
+ *  shows its field before anything is saved: an empty program is the local text editor
+ *  (Notepad, TextEdit, or the first of a fixed list on Linux), whatever the file's type. */
+function EditorSetting({
+  id,
+  settings,
+  error,
+  onChange,
+}: {
+  id: string;
+  settings: Settings;
+  error: string | null;
+  onChange: (editor: string) => void;
+}) {
+  const { t } = useTranslation("shell");
+  type Picked = "system" | "program";
+  const [picked, setPicked] = useState<Picked>(settings.editor === "" ? "system" : "program");
+  useEffect(() => {
+    if (settings.editor !== "") setPicked("program");
+  }, [settings.editor]);
+  return (
+    <>
+      <Choice<Picked>
+        id={`${id}-choice`}
+        label={t("settings.editor")}
+        help={t("settings.editorHelp")}
+        value={picked}
+        options={[
+          ["system", t("settings.editorSystem")],
+          ["program", t("settings.editorProgram")],
+        ]}
+        onChange={(value) => {
+          setPicked(value);
+          if (value === "system" && settings.editor !== "") onChange("");
+        }}
+      />
+      {picked === "program" && (
+        <TypedText
+          id={`${id}-program`}
+          label={t("settings.editorProgramPath")}
+          help={t("settings.editorProgramPathHelp")}
+          value={settings.editor}
+          list={[]}
+          code
+          error={error}
+          onCommit={(text) => onChange(text.trim())}
+        />
+      )}
+    </>
+  );
+}
+
 function Check({
   id,
   label,

@@ -9,19 +9,28 @@ use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use specta::Type;
-use spelaionssh_core::files::{EntryKind, Files, FilesError, RemotePath};
+use spelaionssh_core::files::{EntryKind, FileAction, Files, FilesError, RemotePath};
 use spelaionssh_desktop_macros::command;
 use tauri::{State, WebviewWindow};
 
 use crate::connections::ConnectionKeyItem;
+use crate::containers::ContainerEngineItem;
 use crate::error::{CmdResult, CommandError};
 use crate::sessions::Sessions;
 
+/// An open explorer: its server's connection, and its files.
+#[derive(Clone)]
+pub(crate) struct Opened {
+    pub(crate) key: spelaionssh_core::ConnectionKey,
+    pub(crate) files: Arc<Files>,
+}
+
 /// The open explorers, by the handle the page holds.
-static OPEN: Mutex<Option<HashMap<u32, Arc<Files>>>> = Mutex::new(None);
+static OPEN: Mutex<Option<HashMap<u32, Opened>>> = Mutex::new(None);
 static NEXT: AtomicU32 = AtomicU32::new(1);
 
-fn explorer(handle: u32) -> CmdResult<Arc<Files>> {
+/// The explorer `handle` names, with its connection: what a transfer from it needs.
+pub(crate) fn opened(handle: u32) -> CmdResult<Opened> {
     OPEN.lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .as_ref()
@@ -29,10 +38,45 @@ fn explorer(handle: u32) -> CmdResult<Arc<Files>> {
         .ok_or(CommandError::NotFound)
 }
 
-fn failed(error: FilesError) -> CommandError {
-    CommandError::FilesFailed {
-        detail: error.to_string(),
+fn explorer(handle: u32) -> CmdResult<Arc<Files>> {
+    opened(handle).map(|opened| opened.files)
+}
+
+pub(crate) fn failed(error: FilesError) -> CommandError {
+    crate::reasons::files(error).into_error(crate::reasons::files_failed)
+}
+
+/// What the explorer does to a container's files that its image may lack a program for
+/// (SSH-97).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum FileActionItem {
+    Download,
+    Upload,
+    MakeFolder,
+    Rename,
+    Delete,
+    Permissions,
+}
+
+impl From<FileAction> for FileActionItem {
+    fn from(action: FileAction) -> Self {
+        match action {
+            FileAction::Download => Self::Download,
+            FileAction::Upload => Self::Upload,
+            FileAction::MakeFolder => Self::MakeFolder,
+            FileAction::Rename => Self::Rename,
+            FileAction::Delete => Self::Delete,
+            FileAction::Permissions => Self::Permissions,
+        }
     }
+}
+
+/// An action the container's image has no program for, and that program.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct UnavailableItem {
+    pub action: FileActionItem,
+    pub program: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
@@ -69,12 +113,20 @@ pub struct EntryItem {
 #[serde(rename_all = "camelCase")]
 pub struct ExplorerItem {
     pub handle: u32,
+    /// The server's start directory (SSH-120) when it could be opened, else the home folder.
     pub home: String,
+    /// The server's start directory, as its file writes it, when it could not be opened: the
+    /// explorer starts in the home folder instead.
+    pub start_not_opened: Option<String>,
     /// Which connection of its server it is on (ADR-021).
     pub connection: u32,
     /// The server has no SFTP: its files go by commands and SCP (SSH-57), and names that are
     /// not UTF-8, times and owner names cannot be shown or changed.
     pub without_sftp: bool,
+    /// The container whose files these are (SSH-97), by its name; `null` for the server's.
+    pub container: Option<String>,
+    /// What its image has no program for: turned off in the explorer, saying why.
+    pub unavailable: Vec<UnavailableItem>,
 }
 
 /// Opens the files of a connection's server, on its route's connection: a session's, or a new
@@ -90,29 +142,100 @@ pub async fn files_open(
     let key: spelaionssh_core::ConnectionKey = key.into();
     let interaction = crate::prompts::interaction(&sessions.prompts, &window, key.id.to_string());
     let files = core.open_files(&key, interaction).await.map_err(failed)?;
-    let home = files
-        .real_path(&RemotePath::from("."))
+    explorer_opened(key, files).await
+}
+
+/// Opens the files of the container `name` of a connection's host, run by its `engine`
+/// (SSH-97, CONT-5): through the host's engine on its connection, the core checking the name
+/// and what the image has.
+#[command]
+pub async fn files_open_container(
+    key: ConnectionKeyItem,
+    engine: ContainerEngineItem,
+    name: String,
+    window: WebviewWindow,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<ExplorerItem> {
+    let sessions = state.as_ref().ok_or(CommandError::NoPersonalFolder)?;
+    let core = sessions.reloaded_core()?;
+    let key: spelaionssh_core::ConnectionKey = key.into();
+    let interaction = crate::prompts::interaction(&sessions.prompts, &window, key.id.to_string());
+    let files = core
+        .open_container_files(&key, engine.into(), &name, interaction)
         .await
-        .map(|path| path.display())
-        .unwrap_or_else(|_| "/".into());
+        .map_err(failed)?;
+    explorer_opened(key, files).await
+}
+
+/// Opens the files of a pod's container through the `kubectl` of a connection's host (SSH-105,
+/// CONT-5): the same explorer as a container's, the core checking every name and what the image
+/// has. `target`'s session is not used.
+#[command]
+pub async fn files_open_pod(
+    key: ConnectionKeyItem,
+    target: crate::kube::PodTargetItem,
+    window: WebviewWindow,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<ExplorerItem> {
+    let sessions = state.as_ref().ok_or(CommandError::NoPersonalFolder)?;
+    let core = sessions.reloaded_core()?;
+    let key: spelaionssh_core::ConnectionKey = key.into();
+    let interaction = crate::prompts::interaction(&sessions.prompts, &window, key.id.to_string());
+    let files = core
+        .open_pod_files(&key, &target.into(), interaction)
+        .await
+        .map_err(failed)?;
+    explorer_opened(key, files).await
+}
+
+/// Keeps `files` under a new handle, and says where they start.
+async fn explorer_opened(
+    key: spelaionssh_core::ConnectionKey,
+    files: Files,
+) -> CmdResult<ExplorerItem> {
+    let start = files.start_folder().await;
+    let home = start.path.display();
+    let start_not_opened = start.not_opened.map(|not_opened| not_opened.directory);
     let handle = NEXT.fetch_add(1, Ordering::Relaxed);
     let connection = files.connection_number();
     let without_sftp = files.without_sftp_subsystem();
+    let container = files.container().map(str::to_owned);
+    let unavailable = files
+        .unavailable()
+        .into_iter()
+        .map(|(action, program)| UnavailableItem {
+            action: action.into(),
+            program: program.to_owned(),
+        })
+        .collect();
     OPEN.lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .get_or_insert_with(HashMap::new)
-        .insert(handle, Arc::new(files));
+        .insert(
+            handle,
+            Opened {
+                key,
+                files: Arc::new(files),
+            },
+        );
     Ok(ExplorerItem {
         handle,
         home,
+        start_not_opened,
         connection,
         without_sftp,
+        container,
+        unavailable,
     })
 }
 
 /// Closes an explorer: its SFTP channel goes, and its connection with it if nothing else uses it.
 #[command]
-pub async fn files_close(handle: u32) -> CmdResult<()> {
+pub async fn files_close(handle: u32, state: State<'_, Option<Sessions>>) -> CmdResult<()> {
+    // Its edits go with it, and their local copies.
+    if let Some(sessions) = state.as_ref() {
+        sessions.core().edits().close_owner(u64::from(handle));
+    }
     OPEN.lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .as_mut()
@@ -150,16 +273,7 @@ pub async fn files_list(handle: u32, path: String) -> CmdResult<Vec<EntryItem>> 
             EntryItem {
                 name: String::from_utf8_lossy(&entry.name).into_owned(),
                 readable,
-                kind: match meta.kind {
-                    EntryKind::File => EntryKindItem::File,
-                    EntryKind::Folder => EntryKindItem::Folder,
-                    EntryKind::Link => EntryKindItem::Link,
-                    EntryKind::Fifo
-                    | EntryKind::Socket
-                    | EntryKind::CharDevice
-                    | EntryKind::BlockDevice
-                    | EntryKind::Unknown => EntryKindItem::Other,
-                },
+                kind: kind_item(meta.kind),
                 size: meta.size,
                 modified: meta.modified,
                 permissions: meta.permissions,
@@ -183,6 +297,43 @@ pub async fn files_is_folder(handle: u32, path: String) -> CmdResult<bool> {
         .await
         .map_err(failed)?;
     Ok(meta.kind == EntryKind::Folder)
+}
+
+/// A path found on the server (SSH-58): absolute, and what it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct LocatedItem {
+    pub path: String,
+    pub kind: EntryKindItem,
+}
+
+/// Where `path` is and what it is, a link followed (SSH-58, FILE-7): a path selected in a
+/// terminal or pasted in the path bar, opened or downloaded through the file client and never
+/// run. A relative path is taken from the home folder; the page resolves one from the
+/// directory the shell reported before it asks.
+#[command]
+pub async fn files_locate(handle: u32, path: String) -> CmdResult<LocatedItem> {
+    let files = explorer(handle)?;
+    let located = files
+        .locate(&RemotePath::from(path.as_str()))
+        .await
+        .map_err(failed)?;
+    Ok(LocatedItem {
+        path: located.path.display(),
+        kind: kind_item(located.kind),
+    })
+}
+
+fn kind_item(kind: EntryKind) -> EntryKindItem {
+    match kind {
+        EntryKind::File => EntryKindItem::File,
+        EntryKind::Folder => EntryKindItem::Folder,
+        EntryKind::Link => EntryKindItem::Link,
+        EntryKind::Fifo
+        | EntryKind::Socket
+        | EntryKind::CharDevice
+        | EntryKind::BlockDevice
+        | EntryKind::Unknown => EntryKindItem::Other,
+    }
 }
 
 #[command]

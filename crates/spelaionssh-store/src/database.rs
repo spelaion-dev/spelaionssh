@@ -167,6 +167,92 @@ impl Database {
         rows.map_err(|source| self.database_error(source))
     }
 
+    pub(crate) fn pin(
+        &mut self,
+        connection: &ConnectionRef,
+        at: SystemTime,
+    ) -> Result<(), StoreError> {
+        let folder = folder_text(connection)?;
+        let at = to_millis(at);
+        self.write(|tx| {
+            tx.execute(
+                "INSERT INTO pinned_connection (folder, id, pinned_ms) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (folder, id) DO NOTHING",
+                params![folder, connection.id, at],
+            )
+            .map(drop)
+        })
+    }
+
+    pub(crate) fn unpin(&mut self, connection: &ConnectionRef) -> Result<(), StoreError> {
+        let folder = folder_text(connection)?;
+        self.write(|tx| {
+            tx.execute(
+                "DELETE FROM pinned_connection WHERE folder = ?1 AND id = ?2",
+                params![folder, connection.id],
+            )
+            .map(drop)
+        })
+    }
+
+    pub(crate) fn pinned(&mut self) -> Result<Vec<ConnectionRef>, StoreError> {
+        let rows = self
+            .conn
+            .prepare("SELECT folder, id FROM pinned_connection ORDER BY pinned_ms, folder, id")
+            .and_then(|mut statement| {
+                statement
+                    .query_map([], |row| {
+                        let folder: String = row.get(0)?;
+                        let id: String = row.get(1)?;
+                        Ok(ConnectionRef {
+                            folder: (!folder.is_empty()).then(|| PathBuf::from(folder)),
+                            id,
+                        })
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            });
+        rows.map_err(|source| self.database_error(source))
+    }
+
+    /// `from` is now `to` (its file moved): its pin and its recent row follow it, in one
+    /// transaction. Whatever `to` had is replaced.
+    pub(crate) fn moved(
+        &mut self,
+        from: &ConnectionRef,
+        to: &ConnectionRef,
+    ) -> Result<(), StoreError> {
+        let (from_folder, to_folder) = (folder_text(from)?, folder_text(to)?);
+        self.write(|tx| {
+            for table in ["pinned_connection", "recent_connection"] {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE folder = ?1 AND id = ?2"),
+                    params![to_folder, to.id],
+                )?;
+                tx.execute(
+                    &format!(
+                        "UPDATE {table} SET folder = ?3, id = ?4 WHERE folder = ?1 AND id = ?2"
+                    ),
+                    params![from_folder, from.id, to_folder, to.id],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    /// `connection` is gone (its file deleted): neither pinned nor recent any more.
+    pub(crate) fn forget(&mut self, connection: &ConnectionRef) -> Result<(), StoreError> {
+        let folder = folder_text(connection)?;
+        self.write(|tx| {
+            for table in ["pinned_connection", "recent_connection"] {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE folder = ?1 AND id = ?2"),
+                    params![folder, connection.id],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
     /// Appends `entry` to the audit, in its own committed transaction; its sequence number.
     pub(crate) fn append_audit(&mut self, entry: &AuditEntry) -> Result<u64, StoreError> {
         let (folder, id) = match &entry.connection {
@@ -176,11 +262,19 @@ impl Database {
             ),
             None => (None, None),
         };
+        let (cluster_folder, cluster_id) = match &entry.cluster {
+            Some(cluster) => (
+                Some(folder_text(cluster)?.to_owned()),
+                Some(cluster.id.clone()),
+            ),
+            None => (None, None),
+        };
         let at = to_millis(entry.at);
         self.write(|tx| {
             tx.execute(
-                "INSERT INTO audit_entry (at_ms, client, folder, id, action, request, outcome, message)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                "INSERT INTO audit_entry (at_ms, client, folder, id, action, request, outcome,
+                     message, cluster_folder, cluster_id, inside)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 params![
                     at,
                     entry.client,
@@ -189,7 +283,10 @@ impl Database {
                     entry.action.as_text(),
                     entry.request,
                     entry.outcome.as_text(),
-                    entry.message
+                    entry.message,
+                    cluster_folder,
+                    cluster_id,
+                    entry.inside
                 ],
             )?;
             Ok(u64::try_from(tx.last_insert_rowid()).unwrap_or(0))
@@ -206,52 +303,81 @@ impl Database {
             ),
             None => (None, None),
         };
+        let (cluster_folder, cluster_id) = match &query.cluster {
+            Some(cluster) => (
+                Some(folder_text(cluster)?.to_owned()),
+                Some(cluster.id.clone()),
+            ),
+            None => (None, None),
+        };
         let action = query.action.map(AuditAction::as_text);
         let outcome = query.outcome.map(AuditOutcome::as_text);
         let rows = self
             .conn
             .prepare(
-                "SELECT sequence, at_ms, client, folder, id, action, request, outcome, message
+                "SELECT sequence, at_ms, client, folder, id, action, request, outcome, message,
+                     cluster_folder, cluster_id, inside
                  FROM audit_entry
                  WHERE (?1 IS NULL OR (folder = ?1 AND id = ?2))
                    AND (?3 IS NULL OR action = ?3)
                    AND (?4 IS NULL OR outcome = ?4)
+                   AND (?6 IS NULL OR (cluster_folder = ?6 AND cluster_id = ?7))
                  ORDER BY sequence DESC LIMIT ?5",
             )
             .and_then(|mut statement| {
                 statement
-                    .query_map(params![folder, id, action, outcome, limit], |row| {
-                        let folder: Option<String> = row.get(3)?;
-                        let id: Option<String> = row.get(4)?;
-                        let action: String = row.get(5)?;
-                        let outcome: String = row.get(7)?;
-                        let unknown = |column: usize, text: String| {
-                            rusqlite::Error::FromSqlConversionFailure(
-                                column,
-                                rusqlite::types::Type::Text,
-                                format!("unknown value `{text}`").into(),
-                            )
-                        };
-                        Ok(AuditRecord {
-                            sequence: u64::try_from(row.get::<_, i64>(0)?).unwrap_or(0),
-                            entry: AuditEntry {
-                                at: from_millis(row.get(1)?),
-                                client: row.get(2)?,
-                                connection: id.map(|id| ConnectionRef {
-                                    folder: folder
-                                        .filter(|folder| !folder.is_empty())
-                                        .map(PathBuf::from),
-                                    id,
-                                }),
-                                action: AuditAction::from_text(&action)
-                                    .ok_or_else(|| unknown(5, action.clone()))?,
-                                request: row.get(6)?,
-                                outcome: AuditOutcome::from_text(&outcome)
-                                    .ok_or_else(|| unknown(7, outcome.clone()))?,
-                                message: row.get(8)?,
-                            },
-                        })
-                    })?
+                    .query_map(
+                        params![
+                            folder,
+                            id,
+                            action,
+                            outcome,
+                            limit,
+                            cluster_folder,
+                            cluster_id
+                        ],
+                        |row| {
+                            let folder: Option<String> = row.get(3)?;
+                            let id: Option<String> = row.get(4)?;
+                            let cluster_folder: Option<String> = row.get(9)?;
+                            let cluster_id: Option<String> = row.get(10)?;
+                            let action: String = row.get(5)?;
+                            let outcome: String = row.get(7)?;
+                            let unknown = |column: usize, text: String| {
+                                rusqlite::Error::FromSqlConversionFailure(
+                                    column,
+                                    rusqlite::types::Type::Text,
+                                    format!("unknown value `{text}`").into(),
+                                )
+                            };
+                            Ok(AuditRecord {
+                                sequence: u64::try_from(row.get::<_, i64>(0)?).unwrap_or(0),
+                                entry: AuditEntry {
+                                    at: from_millis(row.get(1)?),
+                                    client: row.get(2)?,
+                                    connection: id.map(|id| ConnectionRef {
+                                        folder: folder
+                                            .filter(|folder| !folder.is_empty())
+                                            .map(PathBuf::from),
+                                        id,
+                                    }),
+                                    action: AuditAction::from_text(&action)
+                                        .ok_or_else(|| unknown(5, action.clone()))?,
+                                    request: row.get(6)?,
+                                    outcome: AuditOutcome::from_text(&outcome)
+                                        .ok_or_else(|| unknown(7, outcome.clone()))?,
+                                    message: row.get(8)?,
+                                    cluster: cluster_id.map(|id| ConnectionRef {
+                                        folder: cluster_folder
+                                            .filter(|folder| !folder.is_empty())
+                                            .map(PathBuf::from),
+                                        id,
+                                    }),
+                                    inside: row.get(11)?,
+                                },
+                            })
+                        },
+                    )?
                     .collect::<rusqlite::Result<Vec<_>>>()
             });
         rows.map_err(|source| self.database_error(source))
@@ -548,6 +674,43 @@ mod tests {
         db.record_opened(&web, late).unwrap();
         db.record_opened(&web, early).unwrap();
         assert_eq!(db.recent(1).unwrap()[0].last_opened, late);
+    }
+
+    #[test]
+    fn pins_keep_the_order_they_were_pinned_in_and_pinning_again_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("state.db")).unwrap();
+        let web = ConnectionRef::personal("web-1");
+        let db1 = ConnectionRef::in_folder("/teams/ops", "db-1");
+        let at = |s| SystemTime::UNIX_EPOCH + Duration::from_secs(s);
+        db.pin(&db1, at(1)).unwrap();
+        db.pin(&web, at(2)).unwrap();
+        db.pin(&db1, at(3)).unwrap();
+        assert_eq!(db.pinned().unwrap(), vec![db1.clone(), web.clone()]);
+        db.unpin(&db1).unwrap();
+        db.unpin(&db1).unwrap();
+        assert_eq!(db.pinned().unwrap(), vec![web]);
+    }
+
+    #[test]
+    fn a_moved_connection_keeps_its_pin_and_its_recent_row_and_a_deleted_one_loses_both() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("state.db")).unwrap();
+        let old = ConnectionRef::personal("web-1");
+        let new = ConnectionRef::personal("prod/web-1");
+        db.pin(&old, SystemTime::now()).unwrap();
+        db.record_opened(&old, SystemTime::now()).unwrap();
+        db.record_opened(&old, SystemTime::now()).unwrap();
+        db.moved(&old, &new).unwrap();
+        assert_eq!(db.pinned().unwrap(), vec![new.clone()]);
+        assert_eq!(
+            (db.times_opened(&old), db.times_opened(&new)),
+            (None, Some(2))
+        );
+
+        db.forget(&new).unwrap();
+        assert!(db.pinned().unwrap().is_empty());
+        assert_eq!(db.times_opened(&new), None);
     }
 
     #[test]

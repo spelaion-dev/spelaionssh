@@ -6,6 +6,8 @@
 #                                                             target-nosftp:22
 #                                                             telnet:23
 #   host ──24222──► target           (directly, for a route with no hops)
+#   host ──24225──► target:2230      (only sntrup761x25519-sha512, post-quantum)
+#   host ──24226──► target:2231      (only curve25519-sha256, classical)
 #   host ──24223──► target-nosftp
 #   host ──24230──► telnet
 #   host ──24240──► knock            (only after knocking 24241/tcp, 24242/udp, 24243/tcp)
@@ -14,6 +16,7 @@
 #   host ──24282, 24283──► the same two proxies without authentication
 #   host ──24284──► SOCKS4/SOCKS4a (OpenSSH's dynamic forward, through target)
 #   host ──24250──► dockerhost       (a host of containers: Docker in Docker, Podman real and stand-in)
+#   host ──24251──► dockerhost's Docker daemon (TLS, client certificate only; SSH-98)
 #   host ──24260──► k3s              (a one-node Kubernetes cluster; only with --profile kube)
 #   host ──24261──► kubehost         (a host with kubectl that reaches k3s; also behind bastion2,
 #                                     as "kubehost"; only with --profile kube)
@@ -28,7 +31,10 @@ name: spelaionssh-testing
 
 x-server: &server
   build: ./server
-  mem_limit: 64m
+  # A ceiling, not a reservation. The transfers tests write a few hundred megabytes to the
+  # target while other tests use it; under 64m the page cache filled the container's memory
+  # on CI's runners and the kernel killed a connection's sshd mid-upload (SSH-189).
+  mem_limit: 512m
   depends_on:
     keys:
       condition: service_completed_successfully
@@ -86,7 +92,13 @@ services:
       - "127.0.0.1:24222:22"
       # The same server with MaxSessions 1.
       - "127.0.0.1:24224:2222"
+      # The same server with one key exchange: sntrup761x25519-sha512 only, curve25519-sha256 only.
+      - "127.0.0.1:24225:2230"
+      - "127.0.0.1:24226:2231"
     networks: [inner, direct]
+    healthcheck:
+      <<: *ssh-healthcheck
+      test: ["CMD-SHELL", "for p in 22 2222 2230 2231; do nc -z 127.0.0.1 $$p || exit 1; done"]
 
   # The same server without the SFTP subsystem. Its health check fails if sshd offers one.
   target-nosftp:
@@ -148,6 +160,8 @@ services:
       - ./keys:/keys:ro
     ports:
       - "127.0.0.1:24250:22"
+      # Its daemon, for this machine's `docker` (SSH-98): TLS with keys/dockertls only.
+      - "127.0.0.1:24251:2376"
     networks: [inner, direct]
     healthcheck:
       test: ["CMD-SHELL", "nc -z 127.0.0.1 22 && test -f /run/containers-ready"]
@@ -214,7 +228,8 @@ services:
           kubectl -n spelaion-apps rollout status sts/db --timeout=1s >/dev/null 2>&1 &&
           kubectl -n spelaion-apps rollout status ds/agent --timeout=1s >/dev/null 2>&1 &&
           kubectl -n spelaion-apps wait --for=condition=complete job/once --timeout=1s >/dev/null 2>&1 &&
-          kubectl -n spelaion-forward rollout status deploy/echo --timeout=1s >/dev/null 2>&1
+          kubectl -n spelaion-forward rollout status deploy/echo --timeout=1s >/dev/null 2>&1 &&
+          kubectl -n spelaion-panes rollout status deploy/trio --timeout=1s >/dev/null 2>&1
       interval: 3s
       retries: 100
 

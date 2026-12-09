@@ -39,7 +39,8 @@ host certificate authorities, each removed after a question that shows the line,
 added; revoked keys; the person's own file and each team folder's, read-only. The commands take
 no path, only a line and its text, so the page cannot name another file. Settings' Agents
 (SSH-64, `agents.rs`, `components/AgentsPage.tsx`, `src/agents.ts`) turns each capability on
-per server through the core; a guarded server asks twice, and `confirmed_twice` only says the
+per server, apart in its containers, and per cluster entry (SSH-232: `AgentTargetItem`)
+through the core; a guarded server or cluster asks twice, and `confirmed_twice` only says the
 page asked: the core refuses a guarded server without it (`docs/agent-map/mcp-and-cli.md`). The settings (SSH-48): a floating dialog with categories, as in SpelaionDB (SSH-154), saved by the
 configuration in `ssh/settings.toml`; saving broadcasts `SettingsChanged` to every window, which
 applies the theme and the side panel's side, and sets every window's zoom to the interface
@@ -113,11 +114,311 @@ Only the rows in view are drawn (`rowWindow`, rows `--row-h` tall), so a folder 
 entries is as quick as one of fifty; every action has a key (arrows, Page Up/Down, Home/End,
 Enter, Backspace, F2, Delete, F5, Ctrl+Shift+N, Ctrl+., the menu key). A delete is always asked,
 naming what goes. A server without SFTP says so in the explorer's status line (SSH-57).
+It opens in the server's start directory (SSH-120: `ExplorerItem::home` is
+`Files::start_folder`), or in the home folder, saying in the status line which directory it
+could not open (`startNotOpened`) until the person goes elsewhere. A shell that did not start
+there says why as one of its session notices (`noticeText`).
+A terminal and its explorer (SSH-58, FILE-7): `components/TerminalWithFiles.tsx` keeps, for the
+tab, the directory its shell last reported, whether the explorer follows it, and a path asked
+for from the terminal's menu; states of the page only, kept while the explorer is hidden.
+- **The shell's directory** is OSC 7 (`file://host/path`), read by xterm.js in the page
+  (`terminal.parser.registerOscHandler(7, …)` in `terminal.ts`), not by the core: ADR-020 keeps
+  the core's parser for the screen's copy and nothing else. `reportedDirectory` in
+  `src/terminalPath.ts` decodes `%XX` as UTF-8 and leaves a report that is not an absolute
+  path, is not UTF-8 or holds a control character. The host is not checked. A view rebuilt
+  from the core's buffer reads the reports it replays, so it ends on the latest one.
+- **Following** is a checkbox in the explorer's bar. Each report moves the explorer while it
+  is on. Before the shell has reported, the explorer shows a snippet to add to its startup
+  file (`snippet` for bash, zsh and sh), checked in bash 5, zsh 5 and BusyBox ash. Nothing is
+  ever typed into the shell for it.
+- **"Open in files" and "Download"** are in the terminal's menu when the server has files
+  (`hasFiles`); they show the explorer if it is hidden. The selection is a path when it is one
+  line (`textAsPath`), and is resolved by `resolvedPath`:
+  - `~` is the home folder;
+  - a relative path is taken from the reported directory, else from where the explorer opened
+    (where the shell started).
+
+  It is then found through the file client only (`files_locate`, `Files::locate`), never typed
+  or run. A folder opens; a file opens its folder, selected; "Download" queues a file or a folder
+  as the explorer's own does. A missing path says "Could not find the path: …".
+- **The path bar** goes to a path pasted over the whole field at once. A typed path goes the
+  same way, so a file's path opens its folder.
+
+The smoke test follows a `cd` with the sh snippet in testing/docker's target, opens a name it
+printed and downloads it.
+Files dropped on a terminal (SSH-150, FILE-10): `components/TerminalDrop.tsx`, inside
+`TerminalWithFiles`, listens to Tauri's drop (`onDragDropEvent`). A drop is the terminal's when
+the element under it is a `.terminal-host` inside its tab split; the explorer's own listener
+takes only drops on its section, so the two never both act. `src/terminalDrop.ts` holds the
+logic that needs no window:
+- `dropPlan` decides the drop from the files and the reported directory: no files (Telnet, a
+  local shell, this machine's container) says so and does nothing; a reported directory is
+  where the files go, shown over the terminal while they are over it; without one it asks.
+- The drop opens a files channel of its own for the session's server, container or pod
+  (`files_open` / `files_open_container` / `files_open_pod`, through `FileExplorer`'s `openFiles`,
+  on the session's connection as ADR-021 reuses it), closed once the
+  uploads are queued, cancelled or failed: the queue holds what it needs. Then it uses
+  `upload_place` and `transfer_upload`, as the explorer does, with the same "already there"
+  question (`ExistsDialog`).
+- "Upload where?" starts from the explorer's folder when it is open (`BesideTerminal.onFolder`),
+  else from the home folder. It takes an absolute path or one under `~` (`typedFolder`) and
+  shows `FollowSnippet`, so the next drop asks nothing.
+- A guarded server asks first, naming the directory and its type (in the "where" question,
+  as a warning).
+- A notice at the foot of the tab names the directory and has "Show transfers".
+
+Nothing is typed into the shell. A drop goes to that session only, in an input group too:
+uploading to every member is not built. The smoke test drives it with Tauri's own
+`tauri://drag-*` events, emitted from the page:
+- before the snippet, the drop asks where;
+- after a `cd`, three files and a folder arrive there, while a `cat` reading the terminal gets
+  0 bytes;
+- a local shell says it has no files.
+
+A real drag from Explorer, Finder or a Linux file manager is not driven by the smoke test.
+The transfers panel (SSH-55, FILE-4): a view of the side panel, "Transfers" in the activity bar
+with the count of jobs that still have work. It lists the core's queue (`transfers_list`) and
+keeps it from `TransferChanged`, which every window receives; `QueueKeeper` in
+`src/transfers.ts` makes sure a listing that answers late never brings back an older state.
+Pause, resume, retry (`Core::resume_transfer`: a failed job holds no connection, so its
+server's files are opened again, asking in that window what a new connection asks; SSH-204),
+cancel, and "Clear finished", which tells every window (`TransfersCleared`). The explorer's "Download" queues a file or a folder to
+the system's Downloads folder under its remote name: Rust picks the local path
+(`transfers::local_name` refuses a name that would be a path or a device here), and asks first,
+once, when something is there already (replace, continue, skip). The queue's commands are
+async: the core starts its transfers as tasks of the runtime.
+With two windows (SSH-172) the smoke test makes a sparse 1 GiB file on its server, downloads it
+from the first window's explorer and pauses it at once, sees it paused in a second window,
+cancels it there, sees it cancelled in the first, and clears it from the second, which empties
+both lists. The download goes to the Downloads folder (on Linux the smoke test's own), and the
+file is removed after.
+A host's containers (SSH-95, CONT-1 to CONT-4): `components/ContainersPanel.tsx` beside a
+pane's session (`.pane-content`, the tab's menu or Ctrl+Shift+K), over `src-tauri/src/
+containers.rs`, whose commands only carry the person's choice to the core, which checks every
+name and builds every command (ADR-022). A container's session is a `Tab` whose `container`
+says which one, so a split or a duplicate opens the same container again on the host's
+connection; a change asks first, twice on a guarded environment (`src/containers.ts`,
+`scripts/containers.test.mjs`). What is typed before a container's shell prints its prompt is
+lost, so the smoke step waits for the prompt before typing.
+A container's tab moves to another window with its container (`MovedTab.container`), and is
+left out of the saved workspace like a quick connection: restored, it would be the host's.
+A container's files (SSH-97, CONT-5): the panel's "Files" opens a pane or tab with no terminal
+(`containerFilesTab`), and the files panel beside a container's shell shows the container's,
+not the host's; `FileExplorer` with a `container` calls `files_open_container`. What the
+image has no program for (`ExplorerItem.unavailable`) is turned off in the menu, its keys and
+the new-folder button, and a note above the list names the programs. An image with no shell,
+or no `stat`, fails to open saying so (`CommandError::ContainerNoShell`, `ContainerLacks`).
+A pod's files (SSH-105): the Kubernetes panel's "Files" opens the selected pod's default
+container's files in a pane or tab with no terminal (`podFilesTab`, which splits into the
+pod's shell), and the files panel beside a pod's shell or logs shows its container's.
+`FileExplorer` takes `inside` (`FilesInside`: a container or a pod, `filesInside(tab)`) and
+calls `files_open_container` or `files_open_pod`.
+The local pane and drag and drop (SSH-54, FILE-3): the explorer's "This computer's files"
+button shows `components/LocalPane.tsx` on its left, listed by the core (`local_files`, over
+`local_home`, `local_list`, `local_join` and `local_up`); nothing of a file is read in the page.
+A drag is the pointer's own (`src/fileDrag.ts`, `scripts/fileDrag.test.mjs`): a row pressed and
+moved past a few pixels, and let go on the other side's list or on a folder row there
+(`data-drop`, `data-folder`, `data-name`). A local entry dropped on the server's side is uploaded
+(`upload_place`, then `transfer_upload` into that folder), a server's entry dropped on the local
+pane is downloaded there (`download_place` and `transfer_download` with its `folder`); what is
+there already is asked once for the whole drop. Files from the system's file manager arrive by
+Tauri's own drop (`onDragDropEvent`, its position in physical pixels): the webview's drag and
+drop stays Tauri's, so HTML5 drag and drop is not used anywhere in the app. Dragging out to the
+file manager is not done. When an upload the explorer queued ends, the server's folder is listed
+again (what the status line says stays); when a download ends, the local pane's.
+The panel is also the palette's "containers" command, with Ctrl+Shift+K as its fixed keys.
+This machine's containers (SSH-183, CONT-13): the same panel (`ContainersOf` `{ kind: "local" }`)
+as a view of the side panel, "This machine's containers" in the activity bar and the palette's
+`local_containers`, over `local_engine`, `local_containers`, `local_container_action` and
+`open_local_container_session`, which use `LocalEngines::default()` (the person's own `PATH` and
+environment). Both are there only when `local_engine` (the engine found on the `PATH`, nothing
+run) names one; the page asks once when the window starts. A change asks once (this machine has
+no environment type). A shell or the logs open in a tab of their own, a `Tab` with the key
+`THIS_MACHINE` (`local:containers`, which no configuration id can be) and `container.on` set to
+`"local"`, so a split, a duplicate or a moved tab opens it again on this machine. The smoke step
+opens testing/docker's target (`SMOKE_LOCAL_CONTAINER`, `SMOKE_COMPOSE_PROJECT`) where the runner
+has an engine, and checks that neither the activity bar nor the palette offers it where none is.
+A host's Kubernetes (SSH-100, CONT-8): `components/PodsPanel.tsx` beside a pane's session, from
+the tab's menu ("Kubernetes") or the palette's `pods`, over `src-tauri/src/kube.rs`
+(`host_kube_contexts`, `host_kube_namespaces`, `host_kube_workloads`, `host_kube_pods`,
+`open_pod_session`, `open_workload`), all through the host's own `kubectl` (`Kubectl::on_host`);
+the page passes a workload's selector back, never a command. A pod's session is a `Tab` whose
+`pod` says which one (`src/pods.ts`), so a split, a duplicate or a moved tab
+(`MovedTab.pod`) opens it again, and it is left out of the saved workspace. "Open all" is
+`open_workload`: the core's `open_pods_grouped` over the workload's running pods, which the page
+lays out as one tab of tiled panes (`workloadOpened`); on a guarded server the panel asks first
+and passes `agreed`. Input groups (ADR-009): the page reads `input_groups` at start and again
+at each `groupChanged` event (the latest answer wins), and `groupMark` puts the marker, with
+the group's size and how many are not connected, in every member's pane header; a paste of
+several lines in a member names the group's size. Only what SSH-100 needs of groups is here:
+joining, leaving and the group's own controls are SSH-43's. The smoke step needs testing/docker's
+`--profile kube` (`SMOKE_KUBE`, kubehost); without it the step says it was skipped.
+The person's own clusters (SSH-101, CONT-7): the same `PodsPanel`, given `of: { kind: "local" }`
+(`PodsOf` in `src/pods.ts`), as the side panel's view "Kubernetes", offered (activity bar and
+palette's `kubernetes_panel`) only where `local_kubectl` finds the settings' program, asked again
+when the settings change. Every `kube.rs` command takes `key: null` for the person's `kubectl`
+(`Kubectl::from_settings` over `settings::current()`), which opens pods with the core's
+`open_local_pod` / `open_local_pods_grouped`; their tabs carry `THIS_MACHINE_KUBE`
+(`local:kubernetes`, which no configuration id can be), so `podKey` reopens them through the
+same `kubectl` on a split, a duplicate or a move. A pod's port is forwarded only there
+(`forward_pod_port`, `Kubectl::port_forward` into the core's `Forwards`, shown in Forwards): a
+host's `kubectl` would listen on the host. The filter (`podsFiltered`) searches each listing's
+text, lowered once per listing, and `.pods-row` has `content-visibility: auto`: a 2,000-pod
+filter is tested in `scripts/pods.test.mjs` to take under 4 ms. The smoke step writes its own
+kubeconfig for testing/docker's k3s (`SMOKE_K3S`) and names `SMOKE_KUBECTL` in the settings, and
+drives the view from the keyboard; without a `kubectl` or the cluster it says it was skipped.
+Not here: a pod's files (SSH-97).
+Cluster entries in the tree (SSH-199, CONT-11): `ConnectionTree::clusters` lists each layer's
+entries with a state the configuration answers (`ClusterStateItem`: ready, untrusted, to review,
+missing values, invalid with its typed `InvalidClusterItem` (SSH-250, worded by
+`invalidClusterText` in `src/invalid.ts`), gone, unreachable; a file that does not load is
+`Broken`), read as generated;
+`tree.ts` puts them after each layer's servers as `cluster` rows. Opening one is `open_cluster`
+(through `reloaded`, so a pulled change is seen): `teamFolderChanged` shows `ReviewChanges` and
+retries on accept, a `missingVariables` reason asks with `MissingValues` (`of: { kind: "cluster" }`,
+`give_cluster_values`), and a resolved entry becomes `PodsOf { kind: "cluster", tab, opened }`:
+`clusterHost` (`src/clusters.ts`) makes the tab its pods open from, the server's or
+`THIS_MACHINE_KUBE`, with the entry's guarded type; `PodsPanel` starts at its context and
+namespace, keeping them even when unlisted so `kubectl` says what is wrong, and at its workload
+(`startWorkload`). Leaving the view goes back to the person's own clusters. `ClusterDialog` edits
+`ClusterFields`, which has no field for a `kubectl`, a kubeconfig or a credential, and saves
+with `add_cluster` (where, by `savePlaces`) or `edit_cluster`. The smoke step opens a team
+folder's entry at its namespace, then pulls a namespace change and expects the review first.
 Copy and paste (SSH-24): each system's keys, the terminal's menu, the mouse's buttons and
 select-to-copy as the settings say, and a paste of several lines that waits for the person,
 saying so on a guarded environment. A session on legacy algorithms names them in an amber
 banner over its terminal while its tab is open (SSH-151, ADR-019), from
 `SessionEvent::LegacyAlgorithms` or the session's listing for a window that comes later.
+Beside a session's status a padlock says what it agreed (AUTH-10, the owner's design of
+2026-12-08), from `SessionEvent::KeyExchanges`, the legacy algorithms and the listing: closed
+and green when every hop's key exchange is post-quantum, closed and amber with an exclamation
+mark when one is not (`lockedWarning`, drawn in `Icons.tsx` over Lucide's lock, so the two
+closed padlocks differ in shape too), open and red when the session uses a legacy algorithm; its `title` names what was agreed and
+says what it means. It is the icon alone, as the owner asked: no text beside it; its name is
+its `aria-label`. It takes no room from the terminal: a banner per pane was
+tried first and failed the smoke test's pane sizes on the Windows runner, whose OpenSSH
+agrees a classical exchange. Nothing dismisses or configures it. A legacy algorithm keeps
+its own banner too (ADR-019: never silent). Every tab's tooltip says
+each hop's exchange too. `src/keyExchange.ts` (`scripts/keyExchange.test.mjs`) picks the
+tone and the words. No text may call a connection safe against quantum computers: host keys
+and user keys are classical, and the indicator's detail says so.
+The servers at hand (SSH-137, CONN-9): `src-tauri/src/at_hand.rs` carries the core's
+`AtHand` (`at_hand`, `pin_connection`, `unpin_connection`, `AtHandChanged`) and records a session
+the person opened (`open_session`), a move and a deletion. In the page, `useAtHand`
+(`components/AtHand.tsx`) reads the listing and the list again on `ConnectionsChanged` and
+`AtHandChanged`; `src/atHand.ts` (`scripts/atHand.test.mjs`) leaves out a key that names no
+server that loads, lays out the Servers menu (`serversMenu`, and `menuItemsOf` for the page's
+`Menu`) and says what opening one asks first. The side panel shows them above the tree
+(`AtHandList`, hidden while the filter has words), the palette before anything is typed, and the
+title bar's Servers menu; the "Servers menu" command opens it from the keyboard. All three open
+through App's `openAtHand`:
+a team folder's server with changes to review shows `ReviewChanges` first and opens once
+something was accepted; any other opens as from the tree. Whether there are changes is asked of
+the core when the server is opened (`team_folder_review`, `openingOf`), never read from the
+window's tree, which is read again only when the files' watcher says so (every 2 s) and so may
+say a change just accepted is still there (SSH-242). Not built: the taskbar's jump list and
+the dock's menu, which need `unsafe` code or a dependency nobody has reviewed (SSH-205 decides
+how), and with them the setting that keeps recent servers out of those places.
+
+The window's own title bar (SSH-235, `components/TitleBar.tsx`): `build_window`
+(`src-tauri/src/windows.rs`) builds every window with no system decorations on Windows and
+Linux, and on macOS with the overlay title bar style and its title hidden, so the traffic lights
+stay native over the bar's left end. There is no native menu anywhere. The bar is the first row
+of `.app`'s grid; it holds Servers (a page `Menu`: `Menu` has separators and submenus for it),
+the search (opens the palette) and New connection with its arrow (`askSidebar`, as the palette's
+commands), then minimise, maximise or restore (read from `isMaximized` on every resize) and close
+(App's `closeWindow`, which asks first as the system's close does, then `close_window`). Its
+empty parts carry `data-tauri-drag-region`: Tauri moves the window from them and maximises on a
+double click. The capability grants only `core:window:allow-minimize`,
+`allow-toggle-maximize` and `allow-start-dragging` over `core:default`. It is a toolbar with one
+tab stop and the first region of `regions.ts`. The smoke test checks no decorations and no menu
+bar (Windows: `GetMenu`; Linux: the window's inside as tall as the page), maximise and restore
+(Windows only: xvfb has no window manager), the search and the Servers menu. Windows 11's snap
+layouts flyout on the maximise button is not there (SSH-237).
+
+Input groups chosen in the window (SSH-43, WORK-4, ADR-009): the core holds the groups and
+repeats what is typed; the page never fans out keys. `join_group(session, group, agreed)` and
+`leave_group` (`sessions.rs`) beside `input_groups` (`kube.rs`), which every window reads again
+at each `groupChanged`. Members are chosen from a tab's menu ("New input group with this tab"
+puts all its panes in a new group; "Add to input group N" joins a group of any window), the
+palette (`group_tab`, `leave_group`), and a folder's menu in the tree ("Put its open sessions in
+an input group": the connected sessions of its connections, at any depth, in every window;
+`src/inputGroups.ts`). A server that asks first comes back as `GroupMustAsk`: the window
+gathers them and asks once, naming each and the group's size, and joins them with `agreed` only
+on yes; the core decides who must ask. Every member's pane header says its group's number and
+size (`groupMark`) with the one action to leave it, and its tab says the group.
+
+The command bar (SSH-44, `components/CommandBar.tsx`, `src/commandBar.ts`): the palette's
+"Show or hide the command bar" opens it under the workspace. It lists every session that takes
+input (`list_sessions`, read again whenever a session's state changes; a container's logs left
+out; two of the same name numbered), each with a box to tick, then the line. `send_line`
+(`src-tauri/src/command_bar.rs`) answers a `LineOutcome`; `mustAsk` opens the question naming
+the production servers, and only its yes sends with `agreed`. ↑ ↓ walk `command_history`
+(put back in the field, never sent on their own); Escape closes it. Nothing of a session's
+output passes through it.
+
+Snippets (SSH-73, `src/snippets.ts`, `components/SnippetDialog.tsx`,
+`components/SnippetsPage.tsx`, `src-tauri/src/snippets.rs`): App loads `list_snippets` and
+again when Settings' Snippets changes them. The palette lists the snippets whose names match
+once something is typed; choosing one opens `SnippetDialog` (the session in front, its input
+group from `input_group_of`, or ticked sessions, with `preview_snippet`'s line for each before
+Send). A snippet's button (`.snippet-bar`, above the workspace) or keys send it to the session
+in front at once; anything but a plain send (a production server, a value it lacks, nothing in
+front) opens the dialog instead. A value the core refused (SSH-238, SSH-245) is the
+refusal `refused`, worded by `refusedSnippetText`: the preview says it and Send stays off. `boundSnippets` gives keys only to snippets no command, pane or
+earlier snippet has, and `setSnippetKeysInForce` lets them through a focused terminal. The
+editor's "Login commands" is a text of one command per line (`loginCommandsOf`).
+
+Several servers at once (SSH-138, WORK-10): `src/openMany.ts`. A folder's menu in the tree, and
+the button beside the filter for what it shows, open every server that opens in a terminal (not
+one whose file does not load, nor one that opens in its own tool) as tabs, as a grid in one tab,
+or as a grid in one input group. More than `[opening] ask_above` (default 10) asks first with
+their list. Every tab or pane is there at once, its session `opening`; sessions start
+`OPEN_AT_ONCE` (4) at a time through the same `open_session` as one server; it answers at once
+and connects after, so each turn lasts until the session's state leaves `connecting`
+(`whenSettled`). A failure or a question holds only its pane, and the questions are the usual queue. In a group, each session
+joins once it is connected (one join after another, the first making the group; one whose host
+cannot be reached stays out); a server that asks
+first is asked only after every session of the batch has opened, one question per server, in
+turn (`Grouping.next`), so its question never shows over a connection's. Nothing is retried. A
+grid's tab menu gathers every tab of the window into it and spreads it into tabs (palette:
+`gather_tabs`, `spread_panes`): only where the views show changes, the sessions stay and each
+terminal attaches again. The same menu adds the focused pane's row or column (`rowOf`,
+`columnOf`: the panes level with its middle) to the tab's input group, or a new one, and takes
+it out.
+
+Several servers chosen in the tree (SSH-230): `src/chosen.ts`. The side panel keeps the row in
+focus as its `Selection`, and beside it a `Chosen`: the servers' `keyText`s and the anchor a
+range starts from. `chose` is the one place a click or key changes it (`only`, `toggle`,
+`range`, `move`); a folder is never chosen. While any is chosen the rows show selected as
+chosen (`showsSelected`), the tree is `aria-multiselectable`, and a menu opened on one of them,
+when they are more than one of those shown (`menuOfChosen`), is the three "Open all…" items of
+`openManyItems` for `chosenServers`, in the tree's order. Enter, F2, Delete, dragging and every
+other menu act on the row in focus. The modifier is Ctrl, ⌘ on macOS (where Ctrl+click is the
+right button), except Ctrl+Space. Nothing chosen is saved.
+
+The command runner (SSH-139, `src/runner.ts`, `components/RunnerDialog.tsx`,
+`src-tauri/src/runner.rs`): opened from the palette (`run_commands`) or a folder's menu in the
+tree, which ticks that folder's SSH servers. It plans with `plan_run`, shows each server's line
+with the guarded ones apart (a refused value is the plan's refusal `refused`, SSH-245, said
+before any review), and starts with `start_run` (`servers`); a `mustConfirmGuarded`
+answer opens the second question, and only its yes starts with `serversAndGuarded`. The table
+reads `run_state` again on each `RunChanged` for its run; a row's output (`run_output`) is
+read once its command ended. Run again, Stop, Save (`save_run`, a path typed) and Close
+(`forget_run`: nothing is kept). Its output is a result, not a session's: it is the one
+command output a page holds in state. Why a row never ran is `NotReachedItem` (SSH-246),
+worded by `notReachedSaid` with the session's `failureText`; a plan's `invalid` and `unknown`
+refusals carry a `SnippetProblemItem` and a `CommandError` (`snippetLineSaid`, `errorDetail`),
+and `scripts/runner.test.mjs` words every kind in both languages. The smoke test runs `echo runner-${server.port}` on
+"Smoke password" from the palette and reads its row and output.
+
+Local shells (SSH-108): `open_local_shell` (the settings' shell, reloading the configuration
+first) and `local_shells` (the shells found, for Settings' list). A tab of the settings' shell
+has the key `LOCAL_SHELL_KEY` (`local:`, which no file's id can be); `isLocalShellTab` makes
+duplicate and split start a new shell instead of `open_session`, and `savedOf` leaves it out of
+the restored workspace (nothing is run again on its own). A saved local shell is a personal
+server with `protocol = "local"` and opens with `open_session`. The editor offers "Local shell"
+only for the personal folder and hides host, route, session, files and forwards for it.
 
 ## Where things are
 - `src-tauri/`: the Tauri crate (`spelaionssh-desktop`). `lib.rs` builds the app and its
@@ -132,6 +433,28 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
   kind in both languages.
 - `src-tauri/src/error.rs`: `CommandError`, what every command answers when it fails, a
   generated tagged union (`kind`) the page switches on; its texts are the page's translations.
+  `errorDetail` (`connections.ts`) gives a `StateText` said with `sayText`, so a typed reason
+  inside an error (`Refused`'s `RefusalItem`, `DoesNotLoad`'s `FileProblemItem`) is worded in
+  the interface's language with its values unchanged (SSH-153); `refusals.test.mjs` reads each
+  one whole in both languages. A `detail` not typed yet is shown as given.
+- `src-tauri/src/reasons.rs` (SSH-206): `ReasonItem`, why something was not saved, deleted,
+  opened, tested, trusted, exported or loaded, mapped exhaustively from each library's error
+  (`Reasoned` keeps the reasons that have a `CommandError` variant of their own as that
+  variant). `src/reasons.ts`'s `reasonSaid` and `settingProblemSaid` word them;
+  `reasons.test.mjs` reads every kind in both languages. A `detail` is what the system, a
+  server or another program said; no `ReasonItem` carries this program's English (SSH-236).
+- The typed parts of a failure or a file's problem (SSH-236): `src-tauri/src/failures.rs`
+  mirrors the core's hop, route, connection, password and before-connect problems
+  (`HopFailureItem`, `ConnectFailureItem`, `SecretFailureItem`, …) and `src/failureParts.ts`
+  words them; `src-tauri/src/invalid.rs` mirrors the configuration's validation problems
+  (`InvalidConnectionItem`, `ServerProblemItem`, `ProfileProblemItem`, …) and `src/invalid.ts`
+  words them. Each is an exhaustive switch whose key is `<prefix>.<kind>`, so
+  `reasons.test.mjs` checks every kind of every such union has its text in both languages; a
+  new variant needs its key in `session.failure.*` or `errors.invalid.*`. A field or a file's
+  key is written as the file writes it (`port`, `session.login_commands`), in both languages.
+- `src-tauri/src/refusals.rs`: `layer_error`, the configuration's `LayerError` as the page
+  reads it. A team folder's state and a connection that is gone are `CommandError` variants of
+  their own; every other refusal is a `RefusalItem` with its values, never its English text.
 - `src-tauri/src/panics.rs` and `macros/` (`spelaionssh-desktop-macros`): `#[command]`, the
   only way to declare a command. An async command's body runs inside a guard and a sync one
   inside the invoke handler's, so a panic answers `CommandError::Internal` instead of leaving
@@ -154,8 +477,9 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
 - Saving where the person chooses (SSH-88): `add_connection(fields, team)`,
   `edit_connection`, `duplicate_connection` (same layer), `delete_connection` and
   `move_connection(key, folder, team)` work in any layer through the configuration's
-  `save_server`, `delete_server` and `move_server`; `layer_error` turns a read-only or
-  unreachable folder into `CommandError::TeamFolderReadOnly` / `TeamFolderUnreachable`.
+  `save_server`, `delete_server` and `move_server`; `layer_error` (`refusals.rs`) turns a
+  read-only or unreachable folder into `CommandError::TeamFolderReadOnly` /
+  `TeamFolderUnreachable`, and any other refusal into `CommandError::Refused`.
   `set_team_folder_read_only` is the group menu's "Open read-only". The editor's "Save in"
   lists `savePlaces` (personal, then team folders `canWrite` allows); "Move to…" lists
   `moveTargetsAcross`; a read-only folder's server opens in the editor as `view`, every field
@@ -166,14 +490,79 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
   `src/transfer.ts` (`scripts/transfer.test.mjs`) gives each item's and outcome's text. The
   preview lists each server's host and warns when it forwards the agent (both from the core).
 - The split panes' layout (SSH-173): `.panes`, `.pane-split-row|column`, `.pane-slot` (its
-  inline `flex-grow` is the layout's share), `.pane` (`--shadow-pane`, the focused one
-  `--shadow-pane-focused`; a zoomed one covers the tab, absolutely placed) and `.pane-divider`
-  (`--space-xs`, `--line`, `--accent` on hover). They shipped with SSH-40 without styles, so a
-  terminal filled half its tab. The smoke test measures a terminal against its tab, and each
-  pane of a split to the right and down against its half.
+  inline `flex-grow` is the layout's share), `.pane` (a zoomed one covers the tab, absolutely
+  placed) and `.pane-divider` (the 6px gap, `--space-sm`, transparent, `--accent` on hover).
+  They shipped with SSH-40 without styles, so a terminal filled half its tab. The smoke test
+  measures a terminal against its tab, and each pane of a split to the right and down against
+  its half.
+- The compact workspace (SSH-195, SpelaionDB's ADR-099, ADR-100, ADR-106): `.pane-body` is the
+  panel of every pane, split or not (`--radius-panel`, `overflow: hidden`), raised
+  (`--line-strong`, `--shadow-panel`) unless it holds a server's files in a tab of their own
+  (`data-files`); the focused pane of a split turns its border `--accent`. `.workspace` has the
+  6px around the panels, `.tab-strip` is a panel with `.tab-strip-empty` when no tab is open,
+  and a tab is a chip. Selection is `--accent-soft` inset from the region's edges, with the
+  row's `--muted` details turned `--fg` (`scripts/contrast.test.mjs` checks both themes).
+  `Segmented` (`components/Segmented.tsx`) is the one segmented control; `Choice` in Settings
+  draws one with `segmented`. The icon stroke is `--icon-stroke` on `.icon`, because a number
+  for `strokeWidth` in a component fails `check-ui-tokens.mjs`. Found while measuring: xterm.js's
+  viewport is black in its stylesheet and shows under the last row whenever the pane's height
+  is not a whole number of rows, so it is transparent and `terminal.ts` paints the host with the
+  terminal's own background (a scheme's or a tint's too). At the default 1280×800 window and
+  13px font a terminal beside the connections is 121 columns (123 before the panels).
+- The connections as one compact tree (SSH-196, SpelaionDB's ADR-099 point 7, ADR-106 point 1):
+  `App` keeps, beside each session's state, the connection the core says it was opened on
+  (`SessionItem::connection`, from `list_sessions` and the `opened` event, told to every window),
+  and `connectedKeys` in `sessionState.ts` turns both into the set the tree marks; never a tab's
+  own idea of its session. `sessionDot` is the one rule for the dot, in the tree and the tab.
+  The dot is drawn without text (`.status-dot`), so a row's `textContent` still starts with its
+  name, which the smoke test reads; the words are the icon's `aria-label` and the row's
+  `title`. Quick connect's field mounts only while shown: the palette's `quick` request shows it
+  and then focuses it (`quickFocus`). `filter_connections` (Ctrl+Shift+E) focuses the filter.
+  `badgeClass` in `environment.ts` is the one place a badge's classes are made: Production
+  (`BuiltInTypeItem` `prod`) is solid there, in the tree, the tab and the pane's header.
+- Dialogs on one frame, and the welcome screen (SSH-197, SpelaionDB's ADR-100 points 3 and 4,
+  ADR-102): `Dialog` draws every modal's frame (header, optional `description`, scrolling body,
+  close button). A dialog adds nothing for it: its `.dialog-actions`, kept as the body's last
+  element, become the sticky footer bar. The close button is the dialog's last element so the
+  first focus does not move; it calls `onCancel`, as Escape does. Settings (`closeLabel`) keeps
+  its panel header. `WelcomeScreen` is the workspace with no tab: its buttons run
+  `runCommand` with palette ids, so their labels and keys come from `palette.commands.*` and
+  the keymap, never from texts of their own.
+- The keyboard and accessibility pass (SSH-79): `Dialog` keeps what had the focus when it
+  opened and gives it back once it is gone (`restoreFocus`), only when the focus was lost:
+  React removes the `<dialog>` before the effect's cleanup runs, so the browser cannot. The
+  smoke test's `page.accessible(screen)` (`smoke/a11y.mjs`) fails on a reachable control with
+  no name or a text under WCAG's contrast; a new screen of the smoke test can call it. It reads
+  names from the DOM (`aria-labelledby`, `aria-label`, a label, the text, `title`), not the
+  browser's accessibility tree, so that WebDriver on Linux runs it too.
+- The user guide's pictures (`docs/guide/images/`, SSH-80) and the website's
+  (`docs/website/ssh/`) are made by `smoke/guide-shots.mjs`, in both themes, over CDP like the
+  smoke test (Windows only). A change that moves what a picture shows makes them again; a page
+  of the guide that names a control the app renames changes with it.
+- One tab stop per group (SSH-210): the activity bar is a `role="toolbar"` and Settings'
+  categories a vertical `role="tablist"` whose tabs control one `role="tabpanel"`, each with a
+  roving tabindex. `src/roving.ts` (`scripts/roving.test.mjs`) says where ↑ ↓ Home End move and
+  which control holds the tab stop; choosing a category with the arrows chooses it at once.
+  The smoke test presses the keys as a person does (`driver.pressKey`, CDP's key events and
+  WebDriver's keys) and checks that Tab leaves each group in one step.
+- The regions (SSH-209): `next_region` and `previous_region` (Ctrl+F6, Ctrl+Shift+F6; the
+  owner chose them over F6, which a terminal's programs use) run `moveRegion` in
+  `src/regions.ts`. The regions are found in the page each time, in order: `.activity-bar`,
+  `aside.sidebar`, the tab strip or `.welcome`, then within the focused pane (a tab that is not
+  split has no `.pane`: its `.tab-panel`) `.xterm`, `.files`
+  and `.containers-panel` (the pods panel is one too). A `focusin` listener keeps what last had
+  the focus in each (a `WeakMap` of App's), and a region gets it back there, else at its entry:
+  a terminal's input, else its first control in the tab order. Nothing moves while a dialog is
+  open. A new region of the window adds its selector there, and to the smoke test's
+  `regionKeys`.
 - A session's environment type (SSH-131, CONN-3): `Tab::environment` (name and tone, from the
   listing's `EnvironmentItem::Type`), a badge in the tab strip and in `.pane-header` above the
-  terminal. `[terminal] environment_border` (on) puts `data-environment-border` on
+  terminal. The name is an `EnvironmentNameItem` (ADR-027, SSH-187): every place that shows
+  one (the tree's badge, the tab, the header, the paste question, the agents page, the keys
+  page's install question, and the tree's and agents page's filters) words it with
+  `environmentName` (`src/environment.ts`): a built-in type from `environmentTypes.*`, a
+  written one as written. The page never reads `env` nor compares names; the pure modules take
+  a `typeName` function, and the tree is built again when the language changes. `[terminal] environment_border` (on) puts `data-environment-border` on
   `.pane-body`, an outline of `--tone-*`; `environment_tint` (off) makes `TerminalController::
   setTint` mix the tone into the theme's background (`src/environment.ts`, `tinted`), kept on a
   theme change. Both apply to the open sessions at once. `scripts/environment.test.mjs` checks
@@ -221,17 +610,61 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
   (`setKeysInForce`, `isAppKeyInTerminal`, `shownKeys`). App runs every command in one
   `runCommand`; `components/CommandPalette.tsx` lists them and `components/ShortcutsPage.tsx`
   changes their keys. `toggle_full_screen` (in `sessions.rs`) is the window's full screen.
-- `src-tauri/src/openssh.rs` (SSH-167, CONN-7): "Import from OpenSSH…", a button of the
-  connections' header. `openssh_import_preview` reads a file (`~/.ssh/config` when none is
-  typed) through the configuration's `import_openssh` and writes nothing; `openssh_import_write`
-  reads it again and writes through `save_openssh_import` under `openssh/`, keeping what is
-  there. `components/ImportOpenSsh.tsx` shows the servers, profiles and the report line by line;
-  `src/importOpenssh.ts` is its logic (`scripts/importOpenssh.test.mjs`).
+  `new_window` and `move_to_new_window` (SSH-179) are commands, Ctrl+Shift+N and Ctrl+Shift+M
+  by default, no longer pane keys: a focused explorer still takes Ctrl+Shift+N for a new folder
+  (it prevents the default, which App's listener respects).
+- `src-tauri/src/import_from.rs` (SSH-167, SSH-70, CONN-7): "Import from OpenSSH…", "…PuTTY…"
+  and "…WinSSHTerm…", in the menus of New connection's arrow (side panel and title bar) and the
+  palette. `import_preview(source, path)` reads the file (each source's default place when
+  none is typed; PuTTY on Windows has none: `ReasonItem::PuttyNeedsExport`) through the
+  configuration and writes nothing; `import_write` reads it again and writes through
+  `save_import` under a folder named after the source. A file that is not the source's is
+  `ReasonItem::NotImportable` with an `ImportProblemItem` (a registry line's
+  `RegistryLineItem`, XML's or the system's words kept as they were said), worded by
+  `importProblemText`. `components/ImportFrom.tsx` is the one dialog, given its
+  `source`; `src/importFrom.ts` is its logic and each source's texts
+  (`scripts/importFrom.test.mjs`). The smoke imports only the config crate's made-up fixtures,
+  always by path: an empty path on the owner's machine would read their real files.
+- `src-tauri/src/edits.rs` (SSH-56): "Edit" in the explorer (F4): `edit_open` opens the core's
+  local copy in the editor of Settings → Files (`[files] editor`, SSH-170, through the core's
+  `edits::open_in_editor`). With empty settings the core chooses a known text editor. The path
+  is one argument. `edit_resolve` answers a conflict, `edit_close` stops; `EditChanged` goes to every
+  window. Closing an explorer closes its edits (`files_close`), and the app's exit all of them.
+  The explorer lists its edits over its columns, says each upload, and asks about a conflict.
+- `src-tauri/src/forwards.rs` (SSH-68, FWD-2): "Start forwards" in a server's menu in the tree
+  starts its files' checked `[[forwards]]` (`forwards_start`, through `Core::open_forward`, its
+  questions in this window); the Forwards view of the side panel lists the core's forwards with
+  their state (where each listens, or why it failed, in the core's words), Stop and "Clear
+  stopped and failed"; `ForwardChanged` and `ForwardsCleared` go to every window, kept with the
+  transfers' `QueueKeeper`. The editor's Forwards section edits a server's own list.
+  `src/forwards.ts` is the logic that needs no window (`scripts/forwards.test.mjs`).
+- `src-tauri/src/tools.rs` (SSH-128, CONN-8, ADR-018): external tools. `tool_start` carries the
+  person's choice (a server's menu in the tree, the palette, or opening a server whose tool says
+  `open = true`) to `Core::start_tool`, its route's questions in this window; `tool_stop`,
+  `tools_list`, `tools_clear_finished`, and `ToolChanged` / `ToolsCleared` to every window.
+  `list_connections` gives each server its tools (`ServerToolItem`, from its merged files) with
+  `tool_availability` looked up once per tool (`ToolLookup`): one not set up, or whose program
+  is not on this computer, is listed disabled with what is missing, never hidden. `tools_page`
+  and `save_tools` are Settings' Tools (`components/ToolsPage.tsx`), through the configuration's
+  `read_own_tools` / `save_own_tools`, which check the list and write only the personal folder.
+  The server editor's Tools section edits `[[tools]]` by name (port, a page's scheme and path
+  when the tool's arguments say `{scheme}` or `{path}`, which one opens). The tree marks a server
+  that opens in a tool with its tool's name and opens it with Enter; the palette lists the
+  servers' tools once something is typed (`paletteEntries`), and starts one through the
+  connections' panel (`SidebarRequest` `tool`), which says why when the core refuses. The
+  Forwards view lists the started tools above the forwards, with Stop, and a forward that carries
+  one says for which. `src/tools.ts` is the logic that needs no window
+  (`scripts/tools.test.mjs`). The smoke test writes a stand-in tool in Settings' Tools (this
+  Node, running a script that records its arguments) and opens a server in it with Enter.
+- `src-tauri/src/transfers.rs` (SSH-55): the queue's commands and its two events.
+  `src/transfers.ts` is the panel's logic that needs no window (`scripts/transfers.test.mjs`);
+  `components/TransfersPanel.tsx` the panel and `useTransfers`.
 - `src-tauri/src/files.rs` (SSH-53): the explorer's commands, by a handle the page holds
-  (`files_open`, `files_list`, `files_make_folder`, `files_rename` (never replacing),
+  (`files_open`, `files_list`, `files_locate` (SSH-58), `files_make_folder`, `files_rename` (never replacing),
   `files_delete`, `files_set_permissions`, `files_close`). A name that is not UTF-8 is listed
   with `readable: false` and nothing is done to it. `src/explorer.ts` is the logic that needs no
-  window (`scripts/explorer.test.mjs`); `components/FileExplorer.tsx` the panel.
+  window (`scripts/explorer.test.mjs`), `src/terminalPath.ts` that of a terminal's paths
+  (`scripts/terminalPath.test.mjs`); `components/FileExplorer.tsx` the panel.
 - `src-tauri/src/profiles.rs` (SSH-36): the network profiles' commands and the connection
   test's (`ProfileFields`, `CheckStepItem`). A test runs as the window's one test, abortable
   (`futures_util::future::abortable`): cancelling drops it, which closes what it opened. Its
@@ -251,7 +684,10 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
   `key_public_line` ("Copy public key"), `change_key_passphrase` (not offered for a `.ppk`),
   `save_key_as_openssh` (a `.ppk` only), each refusing to write over a file; a key made is added
   to the page's list, and its path can be kept as one of the person's variables
-  (`set_variable`). Passphrases cross as `SecretText` and an empty one is none.
+  (`set_variable`). Passphrases cross as `SecretText` and an empty one is none. Their fields
+  are not controlled: read when the dialog is submitted and emptied (`takeField`), never in
+  React state, whether the dialog is confirmed or cancelled; `scripts/keys.test.mjs` fails if
+  any password field of the page has a `value` (SSH-223).
   `install_key_on_server` adds the key's public line to a server's `authorized_keys`
   (`Core::install_public_key`): the page asks first, naming the server and the account, and a
   second time for a guarded environment type (`installQuestions`); it is a command of the
@@ -315,17 +751,20 @@ banner over its terminal while its tab is open (SSH-151, ADR-019), from
   open tabs, and which text a `CommandError` gets.
 - `src/components/`: `Dialog` (the native `<dialog>`), `Menu` (a context menu), the connection
   dialog and its delete confirmation, the side panel and the tab strip.
-- `src-tauri/src/measure.rs` and `scripts/measure.mjs` (SSH-152): the measurement build of
-  PERF-5 and PERF-6, `--features measure`, never in a release the app ships (nothing builds
-  the app with it but the script). With it, `terminal_input` stamps when each input arrives
+- `src-tauri/src/measure.rs` and `scripts/measure.mjs` (SSH-152, SSH-181): the measurement
+  build of PERF-4, PERF-5 and PERF-6, `--features measure`, never in a release the app ships
+  (nothing builds the app with it but the script and the release workflow's `measure` job,
+  which only measures it). With it, `terminal_input` stamps when each input arrives
   and `measure_keys` presses real keys (enigo) into the window and answers how long each took
   to arrive; `measure_focus` is told by the page when it gains or loses the focus, and no key
   is pressed while it does not have it (the spike's foreground check needed `unsafe`, which
   the workspace forbids). The script builds it in release mode, starts it over a personal
-  folder of its own with two servers on testing/docker's target, and drives it over the
-  DevTools protocol: it opens the sessions, types the flood command, probes the page's
-  animation frames, and writes `measurements/<label>.{json,md}`. CI does not build the
-  feature.
+  folder of its own with three servers on testing/docker's target, and drives it with the
+  smoke test's drivers (`smoke/drivers.mjs`: CDP on Windows, tauri-driver on Linux): it sizes
+  the window to 120 columns where the driver can, fills sessions and reads the app's memory,
+  opens the sessions, types the flood command, probes the page's animation frames, and writes
+  `measurements/<label>.{json,md}`; with `--out`, the figures `budgets.mjs report` reads. CI
+  does not build the feature; the release workflow runs the script on its Linux runner.
 - `src/bindings.ts`: generated by tauri-specta (`npm run bindings`, and on every start of a
   development build), never edited. CI's Linux "Rust" job regenerates it and fails when the
   committed file differs.
@@ -429,7 +868,37 @@ sees it untrusted and its connection refused, trusts it, changes the connection'
 file while the app runs (turning `legacy_algorithms` on too), waits for the group to say it
 has a change to review, sees the connection refused, reviews the change (the switch marked as
 weakening the connection) and accepts it, and connects. After each answer it checks
-that the secret is in no field and nowhere in the page. Screenshots and a log go to `smoke/out` (CI keeps them).
+that the secret is in no field and nowhere in the page. With the remote session open
+(SSH-108) it runs the palette's "Local shell beside the pane" and "New local shell", types into
+the system's own shell (again every 3 s until it answers, since ConPTY may lose what arrives
+before the prompt) and reads its output, then closes each. An input group across two windows
+(SSH-43): a duplicate of the session moves to a new window, the first window's tab starts a
+group and the new window's joins it from its tab menu, both show the marker in their pane and
+tab, a line typed in the new window is answered in both terminals, and each leaves with its
+marker's button. Screenshots and a log go to `smoke/out` (CI keeps them).
+- Its steps are one list (`steps()` in `run.mjs`), each `{ name, needs, run }`; `smoke/steps.mjs`
+  reads `--list`, `--from`, `--only` and `--skip` (SSH-194, ported from SpelaionDB's
+  `e2e/steps.mjs`, but over a list, so no source is rewritten). With no flag every step runs
+  (CI). A step that starts from what an earlier one leaves (the "Smoke password" connection, its
+  trusted key, its open session, the trusted team folder, the newcomer's keychain answer in
+  `newcomer`) names that step in `needs`, by its whole name: a chosen step brings its needs,
+  which run with all their checks. Every step passed alone on Windows when this was written;
+  a new step is run with `--only` before it is called done. Window labels count up
+  (`window-1`…): a step uses the label `open_window` returns, never a number it assumes.
+- `scripts/full-smoke.ps1` (SSH-194, after SpelaionDB's): the whole Windows smoke with one
+  command that builds, starts the testing/docker services whose host ports `run.mjs` names,
+  runs it with every argument it does not know, and always removes only the containers,
+  networks and artifacts that run created (a run lock, and a killed run's cleanup finished by
+  the next). The build and the smoke get a temporary folder of their own
+  (`target/full-smoke/tmp-<time>` as `TEMP` and `TMP`), removed whole: other sessions make
+  `spelaion-smoke-*` folders in `%TEMP%` at the same time, so the script never looks there (the
+  first version, after SpelaionDB's, removed the ones that appeared during its run, and so one
+  of another session's). WebView2's debugging port is inside the build (`smoke/build.mjs`) and
+  `run.mjs` drives whatever answers there: with every worktree on the default 9555, one
+  session's smoke drove another's app. The script builds with a free port picked from the
+  worktree's path (or `SMOKE_CDP_PORT`), records it in `build.json` and runs with it, and
+  `drivers.mjs` refuses to start the app while something already answers on its port. Pure
+  ASCII, so Windows PowerShell 5.1 reads it.
 - `smoke/build.mjs`: the debug build with the page inside; on Windows its window's
   `additionalBrowserArgs` opens WebView2's debugging port. GitHub's Windows runners ignore
   `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` and WebView2's per-app policy (seen in CI: neither
@@ -466,7 +935,9 @@ installer is and what people see while they are not signed by the operating syst
   PERF-8 in the release notes. `launch` times the built app's start to its page's
   `page_ready` (`src-tauri/src/startup.rs`, which writes `READY_LINE` on stderr only with
   `SPELAION_REPORT_STARTUP` set) and reads the memory of the app and every process below it;
-  `tree` times the filter; `report` fails on any miss that is not in
+  `tree` times the filter; `report` reads PERF-8 from the core's `tests/groups.rs`, which
+  writes its spreads to `SPELAION_PERF8_OUT` instead of holding the budget itself (SSH-182),
+  and fails on any miss that is not in
   `scripts/budgets-known-misses.json` (misses the owner knows about, each with its item). What
   it cannot measure keeps the figure measured by hand in `BY_HAND`: update it when a new
   measurement is taken.

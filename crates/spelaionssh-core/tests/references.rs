@@ -9,7 +9,8 @@ use std::sync::Mutex;
 use spelaion_transport::Secret;
 use spelaionssh_config::{Config, ConnectionId, ConnectionKey, ResolveError, ResolvedConnection};
 use spelaionssh_core::secrets::{
-    Keychain, KeychainError, Programs, SecretError, SystemPrograms, read_secrets_with,
+    Keychain, KeychainError, ProgramFailure, Programs, SecretError, SystemPrograms,
+    read_secrets_with,
 };
 
 /// A keychain in memory.
@@ -57,14 +58,14 @@ struct FakePrograms {
 }
 
 impl Programs for FakePrograms {
-    fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
+    fn run(&self, program: &str, args: &[&str]) -> Result<String, ProgramFailure> {
         self.ran
             .lock()
             .unwrap()
             .push(format!("{program} {}", args.join(" ")));
         Ok("from-1password".into())
     }
-    fn run_shell(&self, command: &str) -> Result<String, String> {
+    fn run_shell(&self, command: &str) -> Result<String, ProgramFailure> {
         self.ran.lock().unwrap().push(format!("shell {command}"));
         Ok("from-command".into())
     }
@@ -249,7 +250,8 @@ fn a_file_cannot_name_an_entry_that_is_not_its_own() {
         server(dir.path(), id, &format!("keychain:{name}"));
         let config = Config::load(dir.path(), &[]);
         match resolve(&config, id) {
-            Err(ResolveError::Invalid { message, .. }) => {
+            Err(ResolveError::Invalid { problem, .. }) => {
+                let message = problem.to_string();
                 assert!(message.contains("other entries' names"), "{id}: {message}");
             }
             other => panic!("{id}: {other:?}"),
@@ -282,11 +284,18 @@ fn a_command_that_fails_says_so_and_never_shows_what_it_printed() {
         "{message}"
     );
     assert!(message.contains("exited with"), "{message}");
-    assert!(message.contains("not logged in"), "{message}");
+    // Its error output is the person's only: not in the message every other place uses, nor
+    // in `{:?}`, since a script may write a secret there (`set -x`).
+    assert!(!message.contains("not logged in"), "{message}");
+    assert!(!format!("{error:?}").contains("not logged in"), "{error:?}");
+    let for_person = error.for_person();
+    assert!(for_person.starts_with(&message), "{for_person}");
+    assert!(for_person.ends_with(": not logged in"), "{for_person}");
     // Neither what it printed (the password, if it had worked) nor the command itself, which
     // a password may have been typed into.
-    assert!(!message.contains("hunter2"), "{message}");
-    assert!(!format!("{error:?}").contains("hunter2"));
+    for said in [&message, &for_person, &format!("{error:?}")] {
+        assert!(!said.contains("hunter2"), "{said}");
+    }
 
     let error = read(
         &resolve(&config, "silent").unwrap(),
@@ -299,10 +308,10 @@ fn a_command_that_fails_says_so_and_never_shows_what_it_printed() {
     // A program that is not there.
     struct Missing;
     impl Programs for Missing {
-        fn run(&self, program: &str, _args: &[&str]) -> Result<String, String> {
+        fn run(&self, program: &str, _args: &[&str]) -> Result<String, ProgramFailure> {
             SystemPrograms.run(&format!("{program}-that-does-not-exist-here"), &[])
         }
-        fn run_shell(&self, command: &str) -> Result<String, String> {
+        fn run_shell(&self, command: &str) -> Result<String, ProgramFailure> {
             SystemPrograms.run_shell(command)
         }
     }
@@ -325,4 +334,63 @@ fn a_command_that_works_gives_what_it_printed_without_the_line_end() {
     )
     .unwrap();
     assert_eq!(value.as_deref(), Some("s3cret"));
+}
+
+/// A password program that fails while an agent's command is being opened: what it wrote to its
+/// error output is neither in the agent's refusal nor in the audit (SSH-222). The program fails
+/// before anything is reached, so no server is needed.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_never_gets_what_a_failing_password_program_wrote() {
+    use spelaionssh_config::AGENTS_FILE;
+    use spelaionssh_core::agents::{AgentError, CommandLimits};
+    use spelaionssh_core::{Core, KnownHosts};
+    use spelaionssh_store::{AuditOutcome, FILE_NAME, Store};
+
+    #[cfg(windows)]
+    const LEAKY: &str = "echo token-7f3a-from-set-x 1>&2 && exit 4";
+    #[cfg(not(windows))]
+    const LEAKY: &str = "echo token-7f3a-from-set-x >&2; exit 4";
+
+    let dir = tempfile::tempdir().unwrap();
+    server(dir.path(), "leaky", &format!("cmd:{LEAKY}"));
+    write(
+        dir.path(),
+        AGENTS_FILE,
+        "schema_version = 1\n\n[[access]]\nserver = \"leaky\"\nrun_commands = true\n",
+    );
+    let core = Core::new(
+        Config::load(dir.path(), &[]),
+        KnownHosts {
+            team_files: Vec::new(),
+            user_file: None,
+            app_file: dir.path().join("known_hosts"),
+        },
+    );
+    let store = Store::open(dir.path().join("ssh").join(FILE_NAME))
+        .await
+        .unwrap();
+
+    let refused = core
+        .agent_run_command(
+            &store,
+            "test-agent",
+            ConnectionKey::personal(ConnectionId::new("leaky")),
+            "id",
+            CommandLimits::default(),
+        )
+        .await;
+    let Err(AgentError::Failed { message }) = &refused else {
+        panic!("{refused:?}");
+    };
+    assert!(message.contains("exited with"), "{message}");
+    assert!(!message.contains("token-7f3a"), "{message}");
+    assert!(
+        !format!("{refused:?}").contains("token-7f3a"),
+        "{refused:?}"
+    );
+
+    let audit = store.audit(1).await.unwrap();
+    let entry = &audit[0].entry;
+    assert_eq!(entry.outcome, AuditOutcome::Failed);
+    assert!(!format!("{entry:?}").contains("token-7f3a"), "{entry:?}");
 }

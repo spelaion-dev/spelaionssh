@@ -1,6 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { ConnectionKeyItem_Serialize, InheritedItem, SchemeItem } from "../bindings";
+import type { ConnectionKeyItem_Serialize, InheritedItem, SchemeItem, ToolDefinitionItem } from "../bindings";
 import { commands } from "../bindings";
 import {
   type AuthChoice,
@@ -9,12 +9,15 @@ import {
   type Form,
   type FormProblem,
   fieldsOf,
+  type ForwardRow,
   type KnockRow,
   SECTIONS,
   type Section,
   type Switch,
+  type ToolRow,
   type TunnelChoice,
 } from "../connections";
+import { setupText, takesWebPage, toolName } from "../tools";
 import { errorText } from "../errorText";
 import type { Place } from "../teams";
 import { CheckResults, useCheck } from "./CheckResults";
@@ -77,6 +80,13 @@ export function ConnectionDialog({
       if (result.status === "ok") setSchemes(result.data.schemes);
     });
   }, []);
+  // The tools there are (the person's and the app's), for the Tools section (SSH-128).
+  const [toolList, setToolList] = useState<readonly ToolDefinitionItem[]>([]);
+  useEffect(() => {
+    void commands.toolsPage().then((result) => {
+      if (result.status === "ok") setToolList(result.data.all);
+    });
+  }, []);
   /** A scheme's name, or its id with a note when the person does not have it. */
   const schemeName = (id: string) =>
     schemes.find((scheme) => scheme.id === id)?.colors.name ?? t("schemes.notYours", { name: id });
@@ -88,6 +98,10 @@ export function ConnectionDialog({
     if (problem?.field === name) setProblem(null);
   };
   const ssh = form.protocol === "ssh";
+  /** A shell of this computer (SSH-108): no server, so no host, route or session. */
+  const local = form.protocol === "local";
+  /** Only the personal folder can hold a local shell: a team folder cannot name a program. */
+  const personal = mode.kind === "add" ? team === null : mode.key.folder === null;
 
   const loadProfiles = useCallback(async () => {
     const result = await commands.listProfiles();
@@ -132,7 +146,11 @@ export function ConnectionDialog({
             ? "session"
             : checked.problem.field === "filesPort"
               ? "files"
-              : "route";
+              : checked.problem.field === "forward"
+                ? "forwards"
+                : checked.problem.field === "tool"
+                  ? "tools"
+                  : "route";
       setOpen((now) => new Set([...now, section]));
       return null;
     }
@@ -233,6 +251,8 @@ export function ConnectionDialog({
       case "filesPort":
         return t("connectionDialog.portInvalid");
       case "knock":
+      case "forward":
+      case "tool":
       case "sessionEnv":
         return null;
       default: {
@@ -241,13 +261,32 @@ export function ConnectionDialog({
       }
     }
   };
-  const rowProblem = (name: "knock" | "sessionEnv", row: number) =>
+  const rowProblem = (name: "knock" | "forward" | "tool" | "sessionEnv", row: number) =>
     problem?.field === name && "row" in problem && problem.row === row;
 
   const setKnock = (rows: KnockRow[]) => {
     setForm((current) => ({ ...current, knock: rows }));
     if (problem?.field === "knock") setProblem(null);
   };
+  const setForwards = (rows: ForwardRow[]) => {
+    setForm((current) => ({ ...current, forwards: rows }));
+    if (problem?.field === "forward") setProblem(null);
+  };
+  const setTools = (rows: ToolRow[]) => {
+    setForm((current) => ({ ...current, tools: rows }));
+    if (problem?.field === "tool") setProblem(null);
+  };
+  /** A tool's name in the person's language, with why it cannot start here when it cannot. */
+  const toolLabel = (name: string) => {
+    const known = toolList.find((tool) => tool.name === name);
+    const named = toolName(name, known?.builtIn ?? false);
+    const shown = t(named.key, { ...named.values });
+    const missing = setupText(known?.setup ?? { kind: "notSetUp" });
+    return missing === null ? shown : t("tools.withProblem", { tool: shown, problem: t(missing.key, { ...missing.values }) });
+  };
+  const toolOptions = (current: string) =>
+    [...new Set([...toolList.map((tool) => tool.name), ...(current === "" ? [] : [current])])].map((name) => ({ value: name, label: toolLabel(name) }));
+  const opener = form.tools.findIndex((tool) => tool.open);
   const setEnv = (rows: EnvRow[]) => {
     setForm((current) => ({ ...current, sessionEnv: rows }));
     if (problem?.field === "sessionEnv") setProblem(null);
@@ -322,9 +361,32 @@ export function ConnectionDialog({
             options={[
               { value: "ssh", label: t("protocols.ssh") },
               { value: "telnet", label: t("protocols.telnet") },
+              ...(personal || local ? [{ value: "local" as const, label: t("protocols.local") }] : []),
             ]}
             onChange={(value) => set("protocol", value)}
           />
+          {local && (
+            <>
+              <TextField
+                id={field("program")}
+                label={t("localShell.program")}
+                value={form.program}
+                onChange={(value) => set("program", value)}
+                help={t("localShell.programHelp")}
+                code
+              />
+              <TextField
+                id={field("args")}
+                label={t("localShell.args")}
+                value={form.args}
+                onChange={(value) => set("args", value)}
+                help={t("localShell.argsHelp")}
+                code
+              />
+              {!personal && <p className="dialog-warning"><Icon name="error" /><span>{t("localShell.onlyPersonal")}</span></p>}
+            </>
+          )}
+          {!local && (
           <div className="field-row">
             <TextField
               className="field field-grow"
@@ -346,13 +408,14 @@ export function ConnectionDialog({
               code
             />
           </div>
+          )}
           {problemText("port") && (
             <p id={field("port-error")} className="field-error">
               <Icon name="error" />
               {problemText("port")}
             </p>
           )}
-          {!ssh && (
+          {form.protocol === "telnet" && (
             <>
               {/* TERM-9: the editor says that Telnet is not encrypted. */}
               <p className="dialog-warning">
@@ -424,6 +487,7 @@ export function ConnectionDialog({
           </EditorSection>
         )}
 
+        {!local && (
         <EditorSection title={t("editor.route")} open={open.has("route")} onToggle={() => toggle("route")} closedNote={closedNote("route")}>
           <div className="field-row field-row-end">
             <div className="field-grow">
@@ -539,6 +603,7 @@ export function ConnectionDialog({
             )}
           </fieldset>
         </EditorSection>
+        )}
 
         <EditorSection
           title={t("editor.terminal")}
@@ -591,6 +656,7 @@ export function ConnectionDialog({
           />
         </EditorSection>
 
+        {!local && (
         <EditorSection
           title={t("editor.session")}
           open={open.has("session")}
@@ -606,6 +672,25 @@ export function ConnectionDialog({
                 onChange={(value) => set("sessionCommand", value)}
                 placeholder={placeholder("session.command")}
                 help={inheritedHelp("session.command", t("editor.commandHelp"))}
+                code
+              />
+              <TextField
+                id={field("sessionStartDirectory")}
+                label={t("editor.startDirectory")}
+                value={form.sessionStartDirectory}
+                onChange={(value) => set("sessionStartDirectory", value)}
+                placeholder={placeholder("session.start_directory")}
+                help={inheritedHelp("session.start_directory", t("editor.startDirectoryHelp"))}
+                code
+              />
+              <TextField
+                id={field("sessionLoginCommands")}
+                label={t("editor.loginCommands")}
+                value={form.sessionLoginCommands}
+                onChange={(value) => set("sessionLoginCommands", value)}
+                placeholder={placeholder("session.login_commands")}
+                help={inheritedHelp("session.login_commands", t("editor.loginCommandsHelp"))}
+                lines={3}
                 code
               />
               <fieldset className="row-list">
@@ -719,6 +804,7 @@ export function ConnectionDialog({
             />
           </div>
         </EditorSection>
+        )}
 
         {ssh && (
           <EditorSection
@@ -770,6 +856,199 @@ export function ConnectionDialog({
           </EditorSection>
         )}
 
+        {ssh && (
+          <EditorSection
+            title={t("forwards.title")}
+            open={open.has("forwards")}
+            onToggle={() => toggle("forwards")}
+            closedNote={closedNote("forwards")}
+          >
+            <div className="row-list">
+              <p className="field-help">
+                {from("forwards") && form.forwards.length === 0
+                  ? t("forwards.inherited", { value: from("forwards")?.value, file: from("forwards")?.from })
+                  : t("forwards.help")}
+              </p>
+              {form.forwards.map((row, index) => (
+                // Rows have no identity but their place; they are edited in place.
+                <div key={index} className="list-row forward-row">
+                  <SelectField
+                    id={field(`forward-kind-${index}`)}
+                    label={t("forwards.kind")}
+                    value={row.kind}
+                    options={[
+                      { value: "local", label: t("forwards.kindLocal") },
+                      { value: "remote", label: t("forwards.kindRemote") },
+                      { value: "dynamic", label: t("forwards.kindDynamic") },
+                    ]}
+                    onChange={(value) =>
+                      setForwards(form.forwards.map((r, i) => (i === index ? { ...r, kind: value as ForwardRow["kind"] } : r)))
+                    }
+                  />
+                  <TextField
+                    className="field field-port"
+                    id={field(`forward-port-${index}`)}
+                    label={t("forwards.port")}
+                    value={row.port}
+                    onChange={(value) => setForwards(form.forwards.map((r, i) => (i === index ? { ...r, port: value } : r)))}
+                    error={rowProblem("forward", index) ? t("forwards.invalid") : null}
+                    numeric
+                    code
+                  />
+                  <SelectField
+                    id={field(`forward-starts-${index}`)}
+                    label={t("forwards.starts")}
+                    value={row.withSession ? "session" : "alone"}
+                    options={[
+                      { value: "alone", label: t("forwards.startsAlone") },
+                      { value: "session", label: t("forwards.startsWithSession") },
+                    ]}
+                    onChange={(value) =>
+                      setForwards(form.forwards.map((r, i) => (i === index ? { ...r, withSession: value === "session" } : r)))
+                    }
+                  />
+                  {row.kind !== "dynamic" && (
+                    <>
+                      <TextField
+                        className="field field-grow"
+                        id={field(`forward-to-host-${index}`)}
+                        label={t("forwards.toHost")}
+                        value={row.toHost}
+                        onChange={(value) => setForwards(form.forwards.map((r, i) => (i === index ? { ...r, toHost: value } : r)))}
+                        code
+                      />
+                      <TextField
+                        className="field field-port"
+                        id={field(`forward-to-port-${index}`)}
+                        label={t("forwards.toPort")}
+                        value={row.toPort}
+                        onChange={(value) => setForwards(form.forwards.map((r, i) => (i === index ? { ...r, toPort: value } : r)))}
+                        numeric
+                        code
+                      />
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label={t("forwards.remove", { number: index + 1 })}
+                    title={t("forwards.remove", { number: index + 1 })}
+                    onClick={() => setForwards(form.forwards.filter((_, i) => i !== index))}
+                  >
+                    <Icon name="remove" />
+                  </button>
+                </div>
+              ))}
+              <div>
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => setForwards([...form.forwards, { kind: "local", port: "", toHost: "127.0.0.1", toPort: "", withSession: false }])}
+                >
+                  <Icon name="add" />
+                  {t("forwards.add")}
+                </button>
+              </div>
+            </div>
+          </EditorSection>
+        )}
+
+        <EditorSection title={t("tools.title")} open={open.has("tools")} onToggle={() => toggle("tools")} closedNote={closedNote("tools")}>
+          <div className="row-list">
+            <p className="field-help">
+              {from("tools") && form.tools.length === 0
+                ? t("tools.inherited", { value: from("tools")?.value, file: from("tools")?.from })
+                : t("tools.help")}
+            </p>
+            {form.tools.map((row, index) => {
+              const definition = toolList.find((tool) => tool.name === row.name);
+              const web = definition !== undefined && takesWebPage(definition.args);
+              const change = (next: Partial<ToolRow>) => setTools(form.tools.map((r, i) => (i === index ? { ...r, ...next } : r)));
+              return (
+                // Rows have no identity but their place; they are edited in place.
+                <div key={index} className="list-row forward-row">
+                  <SelectField
+                    id={field(`tool-${index}`)}
+                    label={t("tools.tool")}
+                    value={row.name}
+                    options={toolOptions(row.name)}
+                    onChange={(value) => change({ name: value })}
+                  />
+                  <TextField
+                    className="field field-port"
+                    id={field(`tool-port-${index}`)}
+                    label={t("tools.port")}
+                    value={row.port}
+                    placeholder={definition?.port === null || definition === undefined ? undefined : String(row.scheme === "https" && definition.port === 80 ? 443 : definition.port)}
+                    onChange={(value) => change({ port: value })}
+                    error={rowProblem("tool", index) ? t("tools.invalid") : null}
+                    numeric
+                    code
+                  />
+                  {web && (
+                    <>
+                      <SelectField
+                        id={field(`tool-scheme-${index}`)}
+                        label={t("tools.scheme")}
+                        value={row.scheme === "" ? "http" : row.scheme}
+                        options={[
+                          { value: "http", label: "http" },
+                          { value: "https", label: "https" },
+                        ]}
+                        onChange={(value) => change({ scheme: value === "https" ? "https" : "" })}
+                      />
+                      <TextField
+                        className="field field-grow"
+                        id={field(`tool-path-${index}`)}
+                        label={t("tools.path")}
+                        value={row.path}
+                        placeholder="/"
+                        onChange={(value) => change({ path: value })}
+                        code
+                      />
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label={t("tools.remove", { number: index + 1 })}
+                    title={t("tools.remove", { number: index + 1 })}
+                    onClick={() => setTools(form.tools.filter((_, i) => i !== index))}
+                  >
+                    <Icon name="remove" />
+                  </button>
+                </div>
+              );
+            })}
+            <div>
+              <button
+                type="button"
+                className="button"
+                onClick={() => {
+                  const unused = toolList.find((tool) => !form.tools.some((row) => row.name === tool.name));
+                  setTools([...form.tools, { name: unused?.name ?? "rdp", port: "", open: false, scheme: "", path: "" }]);
+                }}
+              >
+                <Icon name="add" />
+                {t("tools.add")}
+              </button>
+            </div>
+            {form.tools.length > 0 && (
+              <SelectField
+                id={field("tool-opens")}
+                label={t("tools.opens")}
+                value={opener === -1 ? "" : String(opener)}
+                options={[
+                  { value: "", label: t("tools.opensTerminal") },
+                  ...form.tools.map((row, index) => ({ value: String(index), label: toolLabel(row.name) })),
+                ]}
+                onChange={(value) => setTools(form.tools.map((row, index) => ({ ...row, open: value !== "" && String(index) === value })))}
+                help={t("tools.opensHelp")}
+              />
+            )}
+          </div>
+        </EditorSection>
+
         </fieldset>
         <CheckResults state={check.state} onCancel={check.cancel} />
         {failure !== null && (
@@ -786,15 +1065,18 @@ export function ConnectionDialog({
           </div>
         ) : (
           <div className="dialog-actions">
-            <button
-              type="button"
-              className="button dialog-actions-start"
-              disabled={saving || check.state.kind === "running"}
-              onClick={() => void test()}
-              title={form !== saved || key === null ? t("check.savesFirst") : undefined}
-            >
-              {t("check.test")}
-            </button>
+            {/* A local shell has no route to test. */}
+            {!local && (
+              <button
+                type="button"
+                className="button dialog-actions-start"
+                disabled={saving || check.state.kind === "running"}
+                onClick={() => void test()}
+                title={form !== saved || key === null ? t("check.savesFirst") : undefined}
+              >
+                {t("check.test")}
+              </button>
+            )}
             <button type="button" className="button" onClick={onCancel}>
               {t("dialog.cancel")}
             </button>

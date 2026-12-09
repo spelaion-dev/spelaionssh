@@ -1,0 +1,173 @@
+// The transfers panel's logic that needs no window (SSH-55, FILE-4): a transfer's state as
+// text, its progress and speed, what can be done to it, and the queue kept as the core says.
+// The core runs every transfer; the page only shows its state and asks for changes.
+import type { TransferItem_Serialize, TransferStateItem_Serialize } from "./bindings";
+import { sizeText } from "./explorer.ts";
+
+export type Transfer = TransferItem_Serialize;
+export type TransferState = TransferStateItem_Serialize;
+
+/** A text with its translation key and values. */
+export type Text = { readonly key: string; readonly values: Readonly<Record<string, string>> };
+
+/** The state as a sentence: never only a color or a bar. */
+export function stateText(state: TransferState, locale: string): Text {
+  switch (state.kind) {
+    case "queued":
+      switch (state.waiting.kind) {
+        case "inLine":
+          return { key: "transfers.state.queued", values: {} };
+        case "noFreeSession":
+          return { key: "transfers.state.noFreeSession", values: { message: state.waiting.message } };
+        default: {
+          const unknown: never = state.waiting;
+          return unknown;
+        }
+      }
+    case "running":
+      return state.total === null
+        ? { key: "transfers.state.runningNoTotal", values: { done: sizeText(state.done, locale), speed: speedText(state.bytesPerSecond, locale) } }
+        : {
+            key: "transfers.state.running",
+            values: { done: sizeText(state.done, locale), total: sizeText(state.total, locale), speed: speedText(state.bytesPerSecond, locale) },
+          };
+    case "paused":
+      return state.total === null
+        ? { key: "transfers.state.pausedNoTotal", values: { done: sizeText(state.done, locale) } }
+        : { key: "transfers.state.paused", values: { done: sizeText(state.done, locale), total: sizeText(state.total, locale) } };
+    case "done":
+      // A file is one; a folder says how many files it had.
+      return state.files === 1
+        ? { key: "transfers.state.done", values: { bytes: sizeText(state.bytes, locale) } }
+        : { key: "transfers.state.doneFiles", values: { bytes: sizeText(state.bytes, locale), files: state.files.toLocaleString(locale) } };
+    case "failed":
+      switch (state.failure.kind) {
+        case "connectionLost":
+          return { key: "transfers.state.connectionLost", values: { path: state.failure.path, server: state.failure.server } };
+        case "channelClosed":
+          return { key: "transfers.state.channelClosed", values: { path: state.failure.path, server: state.failure.server } };
+        case "other":
+          return { key: "transfers.state.failed", values: { message: state.failure.message } };
+        default: {
+          const unknown: never = state.failure;
+          return unknown;
+        }
+      }
+    case "cancelled":
+      return { key: "transfers.state.cancelled", values: {} };
+    default: {
+      const unknown: never = state;
+      return unknown;
+    }
+  }
+}
+
+/** Bytes a second as people read it. */
+export function speedText(bytesPerSecond: number, locale: string): string {
+  return `${sizeText(bytesPerSecond, locale)}/s`;
+}
+
+/** How much is done, from 0 to 1, when it is known: never an invented percentage. */
+export function progress(state: TransferState): number | null {
+  switch (state.kind) {
+    case "running":
+    case "paused":
+      if (state.total === null) return null;
+      return state.total === 0 ? 1 : Math.min(1, state.done / state.total);
+    case "done":
+      return 1;
+    case "queued":
+    case "failed":
+    case "cancelled":
+      return null;
+    default: {
+      const unknown: never = state;
+      return unknown;
+    }
+  }
+}
+
+/** What the panel offers for a transfer in this state. Retry is the core's resume of a
+ *  failed one, from what is already there. */
+export type Actions = { readonly pause: boolean; readonly resume: boolean; readonly retry: boolean; readonly cancel: boolean };
+
+export function actions(state: TransferState): Actions {
+  switch (state.kind) {
+    case "queued":
+    case "running":
+      return { pause: true, resume: false, retry: false, cancel: true };
+    case "paused":
+      return { pause: false, resume: true, retry: false, cancel: true };
+    case "failed":
+      return { pause: false, resume: false, retry: true, cancel: false };
+    case "done":
+    case "cancelled":
+      return { pause: false, resume: false, retry: false, cancel: false };
+    default: {
+      const unknown: never = state;
+      return unknown;
+    }
+  }
+}
+
+/** Whether the transfer is over: done, failed or cancelled. Clearing forgets these. */
+export function isFinished(state: TransferState): boolean {
+  return state.kind === "done" || state.kind === "failed" || state.kind === "cancelled";
+}
+
+/** How many still have work to do: the activity bar's count. */
+export function activeCount(list: readonly Transfer[]): number {
+  return list.filter((transfer) => !isFinished(transfer.state) && transfer.state.kind !== "paused").length;
+}
+
+/** The queue with a change the core announced; `null` when the transfer is not listed yet, and
+ *  the queue must be listed again. */
+export function withChange<S, T extends { readonly id: number; readonly state: S }>(list: readonly T[], id: number, state: S): T[] | null {
+  const index = list.findIndex((item) => item.id === id);
+  if (index < 0) return null;
+  return list.map((item, at) => (at === index ? { ...item, state } : item));
+}
+
+/** The last part of a path, `/` or `\` separated: what the panel names a transfer by. */
+export function baseName(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/, "");
+  const at = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  return at < 0 ? trimmed || path : trimmed.slice(at + 1);
+}
+
+/** The queue as a window keeps it, from listings and announced changes that may cross (SSH-55).
+ *  A change to a transfer it has not listed asks for a listing; only the answer to the latest
+ *  listing asked is kept, and the changes announced while it was out are applied to it again,
+ *  in order, so an answer never brings back an older state. */
+export class QueueKeeper<T extends { readonly id: number; readonly state: unknown } = Transfer> {
+  list: readonly T[] = [];
+  private asked = 0;
+  private meanwhile: Array<readonly [number, T["state"]]> | null = null;
+
+  /** A listing goes out: its number, for its answer. */
+  asking(): number {
+    this.meanwhile = this.meanwhile ?? [];
+    this.asked += 1;
+    return this.asked;
+  }
+
+  /** A listing answered: whether the list changed (an older listing's answer is dropped). */
+  answered(listing: number, transfers: readonly T[]): boolean {
+    if (listing !== this.asked) return false;
+    let next = transfers;
+    for (const [id, state] of this.meanwhile ?? []) next = withChange<T["state"], T>(next, id, state) ?? next;
+    this.meanwhile = null;
+    this.list = next;
+    return true;
+  }
+
+  /** A change the core announced: `"list"` when the queue must be listed again, else
+   *  `"changed"`. */
+  changed(id: number, state: T["state"]): "list" | "changed" {
+    this.meanwhile?.push([id, state]);
+    const next = withChange<T["state"], T>(this.list, id, state);
+    if (next === null) return "list";
+    this.list = next;
+    return "changed";
+  }
+}

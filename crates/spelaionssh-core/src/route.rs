@@ -223,6 +223,7 @@ mod tests {
             },
             environment: None,
             knock: None,
+            forwards: Vec::new(),
             legacy_algorithms: false,
             terminal: TerminalOptions::default(),
             session: SessionOptions::default(),
@@ -237,6 +238,7 @@ mod tests {
             agent_access: AgentAccess::default(),
             team_known_hosts: Vec::new(),
             log: None,
+            container: None,
         }
     }
 

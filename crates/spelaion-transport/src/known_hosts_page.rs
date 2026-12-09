@@ -84,15 +84,39 @@ pub enum HostPatterns {
     Hashed,
 }
 
+/// Why the hosts given for an authority are not host patterns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum HostsProblem {
+    #[error("are empty")]
+    Empty,
+    #[error("have a space: separate them with commas")]
+    Space,
+    #[error("are not host patterns such as *.example.com or [host]:2222")]
+    NotPatterns,
+}
+
+/// Why the key given for an authority is not its public key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum AuthorityKeyProblem {
+    #[error("is not a public key as OpenSSH writes it: its type, then the key")]
+    NotAKeyLine,
+    #[error("is a certificate: give the authority's own public key")]
+    Certificate,
+    #[error("does not match the type written before it")]
+    TypeMismatch,
+    #[error("does not read as a public key")]
+    Unreadable,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum KnownHostsError {
     /// The line is not there as it was shown: the file changed since. Nothing was removed.
     #[error("{}:{line} is not the line shown any more: read the file again", file.display())]
     NotThere { file: PathBuf, line: usize },
     #[error("the hosts {0}")]
-    InvalidHosts(&'static str),
+    InvalidHosts(HostsProblem),
     #[error("the authority's key {0}")]
-    InvalidKey(&'static str),
+    InvalidKey(AuthorityKeyProblem),
     /// The app's own file is the person's own `known_hosts`, which is never written.
     #[error("{} is your own known_hosts, which the app never writes", file.display())]
     NotTheAppsFile { file: PathBuf },
@@ -122,7 +146,7 @@ pub fn read_lines(text: &str) -> Vec<KnownHostLine> {
             let key = entry.key();
             let problem = match (&entry.marker, &key) {
                 (Err(marker), _) => Some(format!("unknown marker {marker}")),
-                (Ok(_), Err(problem)) => Some((*problem).to_owned()),
+                (Ok(_), Err(problem)) => Some(problem.to_string()),
                 (Ok(_), Ok(_)) => None,
             };
             KnownHostLine {
@@ -237,38 +261,34 @@ impl KnownHosts {
     pub fn trust_authority(&self, hosts: &str, key: &str) -> Result<(), KnownHostsError> {
         let hosts = hosts.trim();
         if hosts.is_empty() {
-            return Err(KnownHostsError::InvalidHosts("are empty"));
+            return Err(KnownHostsError::InvalidHosts(HostsProblem::Empty));
         }
         if hosts.chars().any(char::is_whitespace) {
-            return Err(KnownHostsError::InvalidHosts(
-                "have a space: separate them with commas",
-            ));
+            return Err(KnownHostsError::InvalidHosts(HostsProblem::Space));
         }
         if hosts.starts_with(['@', '#', '|']) || hosts.split(',').any(str::is_empty) {
-            return Err(KnownHostsError::InvalidHosts(
-                "are not host patterns such as *.example.com or [host]:2222",
-            ));
+            return Err(KnownHostsError::InvalidHosts(HostsProblem::NotPatterns));
         }
         let mut fields = key.split_whitespace();
         let (Some(kind), Some(encoded)) = (fields.next(), fields.next()) else {
             return Err(KnownHostsError::InvalidKey(
-                "is not a public key as OpenSSH writes it: its type, then the key",
+                AuthorityKeyProblem::NotAKeyLine,
             ));
         };
         if kind.contains("-cert-") {
             return Err(KnownHostsError::InvalidKey(
-                "is a certificate: give the authority's own public key",
+                AuthorityKeyProblem::Certificate,
             ));
         }
         match russh::keys::parse_public_key_base64(encoded) {
             Ok(parsed) if parsed.algorithm().to_string() == kind => {}
             Ok(_) => {
                 return Err(KnownHostsError::InvalidKey(
-                    "does not match the type written before it",
+                    AuthorityKeyProblem::TypeMismatch,
                 ));
             }
             Err(_) => {
-                return Err(KnownHostsError::InvalidKey("does not read as a public key"));
+                return Err(KnownHostsError::InvalidKey(AuthorityKeyProblem::Unreadable));
             }
         }
         let file = self.writable()?;

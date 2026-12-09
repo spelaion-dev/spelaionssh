@@ -12,12 +12,14 @@ const tab = (session) => ({
   host: "web.internal",
   user: "ana",
   protocol: "ssh",
-  guardedType: "Production",
-  environment: { name: "Production", tone: "red" },
+  guardedType: { kind: "builtIn", id: "prod" },
+  environment: { name: { kind: "builtIn", id: "prod" }, tone: "red" },
   session,
   customName: "my web",
   remoteTitle: "vim notes.txt",
   quick: null,
+  container: null,
+  pod: null,
   filesPanel: true,
 });
 
@@ -30,15 +32,33 @@ test("an open session moves with its names, title and files panel, and becomes t
     host: "web.internal",
     user: "ana",
     protocol: "ssh",
-    guardedType: "Production",
-    environment: { name: "Production", tone: "red" },
+    guardedType: { kind: "builtIn", id: "prod" },
+    environment: { name: { kind: "builtIn", id: "prod" }, tone: "red" },
     customName: "my web",
     remoteTitle: "vim notes.txt",
     quick: null,
+    container: null,
+    pod: null,
     filesPanel: true,
   });
   // Under the other window's own id, its session already open: nothing reconnects.
   assert.deepEqual(tabOfMoved(moved, 3), { ...tab({ kind: "open", session: 42 }), id: 3 });
+});
+
+test("a container's session moves with its container, so a split there opens it again", () => {
+  for (const on of ["host", "local"]) {
+    const container = { engine: "docker", name: "app", session: "shell", on };
+    const moved = movedOf({ ...tab({ kind: "open", session: 9 }), container });
+    assert.deepEqual(moved.container, container);
+    assert.deepEqual(tabOfMoved(moved, 4).container, container);
+  }
+});
+
+test("a pod's session moves with its pod, so a split there opens it again", () => {
+  const pod = { context: "test", namespace: "spelaion-panes", pod: "trio-1", container: null, session: "logs" };
+  const moved = movedOf({ ...tab({ kind: "open", session: 9 }), pod });
+  assert.deepEqual(moved.pod, pod);
+  assert.deepEqual(tabOfMoved(moved, 4).pod, pod);
 });
 
 test("a tab whose session is not open stays where it is", () => {

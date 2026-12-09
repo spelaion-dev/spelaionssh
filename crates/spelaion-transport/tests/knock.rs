@@ -242,9 +242,10 @@ fn known_hosts_for(host: &str, port: u16, keys: &std::path::Path, name: &str) ->
     }
 }
 
-fn sequence_of_the_environment(pause: Duration) -> KnockSequence {
+/// The knock host's sequence, the three ports after its SSH port `port`.
+fn sequence_of_the_environment(port: u16, pause: Duration) -> KnockSequence {
     KnockSequence {
-        knocks: env::KNOCK_SEQUENCE
+        knocks: env::knock_sequence(port)
             .iter()
             .map(|&(port, is_udp)| if is_udp { udp(port) } else { tcp(port) })
             .collect(),
@@ -289,15 +290,16 @@ async fn the_knock_host_opens_only_after_its_sequence() {
     assert!(error.to_string().contains(&host), "{error}");
 
     // The right ports in the wrong order open nothing.
-    let mut wrong = sequence_of_the_environment(Duration::from_millis(150));
+    let mut wrong = sequence_of_the_environment(port, Duration::from_millis(150));
     wrong.knocks.reverse();
     refused(Some(wrong)).await;
 
     // With it, the connection goes through and authenticates.
     let connection = connect(
-        &route(Some(sequence_of_the_environment(Duration::from_millis(
-            150,
-        )))),
+        &route(Some(sequence_of_the_environment(
+            port,
+            Duration::from_millis(150),
+        ))),
         &known,
         Arc::new(NonInteractive),
         |_| {},

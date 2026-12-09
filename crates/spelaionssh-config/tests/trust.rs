@@ -268,7 +268,7 @@ fn a_changed_network_profile_is_reviewed_for_its_servers() {
             })
     };
     // Untrusted: not even a personal server may use it.
-    let message = format!("{:?}", mine(&fx).unwrap_err());
+    let message = mine(&fx).unwrap_err().to_string();
     assert!(message.contains("not trusted yet"), "{message}");
 
     fx.trust();
@@ -290,7 +290,7 @@ fn a_changed_network_profile_is_reviewed_for_its_servers() {
             Some("\"evil.example\"")
         )]
     );
-    let message = format!("{:?}", mine(&fx).unwrap_err());
+    let message = mine(&fx).unwrap_err().to_string();
     assert!(
         message.contains("changed since it was trusted"),
         "{message}"
@@ -318,7 +318,12 @@ fn environment_types_are_pinned_by_their_safeguards_not_their_looks() {
         "schema_version = 1\n[types.critical]\nname = \"Very critical\"\ntone = \"amber\"\nconfirm_execution = true\n",
     );
     assert_eq!(
-        fx.resolve("prod/web").unwrap().environment.unwrap().name,
+        fx.resolve("prod/web")
+            .unwrap()
+            .environment
+            .unwrap()
+            .name
+            .english(),
         "Very critical"
     );
     // A safeguard taken away: reviewed before anything is used.
@@ -358,7 +363,8 @@ fn a_team_folder_never_chooses_a_program_to_run_even_trusted() {
         ("prod/db", "never chooses a program to run (`command`)"),
     ] {
         match fx.resolve(id) {
-            Err(ResolveError::Invalid { message, .. }) => {
+            Err(ResolveError::Invalid { problem, .. }) => {
+                let message = problem.to_string();
                 assert!(message.contains(expected), "{id}: {message}");
             }
             other => panic!("{id}: {other:?}"),

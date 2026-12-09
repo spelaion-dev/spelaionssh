@@ -2,7 +2,7 @@
 // the core saves them, and the tabs a saved window comes back as, each waiting to connect.
 // Whether they connect by themselves is the core's to say (`RestoredWindowItem.connect`).
 import type { SavedLayoutItem_Deserialize, SavedLayoutItem_Serialize, SavedWindowItem_Deserialize, SavedWindowItem_Serialize } from "./bindings";
-import { type Connection, NO_TABS, opened, sameKey, type Tab, type Tabs } from "./connections.ts";
+import { type Connection, isLocalShellTab, NO_TABS, opened, sameKey, type Tab, type Tabs } from "./connections.ts";
 import { followers, type Layout, paneIds } from "./panes.ts";
 
 /** A layout the page sends to be saved. */
@@ -45,13 +45,16 @@ function savedPanes(layout: RestoredLayout): Array<Extract<RestoredLayout, { kin
 
 /** A window's tabs as the core saves them: each strip tab's panes by connection, the focused
  *  pane, whether it fills the tab, and the tab in front. A quick connection is not saved (no
- *  file holds it, CONN-5): its pane is left out, and a tab of only such panes too. */
+ *  file holds it, CONN-5), nor a container's or a pod's session opened from a panel (its
+ *  connection would come back as the host's), nor a local shell tab's own shell (SSH-108: it
+ *  opens again from the command, never by itself): its pane is left out, and a tab of only such
+ *  panes too. */
 export function savedOf(tabs: Tabs): SavedWindowItem_Deserialize {
   const others = followers(tabs.groups);
   const byId = new Map(tabs.tabs.map((tab) => [tab.id, tab]));
   const keep = (id: number): Tab | null => {
     const tab = byId.get(id);
-    return tab && tab.quick === null ? tab : null;
+    return tab && tab.quick === null && tab.container === null && tab.pod === null && !isLocalShellTab(tab) ? tab : null;
   };
   const pane = (_id: number, tab: Tab): SavedLayout => ({ kind: "pane", key: tab.key, customName: tab.customName });
   const saved: SavedWindowItem_Deserialize["tabs"] = [];

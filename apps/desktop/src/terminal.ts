@@ -24,6 +24,7 @@ import type { Settings } from "./settings";
 import { asksBeforePasting, copiesOnKey, platformOf, searchesOnKey } from "./paste";
 import { Feed, messageChannelTasks } from "./terminalFeed";
 import { attachView, terminalInput } from "./terminalIpc";
+import { reportedDirectory } from "./terminalPath";
 
 const nextTask = messageChannelTasks();
 const encoder = new TextEncoder();
@@ -69,6 +70,9 @@ export type TerminalEvents = {
   readonly onMenu: (x: number, y: number) => void;
   /** The search key (Ctrl+Shift+F, ⌘F) was pressed in this terminal (SSH-49). */
   readonly onSearch: () => void;
+  /** The shell reported the directory it is in (OSC 7, SSH-58): text from the server, only
+   *  ever a path for the file explorer. */
+  readonly onDirectory: (directory: string) => void;
 };
 
 export class TerminalController {
@@ -142,6 +146,13 @@ export class TerminalController {
     this.term.onData((data) => this.send(encoder.encode(data)));
     this.term.onBinary((data) => this.send(Uint8Array.from(data, (c) => c.charCodeAt(0))));
     this.term.onTitleChange((title) => this.events.onTitle(title));
+    // The directory the shell reports (OSC 7, FILE-7): `true` either way, as xterm.js has no
+    // handler of its own for it. A report that names no directory is left.
+    this.term.parser.registerOscHandler(7, (data) => {
+      const directory = reportedDirectory(data);
+      if (directory !== null) this.events.onDirectory(directory);
+      return true;
+    });
     this.term.onBell(() => this.ring());
     this.wireClipboard();
     this.term.textarea?.addEventListener(
@@ -225,7 +236,11 @@ export class TerminalController {
 
   /** The scheme's colors, or the theme's, with the environment type's tint on its background. */
   private applyTheme(): void {
-    this.term.options.theme = this.scheme === null ? themeFromTokens(this.tint) : withTint(this.scheme, this.tint);
+    const theme = this.scheme === null ? themeFromTokens(this.tint) : withTint(this.scheme, this.tint);
+    this.term.options.theme = theme;
+    // The room around the rows (the host's padding, and what is left under the last row when
+    // the pane's height is not a whole number of rows) shows the rows' own background.
+    this.host.style.backgroundColor = theme.background ?? "";
   }
 
   setVisible(visible: boolean, focus = true): void {
@@ -356,6 +371,11 @@ export class TerminalController {
 
   hasSelection(): boolean {
     return this.term.hasSelection();
+  }
+
+  /** The text selected, `""` when there is none. */
+  selection(): string {
+    return this.term.getSelection();
   }
 
   selectAll(): void {

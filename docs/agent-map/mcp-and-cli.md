@@ -1,7 +1,7 @@
 # MCP and CLI
 
 `crates/spelaionssh-mcp` and `apps/cli`: the `spelaionssh` binary, with `check` for a team
-repository's CI, `import openssh` (SSH-69), and `mcp`, the server agents talk to (ADR-011,
+repository's CI, `import openssh|putty|winsshterm` (SSH-69, SSH-70), and `mcp`, the server agents talk to (ADR-011,
 ADR-014).
 
 ## State
@@ -32,7 +32,22 @@ goes to the route actor as that one, so an agent's file call is refused at a ful
 pass `Core::agent_asker()`, never `Asker::Person`. `FileLimits`: 1 MiB to read or write, 1,000
 entries listed; a larger file is refused with its size. Text is UTF-8; other bytes go as
 base64 both ways (`encoding`). A transfer goes through a scratch file in the system's temporary
-folder, removed when it ends. The threat model comes with SSH-65.
+folder, removed when it ends. The threat model is `docs/mcp-security.md` (SSH-65): every claim names its test, so a
+change that breaks one breaks its test; a new tool or rule adds its claim and its test there.
+
+Containers and pods (SSH-106, CONT-12): `list_containers`, `run_in_container`,
+`read_container_file` and `write_container_file` take a connection (the host) and a container
+(and `engine`, else the host's `docker`, else its `podman`); `list_clusters`, `list_pods`,
+`run_in_pod`, `read_pod_file` and `write_pod_file` take a cluster entry and a pod (and
+`container`, else the pod's default). `list_connections` adds `containers_can` beside `can`.
+Each is a thin call of the core's `agent_*` in `agents_inside.rs`, gated by the person's
+`containers = true` or `cluster = …` entries, which are turned on apart from the server; the
+person's `kubectl` and kubeconfig come from their `ssh/settings.toml` (`McpServer::kubernetes`).
+Their test is `tests/inside.rs`, against dockerhost and the k3s with `--profile kube`. The
+agents page turns them on (SSH-232): each server's switches on the server and in its
+containers, and a Clusters section, all through `Core::set_agent_target_access` (the Tauri
+command `set_agent_access` takes an `AgentTargetItem`); the audit view filters by server or
+cluster entry and shows where each call ran.
 
 The app's agents page (SSH-64) is a category of Settings (`AgentsPage.tsx`, logic in
 `src/agents.ts`, commands in `src-tauri/src/agents.rs`): a box per capability per server,
@@ -59,12 +74,14 @@ Desktop and Codex that starts `spelaionssh mcp` (from beside the app when it is 
 - No message repeats a value that may be a secret (`FileProblem` and `secret_reference`
   already hold to it); the tests look for the fixtures' passwords in the output.
 
-## `spelaionssh import openssh`
-- `import_openssh` and `save_openssh_import` of `spelaionssh-config` (SSH-69). Without
+## `spelaionssh import openssh|putty|winsshterm`
+- `import_openssh`, `import_putty` (with `putty_sessions_from_reg` or `_from_dir`),
+  `import_winsshterm` and `save_import` of `spelaionssh-config` (SSH-69, SSH-70). Without
   `--write` it prints the servers, profiles and report and writes nothing; with it, it writes
-  into `personal_folder()` under `openssh/`, keeping what is there. 0 when done, 1 when a file
-  could not be written, 2 when the config could not be read. `tests/import.rs` runs it over the
-  config crate's fixture with `SPELAION_USER_DIR` set to a temporary folder.
+  into `personal_folder()` under a folder named after the source, keeping what is there. 0
+  when done, 1 when a file could not be written, 2 when the source could not be read (PuTTY on
+  Windows with no file named: it says to export the registry key). `tests/import.rs` runs it
+  over the config crate's fixtures with `SPELAION_USER_DIR` set to a temporary folder.
 
 ## `spelaionssh mcp`
 - Over standard input and output, with the `rmcp` crate. No daemon, no network listener, and

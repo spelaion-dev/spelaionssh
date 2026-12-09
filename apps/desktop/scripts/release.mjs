@@ -118,12 +118,14 @@ export function updateConfig(committed, pubkey) {
 
 /**
  * The platforms of the update manifest and the artifact each takes, as the updater looks them
- * up (`{os}-{arch}-{installer}`, then `{os}-{arch}`). The universal macOS app serves both
- * architectures. The first three must be there; a deb or an rpm only with its signature.
+ * up (`{os}-{arch}-{installer}`, then `{os}-{arch}`). Each Mac takes its own architecture's
+ * app, named after the Mac it is for (ADR-033). The first four must be there; a deb or an rpm
+ * only with its signature.
  */
 export const UPDATE_TARGETS = [
   { keys: ["windows-x86_64", "windows-x86_64-nsis"], match: /-setup\.exe$/, required: true },
-  { keys: ["darwin-aarch64", "darwin-x86_64", "darwin-aarch64-app", "darwin-x86_64-app"], match: /\.app\.tar\.gz$/, required: true },
+  { keys: ["darwin-aarch64", "darwin-aarch64-app"], match: /_apple-silicon\.app\.tar\.gz$/, required: true },
+  { keys: ["darwin-x86_64", "darwin-x86_64-app"], match: /_intel\.app\.tar\.gz$/, required: true },
   { keys: ["linux-x86_64", "linux-x86_64-appimage"], match: /\.AppImage$/, required: true },
   { keys: ["linux-x86_64-deb"], match: /\.deb$/, required: false },
   { keys: ["linux-x86_64-rpm"], match: /\.rpm$/, required: false },

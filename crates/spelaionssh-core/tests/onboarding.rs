@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use spelaionssh_config::{ConnectionId, FolderRoot, team_folder_root};
+use spelaionssh_config::{ClusterError, ClusterKey, ConnectionId, FolderRoot, team_folder_root};
 use spelaionssh_core::onboarding::{GivenValues, OnboardingError};
 use spelaionssh_core::secrets::{Keychain, KeychainError};
 use spelaionssh_core::{Config, ConnectionKey, Core, KnownHosts, ResolveError, Secret};
@@ -376,4 +376,67 @@ fn with_no_keychain_only_variables_are_asked() {
         .unwrap();
     assert_eq!(missing.variables, ["ad_user"]);
     assert!(missing.secrets.is_empty());
+}
+
+/// A team folder's cluster entry that names `${user.kube_context}` (SSH-199): asked by name,
+/// saved to `user.toml`, and nothing it did not ask for is taken.
+#[test]
+fn a_cluster_entry_asks_its_variable_by_name_and_takes_nothing_else() {
+    let personal = tempfile::tempdir().unwrap();
+    let team = tempfile::tempdir().unwrap();
+    write(
+        team.path(),
+        ".spelaion/clusters/panes.toml",
+        "schema_version = 1\ncontext = \"${user.kube_context}\"\nnamespace = \"panes\"\n",
+    );
+    let root = team_folder_root(team.path()).unwrap();
+    Config::load(personal.path(), std::slice::from_ref(&root))
+        .trust_folder(&root)
+        .unwrap();
+    let core = Core::with_keychain(
+        Config::load(personal.path(), std::slice::from_ref(&root)),
+        KnownHosts {
+            team_files: Vec::new(),
+            user_file: None,
+            app_file: personal.path().join("known_hosts"),
+        },
+        Arc::new(MemoryKeychain::default()),
+    );
+    let key = ClusterKey::in_folder(root.clone(), "panes");
+    assert_eq!(
+        core.cluster_missing_values(&key).unwrap(),
+        vec!["kube_context".to_owned()]
+    );
+    // A variable it did not ask for saves nothing, not even the one it did.
+    let wrong = BTreeMap::from([
+        ("kube_context".to_owned(), "admin".to_owned()),
+        ("ad_user".to_owned(), "x".to_owned()),
+    ]);
+    assert!(matches!(
+        core.give_cluster_values(&key, &wrong),
+        Err(OnboardingError::NotAsked { .. })
+    ));
+    assert!(!personal.path().join("user.toml").exists());
+    // The one it asked for is saved, and then it resolves with it and asks nothing.
+    let right = BTreeMap::from([("kube_context".to_owned(), "admin".to_owned())]);
+    core.give_cluster_values(&key, &right).unwrap();
+    core.reload(Config::load(personal.path(), std::slice::from_ref(&root)));
+    assert!(core.cluster_missing_values(&key).unwrap().is_empty());
+    assert_eq!(core.resolve_cluster(&key).unwrap().context, "admin");
+    // A changed entry is asked nothing: its review comes first.
+    write(
+        team.path(),
+        ".spelaion/clusters/panes.toml",
+        "schema_version = 1\ncontext = \"${user.other}\"\nnamespace = \"panes\"\n",
+    );
+    core.reload(Config::load(personal.path(), std::slice::from_ref(&root)));
+    assert!(matches!(
+        core.cluster_missing_values(&key),
+        Err(ClusterError::NeedsReview { .. })
+    ));
+    let other = BTreeMap::from([("other".to_owned(), "x".to_owned())]);
+    assert!(matches!(
+        core.give_cluster_values(&key, &other),
+        Err(OnboardingError::Cluster(ClusterError::NeedsReview { .. }))
+    ));
 }

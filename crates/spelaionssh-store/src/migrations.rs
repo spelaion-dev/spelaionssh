@@ -84,6 +84,22 @@ const MIGRATIONS: &[&str] = &[
         only    INTEGER PRIMARY KEY CHECK (only = 1),
         running INTEGER NOT NULL CHECK (running IN (0, 1))
     ) STRICT;",
+    // 4: pinned connections (SSH-137, CONN-9), keyed as `recent_connection` is, in the order
+    // the person pinned them. The person's own: never written to a server's file or a team
+    // folder.
+    "CREATE TABLE pinned_connection (
+        folder    TEXT    NOT NULL,
+        id        TEXT    NOT NULL,
+        pinned_ms INTEGER NOT NULL,
+        PRIMARY KEY (folder, id)
+    ) STRICT, WITHOUT ROWID;",
+    // 5: agents in containers and pods (SSH-106, CONT-12). A call may be about a cluster entry
+    // (`cluster_folder` and `cluster_id`, '' for a personal entry's folder) instead of a
+    // server, and may have run inside a container or a pod (`inside`, in the core's words).
+    // Entries appended before have neither.
+    "ALTER TABLE audit_entry ADD COLUMN cluster_folder TEXT;
+    ALTER TABLE audit_entry ADD COLUMN cluster_id TEXT;
+    ALTER TABLE audit_entry ADD COLUMN inside TEXT;",
 ];
 
 /// The schema version this build writes, and the newest it reads.
@@ -168,6 +184,14 @@ mod tests {
             )
             .unwrap();
         }
+        if version >= 4 {
+            conn.execute(
+                "INSERT INTO pinned_connection (folder, id, pinned_ms)
+                 VALUES ('/teams/ops', 'db-1', 500), ('', 'web-1', 600)",
+                [],
+            )
+            .unwrap();
+        }
         match version {
             0 => {}
             _ => {
@@ -193,6 +217,18 @@ mod tests {
         } else {
             assert!(workspace.windows.is_empty(), "{workspace:?}");
             assert_eq!(db.begin_run().unwrap(), crate::PreviousRun::None);
+        }
+        let pinned = db.pinned().unwrap();
+        if version >= 4 {
+            assert_eq!(
+                pinned,
+                vec![
+                    ConnectionRef::in_folder("/teams/ops", "db-1"),
+                    ConnectionRef::personal("web-1"),
+                ]
+            );
+        } else {
+            assert!(pinned.is_empty(), "{pinned:?}");
         }
         let recents = db.recent(10).unwrap();
         match version {

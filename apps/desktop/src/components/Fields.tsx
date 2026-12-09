@@ -18,6 +18,7 @@ export function TextField({
   numeric = false,
   autoFocus = false,
   disabled = false,
+  lines,
   className = "field",
 }: {
   id: string;
@@ -31,26 +32,31 @@ export function TextField({
   numeric?: boolean;
   autoFocus?: boolean;
   disabled?: boolean;
+  /** A text of several lines, this many shown: one item per line. */
+  lines?: number | undefined;
   className?: string;
 }) {
   const described = error ? `${id}-error` : help ? `${id}-help` : undefined;
+  const common = {
+    id,
+    className: code ? "input input-code" : "input",
+    autoComplete: "off",
+    spellCheck: false,
+    placeholder,
+    value,
+    disabled,
+    "data-autofocus": autoFocus ? true : undefined,
+    "aria-invalid": error ? true : undefined,
+    "aria-describedby": described,
+  } as const;
   return (
     <div className={className}>
       <label htmlFor={id}>{label}</label>
-      <input
-        id={id}
-        className={code ? "input input-code" : "input"}
-        autoComplete="off"
-        spellCheck={false}
-        inputMode={numeric ? "numeric" : undefined}
-        placeholder={placeholder}
-        value={value}
-        disabled={disabled}
-        data-autofocus={autoFocus ? true : undefined}
-        onChange={(event) => onChange(event.target.value)}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={described}
-      />
+      {lines === undefined ? (
+        <input {...common} inputMode={numeric ? "numeric" : undefined} onChange={(event) => onChange(event.target.value)} />
+      ) : (
+        <textarea {...common} rows={lines} onChange={(event) => onChange(event.target.value)} />
+      )}
       {error ? (
         <p id={`${id}-error`} className="field-error">
           <Icon name="error" />

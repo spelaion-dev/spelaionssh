@@ -53,7 +53,8 @@ Several agents build these crates at the same time; this is what lets their work
 In code: `spelaionssh_config::{ConnectionKey, ConnectionId, FolderRoot, ResolvedConnection,
 ResolvedEndpoint, ResolvedRoute, ResolvedHop, ResolvedProxy, SecretRef, Environment, Tone,
 TerminalOptions, SessionOptions, NetworkOptions, PortKnock, Knock, KnockProtocol, AgentAccess,
-ResolveError, FieldChange}`.
+ResolveError, FieldChange, ClusterKey, ResolvedCluster, ClusterPods, ClusterError,
+ResolvedLocal, LocalShellSettings, RemoteProtocol}`.
 The files they are resolved from are in `configuration.md` (ADR-017).
 
 To arrive, with the first items of the configuration (SSH-13, SSH-39, SSH-82):
@@ -78,7 +79,10 @@ Rules:
   configuration computes the entry's full name, which carries the team folder's path, and
   the core only reads it.
 - **`ResolvedConnection` is complete**: inheritance applied, variables replaced, the route
-  written in full (ADR-006). The core asks the configuration nothing else to open it.
+  written in full (ADR-006). The core asks the configuration nothing else to open it. Its
+  `forwards` (SSH-68) are the server's `[[forwards]]`, checked; the app starts them with
+  `Core::open_forward`, and the core itself starts those with `with_session` when a session of
+  the server connects, and stops them when its last session closes (SSH-174).
 - For SSH the server is the `ResolvedEndpoint`, not a hop of `ResolvedRoute`: the route is
   only how to get near it.
 - **What asks first is `ResolvedConnection::guarded`**, never the tone: the core and the
@@ -106,13 +110,39 @@ Rules:
 - **Shared files keep SpelaionDB's format.** The configuration never writes a field of its
   own to a network profile, `user.toml`, `known_hosts` or the environment types, and keeps
   what it does not read when it edits one.
-- **Imports write only new personal files** (SSH-69): `import_openssh(text, folder)` returns
-  `OpenSshImport { servers, profiles, notes }` and writes nothing; `save_openssh_import`
-  writes into the personal folder and never replaces a file already there. Every line of the
-  source it does not import is an `ImportNote`.
+- **Imports write only new personal files** (SSH-69, SSH-70): `import_openssh(text, folder)`,
+  `import_putty(sessions, folder)` (the sessions read by `putty_sessions_from_reg` or
+  `putty_sessions_from_dir`) and `import_winsshterm(text, folder)` return a
+  `ConnectionImport { servers, profiles, notes }` and write nothing; `save_import` writes into
+  the personal folder and never replaces a file already there. Everything of the source it
+  does not import is an `ImportNote`, and no note, error or file holds a stored password. The
+  registry is never read: on Windows PuTTY's sessions come from a `.reg` export. A file that is
+  not the source's is a `PuttySessionsError` (a line's `RegistryExportProblem`) or a
+  `WinSshTermError`, whose `Display` is the command line's English.
+- **A local shell is not a server** (SSH-108, WORK-8): a file whose protocol is `local` (its
+  own, or a folder's) is refused by `resolve` with `ResolveError::LocalShell`, so nothing that
+  goes through `resolve` (a session over SSH or Telnet, files, forwards, an agent's call)
+  reaches it; `agent_servers` and `agent_connections` leave it out and `agent_access` gives it
+  nothing. `Config::resolve_local(key)` gives a `ResolvedLocal { key, name, program, args,
+  environment, terminal }` only for a personal file, refusing a team folder's, trusted or not,
+  before reading it; `Config::resolve_default_shell()` gives the one `[local_shell]` names
+  (`Config::with_local_shell`), `program: None` for the system's own. A quick connection's
+  protocol is a `RemoteProtocol` (SSH or Telnet): what is typed is never a local shell.
 - `ResolveError` is never a failure of the program. Each variant is something the person
   does first; the window turns `NeedsReview` and `MissingVariables` into their dialogs
   (ADR-014) and then asks again.
+- **Clusters** (SSH-102, CONT-11, ADR-015): `Config::clusters()` lists every cluster entry
+  (`ClusterSummary`, keyed by `ClusterKey { folder, id }`) as written, trusted or not;
+  `Config::resolve_cluster(key)` gives a `ResolvedCluster { key, name, context, namespace,
+  pods: All | Selector(labels) | Workload { kind, name }, environment, server }` or a
+  `ClusterError`, refusing in `resolve`'s order (it exists; its folder is reachable and
+  trusted; it and the environment types are as trusted; every variable has a value; it is
+  valid). Every name is checked after its variables are replaced. A cluster file has no field
+  for a program, a kubeconfig or a credential, so none can come from one; `server` is a
+  `ConnectionKey` of the entry's own folder, resolved by `resolve` when it is used. A team
+  folder's review has a `ReviewItem::Cluster(id)` per entry that changed, is new or is gone.
+  `Config::save_cluster(key, file)` writes one in its layer under `save_server`'s gates and
+  records that entry's snapshot only (SSH-199); `new_cluster_id_in` picks a free id.
 
 ## Transport → core
 
@@ -178,6 +208,8 @@ impl Connection {
     pub fn state(&self) -> ConnectionState;
     /// Resolves when the state is no longer `Up`.
     pub async fn ended(&self) -> ConnectionState;
+    /// The state as it changes, without holding the connection.
+    pub fn state_changes(&self) -> watch::Receiver<ConnectionState>;
     /// A session channel: for a shell with a PTY, a command, or a subsystem (SFTP). One the
     /// server refuses is `SessionRefused { open, .. }`, `open` being `sessions_open()` then.
     pub async fn open_session(&self) -> Result<SessionChannel, TransportError>;
@@ -313,25 +345,92 @@ impl Core {
 
 Telnet sessions are there (SSH-25): `open` opens a Telnet connection like an SSH one, with
 the same lifecycle and views; its kind is `SessionKind::Telnet`. Reconnecting is there
-(SSH-37). To arrive: input groups (SSH-42), then each area with its first item.
+(SSH-37). Input groups are there (SSH-42, ADR-009):
 
 ```rust
 impl Core {
-    pub fn join(&self, group: Option<GroupId>, session: SessionId) -> GroupId;
+    /// Into `group`, or a new group of its own with `None`; it leaves the one it was in.
+    pub fn join(
+        &self,
+        group: Option<GroupId>,
+        session: SessionId,
+        joining: Joining, // NotAsked | PersonAgreed
+    ) -> Result<GroupId, GroupError>; // NoSession | NoGroup | MustAsk { name }
     pub fn leave(&self, session: SessionId);
+    pub fn groups(&self) -> Vec<InputGroup>; // { group, members, not_connected }
+    /// The command bar (WORK-5, SSH-44): `line`, then Enter, to each chosen session.
+    pub fn send_line(
+        &self,
+        sessions: &[SessionId],
+        line: &str,
+        sending: Sending, // NotAsked | PersonAgreed
+    ) -> Result<LineSent, LineError>; // LineSent { sent, not_connected }
+                                      // LineError: NotOneLine | NoSession | MustAsk { names }
+    pub fn command_history(&self) -> Vec<String>;
+    /// Snippets (WORK-9, SSH-73): each chosen session's line, then the line sent.
+    pub fn preview_snippet(
+        &self,
+        sessions: &[SessionId],
+        line: &str,
+    ) -> Result<Vec<SnippetLine>, SnippetSendError>; // SnippetLine { session, name, line, connected }
+    pub fn send_snippet(
+        &self,
+        sessions: &[SessionId],
+        line: &str,
+        sending: Sending,
+    ) -> Result<LineSent, SnippetSendError>;
+    // SnippetSendError: … | Refused { refused: [RefusedValue { session, name, field, reason }] }
+    // (SSH-238, SSH-245: a value someone else wrote fails the allowlist; no session gets it)
+    // SnippetSendError: Invalid(SnippetProblem) | ControlCharacter { session }
+    //                   | NoValue { session, field } | NoSession | MustAsk { names }
+    /// The command runner (WORK-11, SSH-139, `runner`): the line each server gets, then the
+    /// run, refused whole unless confirmed (and confirmed apart for a guarded server).
+    pub fn plan_run(&self, servers: &[ConnectionKey], line: &str)
+        -> Result<Vec<PlannedServer>, PlanError>; // PlannedServer { key, name, line, guarded }
+    // PlanError: NoServers | Refused { servers: [RefusedServer { key, name, field, reason }] }
+    //            | Invalid(SnippetProblem) | ControlCharacter { server } | NoValue { server, field }
+    //            | NotSsh { server } | Unknown { server, error: Box<ResolveError> }
+    pub fn start_run(
+        &self,
+        servers: &[ConnectionKey],
+        line: &str,
+        options: RunOptions, // { terminal, at_once (1..=16), limits: CommandLimits }
+        confirmation: Confirmation, // NotAsked | Servers | ServersAndGuarded
+        asking: Asking, // Fn(&ConnectionKey) -> Arc<dyn Interaction>: each server's prompts
+    ) -> Result<RunId, StartError>;
+    // StartError: Plan | NotConfirmed | MustConfirmGuarded { names } | NoRun | StillRunning | NoServer
+    // A row's ServerState::Unreachable { why: NotReached } (SSH-246): NotSsh | Unresolved(ResolveError)
+    //   | Unreached(Unreached) | NoFreeSession { said } | NoTerminal(Unreached) | NotStarted(Unreached)
+    /// One row again, once the run has ended: only that server, asked for by the person.
+    pub fn run_again(&self, run: RunId, row: usize, confirmation: Confirmation, asking: Asking)
+        -> Result<(), StartError>;
+    pub fn runs(&self) -> &Runs; // subscribe, get (RunSummary), output, stop, forget, report
 }
 ```
 
 Rules:
 
+- **The command runner runs nothing it was not told to** (WORK-11, SSH-139): `start_run`
+  plans again from the configuration as it is, and refuses the whole run before connecting
+  anywhere unless the person confirmed it (`Confirmation::Servers`), and a server whose
+  environment type asks first apart (`ServersAndGuarded`). Every server is connected first,
+  through the usual prompts; then the commands run, `at_once` at a time, each on a channel of
+  its own with `agents::run_on_channel` (the agents' code: a time limit, output kept up to a
+  size and marked when cut). A stop leaves what had not started `NotRun`. Nothing runs again
+  but the row the person names, once the run has ended. Results live in memory until
+  `Runs::forget`; `Runs::report` is the text the person may save.
 - **The core resolves.** `open` takes a `ConnectionKey` and calls the configuration itself:
   no adapter can open something the configuration refused, so trust cannot be skipped.
 - **Never silent about a legacy algorithm** (ADR-019): a session whose connection agreed one
   announces `CoreEvent::LegacyAlgorithms` with their names once, as soon as the connection is
   up and before its terminal opens, and `SessionSummary::legacy_algorithms` keeps them for an
   adapter that comes later. A session that uses none announces nothing.
+- **Every session over SSH says its key exchanges** (AUTH-10): `CoreEvent::KeyExchanges`
+  gives, once and before the terminal opens, each hop's key exchange and whether it is
+  post-quantum, and `SessionSummary::key_exchanges` keeps them. An adapter shows it; it
+  never refuses, and never calls a connection safe against quantum computers.
 - **A local program is a session too** (SSH-92, ADR-015): `Core::open_local(LocalProgram {
-  name, program, args }, size)` gives a `SessionKind::Local` session, with the same lifecycle,
+  name, program, args, env }, size)` (`env`: variables set for it over this process's) gives a `SessionKind::Local` session, with the same lifecycle,
   views, copy of the screen and backpressure as a server's. It has no connection; reconnecting
   starts the program again.
   - The program is found first (`tools::find_program`; on Windows only with a `PATHEXT`
@@ -342,12 +441,33 @@ Rules:
     screen's cursor; a view's terminal answers it otherwise.
   - Closing ends the program and what it started; the pseudo-terminal is closed on a thread
     of its own, since ConPTY's close can block.
+- **A local shell is a local program** (SSH-108): `Core::open` of a saved one (its
+  `ResolveError::LocalShell` taken to `Config::resolve_local`) and `Core::open_local_shell(size)`
+  (the settings' shell) start one with `connection` set to its key, if saved, and guarded as its
+  environment type says. With no program named it is `local::default_shell()`'s: `pwsh`, Windows
+  PowerShell or `ComSpec` on Windows; `$SHELL` elsewhere (with `-l` on macOS), else `/bin/zsh`
+  or `/bin/sh`. It starts in the home folder, with `TERM` set to the term type on Unix.
+  `local::found_shells()` lists the shells of this computer for the settings to offer.
 - **Never silent about a session's options either** (SSH-71, TERM-7): before its terminal
   opens, a session asks for its `[session] env` variables and, when its file turns it on,
   agent forwarding; neither refusal fails it. It announces `CoreEvent::SessionNotices` once
   (`SessionNotice::AgentForwarded`, a warning while it lasts; `AgentForwardingRefused`;
   `EnvRefused { names }`), and `SessionSummary::notices` keeps them. A session with nothing to
   say announces nothing.
+- **A start directory (SSH-120, TERM-10)**: a shell whose server's `[session]` names
+  `start_directory` (and no `command`) starts there. Before the shell, on channels of its own of
+  the session's connection, the core sends ADR-022's probe and then `cd -- '<directory>'`; the
+  session's channel then runs the fixed `cd -- '<directory>' 2>/dev/null; exec
+  "${SHELL:-/bin/sh}" -l` (`start_directory::shell_in`). Any failure starts the shell as usual
+  and announces `SessionNotice::StartDirectoryNotUsed { directory, problem }`
+  (`StartDirectoryProblem::{Missing { detail }, ShellNotPosix, NoAnswer, Unwritable}`).
+  Nothing is typed into the shell. `Files::start_folder` is where an explorer opens: the
+  directory when it is a folder, else the home folder with `not_opened`.
+- **A path from a terminal (SSH-58, FILE-7)**: `Files::locate(path) -> Located { path, kind }`,
+  the absolute form the server gives (a relative path from the home folder) and what it is, a
+  link followed. A missing path is `FilesError::NoSuchFile`. Through SFTP, or ADR-022's quoted
+  commands without it. The directory a shell reports (OSC 7) is read by the page's terminal,
+  not by the core (ADR-020).
 - **X11 forwarding (SSH-72)** goes to the display of the person's settings, else the app's
   `DISPLAY`, only once it answers. Otherwise the session opens without it, with
   `SessionNotice::X11Unavailable { display, why }`; else `X11Forwarded { display }` (a
@@ -404,14 +524,69 @@ Rules:
 - **Input** is bytes in the order `write` was called, per session. The core repeats it to the
   session's input group only when `InputOrigin::reaches_group` says so. The page never fans
   input out.
+- **Input groups** (ADR-009, SSH-42). A session is in at most one group; joining another
+  leaves the first, and a group with no members is gone, its id never used again.
+  - A view's input that its session lets through (the speaking view's, below) goes to every
+    member, that member included, queued for each under one lock: every member gets the
+    group's inputs in the same order, whoever typed them. A member's own copy goes round the
+    group too, so an agent's or the command bar's input written to it at the same moment may
+    land before it; each origin's inputs keep their order.
+  - An agent's input and the command bar's go to their session only. A view that is not its
+    session's speaking view reaches nobody.
+  - A terminal's answers go to their own session only (ADR-024). The session's copy of the
+    screen notes each query its program asks a terminal and has not had answered (cursor
+    position, normal and extended; status; primary and secondary attributes; DECRQM; OSC 4,
+    10, 11 and 12 with `?`; the text area's size and the window's in pixels), at most 16 of
+    each kind, and whether focus reports (mode 1004) are on. A speaking view's input that,
+    whole, has the form xterm.js gives an answer of a kind the program waits for is that
+    answer, and counts as it; a focus report is an answer while reports are on. Everything
+    else is typed, and repeated. What is waited for is forgotten when the speaking view
+    changes (a view attaching included) and on a new life of the session. A key byte for byte
+    equal to the awaited answer, pressed in the instant before it, is taken for it: ADR-024
+    accepts that. The page filters nothing.
+  - A member that is not connected (connecting, disconnected, failed) is skipped: it drops
+    the input and never gets it later. `CoreEvent::GroupChanged { group, members,
+    not_connected }` is announced on every change of the members and whenever a member
+    connects or stops being connected; no members means the group is gone. `Core::groups`
+    lists them for an adapter that subscribed late.
+  - A session whose connection asks first (`ResolvedConnection::guarded`) joins only with
+    `Joining::PersonAgreed`, which the window passes once it asked, naming the session, and the
+    person said yes; otherwise `GroupError::MustAsk`. Asking before a paste of several lines
+    is the window's (ADR-009).
+  - **The command bar** (WORK-5, SSH-44): `send_line` checks everything before it sends
+    anything: the line has no control character but a tab (no line break), every session
+    exists, and every one whose connection asks first was agreed to with
+    `Sending::PersonAgreed` (else `LineError::MustAsk`, naming them in the order chosen). It
+    then writes the line and `
+` to each chosen session (each once) as
+    `InputOrigin::CommandBar`, which never reaches a group: a chosen member of a group gets it,
+    the others do not. A chosen session that is not connected is skipped (`not_connected`) and
+    never gets it later. `command_history` gives the last 100 lines sent, the newest last,
+    with no repeat in a row: kept in memory only, never written, and never sent again but by
+    the person.
+  - **Snippets** (WORK-9, SSH-73): `send_snippet` sends as `send_line` does, each session's
+    line made from its own values (`${server.name|host|port|user|tags}`, kept in its entry from
+    the connection it last opened with; `$$` is a `$`). Every line is made, and every session
+    checked, before anything is sent: a line that is not a snippet's, a session without a value
+    the line uses (`NoValue`, naming it), a session that is not there, or one that asks first
+    without `PersonAgreed`, and none gets it. Not kept in the command bar's history.
+  - **Login commands** (TERM-11, SSH-73): `ResolvedConnection::session.login_commands`, sent by
+    the session's actor once per SSH login (opening, or `reconnect`), once the shell's output
+    has settled and no cursor answer is awaited; never on an attach, a move or by the core on
+    its own, and never repeated to a group.
+  - Input that is not a view's (the command bar's, a snippet's, an agent's) right after a
+    view's cursor position answer waits out the same moment a view's does (SSH-184), and is
+    never taken as that answer.
+  - A member receiving a group's input keeps its full pace while it is typed into (SSH-112),
+    and waits after a cursor answer as a view's input does (SSH-184).
 - **One view speaks** (ADR-020). Input with `InputOrigin::View(v)` reaches the session only
   if `v` is its speaking view (the one attached last, then the one last given to `focus`;
   when the speaking view detaches, the one attached last among those still attached, until
   another is given to `focus`) and `v` has acknowledged the offset at which its live stream
   starts, that is, has drawn its rebuilt screen. Anything else is dropped and never sent
   later: it is a terminal's answer to a query, or a focus report, meant for another view.
-  The page sends every input of a terminal, marked with its view, and filters nothing. What
-  an answer means for input groups is not settled (SSH-145).
+  The page sends every input of a terminal, marked with its view, and filters nothing. A
+  speaking view's answers never reach its input group (ADR-024, below).
 - **After a cursor answer, a moment** (SSH-184). The first input of a session after a view's
   cursor position answer (`ESC [ row ; col R`, whole) goes once 100 ms have passed since the
   answer, over SSH, Telnet and a local pseudo-terminal alike: BusyBox's shell asks where the
@@ -444,8 +619,10 @@ Rules:
   `LoginTried`, in order), `Timeout` (its seconds) and `SessionRefused` (how many sessions
   were open) name their hop as a `FailedHop`, counted from 1, with its host; `Unreachable`
   names a `FailedPlace` (a hop, or a Telnet device's host and port); `Proxy` names the proxy
-  and its `ProxyProblem`. What a server, a proxy or the system said is a `detail` kept in its
-  own words, and `Other` carries only that. `Failure::message` stays the transport's English
+  and its `ProxyProblem`; `SavedContainer` its `SavedContainerProblem`. What a server, a proxy or the system said is a `detail` kept in its
+  own words, and `Other` carries only that. A hop's, the route's, a connection's and a
+  password's failures are `Hop`, `Route`, `Connect` and `Secrets` with their typed problems
+  (SSH-236). `Failure::message` stays the transport's English
   sentence, for logs and details. The transport's `TransportError::Auth` lists its attempts as
   `AuthAttempt`s, whose text is the message's.
 - **A server's connections** (ADR-003, ADR-021). The sessions of a saved connection share
@@ -513,6 +690,17 @@ impl Files {
   replaces the explorer's channel and is not sent again (`FilesError::TimedOut`).
 - **Nothing of a file's contents reaches an adapter's page**: they go between the disk and the
   server in the core. An upload is written beside its name and renamed over it once whole.
+- **Editing locally** (SSH-56, FILE-5): `Core::edits()` gives the core's `Edits`, shared by
+  every window (`spelaionssh_core::edits::{Edits, EditId, EditState, EditEvent, EditSummary,
+  Resolution}`). `open(owner, connection, files, remote)` downloads a regular file to a private
+  folder and watches it, returning its id and local path; each save is uploaded, never over a
+  server copy that changed meanwhile (`EditState::Conflict` until `resolve`); `close`,
+  `close_owner`, `close_all` delete the local copies; `list`, `state`, `subscribe`.
+  `edits::open_in_editor(program, file)` (SSH-170) runs the editor of the person's settings
+  (`spelaionssh_config::FileSettings::editor_program`) with the local path as its one argument,
+  and chooses a local text editor when the setting is empty. The remote filename cannot select the program.
+  On Linux with none of the editors it looks for, it fails with `EditorError::NoTextEditor`
+  (their names), which the page words as choosing a program in Settings → Files → Editor.
 - **The transfer queue** (SSH-52): `Core::transfers()` gives the core's `Transfers`, shared by
   every window (`spelaionssh_core::transfers::{Transfers, Job, WhenExists, TransferState,
   Waiting, TransferEvent, TransferSummary, TransferId}`). `add(connection, files, job,
@@ -524,16 +712,23 @@ impl Files {
   - At most `RUNNING_PER_CONNECTION` (2) run at once per server's connection, each on its own
     SFTP channel asked as the app's work: a full connection makes it wait at the head of the
     queue (`Waiting::NoFreeSession`), never fail and never log in again (ADR-021).
+  - Every downloaded child must be one local name (`FilesError::UnsafeName` otherwise, and
+    nothing of the folder is written). The core works relative to a held directory handle,
+    refuses links in the destination tree and writes each file to a new file renamed over its
+    name, with the mode any new file gets there. A resumed download appends to the file it
+    left while that is a regular file with one link and no longer than the source; any other
+    existing file gets its prefix copied into a new file renamed over it.
   - `WhenExists` is the window's answer for the batch: replace, skip or resume. Resuming
     appends to a download's local file, or to an upload's partial file on the server, which
     is renamed over its name once whole; a cancelled upload removes its partial file.
   - Links, FIFOs, sockets and devices in a tree are left, never opened.
 - **As another user** (FILE-8, SSH-59): `Core::open_files_as(key, user, interaction)` starts
   the server's SFTP program through `sudo -u <user>` for the explorer and every transfer of
-  those files. The program's fixed path is found first (`test -x`); `sudo -n` is tried, and
-  where `sudo` wants a password the login user's own is asked once
-  (`SecretRequest::Password`) and given on its input, kept in memory for those files' later
-  channels. `user` must be a plain account name (letters, digits, `_`, `-`, `.`), refused
+  those files. The program's fixed path is found first (`test -x`); `sudo -n` is tried on
+  every channel, and only where `sudo` says it wants a password is the login user's own given
+  on its input (`sudo -k -S`, so it is read whatever `sudo` remembers): asked once
+  (`SecretRequest::Password`), kept in memory for those files' later channels. A password is
+  never written where `sudo` would not read it, which would hand it to the SFTP program. `user` must be a plain account name (letters, digits, `_`, `-`, `.`), refused
   before the server is asked otherwise; no other name reaches the command line.
 - **A server without SFTP** (FILE-6, SSH-57): `open_files` gives `Files` all the same, where the
   server has `scp`; `without_sftp_subsystem()` says so and `missing()` lists what cannot be
@@ -570,8 +765,27 @@ impl Core {
     pub fn open_container(&self, key: &ConnectionKey, target: ContainerTarget,
         size: TerminalSize, interaction: Arc<dyn Interaction>)
         -> Result<SessionId, ContainerError>;
+    /// This machine's own `docker`, else `podman` (SSH-98, CONT-13), from a list of
+    /// arguments; `NoEngine` where neither is found.
+    pub async fn local_containers(&self, engines: &LocalEngines)
+        -> Result<HostContainers, ContainerError>;
+    pub async fn local_container_action(&self, engines: &LocalEngines,
+        engine: ContainerEngine, name: &str, action: ContainerAction)
+        -> Result<(), ContainerError>;
+    /// A local container's shell or logs, as a `SessionKind::Local` session behind a
+    /// pseudo-terminal: the same arguments as the host's command, as a list.
+    pub fn open_local_container(&self, engines: &LocalEngines, target: ContainerTarget,
+        size: TerminalSize) -> Result<SessionId, ContainerError>;
 }
 ```
+
+- **This machine's engines** (`LocalEngines { path, env }`, SSH-98): by default this process's
+  `PATH` and environment, so the person's Docker context or `DOCKER_HOST` is used as their
+  own terminal would. The engine is found with `tools::find_program_on` (with `PATHEXT` on
+  Windows) and run by its full path, each argument one, never a shell; on Windows with no
+  console window of its own. A test gives its own daemon here and never reaches the machine's.
+  `LocalEngines::installed()` names the engine found on that `PATH` without running it, or
+  `None`: the window shows nothing of this machine's containers then (SSH-183).
 
 - **A container session** (`SessionKind::ContainerShell`, `ContainerLogs`) is the host's
   connection with its program made the engine's: `docker exec -it <name> sh -c '…'` (the first
@@ -579,6 +793,17 @@ impl Core {
   channel with a PTY of the host's connection. It has the usual lifecycle, views, buffer,
   resize, session log and input. The host's own `[session]` options (environment, agent and
   X11 forwarding) are not used for it. Reconnecting opens the same container again.
+- **A container saved as a connection** (SSH-96, CONT-6): a server whose file has
+  `[container]` resolves with `ResolvedConnection::container` (`SavedContainer { engine,
+  find: Name | Label { key, value }, session }`, every text allowlisted by the configuration).
+  `Core::open` opens it like any server; once its connection is up, the session lists the
+  host's containers with the fixed listing (`find_saved`, on a channel of the same
+  connection) and picks the one it names here, so no name or label ever reaches a command line.
+  Exactly one match opens as a container session (`in_container`); none, or several, is
+  `SessionState::Failed` with `FailureKind::SavedContainer`, whose `SavedContainerProblem`
+  names the engine, what it looked for (`SavedContainerBy`) and the containers there are, for
+  the window to word (SSH-178). The session keeps the
+  server's name and kind. Reconnecting looks it up again.
 - When its program ends, the core asks the engine whether the container still runs (`inspect
   --format '{{.State.Running}}'`, on a channel of the same connection). If not, or if the
   engine no longer has it, the session is `Disconnected` with
@@ -599,9 +824,10 @@ impl Core {
 ### Kubernetes
 
 In code: `spelaionssh_core::kube::{Kubectl, KubeError, Namespace, NamespacePhase, Workload,
-WorkloadKind, Pod, PodPhase, Container, ContainerState, PodTarget}`, `Core::open_pod_on_host`
-and the settings'
-`spelaionssh_config::KubernetesSettings` (CONT-7, SSH-99, ADR-015).
+WorkloadKind, Pod, PodPhase, Container, ContainerState, PodTarget, OpenAllError}`,
+`Core::open_pod_on_host`, `Core::open_pods_grouped`, `Core::open_local_pod`,
+`Core::open_local_pods_grouped` and the settings' `spelaionssh_config::KubernetesSettings`
+(CONT-7, SSH-99, SSH-101, ADR-015).
 
 ```rust
 impl Kubectl {
@@ -615,6 +841,9 @@ impl Kubectl {
         selector: Option<&BTreeMap<String, String>>) -> Result<Vec<Pod>, KubeError>;
     pub async fn pods_of(&self, context: &str, namespace: &str, workload: &Workload)
         -> Result<Vec<Pod>, KubeError>;
+    /// The program of a pod's session through the person's own kubectl (SSH-101); `Failed`
+    /// for a host's.
+    pub fn local_program(&self, target: &PodTarget) -> Result<LocalProgram, KubeError>;
 }
 
 impl Core {
@@ -622,6 +851,16 @@ impl Core {
     /// logs (CONT-10, SSH-104).
     pub fn open_pod_on_host(&self, key: &ConnectionKey, target: PodTarget,
         size: TerminalSize, interaction: Arc<dyn Interaction>) -> Result<SessionId, KubeError>;
+    /// A session in each of `targets` through the host's kubectl, all in one new input group
+    /// (SSH-100, CONT-8, ADR-009): a workload's pods, in the order of `targets`.
+    pub fn open_pods_grouped(&self, key: &ConnectionKey, targets: Vec<PodTarget>,
+        size: TerminalSize, joining: Joining, interaction: Arc<dyn Interaction>)
+        -> Result<(GroupId, Vec<SessionId>), OpenAllError>;
+    /// The same two through the person's own kubectl, as sessions on this machine (SSH-101).
+    pub fn open_local_pod(&self, kubectl: &Kubectl, target: PodTarget, size: TerminalSize)
+        -> Result<SessionId, KubeError>;
+    pub fn open_local_pods_grouped(&self, kubectl: &Kubectl, targets: Vec<PodTarget>,
+        size: TerminalSize) -> Result<(GroupId, Vec<SessionId>), OpenAllError>;
 }
 ```
 
@@ -650,6 +889,30 @@ impl Core {
   session, which then ends. When its program ends the core asks `kubectl get pod … --output=
   jsonpath={.status.phase}{.metadata.deletionTimestamp}`: anything but `Running` (a pod gone,
   finished or being deleted) is `ContainerEnded`. Reconnecting opens the same pod again.
+- **A workload's pods together** (`open_pods_grouped`, SSH-100): every target's names are
+  checked, and the host's connection resolved, before any session opens; a guarded (production)
+  host with `Joining::NotAsked` is `OpenAllError::Group(GroupError::MustAsk)` and opens nothing,
+  as is an empty list (`NoPods`) or a bad name (`Kube(BadName)`). Each pod then opens as
+  `open_pod_on_host` does and joins the group the first one made; when one fails, every session
+  already opened is closed and nothing is left in a group. A pod that ends shows it in its own
+  session (`ContainerEnded`), stays in the group (skipped while not connected) and is never
+  replaced.
+- **A pod session through the person's own `kubectl`** (`open_local_pod`,
+  `open_local_pods_grouped`, SSH-101) is a session of a program on this machine
+  (`open_local`): the settings' program run from a list of arguments, `exec -it --context=…
+  --namespace=… [--container=…] <pod> -- sh -c '…'` (the same script) or `logs --follow
+  --tail=500 …`, with the settings' kubeconfig as `--kubeconfig=` and `KUBECONFIG`. Every name
+  is checked as above before anything runs (`BadName`), for every target before any session
+  opens; a program that cannot start is `NotInstalled`. A local group is never guarded: no
+  connection has an environment type.
+- **A cluster entry** (SSH-102, CONT-11): `Core::resolve_cluster(key)` gives the configuration's
+  `ResolvedCluster` (below); `Kubectl::for_cluster(core, cluster, settings, interaction)` is
+  the `kubectl` of the server it names (`on_host`), else the person's (`from_settings`), never
+  anything of the entry's file; `Kubectl::cluster_pods(cluster)` lists the pods it means, in
+  its context and namespace: all, those of its selector, or its workload's (`NoWorkload` when
+  the namespace has none of that kind and name). `onboarding::cluster_missing_values` and
+  `give_cluster_values` (`Core::cluster_missing_values`, `give_cluster_values`) ask and save an
+  entry's missing `${user.*}` variables, as a server's are (TEAM-8, SSH-199).
 - **States, with `kubectl`'s own words:** `NotInstalled`, `Unauthorized`, `Forbidden`,
   `Unreachable`, `TimedOut`, `HostUnavailable`, `Failed`, `Unreadable`. A listing is run when asked for, never
   polled.
@@ -682,10 +945,11 @@ the transport `Connection::forward_remote` and `RemoteForward`.
 
 ## External tools
 
-In code: `spelaionssh_config::{ToolDefinition, ToolUse, ResolvedTool}` and
-`ResolvedConnection::tools`. In the core, `spelaionssh_core::tools::{Tools, ToolId, ToolState,
-ToolEvent, ToolSummary}`, `Core::start_tool(key, name, interaction)` and `Core::tools()` (CONN-8,
-ADR-018, SSH-127).
+In code: `spelaionssh_config::{ToolDefinition, ToolUse, ToolScheme, ResolvedTool, OwnTool}`,
+`ResolvedConnection::tools`, `read_own_tools` and `save_own_tools`. In the core,
+`spelaionssh_core::tools::{Tools, ToolId, ToolState, ToolEvent, ToolSummary, ToolAvailability,
+tool_availability}`, `Core::start_tool(key, name, interaction)` and `Core::tools()` (CONN-8,
+ADR-018, SSH-127, SSH-128).
 
 - **Only the person starts a tool.** No agent, no MCP call and no reconnect reaches
   `start_tool`.
@@ -698,6 +962,15 @@ ADR-018, SSH-127).
 - **Arguments:** `tools::tool_arguments` fills the placeholders inside each argument. It refuses
   a value that would make an argument an option, and a value with a control character. The
   program starts from that list, with no shell.
+- **Whether it can start here:** `tools::tool_availability(definition)` is `Ready`, `NotSetUp`
+  (no tool of that name) or `ProgramMissing { program }`, the lookup `start_tool` makes: the
+  window shows it beside the tool and never hides one (SSH-128).
+- **A web page:** `ResolvedTool::scheme` (`http` unless the server says `https`) and `path`
+  (checked by `web_path_problem`, `/` when absent) fill `{scheme}` and `{path}`; over `https` a
+  tool whose own port is 80 takes 443.
+- **The person's own tools** are read and written with `read_own_tools` and `save_own_tools`
+  (`OwnTool`), in the personal folder only, checked as loading checks them; a file that does not
+  load is never overwritten.
 - **One lifecycle:** `Starting`, `Running { forward }`, `Ended { code }`, `Failed { message }`.
   With a route, the forward (`127.0.0.1`, a free port, a stream through the route's jump
   servers to the server's port) is listed in `Forwards` and closes when the program ends, or
@@ -717,11 +990,21 @@ prompt `Question::ToolBeforeConnecting` (SSH-129).
   tool runs. Only a yes is kept, in the personal folder, by the folder's root and the tool's
   name; an interaction that does not override the method (the command line, the MCP server)
   says no.
-- **The session's actor runs it** as the first stage of connecting, to its end, within the
-  tool's `time_limit`, from its list of arguments with no shell. A failure, a time out or a
-  program that does not start is `Failed { stage: BeforeConnect, kind: BeforeConnect }` and no
-  route is opened. Its output goes to the views and the copy of the screen, and never to the
-  session's log. Closing the session kills it.
+- **The session's actor runs it** as the first stage of connecting, when its route has no
+  connection up (`Routes::is_up`), to its end, within the tool's `time_limit`, from its list of
+  arguments with no shell. A failure, a time out or a program that does not start is
+  `Failed { stage: BeforeConnect, kind: BeforeConnect }` and no route is opened. Its output goes
+  to the views and the copy of the screen, and never to the session's log. Closing the session
+  kills it.
+- **Every other route runs it in the route's actor** (SSH-180), before each connection opens,
+  as the request's `BeforeRun` says: `Runs { personal }` for what the person started (the
+  explorer and its transfers, a forward, a container's channel, a command), `Ran` when the
+  session ran it just now, `Never` for an agent's call (such a route is not opened). A
+  connection already up never runs it. A failure is `Unavailable::BeforeConnect`, shown as
+  `before_connect::Stopped::described()` (the English message and the last 2 KiB of the
+  output) in `FilesError::Unavailable`, `ForwardState::Failed` or `ContainerError`. A tool
+  started on the server (`tools::run`) runs it first with `before_connect::prepare`, and a
+  failure is `ToolState::Failed` with the same text.
 - **Agents:** `agent_call` refuses a server with `before_connect` (`AgentError::
   RunsBeforeConnecting`), audited like any refusal.
 
@@ -755,6 +1038,10 @@ prompt `Question::ToolBeforeConnecting` (SSH-129).
   never a value.
 - A `Secret` is not serializable and prints as `***`. No error message, log line, audit
   entry, event or MCP result holds one; a test in each of those places says so.
+- A `Secret` is wiped (`zeroize`) when dropped, each clone too. A buffer built from one (a
+  proxy's handshake, the line written to `sudo`, a password program's output) is a
+  `Zeroizing` buffer sized before it is filled, so growing it leaves no copy behind. What is
+  handed to russh or the keychain is theirs: those copies are not ours to wipe.
 
 ## Store and MCP
 
@@ -768,7 +1055,13 @@ previous run ended: `PreviousRun::{None, Ended, CutShort}`) and `Store::end_run`
 `SplitDirection`. The app reaches them only through `spelaionssh_core::workspace`:
 `Workspaces::{open, start, save, end}`, and the rule `reopen(previous, asked)`, which says
 `Reopen::Connect` only when the person asked for it (`tabs.reopen_sessions`) and the last run
-ended; after a crash every restored tab waits for the person.
+ended; after a crash every restored tab waits for the person. The servers at hand (SSH-137,
+CONN-9): `Store::{record_opened, recent, pin, unpin, pinned, moved, forget}`, reached by the app
+only through `spelaionssh_core::at_hand`: `AtHand::{open, list, opened, pin, unpin, moved,
+forget}`, whose `AtHandList` holds the pinned keys in the order they were pinned, then at most
+`RECENT_SHOWN` recent keys that are not pinned. Only keys: whether one still names a server,
+and whether a team folder's server may be used, is decided when it opens, as from the tree. The
+app records a session the person opened (`open_session`), and a server's move and deletion.
 
 - `spelaionssh-store` offers typed functions; no SQL leaves it. Audit entries are appended,
   never changed, and an agent's call is written before its result is returned.
@@ -789,8 +1082,27 @@ ended; after a crash every restored tab waits for the person.
 - `Core::agent_list_directory`, `agent_read_file` and `agent_write_file` (SSH-63) do the same for
   files, each under its capability, with `FileLimits`; a file's content is `FileContent::Text`
   or `Binary`, never guessed further.
+- **Containers and pods for agents** (SSH-106, CONT-12, `agents_inside.rs`):
+  `Core::agent_containers`, `agent_run_in_container`, `agent_read_container_file` and
+  `agent_write_container_file` take a host's `ConnectionKey`; `agent_pods`, `agent_run_in_pod`,
+  `agent_read_pod_file` and `agent_write_pod_file` take a `ClusterKey` and the person's
+  `KubernetesSettings`. Each is gated by `ssh/agents.toml`'s `AgentTarget::Containers` or
+  `AgentTarget::Cluster` (never the server's own access), resolves the host (or the cluster
+  entry and its server) through the configuration's gate, refuses a host with a tool before
+  connecting, and audits through `Core::agent_audited` with `AuditEntry::inside` (the container
+  or pod) and, for a cluster, `AuditEntry::cluster` instead of `connection`. A pod call first
+  checks that the pod is one of those the entry means now. Inside, everything runs the
+  container's `sh`: a command is written to its input (the host's line is ADR-022's fixed
+  program, options and bare names: `docker exec -i <name> sh`, `kubectl exec -i --context=…
+  --namespace=… <pod> [--container=…] -- sh`); a file is read or written by a fixed script with
+  its path quoted after the probe of the host's shell; the person's own `kubectl` gets the same
+  words as a list of arguments. A failure is audited in the core's words only
+  (`agents::Failure`): what an engine, `kubectl` or the container printed goes to the agent,
+  never to the audit.
 - **Turning agent access on is the core's** (SSH-64, MCP-8): `Core::set_agent_access(key,
-  access, GuardedConfirmation)` refuses to turn a capability on for a guarded server unless
+  access, GuardedConfirmation)`, and `Core::set_agent_target_access(AgentTarget, …)` for a
+  server's containers or a cluster entry's pods, refuse to turn a capability on for a guarded
+  server or cluster unless
   the person confirmed twice (`GivenTwice`, `AgentAccessError::NeedsSecondConfirmation`);
   turning one off never asks. The app's page asks the two questions and says so; it decides
   nothing. `Core::agent_servers` and `Core::agent_audit(AuditQuery)` are what the page reads;
@@ -808,12 +1120,57 @@ ended; after a crash every restored tab waits for the person.
   values: a field, a version, the system's or the TOML reader's own words in `detail`. Its
   `message` is the English for the command line and the logs; the window words `reason`. A new
   problem the configuration writes gets a variant, not a sentence in `Other`.
+  A refusal to save, move or delete a server is a `LayerError` whose variants carry their
+  values (an id's `IdProblem`, a `FileProblem`, a file and the system's words); a connection
+  test's failed part carries the same `FailureKind` a session that did not connect has.
+- **The rest of a command's failures are typed too** (SSH-206). The libraries' errors behind
+  a save, delete, open, test, trust, export or load carry their values: `SettingProblem` (and
+  `ShortcutProblem`) in `InvalidSetting`, `IdProblem` in a profile's or an exported item's
+  name, `HostsProblem` and `AuthorityKeyProblem` in `KnownHostsError`, `ContainerNameProblem`
+  and `KubeName` in the container and Kubernetes errors, the agent's `AgentKind` in
+  `AgentError`. The core's `find_program`, `open_local`, `open_local_shell` and `start_shell`
+  answer `ProgramMissing`; `start_tool` answers `StartToolError`, `open_forward`
+  `OpenForwardError`, `in_container` `InContainerError`, `edits::open_in_program`
+  `EditorError`. A session that did not connect because the hop before could not open the
+  channel is `TransportError::Tunnel` and `FailureKind::NotForwarded`; an unknown
+  `terminal.encoding`, the route's secrets that stopped being read and a local shell that did
+  not start have kinds of their own.
+- **The last English is typed** (SSH-236). Each error keeps its `Display`, the same English
+  as before, for the command line, `check`, the MCP server and the logs; what the window words
+  is its typed problem:
+  - The transport's `TransportError::Hop { hop, host, problem: HopProblem }` (a `KeyProblem`,
+    a certificate, a `known_hosts` line's `HostLineProblem`, a channel's `ChannelStep` and
+    `ChannelRequest`), `Connect { hop, host, problem: ConnectProblem }` (what the server or the
+    SSH library said, a `NoCommonAlgorithm` with its `AlgorithmKind`, lists and
+    `LegacySwitch`, a first hop's `CommandProblem`) and `Route(RouteProblem)`, which replaces
+    `Other`. `AgentError::Key` carries a `KeyProblem`; `KeyFileError` adds `NeedsPassphrase`
+    and `NotAPublicKey`.
+  - The core's `FailureKind` adds `Hop`, `Route`, `Connect`, `Secrets` (a `SecretFailure`:
+    whose password, a `SecretWhose`, and why: the keychain's `KeychainFailure`, an environment
+    variable, or a program's `ProgramHow` and its output) and `CoreClosing`;
+    `BeforeConnectProblem` adds `ProgramMissing`, `DidNotStart`, `Arguments` (an
+    `ArgumentProblem`) and `OnlyWhenStarted`. A route's failure behind the files, the
+    containers and Kubernetes is an `Unreached`: its `FailureKind`, and what a tool run before
+    connecting said. `KubeError::NotInstalled` says why in a `KubectlMissing`.
+  - The configuration's validation is `InvalidConnection` (`ResolveError::Invalid`), whose
+    `ConnectionProblem`s are a `ServerProblem` with the field and the folder file it came
+    from, `InvalidProfile` (`ProfileResolveError::Invalid`), `ProfileProblem`,
+    `ToolsProblem`, `SchemeProblem`, `SnippetProblem`, `VariableProblem`, `TunnelProblem`,
+    `RouteProblem` and `SecretReferenceProblem`. A cluster entry's is `InvalidCluster`
+    (`ClusterError::Invalid`, SSH-250), whose `ClusterProblem`s each name the field they are
+    about (`field()`, where `check` points).
+  The command runner's and a snippet's line (SSH-246) are values too: `NotReached`,
+  `SnippetError::Invalid(SnippetProblem)` and `ControlCharacter`, `PlanError::Unknown`'s
+  `ResolveError`.
+  Still English on purpose: the snippet import messages (`SnippetImport::Refused`), `ProblemReason::Other`, a forward's or an
+  external tool's `Failed { message }`, `ConnectionState::Down`, `DisconnectReason::Lost`, and
+  the agent-only `Unreached::for_agent`; none of them reaches a `ReasonItem`.
 
 ## Not fixed yet
 
 | What | Where it is decided |
 |---|---|
-| The schema of forwards, of a saved container and of clusters | SSH-67, SSH-96, SSH-102 |
+| The schema of forwards and of a saved container | SSH-67, SSH-96 |
 | The 45 ms a channel's first output takes through a hop | SSH-110 |
 | Typing latency of other sessions while one floods | SSH-112 |
 | Containers and pods | a section here with the area's first item (SSH-93) |

@@ -11,33 +11,41 @@ Part of the [Spelaion](https://spelaion.dev) family, with
 
 ## Status
 
-**v0.2, "Routes and teams": an early release, for trying it out.** It has installers for
-Windows, macOS and Linux, not yet signed by the operating systems ([`docs/releasing.md`](docs/releasing.md)
-says what you will see), and updates itself from signed GitHub releases when you choose to.
-What v0.2 adds to v0.1:
+**v0.9: a release candidate for 1.0, for using every day.** It has installers for Windows,
+macOS (one dmg for Apple Silicon, one for Intel) and Linux, not yet signed by the operating
+systems ([`docs/releasing.md`](docs/releasing.md) says what you will see), and updates itself
+from signed GitHub releases when you choose to. What v0.9 adds to v0.2:
 
-- Team folders: a team's connections in a Git repository, used only once trusted and unchanged,
-  with every change reviewed after a pull, shared host keys, legacy algorithms marked in the
-  review, several folders open at once, each value a connection needs asked once, and
-  `spelaionssh check` for the repository's CI. A guide and a template start a team's first
-  repository ([`docs/team-repository.md`](docs/team-repository.md)).
-- Routes: SOCKS4 proxies, keyboard-interactive logins and OpenSSH certificates, a tool of yours
-  run before a session connects, legacy algorithms turned on per server or for one quick
-  connection, and a connection log of what each hop did.
-- The window: a server editor in sections and a network profile editor that tests a route hop
-  by hop, quick connect, panes and more windows (move a tab without reconnecting), a command
-  palette with shortcuts you can change, the environment type on each tab and pane, a keys page
-  (make, convert, install and unlock keys) and a known hosts page, import from an OpenSSH
-  config, personal servers moved to another machine in a passphrase-encrypted file, a server's
-  files browsed beside its terminal or in a tab of their own, search in the scrollback, links
-  opened with Ctrl+click, and a color scheme of its own for a folder or a server.
-- Agents, through the MCP server, only on the servers each person turns on, with every call
-  audited before its result.
+- Files: a transfers panel with a queue, downloads of a file or a folder from the explorer,
+  this computer's files beside a server's with drag and drop between them, files dropped on a
+  terminal uploaded to its shell's directory, the explorer following the terminal's directory,
+  and a server's file edited in a program you choose, uploaded on each save.
+- Many servers at once: input groups (what is typed in one session is repeated to every
+  member, never a terminal's answers), a folder opened as tabs or as a grid in one group,
+  several servers chosen in the tree, a command bar that sends a line to the sessions you tick,
+  snippets, login commands, and a command run on several servers with each one's result.
+- Containers and Kubernetes: a server's containers and this machine's own beside the session,
+  their shells, logs and files; a container saved as a connection; your clusters' pods, their
+  shells, logs, files and port forwards, a whole workload in one input group, and clusters
+  shared in team folders, each person with their own context. `docker`, `podman` and `kubectl`
+  run from a list of arguments, and a name from a team folder never becomes part of a command.
+- The window: its own title bar with the Servers menu, the search and New connection; pinned
+  and recent servers; port forwards started from the window and started with a server's
+  sessions; a shell of this computer in a tab or a pane; Remote Desktop, VNC or a browser
+  opened from a server; import from PuTTY's saved sessions and WinSSHTerm's connections, with
+  what was left out in a report; every message in English and Spanish; and the keyboard alone
+  moves between the window's regions.
+- Security: every post-quantum key exchange OpenSSH offers, a padlock that says what a
+  session's key exchange is, a host whose `known_hosts` also names its post-quantum key still
+  reached, passwords wiped from memory once used, agents allowed on a server's containers and
+  a cluster's pods only when each is turned on, and the fixes of an outside security review.
 
-Not in v0.2: the transfers panel and downloads from the file explorer, editing a server's
-file in your own editor, port forwards started from the window, input groups, and containers
-and pods as sessions in the window; they come in the next releases. Measured on one Windows
-desktop only; macOS is built and tested on CI, but nobody has used it at a screen.
+Not in v0.9: approving an agent's commands in the app, agents' own shells, team folder
+snippets and post-quantum host keys (decided in ADR-028 to ADR-034, built for 1.0). Measured
+on one Windows desktop only; macOS is built and tested on CI, but nobody has used it at a
+screen.
+
+How to use it, one page per part of the app: the [user guide](docs/guide/README.md).
 
 The design behind it:
 
@@ -61,7 +69,7 @@ outside the team. The rules for whoever writes code here, agents and people, are
 
 From v0.2 on, each [release](https://github.com/spelaion-dev/spelaionssh/releases) carries
 installers: for Windows 10 and 11 (`-setup.exe`, installed per user, no administrator needed),
-macOS 12 or later (a universal `.dmg`) and Linux (`.AppImage`, `.deb`, `.rpm`). They are not
+macOS 12 or later (a `.dmg` for Apple Silicon Macs and one for Intel Macs) and Linux (`.AppImage`, `.deb`, `.rpm`). They are not
 signed by Windows or Apple yet: Windows' SmartScreen asks to confirm (**More info** → **Run
 anyway**), and macOS asks once to allow the app in **System Settings → Privacy & Security**
 (**Open Anyway**), or with right-click → **Open** before macOS 15. Once installed, the app

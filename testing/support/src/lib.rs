@@ -17,10 +17,14 @@
 //!
 //! The variables, their values for the default compose file and what is behind each one are
 //! in `testing/docker/README.md`; `testing/docker/test.env` holds them, ready to load.
+//!
+//! It also judges lines typed at a shell's prompt the moment it shows ([`FirstKeys`]), for the
+//! tests of the core's first-key wait against a real shell.
 
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// The first bastion of the chain bastion1 → [`inside::BASTION2`] → [`inside::TARGET`].
 pub const SSH_BASTION: &str = "SPELAION_TEST_SSH_BASTION";
@@ -31,14 +35,22 @@ pub const SSH_NOSFTP: &str = "SPELAION_TEST_SSH_NOSFTP";
 /// The target's own server (its key, users and password) allowing one session per
 /// connection (`MaxSessions 1`).
 pub const SSH_ONE_SESSION: &str = "SPELAION_TEST_SSH_ONE_SESSION";
+/// The target's own server offering only the post-quantum key exchange
+/// `sntrup761x25519-sha512`, as OpenSSH 9.0 to 9.8 do (they have no ML-KEM).
+pub const SSH_SNTRUP: &str = "SPELAION_TEST_SSH_SNTRUP";
+/// The target's own server offering only the classical key exchange `curve25519-sha256`.
+pub const SSH_CLASSICAL_KEX: &str = "SPELAION_TEST_SSH_CLASSICAL_KEX";
 /// A Telnet server with a login prompt.
 pub const TELNET: &str = "SPELAION_TEST_TELNET";
-/// An SSH server (the target's key) whose port opens only after [`KNOCK_SEQUENCE`] is knocked
+/// An SSH server (the target's key) whose port opens only after [`knock_sequence`] is knocked
 /// at the same host, once per sequence.
 pub const SSH_KNOCK: &str = "SPELAION_TEST_SSH_KNOCK";
 /// A host of containers (SSH-93): its own Docker daemon with the containers `app` (running)
 /// and `idle` (created), and the accounts `testing/docker/dockerhost/Dockerfile` names.
 pub const SSH_DOCKER: &str = "SPELAION_TEST_SSH_DOCKER";
+/// The same host's Docker daemon over TLS (SSH-98), for this machine's `docker`: with the
+/// client certificate of `<keys>/dockertls`, never the machine's own engine.
+pub const DOCKER_TLS: &str = "SPELAION_TEST_DOCKER_TLS";
 /// SOCKS5, with [`PROXY_USER`] and [`PROXY_PASSWORD`].
 /// A one-node Kubernetes cluster's API (k3s, `--profile kube`), as `127.0.0.1:port`.
 pub const KUBE: &str = "SPELAION_TEST_KUBE";
@@ -80,8 +92,18 @@ pub const KEY_PASSPHRASE: &str = "spelaion-test";
 pub const PROXY_USER: &str = "proxyuser";
 pub const PROXY_PASSWORD: &str = "proxy-pass";
 
-/// The ports [`SSH_KNOCK`]'s host must be knocked at, in order: `true` for UDP.
-pub const KNOCK_SEQUENCE: [(u16, bool); 3] = [(24241, false), (24242, true), (24243, false)];
+/// The ports [`SSH_KNOCK`]'s host must be knocked at, in order (`true` for UDP), given the
+/// port of its address: the three after it. testing/docker publishes them together (24240,
+/// then 24241/tcp, 24242/udp and 24243/tcp), and a compose project that moves its ports keeps
+/// them in that order, so the sequence follows the address.
+pub fn knock_sequence(ssh_port: u16) -> [(u16, bool); 3] {
+    let after = |n: u16| {
+        ssh_port
+            .checked_add(n)
+            .expect("the knock host's port leaves room for its three knock ports")
+    };
+    [(after(1), false), (after(2), true), (after(3), false)]
+}
 
 /// Names and ports that only resolve inside the environment: from a hop, or on a proxy.
 pub mod inside {
@@ -141,6 +163,61 @@ fn lookup(
     ))
 }
 
+/// How long the core holds the first key after a shell asks where its cursor is (SSH-234:
+/// `SETTLE` and `CONPTY_PROMPT_HOLD` in spelaionssh-core's `settle.rs`, which a test cannot
+/// reach).
+pub const FIRST_KEY_WAIT: Duration = Duration::from_millis(150);
+
+/// Lines typed at a shell's prompt the moment it shows, judged by what the guide promises
+/// (`docs/guide/containers.md`, "Typing at a shell's first prompt"): a shell that runs within
+/// [`FIRST_KEY_WAIT`] of its question gets the line whole. A loss counts against the core only
+/// when the shell reacted to the line within that wait, which only keys sent too early explain.
+/// A loss whose shell reacted later is the shell not running for longer than the wait (a
+/// container short of CPU on a busy machine): the limit the guide names, said on the terminal
+/// and not failed. If more than half of the rounds are in that case, the machine was too busy
+/// to test anything, and that fails too.
+#[derive(Debug, Default)]
+pub struct FirstKeys {
+    rounds: usize,
+    beyond: usize,
+}
+
+impl FirstKeys {
+    /// One line: whether it lost its start, and how long after the shell's question was seen
+    /// its first reaction to the line arrived. `output` is what the session printed, for the
+    /// message.
+    pub fn round(&mut self, round: usize, lost: bool, reacted_after: Duration, output: &str) {
+        self.rounds += 1;
+        if !lost {
+            return;
+        }
+        assert!(
+            reacted_after > FIRST_KEY_WAIT,
+            "round {round} lost the start of its line, and the shell reacted {reacted_after:?} \
+             after its question, within the wait of {FIRST_KEY_WAIT:?}: the first key went too \
+             early. {output:?}"
+        );
+        self.beyond += 1;
+        // Straight to the terminal, as a skip is: `eprintln!` would be captured.
+        let _ = writeln!(
+            std::io::stderr(),
+            "\nround {round} lost the start of its line, the shell reacting {reacted_after:?} \
+             after its question: longer than the wait, the limit the guide names\n"
+        );
+    }
+
+    /// After the last round.
+    pub fn finish(self) {
+        assert!(
+            self.beyond * 2 <= self.rounds,
+            "{} of {} rounds found a shell that ran later than the wait: the machine was too \
+             busy to test the wait",
+            self.beyond,
+            self.rounds
+        );
+    }
+}
+
 fn run_or_skip(var: &str) -> Option<OsString> {
     match lookup(var, std::env::var_os(var), std::env::var_os(REQUIRE)) {
         Ok(value) => Some(value),
@@ -156,6 +233,19 @@ fn run_or_skip(var: &str) -> Option<OsString> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_knock_ports_follow_the_knock_hosts_port() {
+        assert_eq!(
+            knock_sequence(24240),
+            [(24241, false), (24242, true), (24243, false)],
+            "testing/docker's own ports, as CI publishes them"
+        );
+        assert_eq!(
+            knock_sequence(29240),
+            [(29241, false), (29242, true), (29243, false)]
+        );
+    }
 
     #[test]
     fn a_set_variable_is_returned() {
@@ -182,5 +272,32 @@ mod tests {
     #[should_panic(expected = "V is not set")]
     fn required_and_empty_fails() {
         let _ = lookup("V", Some("".into()), Some("1".into()));
+    }
+
+    #[test]
+    fn a_whole_line_or_a_loss_beyond_the_wait_passes() {
+        let mut keys = FirstKeys::default();
+        let after = FIRST_KEY_WAIT + Duration::from_millis(1);
+        keys.round(0, false, Duration::from_millis(5), "");
+        keys.round(1, true, after, "");
+        keys.round(2, false, after, "");
+        keys.finish();
+    }
+
+    #[test]
+    #[should_panic(expected = "the first key went too early")]
+    fn a_loss_within_the_wait_fails() {
+        FirstKeys::default().round(0, true, FIRST_KEY_WAIT, "ed-0-42: not found");
+    }
+
+    #[test]
+    #[should_panic(expected = "the machine was too busy")]
+    fn mostly_losses_beyond_the_wait_fail() {
+        let mut keys = FirstKeys::default();
+        let after = FIRST_KEY_WAIT * 2;
+        keys.round(0, true, after, "");
+        keys.round(1, true, after, "");
+        keys.round(2, false, after, "");
+        keys.finish();
     }
 }

@@ -1,18 +1,59 @@
 // The agents page's logic (src/agents.ts, SSH-64).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asksTwice, capabilitiesOf, folderName, matching, serverKey, snippet, turnsOn, withCapability } from "../src/agents.ts";
+import {
+  accessAt,
+  asksTwice,
+  capabilitiesOf,
+  clusterTarget,
+  folderName,
+  matching,
+  serverKey,
+  serverTarget,
+  snippet,
+  turnsOn,
+  withCapability,
+} from "../src/agents.ts";
+import { PROD_NAME, typeNameIn } from "./texts.mjs";
 
 const none = { runCommands: false, readFiles: false, writeFiles: false };
-const server = (id, guarded, access = none, folder = null, environment = null) => ({ folder, id, access, guarded, environment });
+const server = (id, guarded, access = none, folder = null, environment = null, containers = none) => ({
+  folder,
+  id,
+  access,
+  containers,
+  guarded,
+  environment,
+});
 
 test("a guarded server asks twice to turn a capability on, never to turn one off", () => {
-  const prod = server("prod/db", true, { ...none, runCommands: true }, null, "Production");
-  assert.equal(asksTwice(prod, withCapability(prod.access, "readFiles", true)), true);
-  assert.equal(asksTwice(prod, withCapability(prod.access, "runCommands", false)), false);
-  assert.equal(asksTwice(prod, prod.access), false, "saving what it has asks nothing");
+  const prod = server("prod/db", true, { ...none, runCommands: true }, null, PROD_NAME);
+  const ask = (next) => asksTwice(prod.guarded, prod.access, next);
+  assert.equal(ask(withCapability(prod.access, "readFiles", true)), true);
+  assert.equal(ask(withCapability(prod.access, "runCommands", false)), false);
+  assert.equal(ask(prod.access), false, "saving what it has asks nothing");
   const lab = server("lab", false);
-  assert.equal(asksTwice(lab, withCapability(lab.access, "writeFiles", true)), false);
+  assert.equal(asksTwice(lab.guarded, lab.access, withCapability(lab.access, "writeFiles", true)), false);
+});
+
+test("a server's containers are switched apart from the server, and ask twice where it does", () => {
+  const prod = server("prod/db", true, { ...none, runCommands: true }, "/work/infra", PROD_NAME, none);
+  // Turning the containers on looks at what the containers have, not at the server's access.
+  const before = accessAt(prod, "containers");
+  assert.deepEqual(before, none);
+  assert.equal(asksTwice(prod.guarded, before, withCapability(before, "runCommands", true)), true);
+  assert.deepEqual(serverTarget(prod, "containers"), { kind: "containers", folder: "/work/infra", id: "prod/db" });
+  assert.deepEqual(serverTarget(prod, "server"), { kind: "server", folder: "/work/infra", id: "prod/db" });
+  assert.deepEqual(accessAt(prod, "server"), { ...none, runCommands: true });
+});
+
+test("a cluster entry is its own target, found by its id, folder or type like a server", () => {
+  const shop = { folder: null, id: "shop", access: none, guarded: true, environment: PROD_NAME };
+  assert.deepEqual(clusterTarget(shop), { kind: "cluster", folder: null, id: "shop" });
+  assert.equal(asksTwice(shop.guarded, shop.access, { ...none, readFiles: true }), true);
+  const lab = { folder: "/work/infra", id: "lab", access: none, guarded: false, environment: null };
+  assert.deepEqual(matching([shop, lab], "production", typeNameIn("en")).map((c) => c.id), ["shop"]);
+  assert.deepEqual(matching([shop, lab], "infra", typeNameIn("en")).map((c) => c.id), ["lab"]);
 });
 
 test("turning on is any capability on after that was off before", () => {
@@ -27,10 +68,15 @@ test("servers are told apart by folder and id, and found by id, folder or type",
   assert.notEqual(serverKey(personal), serverKey(team));
   assert.equal(folderName("C:\\Users\\ana\\infra\\"), "infra");
   assert.equal(folderName("/work/infra"), "infra");
-  const prod = server("db", true, none, null, "Production");
-  assert.deepEqual(matching([personal, team, prod], "PROD").map((s) => s.id), ["db"]);
-  assert.deepEqual(matching([personal, team, prod], "infra").map((s) => s.folder), ["/work/infra"]);
-  assert.equal(matching([personal, team, prod], " ").length, 3);
+  const prod = server("db", true, none, null, PROD_NAME);
+  const english = typeNameIn("en");
+  assert.deepEqual(matching([personal, team, prod], "PRODUCTION", english).map((s) => s.id), ["db"]);
+  assert.deepEqual(matching([personal, team, prod], "infra", english).map((s) => s.folder), ["/work/infra"]);
+  assert.equal(matching([personal, team, prod], " ", english).length, 3);
+  // A built-in type by its name in the interface's language (ADR-027); a written one as written.
+  assert.deepEqual(matching([personal, team, prod], "producción", typeNameIn("es")).map((s) => s.id), ["db"]);
+  const live = server("live", true, none, null, { kind: "written", text: "Live EU" });
+  assert.deepEqual(matching([prod, live], "live eu", typeNameIn("es")).map((s) => s.id), ["live"]);
 });
 
 test("each client's snippet starts `spelaionssh mcp`, quoted as its format wants", () => {

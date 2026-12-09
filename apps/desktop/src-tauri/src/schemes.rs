@@ -73,9 +73,15 @@ fn colors_of(file: &SchemeFile) -> SchemeColors {
 }
 
 fn file_of(colors: SchemeColors) -> CmdResult<SchemeFile> {
-    let ansi: [String; 16] = colors.ansi.try_into().map_err(|_| CommandError::NotSaved {
-        detail: "a scheme has 16 colors".into(),
-    })?;
+    let ansi: [String; 16] =
+        colors
+            .ansi
+            .try_into()
+            .map_err(|ansi: Vec<String>| CommandError::NotSaved {
+                reason: crate::reasons::ReasonItem::SchemeColors {
+                    found: u32::try_from(ansi.len()).unwrap_or(u32::MAX),
+                },
+            })?;
     let [
         black,
         red,
@@ -144,9 +150,8 @@ pub async fn color_schemes() -> CmdResult<SchemesItem> {
 #[command]
 pub async fn save_color_scheme(id: String, colors: SchemeColors) -> CmdResult<()> {
     let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
-    save_scheme(&personal, &id, &file_of(colors)?).map_err(|error| CommandError::NotSaved {
-        detail: error.to_string(),
-    })?;
+    save_scheme(&personal, &id, &file_of(colors)?)
+        .map_err(|error| crate::reasons::not_saved(crate::reasons::scheme(error)))?;
     Ok(())
 }
 
@@ -154,9 +159,8 @@ pub async fn save_color_scheme(id: String, colors: SchemeColors) -> CmdResult<()
 #[command]
 pub async fn delete_color_scheme(id: String) -> CmdResult<()> {
     let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
-    delete_scheme(&personal, &id).map_err(|error| CommandError::NotDeleted {
-        detail: error.to_string(),
-    })?;
+    delete_scheme(&personal, &id)
+        .map_err(|error| crate::reasons::not_deleted(crate::reasons::scheme(error)))?;
     Ok(())
 }
 

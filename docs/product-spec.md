@@ -4,8 +4,9 @@ What SpelaionSSH is, who it is for and what it must do. Each requirement has an 
 (`TERM-3`) that work items cite. How the pieces fit is in `architecture.md`; why each decision
 was made is in `adr/`.
 
-Status (2026-12-01): nothing here is built yet. The decisions behind it are in
-`adr/README.md`, all accepted, some conditional on an experiment. Numbers under "Performance
+What is built is in `README.md`'s "Status" and in the user guide, whose index lists the
+requirements not in the app yet (`guide/README.md`). The decisions behind it are in
+`adr/README.md`. Numbers under "Performance
 budgets" are targets that phase 0 confirms or corrects.
 
 ## What it is
@@ -119,10 +120,13 @@ into several of them, and move files between their machines and the servers.
   loaded into the agent, made, given a new passphrase, and its public half installed on a
   server.
 - **AUTH-10** A session says which key exchange each hop of its route agreed, and whether it
-  is post-quantum. Where one is not, a notice says so without blocking; the person can silence
-  it for that server, or for every server. The app offers every post-quantum key exchange it
-  can speak before the classical ones. It never calls a connection safe against quantum
-  computers: host keys and user keys are still classical.
+  is post-quantum: a padlock beside its status, closed and green when every hop's exchange
+  is, closed and amber with an exclamation mark when one is not, open and red when the session
+  uses a legacy algorithm
+  (AUTH-6); pointed at, it says what was agreed and what it means. It never blocks and takes
+  no room from the terminal. The app offers every post-quantum key exchange it can speak
+  before the classical ones. It never calls a connection safe against quantum computers:
+  host keys and user keys are still classical.
 
 ### Terminal (TERM)
 - **TERM-1** A full terminal: 256 and true colour, mouse reporting, alternate screen, Unicode
@@ -317,14 +321,16 @@ there, in writing.
 | **PERF-1** Launch to a usable window | under 1.5 s |
 | **PERF-2** Installer size | under 20 MB |
 | **PERF-3** Memory, one window and no sessions | under 150 MB, webview included |
-| **PERF-4** Memory per extra idle session | under 15 MB at the default scrollback (2,000 lines) and 120 columns, the core's 1 MiB of recent output included |
+| **PERF-4** Memory per extra idle session | under 18 MB at the default scrollback (2,000 lines) and 120 columns, the core's 1 MiB of recent output included |
 | **PERF-5** Added latency from a key press to its byte handed to the session | median and 95th percentile under 5 ms, 99th under 20 ms, with nothing else running in the window |
 | **PERF-6** While a session shows 100 MB of output | the window never goes 100 ms without drawing, and a key typed in another session of the same window keeps its 95th percentile under 20 ms |
 | **PERF-7** A tree of 2,000 connections | filtering answers within one frame |
 | **PERF-8** Multi-input to 50 sessions | each receives the input within 10 ms of the first |
 
 PERF-4, PERF-5 and PERF-6 were set by the owner on 2026-12-02, reading the figures of phase 0's
-first experiment (ADR-005's evidence). What stands behind them, and what does not:
+first experiment (ADR-005's evidence). The owner raised PERF-4 from 15 MB to 18 MB on 2026-12-09 (SSH-239):
+GitHub's Linux runner measured 14.3 to 16.5 MB from run to run, so 15 MB failed releases at
+random. What stands behind them, and what does not:
 
 - The Windows and WSL figures come from one desktop machine (Ryzen 9 5900X, RTX 3080 Ti),
   faster than the mid-range laptop these budgets are for. The real Linux figures come from

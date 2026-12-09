@@ -61,6 +61,28 @@ pub enum Forward {
     },
 }
 
+impl Forward {
+    /// The forward a checked entry of a server's files gives: a local or remote one where it
+    /// goes, a dynamic one nothing more. `None` for an entry the files did not check.
+    pub fn of_entry(entry: &spelaionssh_config::ForwardEntry) -> Option<Self> {
+        use spelaionssh_config::ForwardKind;
+        match (entry.kind, entry.to_host.clone(), entry.to_port) {
+            (ForwardKind::Local, Some(to_host), Some(to_port)) => Some(Self::Local {
+                port: entry.port,
+                to_host,
+                to_port,
+            }),
+            (ForwardKind::Remote, Some(to_host), Some(to_port)) => Some(Self::Remote {
+                port: u32::from(entry.port),
+                to_host,
+                to_port,
+            }),
+            (ForwardKind::Dynamic, _, _) => Some(Self::Dynamic { port: entry.port }),
+            (ForwardKind::Local | ForwardKind::Remote, _, _) => None,
+        }
+    }
+}
+
 /// What a Kubernetes forward reaches.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KubeTarget {
@@ -69,6 +91,26 @@ pub enum KubeTarget {
 }
 
 /// Whose forward it is: a server's, on its connection, or a cluster's, through `kubectl`.
+/// Why a forward was refused before it started ([`crate::Core::open_forward`]).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum OpenForwardError {
+    /// A Kubernetes forward runs `kubectl`: it is not opened on a server.
+    #[error("a Kubernetes forward runs kubectl; it is not opened on a server")]
+    Kubernetes,
+    /// The server does not resolve now.
+    #[error(transparent)]
+    Resolve(spelaionssh_config::ResolveError),
+    /// A password of the route could not be read: why, for the person (it never holds one).
+    #[error("{}", .0.for_person())]
+    Secrets(crate::secrets::SecretError),
+    /// Reading the route's passwords stopped before it ended.
+    #[error("reading the route's passwords stopped")]
+    SecretsStopped,
+    /// A Telnet device has no forwards.
+    #[error("a Telnet device has no forwards")]
+    Telnet,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ForwardOwner {
     Connection(ConnectionKey),
@@ -90,6 +132,16 @@ pub enum ForwardState {
     Failed { message: String },
     /// Stopped by the person.
     Stopped,
+}
+
+impl ForwardState {
+    /// Opening or listening: not finished.
+    pub fn is_live(&self) -> bool {
+        match self {
+            Self::Opening | Self::Listening { .. } => true,
+            Self::Failed { .. } | Self::Stopped => false,
+        }
+    }
 }
 
 /// A forward, as a window lists it.

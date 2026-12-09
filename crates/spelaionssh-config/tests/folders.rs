@@ -30,7 +30,7 @@ fn personal(id: &str) -> ConnectionKey {
 
 fn invalid_message(error: ResolveError) -> String {
     match error {
-        ResolveError::Invalid { message, .. } => message,
+        ResolveError::Invalid { problem, .. } => problem.to_string(),
         other => panic!("expected Invalid, got {other:?}"),
     }
 }
@@ -195,6 +195,19 @@ const INHERITABLE: &[(&str, [&str; 4])] = &[
         ],
     ),
     (
+        "session.start_directory",
+        [
+            "[session]
+start_directory = \"/root\"",
+            "[session]
+start_directory = \"a\"",
+            "[session]
+start_directory = \"~/b\"",
+            "[session]
+start_directory = \"own dir\"",
+        ],
+    ),
+    (
         "session.env.K",
         [
             "[session]\nenv = { K = \"root\" }",
@@ -276,6 +289,7 @@ fn field_named(name: &str) -> Field {
         "terminal.type" => Field::TerminalType,
         "terminal.encoding" => Field::TerminalEncoding,
         "session.command" => Field::SessionCommand,
+        "session.start_directory" => Field::SessionStartDirectory,
         "session.env.K" => Field::SessionEnv("K".into()),
         "session.agent_forwarding" => Field::SessionAgentForwarding,
         "session.x11" => Field::SessionX11,
@@ -809,6 +823,7 @@ fn a_folders_ssh_defaults_do_not_reach_a_telnet_server() {
             Field::Auth,
             Field::Password,
             Field::SessionCommand,
+            Field::SessionStartDirectory,
             Field::FilesProtocol,
         ] {
             assert!(field.ssh_only());

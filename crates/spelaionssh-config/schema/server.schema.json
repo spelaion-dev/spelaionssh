@@ -5,6 +5,16 @@
   "description": "A SpelaionSSH server: one file under `servers/`, its id its path there.\n\nA server's file has no field for agent access: that is only the person's\n`ssh/agents.toml`, so a team folder has nowhere to turn it on. Nor does it hold a secret: a\npassword is a reference.",
   "type": "object",
   "properties": {
+    "args": {
+      "description": "The program's arguments, each one: no shell reads them. Only with `program`.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
     "auth": {
       "description": "The ways to authenticate, tried in order. `[\"agent\"]` when absent. Not for Telnet.",
       "type": [
@@ -38,6 +48,17 @@
       "format": "uint32",
       "minimum": 1
     },
+    "container": {
+      "description": "A container on this server's host (CONT-6, SSH-96): opening the server goes straight\ninto it, found by its name or a label when the session opens. This server's own: a\nfolder cannot say it. Not for Telnet.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ContainerSection"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "description": {
       "description": "For people.",
       "type": [
@@ -63,8 +84,18 @@
         }
       ]
     },
+    "forwards": {
+      "description": "Port forwards started from the window, with no terminal needed (FWD-1, FWD-2, SSH-68).\n`[]` for none, whatever a folder says. SSH only.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/ForwardEntry"
+      }
+    },
     "host": {
-      "description": "The server's name or address.",
+      "description": "The server's name or address. Not for a local shell, which has no server.",
       "type": "string"
     },
     "identity_file": {
@@ -147,6 +178,13 @@
       "maximum": 65535,
       "minimum": 0
     },
+    "program": {
+      "description": "A local shell's program (WORK-8, ADR-015): a path, or a name found on this computer's\n`PATH`. Only a local shell of the personal folder may name one: a team folder never\nnames a program to run. A folder cannot say it. When absent, the shell of the person's\nsettings (`[local_shell]`), else this computer's own.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "protocol": {
       "description": "`ssh` when absent.",
       "anyOf": [
@@ -223,9 +261,23 @@
     }
   },
   "additionalProperties": false,
+  "else": {
+    "required": [
+      "host"
+    ]
+  },
+  "if": {
+    "properties": {
+      "protocol": {
+        "const": "local"
+      }
+    },
+    "required": [
+      "protocol"
+    ]
+  },
   "required": [
-    "schema_version",
-    "host"
+    "schema_version"
   ],
   "$defs": {
     "AuthMethod": {
@@ -236,6 +288,65 @@
         "key",
         "password",
         "keyboard-interactive"
+      ]
+    },
+    "ContainerEngineName": {
+      "description": "A container engine `[container]` may name.",
+      "type": "string",
+      "enum": [
+        "docker",
+        "podman"
+      ]
+    },
+    "ContainerSection": {
+      "description": "`[container]`: which container of the host to open, and what of it. Never a program: the\nengine is one of two, run as the host's `PATH` finds it (ADR-015, ADR-022).",
+      "type": "object",
+      "properties": {
+        "engine": {
+          "description": "`docker` or `podman`; when absent, the host's `docker`, else its `podman`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ContainerEngineName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "label": {
+          "description": "A label the container carries, `key=value`, so a container that is recreated or renamed\nis still found. One of `name` and `label`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "The container's name: letters, digits, `_`, `.` and `-`, starting with a letter or a\ndigit. One of `name` and `label`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session": {
+          "description": "`shell` (when absent): the first of `bash` and `sh` it has; or `logs`, followed.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ContainerSessionKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ContainerSessionKind": {
+      "description": "What a saved container opens.",
+      "type": "string",
+      "enum": [
+        "shell",
+        "logs"
       ]
     },
     "FilesProtocol": {
@@ -280,6 +391,70 @@
         }
       },
       "additionalProperties": false
+    },
+    "ForwardEntry": {
+      "description": "One of `[[forwards]]` (SSH-68): `{ type = \"local\", port = 8080, to_host = \"db\",\nto_port = 5432 }`, or `{ type = \"dynamic\", port = 1080 }`. Listening is on `127.0.0.1` only\n(FWD-3).",
+      "type": "object",
+      "properties": {
+        "port": {
+          "description": "The port to listen on; 0 lets the system (or, for a remote forward, the server) choose.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "to_host": {
+          "description": "Where each connection goes: not for a dynamic forward.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to_port": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "type": {
+          "$ref": "#/$defs/ForwardKind"
+        },
+        "with_session": {
+          "description": "`true`: it starts when a session of the server connects, on that session's connection,\nand stops when the server's last session closes (FWD-2, SSH-174). Absent or `false`: it\nstarts only on its own, from the server's menu.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "port"
+      ]
+    },
+    "ForwardKind": {
+      "description": "What a forward does (FWD-1).",
+      "oneOf": [
+        {
+          "description": "Listens on this machine's `127.0.0.1:port` and connects to `to_host:to_port` from the\nserver.",
+          "type": "string",
+          "const": "local"
+        },
+        {
+          "description": "The server listens on its `127.0.0.1:port` and connects to `to_host:to_port` from this\nmachine.",
+          "type": "string",
+          "const": "remote"
+        },
+        {
+          "description": "A SOCKS5 proxy on this machine's `127.0.0.1:port`: each connection goes where it asks,\nfrom the server.",
+          "type": "string",
+          "const": "dynamic"
+        }
+      ]
     },
     "KnockProtocol": {
       "description": "How a port is knocked (ROUTE-7). In a file it is written `tcp` or `udp`.",
@@ -331,10 +506,19 @@
       ]
     },
     "Protocol": {
-      "type": "string",
-      "enum": [
-        "ssh",
-        "telnet"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "ssh",
+            "telnet"
+          ]
+        },
+        {
+          "description": "A shell of this computer (WORK-8): no server, no route. Only the personal folder's: a\nteam folder cannot hold one.",
+          "type": "string",
+          "const": "local"
+        }
       ]
     },
     "SessionSection": {
@@ -369,6 +553,23 @@
           "description": "Write the session's output to a file (TERM-8), where and how the person's settings say:\n`true` turns it on, `false` off. Absent, the settings' `every_session` decides.",
           "type": [
             "boolean",
+            "null"
+          ]
+        },
+        "login_commands": {
+          "description": "Lines sent after each login the person asked for (TERM-11, SSH-73): opening the server,\nor reconnecting it on request. In this order, each one line followed by Enter, and never\nagain on their own. A list replaces a folder's. SSH only.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "start_directory": {
+          "description": "The directory the shell starts in, and the file explorer opens in (TERM-10): absolute,\nor relative to the home directory; `~` is the home directory, and `~/` at its start stands\nfor it. Not used by `command`.",
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -410,6 +611,14 @@
       },
       "additionalProperties": false
     },
+    "ToolScheme": {
+      "description": "`tools.scheme`: how a browser reaches the server.",
+      "type": "string",
+      "enum": [
+        "http",
+        "https"
+      ]
+    },
     "ToolUse": {
       "description": "One tool a server opens in (ADR-018): a tool's name, never a program, which only the person\ndefines (`ssh/tools.toml`) or the app brings (`rdp`, `vnc`, `browser`).",
       "type": "object",
@@ -425,6 +634,14 @@
             "null"
           ]
         },
+        "path": {
+          "description": "The page's path, for a tool whose arguments say `{path}` (the browser): it starts with\n`/` and holds only what a web address may, with no space or quote. `/` when absent.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 2048
+        },
         "port": {
           "description": "The server's port the tool reaches; the tool's own when absent.",
           "type": [
@@ -434,6 +651,17 @@
           "format": "uint16",
           "maximum": 65535,
           "minimum": 1
+        },
+        "scheme": {
+          "description": "`http` or `https`, for a tool whose arguments say `{scheme}` (the browser): `http` when\nabsent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ToolScheme"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,

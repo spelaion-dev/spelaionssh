@@ -6,7 +6,7 @@ import type { FileProblemItem, SettingsItem_Serialize, SettingsLimits } from "./
 export type Settings = SettingsItem_Serialize;
 
 /** The categories of the Settings dialog, in its list's order. */
-export const SETTINGS_CATEGORIES = ["appearance", "terminal", "scrolling", "mouse", "tabs", "connections", "keys", "values", "knownHosts", "schemes", "shortcuts", "updates", "agents"] as const;
+export const SETTINGS_CATEGORIES = ["appearance", "terminal", "scrolling", "mouse", "tabs", "connections", "files", "tools", "snippets", "keys", "values", "knownHosts", "schemes", "shortcuts", "updates", "agents"] as const;
 export type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number];
 
 /** The settings' fields a person types (the rest are chosen from a list or ticked). */
@@ -18,11 +18,15 @@ export type TypedField =
   | "windowTitle"
   | "keepaliveInterval"
   | "lockUnusedKeysAfter"
+  | "openAskAbove"
   | "logDirectory"
   | "logFileName"
   | "x11Display"
   | "xServerProgram"
-  | "xServerArgs";
+  | "xServerArgs"
+  | "editor"
+  | "localShellProgram"
+  | "localShellArgs";
 
 /** The control of a setting the configuration refused, by its place in the file. */
 export function fieldOf(place: string): keyof Settings | null {
@@ -49,6 +53,8 @@ export function fieldOf(place: string): keyof Settings | null {
       return "keepaliveInterval";
     case "connection.lock_unused_keys_after":
       return "lockUnusedKeysAfter";
+    case "opening.ask_above":
+      return "openAskAbove";
     case "session_log.directory":
       return "logDirectory";
     case "session_log.file_name":
@@ -59,6 +65,12 @@ export function fieldOf(place: string): keyof Settings | null {
       return "xServerProgram";
     case "x_server.args":
       return "xServerArgs";
+    case "files.editor":
+      return "editor";
+    case "local_shell.program":
+      return "localShellProgram";
+    case "local_shell.args":
+      return "localShellArgs";
     default:
       return null;
   }
@@ -77,7 +89,7 @@ export function wholeNumber(text: string, min: number, max: number): { readonly 
 
 /** The range of each typed number, from the configuration's limits. */
 export function numberRange(
-  field: "fontSize" | "scrollback" | "keepaliveInterval" | "lockUnusedKeysAfter",
+  field: "fontSize" | "scrollback" | "keepaliveInterval" | "lockUnusedKeysAfter" | "openAskAbove",
   limits: SettingsLimits,
 ): { min: number; max: number } {
   switch (field) {
@@ -89,6 +101,8 @@ export function numberRange(
       return { min: 0, max: limits.maxKeepaliveInterval };
     case "lockUnusedKeysAfter":
       return { min: 0, max: limits.maxLockUnusedKeysAfter };
+    case "openAskAbove":
+      return { min: limits.openAskAboveMin, max: limits.openAskAboveMax };
     default: {
       const unknown: never = field;
       return unknown;

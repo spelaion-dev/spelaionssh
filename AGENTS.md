@@ -36,9 +36,10 @@ Several agents work at the same time: nobody pushes to `dev` or `main`.
 - **Commit subjects go into the release notes as they are**: write them to be read there, and
   keep the work item's identifier out of them. It goes in the pull request's description.
 - **Merging.** Once the checks below pass and the pull request agrees with these rules, its
-  author merges it into `dev` with a rebase (through `dev`'s merge queue) and deletes the
-  branch. CI (`.github/workflows/ci.yml`) runs the checks on Windows, Linux and macOS; its
-  last job, "CI passed", is the one branch protection requires. The pull request says which
+  author merges it into `dev` with a rebase (through `dev`'s merge queue), and GitHub deletes
+  the branch. CI (`.github/workflows/ci.yml`) runs the checks on Windows and Linux for every
+  pull request, and on macOS too for each push to `dev` and `main` and for a release; its last
+  job, "CI passed", is the one branch protection requires. The pull request says which
   checks ran and where, and what CI cannot run.
 - **Never merge with `--admin`** or otherwise bypass branch protection: today the agents use
   the owner's account, so GitHub would let them (`.github/branch-protection/README.md`).
@@ -121,7 +122,8 @@ outside the team.
 - `cargo test --workspace`. Tests against real servers run in Docker (`testing/docker`, with
   its README). Without their variables they are skipped, and that does **not** count as
   tested.
-- `cargo deny check` if dependencies change (`deny.toml`).
+- `cargo deny check` if dependencies change (`deny.toml`), and `npm audit --omit=dev` in
+  `apps/desktop` if its packages change.
 - If the desktop app changes: its build with no type errors and, if the UI changes, the
   smoke test (`npm run smoke:build` and `npm run smoke` in `apps/desktop`; CI runs it on Windows
   and Linux).

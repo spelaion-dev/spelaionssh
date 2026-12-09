@@ -12,12 +12,14 @@ import {
   serverCount,
   visibleRows,
 } from "../src/tree.ts";
+import { PROD_NAME, typeNameIn } from "./texts.mjs";
 
 const server = (id, { name = id.split("/").pop(), host = "h", user = null, tags = [], description = null, env = null } = {}) => ({
   key: { folder: null, id },
   listing: { kind: "server", name, description, tags, protocol: "ssh", host, user, environment: env },
 });
-const prod = { kind: "type", id: "prod", name: "Production", tone: "red", guarded: true };
+const prod = { kind: "type", id: "prod", name: PROD_NAME, tone: "red", guarded: true };
+const english = typeNameIn("en");
 
 const listing = {
   connections: [
@@ -31,7 +33,7 @@ const listing = {
 };
 
 test("the folders are the directories the ids name, named by their _folder.toml", () => {
-  const tree = buildTree(listing, "en");
+  const tree = buildTree(listing, "en", english);
   assert.deepEqual(tree.root.folders.map((f) => f.name), ["lab", "Production servers"]);
   assert.deepEqual([...tree.folders.keys()].sort(), ["", "lab", "prod", "prod/eu"]);
   assert.deepEqual(tree.root.servers.map((s) => s.key.id), ["web-1"]);
@@ -41,7 +43,7 @@ test("the folders are the directories the ids name, named by their _folder.toml"
 });
 
 test("without a filter, a folder shows its content only when open", () => {
-  const tree = buildTree(listing, "en");
+  const tree = buildTree(listing, "en", english);
   const closed = visibleRows(tree, new Set(), []);
   assert.deepEqual(closed.map((r) => (r.kind === "folder" ? r.folder.path : r.connection.key.id)), ["lab", "prod", "web-1"]);
   const open = visibleRows(tree, new Set(["prod", "prod/eu"]), []);
@@ -55,7 +57,7 @@ test("without a filter, a folder shows its content only when open", () => {
 });
 
 test("text anywhere searches names, hosts, folders, tags and descriptions", () => {
-  const tree = buildTree(listing, "en");
+  const tree = buildTree(listing, "en", english);
   const ids = (filter) =>
     visibleRows(tree, new Set(), parseFilter(filter))
       .filter((r) => r.kind === "server")
@@ -68,8 +70,19 @@ test("text anywhere searches names, hosts, folders, tags and descriptions", () =
   assert.deepEqual(ids("nothing-like-this"), []);
 });
 
+test("`env:` finds a built-in type by its name in the interface's language (ADR-027)", () => {
+  const ids = (tree, filter) =>
+    visibleRows(tree, new Set(), parseFilter(filter))
+      .filter((r) => r.kind === "server")
+      .map((r) => r.connection.key.id);
+  const spanish = buildTree(listing, "es", typeNameIn("es"));
+  assert.deepEqual(ids(spanish, "env:producción"), ["prod/eu/db-1", "prod/eu/web-2"]);
+  assert.deepEqual(ids(spanish, "env:prod"), ["prod/eu/db-1", "prod/eu/web-2"], "its id, in any language");
+  assert.deepEqual(ids(buildTree(listing, "en", english), "env:production"), ["prod/eu/db-1", "prod/eu/web-2"]);
+});
+
 test("a term searches one field, and several terms narrow together", () => {
-  const tree = buildTree(listing, "en");
+  const tree = buildTree(listing, "en", english);
   const ids = (filter) =>
     visibleRows(tree, new Set(), parseFilter(filter))
       .filter((r) => r.kind === "server")
@@ -104,7 +117,7 @@ test("a tree of 2,000 servers filters within one frame (PERF-7)", () => {
       }),
     );
   }
-  const tree = buildTree({ connections, folders: [] }, "en");
+  const tree = buildTree({ connections, folders: [] }, "en", english);
   const times = [];
   for (const filter of ["srv-1", "tag:web env:prod", "number 19", "host:10.20.", "zzz", "user:deploy tag:db"]) {
     for (let run = 0; run < 5; run += 1) {

@@ -70,9 +70,9 @@ with `_` is not a server.
 | `keepalive_interval`, `keepalive_count`, `connect_timeout` | Seconds and a count, for a server with no profile; a profile's own apply to its hops. |
 | `[terminal]` | `type` (default `xterm-256color`), `encoding` (default `utf-8`), `scheme` (a color scheme's name, TERM-4; absent, the person's default; added by SSH-49). |
 | `[session]` | `command` (instead of the shell), `env` (a table), `agent_forwarding`, `x11` (both off). |
+| `[[forwards]]` | `type` (`local`, `remote`, `dynamic`), `port` (0: chosen for it), `to_host` and `to_port` (not for `dynamic`), `with_session` (`true`: it starts when a session of the server connects and stops when its last session closes; added by SSH-174). Listening is on `127.0.0.1` only, with no field for another address; a list replaces a folder's. SSH only (SSH-68). |
 
-Reserved, and fixed by the item that builds each: `[[forwards]]` (SSH-67) and `[container]`
-(SSH-96).
+Reserved, and fixed by the item that builds it: `[container]` (SSH-96).
 
 ### Folders give defaults
 A directory of `servers/` may hold `_folder.toml`: a display `name` and any field of a server

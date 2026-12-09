@@ -7,13 +7,23 @@
 export type CommandId =
   | "command_palette"
   | "toggle_side_panel"
+  | "transfers_panel"
+  | "forwards_panel"
+  | "local_containers"
+  | "kubernetes_panel"
   | "full_screen"
+  | "new_window"
+  | "move_to_new_window"
   | "open_settings"
   | "new_connection"
   | "quick_connect"
+  | "filter_connections"
+  | "servers_menu"
   | "open_team_folder"
   | "network_profiles"
   | "import_openssh"
+  | "import_putty"
+  | "import_winsshterm"
   | "close_tab"
   | "next_tab"
   | "previous_tab"
@@ -27,8 +37,20 @@ export type CommandId =
   | "tile_panes"
   | "search_scrollback"
   | "toggle_files"
+  | "containers"
+  | "pods"
   | "keys_page"
-  | "known_hosts";
+  | "known_hosts"
+  | "new_local_shell"
+  | "local_shell_beside"
+  | "group_tab"
+  | "leave_group"
+  | "next_region"
+  | "previous_region"
+  | "command_bar"
+  | "gather_tabs"
+  | "spread_panes"
+  | "run_commands";
 
 /** A command: its id and its key by default (`""` for none, offered in the palette only). */
 export type CommandSpec = { readonly id: CommandId; readonly keys: string };
@@ -37,13 +59,26 @@ export type CommandSpec = { readonly id: CommandId; readonly keys: string };
 export const COMMANDS: readonly CommandSpec[] = [
   { id: "command_palette", keys: "Ctrl+Shift+P" },
   { id: "toggle_side_panel", keys: "Ctrl+B" },
+  { id: "transfers_panel", keys: "" },
+  { id: "forwards_panel", keys: "" },
+  { id: "local_containers", keys: "" },
+  { id: "kubernetes_panel", keys: "" },
   { id: "full_screen", keys: "F11" },
+  { id: "new_window", keys: "Ctrl+Shift+N" },
+  { id: "move_to_new_window", keys: "Ctrl+Shift+M" },
   { id: "open_settings", keys: "Ctrl+," },
   { id: "new_connection", keys: "" },
   { id: "quick_connect", keys: "" },
+  { id: "filter_connections", keys: "Ctrl+Shift+E" },
+  // Not F6: a focused terminal's programs keep the plain function keys (SSH-209).
+  { id: "next_region", keys: "Ctrl+F6" },
+  { id: "previous_region", keys: "Ctrl+Shift+F6" },
+  { id: "servers_menu", keys: "" },
   { id: "open_team_folder", keys: "" },
   { id: "network_profiles", keys: "" },
   { id: "import_openssh", keys: "" },
+  { id: "import_putty", keys: "" },
+  { id: "import_winsshterm", keys: "" },
   { id: "close_tab", keys: "Ctrl+W" },
   { id: "next_tab", keys: "Ctrl+PageDown" },
   { id: "previous_tab", keys: "Ctrl+PageUp" },
@@ -57,8 +92,18 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: "tile_panes", keys: "" },
   { id: "search_scrollback", keys: "" },
   { id: "toggle_files", keys: "" },
+  { id: "containers", keys: "" },
+  { id: "pods", keys: "" },
   { id: "keys_page", keys: "" },
   { id: "known_hosts", keys: "" },
+  { id: "new_local_shell", keys: "" },
+  { id: "local_shell_beside", keys: "" },
+  { id: "group_tab", keys: "" },
+  { id: "leave_group", keys: "" },
+  { id: "command_bar", keys: "" },
+  { id: "gather_tabs", keys: "" },
+  { id: "spread_panes", keys: "" },
+  { id: "run_commands", keys: "" },
 ];
 
 /** The panes' own keys (SSH-40, as Windows Terminal has them), which work whatever the
@@ -70,6 +115,7 @@ export const FIXED_KEYS: Readonly<Partial<Record<CommandId, string>>> = {
   zoom_pane: "Ctrl+Shift+Enter",
   // The terminal's own search (SSH-49): Ctrl+Shift+F, ⌘F on macOS (`searchesOnKey`).
   search_scrollback: "Ctrl+Shift+F",
+  containers: "Ctrl+Shift+K",
 };
 
 /** A command's fixed keys as the reader's system has them: the search is ⌘F on macOS. */
@@ -79,7 +125,8 @@ export function fixedKeys(id: CommandId, mac: boolean): string {
 }
 
 /** Keys taken by other parts of the app, which no command may have: the panes' (split, close,
- *  zoom, and the arrows that focus, resize and swap) and the windows' (SSH-41). */
+ *  zoom, the containers beside one, and the arrows that focus, resize and swap) and the
+ *  terminal's search. The windows' (SSH-41) are commands now, whose keys can be changed. */
 export const RESERVED: readonly string[] = [
   "Shift+Alt++",
   "Shift+Alt+=",
@@ -87,6 +134,7 @@ export const RESERVED: readonly string[] = [
   "Shift+Alt+-",
   "Ctrl+Shift+W",
   "Ctrl+Shift+Enter",
+  "Ctrl+Shift+K",
   "Alt+ArrowLeft",
   "Alt+ArrowRight",
   "Alt+ArrowUp",
@@ -100,8 +148,6 @@ export const RESERVED: readonly string[] = [
   "Ctrl+Alt+ArrowUp",
   "Ctrl+Alt+ArrowDown",
   "Ctrl+Shift+F",
-  "Ctrl+Shift+M",
-  "Ctrl+Shift+N",
 ];
 
 const NAMED = new Set([
@@ -214,6 +260,13 @@ export function setKeysInForce(current: ReadonlyMap<CommandId, string>): void {
   inForce = current;
 }
 
+/** The snippets' keys in force (SSH-73): a terminal lets them through as it does a command's. */
+let snippetKeys: ReadonlySet<string> = new Set();
+
+export function setSnippetKeysInForce(keys: Iterable<string>): void {
+  snippetKeys = new Set(keys);
+}
+
 /** A command's keys now: its own, else its default, else a pane's fixed keys; `""` for none. */
 export function keysNow(id: CommandId): string {
   const own = inForce.get(id) ?? "";
@@ -224,7 +277,7 @@ export function keysNow(id: CommandId): string {
  *  shell's. The terminal lets it through instead of sending it. */
 export function isAppKeyInTerminal(event: Pick<KeyboardEvent, "ctrlKey" | "metaKey" | "shiftKey" | "altKey" | "key">): boolean {
   const keys = keysOf(event);
-  return keys !== null && commandFor(keys, inForce) !== null && !isShellKey(keys);
+  return keys !== null && (commandFor(keys, inForce) !== null || snippetKeys.has(keys)) && !isShellKey(keys);
 }
 
 /** Whether the reader's system is macOS, where Ctrl is written ⌘. */
@@ -253,18 +306,40 @@ export function needsTab(id: CommandId): boolean {
     case "tile_panes":
     case "search_scrollback":
     case "toggle_files":
+    case "containers":
+    case "move_to_new_window":
+    case "local_shell_beside":
+    case "pods":
+    case "group_tab":
+    case "leave_group":
+    case "gather_tabs":
+    case "spread_panes":
       return true;
     case "command_palette":
     case "toggle_side_panel":
+    case "transfers_panel":
+    case "forwards_panel":
+    case "local_containers":
+    case "kubernetes_panel":
     case "full_screen":
+    case "new_window":
     case "open_settings":
     case "new_connection":
     case "quick_connect":
+    case "filter_connections":
+    case "servers_menu":
     case "open_team_folder":
     case "network_profiles":
     case "import_openssh":
+    case "import_putty":
+    case "import_winsshterm":
     case "keys_page":
     case "known_hosts":
+    case "new_local_shell":
+    case "next_region":
+    case "previous_region":
+    case "command_bar":
+    case "run_commands":
       return false;
     default: {
       const unknown: never = id;
