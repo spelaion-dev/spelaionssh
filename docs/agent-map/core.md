@@ -807,7 +807,14 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   is stalled: none of 12 lost at 30 ms of every second. testing/docker's `limited` (2 ms of
   every 100 ms) is typed into ten times at the prompt by `tests/local_containers.rs` and, over
   SSH, by `tests/container_sessions.rs`: with either wait at 100 ms, each failed in every run
-  measured. `docs/guide/containers.md` tells the person what is left.
+  measured. `docs/guide/containers.md` tells the person what is left. The limit is a ceiling,
+  not a guarantee: on a busy machine (a full workspace run beside other builds) `limited`'s
+  shell can go longer than a period without running, which is that limit, so both tests judge
+  a lost line with `spelaionssh_testing::FirstKeys`. A loss fails only when the shell reacted to
+  the line within the wait of its question, which only keys sent too early explain (with the
+  wait at 100 ms, losses reacted 105 to 116 ms after the question). A later reaction is said on
+  the terminal and passes. More than half the rounds that late fails: the machine was too
+  busy to test anything (SSH-252).
 - One task per session; `Core` methods only send it a command on an unbounded channel, so
   none of them waits. Commands go first (`biased`): a flood does not delay input, a resize
   or an acknowledgement.

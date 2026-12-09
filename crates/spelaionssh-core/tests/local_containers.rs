@@ -9,7 +9,7 @@
 //! all is tried everywhere, with a `PATH` that has none.
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use spelaionssh_core::containers::{
     ContainerAction, ContainerEngine, ContainerError, ContainerSession, ContainerState,
@@ -29,6 +29,8 @@ struct Seen {
     bytes: Mutex<Vec<u8>>,
     states: Mutex<Vec<SessionState>>,
     core: Mutex<Option<(Core, ViewId, SessionId)>>,
+    /// When each batch arrived, with where it ends in `bytes`.
+    arrivals: Mutex<Vec<(Instant, usize)>>,
 }
 
 struct Sink(Arc<Seen>);
@@ -53,7 +55,12 @@ impl ViewSink for Sink {
             .bytes
             .windows(FOCUS_REPORTS_ON.len())
             .any(|window| window == FOCUS_REPORTS_ON);
-        self.0.bytes.lock().unwrap().extend(batch.bytes);
+        {
+            let mut bytes = self.0.bytes.lock().unwrap();
+            bytes.extend(batch.bytes);
+            let arrived = (Instant::now(), bytes.len());
+            self.0.arrivals.lock().unwrap().push(arrived);
+        }
         if let Some((core, view, session)) = self.0.core.lock().unwrap().as_ref() {
             // As xterm.js does: a terminal answers where its cursor is (ConPTY asks first).
             if batch_asks_cursor(&self.0.bytes.lock().unwrap()) {
@@ -95,6 +102,31 @@ impl View {
 
     fn text(&self) -> String {
         String::from_utf8_lossy(&self.seen.bytes.lock().unwrap()).into_owned()
+    }
+
+    fn len(&self) -> usize {
+        self.seen.bytes.lock().unwrap().len()
+    }
+
+    /// Where `needle` last is in the output.
+    fn rfind(&self, needle: &[u8]) -> Option<usize> {
+        self.seen
+            .bytes
+            .lock()
+            .unwrap()
+            .windows(needle.len())
+            .rposition(|window| window == needle)
+    }
+
+    /// When the byte at `offset` of the output arrived, if it has.
+    fn arrived_at(&self, offset: usize) -> Option<Instant> {
+        self.seen
+            .arrivals
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(_, end)| *end > offset)
+            .map(|(at, _)| *at)
     }
 
     async fn until(&self, what: &str, done: impl Fn(&View) -> bool) {
@@ -269,7 +301,10 @@ async fn a_local_shell_held_to_its_cpu_limit_gets_each_line_typed_at_its_prompt_
     // up to a period late, and the engine puts the keys typed after the answer beside it, where
     // BusyBox drops them. The core's wait covers the period: behind ConPTY the hold after the
     // prompt, elsewhere the wait after the view's answer (SSH-234). Ten shells, one line each,
-    // typed the moment the prompt shows.
+    // typed the moment the prompt shows. A shell that runs later than the wait, its limit's
+    // slices delayed by a busy machine, is what the guide says the wait cannot cover:
+    // `FirstKeys` judges.
+    let mut keys = env::FirstKeys::default();
     for round in 0..10 {
         let session = core
             .open_local_container(&engines, target("limited", ContainerSession::Shell), SIZE)
@@ -282,6 +317,12 @@ async fn a_local_shell_held_to_its_cpu_limit_gets_each_line_typed_at_its_prompt_
         })
         .await;
         assert!(prompt.is_ok(), "no prompt: {:?}", view.text());
+        // The prompt arrives with the shell's question, or right after ConPTY answered it.
+        let question = view
+            .rfind(b"# ")
+            .or_else(|| view.rfind(b"$ "))
+            .expect("a prompt");
+        let typed_at = view.len();
         core.write(
             session,
             format!("echo limited-{round}-$((6*7))\r").into_bytes(),
@@ -292,13 +333,17 @@ async fn a_local_shell_held_to_its_cpu_limit_gets_each_line_typed_at_its_prompt_
             view.text().contains(&whole) || view.text().contains("not found")
         })
         .await;
-        assert!(
-            view.text().contains(&whole),
-            "round {round} lost the start of its line: {:?}",
-            view.text()
+        let asked_at = view.arrived_at(question).expect("the prompt arrived");
+        let reacted_at = view.arrived_at(typed_at).expect("the shell reacted");
+        keys.round(
+            round,
+            !view.text().contains(&whole),
+            reacted_at.saturating_duration_since(asked_at),
+            &view.text(),
         );
         core.close(session);
     }
+    keys.finish();
 }
 
 #[tokio::test(flavor = "multi_thread")]
