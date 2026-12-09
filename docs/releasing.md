@@ -55,10 +55,12 @@ The app updates itself from the project's GitHub releases (SSH-76, PLAT-2):
 
 The release workflow builds every installer with `apps/desktop/src-tauri/tauri.update.conf.json`,
 which gives the updater its public key and where to look, and makes each update artifact's
-signature (`.sig`): the NSIS installer, the macOS app as a `.app.tar.gz`, the AppImage (and the
-deb and rpm). `latest.json` names each with its signature and its address on the release; it is
-written by `release.mjs manifest`, which refuses a missing signature, or one made for another
-version. The whole check is `release.mjs update-config`: no public key, signed versions turned
+signature (`.sig`): the NSIS installer, each macOS app as a `.app.tar.gz`, the AppImage (and the
+deb and rpm). `latest.json` names each with its signature and its address on the release, an
+Apple Silicon Mac (`darwin-aarch64`) taking the Apple Silicon app and an Intel Mac
+(`darwin-x86_64`) the Intel one (ADR-033); a copy installed from an earlier universal dmg
+updates to its own Mac's app. It is written by `release.mjs manifest`, which refuses a
+missing signature, or one made for another version. The whole check is `release.mjs update-config`: no public key, signed versions turned
 off, a dangerous option or an address outside the project's releases, and the build stops.
 
 ## Signing updates
@@ -95,7 +97,8 @@ with it, so the whole path is tried on every pull request that touches it.
 | System | Installer | Notes |
 |---|---|---|
 | Windows 10 and 11 | `SpelaionSSH_X.Y.Z_x64-setup.exe` (NSIS) | Installs per user, in `%LOCALAPPDATA%\SpelaionSSH`, with no administrator; in English or Spanish, after the system's language. Installs WebView2 if the system lacks it. |
-| macOS 12 or later | `SpelaionSSH_X.Y.Z_universal.dmg` | One app for Apple Silicon and Intel; opening the dmg shows the license to agree to, then the app is dragged onto Applications. |
+| macOS 12 or later, Apple Silicon (M1 and later) | `SpelaionSSH_X.Y.Z_apple-silicon.dmg` | One dmg per architecture (ADR-033): "About This Mac" names an Apple M chip on these. Opening the dmg shows the license to agree to, then the app is dragged onto Applications. |
+| macOS 12 or later, Intel | `SpelaionSSH_X.Y.Z_intel.dmg` | "About This Mac" names an Intel processor. The Intel app also runs on an Apple Silicon Mac, under Rosetta 2 and slower, and then updates to the Intel app: take the Apple Silicon dmg there. |
 | Linux, x86-64 | `.deb` (Debian, Ubuntu), `.rpm` (Fedora, openSUSE), `.AppImage` (any) | The deb and the rpm take WebKitGTK 4.1 from the system; the AppImage carries it. Built on Ubuntu 22.04, so they run on systems as old as it. |
 
 PERF-2 (an installer under 20 MB) is checked on every build: an installer over it fails the
@@ -103,9 +106,11 @@ release in the `budgets` job, unless the owner already knows and is deciding (se
 budgets"). The AppImage is measured and shown, not held to it: it carries WebKitGTK and GTK, which
 every other installer takes from the system. What keeps them small is the release profile in
 the root `Cargo.toml` (SSH-185): the whole program optimized as one unit (LTO, one codegen
-unit) and no symbol table. It took the universal dmg from 19.9 to 15.2 MB, the NSIS installer
-from 7.4 to 6.4 MB and the deb and rpm from 12.3 to 9.5 MB, at the cost of release builds about
-twice as long (the longest jobs about 23 minutes).
+unit) and no symbol table. It took the universal dmg of the time from 19.9 to 15.2 MB, the
+NSIS installer from 7.4 to 6.4 MB and the deb and rpm from 12.3 to 9.5 MB, at the cost of
+release builds about twice as long (the longest jobs about 23 minutes). The universal dmg,
+which carried the app once per architecture, grew past 20 MB again in December 2026
+(20,743,794 bytes); since ADR-033 each Mac has a dmg of its own, each held to the budget.
 
 ## Performance budgets
 
@@ -116,7 +121,7 @@ workflow measured on its runners:
 | Budget | Where it is measured | Fails the release when missed |
 |---|---|---|
 | PERF-1, launch to a usable window | The built app, on the Windows and Linux runners: started six times over a personal folder of its own, the first not counted, each timed until its page has drawn and tells the app (`page_ready`, which writes a line on stderr only when `SPELAION_REPORT_STARTUP` is set). Linux draws on a virtual display, in software. | Yes, the median of five on each system. |
-| PERF-2, installer size | Each installer. | Yes, but the AppImage, which carries WebKitGTK. The universal dmg, which carries the app once per architecture, is a known miss (below): 19.78 MiB in December 2026, and what to do is the owner's to decide (SSH-229). |
+| PERF-2, installer size | Each installer; each macOS dmg on its own, the Apple Silicon one and the Intel one (ADR-033). | Yes, but the AppImage, which carries WebKitGTK. |
 | PERF-3, memory of one window | The same starts, 3 s after each is usable: the app and its webview's processes, as the private working set on Windows and the proportional set size on Linux. | Yes, but on Linux it is a known miss (below): about 305 MB on a real laptop too, and whether the budget changes there is the owner's to decide (SSH-141). |
 | PERF-4, memory per extra idle session | The measurement build (`scripts/measure.mjs`, SSH-181) on the Linux runner, driven through tauri-driver on a virtual display, against testing/docker's target: ten sessions with a terminal of 120 columns, each given 9,000 lines (its 2,000 of scrollback and the core's 1 MiB of recent output full) and left idle; the memory of the app and its webview with one and with all, as for PERF-3. | Yes, on Linux. |
 | PERF-5, key press to its byte | The same run: 200 real key presses (XTest on the virtual display) into a connected shell, with nothing else in the window. | No: a shared runner's timing, shown against the budget. |
@@ -160,15 +165,17 @@ secret is read. The run's summary shows the installers' sizes and the notes a re
   made by the test, the app built as 0.0.1 and 0.0.2 with `--features update-test` (a build that
   checks and installs at start, never released), and a manifest served from 127.0.0.1. With
   0.0.1 installed, an update with one byte changed is refused, the same update signed by the
-  other key is refused, and the update as built installs 0.0.2, which starts by itself.
+  other key is refused, and the update as built installs 0.0.2, which starts by itself. macOS
+  runs it twice, on an Apple Silicon and an Intel runner, each with its own architecture's app.
 - **Install and start**: each installer is installed as a person would and the installed app
   is started with a personal folder of its own; it passes when the app still runs, with its
   window open, 20 seconds later.
   - Windows: a silent install (`/S`) on the runner, the window's title checked, then a silent
     uninstall that must remove the app.
-  - macOS: the dmg mounted, the app copied out of it, checked to be universal and to ask for
-    macOS 12, its signature verified, and started. A runner gives no access to the window
-    list, so only the process is checked.
+  - macOS: each dmg on a runner of its own architecture (an Apple Silicon one and an Intel
+    one): mounted, the app copied out of it, checked to hold only that architecture and to
+    ask for macOS 12, its signature verified, and started. A runner gives no access to the
+    window list, so only the process is checked.
   - Linux: each installer in a fresh container with nothing installed but a virtual display
     (`apps/desktop/scripts/start-in-container.sh`): the deb in Ubuntu 22.04 and Debian 13
     (installed by `apt`, so its dependencies are checked), the rpm in Fedora (by `dnf`), the

@@ -3,7 +3,8 @@
 # them to the tag's GitHub release:
 #
 # - Windows: an NSIS installer, per user (no administrator), in English and Spanish.
-# - macOS: a universal dmg (Apple Silicon and Intel in one app), macOS 12 or later.
+# - macOS: one dmg per architecture (ADR-033), `_apple-silicon.dmg` and `_intel.dmg`, each built
+#   and checked on a Mac of its own architecture; macOS 12 or later.
 # - Linux: an AppImage, a deb and an rpm, built on Ubuntu 22.04 so that they run on systems as
 #   old as it (the binary links the oldest glibc it was built with).
 #
@@ -15,7 +16,7 @@
 # by the operating system, is in `docs/releasing.md`.
 #
 # Signed updates (SSH-76): every build is made with `tauri.update.conf.json`, so each system's
-# installer (the macOS app as a `.app.tar.gz`) gets a signature made with the update key, and
+# installer (each macOS app as a `.app.tar.gz`) gets a signature made with the update key, and
 # `latest.json` names them for the app's updater. For a tag the key is the repository secret
 # `TAURI_SIGNING_PRIVATE_KEY` (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`), and the public key must
 # be in `tauri.update.conf.json`: without either the run fails before building anything, and no
@@ -158,7 +159,7 @@ jobs:
     name: Installers · ${{ matrix.name }}
     needs: version
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.timeout || 60 }}
     permissions:
       contents: read
     strategy:
@@ -170,11 +171,26 @@ jobs:
             bundles: nsis
             args: ""
             out: target/release/bundle
-          - name: macOS
+          # One dmg per architecture (ADR-033), each on a Mac of its own: `mac` names the
+          # files after the Mac a person has, `arch` is what `lipo` must find in the app.
+          - name: macOS Apple Silicon
             os: macos-latest
             bundles: app,dmg
-            args: --target universal-apple-darwin
-            out: target/universal-apple-darwin/release/bundle
+            target: aarch64-apple-darwin
+            args: --target aarch64-apple-darwin
+            out: target/aarch64-apple-darwin/release/bundle
+            mac: apple-silicon
+            arch: arm64
+          # Intel runners are slower: a release build with LTO takes longer there.
+          - name: macOS Intel
+            os: macos-26-intel
+            bundles: app,dmg
+            target: x86_64-apple-darwin
+            args: --target x86_64-apple-darwin
+            out: target/x86_64-apple-darwin/release/bundle
+            mac: intel
+            arch: x86_64
+            timeout: 90
           - name: Linux
             os: ubuntu-22.04
             bundles: appimage,deb,rpm
@@ -197,8 +213,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
         with:
           toolchain: 1.99.1
-          # Both architectures for the universal app.
-          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          # The Mac's architecture, named so the build cannot take another.
+          targets: ${{ matrix.target || '' }}
       # Read only: a release build shares little with CI's debug builds, and a cache saved per
       # tag would never be used again, pushing CI's useful ones out of the 10 GB GitHub keeps.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -278,21 +294,25 @@ jobs:
             node scripts/release.mjs update-config "$RUNNER_TEMP/update.conf.json" "$RUNNER_TEMP/throwaway.key.pub"
           fi
           npm run tauri build -- --bundles ${{ matrix.bundles }} ${{ matrix.args }} --config "$RUNNER_TEMP/update.conf.json" ${SIGNING_CONFIG:+--config "$SIGNING_CONFIG"} -- --locked
-      # With each update artifact's signature beside it; the macOS update is the app as a
-      # `.app.tar.gz`, named after the version so that the release has one of each.
+      # With each update artifact's signature beside it. The macOS dmg and its update (the app
+      # as a `.app.tar.gz`) are named after the version and the Mac they are for, so a person
+      # can tell the two dmgs apart and the release has one of each (ADR-033).
       - name: Collect the installers
         shell: bash
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          MAC: ${{ matrix.mac }}
         run: |
           mkdir dist
           out="${{ matrix.out }}"
           case "$RUNNER_OS" in
             Windows) cp "$out"/nsis/*-setup.exe "$out"/nsis/*-setup.exe.sig dist/ ;;
             macOS)
-              cp "$out"/dmg/*.dmg dist/
-              cp "$out/macos/SpelaionSSH.app.tar.gz" "dist/SpelaionSSH_${VERSION}_universal.app.tar.gz"
-              cp "$out/macos/SpelaionSSH.app.tar.gz.sig" "dist/SpelaionSSH_${VERSION}_universal.app.tar.gz.sig" ;;
+              dmgs=("$out"/dmg/*.dmg)
+              test "${#dmgs[@]}" = 1 || { echo "::error::Expected one dmg in $out/dmg, found ${#dmgs[@]}."; exit 1; }
+              cp "${dmgs[0]}" "dist/SpelaionSSH_${VERSION}_${MAC}.dmg"
+              cp "$out/macos/SpelaionSSH.app.tar.gz" "dist/SpelaionSSH_${VERSION}_${MAC}.app.tar.gz"
+              cp "$out/macos/SpelaionSSH.app.tar.gz.sig" "dist/SpelaionSSH_${VERSION}_${MAC}.app.tar.gz.sig" ;;
             Linux)
               cp "$out"/appimage/*.AppImage "$out"/appimage/*.AppImage.sig "$out"/deb/*.deb "$out"/rpm/*.rpm dist/
               cp "$out"/deb/*.deb.sig "$out"/rpm/*.rpm.sig dist/ 2> /dev/null || echo "No update signature for the deb or the rpm." ;;
@@ -397,6 +417,8 @@ jobs:
       - name: Install and start (macOS)
         if: runner.os == 'macOS'
         shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           dmg=$(ls dist/*.dmg)
@@ -414,7 +436,7 @@ jobs:
           binary="$app/Contents/MacOS/$(defaults read "$app/Contents/Info" CFBundleExecutable)"
           archs=$(lipo -archs "$binary")
           echo "Architectures: $archs"
-          case "$archs" in *x86_64*arm64*|*arm64*x86_64*) ;; *) echo "::error::Not universal: $archs"; exit 1 ;; esac
+          test "$archs" = "$ARCH" || { echo "::error::The app is built for $archs, not $ARCH only (ADR-033)."; exit 1; }
           minimum=$(defaults read "$app/Contents/Info" LSMinimumSystemVersion)
           test "$minimum" = "12.0" || { echo "::error::LSMinimumSystemVersion is $minimum, not 12.0 (PLAT-1)"; exit 1; }
           codesign --verify --deep --strict "$app"
@@ -631,7 +653,7 @@ jobs:
   update-test:
     name: Update test · ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.timeout || 60 }}
     permissions:
       contents: read
     strategy:
@@ -640,8 +662,13 @@ jobs:
         include:
           - name: Windows
             os: windows-latest
-          - name: macOS
+          # Each Mac updates to its own architecture's app (ADR-033): both are tried, each
+          # natively. The Intel runner builds the app twice, slowly.
+          - name: macOS Apple Silicon
             os: macos-latest
+          - name: macOS Intel
+            os: macos-26-intel
+            timeout: 120
           - name: Linux
             os: ubuntu-22.04
     steps:
