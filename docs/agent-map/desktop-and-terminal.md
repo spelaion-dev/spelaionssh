@@ -250,6 +250,18 @@ something was accepted; any other opens as from the tree. Not built: the taskbar
 the dock's menu, which need `unsafe` code or a dependency nobody has reviewed (SSH-205 decides
 how), and with them the setting that keeps recent servers out of those places.
 
+Input groups chosen in the window (SSH-43, WORK-4, ADR-009): the core holds the groups and
+repeats what is typed; the page never fans out keys. `join_group(session, group, agreed)` and
+`leave_group` (`sessions.rs`) beside `input_groups` (`kube.rs`), which every window reads again
+at each `groupChanged`. Members are chosen from a tab's menu ("New input group with this tab"
+puts all its panes in a new group; "Add to input group N" joins a group of any window), the
+palette (`group_tab`, `leave_group`), and a folder's menu in the tree ("Put its open sessions in
+an input group": the connected sessions of its connections, at any depth, in every window;
+`src/inputGroups.ts`). A server that asks first comes back as `GroupMustAsk`: the window
+gathers them and asks once, naming each and the group's size, and joins them with `agreed` only
+on yes; the core decides who must ask. Every member's pane header says its group's number and
+size (`groupMark`) with the one action to leave it, and its tab says the group.
+
 Local shells (SSH-108): `open_local_shell` (the settings' shell, reloading the configuration
 first) and `local_shells` (the shells found, for Settings' list). A tab of the settings' shell
 has the key `LOCAL_SHELL_KEY` (`local:`, which no file's id can be); `isLocalShellTab` makes
@@ -657,7 +669,11 @@ weakening the connection) and accepts it, and connects. After each answer it che
 that the secret is in no field and nowhere in the page. With the remote session open
 (SSH-108) it runs the palette's "Local shell beside the pane" and "New local shell", types into
 the system's own shell (again every 3 s until it answers, since ConPTY may lose what arrives
-before the prompt) and reads its output, then closes each. Screenshots and a log go to `smoke/out` (CI keeps them).
+before the prompt) and reads its output, then closes each. An input group across two windows
+(SSH-43): a duplicate of the session moves to a new window, the first window's tab starts a
+group and the new window's joins it from its tab menu, both show the marker in their pane and
+tab, a line typed in the new window is answered in both terminals, and each leaves with its
+marker's button. Screenshots and a log go to `smoke/out` (CI keeps them).
 - `smoke/build.mjs`: the debug build with the page inside; on Windows its window's
   `additionalBrowserArgs` opens WebView2's debugging port. GitHub's Windows runners ignore
   `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` and WebView2's per-app policy (seen in CI: neither

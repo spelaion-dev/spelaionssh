@@ -45,6 +45,8 @@ export function TabStrip({
   windows,
   onMoveToWindow,
   onLog,
+  groupMenu,
+  groupOfTab,
 }: {
   tabs: Tabs;
   /** Each session's state, as the core announced it. */
@@ -81,6 +83,10 @@ export function TabStrip({
   onMoveToWindow: (id: number, to: string | null) => void;
   /** Opens or closes the session's connection log (SSH-156). */
   onLog: (id: number) => void;
+  /** The menu's items for input groups (SSH-43): a new group, joining one, leaving. */
+  groupMenu: (id: number) => MenuItem[];
+  /** The input group a session of the tab is in, if any: the tab says it too. */
+  groupOfTab: (id: number) => number | null;
 }) {
   const { t } = useTranslation("shell");
   const [menu, setMenu] = useState<{ readonly tab: Tab; readonly x: number; readonly y: number } | null>(null);
@@ -127,6 +133,7 @@ export function TabStrip({
     { id: "splitRight", label: t("panes.splitRight"), onSelect: () => onSplit(tab.id, "row") },
     { id: "splitDown", label: t("panes.splitDown"), onSelect: () => onSplit(tab.id, "column") },
     { id: "localShellBeside", label: t("localShell.beside"), onSelect: () => onLocalShellBeside(tab.id) },
+    ...groupMenu(tab.id),
     { id: "tile", label: t("panes.tile"), disabled: !splitTabs.has(tab.id), onSelect: () => onTile(tab.id) },
     { id: "containers", label: t("containers.menu"), disabled: tab.quick !== null || tab.container !== null || tab.pod !== null || tab.protocol !== "ssh", onSelect: () => onContainers(tab.id) },
     { id: "pods", label: t("pods.menu"), disabled: tab.quick !== null || tab.container !== null || tab.pod !== null || tab.protocol !== "ssh", onSelect: () => onPods(tab.id) },
@@ -200,6 +207,7 @@ export function TabStrip({
         const stateLine = state ? stateText(state) : null;
         const short = state ? shortState(state) : tab.session.kind === "opening" ? { key: "session.short.opening" } : null;
         const dot = tab.session.kind === "noTerminal" ? null : sessionDot(state, tab.session.kind === "opening");
+        const inGroup = groupOfTab(tab.id);
         const stated = stateLine ? t("tabs.withState", { name, state: sayText(t, stateLine) }) : name;
         // The key exchange of each hop, and whether it is post-quantum (AUTH-10).
         const agreed = session === null ? null : exchangesLine(t, exchanges.get(session) ?? []);
@@ -245,6 +253,13 @@ export function TabStrip({
               <span className="tab-name">{name}</span>
               {/* Its environment type, always as text (SSH-131): never by color alone. */}
               {tab.environment && <span className={badgeClass(tab.environment)}>{environmentName(t, tab.environment.name)}</span>}
+              {/* The input group it is in, as text and with its marker (SSH-43, WORK-4). */}
+              {inGroup !== null && (
+                <span className="badge tone-blue group-mark" data-group={inGroup}>
+                  <Icon name="inputGroup" />
+                  <span>{t("groups.short", { group: String(inGroup) })}</span>
+                </span>
+              )}
               {short && <span className={state && isTrouble(state) ? "tab-state tab-state-trouble" : "tab-state"}>{t(short.key)}</span>}
             </button>
             <button

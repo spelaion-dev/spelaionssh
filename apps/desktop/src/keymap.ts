@@ -39,7 +39,9 @@ export type CommandId =
   | "keys_page"
   | "known_hosts"
   | "new_local_shell"
-  | "local_shell_beside";
+  | "local_shell_beside"
+  | "group_tab"
+  | "leave_group";
 
 /** A command: its id and its key by default (`""` for none, offered in the palette only). */
 export type CommandSpec = { readonly id: CommandId; readonly keys: string };
@@ -81,6 +83,8 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: "known_hosts", keys: "" },
   { id: "new_local_shell", keys: "" },
   { id: "local_shell_beside", keys: "" },
+  { id: "group_tab", keys: "" },
+  { id: "leave_group", keys: "" },
 ];
 
 /** The panes' own keys (SSH-40, as Windows Terminal has them), which work whatever the
@@ -280,6 +284,8 @@ export function needsTab(id: CommandId): boolean {
     case "move_to_new_window":
     case "local_shell_beside":
     case "pods":
+    case "group_tab":
+    case "leave_group":
       return true;
     case "command_palette":
     case "toggle_side_panel":

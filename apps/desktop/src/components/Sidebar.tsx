@@ -112,6 +112,8 @@ export function Sidebar({
   request,
   connected,
   openSessions,
+  onGroupFolder,
+  folderHasConnected,
   atHand,
   onOpenAtHand,
 }: {
@@ -134,6 +136,11 @@ export function Sidebar({
   connected: ReadonlySet<string>;
   /** How many sessions are open, for the line at the bottom of the panel. */
   openSessions: number;
+  /** Puts the open sessions of the folder `path` of the layer `team` (`null`: personal), in
+   *  every window, in a new input group (SSH-43). */
+  onGroupFolder: (team: string | null, path: string) => void;
+  /** Whether that folder has a connected session to put in a group. */
+  folderHasConnected: (team: string | null, path: string) => boolean;
   /** The pinned and recent servers, shown above the tree (SSH-137). */
   atHand: AtHand;
   /** Opens one of them: a team folder's server with changes to review shows the review first. */
@@ -415,6 +422,13 @@ export function Sidebar({
           ? { id: "collapse", label: t("tree.collapse"), onSelect: () => toggleRow(row, false) }
           : { id: "expand", label: t("tree.expand"), onSelect: () => toggleRow(row, true) },
       ];
+      const [team, path] = row.kind === "team" ? [row.team.item.root, ""] : [row.folder.team, row.folder.path];
+      items.push({
+        id: "groupOpen",
+        label: t("groups.folder"),
+        disabled: !folderHasConnected(team, path),
+        onSelect: () => onGroupFolder(team, path),
+      });
       if (row.kind === "team") {
         const need = teamNeed(row.team.item);
         if (need.kind === "trust") items.push({ id: "trust", label: t("teams.trust"), onSelect: () => void trust(row.team) });

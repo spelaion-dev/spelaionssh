@@ -15,10 +15,10 @@ use specta::Type;
 use spelaionssh_config::personal_folder;
 use spelaionssh_core::{
     BeforeConnectProblem, ConnectStage, Core, CoreEvent, DisconnectReason, FailedHop, FailedPlace,
-    Failure, FailureKind, InputOrigin, KnownHosts, LoginTried, OutputBatch, Prompts, ProxyProblem,
-    ResolveError, SavedContainerBy, SavedContainerProblem, SessionId, SessionKind, SessionNotice,
-    SessionState, SessionSummary, StartDirectoryProblem, StoredKey, TerminalSize, ViewGone, ViewId,
-    ViewSink,
+    Failure, FailureKind, GroupError, GroupId, InputOrigin, Joining, KnownHosts, LoginTried,
+    OutputBatch, Prompts, ProxyProblem, ResolveError, SavedContainerBy, SavedContainerProblem,
+    SessionId, SessionKind, SessionNotice, SessionState, SessionSummary, StartDirectoryProblem,
+    StoredKey, TerminalSize, ViewGone, ViewId, ViewSink,
 };
 use spelaionssh_desktop_macros::command;
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody};
@@ -1113,6 +1113,53 @@ pub(crate) fn not_opened(error: ResolveError) -> CommandError {
     }
 }
 
+/// Puts `session` in the input group `group`, or in a new one of its own when `group` is
+/// `None`, and returns the group (ADR-009, SSH-43). `agreed` says the window asked the person,
+/// naming this session, and they said yes: the core refuses a server that asks first without it
+/// (`GroupMustAsk`), and the window asks then.
+#[command]
+pub async fn join_group(
+    session: SessionIdItem,
+    group: Option<u32>,
+    agreed: bool,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<u32> {
+    let joining = if agreed {
+        Joining::PersonAgreed
+    } else {
+        Joining::NotAsked
+    };
+    let joined = core(&state)?
+        .join(
+            group.map(|g| GroupId(u64::from(g))),
+            SessionId(session.0),
+            joining,
+        )
+        .map_err(join_error)?;
+    Ok(u32::try_from(joined.0).unwrap_or(u32::MAX))
+}
+
+/// Why a session did not join, for the window: a server that asks first is a question to ask,
+/// not a failure to show.
+fn join_error(error: GroupError) -> CommandError {
+    match error {
+        GroupError::MustAsk { name } => CommandError::GroupMustAsk { name },
+        GroupError::NoSession(_) | GroupError::NoGroup(_) => CommandError::NotJoined {
+            detail: error.to_string(),
+        },
+    }
+}
+
+/// Takes `session` out of its input group: one action (WORK-4).
+#[command]
+pub async fn leave_group(
+    session: SessionIdItem,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<()> {
+    core(&state)?.leave(SessionId(session.0));
+    Ok(())
+}
+
 /// Ends the session, whatever its state.
 #[command]
 pub async fn close_session(
@@ -1297,4 +1344,29 @@ pub fn setup(app: &tauri::App) {
         crate::tools::announce_to(sessions, app.handle().clone());
     }
     app.manage(sessions);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_server_that_asks_first_is_a_question_and_a_group_gone_a_failure() {
+        assert_eq!(
+            join_error(GroupError::MustAsk {
+                name: "db-prod".into()
+            }),
+            CommandError::GroupMustAsk {
+                name: "db-prod".into()
+            }
+        );
+        assert!(matches!(
+            join_error(GroupError::NoGroup(4)),
+            CommandError::NotJoined { detail } if detail.contains("no input group 4")
+        ));
+        assert!(matches!(
+            join_error(GroupError::NoSession(9)),
+            CommandError::NotJoined { detail } if detail.contains("no session 9")
+        ));
+    }
 }
