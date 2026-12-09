@@ -7,9 +7,11 @@
 //   node scripts/budgets.mjs tree <out.json>                  PERF-7, the tree's filter
 //   node scripts/budgets.mjs report <dist dir> <json...>      the table, on stdout
 //
-// `report` ends with an error when a budget it holds is missed. What a runner cannot measure
-// (PERF-4, PERF-5 and PERF-6 need a server and real key presses; PERF-8 has nothing to measure
-// yet) keeps the figure measured by hand, with where and when, until it is measured here.
+// PERF-4, PERF-5 and PERF-6 come from `scripts/measure.mjs --out` (SSH-181), which the release
+// workflow runs on the Linux runner against testing/docker's target. `report` ends with an
+// error when a budget it holds is missed. PERF-5 and PERF-6 are timings of a shared runner
+// that draws in software: they are shown against their budget, not held to it. A budget with
+// no figure from this run keeps the one measured by hand, with where and when.
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,6 +26,14 @@ export const READY_LINE = "spelaionssh: a window is usable";
 export const LAUNCH_BUDGET_MS = 1500;
 export const MEMORY_BUDGET_BYTES = 150_000_000;
 export const FRAME_MS = 16;
+/** PERF-4, per extra idle session. */
+export const SESSION_MEMORY_BUDGET_BYTES = 15_000_000;
+/** PERF-5: a key press to its byte, at the median and the 95th, and at the 99th. */
+export const KEY_P95_MS = 5;
+export const KEY_P99_MS = 20;
+/** PERF-6: the longest the window may go without drawing, and another session's typing. */
+export const FRAME_GAP_BUDGET_MS = 100;
+export const TYPING_DURING_FLOOD_P95_MS = 20;
 
 /** Launches timed, after one that is not: the first start of a runner warms its disk caches. */
 const RUNS = 5;
@@ -78,7 +88,7 @@ export function descendants(root, pairs) {
  * private working set (Task Manager's "Memory" column), on Linux the proportional set size. The
  * same two figures as phase 0's `private` (spikes/windows/src-tauri/src/mem.rs).
  */
-function memoryOf(root) {
+export function memoryOf(root) {
   if (process.platform === "win32") return windowsMemory(root);
   if (process.platform === "linux") return linuxMemory(root);
   throw new Error(`No memory reading on ${process.platform}`);
@@ -264,8 +274,9 @@ async function tree(out) {
 // ---------------------------------------------------------------- the table
 
 /**
- * What a runner does not measure yet, as last measured by hand (docs/product-spec.md). Each
- * keeps where and when, so the notes never pass one off as this release's.
+ * PERF-4, PERF-5 and PERF-6 as last measured by hand (docs/product-spec.md), shown when this
+ * run has no figure of its own for one. Each keeps where and when, so the notes never pass one
+ * off as this release's.
  */
 export const BY_HAND = {
   "PERF-4": "4.1 MB per extra session at 2,000 lines (phase 0's experiment, on a Linux laptop; SSH-113)",
@@ -320,12 +331,68 @@ function judge(id, missed, measured, known) {
 }
 
 const notMeasured = (missed = []) => ({ verdict: "not measured", missed, failing: [] });
+const notByThisRun = { verdict: "not measured by this run", missed: [], failing: [] };
+
+/** A timing of the runner: shown against its budget, never failing the release. */
+const shown = (within) => ({
+  verdict: within ? "within it on the runner; shown, not held" : "over it on the runner; shown, not held",
+  missed: [],
+  failing: [],
+});
+
+const ms = (value) => (typeof value === "number" && Number.isFinite(value) ? `${value.toFixed(2)} ms` : "n/a");
+
+/** PERF-4 from `measure.mjs`: what each idle session past the first adds. */
+function sessionMemoryRow(app, known) {
+  const row = { id: "PERF-4", what: "Memory per extra idle session", budget: "under 15 MB at 2,000 lines and 120 columns" };
+  const per = app?.perSession;
+  if (!per) return { ...row, figure: `by hand: ${BY_HAND["PERF-4"]}`, ...notByThisRun };
+  const size = `${per.sessions} sessions of ${per.columns} columns, each with its 2,000 lines kept`;
+  return {
+    ...row,
+    figure: `${app.system} ${megabytes(per.perExtraBytes)} per extra session (${size})${per.columns === 120 ? "" : "; not at 120 columns"}`,
+    ...judge("PERF-4", per.perExtraBytes >= SESSION_MEMORY_BUDGET_BYTES ? [app.system] : [], [app.system], known),
+  };
+}
+
+/** PERF-5 from `measure.mjs`: real key presses with nothing else running in the window. */
+function keyLatencyRow(app) {
+  const row = { id: "PERF-5", what: "Key press to its byte handed to the session", budget: "median and 95th under 5 ms, 99th under 20 ms" };
+  const idle = app?.latencyIdle;
+  if (!idle) return { ...row, figure: `by hand: ${BY_HAND["PERF-5"]}`, ...notByThisRun };
+  const keys = idle.pressToInputMs;
+  if (!keys?.n) return { ...row, figure: `${app.system}: no key arrived (${idle.stopped ?? "no reason given"})`, ...notMeasured() };
+  const lost = idle.lost ? `, ${idle.lost} lost` : "";
+  return {
+    ...row,
+    figure: `${app.system} median ${ms(keys.p50)}, 95th ${ms(keys.p95)}, 99th ${ms(keys.p99)} (${keys.n} keys${lost})`,
+    ...shown(keys.p50 < KEY_P95_MS && keys.p95 < KEY_P95_MS && keys.p99 < KEY_P99_MS),
+  };
+}
+
+/** PERF-6 from `measure.mjs`: the frames while a flood is on screen, and typing in another
+ *  session while one floods behind it. */
+function floodRow(app) {
+  const row = { id: "PERF-6", what: "While a session shows 100 MB of output", budget: "no 100 ms without drawing; another session's typing 95th under 20 ms" };
+  const floods = app?.flood ?? [];
+  const during = app?.latencyDuringFlood;
+  if (!floods.length || !during) return { ...row, figure: `by hand: ${BY_HAND["PERF-6"]}`, ...notByThisRun };
+  const longest = Math.max(...floods.map((flood) => flood.frameGapMs.max ?? Number.NaN));
+  const over = floods.reduce((sum, flood) => sum + (flood.frameGapMs.over100ms ?? 0), 0);
+  const typing = during.pressToInputMs;
+  const typed = typing?.n ? `${ms(typing.p95)} at the 95th (${typing.n} keys)` : `no key arrived (${during.stopped ?? "no reason given"})`;
+  return {
+    ...row,
+    figure: `${app.system} longest frame gap ${ms(longest)} over ${floods.length} floods (${over} over 100 ms); a key in another session ${typed}`,
+    ...(typing?.n ? shown(longest < FRAME_GAP_BUDGET_MS && typing.p95 < TYPING_DURING_FLOOD_P95_MS) : notMeasured()),
+  };
+}
 
 /**
  * Every budget, with its figure and its verdict. A budget that is missed fails the release,
  * unless the miss is one the owner knows about (`known`, from budgets-known-misses.json).
  */
-export function budgetRows({ launches = [], tree = null, installers = [], known = [] }) {
+export function budgetRows({ launches = [], tree = null, installers = [], app = null, known = [] }) {
   const rows = [];
   const bySystem = (pick, format) => launches.map((l) => `${l.system} ${format(pick(l))}`).join(" · ");
   const systems = launches.map((l) => l.system);
@@ -361,13 +428,7 @@ export function budgetRows({ launches = [], tree = null, installers = [], known 
       : notMeasured()),
   });
 
-  for (const [id, what, budget] of [
-    ["PERF-4", "Memory per extra idle session", "under 15 MB"],
-    ["PERF-5", "Key press to its byte handed to the session", "median and 95th under 5 ms, 99th under 20 ms"],
-    ["PERF-6", "While a session shows 100 MB of output", "no 100 ms without drawing; another session's typing 95th under 20 ms"],
-  ]) {
-    rows.push({ id, what, budget, figure: `by hand: ${BY_HAND[id]}`, verdict: "not measured by the release yet", missed: [], failing: [] });
-  }
+  rows.push(sessionMemoryRow(app, known), keyLatencyRow(app), floodRow(app));
 
   rows.push({
     id: "PERF-7",
@@ -405,7 +466,7 @@ export function formatBudgets(rows) {
   return [
     "## Performance budgets",
     "",
-    "Measured by the release workflow on GitHub's runners, which are neither the mid-range laptop the budgets are for nor steady machines: a figure here tells a regression, not what a person will see. The rows marked by hand were measured on real machines and are not this release's (docs/product-spec.md).",
+    "Measured by the release workflow on GitHub's runners, which are neither the mid-range laptop the budgets are for nor steady machines: a figure here tells a regression, not what a person will see. The Linux runner draws in software on a virtual display, so its timings (PERF-5, PERF-6) are shown, not held. A row marked by hand was measured on a real machine and is not this release's (docs/product-spec.md).",
     "",
     "| Budget | Target | Measured | |",
     "|---|---|---|---|",
@@ -415,11 +476,12 @@ export function formatBudgets(rows) {
 }
 
 function report(dist, files) {
-  const measured = { launches: [], tree: null };
+  const measured = { launches: [], tree: null, app: null };
   for (const file of files) {
     const data = JSON.parse(readFileSync(file, "utf8"));
     if (data.launch) measured.launches.push(data.launch);
     if (data.tree) measured.tree = data.tree;
+    if (data.measure) measured.app = data.measure;
   }
   measured.launches.sort((a, b) => a.system.localeCompare(b.system));
   const installers = readdirSync(dist)

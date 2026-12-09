@@ -26,8 +26,10 @@
 #
 # Performance budgets (SSH-77): the Windows and Linux jobs time the built app's start to a usable
 # window and read the memory of that window (PERF-1, PERF-3), the Linux job times the tree's
-# filter (PERF-7), and the `budgets` job writes one table of every budget, PERF-1 to PERF-8, that
-# goes into the release's notes. A missed budget fails the run, so nothing is published over it,
+# filter (PERF-7), the `measure` job measures the memory per session, the key presses and a flood
+# in the app on Linux (PERF-4 to PERF-6, SSH-181), and the `budgets` job writes one table of every
+# budget, PERF-1 to PERF-8, that goes into the release's notes. PERF-5 and PERF-6 are shown, not
+# held: a shared runner's timings, drawn in software. A missed budget fails the run, so nothing is published over it,
 # unless the miss is one the owner knows about and is deciding, listed with its item in
 # `scripts/budgets-known-misses.json`: that one is shown as missed and does not fail
 # (`scripts/budgets.mjs`, `docs/releasing.md`).
@@ -59,6 +61,9 @@ on:
       - apps/desktop/scripts/release.mjs
       - apps/desktop/scripts/budgets.mjs
       - apps/desktop/scripts/budgets-known-misses.json
+      - apps/desktop/scripts/measure.mjs
+      - apps/desktop/src-tauri/src/measure.rs
+      - apps/desktop/smoke/drivers.mjs
       - apps/desktop/scripts/start-in-container.sh
       - apps/desktop/scripts/update-e2e.mjs
       - apps/desktop/src-tauri/tauri.update.conf.json
@@ -445,6 +450,82 @@ jobs:
   # address on the tag's release (`release.mjs manifest`, which refuses a missing signature or
   # one made for another version). A rehearsal makes it from the throwaway key's signatures and
   # keeps it as an artifact.
+  # SSH-181: PERF-4, PERF-5 and PERF-6 in the app (`scripts/measure.mjs`), on the Linux runner:
+  # the measurement build (`--features measure`, which presses real keys; built here only to be
+  # measured, never shipped or kept), driven through tauri-driver as the smoke test is, on a
+  # virtual display, against testing/docker's target. Windows runners cannot run testing/docker's
+  # Linux containers, and macOS is not measured (PLAT-4). The `budgets` job holds PERF-4 and
+  # shows PERF-5 and PERF-6, which are a shared runner's timings drawn in software
+  # (docs/releasing.md).
+  measure:
+    name: Measure PERF-4, PERF-5 and PERF-6 · Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build testing/docker
+        run: docker compose -f testing/docker/compose.yaml build
+      # The app's libraries, the WebDriver of WebKitGTK and a virtual display: the smoke test's
+      # list in ci.yml.
+      - name: Install the system libraries
+        shell: bash
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update
+          # WebKitWebDriver's package was renamed (Ubuntu 26.04): whichever this image has.
+          driver=webkitgtk-webdriver
+          apt-cache show "$driver" > /dev/null 2>&1 || driver=webkit2gtk-driver
+          sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends pkg-config             libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libxdo-dev libssl-dev             libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev "$driver" xvfb
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: 1.99.1
+      # Read only, as in the installers' jobs.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - working-directory: apps/desktop
+        run: npm ci
+      - name: Build the measurement build
+        working-directory: apps/desktop
+        run: |
+          npm run build
+          cargo build --release --locked -p spelaionssh-desktop --features measure,tauri/custom-protocol
+      - name: Install tauri-driver
+        run: cargo install tauri-driver --locked
+      - name: Start testing/docker
+        run: docker compose -f testing/docker/compose.yaml up -d --wait --wait-timeout 180
+      - name: Measure PERF-4, PERF-5 and PERF-6
+        working-directory: apps/desktop
+        shell: bash
+        run: |
+          set -a
+          . ../../testing/docker/test.env
+          set +a
+          mkdir -p "$RUNNER_TEMP/budgets"
+          xvfb-run -a -s "-screen 0 1920x1080x24"             node scripts/measure.mjs --skip-build --label linux-runner --out "$RUNNER_TEMP/budgets/measure-Linux.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: budgets-measure-Linux
+          path: ${{ runner.temp }}/budgets/measure-Linux.json
+          if-no-files-found: error
+          retention-days: 14
+      # The run's own report, and the window as it was if the run failed.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: measurements-Linux
+          path: apps/desktop/measurements/linux-runner*
+          if-no-files-found: ignore
+          retention-days: 14
+
   manifest:
     name: Update manifest
     needs: [version, app]
@@ -487,7 +568,7 @@ jobs:
   # after the table is in the run's summary; the release job puts the table in the notes.
   budgets:
     name: Performance budgets
-    needs: app
+    needs: [app, measure]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

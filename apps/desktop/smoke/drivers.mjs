@@ -14,6 +14,9 @@
 // - `ended()`: whether the app itself has ended (SSH-46).
 // - `killApp()`: ends the app at once, as a crash would: nothing of it runs its exit.
 // - `quit()`: ends the session and the app.
+// - `windowSize()` and `resizeWindow(width, height)`: the outer size of the window driven, in
+//   pixels, and setting it; `null` and `false` where the driver cannot (CDP: WebView2 has no
+//   such command). For the measurement of PERF-4 at 120 columns (scripts/measure.mjs, SSH-181).
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -196,6 +199,12 @@ export async function cdp({ app, env, port, log }) {
       const result = await call("Page.captureScreenshot", { format: "png" });
       writeFileSync(file, Buffer.from(result.data, "base64"));
     },
+    async windowSize() {
+      return null;
+    },
+    async resizeWindow() {
+      return false;
+    },
     async switchTo(label) {
       const found = await until(`the window "${label}" over CDP`, 30_000, () => windowPage(label));
       ws.close();
@@ -230,8 +239,10 @@ export async function cdp({ app, env, port, log }) {
 }
 
 /** WebKitWebDriver through tauri-driver, started here with `env` so that the app, which it
- *  starts, inherits it. `nativeDriver` is WebKitWebDriver's path when it is not on PATH. */
-export async function webdriver({ app, env, port, tauriDriver, nativeDriver, log }) {
+ *  starts, inherits it. `nativeDriver` is WebKitWebDriver's path when it is not on PATH.
+ *  `scriptTimeoutMs`, when given, replaces WebDriver's 30 s for one `evaluate` (the measurement's
+ *  key presses take longer). */
+export async function webdriver({ app, env, port, tauriDriver, nativeDriver, log, scriptTimeoutMs }) {
   const args = ["--port", String(port)];
   if (nativeDriver) args.push("--native-driver", nativeDriver);
   const server = spawn(tauriDriver, args, { env, stdio: ["ignore", "pipe", "pipe"] });
@@ -259,6 +270,7 @@ export async function webdriver({ app, env, port, tauriDriver, nativeDriver, log
   );
   const base = `/session/${session.sessionId}`;
   log(`WebDriver session ${session.sessionId}`);
+  if (scriptTimeoutMs) await request("POST", `${base}/timeouts`, { script: scriptTimeoutMs });
   const element = async (selector) => {
     const found = await request("POST", `${base}/element`, { using: "css selector", value: selector });
     return Object.values(found)[0];
@@ -286,6 +298,14 @@ export async function webdriver({ app, env, port, tauriDriver, nativeDriver, log
     async screenshot(file) {
       const png = await request("GET", `${base}/screenshot`);
       writeFileSync(file, Buffer.from(png, "base64"));
+    },
+    async windowSize() {
+      const { width, height } = await request("GET", `${base}/window/rect`);
+      return { width, height };
+    },
+    async resizeWindow(width, height) {
+      await request("POST", `${base}/window/rect`, { width, height });
+      return true;
     },
     async switchTo(label) {
       await until(`the window "${label}" over WebDriver`, 30_000, async () => {
