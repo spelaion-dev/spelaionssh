@@ -298,6 +298,28 @@ export const commands = {
 	 *  in no group. Read only: a snippet's dialog offers them as one destination.
 	 */
 	inputGroupOf: (session: SessionIdItem) => typedError<SessionIdItem[], CommandError_Serialize>(__TAURI_INVOKE("input_group_of", { session })),
+	/**  The line each of `servers` would get. Nothing runs. */
+	planRun: (servers: ConnectionKeyItem_Deserialize[], line: string) => typedError<PlanOutcome_Serialize, CommandError_Serialize>(__TAURI_INVOKE("plan_run", { servers, line })),
+	/**
+	 *  Runs `line` on `servers`, once the person confirmed it (`confirmation`); what they are asked
+	 *  while connecting appears in `window`.
+	 */
+	startRun: (servers: ConnectionKeyItem_Deserialize[], line: string, options: RunOptionsItem, confirmation: ConfirmationItem) => typedError<StartOutcome, CommandError_Serialize>(__TAURI_INVOKE("start_run", { servers, line, options, confirmation })),
+	/**  Runs row `row` of `run` again, and only it, once the run has ended. */
+	runAgain: (run: RunIdItem, row: number, confirmation: ConfirmationItem) => typedError<StartOutcome, CommandError_Serialize>(__TAURI_INVOKE("run_again", { run, row, confirmation })),
+	/**  The run as it is now, or `None` once it was let go. */
+	runState: (run: RunIdItem) => typedError<RunItem_Serialize | null, CommandError_Serialize>(__TAURI_INVOKE("run_state", { run })),
+	/**  What row `row`'s command said, once it ended. */
+	runOutput: (run: RunIdItem, row: number) => typedError<RunOutputItem | null, CommandError_Serialize>(__TAURI_INVOKE("run_output", { run, row })),
+	/**  Stops `run`: what has not started does not run. */
+	stopRun: (run: RunIdItem) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("stop_run", { run })),
+	/**  Lets `run` go: its results are kept nowhere. */
+	forgetRun: (run: RunIdItem) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("forget_run", { run })),
+	/**
+	 *  Saves `run`'s results as text to `path`, which the person typed. A file the system does not
+	 *  write is `NotSaved`, with the system's words.
+	 */
+	saveRun: (run: RunIdItem, path: string) => typedError<SaveRunOutcome, CommandError_Serialize>(__TAURI_INVOKE("save_run", { run, path })),
 	/**  A session's connection log so far (TERM-12), each line as the panel shows it. */
 	sessionLog: (session: SessionIdItem) => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("session_log", { session })),
 	/**
@@ -597,6 +619,7 @@ export const events = {
 	forwardChanged: makeEvent<ForwardChanged, ForwardChanged>("forward-changed"),
 	forwardsCleared: makeEvent<ForwardsCleared, ForwardsCleared>("forwards-cleared"),
 	promptEvent: makeEvent<PromptEvent, PromptEvent>("prompt-event"),
+	runChanged: makeEvent<RunChanged, RunChanged>("run-changed"),
 	sessionEvent: makeEvent<SessionEvent_Serialize, SessionEvent_Deserialize>("session-event"),
 	settingsChanged: makeEvent<SettingsChanged_Serialize, SettingsChanged_Deserialize>("settings-changed"),
 	tabsArriving: makeEvent<TabsArriving, TabsArriving>("tabs-arriving"),
@@ -1175,6 +1198,9 @@ command: string } |
 /**  The session did not join an input group: the group or the session is gone. Why. */
 { kind: "notJoined"; detail: string };
 
+/**  What the person confirmed. */
+export type ConfirmationItem = "notAsked" | "servers" | "serversAndGuarded";
+
 /**  The part of connecting a session is on. */
 export type ConnectStageItem = 
 /**  Running the person's tool `tool` before connecting (ADR-018). */
@@ -1580,6 +1606,9 @@ guarded: boolean } |
  *  tab to another window.
  */
 export type EnvironmentNameItem = { kind: "builtIn"; id: BuiltInTypeItem } | { kind: "written"; text: string };
+
+/**  How a command ended. */
+export type ExitItem = { kind: "status"; code: number } | { kind: "signal"; signal: string } | { kind: "unknown" };
 
 /**  An explorer opened: its handle, and the folder it starts in. */
 export type ExplorerItem = ExplorerItem_Serialize | ExplorerItem_Deserialize;
@@ -2443,6 +2472,36 @@ export type OwnToolItem_Serialize = {
 /**  What the person settles in the app for a server's files to be reached (MCP-4). */
 export type PersonActionItem = "acceptKey" | "giveSecret" | "checkKey";
 
+export type PlanOutcome = PlanOutcome_Serialize | PlanOutcome_Deserialize;
+
+export type PlanOutcome_Deserialize = { kind: "planned"; servers: PlannedServerItem_Deserialize[] } | { kind: "refused"; refusal: PlanRefusal };
+
+export type PlanOutcome_Serialize = { kind: "planned"; servers: PlannedServerItem_Serialize[] } | { kind: "refused"; refusal: PlanRefusal };
+
+/**  Why a line cannot run on the servers chosen. */
+export type PlanRefusal = { kind: "noServers" } | { kind: "invalid"; message: string } | { kind: "noValue"; server: string; field: ServerFieldItem } | { kind: "notSsh"; server: string } | { kind: "unknown"; server: string; message: string };
+
+/**  What a server will get. */
+export type PlannedServerItem = PlannedServerItem_Serialize | PlannedServerItem_Deserialize;
+
+/**  What a server will get. */
+export type PlannedServerItem_Deserialize = {
+	key: ConnectionKeyItem_Deserialize,
+	name: string,
+	line: string,
+	/**  Its environment type asks first: the window asks about it apart. */
+	guarded: boolean,
+};
+
+/**  What a server will get. */
+export type PlannedServerItem_Serialize = {
+	key: ConnectionKeyItem_Serialize,
+	name: string,
+	line: string,
+	/**  Its environment type asks first: the window asks about it apart. */
+	guarded: boolean,
+};
+
 /**  A pod: its phase and its containers' names. */
 export type PodItem = {
 	name: string,
@@ -3116,6 +3175,68 @@ export type ReviewItemView_Serialize = {
 
 export type RightButtonItem = "menu" | "paste";
 
+/**  A run changed, told to every window: the one that shows it reads it again. */
+export type RunChanged = {
+	run: RunIdItem,
+};
+
+/**  A run, for as long as the window that started it keeps it. */
+export type RunIdItem = number;
+
+/**  A run, as the page shows it. */
+export type RunItem = RunItem_Serialize | RunItem_Deserialize;
+
+/**  A run, as the page shows it. */
+export type RunItem_Deserialize = {
+	id: RunIdItem,
+	line: string,
+	options: RunOptionsItem,
+	state: RunStateItem,
+	rows: RunRowItem_Deserialize[],
+};
+
+/**  A run, as the page shows it. */
+export type RunItem_Serialize = {
+	id: RunIdItem,
+	line: string,
+	options: RunOptionsItem,
+	state: RunStateItem,
+	rows: RunRowItem_Serialize[],
+};
+
+/**  How a run goes. */
+export type RunOptionsItem = {
+	/**  A pseudo-terminal for each command. */
+	terminal: boolean,
+	/**  How many servers at once (the core keeps it between 1 and 16). */
+	atOnce: number,
+	/**  Each command's time limit, in seconds. */
+	timeoutSecs: number,
+	/**  How much of each output is kept, in KiB. */
+	outputKib: number,
+};
+
+/**  What one server's command said, as text. */
+export type RunOutputItem = {
+	stdout: string,
+	stderr: string,
+	truncated: boolean,
+};
+
+export type RunRowItem = RunRowItem_Serialize | RunRowItem_Deserialize;
+
+export type RunRowItem_Deserialize = {
+	server: PlannedServerItem_Deserialize,
+	state: ServerStateItem,
+};
+
+export type RunRowItem_Serialize = {
+	server: PlannedServerItem_Serialize,
+	state: ServerStateItem,
+};
+
+export type RunStateItem = "connecting" | "running" | "stopping" | "ended";
+
 /**
  *  What a running forward does: one of a server's (local, remote or dynamic, as its files say
  *  them) or `kubectl port-forward` to a pod or a service (SSH-103).
@@ -3133,6 +3254,11 @@ export type RunningForwardItem_Deserialize = { via: "server"; forward: ForwardIt
  *  them) or `kubectl port-forward` to a pod or a service (SSH-103).
  */
 export type RunningForwardItem_Serialize = { via: "server"; forward: ForwardItem_Serialize } | { via: "kubernetes"; port: number; namespace: string; target: KubeTargetItem; toPort: number };
+
+/**  What became of saving a run's results. */
+export type SaveRunOutcome = "saved" | 
+/**  The run is no longer kept: nothing was written. */
+"noRun";
 
 /**  How a saved container is found: by its name, or by a label `key=value`. */
 export type SavedContainerByItem = { kind: "name"; name: string } | { kind: "label"; label: string };
@@ -3234,6 +3360,9 @@ export type SecretText = string;
 
 /**  A value of a session's server that a snippet uses. */
 export type ServerFieldItem = "name" | "host" | "port" | "user" | "tags";
+
+/**  Where one server of a run is (`spelaionssh_core::runner::ServerState`). */
+export type ServerStateItem = { state: "waiting" } | { state: "connecting" } | { state: "connected" } | { state: "running" } | { state: "finished"; exit: ExitItem; tookMs: number; outputBytes: number; errorBytes: number; truncated: boolean; timedOut: boolean } | { state: "unreachable"; message: string } | { state: "notRun" } | { state: "stopped"; tookMs: number };
 
 /**  One tool a server names, for its menu, the palette and the tree. */
 export type ServerToolItem = {
@@ -3752,6 +3881,13 @@ export type StartDirectoryProblemItem =
 { kind: "noAnswer" } | 
 /**  The directory cannot be written as a command's word. */
 { kind: "unwritable" };
+
+/**  What became of a start, or of running a server again. */
+export type StartOutcome = { kind: "started"; run: RunIdItem } | { kind: "refused"; refusal: PlanRefusal } | { kind: "notConfirmed" } | 
+/**  Servers that ask first, which the person has not confirmed apart. */
+{ kind: "mustConfirmGuarded"; names: string[] } | 
+/**  The run is gone, still runs, or has no such server: the window reads it again. */
+{ kind: "notNow" };
 
 /**  Whether the keychain holds a named secret. */
 export type StoredItem = "kept" | "missing" | 

@@ -165,6 +165,8 @@ pub(crate) struct Shared {
     x_server: crate::x_server::XServer,
     /// The edits in the person's own editor, shared by every window (SSH-56).
     edits: crate::edits::Edits,
+    /// The command runner's runs, for every window (WORK-11, SSH-139).
+    runs: crate::runner::Runs,
     next_session: AtomicU64,
     next_view: AtomicU64,
     /// The last key the person typed, which sets the other sessions' pace (SSH-112).
@@ -269,6 +271,7 @@ impl Core {
                 tools: crate::tools::Tools::new(),
                 x_server: crate::x_server::XServer::default(),
                 edits: crate::edits::Edits::default(),
+                runs: crate::runner::Runs::default(),
                 next_session: AtomicU64::new(1),
                 next_view: AtomicU64::new(1),
                 typing: Arc::new(crate::pacing::Typing::new()),
@@ -1216,7 +1219,7 @@ impl Core {
 
     /// `key` resolved, and its route with its secrets read: what opening a channel on its
     /// connection needs when it has none yet.
-    async fn connection_and_route(
+    pub(crate) async fn connection_and_route(
         &self,
         key: &ConnectionKey,
     ) -> Result<
@@ -1382,7 +1385,7 @@ impl Core {
 
     /// A channel on `connection`'s server for something the person asked for, asking as a
     /// session would when there is no connection yet.
-    async fn person_channel(
+    pub(crate) async fn person_channel(
         &self,
         connection: &spelaionssh_config::ResolvedConnection,
         route: spelaion_transport::RouteSpec,
@@ -1803,6 +1806,16 @@ impl Core {
     /// window.
     pub fn edits(&self) -> &crate::edits::Edits {
         &self.shared.edits
+    }
+
+    /// The command runner's runs (WORK-11, SSH-139), shared by every window.
+    pub fn runs(&self) -> &crate::runner::Runs {
+        &self.shared.runs
+    }
+
+    /// The configuration as last loaded, read under its lock: never held across an `.await`.
+    pub(crate) fn config_now(&self) -> RwLockReadGuard<'_, Config> {
+        self.shared.config()
     }
 
     /// Ends the session, whatever its state, and removes it. Its views are detached.

@@ -506,61 +506,110 @@ impl Core {
         input: Vec<u8>,
         limits: CommandLimits,
     ) -> Result<CommandOutput, String> {
-        let (mut channel, lease) = self.agent_channel(connection).await?;
-        channel
-            .exec(command)
-            .await
-            .map_err(|error| format!("the command could not start: {error}"))?;
-        if !input.is_empty() {
-            channel
-                .write(&input)
-                .await
-                .map_err(|error| format!("the command's input could not be sent: {error}"))?;
-        }
-        // Then the end of its input: it reads end of file.
-        let _ = channel.eof().await;
-        let mut output = CommandOutput {
-            stdout: Vec::new(),
-            stderr: Vec::new(),
-            exit: CommandExit::Unknown,
-            truncated: false,
-            timed_out: false,
-        };
-        let deadline = tokio::time::Instant::now() + limits.timeout;
-        loop {
-            match tokio::time::timeout_at(deadline, channel.next()).await {
-                Err(_) => {
-                    output.timed_out = true;
-                    break;
-                }
-                Ok(None) => break,
-                Ok(Some(event)) => match event {
-                    spelaion_transport::ChannelEvent::Data(bytes) => keep_bounded(
-                        &mut output.stdout,
-                        &bytes,
-                        limits.output_bytes,
-                        &mut output.truncated,
-                    ),
-                    spelaion_transport::ChannelEvent::Stderr(bytes) => keep_bounded(
-                        &mut output.stderr,
-                        &bytes,
-                        limits.output_bytes,
-                        &mut output.truncated,
-                    ),
-                    spelaion_transport::ChannelEvent::ExitStatus(code) => {
-                        output.exit = CommandExit::Status(code);
-                    }
-                    spelaion_transport::ChannelEvent::ExitSignal { signal, .. } => {
-                        output.exit = CommandExit::Signal(signal);
-                    }
-                    spelaion_transport::ChannelEvent::Eof => {}
-                },
-            }
-        }
-        channel.close().await;
+        let (channel, lease) = self.agent_channel(connection).await?;
+        let ran = run_on_channel(channel, command, &input, limits, None).await;
         drop(lease);
-        Ok(output)
+        match ran? {
+            Ran::Ended(output) => Ok(output),
+            // Nothing stops an agent's call but its time limit.
+            Ran::Stopped => Err("the command was stopped".to_owned()),
+        }
     }
+}
+
+/// How a command on a channel of its own ended: on its own (or at its time limit), or
+/// stopped by the person.
+#[derive(Debug)]
+pub(crate) enum Ran {
+    Ended(CommandOutput),
+    Stopped,
+}
+
+/// Runs `command` on `channel` to its end (MCP-3, WORK-11): what an agent's command and the
+/// person's command runner both use. `input` is written, then the end of its input, so a
+/// command that reads finds end of file; it is ended at `limits.timeout`, and keeps
+/// `limits.output_bytes` of each output. When `stop` turns true the channel is closed and the
+/// command counts as stopped. The channel is closed at the end.
+pub(crate) async fn run_on_channel(
+    mut channel: spelaion_transport::SessionChannel,
+    command: &str,
+    input: &[u8],
+    limits: CommandLimits,
+    mut stop: Option<tokio::sync::watch::Receiver<bool>>,
+) -> Result<Ran, String> {
+    channel
+        .exec(command)
+        .await
+        .map_err(|error| format!("the command could not start: {error}"))?;
+    if !input.is_empty() {
+        channel
+            .write(input)
+            .await
+            .map_err(|error| format!("the command's input could not be sent: {error}"))?;
+    }
+    // Then the end of its input: it reads end of file.
+    let _ = channel.eof().await;
+    let mut output = CommandOutput {
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+        exit: CommandExit::Unknown,
+        truncated: false,
+        timed_out: false,
+    };
+    let deadline = tokio::time::Instant::now() + limits.timeout;
+    let stopped = |stop: &Option<tokio::sync::watch::Receiver<bool>>| {
+        stop.as_ref().is_some_and(|stop| *stop.borrow())
+    };
+    loop {
+        if stopped(&stop) {
+            channel.close().await;
+            return Ok(Ran::Stopped);
+        }
+        let changed = async {
+            match stop.as_mut() {
+                Some(stop) => {
+                    if stop.changed().await.is_err() {
+                        std::future::pending::<()>().await;
+                    }
+                }
+                None => std::future::pending::<()>().await,
+            }
+        };
+        let event = tokio::select! {
+            event = tokio::time::timeout_at(deadline, channel.next()) => event,
+            () = changed => continue,
+        };
+        match event {
+            Err(_) => {
+                output.timed_out = true;
+                break;
+            }
+            Ok(None) => break,
+            Ok(Some(event)) => match event {
+                spelaion_transport::ChannelEvent::Data(bytes) => keep_bounded(
+                    &mut output.stdout,
+                    &bytes,
+                    limits.output_bytes,
+                    &mut output.truncated,
+                ),
+                spelaion_transport::ChannelEvent::Stderr(bytes) => keep_bounded(
+                    &mut output.stderr,
+                    &bytes,
+                    limits.output_bytes,
+                    &mut output.truncated,
+                ),
+                spelaion_transport::ChannelEvent::ExitStatus(code) => {
+                    output.exit = CommandExit::Status(code);
+                }
+                spelaion_transport::ChannelEvent::ExitSignal { signal, .. } => {
+                    output.exit = CommandExit::Signal(signal);
+                }
+                spelaion_transport::ChannelEvent::Eof => {}
+            },
+        }
+    }
+    channel.close().await;
+    Ok(Ran::Ended(output))
 }
 
 /// Appends `bytes` to `into`, keeping at most `limit` bytes in all; `truncated` is set when
