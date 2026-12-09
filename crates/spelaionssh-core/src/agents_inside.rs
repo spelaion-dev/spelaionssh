@@ -783,7 +783,9 @@ fn kube_failure(error: crate::kube::KubeError) -> Failure {
         KubeError::Forbidden { .. } => "the account may not read it",
         KubeError::Unreachable { .. } => "the cluster does not answer",
         KubeError::TimedOut => "kubectl did not answer in time",
-        KubeError::HostUnavailable { .. } => "the host that runs kubectl was not reached",
+        KubeError::HostUnavailable { .. }
+        | KubeError::HostFull { .. }
+        | KubeError::Container(_) => "the host that runs kubectl was not reached",
         KubeError::Failed { .. } => "kubectl failed",
         KubeError::Unreadable { .. } => "kubectl's answer could not be read",
         KubeError::NoWorkload { .. } => "the entry's workload is not there",

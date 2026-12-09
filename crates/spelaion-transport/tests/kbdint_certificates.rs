@@ -149,12 +149,12 @@ async fn a_key_logs_in_with_its_certificate_beside_it_or_named() {
     )
     .await
     {
-        Err(TransportError::Hop { message, .. }) => assert!(
-            message.contains(&format!(
+        Err(TransportError::Hop { problem, .. }) => assert!(
+            problem.to_string().contains(&format!(
                 "the certificate {} is not for the key",
                 named.display()
             )),
-            "{message}"
+            "{problem}"
         ),
         other => panic!("expected the certificate refused, got {:?}", other.err()),
     }
@@ -166,9 +166,11 @@ async fn a_key_logs_in_with_its_certificate_beside_it_or_named() {
     )
     .await
     {
-        Err(TransportError::Hop { message, .. }) => assert!(
-            message.starts_with(&format!("reading the certificate {}", missing.display())),
-            "{message}"
+        Err(TransportError::Hop { problem, .. }) => assert!(
+            problem
+                .to_string()
+                .starts_with(&format!("reading the certificate {}", missing.display())),
+            "{problem}"
         ),
         other => panic!("expected the certificate unread, got {:?}", other.err()),
     }

@@ -223,13 +223,13 @@
       "notTeamFolder": "{{path}} is not a team folder: it has no .spelaion folder.",
       "folderUnreachable": "{{path}} cannot be reached: {{detail}}",
       "missingVariables": "these values are not given yet: {{names}}. Give them when the connection asks for them.",
-      "invalidConnection": "the files of {{connection}} do not make a connection that can be used: {{message}}",
+      "invalidConnection": "the files of {{connection}} do not make a connection that can be used: {{problem}}",
       "localShellNotServer": "{{connection}} is a shell of this computer, not a server.",
       "notSsh": "this is reached over SSH only, and the server is a Telnet device.",
       "programNotFile": "{{program}} is not on this machine.",
       "programNotOnPath": "{{program}} is not on this machine: it is in no folder of the PATH.",
       "programDidNotStart": "the system did not start {{program}}: {{detail}}",
-      "secretsNotRead": "a password of the route could not be read: {{message}}",
+      "secretsNotRead": "a password of the route could not be read: {{problem}}",
       "secretsStopped": "reading the route's passwords stopped before it ended. Try again.",
       "keychainUnavailable": "there is no system keychain here (on Linux, a Secret Service such as GNOME Keyring, KWallet or KeePassXC must be running).",
       "keychainFailed": "the system keychain could not use the entry {{entry}}: {{detail}}",
@@ -237,10 +237,10 @@
       "keyPathEmpty": "a key file's path is empty.",
       "keyExists": "{{path}} exists already, and nothing was written over it.",
       "keyWrongPassphrase": "the passphrase does not open {{path}}.",
-      "notAKey": "{{path}} is not a key this program reads: {{message}}",
+      "notAKey": "{{path}} is not a key this program reads: {{detail}}",
       "keyNotReadBack": "what was written for {{path}} does not read back, so nothing was replaced.",
       "keyNotListed": "{{path}} is not one of the keys listed.",
-      "keyUnreadable": "the key could not be read: {{message}}",
+      "keyUnreadable": "the key could not be read: {{problem}}",
       "agentNotRunning": "{{agent}} is not running: {{detail}}",
       "agentRefused": "{{agent}} refused the key: {{detail}}",
       "agentNotHere": "{{agent}} is not looked for on this system.",
@@ -258,18 +258,18 @@
       "stateThread": "the state file {{path}} could not be opened, because its thread did not start: {{detail}}",
       "stateStopped": "the state file is closed. Restart SpelaionSSH.",
       "invalidProfileName": "“{{name}}” cannot be a network profile's name: {{why}}.",
-      "invalidProfile": "the network profile does not make a route that can be used: {{message}}",
+      "invalidProfile": "the network profile does not make a route that can be used: {{problem}}",
       "profileInUse": "the network profile {{name}} is the route of {{servers}}. Change their route first.",
       "profileExists": "there is already a network profile {{name}}. Choose another name.",
       "profileDoesNotLoad": "the file of the network profile {{name}} does not load.",
       "noProfile": "there is no network profile {{name}} in your personal folder.",
       "invalidSchemeId": "“{{id}}” cannot be a scheme's name: use letters, digits, - and _.",
       "builtInScheme": "{{id}} is one of the app's own schemes. Duplicate it to change it.",
-      "invalidScheme": "the scheme is not one its file can hold: {{message}}",
+      "invalidScheme": "the scheme is not one its file can hold: {{problem}}",
       "noScheme": "there is no scheme {{id}} of yours.",
       "schemeColors": "a scheme has 16 colors, not {{found}}.",
-      "invalidTools": "the tools are not a list their file can hold: {{message}}",
-      "invalidSnippet": "it is not a snippet the app takes: {{message}}",
+      "invalidTools": "the tools are not a list their file can hold: {{problem}}",
+      "invalidSnippet": "the snippet is not one the app takes: {{problem}}",
       "noSnippet": "there is no snippet {{id}}.",
       "noTool": "{{server}} has no tool {{name}}.",
       "toolNotSetUp": "the tool {{name}} is not set up on this machine. Define it in your ssh/tools.toml.",
@@ -287,11 +287,11 @@
       "invalidContainerName": "“{{name}}” is not a container's name: {{why}}.",
       "engineSaid": "{{engine}} said: {{detail}}",
       "noFreeSession": "the server allows no more sessions on this connection: {{detail}}",
-      "hostUnavailable": "the host could not be reached: {{message}}",
+      "hostUnavailable": "the host could not be reached. {{why}}",
       "engineNotHere": "{{engine}} is not on this machine.",
       "engineStopped": "{{engine}} stopped before it answered.",
       "engineDidNotStart": "{{engine}} could not start: {{detail}}",
-      "kubectlMissing": "kubectl is not on the machine that runs it ({{message}}). Install it, or set its path in the settings.",
+      "kubectlMissing": "kubectl cannot be run on the machine that runs it ({{why}}). Install it, or set its path in the settings.",
       "kubeBadName": "“{{name}}” cannot be {{what}}, so nothing was run.",
       "kubeUnauthorized": "the cluster refused the credentials: {{detail}}",
       "kubeForbidden": "the account may not do this: {{detail}}",
@@ -304,8 +304,8 @@
       "portForwardOnHost": "a port-forward runs this machine's kubectl, not a host's.",
       "sessionGone": "session {{session}} is not there any more.",
       "groupGone": "input group {{group}} is not there any more: it may have lost its last member.",
-      "filesUnavailable": "the server could not be reached for its files: {{message}}",
-      "filesNeedPerson": "the server could not be reached for its files: {{message}}. {{action}}",
+      "filesUnavailable": "the server could not be reached for its files. {{why}}",
+      "filesNeedPerson": "the server could not be reached for its files. {{why}} {{action}}",
       "noSftp": "the server has no SFTP subsystem: {{detail}}",
       "noSuchFile": "{{path}}: there is no such file or folder.",
       "permissionDenied": "{{path}}: permission denied.",
@@ -328,7 +328,6 @@
       "encryptionFailed": "the file could not be encrypted: {{detail}}",
       "passphrasesDiffer": "the passphrases differ.",
       "invalidItemName": "“{{name}}” cannot be a name here: {{why}}.",
-      "itemDoesNotLoad": "an item does not load: {{message}}",
       "notALink": "“{{url}}” is not a link: {{detail}}",
       "linkHasNoHost": "“{{url}}” has no host.",
       "linkScheme": "only http and https links are opened, not {{scheme}}: links.",
@@ -338,7 +337,18 @@
       "quickTelnetUser": "a Telnet connection has no user here: the device asks for it.",
       "quickNoHost": "there is no host after the user.",
       "quickPort": "{{port}} is not a port: a whole number from 1 to 65535.",
-      "quickHost": "a host cannot have spaces, /, @ or control characters."
+      "quickHost": "a host cannot have spaces, /, @ or control characters.",
+      "keyNeedsPassphrase": "{{path}}: its public half cannot be read without its passphrase",
+      "notAPublicKey": "it is not a public key: {{detail}}",
+      "profileNotValid": "the network profile is not one its file can hold: {{problem}}",
+      "hostUnavailableSaid": "the host could not be reached. {{why}} (the tool said: {{said}})",
+      "filesUnavailableSaid": "the server could not be reached for its files. {{why}} (the tool said: {{said}})",
+      "kubectlWhy": {
+        "notAProgram": "{{program}} is not a program",
+        "notOnHost": "the host has no kubectl on its PATH",
+        "didNotStart": "{{program}} could not start: {{detail}}"
+      },
+      "itemNotWritten": "an item could not be written as a file: {{detail}}"
     },
     "settingProblem": {
       "interfaceSize": "{{found}} is not an interface size: use 90, 100, 110, 125 or 150",
@@ -402,6 +412,179 @@
       "acceptKey": "Check its key and accept it in SpelaionSSH.",
       "giveSecret": "Keep its passphrase or password, or load the key into an agent.",
       "checkKey": "Check its changed key in SpelaionSSH: nothing accepts it here."
+    },
+    "invalid": {
+      "from": "{{text}} (from {{from}})",
+      "secretReference": {
+        "runsAProgram": "this reference runs a program, and a team folder's file never chooses a program to run",
+        "reservedName": "a named keychain entry cannot start with ~/, repo:, key:, ssh~/ or ssh-repo:: those are other entries' names",
+        "vault": "Vault is not supported yet: use env:, op:// or cmd:",
+        "notAReference": "not a secret reference: write keychain, keychain:<name>, prompt, env:<VAR>, op://… or cmd:<command>"
+      },
+      "webPath": {
+        "noLeadingSlash": "the path {{path}} must start with /",
+        "tooLong": "the path is longer than {{max}} characters",
+        "character": "the path {{path}} has {{character}}, which a web address does not hold: write it encoded (%20 for a space)"
+      },
+      "tunnel": {
+        "several": "tunnel = \"{{name}}\": several open team folders have a network profile of that name ({{folders}}); it is refused rather than one picked: copy the one you mean to your personal folder",
+        "notFound": "tunnel = \"{{name}}\": there is no network profile of that name in {{folder}}",
+        "notInRepository": "tunnel = \"{{name}}\": there is no network profile of that name in {{folder}}; check reads only the repository, so a server of a team folder names a profile of its own folder",
+        "untrusted": "tunnel = \"{{name}}\": the network profile is in the team folder {{folder}}, which is not trusted yet",
+        "changed": "tunnel = \"{{name}}\": the network profile in the team folder {{folder}} changed since it was trusted: review it first",
+        "doesNotLoad": "{{problem}}; that network profile is the server's route, which is not used until the file loads"
+      },
+      "route": {
+        "ssm": "it goes through AWS SSM ([ssm]), which SpelaionSSH does not speak: a server cannot use it",
+        "kubernetes": "it is a Kubernetes port-forward ([kubernetes]), which SpelaionSSH does not speak: a server cannot use it",
+        "proxyPassword": "the proxy's password: {{problem}}",
+        "hopNoHost": "hop {{hop}} has no host",
+        "hopNoUser": "hop {{hop}} has no user",
+        "hopPortZero": "hop {{hop}}'s port is 0",
+        "hopNoAuth": "hop {{hop}}'s auth lists no way to authenticate",
+        "hopPassword": "hop {{hop}}'s password: {{problem}}",
+        "hopCommandInTeamFolder": "hop {{hop}}: a team folder's file never chooses a program to run (command)",
+        "hopCommandNotFirst": "hop {{hop}}: only the first hop can be reached by a command"
+      },
+      "server": {
+        "localInTeamFolder": "protocol = \"local\" opens a program of this computer, and only the personal folder can name one: a team folder cannot hold a local shell",
+        "notALocalShell": "it is not a local shell: its file says no protocol = \"local\"",
+        "envNotAType": "env = \"{{id}}\" is no environment type",
+        "envTypesDoNotLoad": "env = \"{{label}}\" needs the environment types, and {{problem}}",
+        "envUnknown": "env = \"{{label}}\" names no environment type: {{id}} is not one of {{known}}",
+        "envTypesDoNotLoadYet": "env = \"{{label}}\" needs the environment types, and {{problem}}; a server with a type waits until the file loads",
+        "empty": "{{field}} is empty",
+        "zero": "{{field}} is 0",
+        "noHomeFolder": "{{field}} starts with ~/, and there is no home folder",
+        "notForTelnet": "{{field}} is not for a Telnet server: the device asks, and the person answers",
+        "sessionNotForTelnet": "[session] is not for a Telnet server: the device asks, and the person answers",
+        "filesNotForTelnet": "[files] is not for a Telnet server: it has no file transfer",
+        "containerNotForTelnet": "[container] is not for a Telnet server: containers are reached over SSH",
+        "forwardsNotForTelnet": "a Telnet server has no forwards",
+        "notForLocal": "{{field}} is not for a local shell: it has no server",
+        "sectionNotForLocal": {
+          "session": "[session] is not for a local shell: it has no server",
+          "files": "[files] is not for a local shell: it has no server",
+          "container": "[container] is not for a local shell: it has no server"
+        },
+        "programEmpty": "program is empty",
+        "programControlCharacter": "program has a control character",
+        "argsWithoutProgram": "args needs a program",
+        "argControlCharacter": "an argument of args has a control character",
+        "startDirectoryEmpty": "session.start_directory is empty: ~ is the home directory",
+        "loginCommandEmpty": "session.login_commands: command {{number}} is empty",
+        "loginCommandControlCharacter": "session.login_commands: command {{number}} has a line break or another control character: each command is one line",
+        "noUser": "an SSH server needs a user",
+        "noAuth": "auth lists no way to authenticate",
+        "password": "password: {{problem}}",
+        "containerNameAndLabel": "[container] says both name and label: give one",
+        "containerNoNameNorLabel": "[container] says neither name nor label: give one",
+        "containerName": "[container] name {{name}} is not a container's name: letters, digits, _, . and -, starting with a letter or a digit",
+        "containerLabel": "[container] label {{label}} is not key=value, each of letters, digits, _, ., -, / and :, starting with a letter or a digit",
+        "toolName": "{{name}} cannot name a tool: lower-case letters, digits, - and _",
+        "toolListedTwice": "the tool {{name}} is listed twice",
+        "toolPortZero": "the tool {{name}}: port 0 is not a port",
+        "toolPath": "the tool {{name}}: {{problem}}",
+        "severalToolsOpen": "more than one tool says open = true: at most one opens instead of a terminal",
+        "forwardNeedsTarget": "forward {{number}}: a local or remote forward needs to_host and to_port",
+        "dynamicForwardTarget": "forward {{number}}: a dynamic forward goes where each connection asks: no to_host or to_port",
+        "knockPause": "knock_pause_ms is at most {{max}} (ten seconds)",
+        "knockPortZero": "knock has a port 0",
+        "knockThroughProxy": "knock cannot be used with a network profile that starts with a proxy: knocking through it would open the port to everyone behind the proxy",
+        "knockByCommand": "knock cannot be used when the first hop is reached by an external command",
+        "connectTimeoutZero": "connect_timeout is 0: it would never wait",
+        "route": "{{file}}: {{problem}}"
+      },
+      "profileText": {
+        "proxyHost": "proxy.host",
+        "proxyUser": "proxy.user",
+        "hopHost": "hop {{hop}}'s host",
+        "hopUser": "hop {{hop}}'s user",
+        "hopIdentityFile": "hop {{hop}}'s identity_file"
+      },
+      "variableLabel": {
+        "profile": "network profile {{name}}, {{text}}"
+      },
+      "variableError": {
+        "unclosed": "a ${ is not closed with } (write $$ for a $)",
+        "notAVariable": "${…} holding {{inside}} is not a variable: write ${user.<name>} or ${env:<NAME>}",
+        "invalidName": "${…} with {{inside}} has no valid name: letters, digits, _, - and ."
+      },
+      "variable": {
+        "malformed": "{{label}}: {{error}}",
+        "userFileDoesNotLoad": "{{label}} names the value {{name}} of your user.toml, and {{problem}}",
+        "notInEnvironment": "{{label}} names the environment variable {{name}}, and the app's environment has none"
+      },
+      "connection": {
+        "doesNotLoad": "{{problem}}",
+        "folderDoesNotLoad": "{{problem}}; that folder's defaults apply to this server, which is not used until the file loads",
+        "variables": "{{file}}: {{problems}}",
+        "problems": "{{file}}: {{problems}}",
+        "programNotAFile": "{{program}} is not on this machine",
+        "programNotOnPath": "{{program}} is not on this machine (it is in no folder of the PATH)"
+      },
+      "profile": {
+        "doesNotLoad": "{{problem}}",
+        "variables": "{{file}}: {{problems}}",
+        "route": "{{file}}: {{problems}}"
+      },
+      "profileValue": {
+        "kubernetesContext": "kubernetes.context",
+        "kubernetesNamespace": "kubernetes.namespace",
+        "kubernetesResource": "kubernetes.resource",
+        "kubernetesKubeconfig": "kubernetes.kubeconfig",
+        "kubernetesKubectl": "kubernetes.kubectl",
+        "ssmTarget": "ssm.target",
+        "ssmRegion": "ssm.region",
+        "ssmProfile": "ssm.profile",
+        "ssmAws": "ssm.aws"
+      },
+      "profileProblem": {
+        "kubernetesWithOthers": "a Kubernetes profile reaches its target through kubectl: it has no [[hops]], [proxy] or [ssm]",
+        "kubernetesSshSettings": "keepalive_interval, keepalive_count and connect_timeout are SSH settings: a Kubernetes profile has none",
+        "empty": "{{value}} is empty: leave it out instead",
+        "hiddenCharacters": "{{value}} has hidden characters",
+        "noWay": "a network profile needs at least one hop in [[hops]], a [proxy], [ssm] or [kubernetes]",
+        "ssmAndProxy": "AWS SSM and a [proxy] cannot both lead to the first hop: keep one",
+        "commandAndSsm": "the first hop's command already is the way to it: it cannot go through AWS SSM too",
+        "ssmNoTarget": "ssm.target needs the managed node (i-…, mi-… or an ECS target)",
+        "proxyNoHost": "the proxy needs a host",
+        "proxyPort": "the proxy's port must be from 1 to 65535",
+        "proxyPasswordWithoutUser": "the proxy's password goes with a user: add user or remove password",
+        "commandAndProxy": "the first hop's command already is the way to it: it cannot go through the proxy too",
+        "keepaliveInterval": "keepalive_interval is in seconds, at most {{max}} (0 turns keep-alives off)",
+        "keepaliveCount": "keepalive_count is at most {{max}} (0 never gives up)",
+        "connectTimeout": "connect_timeout is in seconds, from 1 to {{max}}"
+      },
+      "toolArgument": {
+        "unclosed": "in the argument {{argument}}, a brace is not closed",
+        "secret": "{{name}} between braces: no secret is ever handed to a tool",
+        "notAPlaceholder": "{{name}} between braces is not a placeholder: name, host, port, user, tags, scheme or path are"
+      },
+      "tools": {
+        "toolName": "{{name}} cannot name a tool: lower-case letters, digits, - and _",
+        "noProgram": "the tool {{name}} names no program",
+        "programControlCharacter": "the tool {{name}}: its program has a control character",
+        "argument": "the tool {{name}}: {{problem}}",
+        "definedTwice": "the tool {{name}} is defined twice",
+        "timeLimit": "the tool {{name}}: time_limit is seconds, from 1 to {{max}}",
+        "wouldNotReadBack": "it would not read back: {{detail}}"
+      },
+      "scheme": {
+        "nameEmpty": "name is empty",
+        "notAColor": "{{field}} is not a color written #rrggbb: {{color}}",
+        "wouldNotWrite": "{{detail}}"
+      },
+      "snippet": {
+        "lineEmpty": "a snippet's line is empty",
+        "lineControlCharacter": "a snippet's line has a line break or another control character: it is one line",
+        "lineUnclosed": "a ${ in the snippet's line is never closed by }",
+        "lineNotAVariable": "{{name}} is not a snippet's variable: ${server.name}, ${server.host}, ${server.port}, ${server.user} and ${server.tags} are, and $$ writes a $",
+        "keysEmpty": "a snippet's keys is empty: leave it out for none",
+        "keys": "{{problem}}",
+        "invalidId": "{{id}} cannot be a snippet's id: {{problem}}",
+        "wouldNotWrite": "{{detail}}"
+      }
     }
   },
   "problems": {
@@ -696,7 +879,10 @@
         "timedOut": "Not connected: {{tool}}, which runs before connecting, did not end within {{seconds}} s and was stopped. Its output is above.",
         "notStarted": "Not connected: {{tool}}, which runs before connecting, could not start: {{detail}}",
         "answerNotKept": "Not connected: you allowed {{tool}} for this team folder, and the answer could not be kept: {{detail}}",
-        "answersUnreadable": "Not connected: whether this team folder may run {{tool}} is not known, because your answers do not load: {{detail}}"
+        "answersUnreadable": "Not connected: whether this team folder may run {{tool}} is not known, because your answers do not load: {{detail}}",
+        "why": "Not connected: {{tool}}, which runs before connecting, could not start: {{why}}",
+        "didNotStart": "Not connected: {{tool}}, which runs before connecting, could not start: {{program}}: {{detail}}",
+        "onlyWhenStarted": "Not connected: {{connection}} runs your tool {{tool}} before connecting, which only something you start does. Open it yourself first."
       },
       "savedContainer": {
         "noAnswer": "Not connected: {{engine}} did not answer on this server's host.",
@@ -709,6 +895,136 @@
         "notFoundLabelEmpty": "Not connected: {{engine}} has no container with the label {{label}}: it has no containers.",
         "severalName": "Not connected: {{number}} containers have the name {{name}}: {{containers}}. Name the one to open in [container] name.",
         "severalLabel": "Not connected: {{number}} containers have the label {{label}}: {{containers}}. Name the one to open in [container] name."
+      },
+      "hop": "Could not connect: hop {{hop}} ({{host}}): {{problem}}",
+      "route": "Could not connect: {{problem}}",
+      "connect": "Could not connect to hop {{hop}} ({{host}}): {{problem}}",
+      "secrets": "Not connected: a password of the route could not be read: {{problem}}",
+      "coreClosing": "Not connected: the app is closing.",
+      "programMissing": {
+        "noFile": "{{program}} is not on this machine",
+        "notOnPath": "{{program}} is not on this machine (it is in no folder of the PATH)"
+      },
+      "argument": {
+        "braceNotClosed": "in the argument {{argument}}, a brace is not closed",
+        "notAPlaceholder": "{{name}} between braces is not a placeholder",
+        "controlCharacter": "the server's {{name}} has a control character: it is not handed to a program",
+        "becomesOption": "{{argument}} would be read as an option by the program: a server's value never becomes one"
+      },
+      "key": {
+        "unreadable": "reading {{path}}: {{detail}}",
+        "unsupportedCipher": "{{path}} is encrypted with {{cipher}}, which cannot be read; ssh-keygen -p -f {{path}} rewrites it in OpenSSH's format",
+        "wrongPassphrase": "wrong passphrase for {{path}} (asked {{asked}} times)"
+      },
+      "certificate": {
+        "notHostCertificate": "is not a host certificate",
+        "notValidYet": "is not valid yet",
+        "expired": "has expired",
+        "badSignature": "has a signature that does not verify",
+        "criticalOptions": "has critical options, which a host certificate cannot have",
+        "noPrincipals": "names no host, and is refused for every host",
+        "notForHost": "is not for {{host}} (it names {{principals}})"
+      },
+      "hostLine": {
+        "invalidEntry": "the entry is not valid",
+        "invalidKey": "its host key is not valid, or of a type this program does not know",
+        "invalidHashedHost": "its hashed host name is not valid",
+        "unknownMarker": "its marker is not one this program knows",
+        "certificate": "the server's certificate, signed by the authority on this line, {{problem}}"
+      },
+      "asked": {
+        "terminal": "a terminal",
+        "variable": "the variable {{name}}",
+        "agentForwarding": "agent forwarding",
+        "x11Forwarding": "X11 forwarding",
+        "shell": "a shell",
+        "command": "the command",
+        "subsystem": "the subsystem {{name}}"
+      },
+      "step": {
+        "openSession": "could not open a session channel",
+        "remoteForward": "the server would not listen for a remote forward",
+        "ask": "could not ask for {{request}}",
+        "resize": "could not resize the terminal",
+        "send": "could not send",
+        "sendEnd": "could not send the end of input"
+      },
+      "hopProblem": {
+        "said": "{{detail}}",
+        "key": "{{problem}}",
+        "certificateUnreadable": "reading the certificate {{path}}: {{detail}}",
+        "certificateNotForKey": "the certificate {{certificate}} is not for the key {{key}}",
+        "agentSigning": "signing with the agent: {{detail}}",
+        "knownHostsUnreadable": "could not read {{file}}: {{detail}}",
+        "knownHostsLine": "{{file}}, line {{line}}: {{problem}}",
+        "fingerprintNotStored": "could not store the fingerprint in {{file}}: {{detail}}",
+        "channel": "{{step}}: {{detail}}",
+        "refused": "the server refused {{request}}",
+        "channelClosed": "the session channel is closed",
+        "serverClosed": "the server closed the session ({{detail}})",
+        "connectionEnded": "the connection ended"
+      },
+      "routeProblem": {
+        "noHops": "the route has no hops",
+        "connectionNeedsHop": "a connection needs an SSH server, and the route has no hops",
+        "noSession": "the connection has no SSH session",
+        "noX11Cookie": "no cookie could be made up for X11",
+        "down": "the route is down: hop {{hop}} ({{host}}): {{problem}}",
+        "closed": "the route is closed",
+        "closedWhileOpening": "the route was closed while it opened",
+        "knockThroughProxy": "ports cannot be knocked through a proxy: the knocks would open the port to everyone behind it",
+        "knockBeforeCommand": "ports cannot be knocked before a hop reached by an external command",
+        "commandBehindProxy": "the first hop's command already is the way to it: it cannot go through a proxy too",
+        "commandNotFirst": "only the first hop can use an external command"
+      },
+      "hopCommand": {
+        "quoteNotClosed": "a quote is not closed",
+        "empty": "the command is empty",
+        "hostIsOption": "the host {{host}} begins with -, which the command would read as an option",
+        "notLaunched": "could not launch {{program}}: {{detail}}",
+        "notTied": "could not tie {{program}} to the session: {{detail}}"
+      },
+      "algorithm": {
+        "keyExchange": "key exchange",
+        "hostKeyType": "host key type",
+        "cipher": "cipher",
+        "mac": "MAC",
+        "compression": "compression"
+      },
+      "connectProblem": {
+        "said": "{{detail}}",
+        "noCommonAlgorithm": "no {{algorithm}} in common: the server offers {{server}}; this app offers {{ours}}",
+        "noCommonAlgorithmLegacy": {
+          "off": "no {{algorithm}} in common: the server offers {{server}}; this app offers {{ours}}. It offers legacy algorithms ({{legacy}}), which legacy_algorithms = true in the server's file would let this app use",
+          "jumpServer": "no {{algorithm}} in common: the server offers {{server}}; this app offers {{ours}}. It offers legacy algorithms ({{legacy}}), but it is a jump server, and the legacy_algorithms switch is only for the route's server"
+        },
+        "command": "the hop's command: {{problem}}",
+        "commandSaid": "{{problem}}. The command said: {{said}}"
+      },
+      "whose": {
+        "hop": "hop {{hop}} ({{host}})",
+        "proxy": "proxy {{host}}"
+      },
+      "keychain": {
+        "unavailable": "there is no system keychain here (on Linux, a Secret Service such as GNOME Keyring, KWallet or KeePassXC must be running): log in with a key or an agent instead, or have the password asked each time",
+        "failed": "the system keychain could not use the entry {{entry}}: {{detail}}",
+        "notKept": "the system keychain accepted the password for {{entry}} but does not have it"
+      },
+      "programHow": {
+        "notRun": "{{program}} could not be run: {{detail}}",
+        "exited": "{{program}} exited with {{status}}",
+        "notText": "{{program}} printed something that is not text",
+        "noPassword": "it printed no password"
+      },
+      "secretProgram": {
+        "onePassword": "1Password command",
+        "command": "command"
+      },
+      "secret": {
+        "keychain": "{{whose}}: {{problem}}",
+        "env": "{{whose}}: the environment variable {{variable}} holds no password",
+        "program": "{{whose}}: the password's {{program}} failed: {{how}}",
+        "programSaid": "{{whose}}: the password's {{program}} failed: {{how}}. It said: {{output}}"
       }
     },
     "failed": "Could not connect: {{detail}}",

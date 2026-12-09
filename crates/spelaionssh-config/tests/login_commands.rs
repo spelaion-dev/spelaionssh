@@ -18,7 +18,7 @@ fn key(id: &str) -> ConnectionKey {
 
 fn invalid(error: ResolveError) -> String {
     match error {
-        ResolveError::Invalid { message, .. } => message,
+        ResolveError::Invalid { problem, .. } => problem.to_string(),
         other => panic!("expected Invalid, got {other:?}"),
     }
 }

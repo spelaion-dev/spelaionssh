@@ -267,8 +267,9 @@ async fn a_host_name_cannot_inject_a_command_or_an_option() {
         .expect("refused before starting anything");
     match error {
         TransportError::Connect {
-            hop: 0, message, ..
+            hop: 0, problem, ..
         } => {
+            let message = problem.to_string();
             assert!(message.contains("begins with '-'"), "{message}")
         }
         other => panic!("expected the host refused, got {other:?}"),

@@ -423,7 +423,16 @@ only for the personal folder and hides host, route, session, files and forwards 
   (`Reasoned` keeps the reasons that have a `CommandError` variant of their own as that
   variant). `src/reasons.ts`'s `reasonSaid` and `settingProblemSaid` word them;
   `reasons.test.mjs` reads every kind in both languages. A `detail` is what the system, a
-  server or another program said; a `message` is this program's English not typed yet.
+  server or another program said; no `ReasonItem` carries this program's English (SSH-236).
+- The typed parts of a failure or a file's problem (SSH-236): `src-tauri/src/failures.rs`
+  mirrors the core's hop, route, connection, password and before-connect problems
+  (`HopFailureItem`, `ConnectFailureItem`, `SecretFailureItem`, …) and `src/failureParts.ts`
+  words them; `src-tauri/src/invalid.rs` mirrors the configuration's validation problems
+  (`InvalidConnectionItem`, `ServerProblemItem`, `ProfileProblemItem`, …) and `src/invalid.ts`
+  words them. Each is an exhaustive switch whose key is `<prefix>.<kind>`, so
+  `reasons.test.mjs` checks every kind of every such union has its text in both languages; a
+  new variant needs its key in `session.failure.*` or `errors.invalid.*`. A field or a file's
+  key is written as the file writes it (`port`, `session.login_commands`), in both languages.
 - `src-tauri/src/refusals.rs`: `layer_error`, the configuration's `LayerError` as the page
   reads it. A team folder's state and a connection that is gone are `CommandError` variants of
   their own; every other refusal is a `RefusalItem` with its values, never its English text.

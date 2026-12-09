@@ -13,8 +13,8 @@ use russh::{Channel, ChannelMsg, ChannelOpenFailure};
 use crate::log::Log;
 use crate::route::{ByteStream, Route};
 use crate::{
-    Algorithms, AnotherConnection, ConnectionState, Interaction, KnownHosts, RouteSpec, RouteStage,
-    Target, TransportError,
+    Algorithms, AnotherConnection, ChannelRequest, ChannelStep, ConnectionState, HopProblem,
+    Interaction, KnownHosts, RouteProblem, RouteSpec, RouteStage, Target, TransportError,
 };
 use crate::{ChannelKind, LogEvent};
 
@@ -55,9 +55,7 @@ async fn open(
     log: Log,
 ) -> Result<Connection, TransportError> {
     let Some(last) = route.hops.last() else {
-        return Err(TransportError::Other(
-            "a connection needs an SSH server, and the route has no hops".into(),
-        ));
+        return Err(TransportError::Route(RouteProblem::ConnectionNeedsHop));
     };
     let hop = route.hops.len() - 1;
     let host = last.host.clone();
@@ -221,7 +219,7 @@ impl Connection {
                 reason: describe(&failure),
                 open: self.sessions_open(),
             }),
-            Err(error) => Err(self.failed("could not open a session channel", &error)),
+            Err(error) => Err(self.failed(ChannelStep::OpenSession, &error)),
         }
     }
 
@@ -269,9 +267,7 @@ impl Connection {
         let chosen = session
             .tcpip_forward(address, port)
             .await
-            .map_err(|error| {
-                self.failed("the server would not listen for a remote forward", &error)
-            })?;
+            .map_err(|error| self.failed(ChannelStep::RemoteForward, &error))?;
         let port = if port == 0 { chosen } else { port };
         let (sender, incoming) = tokio::sync::mpsc::unbounded_channel();
         self.inner
@@ -297,21 +293,24 @@ impl Connection {
     /// The last hop's session, if the connection is still up.
     fn session(&self) -> Result<&russh::client::Handle<crate::route::HopHandler>, TransportError> {
         self.inner.route.usable()?;
-        self.inner.route.last_session().ok_or_else(|| {
+        self.inner.route.last_session().ok_or(
             // `connect` refuses a route with no hops, so it always has a last session.
-            TransportError::Other("the connection has no SSH session".into())
-        })
+            TransportError::Route(RouteProblem::NoSession),
+        )
     }
 
     /// The error for a channel that could not open: the connection's own end when that was the
     /// cause, else what russh said.
-    fn failed(&self, what: &str, error: &russh::Error) -> TransportError {
+    fn failed(&self, step: ChannelStep, error: &russh::Error) -> TransportError {
         match self.inner.route.usable() {
             Err(down) => down,
             Ok(()) => TransportError::Hop {
                 hop: self.inner.hop,
                 host: self.inner.host.clone(),
-                message: format!("{what}: {error}"),
+                problem: HopProblem::Channel {
+                    step,
+                    detail: error.to_string(),
+                },
             },
         }
     }
@@ -441,7 +440,7 @@ impl SessionChannel {
     ) -> Result<(), TransportError> {
         let channel = self.channel()?;
         let sent = channel.request_pty(true, term, cols, rows, 0, 0, &[]).await;
-        self.reply("a terminal", sent).await?;
+        self.reply(ChannelRequest::Terminal, sent).await?;
         self.pty = Some((cols, rows));
         Ok(())
     }
@@ -451,7 +450,13 @@ impl SessionChannel {
     /// list. Before the shell or the command.
     pub async fn set_env(&mut self, name: &str, value: &str) -> Result<bool, TransportError> {
         let sent = self.channel()?.set_env(true, name, value).await;
-        self.answer(&format!("the variable {name}"), sent).await
+        self.answer(
+            ChannelRequest::Variable {
+                name: name.to_owned(),
+            },
+            sent,
+        )
+        .await
     }
 
     /// Asks the server to forward the person's agent for this connection (SSH-71): `false` when
@@ -462,7 +467,7 @@ impl SessionChannel {
         // Allowed before asking: the server may open its channel as soon as it agrees.
         self._connection.route.allow_agent_forwarding();
         let sent = self.channel()?.agent_forward(true).await;
-        self.answer("agent forwarding", sent).await
+        self.answer(ChannelRequest::AgentForwarding, sent).await
     }
 
     /// Asks the server to forward X11 to `display` for this channel (SSH-72): `false` when it
@@ -477,7 +482,7 @@ impl SessionChannel {
             ._connection
             .route
             .x11_forwarding(display)
-            .ok_or_else(|| TransportError::Other("no cookie could be made up for X11".into()))?;
+            .ok_or(TransportError::Route(RouteProblem::NoX11Cookie))?;
         let sent = self
             .channel()?
             .request_x11(
@@ -488,13 +493,13 @@ impl SessionChannel {
                 forwarding.screen(),
             )
             .await;
-        self.answer("X11 forwarding", sent).await
+        self.answer(ChannelRequest::X11Forwarding, sent).await
     }
 
     /// Starts the user's shell.
     pub async fn shell(&mut self) -> Result<(), TransportError> {
         let sent = self.channel()?.request_shell(true).await;
-        self.reply("a shell", sent).await?;
+        self.reply(ChannelRequest::Shell, sent).await?;
         self.nudge().await;
         Ok(())
     }
@@ -502,7 +507,7 @@ impl SessionChannel {
     /// Runs `command` (through the user's shell on the server).
     pub async fn exec(&mut self, command: &str) -> Result<(), TransportError> {
         let sent = self.channel()?.exec(true, command).await;
-        self.reply("the command", sent).await?;
+        self.reply(ChannelRequest::Command, sent).await?;
         self.nudge().await;
         Ok(())
     }
@@ -535,19 +540,25 @@ impl SessionChannel {
     /// Starts the subsystem `name` (`sftp`).
     pub async fn subsystem(&mut self, name: &str) -> Result<(), TransportError> {
         let sent = self.channel()?.request_subsystem(true, name).await;
-        self.reply(&format!("the subsystem {name}"), sent).await
+        self.reply(
+            ChannelRequest::Subsystem {
+                name: name.to_owned(),
+            },
+            sent,
+        )
+        .await
     }
 
     /// Tells the server the terminal's new size.
     pub async fn resize(&self, cols: u32, rows: u32) -> Result<(), TransportError> {
         let sent = self.channel()?.window_change(cols, rows, 0, 0).await;
-        sent.map_err(|e| self.failed("could not resize the terminal", &e))
+        sent.map_err(|e| self.failed(ChannelStep::Resize, &e))
     }
 
     /// Sends `data` to the standard input (or the terminal).
     pub async fn write(&self, data: &[u8]) -> Result<(), TransportError> {
         let sent = self.channel()?.data(data).await;
-        sent.map_err(|e| self.failed("could not send", &e))
+        sent.map_err(|e| self.failed(ChannelStep::Send, &e))
     }
 
     /// Sends `data` to the standard input of a command that may end before it reads it all:
@@ -607,7 +618,10 @@ impl SessionChannel {
             Ok(()) => TransportError::Hop {
                 hop: self.hop,
                 host: self.host.clone(),
-                message: format!("could not send: {error}"),
+                problem: HopProblem::Channel {
+                    step: ChannelStep::Send,
+                    detail: error.to_string(),
+                },
             },
         })
     }
@@ -615,7 +629,7 @@ impl SessionChannel {
     /// Tells the server no more data will be sent.
     pub async fn eof(&self) -> Result<(), TransportError> {
         let sent = self.channel()?.eof().await;
-        sent.map_err(|e| self.failed("could not send the end of input", &e))
+        sent.map_err(|e| self.failed(ChannelStep::SendEnd, &e))
     }
 
     /// The next thing the server sent; `None` once the channel is closed (by the server, by
@@ -676,17 +690,20 @@ impl SessionChannel {
             .unwrap_or_else(|| TransportError::Hop {
                 hop: self.hop,
                 host: self.host.clone(),
-                message: "the session channel is closed".into(),
+                problem: HopProblem::ChannelClosed,
             })
     }
 
-    fn failed(&self, what: &str, error: &russh::Error) -> TransportError {
+    fn failed(&self, step: ChannelStep, error: &russh::Error) -> TransportError {
         match self._connection.route.usable() {
             Err(down) => down,
             Ok(()) => TransportError::Hop {
                 hop: self.hop,
                 host: self.host.clone(),
-                message: format!("{what}: {error}"),
+                problem: HopProblem::Channel {
+                    step,
+                    detail: error.to_string(),
+                },
             },
         }
     }
@@ -695,16 +712,16 @@ impl SessionChannel {
     /// arrives meanwhile for `next`.
     async fn reply(
         &mut self,
-        what: &str,
+        request: ChannelRequest,
         sent: Result<(), russh::Error>,
     ) -> Result<(), TransportError> {
-        if self.answer(what, sent).await? {
+        if self.answer(request.clone(), sent).await? {
             Ok(())
         } else {
             Err(TransportError::Hop {
                 hop: self.hop,
                 host: self.host.clone(),
-                message: format!("the server refused {what}"),
+                problem: HopProblem::Refused { request },
             })
         }
     }
@@ -712,10 +729,10 @@ impl SessionChannel {
     /// Waits for the server's answer to a request: `true` when it agreed.
     async fn answer(
         &mut self,
-        what: &str,
+        request: ChannelRequest,
         sent: Result<(), russh::Error>,
     ) -> Result<bool, TransportError> {
-        sent.map_err(|e| self.failed(&format!("could not ask for {what}"), &e))?;
+        sent.map_err(|e| self.failed(ChannelStep::Ask(request), &e))?;
         loop {
             let Some(channel) = self.channel.as_mut() else {
                 return Err(self.gone());

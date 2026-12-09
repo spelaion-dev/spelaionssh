@@ -39,8 +39,12 @@ pub enum TransferFileError {
         name: String,
         reason: crate::IdProblem,
     },
+    /// Its text does not load as its file would.
     #[error("{0}")]
-    DoesNotLoad(String),
+    DoesNotLoad(Box<crate::FileProblem>),
+    /// It could not be written as TOML to be looked at: the writer's words.
+    #[error("{detail}")]
+    Unserializable { detail: String },
     #[error("{}: {source}", file.display())]
     Io { file: PathBuf, source: io::Error },
 }
@@ -111,7 +115,7 @@ pub fn check_item(
     item: &ItemText,
 ) -> Result<CheckedItem, TransferFileError> {
     let file = personal_item_path(personal, kind, &item.name)?;
-    let problem = |problem: crate::FileProblem| TransferFileError::DoesNotLoad(problem.to_string());
+    let problem = |problem: crate::FileProblem| TransferFileError::DoesNotLoad(Box::new(problem));
     Ok(match kind {
         ItemKind::Server => {
             CheckedItem::Server(Box::new(parse_server(&file, &item.text).map_err(problem)?))
@@ -149,7 +153,7 @@ pub fn used_item(
     written: &BTreeMap<String, String>,
 ) -> Result<UsedItem, TransferFileError> {
     let does_not_load =
-        |problem: crate::FileProblem| TransferFileError::DoesNotLoad(problem.to_string());
+        |problem: crate::FileProblem| TransferFileError::DoesNotLoad(Box::new(problem));
     let file = personal_item_path(personal, ItemKind::Server, &item.name)?;
     let server = parse_server(&file, &item.text).map_err(does_not_load)?;
     let mut folders: Vec<(PathBuf, FolderFile)> = Vec::new();
@@ -184,7 +188,9 @@ pub fn used_item(
         .origin(&Field::Password)
         .is_some_and(|origin| kept_here.iter().any(|kept| kept == origin));
     let names_environment = toml::to_string(inherited.server())
-        .map_err(|error| TransferFileError::DoesNotLoad(error.to_string()))?
+        .map_err(|error| TransferFileError::Unserializable {
+            detail: error.to_string(),
+        })?
         .contains("${env:");
     Ok(UsedItem {
         server: Box::new(inherited.server().clone()),

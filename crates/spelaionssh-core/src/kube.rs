@@ -49,11 +49,28 @@ const REQUEST_TIMEOUT: &str = "--request-timeout=20s";
 /// The most of `kubectl`'s own message that is kept.
 const MESSAGE_KEPT: usize = 2048;
 
+/// Why `kubectl` could not be run (SSH-236).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum KubectlMissing {
+    /// The settings name something that cannot be a program.
+    #[error("`{program}` is not a program")]
+    NotAProgram { program: String },
+    /// It is not on this machine.
+    #[error(transparent)]
+    Missing(crate::tools::ProgramMissing),
+    /// The host that runs it has no `kubectl` on its `PATH`.
+    #[error("the host has no kubectl on its PATH")]
+    NotOnHost,
+    /// The system did not start it: its words.
+    #[error("{program} could not start: {detail}")]
+    DidNotStart { program: String, detail: String },
+}
+
 /// Why a listing is not there, in the person's terms; `message` is `kubectl`'s own.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum KubeError {
     #[error("kubectl is not on this machine ({why}): install it, or set its path in the settings")]
-    NotInstalled { why: String },
+    NotInstalled { why: KubectlMissing },
     #[error("`{name}` cannot be a {what}: nothing was run")]
     BadName { what: KubeName, name: String },
     /// The host that runs `kubectl` is not an SSH server.
@@ -72,9 +89,15 @@ pub enum KubeError {
     Unreachable { message: String },
     #[error("kubectl did not answer within {} s, and was stopped", LIMIT.as_secs())]
     TimedOut,
-    /// The host whose `kubectl` runs it was not reached, or took no more sessions.
+    /// The host whose `kubectl` runs it was not reached.
+    #[error("the host that runs kubectl was not reached: {unreached}")]
+    HostUnavailable { unreached: crate::Unreached },
+    /// A container's name or command was refused where a pod's was expected.
+    #[error("the host that runs kubectl was not reached: {0}")]
+    Container(Box<crate::containers::ContainerError>),
+    /// The host whose `kubectl` runs it took no more sessions: the transport's words.
     #[error("the host that runs kubectl was not reached: {message}")]
-    HostUnavailable { message: String },
+    HostFull { message: String },
     #[error("kubectl failed: {message}")]
     Failed { message: String },
     /// A port-forward runs this machine's `kubectl`, never a host's: it would listen on the
@@ -258,12 +281,14 @@ impl Kubectl {
     pub fn new(program: &str, kubeconfig: Option<PathBuf>) -> Result<Self, KubeError> {
         if program.trim().is_empty() || program.chars().any(char::is_control) {
             return Err(KubeError::NotInstalled {
-                why: format!("`{program}` is not a program"),
+                why: KubectlMissing::NotAProgram {
+                    program: program.to_owned(),
+                },
             });
         }
         let program = crate::tools::find_program(program.trim()).map_err(|missing| {
             KubeError::NotInstalled {
-                why: missing.to_string(),
+                why: KubectlMissing::Missing(missing),
             }
         })?;
         Ok(Self {
@@ -606,14 +631,16 @@ async fn run_for_agent(
     let ran = core
         .agent_ran(connection, &command, Vec::new(), limits)
         .await
-        .map_err(|message| KubeError::HostUnavailable { message })?;
+        .map_err(|message| KubeError::HostUnavailable {
+            unreached: crate::Unreached::for_agent(message),
+        })?;
     if ran.timed_out {
         return Err(KubeError::TimedOut);
     }
     match ran.exit {
         crate::agents::CommandExit::Status(0) => Ok(ran.stdout),
         crate::agents::CommandExit::Status(NOT_FOUND) => Err(KubeError::NotInstalled {
-            why: "the host has no kubectl on its PATH".into(),
+            why: KubectlMissing::NotOnHost,
         }),
         crate::agents::CommandExit::Status(_)
         | crate::agents::CommandExit::Signal(_)
@@ -733,7 +760,10 @@ async fn run_here(
         Err(_) => return Err(KubeError::TimedOut),
         Ok(Err(error)) => {
             return Err(KubeError::NotInstalled {
-                why: format!("{} could not start: {error}", program.display()),
+                why: KubectlMissing::DidNotStart {
+                    program: program.display().to_string(),
+                    detail: error.to_string(),
+                },
             });
         }
         Ok(Ok(output)) => output,
@@ -764,12 +794,15 @@ async fn run_on_host(
         .await
         .map_err(|_| KubeError::TimedOut)?
         .map_err(|error| match error {
-            crate::containers::ContainerError::Unavailable(message)
-            | crate::containers::ContainerError::NoFreeSession(message) => {
-                KubeError::HostUnavailable { message }
+            crate::containers::ContainerError::Unavailable(unreached) => {
+                KubeError::HostUnavailable { unreached }
+            }
+            crate::containers::ContainerError::NoFreeSession(message) => {
+                KubeError::HostFull { message }
             }
             crate::containers::ContainerError::NotSsh => KubeError::NotSsh,
             crate::containers::ContainerError::Unresolved(error) => KubeError::Unresolved(error),
+            crate::containers::ContainerError::Kube(error) => *error,
             other @ (crate::containers::ContainerError::InvalidName { .. }
             | crate::containers::ContainerError::NotHere { .. }
             | crate::containers::ContainerError::EngineStopped { .. }
@@ -781,7 +814,7 @@ async fn run_on_host(
     match ran.status {
         Some(0) => Ok(ran.stdout),
         Some(NOT_FOUND) => Err(KubeError::NotInstalled {
-            why: "the host has no kubectl on its PATH".into(),
+            why: KubectlMissing::NotOnHost,
         }),
         Some(_) | None => Err(classify(&String::from_utf8_lossy(&ran.stderr))),
     }

@@ -251,6 +251,65 @@ const FAILURES = [
     { kind: "savedContainer", problem: { kind: "notFound", engine: "docker", by, containers: [] } },
     { kind: "savedContainer", problem: { kind: "several", by, containers: ["app", "talker"] } },
   ]),
+  // SSH-236: what failed at a hop, on the route, connecting to a hop, or reading a password.
+  { kind: "hop", hop, problem: { kind: "said", detail: "early eof" } },
+  { kind: "hop", hop, problem: { kind: "key", problem: { kind: "wrongPassphrase", path: "/home/ops/.ssh/id_rsa", asked: 3 } } },
+  {
+    kind: "hop",
+    hop,
+    problem: {
+      kind: "knownHostsLine",
+      file: "/home/ops/.ssh/known_hosts",
+      line: 4,
+      problem: { kind: "certificate", problem: { kind: "notForHost", host: "web-1", principals: ["db-1", "db-2"] } },
+    },
+  },
+  { kind: "hop", hop, problem: { kind: "channel", step: { kind: "ask", request: { kind: "subsystem", name: "sftp" } }, detail: "Failure" } },
+  { kind: "hop", hop, problem: { kind: "refused", request: { kind: "variable", name: "LANG" } } },
+  { kind: "route", problem: { kind: "down", hop, problem: { kind: "connectionEnded" } } },
+  { kind: "route", problem: { kind: "knockThroughProxy" } },
+  {
+    kind: "connect",
+    hop,
+    problem: {
+      kind: "noCommonAlgorithm",
+      algorithm: "keyExchange",
+      server: ["diffie-hellman-group1-sha1"],
+      ours: ["curve25519-sha256"],
+      legacy: ["diffie-hellman-group1-sha1"],
+      switch: "off",
+    },
+  },
+  {
+    kind: "connect",
+    hop,
+    problem: { kind: "noCommonAlgorithm", algorithm: "cipher", server: ["3des-cbc"], ours: ["aes256-gcm@openssh.com"], legacy: [], switch: null },
+  },
+  {
+    kind: "connect",
+    hop,
+    problem: {
+      kind: "commandSaid",
+      problem: { kind: "command", problem: { kind: "notLaunched", program: "cloudflared", detail: "Access is denied. (os error 5)" } },
+      said: "tunnel closed",
+    },
+  },
+  {
+    kind: "secrets",
+    problem: {
+      kind: "program",
+      whose: { kind: "hop", number: 2, host: "web-1" },
+      program: "command",
+      how: { kind: "exited", program: "pass", status: "exit code: 1" },
+      output: "gpg: decryption failed",
+    },
+  },
+  { kind: "secrets", problem: { kind: "keychain", whose: { kind: "proxy", host: "proxy.corp" }, problem: { kind: "unavailable" } } },
+  { kind: "coreClosing" },
+  { kind: "beforeConnect", tool: "vpn-up", problem: { kind: "programMissing", missing: { kind: "notOnPath", program: "openvpn" } } },
+  { kind: "beforeConnect", tool: "vpn-up", problem: { kind: "didNotStart", program: "openvpn", detail: "Access is denied. (os error 5)" } },
+  { kind: "beforeConnect", tool: "vpn-up", problem: { kind: "arguments", problem: { kind: "becomesOption", argument: "-x" } } },
+  { kind: "beforeConnect", tool: "vpn-up", problem: { kind: "onlyWhenStarted", connection: "web" } },
 ];
 
 /** A `t` over a locale's texts that fails on a key it lacks and leaves no placeholder. */

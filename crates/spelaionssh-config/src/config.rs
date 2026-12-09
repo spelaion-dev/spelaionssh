@@ -11,6 +11,10 @@ use crate::clusters::{
 };
 use crate::folder::{self, SERVERS_DIR, TEAM_DIR};
 use crate::inherit::{Field, InheritedServer, inherit};
+use crate::invalid::{
+    ConnectionProblem, InvalidConnection, InvalidProfile, Section, ServerProblem, TunnelProblem,
+    VariableLabel, VariableProblem,
+};
 use crate::model::PasswordRef;
 use crate::model::{
     FolderFile, ForwardEntry, ForwardKind, Protocol, ServerFile, parse_folder, parse_server,
@@ -106,9 +110,9 @@ pub enum ProfileResolveError {
     #[error("these values are missing: {}", names.join(", "))]
     MissingVariables { names: Vec<String> },
 
-    /// The profile does not make a usable route; `message` names the file.
-    #[error("{message}")]
-    Invalid { message: String },
+    /// The profile does not make a usable route; `problem` names the file.
+    #[error("{problem}")]
+    Invalid { problem: InvalidProfile },
 }
 
 #[derive(Debug, Clone)]
@@ -576,12 +580,14 @@ impl Config {
         let entry = self
             .entry(key)
             .ok_or_else(|| ResolveError::NotFound { key: key.clone() })?;
-        let message = match &entry.state {
+        let problem = match &entry.state {
             EntryState::Loaded(server) => match self.inherit(entry, server) {
                 Ok(inherited) => return Ok(inherited),
-                Err(message) => message,
+                Err(problem) => problem,
             },
-            EntryState::Broken(problem) => problem.to_string(),
+            EntryState::Broken(problem) => {
+                InvalidConnection::DoesNotLoad(Box::new(problem.clone()))
+            }
             EntryState::Unreachable { .. } => {
                 return Err(ResolveError::Unreachable {
                     folder: key.folder.clone().unwrap_or_else(|| FolderRoot::new("")),
@@ -590,13 +596,17 @@ impl Config {
         };
         Err(ResolveError::Invalid {
             key: key.clone(),
-            message,
+            problem,
         })
     }
 
     /// The folder files above `entry`, from `servers/` down, applied to its file; or why one
     /// of them does not load.
-    fn inherit(&self, entry: &Entry, server: &ServerFile) -> Result<InheritedServer, String> {
+    fn inherit(
+        &self,
+        entry: &Entry,
+        server: &ServerFile,
+    ) -> Result<InheritedServer, InvalidConnection> {
         let mut folders = Vec::new();
         for path in folders_above(&entry.key.id) {
             let Some(found) = self.folder(entry.key.folder.as_ref(), &path) else {
@@ -605,10 +615,9 @@ impl Config {
             match &found.state {
                 FolderState::Loaded(folder) => folders.push((found.file.as_path(), &**folder)),
                 FolderState::Broken(problem) => {
-                    return Err(format!(
-                        "{problem}; that folder's defaults apply to this server, which is not \
-                         used until the file loads"
-                    ));
+                    return Err(InvalidConnection::FolderDoesNotLoad(Box::new(
+                        problem.clone(),
+                    )));
                 }
             }
         }
@@ -748,13 +757,19 @@ impl Config {
         let entry = self
             .entry(key)
             .ok_or_else(|| ResolveError::NotFound { key: key.clone() })?;
-        let invalid = |problems: Vec<String>| ResolveError::Invalid {
+        let invalid = |problems: Vec<ConnectionProblem>| ResolveError::Invalid {
             key: key.clone(),
-            message: format!("{}: {}", entry.file.display(), problems.join("; ")),
+            problem: InvalidConnection::Problems {
+                file: entry.file.clone(),
+                problems,
+            },
         };
         // Refused before anything of a team folder's file is read further, trusted or not.
         if key.folder.is_some() {
-            return Err(invalid(vec![LOCAL_IN_TEAM_FOLDER.to_owned()]));
+            return Err(invalid(vec![own_problem(
+                Field::Protocol,
+                ServerProblem::LocalInTeamFolder,
+            )]));
         }
         let inherited = self.inherited(key)?;
         let EntryState::Loaded(own) = &entry.state else {
@@ -762,9 +777,10 @@ impl Config {
         };
         let server = inherited.server();
         if server.protocol != Some(Protocol::Local) {
-            return Err(invalid(vec![
-                "it is not a local shell: its file says no `protocol = \"local\"`".to_owned(),
-            ]));
+            return Err(invalid(vec![own_problem(
+                Field::Protocol,
+                ServerProblem::NotALocalShell,
+            )]));
         }
         let mut problems = Problems {
             inherited: &inherited,
@@ -776,16 +792,16 @@ impl Config {
             Some(label) => match resolve_type(label, &[], &self.types) {
                 Ok(environment) => environment,
                 Err(TypeRefusal::Unknown { id, .. }) => {
-                    problems.push(
-                        Field::Env,
-                        format!("`env = \"{id}\"` is no environment type"),
-                    );
+                    problems.push(Field::Env, ServerProblem::EnvNotAType { id });
                     None
                 }
                 Err(TypeRefusal::Broken(problem)) => {
                     problems.push(
                         Field::Env,
-                        format!("`env = \"{label}\"` needs the environment types, and {problem}"),
+                        ServerProblem::EnvTypesDoNotLoad {
+                            label: label.to_owned(),
+                            problem: Box::new(problem),
+                        },
                     );
                     None
                 }
@@ -793,13 +809,7 @@ impl Config {
         };
         let mut terminal = terminal_options(server, &mut problems);
         if !problems.list.is_empty() {
-            return Err(invalid(
-                problems
-                    .list
-                    .into_iter()
-                    .map(|(_, message)| message)
-                    .collect(),
-            ));
+            return Err(invalid(problems.list));
         }
         let names_type = server
             .terminal
@@ -864,9 +874,9 @@ impl Config {
         if inherited.server().protocol == Some(Protocol::Local) {
             return Err(ResolveError::LocalShell { key: key.clone() });
         }
-        let invalid = |problems: Vec<String>| ResolveError::Invalid {
+        let invalid = |problem: InvalidConnection| ResolveError::Invalid {
             key: key.clone(),
-            message: format!("{}: {}", entry.file.display(), problems.join("; ")),
+            problem,
         };
         // Every variable first, the server's and its profile's, all the missing ones together,
         // before anything else is read: no secret reference is given out before the values are
@@ -887,23 +897,34 @@ impl Config {
             match self.find_profile(key.folder.as_ref(), name) {
                 Ok(found) => {
                     let mut profile = found.profile.clone();
-                    let label = format!("network profile `{name}`");
                     for (field, text) in profiles::texts_mut(&mut profile) {
-                        if let Some(value) =
-                            replacer.replace(&format!("{label}, {field}"), "", text)
-                        {
+                        let label = VariableLabel::Profile {
+                            name: name.to_owned(),
+                            text: field,
+                        };
+                        if let Some(value) = replacer.replace(label, None, text) {
                             *text = value;
                         }
                     }
-                    route = Some(profiles::route_of(
-                        &profile,
-                        &found.file,
-                        &found.base,
-                        found.layer.as_ref(),
-                        &found.name,
-                    ));
+                    route = Some(
+                        profiles::route_of(
+                            &profile,
+                            &found.base,
+                            found.layer.as_ref(),
+                            &found.name,
+                        )
+                        .map_err(|problems| {
+                            problems
+                                .into_iter()
+                                .map(|problem| ServerProblem::Route {
+                                    file: found.file.clone(),
+                                    problem,
+                                })
+                                .collect()
+                        }),
+                    );
                 }
-                Err(message) => route = Some(Err(vec![message])),
+                Err(problem) => route = Some(Err(vec![ServerProblem::Tunnel(problem)])),
             }
         }
         if !replacer.missing.is_empty() {
@@ -912,7 +933,10 @@ impl Config {
             });
         }
         if !replacer.problems.is_empty() {
-            return Err(invalid(replacer.problems));
+            return Err(invalid(InvalidConnection::Variables {
+                file: entry.file.clone(),
+                problems: replacer.problems,
+            }));
         }
         let teams: Vec<&TypesLayer> = key
             .folder
@@ -920,7 +944,7 @@ impl Config {
             .and_then(|folder| self.team_types(folder))
             .into_iter()
             .collect();
-        let mut resolved = resolve_server(
+        let mut resolved = check_server(
             key,
             &inherited.with_server(replaced),
             &teams,
@@ -928,7 +952,12 @@ impl Config {
             route,
             self.network_defaults,
         )
-        .map_err(invalid)?;
+        .map_err(|problems| {
+            invalid(InvalidConnection::Problems {
+                file: entry.file.clone(),
+                problems,
+            })
+        })?;
         // A team server checks keys against its own folder's file, a personal one against every
         // open folder's (SpelaionDB's ADR-022 and ADR-075).
         resolved.team_known_hosts = match &key.folder {
@@ -999,7 +1028,7 @@ impl Config {
         &self,
         layer: Option<&FolderRoot>,
         name: &str,
-    ) -> Result<FoundRoute<'_>, String> {
+    ) -> Result<FoundRoute<'_>, TunnelProblem> {
         let entry = |layer: Option<&FolderRoot>| {
             self.profiles
                 .iter()
@@ -1019,42 +1048,38 @@ impl Config {
                         [] => None,
                         [only] => Some(*only),
                         several => {
-                            let folders: Vec<String> = several
-                                .iter()
-                                .filter_map(|entry| entry.layer.as_ref())
-                                .map(ToString::to_string)
-                                .collect();
-                            return Err(format!(
-                                "`tunnel = \"{name}\"`: several open team folders have a network \
-                                 profile of that name ({}); it is refused rather than one picked: \
-                                 copy the one you mean to your personal folder",
-                                folders.join(", ")
-                            ));
+                            return Err(TunnelProblem::Several {
+                                name: name.to_owned(),
+                                folders: several
+                                    .iter()
+                                    .filter_map(|entry| entry.layer.clone())
+                                    .collect(),
+                            });
                         }
                     }
                 }
             },
         };
         let Some(found) = found else {
-            return Err(format!(
-                "`tunnel = \"{name}\"`: there is no network profile of that name in {}",
-                self.personal.join(TUNNELS_DIR).display()
-            ));
+            return Err(TunnelProblem::NotFound {
+                name: name.to_owned(),
+                folder: self.personal.join(TUNNELS_DIR),
+            });
         };
         if let Some(folder) = &found.layer {
             // Nothing of a team folder is used before it is trusted, nor once it changed.
             let Some(trusted) = self.trust.folder(folder) else {
-                return Err(format!(
-                    "`tunnel = \"{name}\"`: the network profile is in the team folder {folder}, \
-                     which is not trusted yet"
-                ));
+                return Err(TunnelProblem::Untrusted {
+                    name: name.to_owned(),
+                    folder: folder.clone(),
+                });
             };
             let now = found.state.as_ref().ok().map(snapshot_of_profile);
             if now.is_some() && trusted.profiles.get(name) != now.as_ref() {
-                return Err(format!(
-                    "`tunnel = \"{name}\"`: the network profile in the team folder {folder} \
-                     changed since it was trusted: review it first"
-                ));
+                return Err(TunnelProblem::Changed {
+                    name: name.to_owned(),
+                    folder: folder.clone(),
+                });
             }
         }
         let base = match &found.layer {
@@ -1069,10 +1094,7 @@ impl Config {
                 layer: found.layer.clone(),
                 name: found.name.clone(),
             }),
-            Err(problem) => Err(format!(
-                "{problem}; that network profile is the server's route, which is not used until \
-                 the file loads"
-            )),
+            Err(problem) => Err(TunnelProblem::DoesNotLoad(Box::new(problem.clone()))),
         }
     }
 
@@ -1790,7 +1812,7 @@ impl Config {
             Ok(profile) => profile.clone(),
             Err(problem) => {
                 return Err(ProfileResolveError::Invalid {
-                    message: problem.to_string(),
+                    problem: InvalidProfile::DoesNotLoad(Box::new(problem.clone())),
                 });
             }
         };
@@ -1800,9 +1822,12 @@ impl Config {
             missing: Vec::new(),
             problems: Vec::new(),
         };
-        let label = format!("network profile `{name}`");
         for (field, text) in profiles::texts_mut(&mut profile) {
-            if let Some(value) = replacer.replace(&format!("{label}, {field}"), "", text) {
+            let label = VariableLabel::Profile {
+                name: name.to_owned(),
+                text: field,
+            };
+            if let Some(value) = replacer.replace(label, None, text) {
                 *text = value;
             }
         }
@@ -1813,14 +1838,20 @@ impl Config {
         }
         if !replacer.problems.is_empty() {
             return Err(ProfileResolveError::Invalid {
-                message: format!("{}: {}", entry.file.display(), replacer.problems.join("; ")),
+                problem: InvalidProfile::Variables {
+                    file: entry.file.clone(),
+                    problems: replacer.problems,
+                },
             });
         }
-        profiles::route_of(&profile, &entry.file, &self.personal, None, &entry.name).map_err(
-            |problems| ProfileResolveError::Invalid {
-                message: problems.join("; "),
-            },
-        )
+        profiles::route_of(&profile, &self.personal, None, &entry.name).map_err(|problems| {
+            ProfileResolveError::Invalid {
+                problem: InvalidProfile::Route {
+                    file: entry.file.clone(),
+                    problems,
+                },
+            }
+        })
     }
 
     /// The servers whose route is the personal network profile `name`: every personal server
@@ -2178,12 +2209,21 @@ fn display_name(id: &ConnectionId, server: &ServerFile) -> String {
     })
 }
 
-/// ` (from <folder file>)` when `field`'s value came from a folder above, else nothing: a
+/// The folder file `field`'s value came from when it came from a folder above, else `None`: a
 /// problem names the file to change.
-fn from(inherited: &InheritedServer, field: &Field) -> String {
+fn origin_of(inherited: &InheritedServer, field: &Field) -> Option<PathBuf> {
     match inherited.origin(field) {
-        Some(origin) if inherited.is_inherited(field) => format!(" (from {})", origin.display()),
-        Some(_) | None => String::new(),
+        Some(origin) if inherited.is_inherited(field) => Some(origin.to_path_buf()),
+        Some(_) | None => None,
+    }
+}
+
+/// A problem about `field` that names no folder file.
+fn own_problem(field: Field, problem: ServerProblem) -> ConnectionProblem {
+    ConnectionProblem {
+        field: Some(field),
+        from: None,
+        problem,
     }
 }
 
@@ -2191,14 +2231,27 @@ fn from(inherited: &InheritedServer, field: &Field) -> String {
 /// is not the server's own, with the field it is about (`check` points at its line).
 struct Problems<'a> {
     inherited: &'a InheritedServer,
-    list: Vec<(Option<Field>, String)>,
+    list: Vec<ConnectionProblem>,
 }
 
 impl Problems<'_> {
-    fn push(&mut self, field: Field, message: impl Into<String>) {
-        let message = message.into();
-        let from = from(self.inherited, &field);
-        self.list.push((Some(field), format!("{message}{from}")));
+    /// A problem about `field`, naming the folder file its value came from.
+    fn push(&mut self, field: Field, problem: ServerProblem) {
+        let from = origin_of(self.inherited, &field);
+        self.list.push(ConnectionProblem {
+            field: Some(field),
+            from,
+            problem,
+        });
+    }
+
+    /// A problem about no one field (a table, the file as a whole).
+    fn push_unowned(&mut self, problem: ServerProblem) {
+        self.list.push(ConnectionProblem {
+            field: None,
+            from: None,
+            problem,
+        });
     }
 }
 
@@ -2283,7 +2336,7 @@ pub(crate) struct Replacer<'a> {
     environment: &'a dyn Fn(&str) -> Option<String>,
     /// `user.<name>`.
     pub(crate) missing: Vec<String>,
-    pub(crate) problems: Vec<String>,
+    pub(crate) problems: Vec<VariableProblem>,
 }
 
 impl<'a> Replacer<'a> {
@@ -2301,12 +2354,18 @@ impl<'a> Replacer<'a> {
 
     /// `text` with its variables replaced, once: a value is never read again as a variable.
     /// `None` when one is missing or the text is malformed (said in `missing` or `problems`).
-    /// `label` names the field; `from` is appended to a problem (the folder file).
-    pub(crate) fn replace(&mut self, label: &str, from: &str, text: &str) -> Option<String> {
+    /// `label` names the field; `from` is the folder file it came from, if not its own.
+    pub(crate) fn replace(
+        &mut self,
+        label: VariableLabel,
+        from: Option<PathBuf>,
+        text: &str,
+    ) -> Option<String> {
         let pieces = match vars::parse(text) {
             Ok(pieces) => pieces,
             Err(error) => {
-                self.problems.push(format!("`{label}`: {error}{from}"));
+                self.problems
+                    .push(VariableProblem::Malformed { label, from, error });
                 return None;
             }
         };
@@ -2328,9 +2387,12 @@ impl<'a> Replacer<'a> {
                     },
                     UserVariables::Broken(problem) => {
                         complete = false;
-                        self.problems.push(format!(
-                            "`{label}` names `${{user.{name}}}`{from}, and {problem}"
-                        ));
+                        self.problems.push(VariableProblem::UserFileDoesNotLoad {
+                            label: label.clone(),
+                            from: from.clone(),
+                            name: name.to_owned(),
+                            problem: Box::new(problem.clone()),
+                        });
                     }
                 },
                 Piece::Env(name) => {
@@ -2338,10 +2400,11 @@ impl<'a> Replacer<'a> {
                         Some(value) => out.push_str(&value),
                         None => {
                             complete = false;
-                            self.problems.push(format!(
-                            "`{label}` names `${{env:{name}}}`{from}, and the app's environment \
-                             has no {name}"
-                        ));
+                            self.problems.push(VariableProblem::NotInEnvironment {
+                                label: label.clone(),
+                                from: from.clone(),
+                                name: name.to_owned(),
+                            });
                         }
                     }
                 }
@@ -2360,8 +2423,8 @@ fn replace_variables(
     let mut server = inherited.server().clone();
     let mut incomplete = Vec::new();
     for (field, text) in texts_mut(&mut server) {
-        let from = from(inherited, &field);
-        match replacer.replace(&field.to_string(), &from, text) {
+        let from = origin_of(inherited, &field);
+        match replacer.replace(VariableLabel::Server(field.clone()), from, text) {
             Some(value) => *text = value,
             None => incomplete.push(field),
         }
@@ -2369,31 +2432,21 @@ fn replace_variables(
     (server, incomplete)
 }
 
-/// A server with its folders' defaults applied and its variables replaced, or every reason it
-/// is not valid. `types` is the personal layer of environment types, `team_types` the layers
-/// of the trusted folders the server sees.
-fn resolve_server(
-    key: &ConnectionKey,
-    inherited: &InheritedServer,
-    team_types: &[&TypesLayer],
-    types: &TypesLayer,
-    route: Option<Result<(ResolvedRoute, NetworkOptions), Vec<String>>>,
-    network_defaults: NetworkOptions,
-) -> Result<ResolvedConnection, Vec<String>> {
-    check_server(key, inherited, team_types, types, route, network_defaults)
-        .map_err(|problems| problems.into_iter().map(|(_, message)| message).collect())
-}
+/// A server's route as [`check_server`] takes it: the network profile's, or why it cannot be one.
+pub(crate) type RouteOutcome = Result<(ResolvedRoute, NetworkOptions), Vec<ServerProblem>>;
 
-/// [`resolve_server`], with each reason's field when it is about one: `check` points at the
-/// line that says it.
+/// A server with its folders' defaults applied and its variables replaced, or every reason it
+/// is not valid, each with its field when it is about one (`check` points at the line that
+/// says it). `types` is the personal layer of environment types, `team_types` the layers of the
+/// trusted folders the server sees.
 pub(crate) fn check_server(
     key: &ConnectionKey,
     inherited: &InheritedServer,
     team_types: &[&TypesLayer],
     types: &TypesLayer,
-    route: Option<Result<(ResolvedRoute, NetworkOptions), Vec<String>>>,
+    route: Option<RouteOutcome>,
     network_defaults: NetworkOptions,
-) -> Result<ResolvedConnection, Vec<(Option<Field>, String)>> {
+) -> Result<ResolvedConnection, Vec<ConnectionProblem>> {
     let server = inherited.server();
     let mut problems = Problems {
         inherited,
@@ -2405,9 +2458,9 @@ pub(crate) fn check_server(
         // A local shell is opened by `Config::resolve_local`, never as a server: only a team
         // folder's reaches this (`check`), and a team folder cannot hold one.
         Protocol::Local => {
-            return Err(vec![(
-                Some(Field::Protocol),
-                LOCAL_IN_TEAM_FOLDER.to_owned(),
+            return Err(vec![own_problem(
+                Field::Protocol,
+                ServerProblem::LocalInTeamFolder,
             )]);
         }
     };
@@ -2419,24 +2472,21 @@ pub(crate) fn check_server(
             Err(TypeRefusal::Unknown { id, known }) => {
                 problems.push(
                     Field::Env,
-                    format!(
-                        "`env = \"{label}\"` names no environment type: `{id}` is not one of {}",
-                        known
-                            .iter()
-                            .map(|known| format!("`{known}`"))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ),
+                    ServerProblem::EnvUnknown {
+                        label: label.to_owned(),
+                        id,
+                        known,
+                    },
                 );
                 None
             }
             Err(TypeRefusal::Broken(problem)) => {
                 problems.push(
                     Field::Env,
-                    format!(
-                        "`env = \"{label}\"` needs the environment types, and {problem}; a \
-                         server with a type waits until the file loads"
-                    ),
+                    ServerProblem::EnvTypesDoNotLoadYet {
+                        label: label.to_owned(),
+                        problem: Box::new(problem),
+                    },
                 );
                 None
             }
@@ -2445,11 +2495,11 @@ pub(crate) fn check_server(
 
     let host = server.host.trim();
     if host.is_empty() {
-        problems.push(Field::Host, "`host` is empty");
+        problems.push(Field::Host, ServerProblem::Empty { field: Field::Host });
     }
     let port = match server.port {
         Some(0) => {
-            problems.push(Field::Port, "`port` is 0");
+            problems.push(Field::Port, ServerProblem::Zero { field: Field::Port });
             0
         }
         Some(port) => port,
@@ -2492,47 +2542,23 @@ pub(crate) fn check_server(
         RemoteProtocol::Telnet => {
             // Only the server's own file can say these here: a folder's SSH-only defaults do
             // not reach a Telnet server.
-            for (field, name, written) in [
-                (Field::User, "user", server.user.is_some()),
-                (Field::Auth, "auth", server.auth.is_some()),
-                (
-                    Field::IdentityFile,
-                    "identity_file",
-                    server.identity_file.is_some(),
-                ),
-                (
-                    Field::Certificate,
-                    "certificate",
-                    server.certificate.is_some(),
-                ),
-                (Field::Password, "password", server.password.is_some()),
-                (
-                    Field::LegacyAlgorithms,
-                    "legacy_algorithms",
-                    server.legacy_algorithms.is_some(),
-                ),
+            for (field, written) in [
+                (Field::User, server.user.is_some()),
+                (Field::Auth, server.auth.is_some()),
+                (Field::IdentityFile, server.identity_file.is_some()),
+                (Field::Certificate, server.certificate.is_some()),
+                (Field::Password, server.password.is_some()),
+                (Field::LegacyAlgorithms, server.legacy_algorithms.is_some()),
             ] {
                 if written {
-                    problems.push(
-                        field,
-                        format!(
-                            "`{name}` is not for a Telnet server: the device asks, and the person answers"
-                        ),
-                    );
+                    problems.push(field.clone(), ServerProblem::NotForTelnet { field });
                 }
             }
             if server.session.is_some() {
-                problems.list.push((
-                    None,
-                    "`[session]` is not for a Telnet server: the device asks, and the person answers"
-                        .into(),
-                ));
+                problems.push_unowned(ServerProblem::SessionNotForTelnet);
             }
             if server.files.is_some() {
-                problems.list.push((
-                    None,
-                    "`[files]` is not for a Telnet server: it has no file transfer".into(),
-                ));
+                problems.push_unowned(ServerProblem::FilesNotForTelnet);
             }
             ResolvedEndpoint::Telnet {
                 host: host.to_owned(),
@@ -2547,7 +2573,7 @@ pub(crate) fn check_server(
     if start_directory.is_some_and(str::is_empty) {
         problems.push(
             Field::SessionStartDirectory,
-            "`session.start_directory` is empty: `~` is the home directory",
+            ServerProblem::StartDirectoryEmpty,
         );
     }
     let login_commands = server
@@ -2559,16 +2585,12 @@ pub(crate) fn check_server(
         if line.trim().is_empty() {
             problems.push(
                 Field::SessionLoginCommands,
-                format!("`session.login_commands`: command {} is empty", index + 1),
+                ServerProblem::LoginCommandEmpty { number: index + 1 },
             );
         } else if line.chars().any(|c| c.is_control() && c != '\t') {
             problems.push(
                 Field::SessionLoginCommands,
-                format!(
-                    "`session.login_commands`: command {} has a line break or another control \
-                     character: each command is one line",
-                    index + 1
-                ),
+                ServerProblem::LoginCommandControlCharacter { number: index + 1 },
             );
         }
     }
@@ -2621,82 +2643,47 @@ pub(crate) fn check_server(
     })
 }
 
-/// Why a team folder's local shell is refused (SSH-108, ADR-015).
-pub(crate) const LOCAL_IN_TEAM_FOLDER: &str = "`protocol = \"local\"` opens a program of this \
-     computer, and only the personal folder can name one: a team folder cannot hold a local shell";
-
 /// What a local shell's own file says that is not for one: everything only a server has.
 fn local_shell_problems(own: &ServerFile, problems: &mut Problems<'_>) {
-    let not_for_local = |name: &str| format!("`{name}` is not for a local shell: it has no server");
-    for (field, name, written) in [
-        (Field::Host, "host", !own.host.trim().is_empty()),
-        (Field::Port, "port", own.port.is_some()),
-        (Field::User, "user", own.user.is_some()),
-        (Field::Auth, "auth", own.auth.is_some()),
-        (
-            Field::IdentityFile,
-            "identity_file",
-            own.identity_file.is_some(),
-        ),
-        (Field::Certificate, "certificate", own.certificate.is_some()),
-        (Field::Password, "password", own.password.is_some()),
-        (Field::Tunnel, "tunnel", own.tunnel.is_some()),
-        (
-            Field::KeepaliveInterval,
-            "keepalive_interval",
-            own.keepalive_interval.is_some(),
-        ),
-        (
-            Field::KeepaliveCount,
-            "keepalive_count",
-            own.keepalive_count.is_some(),
-        ),
-        (
-            Field::ConnectTimeout,
-            "connect_timeout",
-            own.connect_timeout.is_some(),
-        ),
-        (Field::Knock, "knock", own.knock.is_some()),
-        (
-            Field::KnockPauseMs,
-            "knock_pause_ms",
-            own.knock_pause_ms.is_some(),
-        ),
-        (
-            Field::LegacyAlgorithms,
-            "legacy_algorithms",
-            own.legacy_algorithms.is_some(),
-        ),
-        (Field::Tools, "tools", own.tools.is_some()),
-        (
-            Field::BeforeConnect,
-            "before_connect",
-            own.before_connect.is_some(),
-        ),
-        (Field::Forwards, "forwards", own.forwards.is_some()),
+    for (field, written) in [
+        (Field::Host, !own.host.trim().is_empty()),
+        (Field::Port, own.port.is_some()),
+        (Field::User, own.user.is_some()),
+        (Field::Auth, own.auth.is_some()),
+        (Field::IdentityFile, own.identity_file.is_some()),
+        (Field::Certificate, own.certificate.is_some()),
+        (Field::Password, own.password.is_some()),
+        (Field::Tunnel, own.tunnel.is_some()),
+        (Field::KeepaliveInterval, own.keepalive_interval.is_some()),
+        (Field::KeepaliveCount, own.keepalive_count.is_some()),
+        (Field::ConnectTimeout, own.connect_timeout.is_some()),
+        (Field::Knock, own.knock.is_some()),
+        (Field::KnockPauseMs, own.knock_pause_ms.is_some()),
+        (Field::LegacyAlgorithms, own.legacy_algorithms.is_some()),
+        (Field::Tools, own.tools.is_some()),
+        (Field::BeforeConnect, own.before_connect.is_some()),
+        (Field::Forwards, own.forwards.is_some()),
     ] {
         if written {
-            problems.push(field, not_for_local(name));
+            problems.push(field.clone(), ServerProblem::NotForLocal { field });
         }
     }
-    for (name, written) in [
-        ("[session]", own.session.is_some()),
-        ("[files]", own.files.is_some()),
-        ("[container]", own.container.is_some()),
+    for (section, written) in [
+        (Section::Session, own.session.is_some()),
+        (Section::Files, own.files.is_some()),
+        (Section::Container, own.container.is_some()),
     ] {
         if written {
-            problems.list.push((None, not_for_local(name)));
+            problems.push_unowned(ServerProblem::SectionNotForLocal { section });
         }
     }
     match own.program.as_deref().map(str::trim) {
-        Some("") => problems.list.push((None, "`program` is empty".to_owned())),
-        Some(program) if program.chars().any(char::is_control) => problems
-            .list
-            .push((None, "`program` has a control character".to_owned())),
+        Some("") => problems.push_unowned(ServerProblem::ProgramEmpty),
+        Some(program) if program.chars().any(char::is_control) => {
+            problems.push_unowned(ServerProblem::ProgramControlCharacter);
+        }
         Some(_) => {}
-        None if own.args.is_some() => problems
-            .list
-            .push((None, "`args` needs a `program`".to_owned())),
+        None if own.args.is_some() => problems.push_unowned(ServerProblem::ArgsWithoutProgram),
         None => {}
     }
     if own
@@ -2705,10 +2692,7 @@ fn local_shell_problems(own: &ServerFile, problems: &mut Problems<'_>) {
         .flatten()
         .any(|arg| arg.chars().any(char::is_control))
     {
-        problems.list.push((
-            None,
-            "an argument of `args` has a control character".to_owned(),
-        ));
+        problems.push_unowned(ServerProblem::ArgControlCharacter);
     }
 }
 
@@ -2723,12 +2707,12 @@ fn ssh_endpoint(
     let user = match server.user.as_deref().map(str::trim) {
         Some(user) if !user.is_empty() => user.to_owned(),
         Some(_) => {
-            problems.push(Field::User, "`user` is empty");
+            problems.push(Field::User, ServerProblem::Empty { field: Field::User });
             String::new()
         }
         None if opens_in_tool => String::new(),
         None => {
-            problems.push(Field::User, "an SSH server needs a `user`");
+            problems.push(Field::User, ServerProblem::NoUser);
             String::new()
         }
     };
@@ -2737,32 +2721,28 @@ fn ssh_endpoint(
         .clone()
         .unwrap_or_else(|| vec![AuthMethod::Agent]);
     if auth.is_empty() {
-        problems.push(Field::Auth, "`auth` lists no way to authenticate");
+        problems.push(Field::Auth, ServerProblem::NoAuth);
     }
-    let identity_file =
-        server
-            .identity_file
-            .as_deref()
-            .and_then(|path| match expand_home(path, "identity_file") {
-                Ok(path) => Some(path),
-                Err(problem) => {
-                    problems.push(Field::IdentityFile, problem);
-                    None
-                }
-            });
+    let identity_file = server.identity_file.as_deref().and_then(|path| {
+        match expand_home(path, Field::IdentityFile) {
+            Ok(path) => Some(path),
+            Err(problem) => {
+                problems.push(Field::IdentityFile, problem);
+                None
+            }
+        }
+    });
     // The server's own file alone names a certificate (a folder's would sign every server's
     // key with one certificate); without one it is looked for beside the key.
-    let certificate =
-        server
-            .certificate
-            .as_deref()
-            .and_then(|path| match expand_home(path, "certificate") {
-                Ok(path) => Some(path),
-                Err(problem) => {
-                    problems.push(Field::Certificate, problem);
-                    None
-                }
-            });
+    let certificate = server.certificate.as_deref().and_then(|path| {
+        match expand_home(path, Field::Certificate) {
+            Ok(path) => Some(path),
+            Err(problem) => {
+                problems.push(Field::Certificate, problem);
+                None
+            }
+        }
+    });
     let password = server
         .password
         .as_ref()
@@ -2790,21 +2770,21 @@ fn password_reference(
 ) -> Option<SecretRef> {
     match secret_reference(&reference.secret, &SecretOwner::Server(key.clone())) {
         Ok(reference) => Some(reference),
-        Err(message) => {
-            problems.push(Field::Password, format!("`password`: {message}"));
+        Err(problem) => {
+            problems.push(Field::Password, ServerProblem::Password(problem));
             None
         }
     }
 }
 
-fn expand_home(path: &str, field: &str) -> Result<PathBuf, String> {
+fn expand_home(path: &str, field: Field) -> Result<PathBuf, ServerProblem> {
     if path.trim().is_empty() {
-        return Err(format!("`{field}` is empty"));
+        return Err(ServerProblem::Empty { field });
     }
     match path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
         Some(rest) => folder::home_dir()
             .map(|home| home.join(rest))
-            .ok_or_else(|| format!("`{field}` starts with `~/`, and there is no home folder")),
+            .ok_or(ServerProblem::NoHomeFolder { field }),
         None => Ok(PathBuf::from(path)),
     }
 }
@@ -2827,16 +2807,18 @@ fn terminal_options(server: &ServerFile, problems: &mut Problems<'_>) -> Termina
         ),
     ] {
         match value.as_deref().map(str::trim) {
-            Some("") => {
-                let message = format!("`{field}` is empty");
-                problems.push(field, message);
-            }
+            Some("") => problems.push(field.clone(), ServerProblem::Empty { field }),
             Some(value) => *target = value.to_owned(),
             None => {}
         }
     }
     match terminal.scheme.as_deref().map(str::trim) {
-        Some("") => problems.push(Field::TerminalScheme, "`terminal.scheme` is empty"),
+        Some("") => problems.push(
+            Field::TerminalScheme,
+            ServerProblem::Empty {
+                field: Field::TerminalScheme,
+            },
+        ),
         Some(name) => options.scheme = Some(name.to_owned()),
         None => {}
     }
@@ -2850,11 +2832,21 @@ fn file_options(server: &ServerFile, problems: &mut Problems<'_>) -> FileOptions
     };
     options.protocol = files.protocol;
     match files.port {
-        Some(0) => problems.push(Field::FilesPort, "`files.port` is 0"),
+        Some(0) => problems.push(
+            Field::FilesPort,
+            ServerProblem::Zero {
+                field: Field::FilesPort,
+            },
+        ),
         port => options.port = port,
     }
     match files.name_encoding.as_deref().map(str::trim) {
-        Some("") => problems.push(Field::FilesNameEncoding, "`files.name_encoding` is empty"),
+        Some("") => problems.push(
+            Field::FilesNameEncoding,
+            ServerProblem::Empty {
+                field: Field::FilesNameEncoding,
+            },
+        ),
         Some(label) => options.name_encoding = label.to_owned(),
         None => {}
     }
@@ -2898,25 +2890,25 @@ fn saved_container(
     problems: &mut Problems<'_>,
 ) -> Option<crate::SavedContainer> {
     let section = server.container.as_ref()?;
-    let mut refuse = |message: String| problems.list.push((None, message));
+    let mut refuse = |problem: ServerProblem| problems.push_unowned(problem);
     if protocol == Protocol::Telnet {
-        refuse("`[container]` is not for a Telnet server: containers are reached over SSH".into());
+        refuse(ServerProblem::ContainerNotForTelnet);
         return None;
     }
     let find = match (section.name.as_deref(), section.label.as_deref()) {
         (Some(_), Some(_)) => {
-            refuse("`[container]` says both `name` and `label`: give one".into());
+            refuse(ServerProblem::ContainerNameAndLabel);
             return None;
         }
         (None, None) => {
-            refuse("`[container]` says neither `name` nor `label`: give one".into());
+            refuse(ServerProblem::ContainerNoNameNorLabel);
             return None;
         }
         (Some(name), None) => {
             if !container_name_ok(name) {
-                refuse(format!(
-                    "`[container] name` `{name}` is not a container's name: letters, digits, `_`, `.` and `-`, starting with a letter or a digit"
-                ));
+                refuse(ServerProblem::ContainerName {
+                    name: name.to_owned(),
+                });
                 return None;
             }
             crate::ContainerFind::Name(name.to_owned())
@@ -2929,9 +2921,9 @@ fn saved_container(
                 }
             }
             _ => {
-                refuse(format!(
-                    "`[container] label` `{label}` is not `key=value`, each of letters, digits, `_`, `.`, `-`, `/` and `:`, starting with a letter or a digit"
-                ));
+                refuse(ServerProblem::ContainerLabel {
+                    label: label.to_owned(),
+                });
                 return None;
             }
         },
@@ -2953,24 +2945,39 @@ fn tool_uses(server: &ServerFile, problems: &mut Problems<'_>) -> Vec<crate::Res
         if !crate::tools::valid_tool_name(name) {
             problems.push(
                 Field::Tools,
-                format!("`{name}` cannot name a tool: lower-case letters, digits, `-` and `_`"),
+                ServerProblem::ToolName {
+                    name: name.to_owned(),
+                },
             );
             continue;
         }
         if tools.iter().any(|known| known.name == name) {
-            problems.push(Field::Tools, format!("the tool `{name}` is listed twice"));
+            problems.push(
+                Field::Tools,
+                ServerProblem::ToolListedTwice {
+                    name: name.to_owned(),
+                },
+            );
             continue;
         }
         if tool.port == Some(0) {
             problems.push(
                 Field::Tools,
-                format!("the tool `{name}`: port 0 is not a port"),
+                ServerProblem::ToolPortZero {
+                    name: name.to_owned(),
+                },
             );
             continue;
         }
         let path = tool.path.as_deref().map(str::trim).unwrap_or("/");
         if let Some(problem) = crate::tools::web_path_problem(path) {
-            problems.push(Field::Tools, format!("the tool `{name}`: {problem}"));
+            problems.push(
+                Field::Tools,
+                ServerProblem::ToolPath {
+                    name: name.to_owned(),
+                    problem,
+                },
+            );
             continue;
         }
         tools.push(crate::ResolvedTool {
@@ -2983,10 +2990,7 @@ fn tool_uses(server: &ServerFile, problems: &mut Problems<'_>) -> Vec<crate::Res
         });
     }
     if tools.iter().filter(|tool| tool.opens).count() > 1 {
-        problems.push(
-            Field::Tools,
-            "more than one tool says `open = true`: at most one opens instead of a terminal",
-        );
+        problems.push(Field::Tools, ServerProblem::SeveralToolsOpen);
     }
     tools
 }
@@ -3004,7 +3008,9 @@ fn before_connect(
     if !crate::tools::valid_tool_name(name) {
         problems.push(
             Field::BeforeConnect,
-            format!("`{name}` cannot name a tool: lower-case letters, digits, `-` and `_`"),
+            ServerProblem::ToolName {
+                name: name.to_owned(),
+            },
         );
         return None;
     }
@@ -3030,7 +3036,7 @@ fn checked_forwards(
         return Vec::new();
     };
     if protocol == Protocol::Telnet {
-        problems.push(Field::Forwards, "a Telnet server has no forwards");
+        problems.push(Field::Forwards, ServerProblem::ForwardsNotForTelnet);
         return Vec::new();
     }
     let mut checked = Vec::new();
@@ -3047,12 +3053,12 @@ fn checked_forwards(
             }
             (ForwardKind::Local | ForwardKind::Remote, _, _) => problems.push(
                 Field::Forwards,
-                format!("forward {number}: a local or remote forward needs `to_host` and `to_port`"),
+                ServerProblem::ForwardNeedsTarget { number },
             ),
             (ForwardKind::Dynamic, None, None) => checked.push(forward.clone()),
             (ForwardKind::Dynamic, _, _) => problems.push(
                 Field::Forwards,
-                format!("forward {number}: a dynamic forward goes where each connection asks: no `to_host` or `to_port`"),
+                ServerProblem::DynamicForwardTarget { number },
             ),
         }
     }
@@ -3074,10 +3080,9 @@ fn port_knock(
         Some(ms) if ms > PortKnock::MAX_PAUSE_MS => {
             problems.push(
                 Field::KnockPauseMs,
-                format!(
-                    "`knock_pause_ms` is at most {} (ten seconds)",
-                    PortKnock::MAX_PAUSE_MS
-                ),
+                ServerProblem::KnockPause {
+                    max: PortKnock::MAX_PAUSE_MS,
+                },
             );
             PortKnock::DEFAULT_PAUSE_MS
         }
@@ -3085,20 +3090,13 @@ fn port_knock(
         None => PortKnock::DEFAULT_PAUSE_MS,
     };
     if steps.iter().any(|step| step.port == 0) {
-        problems.push(Field::Knock, "`knock` has a port 0");
+        problems.push(Field::Knock, ServerProblem::KnockPortZero);
     }
     if route.proxy.is_some() {
-        problems.push(
-            Field::Knock,
-            "`knock` cannot be used with a network profile that starts with a proxy: knocking \
-             through it would open the port to everyone behind the proxy",
-        );
+        problems.push(Field::Knock, ServerProblem::KnockThroughProxy);
     }
     if route.hops.first().is_some_and(|hop| hop.command.is_some()) {
-        problems.push(
-            Field::Knock,
-            "`knock` cannot be used when the first hop is reached by an external command",
-        );
+        problems.push(Field::Knock, ServerProblem::KnockByCommand);
     }
     Some(PortKnock {
         knocks: steps
@@ -3119,10 +3117,7 @@ fn network_options(
 ) -> NetworkOptions {
     let connect_timeout = match server.connect_timeout {
         Some(0) => {
-            problems.push(
-                Field::ConnectTimeout,
-                "`connect_timeout` is 0: it would never wait",
-            );
+            problems.push(Field::ConnectTimeout, ServerProblem::ConnectTimeoutZero);
             defaults.connect_timeout
         }
         Some(seconds) => seconds,
@@ -3218,7 +3213,11 @@ mod tests {
             match expected {
                 Some(expected) => {
                     assert_eq!(problems.list.len(), 1, "{:?}", problems.list);
-                    assert!(problems.list[0].1.contains(expected), "{:?}", problems.list);
+                    assert!(
+                        problems.list[0].to_string().contains(expected),
+                        "{:?}",
+                        problems.list
+                    );
                 }
                 None => assert!(problems.list.is_empty(), "{:?}", problems.list),
             }

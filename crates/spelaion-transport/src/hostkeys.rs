@@ -16,7 +16,10 @@ use russh::keys::ssh_key::public::KeyData;
 use russh::keys::{Algorithm, Certificate, HashAlg, PublicKey, PublicKeyOrCertificate};
 
 use crate::log::Log;
-use crate::{HostInfo, HostKeyVerdict, Interaction, LogEvent, TransportError};
+use crate::{
+    CertificateProblem, HopProblem, HostInfo, HostKeyVerdict, HostLineProblem, Interaction,
+    LogEvent, TransportError,
+};
 
 /// Where fingerprints are looked up and stored.
 #[derive(Debug, Clone)]
@@ -69,7 +72,11 @@ impl KnownHosts {
         let invalid = |file: &Path, line: usize| TransportError::Hop {
             hop,
             host: host.to_string(),
-            message: format!("{}:{line}: invalid host key entry", file.display()),
+            problem: HopProblem::KnownHostsLine {
+                file: file.to_path_buf(),
+                line,
+                problem: HostLineProblem::InvalidEntry,
+            },
         };
         let mut read = Vec::new();
         for team in &self.team_files {
@@ -112,7 +119,7 @@ enum HostFile {
     /// It pins other keys for the host: the first is on this line.
     Changed(usize),
     /// A line it cannot read, or a certificate its authority signed that is not valid.
-    Refused(usize, String),
+    Refused(usize, HostLineProblem),
 }
 
 /// What a server presented in its key exchange.
@@ -196,17 +203,18 @@ fn wildcard_matches(pattern: &str, text: &str) -> bool {
     p == pattern.len()
 }
 
-fn host_matches(patterns: &str, host: &str) -> Result<bool, &'static str> {
+fn host_matches(patterns: &str, host: &str) -> Result<bool, HostLineProblem> {
     if let Some(encoded) = patterns.strip_prefix("|1|") {
-        let (salt, digest) = encoded.split_once('|').ok_or("invalid hashed hostname")?;
+        let invalid = HostLineProblem::InvalidHashedHost;
+        let (salt, digest) = encoded.split_once('|').ok_or(invalid.clone())?;
         let salt = BASE64
             .decode(salt.as_bytes())
-            .map_err(|_| "invalid hashed hostname")?;
+            .map_err(|_| invalid.clone())?;
         let digest = BASE64
             .decode(digest.as_bytes())
-            .map_err(|_| "invalid hashed hostname")?;
+            .map_err(|_| invalid.clone())?;
         if salt.is_empty() || digest.len() != 20 {
-            return Err("invalid hashed hostname");
+            return Err(invalid);
         }
         let key = hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, &salt);
         return Ok(hmac::verify(&key, host.as_bytes(), &digest).is_ok()
@@ -257,13 +265,13 @@ pub(crate) struct Entry<'a> {
 
 impl Entry<'_> {
     /// The line's key, checked against the type it names.
-    pub(crate) fn key(&self) -> Result<PublicKey, &'static str> {
+    pub(crate) fn key(&self) -> Result<PublicKey, HostLineProblem> {
         let (Some(kind), Some(encoded)) = (self.kind, self.encoded) else {
-            return Err("invalid host key entry");
+            return Err(HostLineProblem::InvalidEntry);
         };
         match russh::keys::parse_public_key_base64(encoded) {
             Ok(key) if key.algorithm().to_string() == kind => Ok(key),
-            _ => Err("invalid or unsupported host key"),
+            _ => Err(HostLineProblem::InvalidKey),
         }
     }
 }
@@ -373,7 +381,7 @@ enum Revocation {
     Revoked(usize),
     /// A `@revoked` line for the host that cannot be read (a broken hash, a key that does not
     /// parse): it refuses too, since it might have been this key.
-    Unreadable(usize, String),
+    Unreadable(usize, HostLineProblem),
 }
 
 /// The first `@revoked` line of a file that names the host with one of `keys`.
@@ -383,14 +391,14 @@ fn revoked_in(content: &str, host: &str, port: u16, keys: &[&KeyData]) -> Option
         match host_matches(entry.patterns, &host) {
             Ok(false) => continue,
             Ok(true) => {}
-            Err(message) => return Some(Revocation::Unreadable(entry.line, message.into())),
+            Err(problem) => return Some(Revocation::Unreadable(entry.line, problem)),
         }
         match entry.key() {
             Ok(revoked) if keys.contains(&revoked.key_data()) => {
                 return Some(Revocation::Revoked(entry.line));
             }
             Ok(_) => {}
-            Err(message) => return Some(Revocation::Unreadable(entry.line, message.into())),
+            Err(problem) => return Some(Revocation::Unreadable(entry.line, problem)),
         }
     }
     None
@@ -404,35 +412,35 @@ fn certificate_problem(
     authority: &PublicKey,
     host: &str,
     now: u64,
-) -> Option<String> {
+) -> Option<CertificateProblem> {
     if cert.cert_type() != CertType::Host {
-        return Some("is not a host certificate".into());
+        return Some(CertificateProblem::NotHostCertificate);
     }
     if now < cert.valid_after() {
-        return Some("is not valid yet".into());
+        return Some(CertificateProblem::NotValidYet);
     }
     if now >= cert.valid_before() {
-        return Some("has expired".into());
+        return Some(CertificateProblem::Expired);
     }
     // The signature, by this authority's key (its time window was checked above).
     let fingerprint = authority.fingerprint(HashAlg::Sha256);
     if cert.signature_key() != authority.key_data()
         || cert.validate_at(now, [&fingerprint]).is_err()
     {
-        return Some("has a signature that does not verify".into());
+        return Some(CertificateProblem::BadSignature);
     }
     if !cert.critical_options().is_empty() {
-        return Some("has critical options, which a host certificate cannot have".into());
+        return Some(CertificateProblem::CriticalOptions);
     }
     let principals = cert.valid_principals();
     if principals.is_empty() {
-        return Some("names no host, and is refused for every host".into());
+        return Some(CertificateProblem::NoPrincipals);
     }
     if !principals.iter().any(|name| wildcard_matches(name, host)) {
-        return Some(format!(
-            "is not for {host} (it names {})",
-            principals.join(", ")
-        ));
+        return Some(CertificateProblem::NotForHost {
+            host: host.to_owned(),
+            principals: principals.to_vec(),
+        });
     }
     None
 }
@@ -455,17 +463,17 @@ fn check_contents(content: &str, host: &str, port: u16, presented: &Presented) -
         match host_matches(entry.patterns, &name) {
             Ok(false) => continue,
             Ok(true) => {}
-            Err(message) => return HostFile::Refused(entry.line, message.into()),
+            Err(problem) => return HostFile::Refused(entry.line, problem),
         }
         let marker = match entry.marker {
             Ok(marker) => marker,
             Err(_) => {
-                return HostFile::Refused(entry.line, "unsupported known_hosts marker".into());
+                return HostFile::Refused(entry.line, HostLineProblem::UnknownMarker);
             }
         };
         let recorded = match entry.key() {
             Ok(key) => key,
-            Err(message) => return HostFile::Refused(entry.line, message.into()),
+            Err(problem) => return HostFile::Refused(entry.line, problem),
         };
         match marker {
             Marker::Pin => {
@@ -490,12 +498,9 @@ fn check_contents(content: &str, host: &str, port: u16, presented: &Presented) -
     if let (Some((line, signer)), Some(cert)) = (authority, &presented.certificate) {
         return match certificate_problem(cert, &signer, host, now()) {
             None => HostFile::Trusted,
-            Some(problem) => HostFile::Refused(
-                line,
-                format!(
-                    "the server's certificate, signed by the authority on this line, {problem}"
-                ),
-            ),
+            Some(problem) => {
+                HostFile::Refused(line, HostLineProblem::Certificate(Box::new(problem)))
+            }
         };
     }
     if matched {
@@ -527,7 +532,10 @@ fn read_file(file: &Path, hop: usize, host: &str) -> Result<Option<String>, Tran
             return Err(TransportError::Hop {
                 hop,
                 host: host.to_string(),
-                message: format!("could not read {}: {e}", file.display()),
+                problem: HopProblem::KnownHostsUnreadable {
+                    file: file.to_path_buf(),
+                    detail: e.to_string(),
+                },
             });
         }
     };
@@ -536,7 +544,11 @@ fn read_file(file: &Path, hop: usize, host: &str) -> Result<Option<String>, Tran
         .map_err(|line| TransportError::Hop {
             hop,
             host: host.to_string(),
-            message: format!("{}:{line}: invalid host key entry", file.display()),
+            problem: HopProblem::KnownHostsLine {
+                file: file.to_path_buf(),
+                line,
+                problem: HostLineProblem::InvalidEntry,
+            },
         })
 }
 
@@ -654,11 +666,15 @@ async fn decide_key(
                     line,
                 });
             }
-            Some(Revocation::Unreadable(line, message)) => {
+            Some(Revocation::Unreadable(line, problem)) => {
                 return stop(TransportError::Hop {
                     hop,
                     host: host.to_string(),
-                    message: format!("{}:{line}: {message}", file.display()),
+                    problem: HopProblem::KnownHostsLine {
+                        file: file.clone(),
+                        line,
+                        problem,
+                    },
                 });
             }
         }
@@ -686,11 +702,15 @@ async fn decide_key(
                 });
                 Decision::Stopped
             }
-            HostFile::Refused(line, message) => {
+            HostFile::Refused(line, problem) => {
                 stop(TransportError::Hop {
                     hop,
                     host: host.to_string(),
-                    message: format!("{}:{line}: {message}", file.display()),
+                    problem: HopProblem::KnownHostsLine {
+                        file: file.clone(),
+                        line,
+                        problem,
+                    },
                 });
                 Decision::Stopped
             }
@@ -738,10 +758,10 @@ async fn decide_key(
         return stop(TransportError::Hop {
             hop,
             host: host.to_string(),
-            message: format!(
-                "could not store the fingerprint in {}: {e}",
-                known.app_file.display()
-            ),
+            problem: HopProblem::FingerprintNotStored {
+                file: known.app_file.clone(),
+                detail: e.to_string(),
+            },
         });
     }
     say(HostKeyVerdict::Accepted {
@@ -790,6 +810,7 @@ mod tests {
         HostFile, HostKeyTypes, KnownHosts, Presented, Revocation, TeamFile, check_contents,
         host_fields, host_key_types, revoked_in, types_in,
     };
+    use crate::HostLineProblem;
     use crate::TransportError;
     use russh::keys::ssh_key::certificate::{Builder, CertType};
     use russh::keys::ssh_key::private::Ed25519Keypair;
@@ -935,7 +956,7 @@ mod tests {
         let marker = format!("@future server ssh-ed25519 {ED}\n");
         assert!(matches!(
             check(&marker, "server", 22, ED),
-            HostFile::Refused(1, m) if m.contains("marker")
+            HostFile::Refused(1, HostLineProblem::UnknownMarker)
         ));
         // A broken revoked line refuses even when a plain line trusts the key.
         let broken_revoked = format!("server ssh-ed25519 {ED}\n@revoked server ssh-ed25519 x\n");
@@ -1184,7 +1205,8 @@ mod tests {
             22,
             &presented(&cert),
         ) {
-            HostFile::Refused(2, message) => {
+            HostFile::Refused(2, HostLineProblem::Certificate(problem)) => {
+                let message = problem.to_string();
                 assert!(message.contains(why), "{why}: {message}")
             }
             other => panic!("{why}: expected a refusal on line 2, got {other:?}"),

@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::atomic;
+use crate::invalid::SchemeProblem;
 use crate::model::check_version;
 use crate::problem::{FileProblem, ProblemKind};
 
@@ -96,13 +97,15 @@ impl SchemeFile {
     }
 
     /// Why it is not a scheme: a color that is not `#rrggbb` or `#rrggbbaa`, or no name.
-    pub fn problem(&self) -> Option<String> {
+    pub fn problem(&self) -> Option<SchemeProblem> {
         if self.name.trim().is_empty() {
-            return Some("`name` is empty".into());
+            return Some(SchemeProblem::NameEmpty);
         }
         self.colors().into_iter().find_map(|(field, color)| {
-            (!is_color(color))
-                .then(|| format!("`{field}` is not a color written #rrggbb: {color:?}"))
+            (!is_color(color)).then(|| SchemeProblem::NotAColor {
+                field: field.to_owned(),
+                color: color.clone(),
+            })
         })
     }
 }
@@ -206,7 +209,7 @@ pub enum SchemeError {
     #[error("`{0}` is one of the app's own schemes: duplicate it to change it")]
     Builtin(String),
     #[error("{0}")]
-    Invalid(String),
+    Invalid(SchemeProblem),
     #[error("there is no scheme `{0}` of yours")]
     NotFound(String),
     #[error("{}: {source}", file.display())]
@@ -234,8 +237,12 @@ pub fn parse_scheme(file: &Path, text: &str) -> Result<SchemeFile, FileProblem> 
     check_version(file, text)?;
     let scheme: SchemeFile =
         toml::from_str(text).map_err(|error| FileProblem::from_toml(file, text, &error))?;
-    if let Some(message) = scheme.problem() {
-        return Err(FileProblem::new(file, ProblemKind::Invalid, message));
+    if let Some(problem) = scheme.problem() {
+        return Err(FileProblem::new(
+            file,
+            ProblemKind::Invalid,
+            problem.to_string(),
+        ));
     }
     Ok(scheme)
 }
@@ -285,7 +292,11 @@ pub fn save_scheme(personal: &Path, id: &str, scheme: &SchemeFile) -> Result<Pat
     }
     let mut scheme = scheme.clone();
     scheme.schema_version = 1;
-    let text = toml::to_string(&scheme).map_err(|error| SchemeError::Invalid(error.to_string()))?;
+    let text = toml::to_string(&scheme).map_err(|error| {
+        SchemeError::Invalid(SchemeProblem::WouldNotWrite {
+            detail: error.to_string(),
+        })
+    })?;
     let io = |source| SchemeError::Io {
         file: file.clone(),
         source,
@@ -389,7 +400,7 @@ mod tests {
         bad.cursor = "red".into();
         assert!(matches!(
             save_scheme(dir.path(), "bad", &bad),
-            Err(SchemeError::Invalid(message)) if message.contains("cursor")
+            Err(SchemeError::Invalid(SchemeProblem::NotAColor { field, .. })) if field == "cursor"
         ));
         std::fs::create_dir_all(dir.path().join(SCHEMES_DIR)).unwrap();
         let mut text = toml::to_string(&mine("Extra")).unwrap();

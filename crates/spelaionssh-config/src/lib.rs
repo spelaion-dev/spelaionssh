@@ -49,6 +49,7 @@ mod config;
 mod folder;
 mod import_openssh;
 mod inherit;
+mod invalid;
 mod log;
 mod model;
 mod naming;
@@ -97,6 +98,12 @@ pub use import_openssh::{
     save_openssh_import,
 };
 pub use inherit::{Field, InheritedServer};
+pub use invalid::{
+    ArgumentProblem, ConnectionProblem, InvalidConnection, InvalidProfile, ProfileProblem,
+    ProfileText, ProfileValue, RouteProblem, SchemeProblem, SecretReferenceProblem, Section,
+    ServerProblem, SnippetProblem, ToolsProblem, TunnelProblem, VariableError, VariableLabel,
+    VariableProblem, WebPathProblem,
+};
 pub use log::{
     DEFAULT_LOG_DIR, LOG_FILE_PLACEHOLDERS, LogFormat, MAX_LOG_FILE_NAME, SessionLog,
     SessionLogSettings,
@@ -772,9 +779,12 @@ pub enum ResolveError {
     MissingVariables { names: Vec<String> },
 
     /// The files do not make a usable connection (a route that names something missing, a
-    /// value that cannot be…). `message` names the file and the item.
-    #[error("{key}: {message}")]
-    Invalid { key: ConnectionKey, message: String },
+    /// value that cannot be…). `problem` names the file and the item.
+    #[error("{key}: {problem}")]
+    Invalid {
+        key: ConnectionKey,
+        problem: InvalidConnection,
+    },
 
     /// It is a shell of this computer (`protocol = "local"`), not a server: it opens only as
     /// one ([`Config::resolve_local`]), and has no files, forwards or agent access.

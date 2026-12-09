@@ -538,7 +538,7 @@ async fn trust_is_not_borrowed_and_unreadable_files_do_not_ask() {
         .await
         .expect_err("an unreadable known_hosts stops the connection");
     assert!(
-        matches!(&error, TransportError::Hop { hop: 0, message, .. } if message.contains("could not read")),
+        matches!(&error, TransportError::Hop { hop: 0, problem, .. } if problem.to_string().contains("could not read")),
         "{error:?}"
     );
 
@@ -1111,7 +1111,7 @@ async fn a_route_without_hops_is_not_a_connection() {
     )
     .await
     .expect_err("no hops");
-    assert!(matches!(error, TransportError::Other(_)), "{error:?}");
+    assert!(matches!(error, TransportError::Route(_)), "{error:?}");
 }
 
 /// The connection is to the route's last hop: through the two bastions, its channels run on

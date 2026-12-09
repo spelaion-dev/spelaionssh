@@ -40,6 +40,7 @@ mod keygen;
 mod knock;
 mod known_hosts_page;
 mod log;
+mod problems;
 mod proxy;
 mod route;
 mod secret;
@@ -69,6 +70,10 @@ pub use known_hosts_page::{
     KnownHostsListing, LineKind,
 };
 pub use log::{AuthOutcome, ChannelKind, HostKeyVerdict, LogEvent, Via};
+pub use problems::{
+    AlgorithmKind, CertificateProblem, ChannelRequest, ChannelStep, CommandProblem, ConnectProblem,
+    HopProblem, HostLineProblem, KeyProblem, LegacySwitch, NoCommonAlgorithm, RouteProblem,
+};
 pub use route::{ByteStream, Route};
 pub use secret::Secret;
 pub use stream::{open_stream, open_stream_logged};
@@ -517,11 +522,11 @@ pub enum ConnectionState {
 
 #[derive(Debug, thiserror::Error)]
 pub enum TransportError {
-    #[error("hop {} ({host}): could not connect: {message}", hop + 1)]
+    #[error("hop {} ({host}): could not connect: {problem}", hop + 1)]
     Connect {
         hop: usize,
         host: String,
-        message: String,
+        problem: ConnectProblem,
     },
 
     #[error(
@@ -615,15 +620,17 @@ pub enum TransportError {
         message: String,
     },
 
-    #[error("hop {} ({host}): {message}", hop + 1)]
+    /// Something failed at a hop that was reached: what, with its values.
+    #[error("hop {} ({host}): {problem}", hop + 1)]
     Hop {
         hop: usize,
         host: String,
-        message: String,
+        problem: HopProblem,
     },
 
+    /// The route could not be opened or used, apart from what a hop said.
     #[error("transport: {0}")]
-    Other(String),
+    Route(RouteProblem),
 }
 
 #[cfg(test)]

@@ -23,6 +23,8 @@ pub use spelaionssh_config::KEYCHAIN_SERVICE;
 use spelaionssh_config::{ResolvedConnection, ResolvedEndpoint, ResolvedRoute, SecretRef};
 
 use crate::route::RouteSecrets;
+use crate::session::{KeychainFailure, SecretFailure};
+pub use crate::session::{ProgramHow, SecretProgram, SecretWhose};
 
 /// Why the keychain could not be used. No message holds a secret's value.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -88,11 +90,14 @@ pub fn remember(
 pub enum SecretError {
     #[error("{whose}: {source}")]
     Keychain {
-        whose: String,
+        whose: SecretWhose,
         source: KeychainError,
     },
     #[error("{whose}: the environment variable {variable} holds no password")]
-    Env { whose: String, variable: String },
+    Env {
+        whose: SecretWhose,
+        variable: String,
+    },
     /// A program that gives the password (`op://`, `cmd:`) failed. The message says how (it
     /// could not be run, its exit), never what it printed: not its standard output, which would
     /// be the password, nor the command itself, nor its error output, which a script may have
@@ -100,8 +105,8 @@ pub enum SecretError {
     /// [`SecretError::for_person`].
     #[error("{whose}: the password's {place} failed: {}", failure.how)]
     Program {
-        whose: String,
-        place: &'static str,
+        whose: SecretWhose,
+        place: SecretProgram,
         failure: ProgramFailure,
     },
 }
@@ -125,6 +130,56 @@ impl SecretError {
             | SecretError::Env { .. } => self.to_string(),
         }
     }
+
+    /// The same failure without what the program wrote to its error output.
+    pub fn without_output(self) -> Self {
+        match self {
+            SecretError::Program {
+                whose,
+                place,
+                failure,
+            } => SecretError::Program {
+                whose,
+                place,
+                failure: ProgramFailure::new(failure.how),
+            },
+            other @ (SecretError::Keychain { .. } | SecretError::Env { .. }) => other,
+        }
+    }
+
+    /// The failure for the person's window (SSH-236): whose, and why, in values, with the
+    /// start of the program's error output as [`SecretError::for_person`] shows it.
+    pub fn failure(&self) -> SecretFailure {
+        match self {
+            SecretError::Keychain { whose, source } => SecretFailure::Keychain {
+                whose: whose.clone(),
+                problem: match source {
+                    KeychainError::Unavailable => KeychainFailure::Unavailable,
+                    KeychainError::Failed { entry, message } => KeychainFailure::Failed {
+                        entry: entry.clone(),
+                        detail: message.clone(),
+                    },
+                    KeychainError::NotKept { entry } => KeychainFailure::NotKept {
+                        entry: entry.clone(),
+                    },
+                },
+            },
+            SecretError::Env { whose, variable } => SecretFailure::Env {
+                whose: whose.clone(),
+                variable: variable.clone(),
+            },
+            SecretError::Program {
+                whose,
+                place,
+                failure,
+            } => SecretFailure::Program {
+                whose: whose.clone(),
+                program: *place,
+                how: failure.how.clone(),
+                output: failure.error_output.clone(),
+            },
+        }
+    }
 }
 
 /// Why a program that gives a password failed: how, in words that hold nothing it printed, and
@@ -132,16 +187,16 @@ impl SecretError {
 #[derive(Clone, PartialEq, Eq)]
 pub struct ProgramFailure {
     /// It could not be run, it exited with a status, or it printed no password.
-    pub how: String,
+    pub how: ProgramHow,
     /// At most [`ERROR_OUTPUT_KEPT`] characters of what it wrote to its error output.
     pub error_output: Option<String>,
 }
 
 impl ProgramFailure {
     /// A failure with no error output.
-    pub fn new(how: impl Into<String>) -> Self {
+    pub fn new(how: ProgramHow) -> Self {
         ProgramFailure {
-            how: how.into(),
+            how,
             error_output: None,
         }
     }
@@ -203,7 +258,10 @@ pub fn read_secrets_with(
     let mut read = read_route(&connection.route, &sources)?;
     match &connection.endpoint {
         ResolvedEndpoint::Ssh { server } => {
-            let whose = || format!("hop {} ({})", connection.route.hops.len() + 1, server.host);
+            let whose = || SecretWhose::Hop {
+                number: u32::try_from(connection.route.hops.len() + 1).unwrap_or(u32::MAX),
+                host: server.host.clone(),
+            };
             let (secret, remember_in) = read_one(server.password.as_ref(), &sources, whose)?;
             read.secrets.server = secret;
             read.remember_in.push(remember_in);
@@ -236,11 +294,16 @@ fn read_route(route: &ResolvedRoute, sources: &Sources<'_>) -> Result<ReadSecret
     let mut read = ReadSecrets::default();
     if let Some(proxy) = &route.proxy {
         // A proxy's password asked for is not remembered: the transport offers no way.
-        let whose = || format!("proxy {}", proxy.host);
+        let whose = || SecretWhose::Proxy {
+            host: proxy.host.clone(),
+        };
         read.secrets.proxy = read_one(proxy.password.as_ref(), sources, whose)?.0;
     }
     for (index, hop) in route.hops.iter().enumerate() {
-        let whose = || format!("hop {} ({})", index + 1, hop.host);
+        let whose = || SecretWhose::Hop {
+            number: u32::try_from(index + 1).unwrap_or(u32::MAX),
+            host: hop.host.clone(),
+        };
         let (secret, remember_in) = read_one(hop.password.as_ref(), sources, whose)?;
         read.secrets.hops.push(secret);
         read.remember_in.push(remember_in);
@@ -259,7 +322,7 @@ struct Sources<'a> {
 fn read_one(
     reference: Option<&SecretRef>,
     sources: &Sources<'_>,
-    whose: impl Fn() -> String,
+    whose: impl Fn() -> SecretWhose,
 ) -> Result<(Option<Secret>, Option<String>), SecretError> {
     let keychain = sources.keychain;
     let keychain_error = |source| SecretError::Keychain {
@@ -271,7 +334,7 @@ fn read_one(
         Ok(_) => Err(SecretError::Program {
             whose: whose(),
             place,
-            failure: ProgramFailure::new("it printed no password"),
+            failure: ProgramFailure::new(ProgramHow::NoPassword),
         }),
         Err(failure) => Err(SecretError::Program {
             whose: whose(),
@@ -300,11 +363,11 @@ fn read_one(
         },
         // `op read <reference>`: 1Password's command, with the person's own session.
         Some(SecretRef::OnePassword { reference }) => program(
-            "1Password command",
+            SecretProgram::OnePassword,
             sources.programs.run("op", &["read", reference]),
         ),
         Some(SecretRef::Command { command }) => {
-            program("command", sources.programs.run_shell(command))
+            program(SecretProgram::Command, sources.programs.run_shell(command))
         }
     }
 }
@@ -475,7 +538,12 @@ fn capture(program: &str, mut command: std::process::Command) -> Result<String, 
     let output = command
         .stdin(std::process::Stdio::null())
         .output()
-        .map_err(|error| ProgramFailure::new(format!("{program} could not be run: {error}")))?;
+        .map_err(|error| {
+            ProgramFailure::new(ProgramHow::NotRun {
+                program: program.to_owned(),
+                detail: error.to_string(),
+            })
+        })?;
     if !output.status.success() {
         let error_output: String = String::from_utf8_lossy(&output.stderr)
             .trim()
@@ -483,12 +551,17 @@ fn capture(program: &str, mut command: std::process::Command) -> Result<String, 
             .take(ERROR_OUTPUT_KEPT)
             .collect();
         return Err(ProgramFailure {
-            how: format!("{program} exited with {}", output.status),
+            how: ProgramHow::Exited {
+                program: program.to_owned(),
+                status: output.status.to_string(),
+            },
             error_output: (!error_output.is_empty()).then_some(error_output),
         });
     }
     let value = String::from_utf8(output.stdout).map_err(|_| {
-        ProgramFailure::new(format!("{program} printed something that is not text"))
+        ProgramFailure::new(ProgramHow::NotText {
+            program: program.to_owned(),
+        })
     })?;
 
     // The password with its line end: wiped once the password is copied out of it.

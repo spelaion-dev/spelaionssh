@@ -19,7 +19,7 @@
 //! No message here repeats what is written: a password typed in a reference by mistake would be
 //! shown.
 
-use crate::{ConnectionKey, FolderRoot, SecretRef};
+use crate::{ConnectionKey, FolderRoot, SecretRef, SecretReferenceProblem};
 
 /// What a reference belongs to: which entry `keychain` is, and which layer the file is in.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,14 +89,14 @@ const RESERVED: [&str; 5] = ["~/", "repo:", "key:", "ssh~/", "ssh-repo:"];
 /// The secret reference `text` names for `owner`, or why it cannot be one. A program
 /// (`op://`, `cmd:`) is only named by the personal layer: a team folder's file never chooses a
 /// program to run, trusted or not (AGENTS.md).
-pub fn secret_reference(text: &str, owner: &SecretOwner) -> Result<SecretRef, &'static str> {
+pub fn secret_reference(
+    text: &str,
+    owner: &SecretOwner,
+) -> Result<SecretRef, SecretReferenceProblem> {
     let text = text.trim();
     let runs_a_program = || {
         if owner.layer().is_some() {
-            Err(
-                "this reference runs a program, and a team folder's file never chooses a \
-                 program to run",
-            )
+            Err(SecretReferenceProblem::RunsAProgram)
         } else {
             Ok(())
         }
@@ -120,10 +120,7 @@ pub fn secret_reference(text: &str, owner: &SecretOwner) -> Result<SecretRef, &'
         Some(("keychain", name)) if !name.trim().is_empty() => {
             let name = name.trim();
             if RESERVED.iter().any(|prefix| name.starts_with(prefix)) {
-                return Err(
-                    "a named keychain entry cannot start with `~/`, `repo:`, `key:`, \
-                            `ssh~/` or `ssh-repo:`: those are other entries' names",
-                );
+                return Err(SecretReferenceProblem::ReservedName);
             }
             let entry = match owner.layer() {
                 None => name.to_owned(),
@@ -140,11 +137,8 @@ pub fn secret_reference(text: &str, owner: &SecretOwner) -> Result<SecretRef, &'
                 command: command.trim().to_owned(),
             })
         }
-        Some(("vault", _)) => Err("Vault is not supported yet: use `env:`, `op://` or `cmd:`"),
-        _ => Err(
-            "not a secret reference: write `keychain`, `keychain:<name>`, `prompt`, \
-                  `env:<VAR>`, `op://…` or `cmd:<command>`",
-        ),
+        Some(("vault", _)) => Err(SecretReferenceProblem::Vault),
+        _ => Err(SecretReferenceProblem::NotAReference),
     }
 }
 
@@ -283,7 +277,7 @@ mod tests {
             "cmd:  ",
             "",
         ] {
-            let error = secret_reference(text, &personal()).unwrap_err();
+            let error = secret_reference(text, &personal()).unwrap_err().to_string();
             assert!(!error.contains("hunter2"), "{text}: {error}");
         }
     }

@@ -85,7 +85,8 @@ fn a_server_or_its_folder_names_one_of_the_persons_tools() {
 
     for id in ["bad", "path", "relative"] {
         match config.resolve(&personal(&format!("office/{id}"))) {
-            Err(ResolveError::Invalid { message, .. }) => {
+            Err(ResolveError::Invalid { problem, .. }) => {
+                let message = problem.to_string();
                 assert!(message.contains("cannot name a tool"), "{id}: {message}");
             }
             other => panic!("{id}: {other:?}"),

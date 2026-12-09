@@ -74,7 +74,10 @@ pub struct ToolValues {
 /// value with a space, a quote or a `;` is part of its argument and nothing more, since no
 /// shell ever reads them. Refused: a value with a control character, and an argument that a
 /// value would turn into an option (it starts with `-` only because of what was put in it).
-pub fn tool_arguments(template: &[String], values: &ToolValues) -> Result<Vec<String>, String> {
+pub fn tool_arguments(
+    template: &[String],
+    values: &ToolValues,
+) -> Result<Vec<String>, ArgumentProblem> {
     let port = values.port.map(|port| port.to_string()).unwrap_or_default();
     let tags = values.tags.join(",");
     let value_of = |name: &str| -> Option<&str> {
@@ -99,25 +102,24 @@ pub fn tool_arguments(template: &[String], values: &ToolValues) -> Result<Vec<St
                 let after = &rest[open + 1..];
                 let close = after
                     .find('}')
-                    .ok_or_else(|| format!("`{argument}`: a `{{` is not closed"))?;
+                    .ok_or_else(|| ArgumentProblem::BraceNotClosed {
+                        argument: argument.clone(),
+                    })?;
                 let name = &after[..close];
-                let value =
-                    value_of(name).ok_or_else(|| format!("`{{{name}}}` is not a placeholder"))?;
+                let value = value_of(name).ok_or_else(|| ArgumentProblem::NotAPlaceholder {
+                    name: name.to_owned(),
+                })?;
                 if value.chars().any(char::is_control) {
-                    return Err(format!(
-                        "the {name} of the server has a control character: it is not handed \
-                         to a program"
-                    ));
+                    return Err(ArgumentProblem::ControlCharacter {
+                        name: name.to_owned(),
+                    });
                 }
                 out.push_str(value);
                 rest = &after[close + 1..];
             }
             out.push_str(rest);
             if out.starts_with('-') && !argument.starts_with('-') {
-                return Err(format!(
-                    "`{out}` would be read as an option by the program: a server's value never \
-                     becomes one"
-                ));
+                return Err(ArgumentProblem::BecomesOption { argument: out });
             }
             Ok(out)
         })
@@ -188,8 +190,33 @@ fn find_program_in(
     })
 }
 
+/// Why a tool's arguments could not be made from a server's values (ADR-018).
+#[derive(
+    Debug, Clone, PartialEq, Eq, Hash, thiserror::Error, serde::Serialize, serde::Deserialize,
+)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ArgumentProblem {
+    /// A `{` of the argument as written is not closed.
+    #[error("`{argument}`: a `{{` is not closed")]
+    BraceNotClosed { argument: String },
+    /// `{name}` names no value.
+    #[error("`{{{name}}}` is not a placeholder")]
+    NotAPlaceholder { name: String },
+    /// The server's value for `{name}` has a control character.
+    #[error("the {name} of the server has a control character: it is not handed to a program")]
+    ControlCharacter { name: String },
+    /// The argument, filled in, would begin with `-` because of a value.
+    #[error(
+        "`{argument}` would be read as an option by the program: a server's value never becomes one"
+    )]
+    BecomesOption { argument: String },
+}
+
 /// A program this machine was to start, and does not have: as written, a path or a name.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, Hash, thiserror::Error, serde::Serialize, serde::Deserialize,
+)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProgramMissing {
     /// A path that is not a file.
     #[error("{program} is not on this machine")]
@@ -218,8 +245,8 @@ pub enum StartToolError {
     #[error("the tool `{name}` names no port of the server to forward")]
     NoPort { name: String },
     /// A password of the route could not be read: why, for the person (it never holds one).
-    #[error("{message}")]
-    Secrets { message: String },
+    #[error("{}", .0.for_person())]
+    Secrets(crate::secrets::SecretError),
     /// Reading the route's passwords stopped before it ended.
     #[error("reading the route's passwords stopped")]
     SecretsStopped,
@@ -541,9 +568,9 @@ async fn run(tools: &Tools, forwards: &Forwards, id: ToolId, launch: Launch) -> 
     };
     let arguments = match tool_arguments(&definition.args, &values) {
         Ok(arguments) => arguments,
-        Err(message) => {
+        Err(problem) => {
             close_forward(&forward);
-            return Err(message);
+            return Err(problem.to_string());
         }
     };
     // From a list of arguments: no shell reads them. Killed if the person stops the tool.

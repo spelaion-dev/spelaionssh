@@ -25,15 +25,16 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 
 use crate::clusters::{self, CLUSTERS_DIR, ClusterFile, ClusterState, check_cluster};
-use crate::config::{check_server, texts_mut};
+use crate::config::{RouteOutcome, check_server, texts_mut};
 use crate::folder::{self, SERVERS_DIR, TEAM_DIR};
 use crate::inherit::{Field, InheritedServer, inherit};
+use crate::invalid::{ServerProblem, TunnelProblem};
 use crate::model::{ServerFile, parse_folder, parse_server};
 use crate::problem::FileProblem;
 use crate::profiles::{self, ProfileFile, TUNNELS_DIR, find_profiles, route_of};
 use crate::types::{TypesLayer, load_types, resolve_type};
 use crate::vars::{self, Piece};
-use crate::{ConnectionId, ConnectionKey, FolderRoot, NetworkOptions, ResolvedRoute};
+use crate::{ConnectionId, ConnectionKey, FolderRoot, NetworkOptions};
 
 /// How much a finding weighs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -295,9 +296,6 @@ pub fn check_team_folder(root: &Path) -> Result<CheckReport, CheckError> {
 
 type Profiles = BTreeMap<String, (PathBuf, Option<ProfileFile>)>;
 
-/// A server's route as `check_server` takes it, or why it cannot be one.
-type Route = Result<(ResolvedRoute, NetworkOptions), Vec<String>>;
-
 struct Check {
     /// The repository's root, as given.
     repository: PathBuf,
@@ -394,8 +392,13 @@ impl Check {
             route,
             NetworkOptions::default(),
         ) {
-            for (field, message) in problems {
-                self.about(Severity::Error, inherited, field.as_ref(), message);
+            for problem in problems {
+                self.about(
+                    Severity::Error,
+                    inherited,
+                    problem.field.as_ref(),
+                    problem.to_string(),
+                );
             }
         }
 
@@ -470,13 +473,13 @@ impl Check {
 
     /// The route of the profile `name`, as `check_server` takes it: `None` when it is not
     /// known here (a broken profile is already an error).
-    fn route(&mut self, name: &str, profiles: &Profiles) -> Option<Route> {
+    fn route(&mut self, name: &str, profiles: &Profiles) -> Option<RouteOutcome> {
         let Some((file, profile)) = profiles.get(name) else {
-            return Some(Err(vec![format!(
-                "`tunnel = \"{name}\"`: there is no network profile of that name in {}; `check` \
-                 reads only the repository, so a server of a team folder names a profile of \
-                 its own folder",
-                self.team.join(TUNNELS_DIR).display()
+            return Some(Err(vec![ServerProblem::Tunnel(
+                TunnelProblem::NotInRepository {
+                    name: name.to_owned(),
+                    folder: self.team.join(TUNNELS_DIR),
+                },
             )]));
         };
         let profile = profile.as_ref()?;
@@ -515,13 +518,17 @@ impl Check {
                 );
             }
         }
-        Some(route_of(
-            &stand_in,
-            file,
-            &self.repository,
-            Some(&self.layer),
-            name,
-        ))
+        Some(
+            route_of(&stand_in, &self.repository, Some(&self.layer), name).map_err(|problems| {
+                problems
+                    .into_iter()
+                    .map(|problem| ServerProblem::Route {
+                        file: file.clone(),
+                        problem,
+                    })
+                    .collect()
+            }),
+        )
     }
 
     /// A warning when a guarded server forwards the person's agent: whoever controls it can use

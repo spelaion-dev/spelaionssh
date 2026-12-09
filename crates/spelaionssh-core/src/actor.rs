@@ -776,13 +776,11 @@ impl Actor {
             )
         })?
         .map_err(|error| {
-            // The secret error's sentence is this program's, not typed yet (SSH-206).
-            let said = error.for_person();
             failure(
-                FailureKind::Other {
-                    detail: said.clone(),
+                FailureKind::Secrets {
+                    problem: error.failure(),
                 },
-                said,
+                error.for_person(),
             )
         })?;
         Ok((route::plan(connection, read.secrets), read.remember_in))
@@ -1446,6 +1444,9 @@ impl Actor {
                 let message = crate::before_connect::failure_message(&stopped.kind);
                 self.failure(stopped.kind, message)
             }
+            Unavailable::Closing => {
+                self.failure(FailureKind::CoreClosing, "the core is closing".into())
+            }
             Unavailable::Refused(refused) => self.failure(
                 FailureKind::SessionRefused {
                     hop: FailedHop::at(refused.hop, &refused.host),
@@ -1669,11 +1670,20 @@ pub(crate) fn failure_kind(error: &TransportError) -> FailureKind {
             hop: FailedHop::at(*hop, host),
             open: u32::try_from(*open).unwrap_or(u32::MAX),
         },
-        TransportError::Connect { hop, host, message } => FailureKind::Unreachable {
+        // What the system or the server said alone: the hop was not reached.
+        TransportError::Connect {
+            hop,
+            host,
+            problem: spelaion_transport::ConnectProblem::Said { detail },
+        } => FailureKind::Unreachable {
             place: FailedPlace::Hop {
                 hop: FailedHop::at(*hop, host),
             },
-            detail: message.clone(),
+            detail: detail.clone(),
+        },
+        TransportError::Connect { hop, host, problem } => FailureKind::Connect {
+            hop: FailedHop::at(*hop, host),
+            problem: crate::failures::connect_failure(problem),
         },
         // A Telnet device the stream could not reach.
         TransportError::Target {
@@ -1692,11 +1702,13 @@ pub(crate) fn failure_kind(error: &TransportError) -> FailureKind {
             hop: FailedHop::at(*hop, host),
             detail: message.clone(),
         },
-        TransportError::Hop { message, .. } | TransportError::Other(message) => {
-            FailureKind::Other {
-                detail: message.clone(),
-            }
-        }
+        TransportError::Hop { hop, host, problem } => FailureKind::Hop {
+            hop: FailedHop::at(*hop, host),
+            problem: crate::failures::hop_failure(problem),
+        },
+        TransportError::Route(problem) => FailureKind::Route {
+            problem: crate::failures::route_failure(problem),
+        },
     }
 }
 

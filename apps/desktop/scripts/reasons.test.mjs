@@ -51,13 +51,79 @@ const reasons = [
   [{ kind: "notTeamFolder", path: "/repo" }, ["/repo"]],
   [{ kind: "folderUnreachable", path: "//share/ops", detail: SYSTEM }, ["//share/ops", SYSTEM]],
   [{ kind: "missingVariables", names: ["user.name", "token"] }, ["user.name", "token"]],
-  [{ kind: "invalidConnection", connection: "web", message: "`port` is 0" }, ["web", "`port` is 0"]],
+  [
+    {
+      kind: "invalidConnection",
+      connection: "web",
+      problem: {
+        kind: "problems",
+        file: "/p/servers/web.toml",
+        problems: [
+          { problem: { kind: "zero", field: "port" }, from: null },
+          { problem: { kind: "loginCommandEmpty", number: 2 }, from: "/p/servers/_defaults.toml" },
+          { problem: { kind: "route", file: "/p/ssh/networks/vpn.toml", problem: { kind: "hopNoHost", hop: 3 } }, from: null },
+        ],
+      },
+    },
+    ["web", "/p/servers/web.toml", "port", "2", "/p/servers/_defaults.toml", "/p/ssh/networks/vpn.toml", "3"],
+  ],
+  [
+    { kind: "invalidConnection", connection: "web", problem: { kind: "folderDoesNotLoad", problem } },
+    ["web", "/p/servers/web.toml:3:7", problem.reason.detail],
+  ],
+  [
+    {
+      kind: "invalidConnection",
+      connection: "web",
+      problem: {
+        kind: "variables",
+        file: "/p/servers/web.toml",
+        problems: [
+          { kind: "notInEnvironment", label: { kind: "server", field: "host" }, from: null, name: "WEB_HOST" },
+          {
+            kind: "malformed",
+            label: { kind: "profile", name: "vpn", text: { kind: "hopUser", hop: 2 } },
+            from: null,
+            error: { kind: "notAVariable", inside: "x" },
+          },
+        ],
+      },
+    },
+    ["web", "/p/servers/web.toml", "host", "WEB_HOST", "vpn", "2", "x"],
+  ],
+  [
+    { kind: "invalidConnection", connection: "shells/pwsh", problem: { kind: "programNotOnPath", program: "pwsh" } },
+    ["shells/pwsh", "pwsh"],
+  ],
   [{ kind: "localShellNotServer", connection: "shells/pwsh" }, ["shells/pwsh"]],
   [{ kind: "notSsh" }, []],
   [{ kind: "programNotFile", program: "/opt/x/vncviewer" }, ["/opt/x/vncviewer"]],
   [{ kind: "programNotOnPath", program: "pwsh" }, ["pwsh"]],
   [{ kind: "programDidNotStart", program: "code", detail: SYSTEM }, ["code", SYSTEM]],
-  [{ kind: "secretsNotRead", message: "keychain locked" }, ["keychain locked"]],
+  [
+    {
+      kind: "secretsNotRead",
+      problem: {
+        kind: "program",
+        whose: { kind: "hop", number: 2, host: "bastion" },
+        program: "onePassword",
+        how: { kind: "exited", program: "op", status: "exit code: 1" },
+        output: "not signed in",
+      },
+    },
+    ["2", "bastion", "op", "exit code: 1", "not signed in"],
+  ],
+  [
+    {
+      kind: "secretsNotRead",
+      problem: { kind: "keychain", whose: { kind: "proxy", host: "proxy.corp" }, problem: { kind: "failed", entry: "web", detail: SYSTEM } },
+    },
+    ["proxy.corp", "web", SYSTEM],
+  ],
+  [
+    { kind: "secretsNotRead", problem: { kind: "env", whose: { kind: "hop", number: 1, host: "web" }, variable: "WEB_PASSWORD" } },
+    ["1", "web", "WEB_PASSWORD"],
+  ],
   [{ kind: "secretsStopped" }, []],
   [{ kind: "keychainUnavailable" }, []],
   [{ kind: "keychainFailed", entry: "spelaionssh/web", detail: SYSTEM }, ["spelaionssh/web", SYSTEM]],
@@ -65,10 +131,19 @@ const reasons = [
   [{ kind: "keyPathEmpty" }, []],
   [{ kind: "keyExists", path: "/h/.ssh/id_ed25519" }, ["/h/.ssh/id_ed25519"]],
   [{ kind: "keyWrongPassphrase", path: "/h/.ssh/id_ed25519" }, ["/h/.ssh/id_ed25519"]],
-  [{ kind: "notAKey", path: "/h/.ssh/x", message: "no PEM block" }, ["/h/.ssh/x", "no PEM block"]],
+  [{ kind: "notAKey", path: "/h/.ssh/x", detail: "no PEM block" }, ["/h/.ssh/x", "no PEM block"]],
+  [{ kind: "keyNeedsPassphrase", path: "/h/.ssh/x" }, ["/h/.ssh/x"]],
+  [{ kind: "notAPublicKey", detail: "unknown key type" }, ["unknown key type"]],
   [{ kind: "keyNotReadBack", path: "/h/.ssh/id_ed25519" }, ["/h/.ssh/id_ed25519"]],
   [{ kind: "keyNotListed", path: "/h/.ssh/id_ed25519" }, ["/h/.ssh/id_ed25519"]],
-  [{ kind: "keyUnreadable", message: "no PEM block" }, ["no PEM block"]],
+  [
+    { kind: "keyUnreadable", problem: { kind: "wrongPassphrase", path: "/h/.ssh/id_rsa", asked: 3 } },
+    ["/h/.ssh/id_rsa", "3"],
+  ],
+  [
+    { kind: "keyUnreadable", problem: { kind: "unsupportedCipher", path: "/h/.ssh/old", cipher: "DES-EDE3-CBC" } },
+    ["/h/.ssh/old", "DES-EDE3-CBC"],
+  ],
   [{ kind: "agentNotRunning", agent: "openSsh", detail: SYSTEM }, [SYSTEM]],
   [{ kind: "agentRefused", agent: "pageant", detail: "agent refused operation" }, ["Pageant", "agent refused operation"]],
   [{ kind: "agentNotHere", agent: "sshAgent" }, ["ssh-agent"]],
@@ -89,18 +164,31 @@ const reasons = [
     { kind: "invalidProfileName", name: "con", problem: why },
     ["con"],
   ]),
-  [{ kind: "invalidProfile", message: "hop 2 has no host" }, ["hop 2 has no host"]],
+  [
+    {
+      kind: "invalidProfile",
+      problem: { kind: "route", file: "/p/ssh/networks/vpn.toml", problems: [{ kind: "hopNoHost", hop: 2 }, { kind: "hopPortZero", hop: 3 }] },
+    },
+    ["/p/ssh/networks/vpn.toml", "2", "3"],
+  ],
+  [{ kind: "profileNotValid", problem: { kind: "keepaliveCount", max: 100 } }, ["100"]],
+  [{ kind: "profileNotValid", problem: { kind: "empty", value: "ssmTarget" } }, ["ssm.target"]],
   [{ kind: "profileInUse", name: "bastion", servers: ["web", "db"] }, ["bastion", "web", "db"]],
   [{ kind: "profileExists", name: "bastion" }, ["bastion"]],
   [{ kind: "profileDoesNotLoad", name: "bastion" }, ["bastion"]],
   [{ kind: "noProfile", name: "bastion" }, ["bastion"]],
   [{ kind: "invalidSchemeId", id: "a b" }, ["a b"]],
   [{ kind: "builtInScheme", id: "dark" }, ["dark"]],
-  [{ kind: "invalidScheme", message: "a color is not #rrggbb" }, ["a color is not #rrggbb"]],
+  [{ kind: "invalidScheme", problem: { kind: "notAColor", field: "background", color: "\"#12345\"" } }, ["background", "\"#12345\""]],
   [{ kind: "noScheme", id: "mine" }, ["mine"]],
   [{ kind: "schemeColors", found: 15 }, ["15"]],
-  [{ kind: "invalidTools", message: "a tool has no program" }, ["a tool has no program"]],
-  [{ kind: "invalidSnippet", message: "a snippet's `line` is empty" }, ["a snippet's `line` is empty"]],
+  [{ kind: "invalidTools", problem: { kind: "timeLimit", name: "vnc", max: 600 } }, ["vnc", "600"]],
+  [
+    { kind: "invalidTools", problem: { kind: "argument", name: "vnc", problem: { kind: "notAPlaceholder", name: "pass" } } },
+    ["vnc", "pass"],
+  ],
+  [{ kind: "invalidSnippet", problem: { kind: "lineNotAVariable", name: "HOME" } }, ["HOME"]],
+  [{ kind: "invalidSnippet", problem: { kind: "invalidId", id: "a b", problem: "badCharacter" } }, ["a b"]],
   [{ kind: "noSnippet", id: "deploy" }, ["deploy"]],
   [{ kind: "noTool", server: "web", name: "vnc" }, ["web", "vnc"]],
   [{ kind: "toolNotSetUp", name: "vnc" }, ["vnc"]],
@@ -122,11 +210,24 @@ const reasons = [
   ]),
   [{ kind: "engineSaid", engine: "docker", detail: "No such container: web" }, ["docker", "No such container: web"]],
   [{ kind: "noFreeSession", detail: "open failed" }, ["open failed"]],
-  [{ kind: "hostUnavailable", message: "hop 1 refused" }, ["hop 1 refused"]],
+  [
+    { kind: "hostUnavailable", failure: { kind: "hop", hop: { number: 1, host: "bastion" }, problem: { kind: "said", detail: "early eof" } }, said: null },
+    ["1", "bastion", "early eof"],
+  ],
+  [
+    {
+      kind: "hostUnavailable",
+      failure: { kind: "beforeConnect", tool: "vpn-up", problem: { kind: "exited", code: 4 } },
+      said: "no route to the vpn",
+    },
+    ["vpn-up", "4", "no route to the vpn"],
+  ],
   [{ kind: "engineNotHere", engine: "podman" }, ["podman"]],
   [{ kind: "engineStopped", engine: "podman" }, ["podman"]],
   [{ kind: "engineDidNotStart", engine: "docker", detail: SYSTEM }, ["docker", SYSTEM]],
-  [{ kind: "kubectlMissing", message: "not on the PATH" }, ["not on the PATH"]],
+  [{ kind: "kubectlMissing", why: { kind: "notOnHost" } }, []],
+  [{ kind: "kubectlMissing", why: { kind: "missing", missing: { kind: "notOnPath", program: "kubectl" } } }, ["kubectl"]],
+  [{ kind: "kubectlMissing", why: { kind: "didNotStart", program: "/usr/bin/kubectl", detail: SYSTEM } }, ["/usr/bin/kubectl", SYSTEM]],
   ...["context", "namespace", "pod", "container", "port", "service", "label", "labelValue", "sentToHost"].map((what) => [
     { kind: "kubeBadName", what, name: "a b" },
     ["a b"],
@@ -142,10 +243,17 @@ const reasons = [
   [{ kind: "portForwardOnHost" }, []],
   [{ kind: "sessionGone", session: 4 }, ["4"]],
   [{ kind: "groupGone", group: 2 }, ["2"]],
-  [{ kind: "filesUnavailable", message: "hop 1 refused" }, ["hop 1 refused"]],
+  [
+    { kind: "filesUnavailable", failure: { kind: "route", problem: { kind: "closed" } }, said: null },
+    [],
+  ],
   ...["acceptKey", "giveSecret", "checkKey"].map((action) => [
-    { kind: "filesNeedPerson", action, message: "hop 1 asks" },
-    ["hop 1 asks"],
+    {
+      kind: "filesNeedPerson",
+      action,
+      failure: { kind: "hostKeyRejected", hop: { number: 1, host: "web" } },
+    },
+    ["1", "web"],
   ]),
   [{ kind: "noSftp", detail: "subsystem request failed" }, ["subsystem request failed"]],
   [{ kind: "noSuchFile", path: "/etc/x" }, ["/etc/x"]],
@@ -169,7 +277,7 @@ const reasons = [
   [{ kind: "encryptionFailed", detail: "aead error" }, ["aead error"]],
   [{ kind: "passphrasesDiffer" }, []],
   [{ kind: "invalidItemName", name: "a:b", problem: "badCharacter" }, ["a:b"]],
-  [{ kind: "itemDoesNotLoad", message: "web.toml: unknown field" }, ["web.toml: unknown field"]],
+  [{ kind: "itemNotWritten", detail: "unsupported rust type" }, ["unsupported rust type"]],
   [{ kind: "notALink", url: "ht!tp", detail: "relative URL without a base" }, ["ht!tp", "relative URL without a base"]],
   [{ kind: "linkHasNoHost", url: "http://" }, ["http://"]],
   [{ kind: "linkScheme", scheme: "file" }, ["file"]],
@@ -217,7 +325,9 @@ const SHARED = new Set([
   "schema_version", "keyring", "kwallet", "keepassxc", "gnome", "secret", "service", "linux", "windows", "host",
   "hosts", "http", "https", "tools", "toml", "utf", "files", "name_encoding", "logs", "home", "users", "spelaion",
   "agent", "shell", "xterm", "color", "ctrl", "shift", "alt", "pagedown", "pods", "user", "port", "name",
-  "spelaionssh's", "mcp", "kubernetes", "example",
+  "spelaionssh's", "mcp", "kubernetes", "example", "pwsh", "bastion", "proxy", "background", "kubectl's",
+  // Keys of the files, written as the files write them.
+  "session", "login_commands", "hops", "keepalive_count", "time_limit", "1password", "keygen", "256color", "rrggbb", "tags", "scheme", "server",
   // Words Spanish writes the same.
   "control", "panel", "personal", "terminal", "variable",
 ]);
@@ -225,7 +335,7 @@ const SHARED = new Set([
 /** The words of a line, its values taken out first. */
 function words(line, values) {
   for (const value of [...values].sort((a, b) => b.length - a.length)) line = line.replaceAll(value, " ");
-  return new Set(line.toLowerCase().match(/[a-zñáéíóúü_']{4,}/g) ?? []);
+  return new Set(line.toLowerCase().match(/[0-9]*[a-zñáéíóúü_']{4,}/g) ?? []);
 }
 
 function checkAll(cases, say, label) {
@@ -285,4 +395,67 @@ test("each command's error that carries a reason says it, with no English left i
     sayText(translator("es"), errorDetail({ kind: "notSaved", reason: { kind: "profileInUse", name: "bastion", servers: ["web", "db"] } })),
     "el perfil de red bastion es la ruta de web, db. Cambia antes su ruta.",
   );
+});
+
+/** The kinds of a union of plain strings, such as `"a" | "b"`. */
+function namesOf(type) {
+  const bindings = readFileSync(resolve(import.meta.dirname, "../src/bindings.ts"), "utf8");
+  const start = bindings.indexOf(`export type ${type} =`);
+  assert.ok(start >= 0, type);
+  const line = bindings.slice(start, bindings.indexOf("\n", start));
+  return new Set([...line.matchAll(/"(\w+)"/g)].map((match) => match[1]));
+}
+
+test("every kind of a failure's or a file's typed problem has its text in each language", () => {
+  // [the generated type, its texts' key, the kinds worded by another key]
+  const unions = [
+    ["KeyFailureItem", "session.failure.key", []],
+    ["CertificateFailureItem", "session.failure.certificate", []],
+    ["HostLineFailureItem", "session.failure.hostLine", []],
+    ["ChannelAskedItem", "session.failure.asked", []],
+    ["ChannelStepItem", "session.failure.step", []],
+    ["HopFailureItem", "session.failure.hopProblem", []],
+    ["RouteFailureItem", "session.failure.routeProblem", []],
+    ["HopCommandItem", "session.failure.hopCommand", []],
+    ["ConnectFailureItem", "session.failure.connectProblem", []],
+    ["SecretWhoseItem", "session.failure.whose", []],
+    ["KeychainFailureItem", "session.failure.keychain", []],
+    ["ProgramHowItem", "session.failure.programHow", []],
+    ["SecretFailureItem", "session.failure.secret", []],
+    ["ProgramMissingItem", "session.failure.programMissing", []],
+    ["ArgumentProblemItem", "session.failure.argument", []],
+    ["KubectlMissingItem", "errors.reason.kubectlWhy", ["missing"]],
+    ["WebPathProblemItem", "errors.invalid.webPath", []],
+    ["TunnelProblemItem", "errors.invalid.tunnel", []],
+    ["RouteProblemItem", "errors.invalid.route", []],
+    ["ServerProblemItem", "errors.invalid.server", ["tunnel", "sectionNotForLocal"]],
+    ["ProfileTextItem", "errors.invalid.profileText", []],
+    ["VariableErrorItem", "errors.invalid.variableError", []],
+    ["VariableProblemItem", "errors.invalid.variable", []],
+    ["InvalidConnectionItem", "errors.invalid.connection", []],
+    ["InvalidProfileItem", "errors.invalid.profile", []],
+    ["ProfileProblemItem", "errors.invalid.profileProblem", []],
+    ["ToolArgumentItem", "errors.invalid.toolArgument", []],
+    ["ToolsProblemItem", "errors.invalid.tools", []],
+    ["SchemeProblemItem", "errors.invalid.scheme", []],
+    ["SnippetProblemItem", "errors.invalid.snippet", []],
+  ];
+  const names = [
+    ["AlgorithmItem", "session.failure.algorithm"],
+    ["SecretProgramItem", "session.failure.secretProgram"],
+    ["SecretReferenceProblemItem", "errors.invalid.secretReference"],
+    ["ProfileValueItem", "errors.invalid.profileValue"],
+    ["SectionItem", "errors.invalid.server.sectionNotForLocal"],
+    ["LegacySwitchItem", "session.failure.connectProblem.noCommonAlgorithmLegacy"],
+  ];
+  const keys = [
+    ...unions.flatMap(([type, prefix, elsewhere]) =>
+      [...kindsOf(type)].filter((kind) => !elsewhere.includes(kind)).map((kind) => `${prefix}.${kind}`),
+    ),
+    ...names.flatMap(([type, prefix]) => [...namesOf(type)].map((name) => `${prefix}.${name}`)),
+  ];
+  for (const locale of LOCALES) {
+    const texts = flatten(JSON.parse(readFileSync(resolve(import.meta.dirname, `../src/locales/${locale}/shell.json`), "utf8")));
+    for (const key of keys) assert.ok(texts[key], `${locale}: ${key}`);
+  }
 });
