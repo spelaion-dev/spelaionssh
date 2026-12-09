@@ -212,7 +212,29 @@
       if (os === "windows") {
         main = { asset: find(/_x64-setup\.exe$/), text: "Download for Windows" };
       } else if (os === "mac") {
-        main = { asset: find(/_universal\.dmg$/), text: "Download for macOS" };
+        // One dmg per Mac (ADR-033). Every browser's user agent says "Intel" on a Mac, so the
+        // architecture is taken only from a browser that tells it (Chromium's client hints);
+        // otherwise the button offers Apple Silicon's, which every Mac sold since 2021 has,
+        // with the Intel dmg beside it.
+        let intel = false;
+        try {
+          const hints = navigator.userAgentData ? await navigator.userAgentData.getHighEntropyValues(["architecture"]) : null;
+          intel = !!hints && hints.architecture === "x86";
+        } catch (_) {
+          // Unknown: Apple Silicon.
+        }
+        const silicon = find(/_apple-silicon\.dmg$/);
+        const intelDmg = find(/_intel\.dmg$/);
+        if (silicon || intelDmg) {
+          main = intel
+            ? { asset: intelDmg, text: "Download for Intel Macs" }
+            : { asset: silicon, text: "Download for Apple Silicon Macs" };
+          const other = intel ? silicon : intelDmg;
+          if (other) extra.push(link(other, intel ? "Apple Silicon Macs" : "Intel Macs"));
+        } else {
+          // A release from before ADR-033, with one universal dmg.
+          main = { asset: find(/_universal\.dmg$/), text: "Download for macOS" };
+        }
       } else if (os === "linux") {
         main = { asset: find(/\.AppImage$/), text: "Download for Linux (AppImage)" };
         const deb = find(/\.deb$/);

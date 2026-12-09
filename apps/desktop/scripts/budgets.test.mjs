@@ -12,7 +12,8 @@ const launch = (system, ms, mb) => ({
 const tree = (median) => ({ system: "Linux", filterMs: { n: 120, median, min: median / 2, max: median * 2 } });
 const installers = [
   { name: "SpelaionSSH_0.1.0_x64-setup.exe", bytes: 5_100_000 },
-  { name: "SpelaionSSH_0.1.0_universal.dmg", bytes: 14_600_000 },
+  { name: "SpelaionSSH_0.1.0_apple-silicon.dmg", bytes: 9_800_000 },
+  { name: "SpelaionSSH_0.1.0_intel.dmg", bytes: 10_400_000 },
   { name: "SpelaionSSH_0.1.0_amd64.deb", bytes: 8_400_000 },
   { name: "SpelaionSSH_0.1.0_amd64.AppImage", bytes: 86_000_000 },
 ];
@@ -140,6 +141,16 @@ test("a budget missed is said, names where, and fails", () => {
   assert.deepEqual(row(rows, "PERF-7").failing, ["Linux"]);
   for (const id of ["PERF-1", "PERF-2", "PERF-3", "PERF-7"]) assert.equal(row(rows, id).verdict, "missed");
   assert.match(formatBudgets(rows), /\| \*\*missed\*\* \|/);
+});
+
+test("each macOS dmg is measured and held to PERF-2 on its own, named after its Mac", () => {
+  const met = budgetRows({ installers });
+  assert.match(row(met, "PERF-2").figure, /dmg \(Apple Silicon\) 9\.8 MB · dmg \(Intel\) 10\.4 MB/);
+  assert.equal(row(met, "PERF-2").verdict, "met");
+  const intelOver = installers.map((i) => (i.name.endsWith("_intel.dmg") ? { ...i, bytes: 20_100_000 } : i));
+  const rows = budgetRows({ installers: intelOver });
+  assert.deepEqual(row(rows, "PERF-2").failing, ["dmg (Intel)"], "the Intel dmg over does not hide behind the Apple Silicon one");
+  assert.equal(row(rows, "PERF-2").verdict, "missed");
 });
 
 test("a miss the owner knows about is shown as missed and does not fail", () => {

@@ -465,8 +465,14 @@ export function budgetRows({ launches = [], tree = null, installers = [], app = 
   return rows;
 }
 
+/**
+ * An installer's kind, as the table shows it and a known miss names it. The two macOS dmgs are
+ * told apart by the Mac they are for (ADR-033), and each is held to PERF-2 on its own.
+ */
 function installerKind(name) {
   if (name.endsWith("-setup.exe")) return "NSIS";
+  if (name.endsWith("_apple-silicon.dmg")) return "dmg (Apple Silicon)";
+  if (name.endsWith("_intel.dmg")) return "dmg (Intel)";
   if (name.endsWith(".dmg")) return "dmg";
   if (name.endsWith(".deb")) return "deb";
   if (name.endsWith(".rpm")) return "rpm";

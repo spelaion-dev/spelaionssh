@@ -64,7 +64,7 @@ outside the team. The rules for whoever writes code here, agents and people, are
 
 From v0.2 on, each [release](https://github.com/spelaion-dev/spelaionssh/releases) carries
 installers: for Windows 10 and 11 (`-setup.exe`, installed per user, no administrator needed),
-macOS 12 or later (a universal `.dmg`) and Linux (`.AppImage`, `.deb`, `.rpm`). They are not
+macOS 12 or later (a `.dmg` for Apple Silicon Macs and one for Intel Macs) and Linux (`.AppImage`, `.deb`, `.rpm`). They are not
 signed by Windows or Apple yet: Windows' SmartScreen asks to confirm (**More info** → **Run
 anyway**), and macOS asks once to allow the app in **System Settings → Privacy & Security**
 (**Open Anyway**), or with right-click → **Open** before macOS 15. Once installed, the app
