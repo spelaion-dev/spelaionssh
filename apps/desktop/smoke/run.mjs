@@ -946,6 +946,7 @@ async function scenario(page) {
   await page.shot("01-started");
   // SSH-197: with no tab open, the welcome screen, its first command the primary one.
   await page.waitFor("the welcome screen", `document.querySelector('.welcome .welcome-actions .button-primary')?.textContent.startsWith('New connection')`);
+  await page.accessible("the welcome screen");
 
   step = "add a connection";
   await page.clickButton("New connection…", { label: true });
@@ -956,12 +957,14 @@ async function scenario(page) {
   await page.fill("User", config.user);
   await page.select("Authentication", "password");
   await page.shot("02-add-connection");
+  await page.accessible("the connection editor");
   await page.clickButton("Add connection");
   await page.waitFor("the new connection in the tree", `document.querySelectorAll('[role=treeitem]').length === 3`);
 
   step = "cancel the unknown host key";
   await page.open("Smoke password");
   let prompt = await page.waitForDialog("Trust this server's key?");
+  await page.accessible("the server's key prompt");
   if (!/SHA256:/.test(prompt)) throw new Error(`no fingerprint in the dialog: ${prompt}`);
   if (!prompt.includes("Smoke password")) throw new Error(`the dialog does not name the connection: ${prompt}`);
   await page.shot("03-unknown-host");
@@ -996,6 +999,18 @@ async function scenario(page) {
   await page.typeInTerminal(config.command);
   await page.waitForTerminal(config.expect);
   await page.shot("05-command");
+  await page.accessible("a connected session");
+
+  step = "a dialog closed gives the focus back to the terminal it was opened from";
+  // SSH-79: closing a dialog left the focus on the page's body, so the person had to click the
+  // terminal again to go on typing.
+  await driver.evaluate(`(document.querySelector('.tab-panel:not([hidden]) .xterm-helper-textarea').focus(), true)`);
+  await driver.evaluate(
+    `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'P', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`,
+  );
+  await page.waitForDialog("Show all commands");
+  await driver.evaluate(`document.querySelector('dialog[open]').dispatchEvent(new Event('cancel', { cancelable: true }))`);
+  await page.waitFor("the palette closed, the focus back in the terminal", `!document.querySelector('dialog[open]') && !!document.activeElement?.closest('.tab-panel:not([hidden]) .xterm')`);
 
   step = "a connected connection has a dot on its icon, said in words, and the others none";
   // SSH-196 (SpelaionDB's ADR-106): the tree reads it from the core's sessions.
@@ -1425,6 +1440,7 @@ async function scenario(page) {
   if (!written()) throw new Error("turning agents on did not write the person's ssh/agents.toml");
   await page.waitForDialog("No calls match.");
   await page.shot("17-agents");
+  await page.accessible("Settings' agents");
   await page.clickButton("Close settings", { label: true });
   await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
 

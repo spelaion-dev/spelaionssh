@@ -470,6 +470,13 @@ Connecting through hops, transfers and listing a remote folder follow the same r
   logical tab order and keyboard behavior matching their role.
 - Keyboard focus is a `--focus-ring` `--accent` outline with a matching offset (inset in dense
   bars) on every focusable element. Never rely on hover alone.
+- **The focus goes back where it was** (SSH-79): a dialog, the palette or Settings, once
+  closed, gives it back to what had it before (the terminal the person was typing in, the
+  button that opened it), unless a command it ran focused something on purpose. `Dialog` does
+  it for every dialog; a menu gives it back to its row or button.
+- **A focused terminal keeps Tab** for the shell. The keyboard leaves it through a command's
+  keys: Ctrl+Shift+E (the connections' filter, from which Tab goes on to the tree, the tab
+  strip and the pane), Ctrl+Shift+P or Ctrl+,.
 - Respect reduced motion. Do not use color as the sole indicator of status or risk.
 - **Every text of the interface has a key in English and Spanish** (PLAT-3), under
   `apps/desktop/src/locales/{en,es}/`, one file per namespace. No text is written in a
@@ -498,6 +505,10 @@ Connecting through hops, transfers and listing a remote folder follow the same r
   every surface it sits on (`--fg` and `--danger-fg` at 4.5:1, a `--muted` icon at 3:1), the
   tabs' and segments' text, and the focused pane's border; and that no accent-edge selection
   token comes back.
+
+The smoke test adds, on the welcome screen, the connection editor, the server's key prompt, a
+connected session and Settings (`smoke/a11y.mjs`, SSH-79): every control a person can reach has
+a name, and every text reaches 4.5:1 (3:1 when large) on what it is drawn on.
 
 ## App icon
 

@@ -309,6 +309,13 @@ only for the personal folder and hides host, route, session, files and forwards 
   its panel header. `WelcomeScreen` is the workspace with no tab: its buttons run
   `runCommand` with palette ids, so their labels and keys come from `palette.commands.*` and
   the keymap, never from texts of their own.
+- The keyboard and accessibility pass (SSH-79): `Dialog` keeps what had the focus when it
+  opened and gives it back once it is gone (`restoreFocus`), only when the focus was lost:
+  React removes the `<dialog>` before the effect's cleanup runs, so the browser cannot. The
+  smoke test's `page.accessible(screen)` (`smoke/a11y.mjs`) fails on a reachable control with
+  no name or a text under WCAG's contrast; a new screen of the smoke test can call it. It reads
+  names from the DOM (`aria-labelledby`, `aria-label`, a label, the text, `title`), not the
+  browser's accessibility tree, so that WebDriver on Linux runs it too.
 - A session's environment type (SSH-131, CONN-3): `Tab::environment` (name and tone, from the
   listing's `EnvironmentItem::Type`), a badge in the tab strip and in `.pane-header` above the
   terminal. The name is an `EnvironmentNameItem` (ADR-027, SSH-187): every place that shows
