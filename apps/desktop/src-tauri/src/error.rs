@@ -124,4 +124,11 @@ pub enum CommandError {
     /// The person's X server did not start, or does not answer (SSH-133): why, and what to do.
     #[error("{detail}")]
     XServerNotStarted { detail: String },
+    /// The session's server asks before it joins an input group (a production server, ADR-009):
+    /// the window asks the person, naming it, and joins it only once they agree. Its name.
+    #[error("{name} asks before joining an input group")]
+    GroupMustAsk { name: String },
+    /// The session did not join an input group: the group or the session is gone. Why.
+    #[error("not joined: {detail}")]
+    NotJoined { detail: String },
 }

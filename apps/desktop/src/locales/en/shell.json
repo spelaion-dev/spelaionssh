@@ -109,6 +109,7 @@
       "trust": "trust the team folder",
       "pin": "pin the server",
       "unpin": "unpin the server",
+      "joinGroup": "join the input group",
       "review": "read the changes",
       "accept": "accept the changes",
       "saveValues": "save the values",
@@ -152,6 +153,7 @@
     "asGiven": "{{detail}}",
     "containerNoShell": "the container {{container}} has no shell (sh), and its files are reached through one: none of them can be shown.",
     "containerLacks": "the container {{container}} has no {{program}}, which this needs.",
+    "groupMustAsk": "{{name}} asks before joining an input group.",
     "promptGone": "the question is no longer waiting: its session was closed or answered elsewhere.",
     "promptCancelled": "the answer did not fit the question, so it was cancelled.",
     "teamFolderUntrusted": "its team folder is not trusted yet, so nothing of it is used. Trust {{folder}} in the side panel first.",
@@ -1052,6 +1054,8 @@
       "local_containers": "Show or hide this machine's containers",
       "new_local_shell": "New local shell",
       "local_shell_beside": "Local shell beside the pane",
+      "group_tab": "New input group with the tab",
+      "leave_group": "Leave the input group",
       "servers_menu": "Servers menu",
       "pods": "Show or hide the server's Kubernetes"
     },
@@ -1373,8 +1377,19 @@
     }
   },
   "groups": {
-    "mark": "Input group · {{count}} sessions",
-    "markNotConnected": "Input group · {{count}} sessions, {{notConnected}} not connected"
+    "mark": "Input group {{group}} · {{count}} sessions",
+    "markNotConnected": "Input group {{group}} · {{count}} sessions, {{notConnected}} not connected",
+    "short": "Group {{group}}",
+    "new": "New input group with this tab",
+    "join": "Add to input group {{group}} ({{count}} sessions)",
+    "leave": "Leave the input group",
+    "leaveNamed": "Leave input group {{group}}",
+    "folder": "Put its open sessions in an input group",
+    "askTitle": "Join the input group?",
+    "askBody": "Asks first before joining: {{names}}. What is typed in any member goes to all {{count}} sessions of the group.",
+    "askJoin": "Join the group",
+    "failedTitle": "Not joined",
+    "close": "Close"
   },
   "forwards": {
     "title": "Forwards",

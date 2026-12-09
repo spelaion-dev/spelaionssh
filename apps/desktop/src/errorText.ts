@@ -30,6 +30,7 @@ export type Action =
   | "trust"
   | "pin"
   | "unpin"
+  | "joinGroup"
   | "review"
   | "accept"
   | "saveValues"
@@ -167,6 +168,8 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.pin");
     case "unpin":
       return t("shell:errors.actions.unpin");
+    case "joinGroup":
+      return t("shell:errors.actions.joinGroup");
     default: {
       const unknown: never = action;
       return unknown;

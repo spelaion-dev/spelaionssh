@@ -76,8 +76,8 @@ test("every member of a group is marked with its size and how many are not conne
     { group: 1, members: [20, 21, 22], notConnected: [] },
     { group: 2, members: [30, 31], notConnected: [31] },
   ];
-  for (const session of [20, 21, 22]) assert.deepEqual(groupMark(groups, session), { size: 3, notConnected: 0 });
-  assert.deepEqual(groupMark(groups, 30), { size: 2, notConnected: 1 });
+  for (const session of [20, 21, 22]) assert.deepEqual(groupMark(groups, session), { group: groups[0].group, size: 3, notConnected: 0 });
+  assert.deepEqual(groupMark(groups, 30), { group: groups[1].group, size: 2, notConnected: 1 });
   assert.equal(groupMark(groups, 99), null);
   assert.equal(groupMark(groups, null), null);
   assert.equal(groupMark([], 20), null);

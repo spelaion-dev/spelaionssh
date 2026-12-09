@@ -3,7 +3,8 @@
 // cancels each question a session asks (SSH-22): an unknown server's key, a password, a key's
 // passphrase; and checks that a changed key is a blocking error with no way to accept it. A
 // running top moves to a new window and back with no reconnect, and a question opens in the
-// window that asked (SSH-41).
+// window that asked (SSH-41). An input group across two windows types into both its members,
+// each showing the marker, and one action leaves it (SSH-43).
 // Then a team folder (SSH-84): opened, refused until trusted, trusted; its connection's host
 // changed in the files while the app is open, the folder says so without a restart, the
 // connection is refused, the change is reviewed (the legacy algorithms it turns on marked as
@@ -105,6 +106,8 @@ const SHELLS = {
     // procps' top, or busybox's.
     running: String.raw`/^(top -|Load average)/`,
     stop: "q",
+    // SSH-43: typed once in an input group, answered by every member.
+    groupLine: "echo group-$((40 + 3))",
     // A sparse file of 1 GiB in the home folder, where the explorer opens (the shell may be
     // elsewhere): made at once, and long enough to download that it is paused before it ends.
     bigFile: `dd if=/dev/zero of="$HOME/${BIG_FILE}" bs=1 count=0 seek=1073741824 2>/dev/null; echo big-made-$((6*7))`,
@@ -116,6 +119,7 @@ const SHELLS = {
     program: "ping -t 127.0.0.1",
     running: String.raw`/^Reply from/`,
     stop: "\u0003",
+    groupLine: "echo group-4^3",
     bigFile: `fsutil file createnew ${BIG_FILE} 1073741824 >nul && echo big-made-4^2`,
     bigGone: `del ${BIG_FILE} && echo big-gone-4^2`,
   },
@@ -588,6 +592,69 @@ async function localShell(page) {
   await page.closeTab(name, { asks: true });
 }
 
+/** SSH-43 (WORK-4, ADR-009): an input group across two windows. A second session of the server
+ *  moves to a new window; the first window's tab starts a group, the new window's joins it; both
+ *  members, each in its window, show the marker with the group's size, in its pane and its tab;
+ *  a line typed once in the new window is answered by both shells; and one action leaves. */
+async function inputGroupAcrossWindows(page) {
+  const MARKER = `document.querySelector('.tab-panel:not([hidden]) .pane-header .group-mark')`;
+  const TAB_MARKER = `document.querySelector('[role=tab][aria-selected=true] .group-mark')`;
+  /** Waits until `expression` holds in the window `label`, which is not the one driven. */
+  const waitIn = async (label, what, expression) => {
+    for (const deadline = Date.now() + 20_000; Date.now() < deadline; ) {
+      if (await driver.evaluateIn(label, expression)) return;
+      await new Promise((done) => setTimeout(done, 200));
+    }
+    throw new Error(`timed out waiting for ${what} in the window "${label}"`);
+  };
+  await tabMenu(page, "Smoke password", "Duplicate");
+  await page.waitFor(
+    "the copy's session connected",
+    `window.__TAURI_INTERNALS__.invoke('list_sessions').then((s) => s.length === 2 && s.every((x) => x.state.state === 'connected'))`,
+  );
+  // Ctrl+Shift+M: the copy, in front, to a new window.
+  await pressCtrlShift("M");
+  await page.waitFor("one tab left in the first window", `document.querySelectorAll('[role=tab]').length === 1`);
+  const other = await page.waitFor("the new window", `window.__TAURI_INTERNALS__.invoke('other_windows').then((w) => w[0]?.label)`);
+
+  await tabMenu(page, "Smoke password", "New input group with this tab");
+  await page.waitFor("the first member's marker", `${MARKER}?.textContent.includes(' · 1 sessions')`);
+
+  await driver.switchTo(other);
+  await page.waitFor("the moved copy in the new window", `document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host').length === 1`);
+  const tab = await page.mark("the copy's tab", `document.querySelector('[role=tab]')`);
+  await driver.evaluate(`(() => { const b = document.querySelector(${JSON.stringify(tab)}).getBoundingClientRect();
+    document.querySelector(${JSON.stringify(tab)}).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: b.left + 5, clientY: b.top + 5 })); })()`);
+  const join = await page.mark("the menu's Add to input group", `[...document.querySelectorAll('[role=menuitem]')].find((e) => e.textContent.startsWith('Add to input group'))`);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(join)}).click()`);
+  // The marker on each member, in each window: its pane says the group's size, its tab the group.
+  const both = `!!(${MARKER}?.textContent.includes('2 sessions') && ${TAB_MARKER}?.textContent.startsWith('Group '))`;
+  await page.waitFor("the marker on the new window's member", both);
+  await waitIn("main", "the marker on the first window's member", both);
+  await page.shot("05k-input-group");
+
+  // Typed once here, answered by both shells: the core wrote it to every member.
+  await page.typeInTerminal(SHELL.groupLine);
+  await page.waitForTerminal("group-43");
+  await waitIn("main", "the line's answer in the other member", `${rows()}.some((r) => r.trim() === 'group-43')`);
+  log("a line typed in one window was answered by the input group's member in the other");
+
+  // One action leaves: the copy leaves, and the first member is alone in its group.
+  const leave = await driver.evaluate(`${MARKER}.nextElementSibling.getAttribute('aria-label')`);
+  await page.clickButton(leave, { label: true });
+  await page.waitFor("no marker on the copy", `!${MARKER} && !${TAB_MARKER}`);
+  await waitIn("main", "the first member alone in its group", `!!${MARKER}?.textContent.includes(' · 1 sessions')`);
+
+  // The copy closes, and its window with it; then the first member leaves too.
+  await page.closeTab("Smoke password", { asks: true });
+  await page.waitFor("no tab left in the new window", `document.querySelectorAll('[role=tab]').length === 0`);
+  await driver.evaluate(`(window.__TAURI_INTERNALS__.invoke('close_window'), true)`);
+  await driver.switchTo("main");
+  await page.waitFor("the new window closed", `window.__TAURI_INTERNALS__.invoke('other_windows').then((w) => w.length === 0)`);
+  await page.clickButton(leave, { label: true });
+  await page.waitFor("no marker on the first member", `!${MARKER}`);
+}
+
 /** SSH-149 (SSH-48): settings saved in one window apply at once in another, and in the session
  *  already open, without reopening it or restarting. */
 async function settingsLive(page) {
@@ -1037,7 +1104,7 @@ identity_file = '${key}'
   await page.waitFor(
     "three panes in one tab, each marked as one of an input group of three",
     `${panes}.length === 3 && document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host').length === 3 &&
-     [...${panes}].every((p) => p.querySelector('.group-mark')?.textContent === 'Input group · 3 sessions')`,
+     [...${panes}].every((p) => /^Input group \\d+ · 3 sessions$/.test(p.querySelector('.group-mark')?.textContent ?? ''))`,
   );
   // What is typed before a pod's shell prints its prompt is lost there: wait for all three.
   await page.waitFor(
@@ -1257,6 +1324,9 @@ async function scenario(page) {
 
   step = "a settings change shows in every window and in the session already open";
   await settingsLive(page);
+
+  step = "an input group across two windows types into all its members, each showing the marker";
+  await inputGroupAcrossWindows(page);
 
   step = "a download started in one window is cancelled from another (SSH-172)";
   await transfersTwoWindows(page);

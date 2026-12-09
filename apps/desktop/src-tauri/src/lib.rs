@@ -129,6 +129,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             schemes::delete_color_scheme,
             schemes::connection_scheme,
             sessions::close_session,
+            sessions::join_group,
+            sessions::leave_group,
             sessions::reconnect_session,
             sessions::detach_view,
             sessions::acknowledge_view,

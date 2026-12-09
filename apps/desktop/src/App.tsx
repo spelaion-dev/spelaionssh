@@ -13,6 +13,8 @@ const PADLOCKS: Record<ExchangeTone, IconName> = {
 };
 import { problemText } from "./problems";
 import { openerOf } from "./tools";
+import { folderHasConnected, groupOf, joinOrder, sessionsInFolder } from "./inputGroups";
+import type { MenuItem } from "./components/Menu";
 import {
   type CommandError,
   type ConnectionKeyItem_Serialize,
@@ -79,7 +81,7 @@ import { errorText } from "./errorText";
 import { savePlaces } from "./teams";
 import { chooseScheme, type SchemeChoice, SYSTEM_SCHEME, terminalColors } from "./schemes";
 import { applyLanguage } from "./i18n";
-import { connectedKeys, isTrouble, noticeText, openSessionCount, refusedKey, sayText, stateText } from "./sessionState";
+import { connectedKeys, isTrouble, noticeText, openSessionCount, refusedKey, sayText, sessionDot, stateText } from "./sessionState";
 import {
   asksBeforeClosing,
   cycled,
@@ -245,6 +247,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
   const statesRef = useRef(states);
+  const sessionConnectionsRef = useRef(sessionConnections);
+  sessionConnectionsRef.current = sessionConnections;
   statesRef.current = states;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -339,6 +343,10 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     });
   });
   useEffect(() => readGroups.current(), []);
+  const groupsRef = useRef(inputGroups);
+  groupsRef.current = inputGroups;
+  /** A question or a refusal while sessions join an input group (SSH-43). */
+  const [grouping, setGrouping] = useState<Grouping>({ kind: "none" });
 
   // The core's sessions: the list once, then every change it announces.
   useEffect(() => {
@@ -714,6 +722,69 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
 
   /** Splits the focused pane of the tab in front: a new session of the same connection beside
    *  it (`row`) or below it (`column`), which takes the focus (SSH-40). */
+  /** The sessions of a tab's panes, in their order: what "all panes of a tab" puts in a group. */
+  const sessionsOfTab = (leader: number): number[] =>
+    panesOf(tabsRef.current.groups, leader).flatMap((id) => {
+      const pane = tabsRef.current.tabs.find((candidate) => candidate.id === id);
+      const session = pane ? sessionOf(pane) : null;
+      return session === null ? [] : [session];
+    });
+
+  /** Puts `sessions` in the input group `group`, or in a new one (`null`), one after another
+   *  (ADR-009, SSH-43). The core refuses a server that asks first until the person agreed:
+   *  those are gathered and one question names them all; `agreed` is that question's yes. */
+  const joinSessions = async (sessions: readonly number[], group: number | null, agreed: boolean) => {
+    let into = group;
+    let size = group === null ? 0 : (groupsRef.current.find((candidate) => candidate.group === group)?.members.length ?? 0);
+    const asking: { readonly session: number; readonly name: string }[] = [];
+    for (const session of joinOrder(groupsRef.current, sessions, group)) {
+      const result = await commands.joinGroup(session, into, agreed);
+      if (result.status === "ok") {
+        into = result.data;
+        size += 1;
+      } else if (result.error.kind === "groupMustAsk" && !agreed) {
+        asking.push({ session, name: result.error.name });
+      } else {
+        setGrouping({ kind: "failed", text: errorText(t, "joinGroup", result.error) });
+        return;
+      }
+    }
+    if (asking.length > 0) setGrouping({ kind: "asking", group: into, asking, size: size + asking.length });
+  };
+
+  /** Takes each of `sessions` out of its input group: one action (WORK-4). */
+  const leaveGroup = (sessions: readonly number[]) => {
+    for (const session of sessions) if (groupOf(groupsRef.current, session) !== null) void commands.leaveGroup(session);
+  };
+
+  /** The tab menu's items for input groups: a new group of all its panes, joining any group of
+   *  any window it is not wholly in, and leaving. */
+  const groupMenu = (leader: number): MenuItem[] => {
+    const sessions = sessionsOfTab(leader);
+    const items: MenuItem[] = [
+      { id: "newGroup", label: t("groups.new"), disabled: sessions.length === 0, onSelect: () => void joinSessions(sessions, null, false) },
+    ];
+    for (const group of inputGroups) {
+      if (sessions.length > 0 && sessions.every((session) => group.members.includes(session))) continue;
+      items.push({
+        id: `joinGroup:${group.group}`,
+        label: t("groups.join", { group: String(group.group), count: String(group.members.length) }),
+        disabled: sessions.length === 0,
+        onSelect: () => void joinSessions(sessions, group.group, false),
+      });
+    }
+    if (sessions.some((session) => groupOf(inputGroups, session) !== null)) {
+      items.push({ id: "leaveGroup", label: t("groups.leave"), onSelect: () => leaveGroup(sessions) });
+    }
+    return items;
+  };
+
+  /** A folder's open (connected) sessions, in every window, in a new input group. */
+  const groupFolder = (team: string | null, path: string) => {
+    const open = [...statesRef.current].filter(([, state]) => sessionDot(state, false) === "connected").map(([session]) => session);
+    void joinSessions(sessionsInFolder(sessionConnectionsRef.current, open, team, path), null, false);
+  };
+
   const splitPane = (leader: number, direction: Direction) => {
     const current = tabsRef.current;
     const focused = focusedOf(current.groups, leader);
@@ -1034,6 +1105,12 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       case "local_shell_beside":
         if (active !== null) openLocalShell({ leader: active, direction: "row" });
         return;
+      case "group_tab":
+        if (active !== null) void joinSessions(sessionsOfTab(active), null, false);
+        return;
+      case "leave_group":
+        if (active !== null) leaveGroup(sessionsOfTab(active));
+        return;
       case "pods":
         if (active !== null) {
           const pane = focusedOf(tabsRef.current.groups, active);
@@ -1113,6 +1190,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           request={sidebarRequest}
           connected={connected}
           openSessions={openSessions}
+          onGroupFolder={groupFolder}
+          folderHasConnected={(team, path) => folderHasConnected(connected, team, path)}
           atHand={atHand}
           onOpenAtHand={openAtHand}
         />
@@ -1155,6 +1234,14 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           onMoveToWindow={(id, to) => void moveToWindow(panesOf(tabsRef.current.groups, id), to)}
           onToggleFiles={(id) => setTabs((current) => withFilesPanel(current, id, !current.tabs.find((tab) => tab.id === id)?.filesPanel))}
           onMove={(id, to) => setTabs((current) => moved(current, id, to))}
+          groupMenu={groupMenu}
+          groupOfTab={(id) => {
+            for (const session of sessionsOfTab(id)) {
+              const group = groupOf(inputGroups, session);
+              if (group) return group.group;
+            }
+            return null;
+          }}
         />
         <div className="workspace">
           {strip.map(({ id }) => {
@@ -1182,10 +1269,22 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                           <Icon name="inputGroup" />
                           <span>
                             {mark.notConnected > 0
-                              ? t("groups.markNotConnected", { count: String(mark.size), notConnected: String(mark.notConnected) })
-                              : t("groups.mark", { count: String(mark.size) })}
+                              ? t("groups.markNotConnected", { group: String(mark.group), count: String(mark.size), notConnected: String(mark.notConnected) })
+                              : t("groups.mark", { group: String(mark.group), count: String(mark.size) })}
                           </span>
                         </span>
+                      )}
+                      {/* The one action that takes this member out of its group (WORK-4). */}
+                      {mark && (
+                        <button
+                          type="button"
+                          className="icon-button group-leave"
+                          aria-label={t("groups.leaveNamed", { group: String(mark.group) })}
+                          title={t("groups.leaveNamed", { group: String(mark.group) })}
+                          onClick={() => leaveGroup([sessionOf(pane) ?? -1])}
+                        >
+                          <Icon name="close" />
+                        </button>
                       )}
                     </div>
                   )}
@@ -1373,6 +1472,31 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           }}
         />
       )}
+      {grouping.kind === "asking" && (
+        <GroupQuestion
+          names={grouping.asking.map((asked) => asked.name)}
+          size={grouping.size}
+          onCancel={() => setGrouping({ kind: "none" })}
+          onJoin={() => {
+            setGrouping({ kind: "none" });
+            void joinSessions(
+              grouping.asking.map((asked) => asked.session),
+              grouping.group,
+              true,
+            );
+          }}
+        />
+      )}
+      {grouping.kind === "failed" && (
+        <Dialog title={t("groups.failedTitle")} size="sm" onCancel={() => setGrouping({ kind: "none" })}>
+          <p className="dialog-text">{grouping.text}</p>
+          <div className="dialog-actions">
+            <button type="button" className="button button-primary" onClick={() => setGrouping({ kind: "none" })}>
+              {t("groups.close")}
+            </button>
+          </div>
+        </Dialog>
+      )}
       {renaming !== null && (
         <RenameTab
           initial={tabs.tabs.find((tab) => tab.id === renaming)?.customName ?? ""}
@@ -1385,6 +1509,37 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         />
       )}
     </div>
+  );
+}
+
+/** What joining an input group needs from the person: nothing, a yes for the servers that ask
+ *  first (named, with the group's size once they join), or to read why it failed. */
+type Grouping =
+  | { readonly kind: "none" }
+  | {
+      readonly kind: "asking";
+      readonly group: number | null;
+      readonly asking: readonly { readonly session: number; readonly name: string }[];
+      readonly size: number;
+    }
+  | { readonly kind: "failed"; readonly text: string };
+
+/** "Join the input group?" before a server that asks first (a production one) joins: it names
+ *  each, and says how many sessions what is typed will reach. Cancel has the focus. */
+function GroupQuestion({ names, size, onCancel, onJoin }: { names: readonly string[]; size: number; onCancel: () => void; onJoin: () => void }) {
+  const { t } = useTranslation("shell");
+  return (
+    <Dialog title={t("groups.askTitle")} size="sm" onCancel={onCancel}>
+      <p className="dialog-text">{t("groups.askBody", { names: names.join(", "), count: String(size) })}</p>
+      <div className="dialog-actions">
+        <button type="button" className="button" data-autofocus onClick={onCancel}>
+          {t("dialog.cancel")}
+        </button>
+        <button type="button" className="button button-danger" onClick={onJoin}>
+          {t("groups.askJoin")}
+        </button>
+      </div>
+    </Dialog>
   );
 }
 

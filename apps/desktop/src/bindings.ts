@@ -283,6 +283,15 @@ export const commands = {
 	/**  Ends the session, whatever its state. */
 	closeSession: (session: SessionIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("close_session", { session })),
 	/**
+	 *  Puts `session` in the input group `group`, or in a new one of its own when `group` is
+	 *  `None`, and returns the group (ADR-009, SSH-43). `agreed` says the window asked the person,
+	 *  naming this session, and they said yes: the core refuses a server that asks first without it
+	 *  (`GroupMustAsk`), and the window asks then.
+	 */
+	joinGroup: (session: SessionIdItem, group: number | null, agreed: boolean) => typedError<number, CommandError>(__TAURI_INVOKE("join_group", { session, group, agreed })),
+	/**  Takes `session` out of its input group: one action (WORK-4). */
+	leaveGroup: (session: SessionIdItem) => typedError<null, CommandError>(__TAURI_INVOKE("leave_group", { session })),
+	/**
 	 *  Connects a disconnected or failed session again, in the same tab: the files are read again
 	 *  first, and its questions are asked in the window that called this. Nothing typed before is
 	 *  sent again. A session that is connecting or connected is left as it is.
@@ -884,7 +893,14 @@ command: string } |
 /**  The update could not be downloaded or installed: why. The running version stays. */
 { kind: "updateFailed"; detail: string } | 
 /**  The person's X server did not start, or does not answer (SSH-133): why, and what to do. */
-{ kind: "xServerNotStarted"; detail: string };
+{ kind: "xServerNotStarted"; detail: string } | 
+/**
+ *  The session's server asks before it joins an input group (a production server, ADR-009):
+ *  the window asks the person, naming it, and joins it only once they agree. Its name.
+ */
+{ kind: "groupMustAsk"; name: string } | 
+/**  The session did not join an input group: the group or the session is gone. Why. */
+{ kind: "notJoined"; detail: string };
 
 /**  The part of connecting a session is on. */
 export type ConnectStageItem = 

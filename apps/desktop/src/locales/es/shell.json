@@ -109,6 +109,7 @@
       "trust": "confiar en la carpeta de equipo",
       "pin": "fijar el servidor",
       "unpin": "dejar de fijar el servidor",
+      "joinGroup": "unir al grupo de entrada",
       "review": "leer los cambios",
       "accept": "aceptar los cambios",
       "saveValues": "guardar los valores",
@@ -152,6 +153,7 @@
     "asGiven": "{{detail}}",
     "containerNoShell": "el contenedor {{container}} no tiene shell (sh), y a sus archivos se llega a través de una: no se puede mostrar ninguno.",
     "containerLacks": "el contenedor {{container}} no tiene {{program}}, que esto necesita.",
+    "groupMustAsk": "{{name}} pregunta antes de unirse a un grupo de entrada.",
     "promptGone": "la pregunta ya no espera respuesta: su sesión se cerró o se respondió en otro sitio.",
     "promptCancelled": "la respuesta no correspondía a la pregunta, así que se canceló.",
     "teamFolderUntrusted": "su carpeta de equipo aún no es de confianza, así que no se usa nada de ella. Confía antes en {{folder}} desde el panel lateral.",
@@ -1052,6 +1054,8 @@
       "local_containers": "Mostrar u ocultar los contenedores de este equipo",
       "new_local_shell": "Nueva shell local",
       "local_shell_beside": "Shell local junto al panel",
+      "group_tab": "Nuevo grupo de entrada con la pestaña",
+      "leave_group": "Salir del grupo de entrada",
       "servers_menu": "Menú de servidores",
       "pods": "Mostrar u ocultar el Kubernetes del servidor"
     },
@@ -1373,8 +1377,19 @@
     }
   },
   "groups": {
-    "mark": "Grupo de entrada · {{count}} sesiones",
-    "markNotConnected": "Grupo de entrada · {{count}} sesiones, {{notConnected}} sin conectar"
+    "mark": "Grupo de entrada {{group}} · {{count}} sesiones",
+    "markNotConnected": "Grupo de entrada {{group}} · {{count}} sesiones, {{notConnected}} sin conectar",
+    "short": "Grupo {{group}}",
+    "new": "Nuevo grupo de entrada con esta pestaña",
+    "join": "Añadir al grupo de entrada {{group}} ({{count}} sesiones)",
+    "leave": "Salir del grupo de entrada",
+    "leaveNamed": "Salir del grupo de entrada {{group}}",
+    "folder": "Poner sus sesiones abiertas en un grupo de entrada",
+    "askTitle": "¿Unir al grupo de entrada?",
+    "askBody": "Pregunta antes de unirse: {{names}}. Lo que se escriba en cualquier miembro va a las {{count}} sesiones del grupo.",
+    "askJoin": "Unir al grupo",
+    "failedTitle": "No se unió",
+    "close": "Cerrar"
   },
   "forwards": {
     "title": "Reenvíos",

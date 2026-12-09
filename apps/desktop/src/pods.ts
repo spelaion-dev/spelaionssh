@@ -38,12 +38,15 @@ export function workloadOpened(tabs: Tabs, host: Tab, opened: OpenedWorkloadItem
   return { ...added, tabs: [...added.tabs, ...rest], groups };
 }
 
-/** What a member of an input group shows (ADR-009): how many sessions its group has and how
- *  many of them are not connected now; `null` for a session in no group. */
-export function groupMark(groups: readonly InputGroupItem[], session: number | null): { readonly size: number; readonly notConnected: number } | null {
+/** What a member of an input group shows (ADR-009): which group, how many sessions it has and
+ *  how many of them are not connected now; `null` for a session in no group. */
+export function groupMark(
+  groups: readonly InputGroupItem[],
+  session: number | null,
+): { readonly group: number; readonly size: number; readonly notConnected: number } | null {
   if (session === null) return null;
   const group = groups.find((candidate) => candidate.members.includes(session));
-  return group ? { size: group.members.length, notConnected: group.notConnected.length } : null;
+  return group ? { group: group.group, size: group.members.length, notConnected: group.notConnected.length } : null;
 }
 
 /** A workload's kind as a key of the interface's texts. */

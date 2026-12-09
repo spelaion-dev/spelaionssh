@@ -968,6 +968,8 @@ export function errorDetail(
       return { key: "errors.containerNoShell", values: { container: error.container } };
     case "containerLacks":
       return { key: "errors.containerLacks", values: { container: error.container, program: error.program } };
+    case "groupMustAsk":
+      return { key: "errors.groupMustAsk", values: { name: error.name } };
     case "keyNotLoaded":
     case "notSaved":
     case "notTested":
@@ -979,6 +981,7 @@ export function errorDetail(
     case "trustNotRecorded":
     case "invalidSetting":
     case "xServerNotStarted":
+    case "notJoined":
     case "filesFailed":
       return { key: "errors.asGiven", values: { detail: error.detail } };
     default: {
