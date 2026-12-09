@@ -41,6 +41,10 @@ restart proxy`. To stop it and delete the containers and networks (the keys stay
 docker compose down
 ```
 
+The smoke test of the app on Windows starts what it needs of this environment itself, and
+removes only what it started: `scriptsull-smoke.ps1` (CONTRIBUTING.md). It uses this file's
+project (`spelaionssh-testing`) on its default ports, and never runs `docker compose down`.
+
 ## The variables the tests read
 
 Tests never assume the environment is up: each reads the address it needs from a variable,

@@ -92,6 +92,46 @@ function diagnose(port, env, log) {
 
 /** WebView2 over CDP: the app is started with a remote debugging port of its own. */
 export async function cdp({ app, env, port, log }) {
+  // Every window's page, as the debugging port lists them.
+  const pages = async () => {
+    for (const host of ["127.0.0.1", "[::1]"]) {
+      try {
+        const listed = await (await fetch(`http://${host}:${port}/json`)).json();
+        return listed.filter((p) => p.type === "page" && !p.url.startsWith("devtools:"));
+      } catch {
+        // Not this address.
+      }
+    }
+    return [];
+  };
+  /** What answers on the port before the app starts, or `null`. */
+  async function listening() {
+    for (const host of ["127.0.0.1", "[::1]"]) {
+      try {
+        const listed = await (await fetch(`http://${host}:${port}/json/version`, { signal: AbortSignal.timeout(2_000) })).json();
+        return listed.Browser ?? "a debugging port";
+      } catch {
+        // Nothing there.
+      }
+    }
+    return null;
+  }
+  // Something already answers on the port: another copy of the app (another session's smoke,
+  // built with the same port) would be the one driven, its windows clicked and closed. Seen with
+  // several worktrees running the smoke at once; each needs a port of its own (SMOKE_CDP_PORT,
+  // at the build and at the run). A restart's earlier app may hold it a moment after it ended
+  // (WebView2's processes end after the app's), so it is given 10 s to let go.
+  let answering = await listening();
+  for (const deadline = Date.now() + 10_000; answering !== null && Date.now() < deadline; ) {
+    await new Promise((done) => setTimeout(done, 500));
+    answering = await listening();
+  }
+  if (answering !== null) {
+    throw new Error(
+      `port ${port} already answers (${answering}): another app's WebView2 would be driven. ` +
+        "Build and run with a free SMOKE_CDP_PORT (scripts/full-smoke.ps1 picks one).",
+    );
+  }
   const child = spawn(app, [], {
     env: {
       ...env,
@@ -107,18 +147,6 @@ export async function cdp({ app, env, port, log }) {
       resolve(code);
     }),
   );
-  // Every window's page, as the debugging port lists them.
-  const pages = async () => {
-    for (const host of ["127.0.0.1", "[::1]"]) {
-      try {
-        const listed = await (await fetch(`http://${host}:${port}/json`)).json();
-        return listed.filter((p) => p.type === "page" && !p.url.startsWith("devtools:"));
-      } catch {
-        // Not this address.
-      }
-    }
-    return [];
-  };
   let page;
   try {
     page = await until("the app's page over CDP", 120_000, async () => (await pages())[0]);
