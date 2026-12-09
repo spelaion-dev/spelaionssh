@@ -321,14 +321,16 @@ there, in writing.
 | **PERF-1** Launch to a usable window | under 1.5 s |
 | **PERF-2** Installer size | under 20 MB |
 | **PERF-3** Memory, one window and no sessions | under 150 MB, webview included |
-| **PERF-4** Memory per extra idle session | under 15 MB at the default scrollback (2,000 lines) and 120 columns, the core's 1 MiB of recent output included |
+| **PERF-4** Memory per extra idle session | under 18 MB at the default scrollback (2,000 lines) and 120 columns, the core's 1 MiB of recent output included |
 | **PERF-5** Added latency from a key press to its byte handed to the session | median and 95th percentile under 5 ms, 99th under 20 ms, with nothing else running in the window |
 | **PERF-6** While a session shows 100 MB of output | the window never goes 100 ms without drawing, and a key typed in another session of the same window keeps its 95th percentile under 20 ms |
 | **PERF-7** A tree of 2,000 connections | filtering answers within one frame |
 | **PERF-8** Multi-input to 50 sessions | each receives the input within 10 ms of the first |
 
 PERF-4, PERF-5 and PERF-6 were set by the owner on 2026-12-02, reading the figures of phase 0's
-first experiment (ADR-005's evidence). What stands behind them, and what does not:
+first experiment (ADR-005's evidence). The owner raised PERF-4 from 15 MB to 18 MB on 2026-12-09 (SSH-239):
+GitHub's Linux runner measured 14.3 to 16.5 MB from run to run, so 15 MB failed releases at
+random. What stands behind them, and what does not:
 
 - The Windows and WSL figures come from one desktop machine (Ryzen 9 5900X, RTX 3080 Ti),
   faster than the mid-range laptop these budgets are for. The real Linux figures come from
