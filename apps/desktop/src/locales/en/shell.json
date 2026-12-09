@@ -1422,7 +1422,11 @@
     "all": "Every tool",
     "whoseApp": "{{tool}}, the app's",
     "whoseOwn": "{{tool}}, yours",
-    "ready": "On this computer"
+    "ready": "On this computer",
+    "windowsTitle": "Windows servers",
+    "windowsSsh": "Windows servers are SSH servers here: turn on OpenSSH Server on each. On Windows Server 2025, in Server Manager, Local Server, turn on Remote SSH Access. On 2019 and 2022, add the optional feature OpenSSH Server (Settings, Apps, Optional features), then start the sshd service.",
+    "windowsTool": "Where it cannot be turned on, open the server in Remote Desktop, or in a tool of yours that runs your own PowerShell script with Enter-PSSession, given the host and the port as its arguments. Through a route, WinRM sees 127.0.0.1. The app has no WinRM session and never turns WinRM on. SpelaionSSH's configuration documentation (External tools, Windows servers) has the whole example.",
+    "windowsExample": "conhost.exe powershell.exe -NoExit -ExecutionPolicy RemoteSigned -File C:/Tools/enter-pssession.ps1 {host} {port}"
   },
   "atHand": {
     "list": "Pinned and recent servers",

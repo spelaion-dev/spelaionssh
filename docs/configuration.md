@@ -891,6 +891,60 @@ path = "/ui/login"   # for a tool whose arguments say {path}; "/" when absent
 - You start a tool (from the menu, the palette, or by opening the server): never an agent, the
   MCP server or a reconnect.
 
+### Windows servers
+
+SpelaionSSH reaches Windows servers by SSH, and has no WinRM session (ADR-026). **Turn on
+OpenSSH Server** on each one:
+
+- **Windows Server 2025** installs it and leaves it off: in Server Manager, Local Server, turn
+  on "Remote SSH Access".
+- **Windows Server 2019 and 2022** have it as an optional feature: add "OpenSSH Server" in
+  Settings, Apps, Optional features (or `Add-WindowsCapability -Online -Name
+  OpenSSH.Server~~~~0.0.1.0` in an administrator's PowerShell), then start the `sshd` service
+  and set it to start automatically.
+
+Where it cannot be turned on, the server opens in a tool of yours, through its route like any
+other: Remote Desktop, or your own PowerShell running `Enter-PSSession`. The app brings no tool
+that turns WinRM on, never runs PowerShell for a session, and an agent never starts a tool.
+
+```toml
+# ssh/tools.toml, in your personal folder
+schema_version = 1
+
+[[tool]]
+name = "pssession"
+program = "conhost.exe"
+args = ["powershell.exe", "-NoExit", "-ExecutionPolicy", "RemoteSigned", "-File", "C:/Tools/enter-pssession.ps1", "{host}", "{port}"]
+port = 5985
+```
+
+```powershell
+# C:/Tools/enter-pssession.ps1, yours
+param([string]$Computer, [int]$Port)
+Enter-PSSession -ComputerName $Computer -Port $Port -Credential (Get-Credential)
+```
+
+```toml
+# in the server's file, or its folder's _folder.toml
+[[tools]]
+name = "rdp"         # the app's: Remote Desktop
+open = true
+
+[[tools]]
+name = "pssession"
+```
+
+- **`conhost.exe`** gives PowerShell a window of its own: the app starts a tool with no console
+  to type into.
+- **The host and the port reach the script as its arguments** (`-File`), never as PowerShell
+  code, whatever the server's host holds. Written into `-Command`, they would be read as code.
+- **Through a route,** `{host}` is `127.0.0.1` and `{port}` the forward's, so WinRM sees an
+  address and not the server's name: Kerberos cannot be used. Use WinRM over HTTPS (port 5986,
+  with `-UseSSL` and `-SessionOption (New-PSSessionOption -SkipCNCheck)` in the script), or add
+  `127.0.0.1` to your computer's `WSMan:\localhost\Client\TrustedHosts`. Either is your choice,
+  made on your computer and the server; the app changes neither.
+- The password is asked by PowerShell (`Get-Credential`), never handed by the app.
+
 ### A tool that runs before connecting
 
 A server can run one of your own tools to its end before its route connects (ADR-018,

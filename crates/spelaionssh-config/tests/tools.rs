@@ -442,3 +442,80 @@ fn a_team_servers_page_path_is_reviewed_before_it_opens() {
         other => panic!("{other:?}"),
     }
 }
+
+/// The TOML blocks of `docs/configuration.md` under one heading (`### <title>`), in order.
+fn documented_blocks(title: &str) -> Vec<String> {
+    let doc = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/configuration.md"),
+    )
+    .unwrap();
+    let mut blocks = Vec::new();
+    let mut under = false;
+    // Inside a block of any language, with whether it is a TOML one under the heading.
+    let mut block: Option<(bool, String)> = None;
+    for line in doc.lines() {
+        if let Some((keep, text)) = block.as_mut() {
+            if line.starts_with("```") {
+                if *keep {
+                    blocks.push(std::mem::take(text));
+                }
+                block = None;
+            } else {
+                text.push_str(line);
+                text.push('\n');
+            }
+        } else if line.starts_with("```") {
+            block = Some((under && line == "```toml", String::new()));
+        } else if line.starts_with('#') {
+            under = line == format!("### {title}");
+        }
+    }
+    blocks
+}
+
+/// ADR-026 (SSH-188): the documented tool for a Windows server without OpenSSH is read as the
+/// docs say, and hands the server's host and port to the script as arguments of their own,
+/// after `-File`, where PowerShell never reads them as code. The server names it and the app's
+/// RDP.
+#[test]
+fn the_documented_windows_tool_hands_the_host_to_a_script_as_an_argument() {
+    let blocks = documented_blocks("Windows servers");
+    let [tools, server] = blocks.as_slice() else {
+        panic!(
+            "two TOML blocks under Windows servers, found {}",
+            blocks.len()
+        );
+    };
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "ssh/tools.toml", tools);
+    let own = read_own_tools(dir.path()).unwrap();
+    let [pssession] = own.as_slice() else {
+        panic!("one tool, found {own:?}");
+    };
+    assert_eq!(pssession.name, "pssession");
+    assert_eq!(pssession.port, Some(5985));
+    let file = pssession
+        .args
+        .iter()
+        .position(|arg| arg == "-File")
+        .expect("the script is run with -File");
+    assert_eq!(pssession.args[file + 2..], ["{host}", "{port}"]);
+    assert!(!pssession.args.iter().any(|arg| arg == "-Command"));
+
+    write(
+        dir.path(),
+        "servers/windows/win-1.toml",
+        &format!(
+            "schema_version = 1
+host = \"win-1.example\"
+
+{server}"
+        ),
+    );
+    let config = Config::load(dir.path(), &[]);
+    let win = config.resolve(&personal("windows/win-1")).unwrap();
+    let names: Vec<&str> = win.tools.iter().map(|tool| tool.name.as_str()).collect();
+    assert_eq!(win.opening_tool().unwrap().name, "rdp");
+    assert!(win.tools.iter().all(|tool| tool.definition.is_some()));
+    assert_eq!(names, ["rdp", "pssession"]);
+}

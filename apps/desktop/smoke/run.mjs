@@ -896,6 +896,9 @@ async function externalTool(page) {
   if (!existsSync(toolsFile) || !readFileSync(toolsFile, "utf8").includes('name = "stand-in"')) {
     throw new Error("Settings' Tools did not write the person's ssh/tools.toml");
   }
+  // SSH-188: how to turn on OpenSSH on a Windows server, and the example tool for WinRM.
+  await page.waitForDialog("turn on OpenSSH Server on each");
+  await page.waitForDialog("enter-pssession.ps1 {host} {port}");
   await page.shot("19-tools-settings");
   await page.clickButton("Close settings", { label: true });
   await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
